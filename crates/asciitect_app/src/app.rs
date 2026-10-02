@@ -2,6 +2,9 @@
 
 use eframe::egui::{self, Ui};
 
+use crate::canvas::{self, Surface};
+use crate::editor::Editor;
+
 /// Width of the tools and colors panel, in points.
 const TOOLS_WIDTH: f32 = 184.0;
 
@@ -10,7 +13,10 @@ const GLYPHS_WIDTH: f32 = 220.0;
 
 /// The editor window. `show` draws all of it, so tests drive it without a window.
 #[derive(Default)]
-pub struct App {}
+pub struct App {
+    pub editor: Editor,
+    surface: Surface,
+}
 
 impl App {
     pub fn new() -> Self {
@@ -27,7 +33,9 @@ impl App {
         egui::Panel::right("glyphs")
             .default_size(GLYPHS_WIDTH)
             .show(ui, |_ui| {});
-        egui::CentralPanel::default().show(ui, |_ui| {});
+        egui::CentralPanel::no_frame().show(ui, |ui| {
+            canvas::show(ui, &mut self.editor, &mut self.surface);
+        });
     }
 }
 

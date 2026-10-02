@@ -1,0 +1,98 @@
+//! Drives the editor window without a screen: egui_kittest feeds it input events.
+// Each test file uses its own subset of these helpers.
+#![allow(dead_code)]
+
+use asciitect_app::App;
+use asciitect_app::editor::Editor;
+use asciitect_app::view;
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+pub type Window = Harness<'static, App>;
+
+/// The window at its usual size, showing a blank 16 x 8 document.
+pub fn window() -> Window {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = Harness::builder()
+        .with_size(vec2(1240.0, 820.0))
+        // Frames of a real screen, so two quick clicks make a double-click.
+        .with_step_dt(1.0 / 60.0)
+        // Animations, like smooth wheel scrolling, take a few frames to settle.
+        .with_max_steps(60)
+        .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    window.run();
+    window
+}
+
+/// Queues events, one frame each like a real mouse, and runs until the window is idle.
+pub fn send(window: &mut Window, events: impl IntoIterator<Item = Event>) {
+    for event in events {
+        window.event(event);
+    }
+    window.run();
+}
+
+pub fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Screen center of a cell, from where the window drew the canvas.
+pub fn cell_center(window: &Window, x: i32, y: i32) -> Pos2 {
+    let area = window.get_by_label("Canvas").rect();
+    let editor = &window.state().editor;
+    let doc = editor.session.doc();
+    let image_px = Vec2::new(
+        (doc.cols() * doc.font.cell_w()) as f32,
+        (doc.rows() * doc.font.cell_h()) as f32,
+    );
+    let image = editor
+        .view
+        .image_rect(area, image_px, window.ctx.pixels_per_point());
+    view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1).center()
+}
+
+/// Presses the left button on the first cell, moves through the others, releases on the last.
+pub fn drag(window: &mut Window, path: &[(i32, i32)]) {
+    let points: Vec<Pos2> = path
+        .iter()
+        .map(|&(x, y)| cell_center(window, x, y))
+        .collect();
+    drag_points(window, &points);
+}
+
+/// The same gesture with screen positions, which may lie outside the canvas.
+pub fn drag_points(window: &mut Window, points: &[Pos2]) {
+    let (first, last) = (points[0], points[points.len() - 1]);
+    let mut events = vec![
+        Event::PointerMoved(first),
+        button(first, PointerButton::Primary, true),
+    ];
+    events.extend(points[1..].iter().map(|&pos| Event::PointerMoved(pos)));
+    events.push(button(last, PointerButton::Primary, false));
+    send(window, events);
+}
+
+pub fn click(window: &mut Window, x: i32, y: i32) {
+    drag(window, &[(x, y)]);
+}
+
+/// The character of the glyph drawn in a cell of the first layer and frame.
+pub fn char_at(window: &Window, x: i32, y: i32) -> Option<char> {
+    let doc = window.state().editor.session.doc();
+    let ink = doc.cel(0, 0).unwrap().get(x, y)?.ink?;
+    doc.font.get(ink.glyph)?.ch()
+}
+
+/// How many cells of the first layer and frame are not empty.
+pub fn painted(window: &Window) -> usize {
+    let doc = window.state().editor.session.doc();
+    let cells = doc.cel(0, 0).unwrap().cells();
+    cells.iter().filter(|cell| !cell.is_empty()).count()
+}

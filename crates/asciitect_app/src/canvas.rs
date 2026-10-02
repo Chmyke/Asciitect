@@ -1,0 +1,267 @@
+//! The drawing area: shows the current frame and turns pointer gestures into session calls.
+
+use asciitect_core::Dirty;
+use asciitect_render::Image;
+use eframe::egui::{
+    self, Color32, CursorIcon, Event, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, pos2,
+};
+
+use crate::editor::Editor;
+use crate::frame::{Update, frame_size, update_for};
+use crate::theme;
+use crate::view::{self, View};
+
+/// Shown instead of a canvas whose image would not fit on the graphics card.
+pub const TOO_LARGE: &str = "This canvas is too large to display. It can still be saved.";
+
+/// The current frame as a texture, kept in step with the session.
+#[derive(Default)]
+pub struct Surface {
+    texture: Option<TextureHandle>,
+    /// Image size in pixels when the texture was last filled.
+    size: Option<(u32, u32)>,
+}
+
+impl Surface {
+    /// Uploads what changed since the last call. Returns the image size in pixels,
+    /// or `None` when the frame is too large to display.
+    pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
+        let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
+        let dirty = editor.session.take_dirty();
+        let doc = editor.session.doc();
+        let Some(size) = frame_size(doc, max_side) else {
+            self.texture = None;
+            self.size = None;
+            return None;
+        };
+        // A first texture, or a canvas of another size, needs the whole image.
+        let dirty = if self.texture.is_none() || self.size != Some(size) {
+            Dirty::All
+        } else {
+            dirty
+        };
+        self.size = Some(size);
+        match update_for(doc, editor.session.frame(), dirty) {
+            Some(Update::Full(image)) => match &mut self.texture {
+                Some(texture) => texture.set(color_image(&image), TextureOptions::NEAREST),
+                None => {
+                    let image = color_image(&image);
+                    let texture = ctx.load_texture("canvas", image, TextureOptions::NEAREST);
+                    self.texture = Some(texture);
+                }
+            },
+            Some(Update::Patch { x, y, image }) => {
+                if let Some(texture) = &mut self.texture {
+                    let at = [x as usize, y as usize];
+                    texture.set_partial(at, color_image(&image), TextureOptions::NEAREST);
+                }
+            }
+            Some(Update::Nothing) | None => {}
+        }
+        Some(size)
+    }
+}
+
+fn color_image(image: &Image) -> egui::ColorImage {
+    let size = [image.width as usize, image.height as usize];
+    egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
+}
+
+/// Shows the canvas in the rest of `ui` and forwards gestures to the session.
+pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface) {
+    let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
+        editor.hover = None;
+        ui.centered_and_justified(|ui| ui.label(TOO_LARGE));
+        return;
+    };
+    let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
+    let ppp = ui.ctx().pixels_per_point();
+    let image_px = Vec2::new(width as f32, height as f32);
+    // Panels settle their sizes during the first pass: fit once the canvas area is final.
+    if editor.fit_pending && ui.ctx().cumulative_pass_nr() > 0 {
+        editor.view = View {
+            zoom: view::fit(area.size(), image_px, ppp),
+            pan: Vec2::ZERO,
+        };
+        editor.fit_pending = false;
+    }
+    let panning = zoom_and_pan(ui, &response, editor, area, image_px, ppp);
+    let image = editor.view.image_rect(area, image_px, ppp);
+    let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+    editor.hover = response
+        .hover_pos()
+        .map(|pos| view::cell_at(image, cols, rows, pos));
+    if !panning {
+        gestures(ui, &response, editor, image);
+    }
+    if response.hovered() {
+        let icon = if panning {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Crosshair
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+    paint(&ui.painter_at(area), area, image, editor, surface);
+}
+
+/// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
+/// Returns whether the pointer is panning.
+fn zoom_and_pan(
+    ui: &Ui,
+    response: &Response,
+    editor: &mut Editor,
+    area: Rect,
+    image_px: Vec2,
+    ppp: f32,
+) -> bool {
+    if let Some(pointer) = response.hover_pos() {
+        let steps: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .map(|event| match event {
+                    Event::MouseWheel { delta, .. } => delta.y.signum(),
+                    _ => 0.0,
+                })
+                .sum()
+        });
+        if steps != 0.0 {
+            let zoom = (i64::from(editor.view.zoom) + steps as i64).max(1);
+            let zoom = u32::try_from(zoom).unwrap_or(u32::MAX);
+            editor.view.zoom_to(zoom, pointer, area);
+        }
+    }
+    let space = ui.input(|i| i.key_down(Key::Space)) && !editor.session.accepts_text();
+    let panning = response.dragged_by(PointerButton::Middle)
+        || (space && response.dragged_by(PointerButton::Primary));
+    if panning {
+        editor.view.pan += response.drag_delta();
+    }
+    editor.view.clamp_pan(area.size(), image_px, ppp);
+    panning
+}
+
+/// Left-button press, drag and release become `pointer_down`, `pointer_drag` and `pointer_up`.
+fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
+    let pos: Option<Pos2> = response
+        .interact_pointer_pos()
+        .or_else(|| ui.input(|i| i.pointer.latest_pos()));
+    let Some(pos) = pos else {
+        return;
+    };
+    let doc = editor.session.doc();
+    let (x, y) = view::cell_at(image, doc.cols(), doc.rows(), pos);
+    let session = &mut editor.session;
+    if response.drag_started_by(PointerButton::Primary) {
+        session.pointer_down(x, y);
+    } else if response.dragged_by(PointerButton::Primary) {
+        session.pointer_drag(x, y);
+    }
+    if response.drag_stopped_by(PointerButton::Primary) {
+        session.pointer_up(x, y);
+    } else if response.hovered()
+        && ui.input(|i| i.pointer.primary_pressed() && i.pointer.primary_released())
+    {
+        // A press and release inside one frame: egui reports no drag at all.
+        session.pointer_down(x, y);
+        session.pointer_up(x, y);
+    }
+}
+
+fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surface: &Surface) {
+    painter.rect_filled(area, 0.0, theme::BG);
+    // Transparent cells show the card color.
+    painter.rect_filled(image, 0.0, theme::CARD);
+    if let Some(texture) = &surface.texture {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        painter.image(texture.id(), image, uv, Color32::WHITE);
+    }
+    painter.rect_stroke(
+        image,
+        0.0,
+        Stroke::new(1.0, theme::LINE),
+        StrokeKind::Outside,
+    );
+    let session = &editor.session;
+    let (cols, rows) = (session.doc().cols(), session.doc().rows());
+    let cells = |x, y, w, h| view::cells_rect(image, cols, rows, x, y, w, h);
+    for (x, y) in session.preview() {
+        painter.rect_filled(cells(x, y, 1, 1), 0.0, theme::BLUE.gamma_multiply(0.5));
+    }
+    if let Some(outline) = session.selection_outline() {
+        let rect = cells(outline.x, outline.y, outline.w, outline.h);
+        painter.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0, theme::BLUE),
+            StrokeKind::Outside,
+        );
+    }
+    if let Some(cursor) = session.text_cursor().filter(|_| session.accepts_text()) {
+        let rect = cells(cursor.x, cursor.y, 1, 1);
+        painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
+    }
+    if let Some((x, y)) = editor.hover {
+        let rect = cells(x, y, 1, 1);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Takes the canvas texture changes egui would send to the graphics card.
+    fn uploads(ctx: &egui::Context) -> Vec<(Option<[usize; 2]>, [usize; 2])> {
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let found = delta
+            .set
+            .iter()
+            // The default texture holds egui's own font.
+            .filter(|(id, _)| **id != egui::TextureId::default())
+            .flat_map(|(_, images)| images.iter())
+            .map(|image| (image.pos, image.image.size()))
+            .collect();
+        delta.clear();
+        found
+    }
+
+    #[test]
+    fn the_texture_gets_the_whole_frame_then_only_what_changed() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface::default();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 32)));
+        assert_eq!(uploads(&ctx), vec![(None, [48, 32])]);
+        editor.session.pointer_down(2, 1);
+        editor.session.pointer_up(2, 1);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![(Some([16, 8]), [8, 8])]);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![], "nothing changed");
+    }
+
+    #[test]
+    fn a_new_document_replaces_the_whole_texture() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        uploads(&ctx);
+        editor = Editor::blank(3, 2).unwrap();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((24, 16)));
+        assert_eq!(uploads(&ctx), vec![(None, [24, 16])]);
+    }
+
+    #[test]
+    fn a_frame_too_large_for_the_graphics_card_is_not_uploaded() {
+        let ctx = egui::Context::default();
+        // 2048 x 2048 is the largest texture egui assumes before a window reports its own.
+        let mut editor = Editor::blank(257, 1).unwrap();
+        let mut surface = Surface::default();
+        assert_eq!(surface.sync(&ctx, &mut editor), None);
+        assert_eq!(uploads(&ctx), vec![]);
+    }
+}
