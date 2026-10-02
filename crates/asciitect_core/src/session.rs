@@ -60,6 +60,26 @@ pub struct TextCursor {
     home_x: i32,
 }
 
+/// A rectangle of cells that may reach past the canvas, e.g. a selection being moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outline {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl From<CellRect> for Outline {
+    fn from(rect: CellRect) -> Self {
+        Self {
+            x: rect.x as i32,
+            y: rect.y as i32,
+            w: rect.w,
+            h: rect.h,
+        }
+    }
+}
+
 fn rect_points(rect: CellRect) -> impl Iterator<Item = (i32, i32)> {
     (rect.y..rect.y + rect.h)
         .flat_map(move |y| (rect.x..rect.x + rect.w).map(move |x| (x as i32, y as i32)))
@@ -85,6 +105,8 @@ pub struct Session {
     clipboard: Option<Clip>,
     text_cursor: Option<TextCursor>,
     revision: u64,
+    /// What changed since the interface last asked.
+    dirty: Dirty,
 }
 
 fn clamp(x: i32, y: i32) -> (i32, i32) {
@@ -120,6 +142,7 @@ impl Session {
             clipboard: None,
             text_cursor: None,
             revision: 0,
+            dirty: Dirty::All,
         }
     }
 
@@ -154,8 +177,9 @@ impl Session {
 
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
-        if valid {
+        if valid && frame != self.frame {
             self.frame = frame;
+            self.dirty = Dirty::All;
         }
         valid
     }
@@ -258,15 +282,18 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
-        if self.history.undo(&mut self.doc) != Dirty::None {
-            self.revision += 1;
-        }
+        let dirty = self.history.undo(&mut self.doc);
+        self.changed(dirty);
     }
 
     pub fn redo(&mut self) {
-        if self.history.redo(&mut self.doc) != Dirty::None {
-            self.revision += 1;
-        }
+        let dirty = self.history.redo(&mut self.doc);
+        self.changed(dirty);
+    }
+
+    /// The part of the canvas changed since the last call: what the interface must redraw.
+    pub fn take_dirty(&mut self) -> Dirty {
+        std::mem::replace(&mut self.dirty, Dirty::None)
     }
 
     /// Returns the palette entry for a color, adding it if needed.
@@ -300,6 +327,26 @@ impl Session {
 
     pub fn clear_selection(&mut self) {
         self.selection = None;
+    }
+
+    /// The selection as it should be drawn right now: the rectangle being dragged out,
+    /// the selection following the pointer while it moves, or the selection at rest.
+    pub fn selection_outline(&self) -> Option<Outline> {
+        match &self.drag {
+            Some(drag) if drag.tool == Tool::Select && drag.moving => {
+                let rect = self.selection?;
+                Some(Outline {
+                    x: rect.x as i32 + (drag.last.0 - drag.start.0),
+                    y: rect.y as i32 + (drag.last.1 - drag.start.1),
+                    w: rect.w,
+                    h: rect.h,
+                })
+            }
+            Some(drag) if drag.tool == Tool::Select => {
+                self.clip_rect(drag.start, drag.last).map(Outline::from)
+            }
+            _ => self.selection.map(Outline::from),
+        }
     }
 
     pub fn copy(&mut self) {
@@ -381,6 +428,16 @@ impl Session {
         self.text_cursor
     }
 
+    /// True when typed characters go to the canvas rather than to shortcuts.
+    pub fn accepts_text(&self) -> bool {
+        self.tool == Tool::Text && self.text_cursor.is_some()
+    }
+
+    /// Stops text entry: the cursor goes away until the next click with the text tool.
+    pub fn end_text(&mut self) {
+        self.text_cursor = None;
+    }
+
     /// Writes the glyph standing for `ch` at the cursor and advances.
     /// Characters the font does not have are skipped.
     pub fn type_char(&mut self, ch: char) {
@@ -445,10 +502,15 @@ impl Session {
     }
 
     fn commit(&mut self, op: &Op) {
-        if let Ok(dirty) = self.history.apply(&mut self.doc, op)
-            && dirty != Dirty::None
-        {
+        if let Ok(dirty) = self.history.apply(&mut self.doc, op) {
+            self.changed(dirty);
+        }
+    }
+
+    fn changed(&mut self, dirty: Dirty) {
+        if dirty != Dirty::None {
             self.revision += 1;
+            self.dirty = self.dirty.union(dirty);
         }
     }
 
@@ -1058,5 +1120,125 @@ mod tests {
         assert_eq!(painted(&s), 3, "only the fill is reverted");
         assert_eq!(at(&s, 0, 0).ink.unwrap().glyph, GlyphId(35));
         assert!(at(&s, 5, 3).is_empty());
+    }
+
+    #[test]
+    fn take_dirty_reports_what_changed_since_the_last_call() {
+        let mut s = session();
+        assert_eq!(
+            s.take_dirty(),
+            Dirty::All,
+            "a new session needs a full draw"
+        );
+        assert_eq!(s.take_dirty(), Dirty::None);
+        click(&mut s, 2, 1);
+        drag(&mut s, (4, 3), (5, 3));
+        let both = CellRect {
+            x: 2,
+            y: 1,
+            w: 4,
+            h: 3,
+        };
+        assert_eq!(s.take_dirty(), Dirty::Cells(both));
+        assert_eq!(s.take_dirty(), Dirty::None);
+        let stroke = CellRect {
+            x: 4,
+            y: 3,
+            w: 2,
+            h: 1,
+        };
+        s.undo();
+        assert_eq!(s.take_dirty(), Dirty::Cells(stroke));
+        s.redo();
+        assert_eq!(s.take_dirty(), Dirty::Cells(stroke));
+        s.set_palette_color(ColorId(0), Rgb::new(1, 2, 3));
+        assert_eq!(s.take_dirty(), Dirty::All);
+    }
+
+    #[test]
+    fn changing_frame_asks_for_a_full_redraw() {
+        let mut doc = document();
+        doc.add_frame(100);
+        let mut s = Session::new(doc);
+        s.take_dirty();
+        assert!(s.set_frame(1));
+        assert_eq!(s.take_dirty(), Dirty::All);
+        assert!(s.set_frame(1));
+        assert_eq!(s.take_dirty(), Dirty::None, "same frame: nothing to redraw");
+        assert!(!s.set_frame(9));
+        assert_eq!(s.take_dirty(), Dirty::None);
+    }
+
+    #[test]
+    fn the_selection_outline_follows_the_gesture() {
+        let mut s = session();
+        s.tool = Tool::Select;
+        assert_eq!(s.selection_outline(), None);
+        s.pointer_down(1, 1);
+        s.pointer_drag(9, 2);
+        let dragging = Outline {
+            x: 1,
+            y: 1,
+            w: 5,
+            h: 2,
+        };
+        assert_eq!(
+            s.selection_outline(),
+            Some(dragging),
+            "clipped while it is drawn"
+        );
+        s.pointer_up(3, 2);
+        let resting = Outline {
+            x: 1,
+            y: 1,
+            w: 3,
+            h: 2,
+        };
+        assert_eq!(s.selection_outline(), Some(resting));
+        s.pointer_down(2, 1);
+        s.pointer_drag(0, 0);
+        let moving = Outline {
+            x: -1,
+            y: 0,
+            w: 3,
+            h: 2,
+        };
+        assert_eq!(
+            s.selection_outline(),
+            Some(moving),
+            "may leave the canvas while it moves"
+        );
+        let unmoved = CellRect {
+            x: 1,
+            y: 1,
+            w: 3,
+            h: 2,
+        };
+        assert_eq!(s.selection(), Some(unmoved), "nothing moves before release");
+        s.pointer_up(0, 0);
+        let dropped = Outline {
+            x: 0,
+            y: 0,
+            w: 2,
+            h: 2,
+        };
+        assert_eq!(s.selection_outline(), Some(dropped));
+    }
+
+    #[test]
+    fn text_goes_to_the_canvas_only_with_the_text_tool_and_a_cursor() {
+        let mut s = session();
+        assert!(!s.accepts_text());
+        s.tool = Tool::Text;
+        assert!(!s.accepts_text(), "no cursor yet");
+        click(&mut s, 1, 1);
+        assert!(s.accepts_text());
+        s.tool = Tool::Pencil;
+        assert!(!s.accepts_text());
+        s.tool = Tool::Text;
+        assert!(s.accepts_text(), "the cursor survives a tool change");
+        s.end_text();
+        assert!(!s.accepts_text());
+        assert_eq!(s.text_cursor(), None);
     }
 }
