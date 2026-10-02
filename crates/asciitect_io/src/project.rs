@@ -1,0 +1,408 @@
+use asciitect_core::{
+    Cell, ColorId, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer, MAX_CANVAS,
+    Palette, Rgb, Tag,
+};
+
+use crate::fontblock::{read_font, write_font};
+use crate::text::{FormatError, Lines, header};
+
+/// Serializes a document as a `.asciitect` file: readable text, LF line endings.
+pub fn write_project(doc: &Document) -> String {
+    let mut out = String::from("asciitect 1\n");
+    out.push_str(&format!("canvas {} {}\n", doc.cols(), doc.rows()));
+    out.push_str(&format!("palette {}\n", doc.palette.len()));
+    for rgb in doc.palette.colors() {
+        out.push_str(&format!("  {}\n", rgb.to_hex()));
+    }
+    write_font(&mut out, &doc.font);
+    out.push_str(&format!("layers {}\n", doc.layers().len()));
+    for layer in doc.layers() {
+        let visible = if layer.visible { "visible" } else { "hidden" };
+        let locked = if layer.locked { "locked" } else { "unlocked" };
+        out.push_str(&format!(
+            "layer {visible} {locked} {}\n",
+            one_line(&layer.name)
+        ));
+    }
+    out.push_str(&format!("frames {}\n", doc.frames().len()));
+    for frame in doc.frames() {
+        out.push_str(&format!("frame {}\n", frame.duration_ms));
+    }
+    out.push_str(&format!("tags {}\n", doc.tags.len()));
+    for tag in &doc.tags {
+        out.push_str(&format!(
+            "tag {} {} {}\n",
+            tag.from,
+            tag.to,
+            one_line(&tag.name)
+        ));
+    }
+    for frame in 0..doc.frames().len() {
+        for layer in 0..doc.layers().len() {
+            out.push_str(&format!("cel {layer} {frame}\n"));
+            let grid = doc
+                .cel(layer, frame)
+                .expect("a cel exists for every layer and frame");
+            for row in grid.cells().chunks(doc.cols() as usize) {
+                out.push(' ');
+                for &cell in row {
+                    out.push(' ');
+                    write_cell(&mut out, cell);
+                }
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// Names live on one line of the file.
+fn one_line(name: &str) -> String {
+    name.replace(['\n', '\r'], " ")
+}
+
+fn write_cell(out: &mut String, cell: Cell) {
+    if cell.is_empty() {
+        out.push('.');
+        return;
+    }
+    match cell.ink {
+        Some(ink) => out.push_str(&format!("{}:{}:", ink.glyph.0, ink.fg.0)),
+        None => out.push_str("-:-:"),
+    }
+    match cell.bg {
+        Some(bg) => out.push_str(&bg.0.to_string()),
+        None => out.push('-'),
+    }
+}
+
+pub fn read_project(text: &str) -> Result<Document, FormatError> {
+    let mut lines = Lines::new(text);
+    header(&mut lines, "asciitect", "project")?;
+
+    let fields = lines.fields("canvas", 2)?;
+    let cols: u32 = lines.number(fields[0])?;
+    let rows: u32 = lines.number(fields[1])?;
+    let valid = 1..=MAX_CANVAS;
+    if !valid.contains(&cols) || !valid.contains(&rows) {
+        return Err(lines.error(format!("canvas must be 1 to {MAX_CANVAS} cells per side")));
+    }
+
+    let mut palette = Palette::new();
+    for _ in 0..count(&mut lines, "palette")? {
+        let text = lines.next_line()?.trim();
+        let rgb =
+            Rgb::from_hex(text).ok_or_else(|| lines.error(format!("`{text}` is not a color")))?;
+        palette.push(rgb);
+    }
+
+    let font = read_font(&mut lines)?;
+
+    let mut layers = Vec::new();
+    for _ in 0..count(&mut lines, "layers")? {
+        const EXPECTED: &str = "expected `layer <visible|hidden> <unlocked|locked> <name>`";
+        let line = lines.next_line()?;
+        let mut parts = line.splitn(4, ' ');
+        let visible = match (parts.next(), parts.next()) {
+            (Some("layer"), Some("visible")) => true,
+            (Some("layer"), Some("hidden")) => false,
+            _ => return Err(lines.error(EXPECTED)),
+        };
+        let locked = match parts.next() {
+            Some("locked") => true,
+            Some("unlocked") => false,
+            _ => return Err(lines.error(EXPECTED)),
+        };
+        layers.push(Layer {
+            name: parts.next().unwrap_or("").to_owned(),
+            visible,
+            locked,
+        });
+    }
+
+    let mut frames = Vec::new();
+    for _ in 0..count(&mut lines, "frames")? {
+        let fields = lines.fields("frame", 1)?;
+        frames.push(Frame {
+            duration_ms: lines.number(fields[0])?,
+        });
+    }
+
+    let mut tags = Vec::new();
+    for _ in 0..count(&mut lines, "tags")? {
+        let line = lines.next_line()?;
+        let mut parts = line.splitn(4, ' ');
+        if parts.next() != Some("tag") {
+            return Err(lines.error("expected `tag <from> <to> <name>`"));
+        }
+        let from = lines.number(parts.next().unwrap_or(""))?;
+        let to = lines.number(parts.next().unwrap_or(""))?;
+        tags.push(Tag {
+            name: parts.next().unwrap_or("").to_owned(),
+            from,
+            to,
+        });
+    }
+
+    let mut cels = Vec::new();
+    for frame in 0..frames.len() {
+        for layer in 0..layers.len() {
+            let fields = lines.fields("cel", 2)?;
+            if lines.number::<usize>(fields[0])? != layer
+                || lines.number::<usize>(fields[1])? != frame
+            {
+                return Err(lines.error(format!("expected `cel {layer} {frame}`")));
+            }
+            let mut grid = Grid::new(cols, rows);
+            for y in 0..rows as i32 {
+                let tokens: Vec<&str> = lines.next_line()?.split_whitespace().collect();
+                if tokens.len() != cols as usize {
+                    return Err(
+                        lines.error(format!("expected {cols} cells, found {}", tokens.len()))
+                    );
+                }
+                for (x, token) in tokens.into_iter().enumerate() {
+                    grid.set(x as i32, y, read_cell(token, &font, &palette, &lines)?);
+                }
+            }
+            cels.push(grid);
+        }
+    }
+    lines.expect_end()?;
+
+    Document::from_parts(DocumentParts {
+        cols,
+        rows,
+        palette,
+        font,
+        layers,
+        frames,
+        cels,
+        tags,
+    })
+    .map_err(|e| lines.error(e.to_string()))
+}
+
+/// Reads `<keyword> <count>`. Nothing is allocated from the count: a huge
+/// number just runs into the end of the file.
+fn count(lines: &mut Lines, keyword: &str) -> Result<usize, FormatError> {
+    let fields = lines.fields(keyword, 1)?;
+    lines.number(fields[0])
+}
+
+fn read_cell(
+    token: &str,
+    font: &Font,
+    palette: &Palette,
+    lines: &Lines,
+) -> Result<Cell, FormatError> {
+    if token == "." {
+        return Ok(Cell::EMPTY);
+    }
+    let bad = || lines.error(format!("bad cell `{token}`"));
+    let parts: Vec<&str> = token.split(':').collect();
+    let [glyph, fg, bg] = parts[..] else {
+        return Err(bad());
+    };
+    let color = |text: &str| -> Result<ColorId, FormatError> {
+        let id = ColorId(lines.number(text)?);
+        if !palette.contains(id) {
+            return Err(lines.error(format!("unknown color {}", id.0)));
+        }
+        Ok(id)
+    };
+    let ink = match (glyph, fg) {
+        ("-", "-") => None,
+        ("-", _) | (_, "-") => return Err(bad()),
+        _ => {
+            let glyph = GlyphId(lines.number(glyph)?);
+            if !font.contains(glyph) {
+                return Err(lines.error(format!("unknown glyph {}", glyph.0)));
+            }
+            Some(Ink {
+                glyph,
+                fg: color(fg)?,
+            })
+        }
+    };
+    let bg = if bg == "-" { None } else { Some(color(bg)?) };
+    Ok(Cell { ink, bg })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY: &str = "asciitect 1\ncanvas 2 1\npalette 2\n  000000\n  ffffff\nfont 2 2 1\nglyph 35 U+0023\n  #.\n  .#\nlayers 1\nlayer visible unlocked Layer 1\nframes 1\nframe 100\ntags 0\ncel 0 0\n  35:1:- -:-:0\n";
+
+    fn tiny() -> Document {
+        let mut font = Font::new(2, 2).unwrap();
+        font.insert(GlyphId(35), Some('#'), vec![true, false, false, true])
+            .unwrap();
+        let mut grid = Grid::new(2, 1);
+        grid.set(
+            0,
+            0,
+            Cell {
+                ink: Some(Ink {
+                    glyph: GlyphId(35),
+                    fg: ColorId(1),
+                }),
+                bg: None,
+            },
+        );
+        grid.set(
+            1,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(0)),
+            },
+        );
+        Document::from_parts(DocumentParts {
+            cols: 2,
+            rows: 1,
+            palette: Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]),
+            font,
+            layers: vec![Layer {
+                name: "Layer 1".to_owned(),
+                visible: true,
+                locked: false,
+            }],
+            frames: vec![Frame { duration_ms: 100 }],
+            cels: vec![grid],
+            tags: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn writes_the_documented_text() {
+        assert_eq!(write_project(&tiny()), TINY);
+    }
+
+    #[test]
+    fn reads_the_documented_text() {
+        assert_eq!(read_project(TINY), Ok(tiny()));
+    }
+
+    #[test]
+    fn round_trips_layers_frames_tags_and_odd_names() {
+        let mut doc = tiny();
+        doc.add_layer(" Shadow  layer ");
+        doc.add_frame(250);
+        let top = doc.layer_mut(1).unwrap();
+        top.visible = false;
+        top.locked = true;
+        let full = Cell {
+            ink: Some(Ink {
+                glyph: GlyphId(35),
+                fg: ColorId(0),
+            }),
+            bg: Some(ColorId(1)),
+        };
+        doc.cel_mut(1, 1).unwrap().set(1, 0, full);
+        doc.tags.push(Tag {
+            name: "walk cycle".to_owned(),
+            from: 0,
+            to: 1,
+        });
+        doc.tags.push(Tag {
+            name: String::new(),
+            from: 1,
+            to: 1,
+        });
+        assert_eq!(read_project(&write_project(&doc)), Ok(doc));
+    }
+
+    #[test]
+    fn accepts_windows_line_endings_and_a_bom() {
+        let windows = format!("\u{feff}{}", TINY.replace('\n', "\r\n"));
+        assert_eq!(read_project(&windows), Ok(tiny()));
+    }
+
+    #[test]
+    fn rejects_bad_files_with_the_line_number() {
+        let cases: Vec<(String, Option<usize>, &str)> = vec![
+            (String::new(), Some(1), "not an Asciitect project file"),
+            (
+                "hello world\n".to_owned(),
+                Some(1),
+                "not an Asciitect project file",
+            ),
+            ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
+            (
+                TINY.replace("asciitect 1", "asciitect 2"),
+                Some(1),
+                "newer version",
+            ),
+            (
+                TINY.replace("canvas 2 1", "canvas 999999999 999999999"),
+                Some(2),
+                "canvas must be",
+            ),
+            (
+                TINY.replace("canvas 2 1", "canvas 0 1"),
+                Some(2),
+                "canvas must be",
+            ),
+            (
+                TINY.replace("  ffffff", "  fffffg"),
+                Some(5),
+                "is not a color",
+            ),
+            (
+                TINY.replace("layer visible", "layer shown"),
+                Some(11),
+                "expected `layer",
+            ),
+            (
+                TINY.split("frames").next().unwrap().to_owned(),
+                Some(12),
+                "expected `frames`",
+            ),
+            (
+                TINY.replace("cel 0 0", "cel 1 0"),
+                Some(15),
+                "expected `cel 0 0`",
+            ),
+            (
+                TINY.replace("35:1:-", "36:1:-"),
+                Some(16),
+                "unknown glyph 36",
+            ),
+            (
+                TINY.replace("35:1:-", "35:7:-"),
+                Some(16),
+                "unknown color 7",
+            ),
+            (TINY.replace("-:-:0", "-:-:9"), Some(16), "unknown color 9"),
+            (
+                TINY.replace(" -:-:0", ""),
+                Some(16),
+                "expected 2 cells, found 1",
+            ),
+            (TINY.replace("35:1:-", "35:1"), Some(16), "bad cell"),
+            (TINY.replace("35:1:-", "-:1:-"), Some(16), "bad cell"),
+            (format!("{TINY}junk\n"), Some(17), "unexpected content"),
+            (
+                TINY.replace("tags 0", "tags 1\ntag 0 5 idle"),
+                None,
+                "tag 0 does not fit",
+            ),
+            // Without layers no cel is expected, so the leftover `cel 0 0` line is extra content.
+            (
+                TINY.replace("layers 1\nlayer visible unlocked Layer 1\n", "layers 0\n"),
+                None,
+                "unexpected content",
+            ),
+        ];
+        for (text, line, needle) in cases {
+            let error = read_project(&text).unwrap_err();
+            if let Some(line) = line {
+                assert_eq!(error.line, line, "{text:?} gave {error}");
+            }
+            assert!(error.message.contains(needle), "{text:?} gave {error}");
+        }
+    }
+}

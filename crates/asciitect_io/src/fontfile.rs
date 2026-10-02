@@ -5,10 +5,7 @@ use crate::text::{FormatError, Lines, header};
 
 /// Serializes a font as a standalone `.asciifont` file.
 pub fn write_font_file(font: &Font) -> String {
-    let mut out = String::from(
-        "asciifont 1
-",
-    );
+    let mut out = String::from("asciifont 1\n");
     write_font(&mut out, font);
     out
 }
