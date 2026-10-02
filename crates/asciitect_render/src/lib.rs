@@ -1,0 +1,251 @@
+//! Turns a frame into pixels. Deterministic: the same input gives the same image.
+
+use asciitect_core::{Document, Font, Grid, Palette, Rgb};
+
+/// Largest image the renderer will allocate, in pixels.
+pub const MAX_PIXELS: u64 = 1 << 26;
+
+/// Largest integer zoom.
+pub const MAX_SCALE: u32 = 64;
+
+/// RGBA pixels, row by row, four bytes each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Renders one frame with its visible layers merged.
+pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Option<Image> {
+    render_grid(&doc.flatten(frame)?, &doc.font, &doc.palette, scale)
+}
+
+/// Renders a grid of cells. Transparent backgrounds give alpha 0;
+/// glyphs or colors that do not exist render as nothing.
+pub fn render_grid(grid: &Grid, font: &Font, palette: &Palette, scale: u32) -> Option<Image> {
+    if !(1..=MAX_SCALE).contains(&scale) {
+        return None;
+    }
+    let width = u64::from(grid.cols()) * u64::from(font.cell_w()) * u64::from(scale);
+    let height = u64::from(grid.rows()) * u64::from(font.cell_h()) * u64::from(scale);
+    if width == 0 || height == 0 || width * height > MAX_PIXELS {
+        return None;
+    }
+    let (width, height, scale) = (width as usize, height as usize, scale as usize);
+    let (glyph_w, glyph_h) = (font.cell_w() as usize, font.cell_h() as usize);
+    let cols = grid.cols() as usize;
+    let mut rgba = vec![0u8; width * height * 4];
+    for (index, cell) in grid.cells().iter().enumerate() {
+        let bg = cell.bg.and_then(|id| palette.get(id));
+        let ink = cell
+            .ink
+            .and_then(|ink| Some((font.get(ink.glyph)?, palette.get(ink.fg)?)));
+        if bg.is_none() && ink.is_none() {
+            continue;
+        }
+        let left = (index % cols) * glyph_w * scale;
+        let top = (index / cols) * glyph_h * scale;
+        for gy in 0..glyph_h {
+            for gx in 0..glyph_w {
+                let lit = ink.filter(|(glyph, _)| glyph.bits()[gy * glyph_w + gx]);
+                let Some(rgb) = lit.map(|(_, rgb)| rgb).or(bg) else {
+                    continue;
+                };
+                fill(
+                    &mut rgba,
+                    width,
+                    left + gx * scale,
+                    top + gy * scale,
+                    scale,
+                    rgb,
+                );
+            }
+        }
+    }
+    Some(Image {
+        width: width as u32,
+        height: height as u32,
+        rgba,
+    })
+}
+
+/// Paints an opaque `size` x `size` square.
+fn fill(rgba: &mut [u8], width: usize, left: usize, top: usize, size: usize, rgb: Rgb) {
+    for y in top..top + size {
+        let start = (y * width + left) * 4;
+        for pixel in rgba[start..start + size * 4].as_chunks_mut::<4>().0 {
+            *pixel = [rgb.r, rgb.g, rgb.b, 255];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asciitect_core::{Cell, ColorId, GlyphId, Ink};
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+    /// A 2x2 font whose only glyph lights the top-left and bottom-right pixels.
+    fn font() -> Font {
+        let mut font = Font::new(2, 2).unwrap();
+        font.insert(GlyphId(1), None, vec![true, false, false, true])
+            .unwrap();
+        font
+    }
+
+    fn palette() -> Palette {
+        Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)])
+    }
+
+    fn ink(glyph: u32, fg: u32) -> Option<Ink> {
+        Some(Ink {
+            glyph: GlyphId(glyph),
+            fg: ColorId(fg),
+        })
+    }
+
+    fn pixels(image: &Image) -> Vec<[u8; 4]> {
+        image.rgba.as_chunks::<4>().0.to_vec()
+    }
+
+    fn one_cell(cell: Cell, scale: u32) -> Option<Image> {
+        let mut grid = Grid::new(1, 1);
+        grid.set(0, 0, cell);
+        render_grid(&grid, &font(), &palette(), scale)
+    }
+
+    #[test]
+    fn lit_pixels_take_the_foreground_color() {
+        let image = one_cell(
+            Cell {
+                ink: ink(1, 0),
+                bg: None,
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (2, 2));
+        assert_eq!(pixels(&image), vec![RED, CLEAR, CLEAR, RED]);
+    }
+
+    #[test]
+    fn the_background_fills_unlit_pixels() {
+        let image = one_cell(
+            Cell {
+                ink: ink(1, 0),
+                bg: Some(ColorId(1)),
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(pixels(&image), vec![RED, BLUE, BLUE, RED]);
+        let image = one_cell(
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1)),
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(pixels(&image), vec![BLUE; 4]);
+    }
+
+    #[test]
+    fn cells_land_at_their_own_position() {
+        let mut grid = Grid::new(2, 1);
+        grid.set(
+            1,
+            0,
+            Cell {
+                ink: ink(1, 0),
+                bg: None,
+            },
+        );
+        let image = render_grid(&grid, &font(), &palette(), 1).unwrap();
+        assert_eq!((image.width, image.height), (4, 2));
+        assert_eq!(
+            pixels(&image),
+            vec![CLEAR, CLEAR, RED, CLEAR, CLEAR, CLEAR, CLEAR, RED]
+        );
+    }
+
+    #[test]
+    fn scale_repeats_each_pixel() {
+        let image = one_cell(
+            Cell {
+                ink: ink(1, 0),
+                bg: None,
+            },
+            2,
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        let (r, c) = (RED, CLEAR);
+        assert_eq!(
+            pixels(&image),
+            vec![r, r, c, c, r, r, c, c, c, c, r, r, c, c, r, r]
+        );
+    }
+
+    #[test]
+    fn bad_scales_and_oversized_images_are_refused() {
+        assert!(one_cell(Cell::EMPTY, 0).is_none());
+        assert!(one_cell(Cell::EMPTY, MAX_SCALE + 1).is_none());
+        assert!(one_cell(Cell::EMPTY, u32::MAX).is_none());
+        let big_font = Font::new(64, 64).unwrap();
+        assert!(render_grid(&Grid::new(1024, 1024), &big_font, &palette(), 1).is_none());
+    }
+
+    #[test]
+    fn dangling_references_render_as_nothing() {
+        let image = one_cell(
+            Cell {
+                ink: ink(99, 0),
+                bg: None,
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(pixels(&image), vec![CLEAR; 4]);
+        let image = one_cell(
+            Cell {
+                ink: ink(1, 9),
+                bg: Some(ColorId(9)),
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!(pixels(&image), vec![CLEAR; 4]);
+    }
+
+    #[test]
+    fn render_frame_flattens_the_layers() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.add_layer("Top");
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1)),
+            },
+        );
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(1, 15),
+                bg: None,
+            },
+        );
+        let white = [255, 255, 255, 255];
+        let navy = [0, 0, 170, 255];
+        let image = render_frame(&doc, 0, 1).unwrap();
+        assert_eq!(pixels(&image), vec![white, navy, navy, white]);
+        assert!(render_frame(&doc, 5, 1).is_none());
+    }
+}
