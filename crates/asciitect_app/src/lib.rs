@@ -2,6 +2,8 @@
 //! this crate turns gestures into session calls and shows the result.
 
 mod app;
+pub mod editor;
+pub mod frame;
 pub mod theme;
 pub mod view;
 
