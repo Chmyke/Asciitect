@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Cell, CellChange, ColorId, Dirty, Document, GlyphId, History, Ink, Op, Rgb, flood_cells,
-    line_cells, rect_cells,
+    Cell, CellChange, CellRect, ColorId, Dirty, Document, GlyphId, History, Ink, Op, Rgb,
+    flood_cells, line_cells, rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -38,8 +38,37 @@ impl Brush {
 }
 
 struct Drag {
+    /// The tool the gesture started with: a tool change mid-gesture must not re-route it.
+    tool: Tool,
     start: (i32, i32),
     last: (i32, i32),
+    /// The drag started inside the selection and moves it.
+    moving: bool,
+}
+
+struct Clip {
+    w: u32,
+    h: u32,
+    cells: Vec<Cell>,
+}
+
+/// Where the next typed character goes. `home_x` is the column a new line returns to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCursor {
+    pub x: i32,
+    pub y: i32,
+    home_x: i32,
+}
+
+fn rect_points(rect: CellRect) -> impl Iterator<Item = (i32, i32)> {
+    (rect.y..rect.y + rect.h)
+        .flat_map(move |y| (rect.x..rect.x + rect.w).map(move |x| (x as i32, y as i32)))
+}
+
+fn rect_contains(rect: CellRect, point: (i32, i32)) -> bool {
+    let (x, y) = (i64::from(point.0), i64::from(point.1));
+    let (left, top) = (i64::from(rect.x), i64::from(rect.y));
+    x >= left && x < left + i64::from(rect.w) && y >= top && y < top + i64::from(rect.h)
 }
 
 /// An editing session: a document, its undo history and the tool state.
@@ -52,6 +81,9 @@ pub struct Session {
     layer: usize,
     frame: usize,
     drag: Option<Drag>,
+    selection: Option<CellRect>,
+    clipboard: Option<Clip>,
+    text_cursor: Option<TextCursor>,
     revision: u64,
 }
 
@@ -84,6 +116,9 @@ impl Session {
             layer: 0,
             frame: 0,
             drag: None,
+            selection: None,
+            clipboard: None,
+            text_cursor: None,
             revision: 0,
         }
     }
@@ -127,9 +162,15 @@ impl Session {
 
     pub fn pointer_down(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
+        let moving = self.tool == Tool::Select
+            && self
+                .selection
+                .is_some_and(|rect| rect_contains(rect, point));
         self.drag = Some(Drag {
+            tool: self.tool,
             start: point,
             last: point,
+            moving,
         });
         match self.tool {
             Tool::Pencil => {
@@ -142,7 +183,23 @@ impl Session {
             }
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
-            Tool::Line | Tool::Rect | Tool::Select | Tool::Text => {}
+            Tool::Select => {
+                if !moving {
+                    self.selection = None;
+                }
+            }
+            Tool::Text => {
+                let inside = self
+                    .doc
+                    .cel(self.layer, self.frame)
+                    .is_some_and(|grid| grid.in_bounds(point.0, point.1));
+                self.text_cursor = inside.then_some(TextCursor {
+                    x: point.0,
+                    y: point.1,
+                    home_x: point.0,
+                });
+            }
+            Tool::Line | Tool::Rect => {}
         }
     }
 
@@ -152,7 +209,7 @@ impl Session {
             return;
         };
         let previous = std::mem::replace(&mut drag.last, point);
-        match self.tool {
+        match drag.tool {
             Tool::Pencil => self.paint(&line_cells(previous, point), self.brush.cell()),
             Tool::Eraser => self.paint(&line_cells(previous, point), Cell::EMPTY),
             _ => {}
@@ -164,19 +221,26 @@ impl Session {
         let Some(drag) = self.drag.take() else {
             return;
         };
-        match self.tool {
+        match drag.tool {
             Tool::Pencil | Tool::Eraser => self.history.end_group(),
             Tool::Line => self.paint(&line_cells(drag.start, point), self.brush.cell()),
             Tool::Rect => self.paint(&rect_cells(drag.start, point), self.brush.cell()),
+            Tool::Select => {
+                if drag.moving {
+                    self.move_selection(point.0 - drag.start.0, point.1 - drag.start.1);
+                } else {
+                    self.selection = self.clip_rect(drag.start, point);
+                }
+            }
             _ => {}
         }
     }
 
     /// Cells the line or rectangle being dragged would paint on release.
     pub fn preview(&self) -> Vec<(i32, i32)> {
-        match (&self.drag, self.tool) {
-            (Some(drag), Tool::Line) => line_cells(drag.start, drag.last),
-            (Some(drag), Tool::Rect) => rect_cells(drag.start, drag.last),
+        match self.drag.as_ref().map(|drag| (drag, drag.tool)) {
+            Some((drag, Tool::Line)) => line_cells(drag.start, drag.last),
+            Some((drag, Tool::Rect)) => rect_cells(drag.start, drag.last),
             _ => Vec::new(),
         }
     }
@@ -215,6 +279,161 @@ impl Session {
     /// Recolors every cell that refers to `id`.
     pub fn set_palette_color(&mut self, id: ColorId, rgb: Rgb) {
         self.commit(&Op::SetPaletteColor { id, rgb });
+    }
+
+    pub fn selection(&self) -> Option<CellRect> {
+        self.selection
+    }
+
+    pub fn select_all(&mut self) {
+        self.selection = Some(CellRect {
+            x: 0,
+            y: 0,
+            w: self.doc.cols(),
+            h: self.doc.rows(),
+        });
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn copy(&mut self) {
+        let (Some(rect), Some(grid)) = (self.selection, self.doc.cel(self.layer, self.frame))
+        else {
+            return;
+        };
+        let cells = rect_points(rect)
+            .map(|(x, y)| grid.get(x, y).unwrap_or(Cell::EMPTY))
+            .collect();
+        self.clipboard = Some(Clip {
+            w: rect.w,
+            h: rect.h,
+            cells,
+        });
+    }
+
+    pub fn cut(&mut self) {
+        self.copy();
+        self.delete_selection();
+    }
+
+    pub fn delete_selection(&mut self) {
+        let Some(rect) = self.selection else {
+            return;
+        };
+        self.write(rect_points(rect).map(|(x, y)| (x, y, Cell::EMPTY)));
+    }
+
+    /// Pastes the clipboard with its top-left corner at `(x, y)`.
+    /// Empty clipboard cells leave the canvas untouched.
+    pub fn paste(&mut self, x: i32, y: i32) {
+        let Some(clip) = self.clipboard.take() else {
+            return;
+        };
+        let (x, y) = clamp(x, y);
+        let changes: Vec<(i32, i32, Cell)> = clip
+            .cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| !cell.is_empty())
+            .map(|(index, &cell)| {
+                let (column, row) = (index as u32 % clip.w, index as u32 / clip.w);
+                (x + column as i32, y + row as i32, cell)
+            })
+            .collect();
+        self.write(changes);
+        self.selection = self.clip_rect((x, y), (x + clip.w as i32 - 1, y + clip.h as i32 - 1));
+        self.clipboard = Some(clip);
+    }
+
+    /// Moves the selected cells; what they leave behind becomes empty.
+    pub fn move_selection(&mut self, dx: i32, dy: i32) {
+        if self.locked() || (dx == 0 && dy == 0) {
+            return;
+        }
+        let (Some(rect), Some(grid)) = (self.selection, self.doc.cel(self.layer, self.frame))
+        else {
+            return;
+        };
+        let (dx, dy) = clamp(dx, dy);
+        let mut changes = Vec::new();
+        let mut moved = Vec::new();
+        for (x, y) in rect_points(rect) {
+            changes.push((x, y, Cell::EMPTY));
+            let cell = grid.get(x, y).unwrap_or(Cell::EMPTY);
+            if !cell.is_empty() {
+                moved.push((x + dx, y + dy, cell));
+            }
+        }
+        // Moved cells come last so they win over the cleared source cells.
+        changes.extend(moved);
+        self.write(changes);
+        let (x, y) = (rect.x as i32 + dx, rect.y as i32 + dy);
+        self.selection = self.clip_rect((x, y), (x + rect.w as i32 - 1, y + rect.h as i32 - 1));
+    }
+
+    pub fn text_cursor(&self) -> Option<TextCursor> {
+        self.text_cursor
+    }
+
+    /// Writes the glyph standing for `ch` at the cursor and advances.
+    /// Characters the font does not have are skipped.
+    pub fn type_char(&mut self, ch: char) {
+        let Some(cursor) = self.text_cursor else {
+            return;
+        };
+        let Some(glyph) = self.doc.font.by_char(ch) else {
+            return;
+        };
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph,
+                fg: self.brush.fg,
+            }),
+            bg: self.brush.bg,
+        };
+        self.write([(cursor.x, cursor.y, cell)]);
+        self.text_cursor = Some(TextCursor {
+            x: cursor.x.saturating_add(1),
+            ..cursor
+        });
+    }
+
+    pub fn text_newline(&mut self) {
+        if let Some(cursor) = self.text_cursor.as_mut() {
+            cursor.x = cursor.home_x;
+            cursor.y = cursor.y.saturating_add(1);
+        }
+    }
+
+    pub fn text_backspace(&mut self) {
+        let Some(cursor) = self.text_cursor else {
+            return;
+        };
+        if cursor.x <= cursor.home_x {
+            return;
+        }
+        let cursor = TextCursor {
+            x: cursor.x - 1,
+            ..cursor
+        };
+        self.write([(cursor.x, cursor.y, Cell::EMPTY)]);
+        self.text_cursor = Some(cursor);
+    }
+
+    /// The rectangle spanned by two corners, clipped to the canvas.
+    fn clip_rect(&self, a: (i32, i32), b: (i32, i32)) -> Option<CellRect> {
+        let left = a.0.min(b.0).max(0);
+        let top = a.1.min(b.1).max(0);
+        let right = a.0.max(b.0).min(self.doc.cols() as i32 - 1);
+        let bottom = a.1.max(b.1).min(self.doc.rows() as i32 - 1);
+        (left <= right && top <= bottom).then(|| CellRect {
+            x: left as u32,
+            y: top as u32,
+            w: (right - left + 1) as u32,
+            h: (bottom - top + 1) as u32,
+        })
     }
 
     fn locked(&self) -> bool {
@@ -515,5 +734,281 @@ mod tests {
         click(&mut s, 0, 0);
         assert!(s.doc().cel(0, 0).unwrap().get(0, 0).unwrap().is_empty());
         assert!(!s.doc().cel(1, 0).unwrap().get(0, 0).unwrap().is_empty());
+    }
+
+    fn put(session: &mut Session, x: i32, y: i32, glyph: u32) {
+        session.tool = Tool::Pencil;
+        session.brush.glyph = Some(GlyphId(glyph));
+        click(session, x, y);
+    }
+
+    fn glyph_at(session: &Session, x: i32, y: i32) -> Option<u32> {
+        at(session, x, y).ink.map(|ink| ink.glyph.0)
+    }
+
+    fn select(session: &mut Session, from: (i32, i32), to: (i32, i32)) {
+        session.tool = Tool::Select;
+        drag(session, from, to);
+    }
+
+    #[test]
+    fn select_drag_gives_a_normalized_clipped_rect() {
+        let mut s = session();
+        select(&mut s, (4, 3), (1, 1));
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 1,
+                y: 1,
+                w: 4,
+                h: 3
+            })
+        );
+        select(&mut s, (5, 0), (20, 20));
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 5,
+                y: 0,
+                w: 1,
+                h: 4
+            })
+        );
+        select(&mut s, (-5, -5), (-1, -1));
+        assert_eq!(s.selection(), None);
+        s.select_all();
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 0,
+                y: 0,
+                w: 6,
+                h: 4
+            })
+        );
+        s.clear_selection();
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn copy_and_paste_duplicate_a_block_and_skip_empty_cells() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        put(&mut s, 1, 1, 65);
+        put(&mut s, 4, 0, 65);
+        select(&mut s, (0, 0), (1, 1));
+        s.copy();
+        s.paste(3, 0);
+        assert_eq!(glyph_at(&s, 3, 0), Some(35));
+        assert_eq!(glyph_at(&s, 4, 1), Some(65));
+        assert_eq!(
+            glyph_at(&s, 4, 0),
+            Some(65),
+            "empty clipboard cells do not erase"
+        );
+        assert_eq!(glyph_at(&s, 0, 0), Some(35), "the source is kept");
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 3,
+                y: 0,
+                w: 2,
+                h: 2
+            })
+        );
+    }
+
+    #[test]
+    fn cut_and_delete_clear_the_selected_cells() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        put(&mut s, 1, 0, 65);
+        select(&mut s, (0, 0), (0, 0));
+        s.cut();
+        assert_eq!(glyph_at(&s, 0, 0), None);
+        s.paste(5, 3);
+        assert_eq!(glyph_at(&s, 5, 3), Some(35));
+        select(&mut s, (1, 0), (1, 0));
+        s.delete_selection();
+        assert_eq!(glyph_at(&s, 1, 0), None);
+    }
+
+    #[test]
+    fn paste_across_the_edge_is_clipped() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        put(&mut s, 1, 0, 65);
+        select(&mut s, (0, 0), (1, 0));
+        s.copy();
+        s.paste(5, 3);
+        assert_eq!(glyph_at(&s, 5, 3), Some(35));
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 5,
+                y: 3,
+                w: 1,
+                h: 1
+            })
+        );
+        s.paste(-1, 0);
+        assert_eq!(glyph_at(&s, 0, 0), Some(65));
+        s.paste(50, 50);
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn move_selection_moves_cells_and_undoes_as_one_step() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        put(&mut s, 1, 0, 65);
+        select(&mut s, (0, 0), (1, 0));
+        s.move_selection(1, 2);
+        assert_eq!(glyph_at(&s, 0, 0), None);
+        assert_eq!(glyph_at(&s, 1, 2), Some(35));
+        assert_eq!(glyph_at(&s, 2, 2), Some(65));
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 1,
+                y: 2,
+                w: 2,
+                h: 1
+            })
+        );
+        s.undo();
+        assert_eq!(glyph_at(&s, 0, 0), Some(35));
+        assert_eq!(glyph_at(&s, 1, 0), Some(65));
+        assert_eq!(glyph_at(&s, 1, 2), None);
+    }
+
+    #[test]
+    fn moving_onto_its_own_cells_keeps_every_cell() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        put(&mut s, 1, 0, 65);
+        select(&mut s, (0, 0), (1, 0));
+        s.move_selection(1, 0);
+        assert_eq!(glyph_at(&s, 0, 0), None);
+        assert_eq!(glyph_at(&s, 1, 0), Some(35));
+        assert_eq!(glyph_at(&s, 2, 0), Some(65));
+    }
+
+    #[test]
+    fn dragging_inside_the_selection_moves_it() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        select(&mut s, (0, 0), (1, 1));
+        drag(&mut s, (1, 1), (3, 2));
+        assert_eq!(glyph_at(&s, 0, 0), None);
+        assert_eq!(glyph_at(&s, 2, 1), Some(35));
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 2,
+                y: 1,
+                w: 2,
+                h: 2
+            })
+        );
+    }
+
+    #[test]
+    fn moving_off_the_canvas_drops_the_cells_and_the_selection() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        select(&mut s, (0, 0), (0, 0));
+        s.move_selection(-3, 0);
+        assert_eq!(painted(&s), 0);
+        assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn a_locked_layer_ignores_selection_edits() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        let mut doc = s.into_document();
+        doc.layer_mut(0).unwrap().locked = true;
+        let mut s = Session::new(doc);
+        select(&mut s, (0, 0), (0, 0));
+        s.move_selection(1, 0);
+        assert_eq!(
+            s.selection(),
+            Some(CellRect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1
+            })
+        );
+        s.delete_selection();
+        s.cut();
+        s.paste(2, 2);
+        s.tool = Tool::Text;
+        click(&mut s, 3, 3);
+        s.type_char('A');
+        assert_eq!(glyph_at(&s, 0, 0), Some(35));
+        assert_eq!(painted(&s), 1);
+    }
+
+    #[test]
+    fn typing_writes_glyphs_and_moves_the_cursor() {
+        let mut s = session();
+        s.brush.fg = ColorId(4);
+        s.tool = Tool::Text;
+        click(&mut s, 1, 1);
+        assert_eq!(s.text_cursor().map(|c| (c.x, c.y)), Some((1, 1)));
+        s.type_char('A');
+        s.type_char('#');
+        s.type_char('?');
+        assert_eq!(glyph_at(&s, 1, 1), Some(65));
+        assert_eq!(glyph_at(&s, 2, 1), Some(35));
+        assert_eq!(at(&s, 1, 1).ink.unwrap().fg, ColorId(4));
+        assert_eq!(
+            s.text_cursor().map(|c| (c.x, c.y)),
+            Some((3, 1)),
+            "unknown characters are skipped"
+        );
+        s.text_newline();
+        s.type_char('A');
+        assert_eq!(glyph_at(&s, 1, 2), Some(65));
+        s.text_backspace();
+        assert_eq!(glyph_at(&s, 1, 2), None);
+        s.text_backspace();
+        assert_eq!(
+            s.text_cursor().map(|c| (c.x, c.y)),
+            Some((1, 2)),
+            "backspace stops at the line start"
+        );
+    }
+
+    #[test]
+    fn typing_past_the_edge_or_without_a_cursor_is_harmless() {
+        let mut s = session();
+        s.type_char('A');
+        s.text_newline();
+        s.text_backspace();
+        assert_eq!(painted(&s), 0);
+        s.tool = Tool::Text;
+        click(&mut s, 5, 0);
+        s.type_char('A');
+        s.type_char('A');
+        assert_eq!(painted(&s), 1);
+        assert_eq!(s.text_cursor().map(|c| c.x), Some(7));
+        click(&mut s, -1, 0);
+        assert_eq!(s.text_cursor(), None);
+    }
+
+    #[test]
+    fn a_tool_change_mid_gesture_does_not_change_how_the_gesture_ends() {
+        let mut s = session();
+        s.pointer_down(0, 0);
+        s.pointer_drag(3, 0);
+        s.tool = Tool::Line;
+        s.pointer_up(5, 3);
+        assert_eq!(painted(&s), 4, "the release paints nothing extra");
+        s.undo();
+        assert_eq!(painted(&s), 0, "the stroke closed as one group");
+        assert!(!s.can_undo());
     }
 }

@@ -15,5 +15,5 @@ pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE};
 pub use grid::{Cell, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use op::{Applied, CellChange, CellRect, Dirty, Op, OpError, apply};
-pub use session::{Brush, Session, Tool};
+pub use session::{Brush, Session, TextCursor, Tool};
 pub use shape::{flood_cells, line_cells, rect_cells};
