@@ -1,0 +1,16 @@
+[package]
+name = "asciitect_cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "asciitect-cli"
+path = "src/main.rs"
+
+[dependencies]
+asciitect_core = { path = "../asciitect_core" }
+asciitect_io = { path = "../asciitect_io" }
+
+[dev-dependencies]
+tempfile = "3"
