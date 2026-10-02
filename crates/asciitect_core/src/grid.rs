@@ -1,0 +1,108 @@
+use crate::{ColorId, GlyphId};
+
+/// Largest canvas, in cells per side.
+pub const MAX_CANVAS: u32 = 1024;
+
+/// A glyph and the color that tints it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ink {
+    pub glyph: GlyphId,
+    pub fg: ColorId,
+}
+
+/// One canvas cell. `bg: None` is a transparent background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    pub ink: Option<Ink>,
+    pub bg: Option<ColorId>,
+}
+
+impl Cell {
+    pub const EMPTY: Cell = Cell {
+        ink: None,
+        bg: None,
+    };
+
+    pub fn is_empty(self) -> bool {
+        self == Self::EMPTY
+    }
+}
+
+/// A rectangle of cells. Coordinates are signed so callers can pass
+/// positions outside the canvas and get `None` back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grid {
+    cols: u32,
+    rows: u32,
+    cells: Vec<Cell>,
+}
+
+impl Grid {
+    pub fn new(cols: u32, rows: u32) -> Self {
+        Self {
+            cols,
+            rows,
+            cells: vec![Cell::EMPTY; cols as usize * rows as usize],
+        }
+    }
+
+    pub fn cols(&self) -> u32 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && (x as u32) < self.cols && (y as u32) < self.rows
+    }
+
+    pub fn get(&self, x: i32, y: i32) -> Option<Cell> {
+        self.in_bounds(x, y).then(|| self.cells[self.index(x, y)])
+    }
+
+    /// Writes a cell and returns the previous one, or `None` when out of bounds.
+    pub fn set(&mut self, x: i32, y: i32, cell: Cell) -> Option<Cell> {
+        if !self.in_bounds(x, y) {
+            return None;
+        }
+        let index = self.index(x, y);
+        Some(std::mem::replace(&mut self.cells[index], cell))
+    }
+
+    fn index(&self, x: i32, y: i32) -> usize {
+        y as usize * self.cols as usize + x as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ColorId, GlyphId};
+
+    #[test]
+    fn get_and_set_respect_bounds() {
+        let mut grid = Grid::new(3, 2);
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: GlyphId(1),
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        assert_eq!(grid.set(2, 1, cell), Some(Cell::EMPTY));
+        assert_eq!(grid.get(2, 1), Some(cell));
+        assert_eq!(grid.set(2, 1, Cell::EMPTY), Some(cell));
+        for (x, y) in [(-1, 0), (0, -1), (3, 0), (0, 2)] {
+            assert!(!grid.in_bounds(x, y));
+            assert_eq!(grid.get(x, y), None);
+            assert_eq!(grid.set(x, y, cell), None);
+        }
+        assert!(grid.cells().iter().all(|c| c.is_empty()));
+    }
+}

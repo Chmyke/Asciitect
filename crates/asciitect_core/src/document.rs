@@ -1,0 +1,434 @@
+use std::fmt;
+
+use crate::{Cell, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub duration_ms: u32,
+}
+
+/// A named range of frames, both ends included.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    pub name: String,
+    pub from: usize,
+    pub to: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocError {
+    BadCanvasSize,
+    NoLayer,
+    NoFrame,
+    CelCount,
+    CelSize,
+    UnknownGlyph(GlyphId),
+    UnknownColor(ColorId),
+    BadTag(usize),
+}
+
+impl fmt::Display for DocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadCanvasSize => write!(f, "canvas must be 1 to {MAX_CANVAS} cells per side"),
+            Self::NoLayer => write!(f, "a document needs at least one layer"),
+            Self::NoFrame => write!(f, "a document needs at least one frame"),
+            Self::CelCount => write!(f, "expected one cel per layer and frame"),
+            Self::CelSize => write!(f, "a cel does not match the canvas size"),
+            Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
+            Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
+            Self::BadTag(index) => write!(f, "tag {index} does not fit the frames"),
+        }
+    }
+}
+
+impl std::error::Error for DocError {}
+
+/// Everything needed to rebuild a document, e.g. from a file.
+pub struct DocumentParts {
+    pub cols: u32,
+    pub rows: u32,
+    pub palette: Palette,
+    pub font: Font,
+    pub layers: Vec<Layer>,
+    pub frames: Vec<Frame>,
+    /// `cels[frame * layers.len() + layer]`
+    pub cels: Vec<Grid>,
+    pub tags: Vec<Tag>,
+}
+
+/// A drawing: one grid of cells per layer and frame, one font, one palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Document {
+    cols: u32,
+    rows: u32,
+    pub palette: Palette,
+    pub font: Font,
+    /// Bottom layer first.
+    layers: Vec<Layer>,
+    frames: Vec<Frame>,
+    /// `cels[frame * layers.len() + layer]`
+    cels: Vec<Grid>,
+    pub tags: Vec<Tag>,
+}
+
+impl Document {
+    /// A blank document: one layer, one 100 ms frame, the default 16 colors.
+    pub fn new(cols: u32, rows: u32, font: Font) -> Result<Self, DocError> {
+        let valid = 1..=MAX_CANVAS;
+        if !valid.contains(&cols) || !valid.contains(&rows) {
+            return Err(DocError::BadCanvasSize);
+        }
+        Ok(Self {
+            cols,
+            rows,
+            palette: Palette::default_16(),
+            font,
+            layers: vec![Layer {
+                name: "Layer 1".to_owned(),
+                visible: true,
+                locked: false,
+            }],
+            frames: vec![Frame { duration_ms: 100 }],
+            cels: vec![Grid::new(cols, rows)],
+            tags: Vec::new(),
+        })
+    }
+
+    pub fn from_parts(parts: DocumentParts) -> Result<Self, DocError> {
+        let doc = Self {
+            cols: parts.cols,
+            rows: parts.rows,
+            palette: parts.palette,
+            font: parts.font,
+            layers: parts.layers,
+            frames: parts.frames,
+            cels: parts.cels,
+            tags: parts.tags,
+        };
+        doc.validate()?;
+        Ok(doc)
+    }
+
+    pub fn cols(&self) -> u32 {
+        self.cols
+    }
+
+    pub fn rows(&self) -> u32 {
+        self.rows
+    }
+
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    pub fn layer_mut(&mut self, layer: usize) -> Option<&mut Layer> {
+        self.layers.get_mut(layer)
+    }
+
+    pub fn frames(&self) -> &[Frame] {
+        &self.frames
+    }
+
+    pub fn cel(&self, layer: usize, frame: usize) -> Option<&Grid> {
+        self.cel_index(layer, frame).map(|i| &self.cels[i])
+    }
+
+    pub fn cel_mut(&mut self, layer: usize, frame: usize) -> Option<&mut Grid> {
+        self.cel_index(layer, frame).map(|i| &mut self.cels[i])
+    }
+
+    fn cel_index(&self, layer: usize, frame: usize) -> Option<usize> {
+        (layer < self.layers.len() && frame < self.frames.len())
+            .then(|| frame * self.layers.len() + layer)
+    }
+
+    /// Adds an empty layer on top and returns its index.
+    pub fn add_layer(&mut self, name: &str) -> usize {
+        let old = self.layers.len();
+        let mut cels = Vec::with_capacity(self.cels.len() + self.frames.len());
+        for (index, grid) in std::mem::take(&mut self.cels).into_iter().enumerate() {
+            cels.push(grid);
+            if index % old == old - 1 {
+                cels.push(Grid::new(self.cols, self.rows));
+            }
+        }
+        self.cels = cels;
+        self.layers.push(Layer {
+            name: name.to_owned(),
+            visible: true,
+            locked: false,
+        });
+        old
+    }
+
+    /// Appends an empty frame and returns its index.
+    pub fn add_frame(&mut self, duration_ms: u32) -> usize {
+        for _ in 0..self.layers.len() {
+            self.cels.push(Grid::new(self.cols, self.rows));
+        }
+        self.frames.push(Frame { duration_ms });
+        self.frames.len() - 1
+    }
+
+    /// Merges the visible layers of a frame into one grid of cells.
+    ///
+    /// Going down from the top layer, each case keeps the first glyph met and
+    /// stops at the first opaque background: a background hides what is below it.
+    pub fn flatten(&self, frame: usize) -> Option<Grid> {
+        if frame >= self.frames.len() {
+            return None;
+        }
+        let mut out = Grid::new(self.cols, self.rows);
+        for y in 0..self.rows as i32 {
+            for x in 0..self.cols as i32 {
+                let mut cell = Cell::EMPTY;
+                for layer in (0..self.layers.len()).rev() {
+                    if !self.layers[layer].visible {
+                        continue;
+                    }
+                    let below = self.cel(layer, frame)?.get(x, y)?;
+                    if cell.ink.is_none() {
+                        cell.ink = below.ink;
+                    }
+                    if below.bg.is_some() {
+                        cell.bg = below.bg;
+                        break;
+                    }
+                }
+                out.set(x, y, cell);
+            }
+        }
+        Some(out)
+    }
+
+    /// Checks every structural invariant and every glyph and color reference.
+    pub fn validate(&self) -> Result<(), DocError> {
+        let valid = 1..=MAX_CANVAS;
+        if !valid.contains(&self.cols) || !valid.contains(&self.rows) {
+            return Err(DocError::BadCanvasSize);
+        }
+        if self.layers.is_empty() {
+            return Err(DocError::NoLayer);
+        }
+        if self.frames.is_empty() {
+            return Err(DocError::NoFrame);
+        }
+        if self.cels.len() != self.layers.len() * self.frames.len() {
+            return Err(DocError::CelCount);
+        }
+        for grid in &self.cels {
+            if grid.cols() != self.cols || grid.rows() != self.rows {
+                return Err(DocError::CelSize);
+            }
+            for cell in grid.cells() {
+                if let Some(ink) = cell.ink {
+                    if !self.font.contains(ink.glyph) {
+                        return Err(DocError::UnknownGlyph(ink.glyph));
+                    }
+                    if !self.palette.contains(ink.fg) {
+                        return Err(DocError::UnknownColor(ink.fg));
+                    }
+                }
+                if let Some(bg) = cell.bg
+                    && !self.palette.contains(bg)
+                {
+                    return Err(DocError::UnknownColor(bg));
+                }
+            }
+        }
+        for (index, tag) in self.tags.iter().enumerate() {
+            if tag.from > tag.to || tag.to >= self.frames.len() {
+                return Err(DocError::BadTag(index));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Ink;
+
+    fn font() -> Font {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(1), Some('a'), vec![true]).unwrap();
+        font.insert(GlyphId(2), Some('b'), vec![true]).unwrap();
+        font
+    }
+
+    fn ink(glyph: u32) -> Option<Ink> {
+        Some(Ink {
+            glyph: GlyphId(glyph),
+            fg: ColorId(15),
+        })
+    }
+
+    #[test]
+    fn new_document_has_one_layer_and_one_frame() {
+        let doc = Document::new(4, 3, font()).unwrap();
+        assert_eq!((doc.cols(), doc.rows()), (4, 3));
+        assert_eq!(doc.layers().len(), 1);
+        assert_eq!(doc.frames(), &[Frame { duration_ms: 100 }]);
+        assert_eq!(doc.palette.len(), 16);
+        assert!(doc.cel(0, 0).is_some());
+        assert!(doc.cel(1, 0).is_none());
+        assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn new_rejects_bad_canvas_sizes() {
+        assert_eq!(
+            Document::new(0, 3, font()).unwrap_err(),
+            DocError::BadCanvasSize
+        );
+        assert_eq!(
+            Document::new(3, MAX_CANVAS + 1, font()).unwrap_err(),
+            DocError::BadCanvasSize
+        );
+    }
+
+    #[test]
+    fn add_layer_keeps_existing_cels_in_place() {
+        let mut doc = Document::new(2, 1, font()).unwrap();
+        doc.add_frame(50);
+        let marked = Cell {
+            ink: ink(1),
+            bg: None,
+        };
+        doc.cel_mut(0, 1).unwrap().set(1, 0, marked);
+        assert_eq!(doc.add_layer("Top"), 1);
+        assert_eq!(doc.cel(0, 1).unwrap().get(1, 0), Some(marked));
+        assert_eq!(doc.cel(1, 1).unwrap().get(1, 0), Some(Cell::EMPTY));
+        assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn flatten_takes_the_top_glyph_and_the_first_background() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.add_layer("Top");
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(1),
+                bg: Some(ColorId(4)),
+            },
+        );
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(2),
+                bg: None,
+            },
+        );
+        let flat = doc.flatten(0).unwrap();
+        assert_eq!(
+            flat.get(0, 0),
+            Some(Cell {
+                ink: ink(2),
+                bg: Some(ColorId(4))
+            })
+        );
+    }
+
+    #[test]
+    fn flatten_hides_glyphs_under_an_opaque_background() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.add_layer("Top");
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(1),
+                bg: None,
+            },
+        );
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(2)),
+            },
+        );
+        let flat = doc.flatten(0).unwrap();
+        assert_eq!(
+            flat.get(0, 0),
+            Some(Cell {
+                ink: None,
+                bg: Some(ColorId(2))
+            })
+        );
+    }
+
+    #[test]
+    fn flatten_skips_hidden_layers_and_unknown_frames() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.add_layer("Top");
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(1),
+                bg: None,
+            },
+        );
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(2),
+                bg: None,
+            },
+        );
+        doc.layer_mut(1).unwrap().visible = false;
+        assert_eq!(
+            doc.flatten(0).unwrap().get(0, 0),
+            Some(Cell {
+                ink: ink(1),
+                bg: None
+            })
+        );
+        assert!(doc.flatten(1).is_none());
+    }
+
+    #[test]
+    fn validate_catches_dangling_references_and_bad_tags() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(9),
+                bg: None,
+            },
+        );
+        assert_eq!(doc.validate(), Err(DocError::UnknownGlyph(GlyphId(9))));
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(99)),
+            },
+        );
+        assert_eq!(doc.validate(), Err(DocError::UnknownColor(ColorId(99))));
+        doc.cel_mut(0, 0).unwrap().set(0, 0, Cell::EMPTY);
+        doc.tags.push(Tag {
+            name: "idle".into(),
+            from: 0,
+            to: 3,
+        });
+        assert_eq!(doc.validate(), Err(DocError::BadTag(0)));
+    }
+}
