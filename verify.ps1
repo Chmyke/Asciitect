@@ -11,7 +11,7 @@ try {
     cargo test --workspace --locked
     if ($LASTEXITCODE -ne 0) { exit 1 }
     # The headless crates must stay portable to the browser.
-    cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render
+    cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render -p asciitect_io
     if ($LASTEXITCODE -ne 0) { exit 1 }
     Write-Output 'PASS'
 } finally { Pop-Location }
