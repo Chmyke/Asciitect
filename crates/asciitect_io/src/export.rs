@@ -1,0 +1,96 @@
+use std::fmt;
+
+use asciitect_core::Document;
+use asciitect_render::{Image, MAX_SCALE, render_frame};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportError {
+    NoSuchFrame,
+    BadScale,
+    TooLarge,
+    Encode(String),
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchFrame => write!(f, "no such frame"),
+            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
+            Self::TooLarge => write!(f, "the image would be too large; lower the scale"),
+            Self::Encode(message) => write!(f, "PNG encoding failed: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {}
+
+/// Encodes RGBA pixels as a PNG file.
+pub fn encode_png(image: &Image) -> Result<Vec<u8>, ExportError> {
+    let encode = |e: png::EncodingError| ExportError::Encode(e.to_string());
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(encode)?;
+    writer.write_image_data(&image.rgba).map_err(encode)?;
+    writer.finish().map_err(encode)?;
+    Ok(bytes)
+}
+
+/// Renders one frame, layers merged, as a PNG file. Transparent backgrounds stay transparent.
+pub fn export_png(doc: &Document, frame: usize, scale: u32) -> Result<Vec<u8>, ExportError> {
+    if frame >= doc.frames().len() {
+        return Err(ExportError::NoSuchFrame);
+    }
+    if !(1..=MAX_SCALE).contains(&scale) {
+        return Err(ExportError::BadScale);
+    }
+    let image = render_frame(doc, frame, scale).ok_or(ExportError::TooLarge)?;
+    encode_png(&image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::default_font;
+
+    fn decode(bytes: &[u8]) -> Image {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgba).unwrap();
+        rgba.truncate(info.buffer_size());
+        Image {
+            width: info.width,
+            height: info.height,
+            rgba,
+        }
+    }
+
+    #[test]
+    fn a_png_decodes_back_to_the_same_pixels() {
+        let image = Image {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
+        };
+        let bytes = encode_png(&image).unwrap();
+        assert_eq!(&bytes[..4], &[0x89, b'P', b'N', b'G']);
+        assert_eq!(decode(&bytes), image);
+    }
+
+    #[test]
+    fn export_reports_what_cannot_be_rendered() {
+        let doc = Document::new(2, 2, default_font()).unwrap();
+        assert_eq!(decode(&export_png(&doc, 0, 3).unwrap()).width, 48);
+        assert_eq!(
+            export_png(&doc, 1, 1).unwrap_err(),
+            ExportError::NoSuchFrame
+        );
+        assert_eq!(export_png(&doc, 0, 0).unwrap_err(), ExportError::BadScale);
+        assert_eq!(export_png(&doc, 0, 65).unwrap_err(), ExportError::BadScale);
+        let huge = Document::new(1024, 1024, default_font()).unwrap();
+        assert_eq!(export_png(&huge, 0, 2).unwrap_err(), ExportError::TooLarge);
+    }
+}

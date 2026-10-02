@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
+asciitect_render = { path = "../asciitect_render" }
+png = "0.18.1"
 
 [dev-dependencies]
 font8x8 = "0.3.1"
