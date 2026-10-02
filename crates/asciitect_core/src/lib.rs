@@ -6,6 +6,7 @@ mod font;
 mod grid;
 mod history;
 mod op;
+mod shape;
 
 pub use color::{ColorId, Palette, Rgb};
 pub use document::{DocError, Document, DocumentParts, Frame, Layer, Tag};
@@ -13,3 +14,4 @@ pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE};
 pub use grid::{Cell, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use op::{Applied, CellChange, CellRect, Dirty, Op, OpError, apply};
+pub use shape::{flood_cells, line_cells, rect_cells};
