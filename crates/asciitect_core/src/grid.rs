@@ -28,6 +28,15 @@ impl Cell {
     }
 }
 
+/// A rectangle of the canvas, in cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellRect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
 /// A rectangle of cells. Coordinates are signed so callers can pass
 /// positions outside the canvas and get `None` back.
 #[derive(Clone, Debug, PartialEq, Eq)]

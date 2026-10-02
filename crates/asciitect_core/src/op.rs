@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Cell, ColorId, Document, GlyphId, Rgb};
+use crate::{Cell, CellRect, ColorId, Document, GlyphId, Rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellChange {
@@ -20,14 +20,6 @@ pub enum Op {
     },
     /// Replaces a palette entry, recoloring every cell that refers to it.
     SetPaletteColor { id: ColorId, rgb: Rgb },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CellRect {
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
 }
 
 /// The part of the canvas an edit touched.

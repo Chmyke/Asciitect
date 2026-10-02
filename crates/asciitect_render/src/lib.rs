@@ -1,6 +1,6 @@
 //! Turns a frame into pixels. Deterministic: the same input gives the same image.
 
-use asciitect_core::{Document, Font, Grid, Palette, Rgb};
+use asciitect_core::{CellRect, Document, Font, Grid, Palette, Rgb};
 
 /// Largest image the renderer will allocate, in pixels.
 pub const MAX_PIXELS: u64 = 1 << 26;
@@ -19,6 +19,16 @@ pub struct Image {
 /// Renders one frame with its visible layers merged.
 pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Option<Image> {
     render_grid(&doc.flatten(frame)?, &doc.font, &doc.palette, scale)
+}
+
+/// Renders one rectangle of a frame, layers merged: what an edit touched, not the whole canvas.
+pub fn render_region(doc: &Document, frame: usize, rect: CellRect, scale: u32) -> Option<Image> {
+    render_grid(
+        &doc.flatten_rect(frame, rect)?,
+        &doc.font,
+        &doc.palette,
+        scale,
+    )
 }
 
 /// Renders a grid of cells. Transparent backgrounds give alpha 0;
@@ -247,5 +257,54 @@ mod tests {
         let image = render_frame(&doc, 0, 1).unwrap();
         assert_eq!(pixels(&image), vec![white, navy, navy, white]);
         assert!(render_frame(&doc, 5, 1).is_none());
+    }
+
+    fn crop(image: &Image, left: u32, top: u32, width: u32, height: u32) -> Image {
+        let mut rgba = Vec::new();
+        for y in top..top + height {
+            let start = ((y * image.width + left) * 4) as usize;
+            rgba.extend_from_slice(&image.rgba[start..start + (width * 4) as usize]);
+        }
+        Image {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    #[test]
+    fn a_region_is_the_same_pixels_as_that_part_of_the_frame() {
+        let mut doc = Document::new(3, 2, font()).unwrap();
+        let framed = Cell {
+            ink: ink(1, 12),
+            bg: Some(ColorId(1)),
+        };
+        doc.cel_mut(0, 0).unwrap().set(1, 0, framed);
+        let bare = Cell {
+            ink: ink(1, 14),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(2, 1, bare);
+        let full = render_frame(&doc, 0, 3).unwrap();
+        let rect = CellRect {
+            x: 1,
+            y: 0,
+            w: 2,
+            h: 2,
+        };
+        let region = render_region(&doc, 0, rect, 3).unwrap();
+        assert_eq!((region.width, region.height), (12, 12));
+        assert_eq!(region, crop(&full, 6, 0, 12, 12));
+        let outside = CellRect {
+            x: 2,
+            y: 0,
+            w: 2,
+            h: 1,
+        };
+        assert!(
+            render_region(&doc, 0, outside, 1).is_none(),
+            "outside the canvas"
+        );
+        assert!(render_region(&doc, 1, rect, 1).is_none(), "no such frame");
     }
 }

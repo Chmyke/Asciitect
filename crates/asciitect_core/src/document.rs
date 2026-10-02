@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Cell, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
+use crate::{Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
@@ -183,18 +183,35 @@ impl Document {
     /// Going down from the top layer, each case keeps the first glyph met and
     /// stops at the first opaque background: a background hides what is below it.
     pub fn flatten(&self, frame: usize) -> Option<Grid> {
-        if frame >= self.frames.len() {
+        let canvas = CellRect {
+            x: 0,
+            y: 0,
+            w: self.cols,
+            h: self.rows,
+        };
+        self.flatten_rect(frame, canvas)
+    }
+
+    /// `flatten` for one rectangle of the canvas. `None` when the frame does not
+    /// exist, or the rectangle is empty or reaches outside the canvas.
+    pub fn flatten_rect(&self, frame: usize, rect: CellRect) -> Option<Grid> {
+        let inside = rect.w > 0
+            && rect.h > 0
+            && u64::from(rect.x) + u64::from(rect.w) <= u64::from(self.cols)
+            && u64::from(rect.y) + u64::from(rect.h) <= u64::from(self.rows);
+        if frame >= self.frames.len() || !inside {
             return None;
         }
-        let mut out = Grid::new(self.cols, self.rows);
-        for y in 0..self.rows as i32 {
-            for x in 0..self.cols as i32 {
+        let mut out = Grid::new(rect.w, rect.h);
+        for y in 0..rect.h as i32 {
+            for x in 0..rect.w as i32 {
+                let (source_x, source_y) = (rect.x as i32 + x, rect.y as i32 + y);
                 let mut cell = Cell::EMPTY;
                 for layer in (0..self.layers.len()).rev() {
                     if !self.layers[layer].visible {
                         continue;
                     }
-                    let below = self.cel(layer, frame)?.get(x, y)?;
+                    let below = self.cel(layer, frame)?.get(source_x, source_y)?;
                     if cell.ink.is_none() {
                         cell.ink = below.ink;
                     }
@@ -430,5 +447,99 @@ mod tests {
             to: 3,
         });
         assert_eq!(doc.validate(), Err(DocError::BadTag(0)));
+    }
+
+    #[test]
+    fn flatten_rect_matches_the_same_part_of_the_full_flatten() {
+        let mut doc = Document::new(4, 3, font()).unwrap();
+        doc.add_layer("Top");
+        for (layer, x, y, glyph, bg) in [
+            (0, 1, 1, 1, Some(4)),
+            (1, 2, 1, 2, None),
+            (0, 2, 1, 1, Some(2)),
+            (1, 3, 2, 2, Some(5)),
+        ] {
+            let cell = Cell {
+                ink: ink(glyph),
+                bg: bg.map(ColorId),
+            };
+            doc.cel_mut(layer, 0).unwrap().set(x, y, cell);
+        }
+        let full = doc.flatten(0).unwrap();
+        let rect = CellRect {
+            x: 1,
+            y: 1,
+            w: 3,
+            h: 2,
+        };
+        let part = doc.flatten_rect(0, rect).unwrap();
+        assert_eq!((part.cols(), part.rows()), (3, 2));
+        for y in 0..2 {
+            for x in 0..3 {
+                assert_eq!(part.get(x, y), full.get(x + 1, y + 1), "({x}, {y})");
+            }
+        }
+        let merged = Cell {
+            ink: ink(2),
+            bg: Some(ColorId(2)),
+        };
+        assert_eq!(
+            part.get(1, 0),
+            Some(merged),
+            "top glyph over the lower background"
+        );
+    }
+
+    #[test]
+    fn flatten_rect_refuses_what_is_not_on_the_canvas() {
+        let doc = Document::new(4, 3, font()).unwrap();
+        let one = CellRect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        };
+        assert!(doc.flatten_rect(1, one).is_none(), "no such frame");
+        for rect in [
+            CellRect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 1,
+            },
+            CellRect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 0,
+            },
+            CellRect {
+                x: 3,
+                y: 0,
+                w: 2,
+                h: 1,
+            },
+            CellRect {
+                x: 0,
+                y: 2,
+                w: 1,
+                h: 2,
+            },
+            CellRect {
+                x: u32::MAX,
+                y: 0,
+                w: 2,
+                h: 1,
+            },
+        ] {
+            assert!(doc.flatten_rect(0, rect).is_none(), "{rect:?}");
+        }
+        let corner = CellRect {
+            x: 3,
+            y: 2,
+            w: 1,
+            h: 1,
+        };
+        assert!(doc.flatten_rect(0, corner).is_some());
     }
 }
