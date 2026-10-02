@@ -49,6 +49,19 @@ fn check(file: &str) -> Result<String, String> {
     ))
 }
 
+/// Rendering must never replace the project it reads.
+fn refuse_to_overwrite_input(file: &str, out: &str) -> Result<(), String> {
+    let same = match (std::fs::canonicalize(file), std::fs::canonicalize(out)) {
+        (Ok(input), Ok(output)) => input == output,
+        // `out` does not exist yet (or cannot be resolved): it cannot be the input.
+        _ => false,
+    };
+    if same {
+        return Err(format!("{out}: refusing to overwrite the input project"));
+    }
+    Ok(())
+}
+
 fn render(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let mut frame = 0usize;
     let mut scale = 1u32;
@@ -65,6 +78,7 @@ fn render(file: &str, out: &str, options: &[String]) -> Result<String, String> {
         }
     }
     let doc = load(file)?;
+    refuse_to_overwrite_input(file, out)?;
     let png = export_png(&doc, frame, scale).map_err(|e| e.to_string())?;
     std::fs::write(out, png).map_err(|e| format!("{out}: {e}"))?;
     Ok(format!("wrote {out}"))

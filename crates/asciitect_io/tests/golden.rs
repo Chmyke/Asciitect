@@ -1,4 +1,4 @@
-//! Pixel-exact reference image. Regenerate with ASCIITECT_BLESS=1 after an
+//! Pixel-exact reference image. Regenerate with ASCIITECT_BLESS=1 (exactly "1") after an
 //! intended rendering change, then look at the image before committing it.
 
 use std::path::Path;
@@ -45,7 +45,7 @@ fn decode(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
 fn sample_matches_the_reference_image() {
     let rendered = export_png(&sample(), 0, 4).unwrap();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/sample.png");
-    if std::env::var_os("ASCIITECT_BLESS").is_some() {
+    if std::env::var("ASCIITECT_BLESS").is_ok_and(|value| value == "1") {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &rendered).unwrap();
     }

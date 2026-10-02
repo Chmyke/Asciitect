@@ -4,6 +4,8 @@ Push-Location $PSScriptRoot
 try {
     # PITFALL: never run cargo from Git Bash on Windows; its link.exe shadows MSVC.
     . (Join-Path $PSScriptRoot 'scripts/toolchain.ps1')
+    # Never let a stray bless flag rewrite the golden reference during verification.
+    if (Test-Path Env:ASCIITECT_BLESS) { Remove-Item Env:ASCIITECT_BLESS }
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo clippy --workspace --all-targets --locked -- -D warnings

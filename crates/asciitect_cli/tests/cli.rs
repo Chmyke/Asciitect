@@ -115,3 +115,18 @@ fn bad_usage_prints_the_usage() {
         assert!(stderr(&output).contains("usage:"), "{args:?}");
     }
 }
+
+#[test]
+fn render_refuses_to_overwrite_its_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = project(dir.path());
+    let output = cli(&["render", &file, &file]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("refusing to overwrite"),
+        "{}",
+        stderr(&output)
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("asciitect 1"), "the project is untouched");
+}

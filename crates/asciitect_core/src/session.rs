@@ -162,6 +162,10 @@ impl Session {
 
     pub fn pointer_down(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
+        // A previous gesture whose release was lost must not keep its history group open.
+        if self.drag.take().is_some() {
+            self.history.end_group();
+        }
         let moving = self.tool == Tool::Select
             && self
                 .selection
@@ -689,16 +693,45 @@ mod tests {
         let mut s = session();
         drag(&mut s, (-3, 1), (9, 1));
         assert_eq!(painted(&s), 6);
+        let revision = s.revision();
         s.tool = Tool::Line;
+        // The clamped diagonal crosses the canvas on y = x: (0,0) to (3,3),
+        // of which (1,1) was already painted by the first stroke.
         drag(&mut s, (i32::MIN, i32::MIN), (i32::MAX, i32::MAX));
+        let after_line = painted(&s);
+        assert_eq!(after_line, 9);
+        assert!(
+            s.revision() > revision,
+            "the line painted inside the canvas"
+        );
+        let revision = s.revision();
         s.tool = Tool::Rect;
         drag(&mut s, (-100, -100), (100, 100));
+        assert_eq!(
+            painted(&s),
+            after_line,
+            "the outline lies outside the canvas"
+        );
+        assert_eq!(s.revision(), revision, "nothing was painted");
         s.tool = Tool::Fill;
         click(&mut s, -1, -1);
+        assert_eq!(painted(&s), after_line);
+        assert_eq!(
+            s.revision(),
+            revision,
+            "a fill outside the canvas does nothing"
+        );
         s.tool = Tool::Picker;
         click(&mut s, 99, 99);
+        assert_eq!(
+            s.revision(),
+            revision,
+            "picking outside the canvas does nothing"
+        );
         s.pointer_drag(1, 1);
         s.pointer_up(1, 1);
+        assert_eq!(painted(&s), after_line);
+        assert_eq!(s.revision(), revision, "a stray release does nothing");
     }
 
     #[test]
@@ -1010,5 +1043,20 @@ mod tests {
         s.undo();
         assert_eq!(painted(&s), 0, "the stroke closed as one group");
         assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn a_lost_pointer_up_does_not_merge_later_edits_into_the_stroke() {
+        let mut s = session();
+        s.pointer_down(0, 0);
+        s.pointer_drag(2, 0);
+        // No pointer_up: the stroke is abandoned and a new gesture starts.
+        s.tool = Tool::Fill;
+        s.brush.glyph = Some(GlyphId(65));
+        click(&mut s, 5, 3);
+        s.undo();
+        assert_eq!(painted(&s), 3, "only the fill is reverted");
+        assert_eq!(at(&s, 0, 0).ink.unwrap().glyph, GlyphId(35));
+        assert!(at(&s, 5, 3).is_empty());
     }
 }

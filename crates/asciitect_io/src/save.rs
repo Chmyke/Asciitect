@@ -146,10 +146,12 @@ mod tests {
     fn recovery_lists_only_project_files() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("notes.txt"), "x").unwrap();
-        fs::write(dir.path().join("a.asciitect.tmp"), "x").unwrap();
+        fs::write(dir.path().join("b.asciitect.tmp"), "x").unwrap();
         let recovery = Recovery::new(dir.path());
         recovery.store("a", "x").unwrap();
-        assert_eq!(recovery.list().len(), 1);
+        let listed = recovery.list();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].ends_with("a.asciitect"), "{listed:?}");
     }
 
     #[test]
