@@ -66,10 +66,10 @@ glyphes multicolores, scripts, mode tuilé, opacité et modes de fusion des calq
 - **Couleurs par référence.** Une cellule désigne une entrée de la palette du document. La
   palette n'a pas de taille limite : choisir une couleur libre l'y ajoute. Modifier une
   entrée recolore donc tout le dessin, comme retoucher un glyphe le redessine.
-- **Aplatissement par cellule.** Pour chaque case, le glyphe visible est celui du calque le
-  plus haut qui en a un, et le fond visible est le premier fond non transparent en
-  descendant. L'image aplatie reste ainsi une grille de cellules : c'est ce qui garde
-  l'export en texte possible.
+- **Aplatissement par cellule.** Pour chaque case, en descendant depuis le calque le plus
+  haut : on garde le premier glyphe rencontré, et on s'arrête au premier fond non
+  transparent, qui cache tout ce qui est dessous. L'image aplatie reste ainsi une grille de
+  cellules : c'est ce qui garde l'export en texte possible.
 - Calques (nom, visible, verrouillé), frames (durée en millisecondes), une grille de
   cellules par couple calque × frame, tags (nom, première et dernière frame).
 
@@ -170,7 +170,8 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 | 4. Exports | GIF, planche de sprites, texte brut | Le GIF exporté, relu, redonne les frames du document |
 | 5. Publication | Version web, installateur, page du site, édition des raccourcis | Le logiciel se télécharge et s'essaie depuis le site |
 
-**Détail du lot 1.**
+**Détail du lot 1.** Il se fait en deux plans : 1a, tout ce qui ne dépend pas de l'interface
+(`docs/superpowers/plans/2026-10-02-lot1a-socle-sans-interface.md`), puis 1b, l'application.
 - Une police intégrée, dans le format natif, dont la licence autorise la redistribution et
   la modification ; la licence est vérifiée avant de l'embarquer.
 - L'interface montre un calque et une frame ; le modèle en porte déjà plusieurs.
