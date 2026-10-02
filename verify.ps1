@@ -12,8 +12,12 @@ try {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo test --workspace --locked
     if ($LASTEXITCODE -ne 0) { exit 1 }
-    # The headless crates must stay portable to the browser.
-    cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render -p asciitect_io
+    # Everything but the command line must stay portable to the browser.
+    $targets = rustup target list --installed
+    if ($targets -notcontains 'wasm32-unknown-unknown') {
+        throw 'Missing Rust target: run rustup target add wasm32-unknown-unknown'
+    }
+    cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render -p asciitect_io -p asciitect_app
     if ($LASTEXITCODE -ne 0) { exit 1 }
     Write-Output 'PASS'
 } finally { Pop-Location }
