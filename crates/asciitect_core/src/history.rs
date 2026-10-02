@@ -70,12 +70,20 @@ impl History {
         let mut reverse = Vec::with_capacity(group.len());
         for op in group.iter().rev() {
             // Recorded inverses were produced by `apply`, so they fit the state they restore.
-            if let Ok(applied) = apply(doc, op) {
-                dirty = dirty.union(applied.dirty);
-                reverse.push(applied.inverse);
+            // A failure here is a broken invariant: loud in development, skipped in release.
+            match apply(doc, op) {
+                Ok(applied) => {
+                    dirty = dirty.union(applied.dirty);
+                    reverse.push(applied.inverse);
+                }
+                Err(error) => {
+                    debug_assert!(false, "recorded inverse no longer applies: {error}");
+                }
             }
         }
-        to.push(reverse);
+        if !reverse.is_empty() {
+            to.push(reverse);
+        }
         dirty
     }
 }
@@ -171,6 +179,37 @@ mod tests {
         fresh.begin_group();
         fresh.end_group();
         assert!(!fresh.can_undo());
+    }
+
+    #[test]
+    fn a_group_writing_the_same_cell_twice_keeps_its_order() {
+        let mut doc = doc();
+        let mut history = History::new();
+        let blank = doc.clone();
+        let bg_only = Cell {
+            ink: None,
+            bg: Some(ColorId(1)),
+        };
+        let overwrite = Op::SetCells {
+            layer: 0,
+            frame: 0,
+            changes: vec![CellChange {
+                x: 0,
+                y: 0,
+                cell: bg_only,
+            }],
+        };
+        history.begin_group();
+        history.apply(&mut doc, &put(0)).unwrap();
+        history.apply(&mut doc, &overwrite).unwrap();
+        history.end_group();
+        let full = doc.clone();
+        assert_eq!(full.cel(0, 0).unwrap().get(0, 0), Some(bg_only));
+
+        history.undo(&mut doc);
+        assert_eq!(doc, blank);
+        history.redo(&mut doc);
+        assert_eq!(doc, full);
     }
 
     #[test]
