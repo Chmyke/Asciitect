@@ -1,9 +1,10 @@
-//! The color column: the brush preview, its two color wells and the document palette.
+//! The color column: the document palette, the brush preview, its two color wells and the
+//! color picker.
 
 use asciitect_core::{ColorId, Rgb, Session, Well};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Rect, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
-    WidgetInfo, WidgetType, vec2,
+    self, Align2, Color32, CursorIcon, Key, Rect, Response, RichText, Sense, Stroke, StrokeKind,
+    TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, color_picker, vec2,
 };
 
 use crate::bars::action_button;
@@ -28,6 +29,12 @@ const PREVIEW: f32 = 48.0;
 /// Height of a well row, in points.
 const ROW: f32 = 24.0;
 
+/// Size of the type of the picker's R, G, B row, in points.
+const PICKER_TEXT: f32 = 10.0;
+
+/// Space between the widgets of the picker's R, G, B row, in points.
+const PICKER_GAP: f32 = 2.0;
+
 /// Name of the row that makes the glyph color the one the palette changes.
 pub const WELL_GLYPH: &str = "Glyph color";
 
@@ -40,18 +47,35 @@ pub const NO_BACKGROUND: &str = "No background";
 /// Name of the square that shows what the brush paints.
 pub const BRUSH_PREVIEW: &str = "Brush preview";
 
-/// A request for the color dialog.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ColorRequest {
-    Edit(ColorId),
-    Add,
-}
+/// Name of the hex field under the color picker.
+pub const HEX_FIELD: &str = "Hex";
+
+/// Name of the block that adds the picker's color to the palette.
+pub const ADD_COLOR: &str = "Add color";
+
+/// Name of the button that keeps the swatch being edited.
+pub const EDIT_DONE: &str = "Done";
+
+/// Name of the button that gives the swatch being edited its color back.
+pub const EDIT_CANCEL: &str = "Cancel";
+
+/// Tells that a swatch is being edited, and what that does to the drawing.
+pub const EDIT_BANNER: &str = "Editing swatch — every cell using it changes";
 
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
 pub struct ColorPanel {
     /// The well a click on the palette paints.
     pub active: Well,
+    /// The color of the picker.
+    pub color: Color32,
+    /// The text of the hex field.
+    pub hex: String,
+    /// The hex field holds something that is not a color.
+    pub hex_error: bool,
+    /// The color the picker last showed or chose; the picker only follows the session when the
+    /// color it should show differs from this one.
+    synced: Option<Rgb>,
 }
 
 /// The name of a palette swatch; tests find swatches by it.
@@ -59,42 +83,49 @@ pub fn swatch_name(id: ColorId) -> String {
     format!("Color {}", id.0)
 }
 
-/// The palette, the brush preview with the swap button, then the two wells. Returns a request
-/// for the color dialog.
-pub fn show(
-    ui: &mut Ui,
-    editor: &mut Editor,
-    panel: &mut ColorPanel,
-    sheet: &mut GlyphSheet,
-) -> Option<ColorRequest> {
-    ui.weak("Colors");
-    let request = palette(ui, &mut editor.session, panel.active);
-    ui.horizontal(|ui| {
-        brush_preview(ui, editor, sheet);
-        if action_button(ui, Icon::Swap, Action::SwapColors, false, true) {
-            editor.session.swap_brush_colors();
-        }
-    });
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-        let session = &mut editor.session;
-        let full = ui.available_width();
-        well_row(ui, session, panel, Well::Glyph, full);
-        ui.horizontal(|ui| {
-            let width = full - BLOCK - ui.spacing().item_spacing.x;
-            well_row(ui, session, panel, Well::Background, width);
-            if no_background_block(ui).clicked() {
-                session.clear_background();
-            }
+/// Parses a color code: six hexadecimal digits, an initial `#` and spaces around allowed.
+pub fn parse_hex(text: &str) -> Option<Rgb> {
+    let text = text.trim();
+    Rgb::from_hex(text.strip_prefix('#').unwrap_or(text))
+}
+
+/// The palette, the brush preview with the swap button, the two wells, then the picker. In a
+/// window too short for all of it, the column scrolls.
+pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
+    egui::ScrollArea::vertical()
+        .id_salt("color_column")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.weak("Colors");
+            palette(ui, &mut editor.session, panel);
+            ui.horizontal(|ui| {
+                brush_preview(ui, editor, sheet);
+                if action_button(ui, Icon::Swap, Action::SwapColors, false, true) {
+                    editor.session.swap_brush_colors();
+                }
+            });
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                let session = &mut editor.session;
+                let full = ui.available_width();
+                well_row(ui, session, panel, Well::Glyph, full);
+                ui.horizontal(|ui| {
+                    let width = full - BLOCK - ui.spacing().item_spacing.x;
+                    well_row(ui, session, panel, Well::Background, width);
+                    if no_background_block(ui).clicked() {
+                        session.clear_background();
+                    }
+                });
+            });
+            editing(ui, &mut editor.session);
+            picker(ui, &mut editor.session, panel);
         });
-    });
-    request
 }
 
 /// The palette as a table of touching blocks: click paints the active well, right-click the
-/// background, double-click asks to edit. The "+" block, last, asks to add a color.
-fn palette(ui: &mut Ui, session: &mut Session, active: Well) -> Option<ColorRequest> {
-    let mut request = None;
+/// background, double-click edits the swatch. The "+" block, last, adds the picker's color.
+fn palette(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
+    let active = panel.active;
     let colors = session.doc().palette.colors().to_vec();
     let glyph_entry = session.brush_entry(Well::Glyph);
     let background_entry = session.brush_entry(Well::Background);
@@ -110,7 +141,9 @@ fn palette(ui: &mut Ui, session: &mut Session, active: Well) -> Option<ColorRequ
                     for index in first..(first + COLUMNS).min(blocks) {
                         let Some(&rgb) = colors.get(index) else {
                             if add_block(ui).clicked() {
-                                request = Some(ColorRequest::Add);
+                                session.finish_palette_edit();
+                                let id = session.add_color(to_rgb(panel.color));
+                                session.set_brush_color(active, id);
                             }
                             continue;
                         };
@@ -118,17 +151,18 @@ fn palette(ui: &mut Ui, session: &mut Session, active: Well) -> Option<ColorRequ
                         let response = swatch(ui, rgb, id, glyph_entry, background_entry);
                         // Two quick clicks soon after another one count as three for egui.
                         if response.double_clicked() || response.triple_clicked() {
-                            request = Some(ColorRequest::Edit(id));
+                            session.begin_palette_edit(id);
                         } else if response.clicked() {
+                            session.finish_palette_edit();
                             session.set_brush_color(active, id);
                         } else if response.secondary_clicked() {
+                            session.finish_palette_edit();
                             session.set_brush_color(Well::Background, id);
                         }
                     }
                 });
             }
         });
-    request
 }
 
 /// One palette block. The color of the glyph gets a blue inner outline, the background
@@ -173,10 +207,10 @@ fn swatch(
         })
 }
 
-/// The "+" block that asks for a new color.
+/// The "+" block that adds the picker's color to the palette.
 fn add_block(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BLOCK, BLOCK), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "+"));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, ADD_COLOR));
     if ui.is_rect_visible(rect) {
         let fill = if response.hovered() {
             theme::CARD2
@@ -194,7 +228,97 @@ fn add_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Add color")
+        .on_hover_text(ADD_COLOR)
+}
+
+/// While a swatch is edited: what is going on, the buttons that end it, and Escape.
+fn editing(ui: &mut Ui, session: &mut Session) {
+    if session.palette_edit().is_none() {
+        return;
+    }
+    ui.label(RichText::new(EDIT_BANNER).color(theme::AMBER));
+    ui.horizontal(|ui| {
+        if ui.button(EDIT_DONE).clicked() {
+            session.finish_palette_edit();
+        }
+        if ui.button(EDIT_CANCEL).clicked() {
+            session.cancel_palette_edit();
+        }
+    });
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        session.cancel_palette_edit();
+    }
+}
+
+/// The color picker and its hex field. They show the swatch being edited, else the color of
+/// the active well; a color chosen in them goes to the swatch, else to the active well.
+fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
+    let shown = match session.palette_edit() {
+        Some(id) => session.doc().palette.get(id),
+        None => session.brush_rgb(panel.active),
+    };
+    if let Some(rgb) = shown
+        && shown != panel.synced
+    {
+        show_in_picker(panel, rgb);
+    }
+    ui.scope(|ui| {
+        compact(ui);
+        if color_picker::color_picker_color32(ui, &mut panel.color, color_picker::Alpha::Opaque) {
+            let rgb = to_rgb(panel.color);
+            panel.hex = rgb.to_hex();
+            panel.hex_error = false;
+            choose(session, panel, rgb);
+        }
+    });
+    ui.horizontal(|ui| {
+        let label = ui.label(HEX_FIELD);
+        let field = TextEdit::singleline(&mut panel.hex)
+            .desired_width(ui.available_width())
+            .text_color_opt(panel.hex_error.then_some(theme::RED));
+        if ui.add(field).labelled_by(label.id).changed() {
+            match parse_hex(&panel.hex) {
+                Some(rgb) => {
+                    panel.color = to_color(rgb);
+                    panel.hex_error = false;
+                    choose(session, panel, rgb);
+                }
+                None => panel.hex_error = true,
+            }
+        }
+    });
+}
+
+/// Sizes the picker to the column: its sliders span the width, and its row of buttons and
+/// R, G, B values, which has no room to wrap, gets small type and tight spacing.
+fn compact(ui: &mut Ui) {
+    let width = ui.available_width();
+    let style = ui.style_mut();
+    style.spacing.slider_width = width;
+    style.spacing.item_spacing.x = PICKER_GAP;
+    style.spacing.button_padding = vec2(PICKER_GAP, 1.0);
+    style.spacing.interact_size.x = 0.0;
+    if let Some(font) = style.text_styles.get_mut(&TextStyle::Button) {
+        font.size = PICKER_TEXT;
+    }
+}
+
+/// Makes the picker and the hex field show `rgb`.
+fn show_in_picker(panel: &mut ColorPanel, rgb: Rgb) {
+    panel.color = to_color(rgb);
+    panel.hex = rgb.to_hex();
+    panel.hex_error = false;
+    panel.synced = Some(rgb);
+}
+
+/// Applies a color chosen in the picker.
+fn choose(session: &mut Session, panel: &mut ColorPanel, rgb: Rgb) {
+    panel.synced = Some(rgb);
+    if session.palette_edit().is_some() {
+        session.preview_palette_edit(rgb);
+    } else {
+        session.set_free_color(panel.active, rgb);
+    }
 }
 
 /// What the brush paints: the glyph in its color on its background.
@@ -316,4 +440,27 @@ fn crossed(painter: &egui::Painter, rect: Rect) {
 
 fn to_color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.r, rgb.g, rgb.b)
+}
+
+fn to_rgb(color: Color32) -> Rgb {
+    Rgb::new(color.r(), color.g(), color.b())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_hex_takes_six_digits_with_an_optional_hash() {
+        for good in ["#ABCDEF", " abcdef ", "abcdef", " #abcdef"] {
+            assert_eq!(
+                parse_hex(good),
+                Some(Rgb::new(0xab, 0xcd, 0xef)),
+                "{good:?}"
+            );
+        }
+        for bad in ["abc", "##abcdef", "12345g", "", "#", "# abcdef"] {
+            assert_eq!(parse_hex(bad), None, "{bad:?}");
+        }
+    }
 }

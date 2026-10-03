@@ -1,11 +1,9 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
-use asciitect_core::{Rgb, Well};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
-use crate::colors::ColorRequest;
 use crate::dialogs::{self, Answer, Dialog, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -63,9 +61,6 @@ impl App {
         let asked = layout::show(ui, &mut self.editor, &mut self.panels, notice);
         if let Some(action) = asked.action {
             self.perform(action);
-        }
-        if let Some(request) = asked.color {
-            self.dialog = Some(self.color_dialog(request));
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(answer) = dialogs::show(ui.ctx(), dialog)
@@ -173,17 +168,6 @@ impl App {
         }
     }
 
-    fn color_dialog(&self, request: ColorRequest) -> Dialog {
-        let session = &self.editor.session;
-        let palette = &session.doc().palette;
-        let (target, id) = match request {
-            ColorRequest::Edit(id) => (Some(id), id),
-            ColorRequest::Add => (None, session.brush.fg),
-        };
-        let rgb = palette.get(id).unwrap_or(Rgb::new(255, 255, 255));
-        Dialog::color(target, rgb)
-    }
-
     fn unsaved(&self, then: Pending) -> Dialog {
         Dialog::Unsaved {
             name: self.editor.name(),
@@ -193,17 +177,8 @@ impl App {
 
     /// Acts on what was chosen in a dialog.
     fn answer(&mut self, answer: Answer) {
-        let session = &mut self.editor.session;
         match answer {
             Answer::Cancel => {}
-            Answer::Color {
-                target: Some(id),
-                rgb,
-            } => session.set_palette_color(id, rgb),
-            Answer::Color { target: None, rgb } => {
-                let id = session.add_color(rgb);
-                session.set_brush_color(Well::Glyph, id);
-            }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),
                 Err(error) => self.fail(error.to_string()),
@@ -370,6 +345,7 @@ impl App {
     /// Saves to the document's file, asking for one when `choose` or when it has none.
     /// Returns whether the document is now saved.
     fn save(&mut self, choose: bool) -> bool {
+        self.editor.session.finish_palette_edit();
         let path = match &self.editor.path {
             Some(path) if !choose => path.clone(),
             _ => match self.picker.save_project(&self.editor.name()) {
@@ -387,6 +363,7 @@ impl App {
     }
 
     fn export(&mut self, scale: u32) {
+        self.editor.session.finish_palette_edit();
         let Some(path) = self.picker.save_png(&self.editor.name()) else {
             return;
         };

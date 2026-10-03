@@ -1,14 +1,18 @@
 mod common;
 
+use asciitect_app::App;
 use asciitect_app::colors::{
-    BRUSH_PREVIEW, NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH, swatch_name,
+    ADD_COLOR, BRUSH_PREVIEW, EDIT_CANCEL, EDIT_DONE, NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH,
+    swatch_name,
 };
+use asciitect_app::editor::Editor;
 use asciitect_app::glyphs::NO_GLYPH;
+use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
-use asciitect_core::{ColorId, Rgb, Tool, Well};
+use asciitect_core::{ColorId, Rgb, Well};
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton};
+use eframe::egui::{Event, Key, PointerButton, vec2};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
@@ -42,13 +46,20 @@ fn double_click(window: &mut Window, label: &str) {
     );
 }
 
-/// Types into the dialog's hex field and confirms.
-fn choose_hex(window: &mut Window, hex: &str) {
+/// Replaces the text of the hex field.
+fn type_hex(window: &mut Window, hex: &str) {
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
     send(window, [Event::Text(hex.into())]);
-    press(window, "OK");
+}
+
+fn shown(window: &Window, well: Well) -> Option<Rgb> {
+    window.state().editor.session.brush_rgb(well)
+}
+
+fn palette_len(window: &Window) -> usize {
+    window.state().editor.session.doc().palette.len()
 }
 
 fn color(window: &Window, id: u32) -> Rgb {
@@ -168,49 +179,173 @@ fn a_brush_without_a_glyph_still_shows_its_preview() {
 }
 
 #[test]
-fn editing_a_palette_color_recolors_the_drawing_in_one_undo_step() {
+fn the_picker_follows_the_active_well() {
     let mut window = window();
-    let ink = window.state().editor.session.brush.fg;
+    assert_eq!(window.state().panels.colors.hex, "ffffff");
+    right_click(&mut window, &swatch_name(ColorId(11)));
+    click_label(&mut window, WELL_BACKGROUND);
+    assert_eq!(
+        window.state().panels.colors.hex,
+        color(&window, 11).to_hex()
+    );
+}
+
+#[test]
+fn a_picked_color_is_free_until_the_first_stroke() {
+    let mut window = window();
+    let before = palette_len(&window);
+    type_hex(&mut window, "123456");
+    assert_eq!(
+        shown(&window, Well::Glyph),
+        Some(Rgb::new(0x12, 0x34, 0x56))
+    );
+    assert_eq!(
+        palette_len(&window),
+        before,
+        "trying a color does not grow the palette"
+    );
     click(&mut window, 2, 2);
-    double_click(&mut window, &swatch_name(ink));
-    assert!(window.state().dialog.is_some());
-    choose_hex(&mut window, "ff0000");
-    assert!(window.state().dialog.is_none());
-    assert_eq!(color(&window, ink.0), Rgb::new(255, 0, 0));
+    assert_eq!(palette_len(&window), before + 1);
+    assert_eq!(color(&window, before as u32), Rgb::new(0x12, 0x34, 0x56));
+}
+
+#[test]
+fn a_free_color_has_no_entry_until_a_block_is_chosen() {
+    let mut window = window();
+    type_hex(&mut window, "123456");
+    let session = &window.state().editor.session;
+    assert_eq!(session.brush_entry(Well::Glyph), None);
+    assert_eq!(
+        session.brush_rgb(Well::Glyph),
+        Some(Rgb::new(0x12, 0x34, 0x56))
+    );
+    press(&mut window, &swatch_name(ColorId(4)));
+    let session = &window.state().editor.session;
+    assert_eq!(session.brush_entry(Well::Glyph), Some(ColorId(4)));
+    assert_eq!(
+        session.brush_rgb(Well::Glyph),
+        session.doc().palette.get(ColorId(4))
+    );
+}
+
+#[test]
+fn the_hex_field_takes_pasted_codes_and_flags_the_rest() {
+    let mut window = window();
+    for good in ["#ABCDEF", "  abcdef  "] {
+        type_hex(&mut window, good);
+        assert_eq!(
+            shown(&window, Well::Glyph),
+            Some(Rgb::new(0xab, 0xcd, 0xef)),
+            "{good}"
+        );
+        assert!(!window.state().panels.colors.hex_error);
+        type_hex(&mut window, "000001");
+    }
+    for bad in ["abc", "12345g", "##abcdef"] {
+        type_hex(&mut window, bad);
+        assert!(window.state().panels.colors.hex_error, "{bad}");
+        assert_eq!(
+            shown(&window, Well::Glyph),
+            Some(Rgb::new(0, 0, 1)),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn plus_adds_the_picker_color_at_once() {
+    let mut window = window();
+    let before = palette_len(&window);
+    type_hex(&mut window, "123456");
+    click_label(&mut window, ADD_COLOR);
+    assert_eq!(palette_len(&window), before + 1);
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(before as u32)));
+}
+
+#[test]
+fn editing_a_swatch_recolors_live_and_is_one_undo_step() {
+    let mut window = window();
+    let white = brush(&window, Well::Glyph).unwrap();
+    click(&mut window, 2, 2);
+    double_click(&mut window, &swatch_name(white));
+    assert_eq!(window.state().editor.session.palette_edit(), Some(white));
+    assert!(window.query_by_label_contains("Editing swatch").is_some());
+    type_hex(&mut window, "ff0000");
+    assert_eq!(
+        color(&window, white.0),
+        Rgb::new(255, 0, 0),
+        "live, before Done"
+    );
+    press(&mut window, EDIT_DONE);
+    assert_eq!(window.state().editor.session.palette_edit(), None);
     window.state_mut().editor.session.undo();
-    assert_eq!(color(&window, ink.0), Rgb::new(255, 255, 255));
+    assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
     assert_eq!(
         painted(&window),
         1,
         "the cell stays, only its color changed"
     );
+    window.state_mut().editor.session.undo();
+    assert_eq!(painted(&window), 0);
+    assert!(!window.state().editor.session.can_undo());
 }
 
 #[test]
-fn a_new_color_joins_the_palette_and_becomes_the_ink() {
+fn done_without_a_change_cancel_and_escape_leave_no_undo_step() {
     let mut window = window();
-    press(&mut window, "+");
-    choose_hex(&mut window, "#123456");
-    let session = &window.state().editor.session;
-    assert_eq!(session.doc().palette.len(), 65);
-    assert_eq!(session.brush.fg, ColorId(64));
-    assert_eq!(color(&window, 64), Rgb::new(0x12, 0x34, 0x56));
-}
-
-#[test]
-fn cancel_leaves_the_palette_alone_and_keys_wait_for_the_dialog() {
-    let mut window = window();
-    press(&mut window, "+");
-    window.key_press(Key::E);
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    press(&mut window, EDIT_DONE);
+    assert!(!window.state().editor.session.can_undo());
+    double_click(&mut window, &swatch_name(white));
+    type_hex(&mut window, "ff0000");
+    press(&mut window, EDIT_CANCEL);
+    assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
+    double_click(&mut window, &swatch_name(white));
+    type_hex(&mut window, "00ff00");
+    // The first Escape leaves the hex field, the second one cancels the edit.
+    window.key_press(Key::Escape);
     window.run();
-    assert_eq!(
-        window.state().editor.session.tool,
-        Tool::Pencil,
-        "shortcuts do not reach the window behind a dialog"
-    );
-    press(&mut window, "Cancel");
-    assert!(window.state().dialog.is_none());
-    assert_eq!(window.state().editor.session.doc().palette.len(), 64);
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().editor.session.palette_edit(), None);
+    assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
+fn clicking_another_swatch_keeps_the_edit_then_acts_as_a_click() {
+    let mut window = window();
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    type_hex(&mut window, "ff0000");
+    press(&mut window, &swatch_name(ColorId(4)));
+    assert_eq!(window.state().editor.session.palette_edit(), None);
+    assert_eq!(color(&window, white.0), Rgb::new(255, 0, 0));
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(4)));
+}
+
+#[test]
+fn the_picker_fits_the_color_column() {
+    let window = window();
+    let first = window.get_by_label(&swatch_name(ColorId(0))).rect();
+    let right = first.left() + 148.0;
+    let hex = window.get_by_role(Role::TextInput).rect();
+    assert!(hex.right() <= right + 0.5, "hex field: {}", hex.right());
+    for part in window.get_all_by_role(Role::SpinButton) {
+        assert!(part.rect().right() <= right + 0.5, "{:?}", part.rect());
+    }
+}
+
+#[test]
+fn a_short_window_scrolls_the_color_column() {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    window.get_by_role(Role::TextInput).scroll_to_me();
+    window.run();
+    let hex = window.get_by_role(Role::TextInput).rect();
+    assert!(hex.bottom() <= MIN_WINDOW[1], "{}", hex.bottom());
 }
 
 #[test]

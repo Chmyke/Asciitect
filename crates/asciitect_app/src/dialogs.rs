@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use asciitect_core::{ColorId, Document, MAX_CANVAS, Rgb};
+use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::DEFAULT_FONT_CREDIT;
 use asciitect_render::MAX_SCALE;
-use eframe::egui::{self, Color32, DragValue, Id, Ui, color_picker};
+use eframe::egui::{self, DragValue, Id, Ui};
 
 use crate::editor::NEW_SIZE;
 use crate::shortcuts::{Action, describe};
@@ -22,12 +22,6 @@ pub enum Pending {
 }
 
 pub enum Dialog {
-    /// Edits a palette entry, or adds one when `target` is `None`.
-    Color {
-        target: Option<ColorId>,
-        color: Color32,
-        hex: String,
-    },
     NewDocument {
         cols: u32,
         rows: u32,
@@ -49,14 +43,6 @@ pub enum Dialog {
 }
 
 impl Dialog {
-    pub fn color(target: Option<ColorId>, rgb: Rgb) -> Self {
-        Self::Color {
-            target,
-            color: Color32::from_rgb(rgb.r, rgb.g, rgb.b),
-            hex: rgb.to_hex(),
-        }
-    }
-
     pub fn new_document() -> Self {
         Self::NewDocument {
             cols: NEW_SIZE.0,
@@ -79,10 +65,6 @@ impl Dialog {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     Cancel,
-    Color {
-        target: Option<ColorId>,
-        rgb: Rgb,
-    },
     Create {
         cols: u32,
         rows: u32,
@@ -102,7 +84,6 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     let mut answer = None;
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
         answer = match dialog {
-            Dialog::Color { target, color, hex } => color_dialog(ui, *target, color, hex),
             Dialog::NewDocument { cols, rows } => new_document(ui, cols, rows),
             Dialog::Export { scale, frame_px } => export(ui, scale, *frame_px),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
@@ -137,38 +118,6 @@ fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
         ui.add(DragValue::new(value).range(1..=max))
             .labelled_by(label.id);
     });
-}
-
-fn color_dialog(
-    ui: &mut Ui,
-    target: Option<ColorId>,
-    color: &mut Color32,
-    hex: &mut String,
-) -> Option<Answer> {
-    ui.heading(if target.is_some() {
-        "Edit color"
-    } else {
-        "New color"
-    });
-    if color_picker::color_picker_color32(ui, color, color_picker::Alpha::Opaque) {
-        *hex = to_rgb(*color).to_hex();
-    }
-    ui.horizontal(|ui| {
-        let label = ui.label("Hex");
-        let field = ui.text_edit_singleline(hex).labelled_by(label.id);
-        if field.changed()
-            && let Some(rgb) = Rgb::from_hex(hex.trim().trim_start_matches('#'))
-        {
-            *color = Color32::from_rgb(rgb.r, rgb.g, rgb.b);
-        }
-    });
-    match buttons(ui, &["OK", "Cancel"])? {
-        "OK" => Some(Answer::Color {
-            target,
-            rgb: to_rgb(*color),
-        }),
-        _ => Some(Answer::Cancel),
-    }
 }
 
 fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
@@ -249,8 +198,4 @@ fn help(ui: &mut Ui) -> Option<Answer> {
     ui.label(DEFAULT_FONT_CREDIT);
     ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
-}
-
-fn to_rgb(color: Color32) -> Rgb {
-    Rgb::new(color.r(), color.g(), color.b())
 }
