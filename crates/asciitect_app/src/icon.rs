@@ -64,10 +64,10 @@ fn color_at(u: f64, v: f64) -> [u8; 4] {
 /// The icon as `size` x `size` RGBA pixels: each pixel takes the color under its center,
 /// so the blocks stay sharp at every size.
 pub fn rgba(size: u32) -> Vec<u8> {
+    let unit = |p: u32| (f64::from(p) + 0.5) * UNITS / f64::from(size);
     let mut pixels = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {
-            let unit = |p: u32| (f64::from(p) + 0.5) * UNITS / f64::from(size);
             pixels.extend_from_slice(&color_at(unit(x), unit(y)));
         }
     }
@@ -185,6 +185,58 @@ mod tests {
             let offset = u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap()) as usize;
             assert!(offset + len <= bytes.len(), "entry {entry} fits the file");
         }
+    }
+
+    /// The image stored in the entry of the `.ico` file that is `size` pixels wide.
+    fn stored(bytes: &[u8], size: u32) -> &[u8] {
+        let entry = SIZES.iter().position(|&s| s == size).unwrap();
+        let at = 6 + entry * 16;
+        let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap()) as usize;
+        &bytes[offset..offset + len]
+    }
+
+    #[test]
+    fn the_16_pixel_entry_is_the_design_as_bottom_up_bgra() {
+        let bytes = ico();
+        let image = stored(&bytes, 16);
+        let header = |at: usize, len: usize| {
+            let mut field = [0u8; 4];
+            field[..len].copy_from_slice(&image[at..at + len]);
+            u32::from_le_bytes(field)
+        };
+        assert_eq!(header(0, 4), 40, "bitmap header size");
+        assert_eq!(header(4, 4), 16, "width");
+        assert_eq!(header(8, 4), 32, "height counts the pixels and the mask");
+        assert_eq!(header(12, 2), 1, "planes");
+        assert_eq!(header(14, 2), 32, "bits per pixel");
+        let (pixels, mask) = image[40..].split_at(16 * 16 * 4);
+        assert!(mask.iter().all(|&byte| byte == 0), "the mask hides nothing");
+        assert_eq!(mask.len(), 4 * 16, "one 32-bit mask row per pixel row");
+        let expected = rgba(16);
+        for y in 0..16 {
+            for x in 0..16 {
+                // The last row of the picture comes first.
+                let at = ((15 - y) * 16 + x) * 4;
+                let [b, g, r, a] = <[u8; 4]>::try_from(&pixels[at..at + 4]).unwrap();
+                let want = &expected[(y * 16 + x) * 4..][..4];
+                assert_eq!([r, g, b, a], want, "pixel ({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_256_pixel_entry_is_a_png_of_the_design() {
+        let bytes = ico();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(stored(&bytes, 256)))
+            .read_info()
+            .unwrap();
+        let mut decoded = vec![0; reader.output_buffer_size().unwrap()];
+        let frame = reader.next_frame(&mut decoded).unwrap();
+        assert_eq!((frame.width, frame.height), (256, 256));
+        assert_eq!(frame.color_type, png::ColorType::Rgba);
+        assert_eq!(frame.bit_depth, png::BitDepth::Eight);
+        assert!(decoded[..frame.buffer_size()] == rgba(256)[..]);
     }
 
     #[test]
