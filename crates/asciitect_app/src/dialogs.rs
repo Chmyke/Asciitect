@@ -10,6 +10,9 @@ use eframe::egui::{self, Color32, DragValue, Id, Ui, color_picker};
 use crate::editor::NEW_SIZE;
 use crate::shortcuts::{Action, describe};
 
+/// Height, in points, above which the list of shortcuts scrolls.
+const HELP_LIST_HEIGHT: f32 = 320.0;
+
 /// What to do once unsaved changes are saved or discarded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pending {
@@ -229,13 +232,18 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
 
 fn help(ui: &mut Ui) -> Option<Answer> {
     ui.heading("Shortcuts");
-    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-        for action in Action::ALL {
-            ui.label(action.label());
-            ui.weak(action.binding().map(describe).unwrap_or_default());
-            ui.end_row();
-        }
-    });
+    // The list scrolls so the credits and the Close button stay in a small window.
+    egui::ScrollArea::vertical()
+        .max_height(HELP_LIST_HEIGHT)
+        .show(ui, |ui| {
+            egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+                for action in Action::ALL {
+                    ui.label(action.label());
+                    ui.weak(action.binding().map(describe).unwrap_or_default());
+                    ui.end_row();
+                }
+            });
+        });
     ui.separator();
     ui.heading("Credits");
     ui.label(DEFAULT_FONT_CREDIT);

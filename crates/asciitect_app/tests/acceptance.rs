@@ -13,7 +13,7 @@ use asciitect_io::DEFAULT_FONT_CREDIT;
 use asciitect_render::render_frame;
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;
 
 struct Files {
@@ -82,6 +82,13 @@ fn draw_save_reopen_and_export() {
     assert_eq!(char_at(&window, 1, 1), Some('@'));
     assert_eq!(char_at(&window, 3, 2), Some('A'));
     let drawn = window.state().editor.session.doc().clone();
+    let cell = |x, y| drawn.cel(0, 0).unwrap().get(x, y).unwrap();
+    let outline = cell(1, 1);
+    assert_eq!(outline.ink.map(|ink| ink.fg), Some(ColorId(14)), "yellow");
+    assert_eq!(outline.bg, Some(ColorId(1)), "on blue");
+    let letter = cell(3, 2);
+    assert_eq!(letter.ink.map(|ink| ink.fg), Some(ColorId(12)), "red");
+    assert_eq!(letter.bg, None, "on a transparent background");
 
     key(&mut window, Modifiers::COMMAND, Key::S);
     assert_eq!(window.state().editor.title(), "sprite");
@@ -117,6 +124,17 @@ fn help_lists_the_shortcuts_and_credits_the_font() {
     key(&mut window, Modifiers::NONE, Key::F1);
     window.get_by_label("Ctrl+Shift+S");
     window.get_by_label(DEFAULT_FONT_CREDIT);
+    // At the usual size, and at the smallest size the window can be given.
+    for size in [vec2(1240.0, 820.0), vec2(820.0, 560.0)] {
+        window.set_size(size);
+        window.run();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let close = window.get_by_role_and_label(Role::Button, "Close").rect();
+        assert!(
+            screen.contains_rect(close),
+            "Close stays inside a {size:?} window: {close:?}"
+        );
+    }
     press(&mut window, "Close");
     assert!(window.state().dialog.is_none());
 }

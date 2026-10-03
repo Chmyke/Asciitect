@@ -325,3 +325,77 @@ fn closing_without_changes_is_not_held_back() {
     assert!(!close_button(&mut window), "nothing to protect");
     assert!(window.state().dialog.is_none());
 }
+
+#[test]
+fn closing_saves_first_when_asked_then_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept.asciitect");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    assert!(close_button(&mut window), "the request is refused");
+    window
+        .get_by_role_and_label(Role::Button, "Save changes")
+        .click();
+    // From now on every frame asks the window to close: step rather than wait for calm.
+    window.step();
+    window.step();
+    assert_eq!(&project(&path), window.state().editor.session.doc());
+    assert!(sent(&window, &ViewportCommand::Close));
+}
+
+#[test]
+fn a_failed_save_keeps_the_work_and_goes_no_further() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-such-folder").join("lost.asciitect");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(missing.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    press(&mut window, "New");
+    press(&mut window, "Save changes");
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Error(_))));
+    assert!(!missing.exists());
+    assert!(window.state().editor.is_modified());
+    assert_eq!(painted(&window), 1, "nothing was replaced");
+    press(&mut window, "OK");
+    assert!(
+        window.state().dialog.is_none(),
+        "no new document was offered"
+    );
+}
+
+#[test]
+fn opening_over_unsaved_changes_asks_then_opens_the_chosen_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.asciitect");
+    let other = Editor::blank(4, 3).unwrap();
+    std::fs::write(&path, write_project(other.session.doc())).unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::O);
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Unsaved { .. })));
+    assert_eq!(painted(&window), 1, "nothing opens before the answer");
+    press(&mut window, "Discard changes");
+    let editor = &window.state().editor;
+    assert_eq!(editor.session.doc(), other.session.doc());
+    assert_eq!(editor.path.as_deref(), Some(path.as_path()));
+}

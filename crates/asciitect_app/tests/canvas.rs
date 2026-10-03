@@ -5,7 +5,7 @@ use asciitect_app::editor::Editor;
 use asciitect_core::{Document, Font, Tool};
 use common::*;
 use eframe::egui::{
-    Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+    Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2, vec2,
 };
 use egui_kittest::kittest::Queryable;
 
@@ -136,6 +136,40 @@ fn the_wheel_zooms_around_the_pointer() {
         window.state().editor.hover,
         Some((3, 2)),
         "same cell under the pointer"
+    );
+}
+
+fn wheel(unit: MouseWheelUnit, delta: Vec2) -> Event {
+    Event::MouseWheel {
+        unit,
+        delta,
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_sideways_wheel_does_not_zoom() {
+    let mut window = window();
+    let zoom = window.state().editor.view.zoom;
+    let pos = cell_center(&window, 3, 2);
+    let sideways = wheel(MouseWheelUnit::Line, vec2(3.0, 0.0));
+    send(&mut window, [Event::PointerMoved(pos), sideways]);
+    assert_eq!(window.state().editor.view.zoom, zoom);
+}
+
+#[test]
+fn small_wheel_events_add_up_to_one_zoom_step() {
+    let mut window = window();
+    let zoom = window.state().editor.view.zoom;
+    let pos = cell_center(&window, 3, 2);
+    let mut events = vec![Event::PointerMoved(pos)];
+    events.extend((0..5).map(|_| wheel(MouseWheelUnit::Point, vec2(0.0, 12.0))));
+    send(&mut window, events);
+    assert_eq!(
+        window.state().editor.view.zoom,
+        zoom + 1,
+        "60 points make one step"
     );
 }
 

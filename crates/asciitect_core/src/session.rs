@@ -364,6 +364,30 @@ impl Session {
         });
     }
 
+    /// The clipboard as text, one line per row. A cell shows its glyph's character, a space
+    /// when it has no ink and `?` when its glyph has no character; `None` when it is empty.
+    pub fn clipboard_text(&self) -> Option<String> {
+        let clip = self.clipboard.as_ref()?;
+        let rows: Vec<String> = clip
+            .cells
+            .chunks((clip.w as usize).max(1))
+            .map(|row| {
+                row.iter()
+                    .map(|cell| match cell.ink {
+                        None => ' ',
+                        Some(ink) => self
+                            .doc
+                            .font
+                            .get(ink.glyph)
+                            .and_then(|glyph| glyph.ch())
+                            .unwrap_or('?'),
+                    })
+                    .collect()
+            })
+            .collect();
+        Some(rows.join("\n"))
+    }
+
     pub fn cut(&mut self) {
         self.copy();
         self.delete_selection();
@@ -883,6 +907,22 @@ mod tests {
         );
         s.clear_selection();
         assert_eq!(s.selection(), None);
+    }
+
+    #[test]
+    fn the_clipboard_reads_as_text_one_line_per_row() {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(35), Some('#'), vec![true]).unwrap();
+        font.insert(GlyphId(65), Some('A'), vec![true]).unwrap();
+        font.insert(GlyphId(7), None, vec![true]).unwrap();
+        let mut s = Session::new(Document::new(6, 4, font).unwrap());
+        assert_eq!(s.clipboard_text(), None, "nothing copied yet");
+        put(&mut s, 0, 0, 65);
+        put(&mut s, 0, 1, 7);
+        put(&mut s, 1, 1, 35);
+        select(&mut s, (0, 0), (1, 1));
+        s.copy();
+        assert_eq!(s.clipboard_text().as_deref(), Some("A \n?#"));
     }
 
     #[test]

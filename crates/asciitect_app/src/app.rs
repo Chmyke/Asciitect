@@ -121,10 +121,15 @@ impl App {
         }
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if ctx.input(|i| i.viewport().close_requested()) && self.editor.is_modified() {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            if self.dialog.is_none() {
-                self.dialog = Some(self.unsaved(Pending::Close));
+        } else if ctx.input(|i| i.viewport().close_requested()) {
+            if self.editor.is_modified() {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                if self.dialog.is_none() {
+                    self.dialog = Some(self.unsaved(Pending::Close));
+                }
+            } else {
+                // Saved just before closing: the last backup is stale and must not come back.
+                self.forget_backup();
             }
         }
     }
@@ -132,6 +137,8 @@ impl App {
     /// Does what a button or a shortcut asks.
     pub fn perform(&mut self, action: Action) {
         if let Some(tool) = action.tool() {
+            // A text cursor left behind would swallow the next shortcut letters.
+            self.editor.session.end_text();
             self.editor.session.tool = tool;
             return;
         }
@@ -268,6 +275,15 @@ impl App {
         self.dialog = Some(Dialog::Error(message));
     }
 
+    /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
+    /// only receives a paste when that holds text.
+    fn copy_out(&mut self, ctx: &egui::Context, action: Action) {
+        self.perform(action);
+        if let Some(text) = self.editor.session.clipboard_text() {
+            ctx.copy_text(text);
+        }
+    }
+
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
     fn keyboard(&mut self, ctx: &egui::Context) {
         if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
@@ -277,8 +293,8 @@ impl App {
         for event in events {
             let typing = self.editor.session.accepts_text();
             match event {
-                Event::Copy => self.perform(Action::Copy),
-                Event::Cut => self.perform(Action::Cut),
+                Event::Copy => self.copy_out(ctx, Action::Copy),
+                Event::Cut => self.copy_out(ctx, Action::Cut),
                 Event::Paste(_) => self.perform(Action::Paste),
                 Event::Text(text) if typing => {
                     for ch in text.chars() {

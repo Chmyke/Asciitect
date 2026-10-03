@@ -207,3 +207,32 @@ fn a_failed_backup_stays_in_the_status_bar() {
     window.get_by_label_contains("Automatic backup failed");
     assert_eq!(painted(&window), 1, "the drawing goes on");
 }
+
+#[test]
+fn closing_right_after_saving_leaves_no_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let mut window = backed_up_window(dir.path());
+    click(&mut window, 2, 2);
+    window.run_steps(PAST_INTERVAL);
+    assert_eq!(files(dir.path()).len(), 1);
+    window.state_mut().picker = Box::new(SaveTo(saved.path().join("art")));
+    press(&mut window, "Save");
+    // No time for the next backup check: the close request itself must tidy up.
+    assert_eq!(files(dir.path()).len(), 1, "the backup is still there");
+    window
+        .input_mut()
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    window.step();
+    assert!(
+        !window.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::CancelClose),
+        "saved work closes at once"
+    );
+    assert!(files(dir.path()).is_empty());
+}

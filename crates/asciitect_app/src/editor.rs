@@ -21,6 +21,8 @@ pub struct Editor {
     pub hover: Option<(i32, i32)>,
     /// Fit the zoom to the canvas area on the next frame.
     pub fit_pending: bool,
+    /// Smooth wheel travel, in points, not yet worth a zoom step.
+    pub wheel: f32,
 }
 
 impl Editor {
@@ -35,6 +37,7 @@ impl Editor {
             saved_revision,
             hover: None,
             fit_pending: true,
+            wheel: 0.0,
         }
     }
 

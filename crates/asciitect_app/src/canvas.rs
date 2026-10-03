@@ -3,8 +3,9 @@
 use asciitect_core::Dirty;
 use asciitect_render::Image;
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke,
-    StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, WidgetType, pos2,
+    self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
+    Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, WidgetType,
+    pos2,
 };
 
 use crate::editor::Editor;
@@ -107,6 +108,35 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface) {
     paint(&ui.painter_at(area), area, image, editor, surface);
 }
 
+/// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
+const POINTS_PER_STEP: f32 = 50.0;
+
+/// Zoom steps asked by the wheel events of a frame. Wheels that click count one step per
+/// unit; smooth ones add up in `rest`, which keeps what is left after whole steps.
+/// Events without vertical travel, like a sideways swipe, ask for nothing.
+fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
+    let mut steps = 0;
+    for event in events {
+        let Event::MouseWheel { unit, delta, .. } = event else {
+            continue;
+        };
+        if delta.y == 0.0 {
+            continue;
+        }
+        match unit {
+            // Rounded toward zero.
+            MouseWheelUnit::Line | MouseWheelUnit::Page => steps += delta.y as i64,
+            MouseWheelUnit::Point => {
+                *rest += delta.y;
+                let whole = (*rest / POINTS_PER_STEP).trunc();
+                *rest -= whole * POINTS_PER_STEP;
+                steps += whole as i64;
+            }
+        }
+    }
+    steps
+}
+
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Returns whether the pointer is panning.
 fn zoom_and_pan(
@@ -118,17 +148,9 @@ fn zoom_and_pan(
     ppp: f32,
 ) -> bool {
     if let Some(pointer) = response.hover_pos() {
-        let steps: f32 = ui.input(|i| {
-            i.events
-                .iter()
-                .map(|event| match event {
-                    Event::MouseWheel { delta, .. } => delta.y.signum(),
-                    _ => 0.0,
-                })
-                .sum()
-        });
-        if steps != 0.0 {
-            let zoom = (i64::from(editor.view.zoom) + steps as i64).max(1);
+        let steps = ui.input(|i| wheel_steps(&i.events, &mut editor.wheel));
+        if steps != 0 {
+            let zoom = (i64::from(editor.view.zoom) + steps).max(1);
             let zoom = u32::try_from(zoom).unwrap_or(u32::MAX);
             editor.view.zoom_to(zoom, pointer, area);
         }

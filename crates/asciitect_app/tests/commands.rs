@@ -3,7 +3,7 @@ mod common;
 use asciitect_core::Tool;
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers, OutputCommand};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
@@ -80,15 +80,36 @@ fn typed_text_goes_to_the_canvas_not_to_the_shortcuts() {
 }
 
 #[test]
+fn choosing_a_tool_ends_text_entry() {
+    let mut window = window();
+    key(&mut window, Key::T);
+    click(&mut window, 1, 1);
+    send(&mut window, [Event::Text("a".into())]);
+    assert_eq!(char_at(&window, 1, 1), Some('a'));
+    press(&mut window, "Pencil");
+    assert_eq!(tool(&window), Tool::Pencil);
+    key(&mut window, Key::T);
+    assert_eq!(tool(&window), Tool::Text);
+    assert!(
+        !window.state().editor.session.accepts_text(),
+        "the old cursor is gone until the next click"
+    );
+    key(&mut window, Key::B);
+    assert_eq!(tool(&window), Tool::Pencil, "B is a shortcut, not a letter");
+    assert_eq!(painted(&window), 1, "only the first letter was written");
+}
+
+#[test]
 fn copy_and_paste_follow_the_pointer() {
     let mut window = window();
     click(&mut window, 1, 1);
     ctrl(&mut window, Key::A);
     send(&mut window, [Event::Copy]);
     let target = cell_center(&window, 5, 3);
+    // egui-winit only sends a paste when the system clipboard holds text.
     send(
         &mut window,
-        [Event::PointerMoved(target), Event::Paste(String::new())],
+        [Event::PointerMoved(target), Event::Paste("x".into())],
     );
     assert_eq!(
         char_at(&window, 6, 4),
@@ -96,6 +117,41 @@ fn copy_and_paste_follow_the_pointer() {
         "the copy lands under the pointer"
     );
     assert_eq!(painted(&window), 2);
+}
+
+#[test]
+fn copy_and_cut_also_fill_the_system_clipboard() {
+    let mut window = window();
+    click(&mut window, 1, 1);
+    ctrl(&mut window, Key::A);
+    for event in [Event::Copy, Event::Cut] {
+        window.event(event);
+        window.step();
+        let copied: Vec<String> = window
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copied.len(), 1, "one copy command per frame");
+        // The whole 16 x 8 canvas: '#' at (1, 1), blanks elsewhere.
+        let expected = (0..8)
+            .map(|row| {
+                if row == 1 {
+                    format!(" #{}", " ".repeat(14))
+                } else {
+                    " ".repeat(16)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(copied[0], expected);
+        window.run();
+    }
 }
 
 #[test]
