@@ -44,6 +44,13 @@ impl View {
         self.zoom = zoom;
     }
 
+    /// Changes the zoom around the center of the canvas area.
+    pub fn zoom_centered(&mut self, zoom: u32) {
+        let zoom = zoom.clamp(1, MAX_ZOOM);
+        self.pan *= zoom as f32 / self.zoom as f32;
+        self.zoom = zoom;
+    }
+
     /// Keeps part of the image in sight.
     pub fn clamp_pan(&mut self, area: Vec2, image_px: Vec2, pixels_per_point: f32) {
         let size = image_px * (self.zoom as f32 / pixels_per_point);
@@ -172,6 +179,30 @@ mod tests {
         assert_eq!(view.zoom, 1);
         view.zoom_to(99, pos2(300.0, 200.0), area());
         assert_eq!(view.zoom, MAX_ZOOM);
+    }
+
+    #[test]
+    fn zooming_from_the_buttons_keeps_the_center() {
+        let mut view = View {
+            zoom: 2,
+            pan: vec2(10.0, -6.0),
+        };
+        view.zoom_centered(4);
+        assert_eq!(
+            view,
+            View {
+                zoom: 4,
+                pan: vec2(20.0, -12.0)
+            }
+        );
+        view.zoom_centered(0);
+        assert_eq!(
+            view,
+            View {
+                zoom: 1,
+                pan: vec2(5.0, -3.0)
+            }
+        );
     }
 
     #[test]

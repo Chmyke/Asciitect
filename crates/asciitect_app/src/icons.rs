@@ -1,0 +1,230 @@
+//! Monochrome icons drawn by code with 1.5-point strokes: no icon font, no image file.
+
+use eframe::egui::{
+    self, Color32, CursorIcon, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, WidgetType, vec2,
+};
+
+use crate::theme;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Undo,
+    Redo,
+    ZoomIn,
+    ZoomOut,
+    Fit,
+    Pencil,
+    Eraser,
+    Line,
+    Rect,
+    Fill,
+    Picker,
+    Select,
+    Text,
+}
+
+impl Icon {
+    pub const ALL: [Icon; 13] = [
+        Self::Undo,
+        Self::Redo,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::Fit,
+        Self::Pencil,
+        Self::Eraser,
+        Self::Line,
+        Self::Rect,
+        Self::Fill,
+        Self::Picker,
+        Self::Select,
+        Self::Text,
+    ];
+}
+
+/// A 32 x 32 icon button. `name` is its accessible name, `tip` its tooltip.
+/// The accent marks the hovered and the selected button.
+pub fn button(
+    ui: &mut Ui,
+    icon: Icon,
+    name: &str,
+    tip: &str,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+    if ui.is_rect_visible(rect) {
+        if selected || response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme::CARD2);
+        }
+        let color = if !enabled {
+            theme::DIM.linear_multiply(0.4)
+        } else if selected || response.hovered() {
+            theme::BLUE
+        } else {
+            theme::TEXT
+        };
+        paint(ui.painter(), rect, icon, color);
+    }
+    let response = if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    response.on_hover_text(tip)
+}
+
+/// Draws an icon centered in `rect`, within about 10 points of the center.
+pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
+    let center = rect.center();
+    let stroke = Stroke::new(1.5, color);
+    let at = |x: f32, y: f32| center + vec2(x, y);
+    let line = |points: &[(f32, f32)]| {
+        let points: Vec<Pos2> = points.iter().map(|&(x, y)| at(x, y)).collect();
+        painter.add(egui::Shape::line(points, stroke));
+    };
+    match icon {
+        Icon::Undo => {
+            line(&[(-4.0, -7.0), (-9.0, -2.0), (-4.0, 3.0)]);
+            line(&[
+                (-9.0, -2.0),
+                (3.0, -2.0),
+                (7.0, 1.0),
+                (7.0, 5.0),
+                (4.0, 8.0),
+                (-1.0, 8.0),
+            ]);
+        }
+        Icon::Redo => {
+            line(&[(4.0, -7.0), (9.0, -2.0), (4.0, 3.0)]);
+            line(&[
+                (9.0, -2.0),
+                (-3.0, -2.0),
+                (-7.0, 1.0),
+                (-7.0, 5.0),
+                (-4.0, 8.0),
+                (1.0, 8.0),
+            ]);
+        }
+        Icon::ZoomIn | Icon::ZoomOut => {
+            painter.circle_stroke(at(-2.0, -2.0), 6.5, stroke);
+            line(&[(3.0, 3.0), (8.0, 8.0)]);
+            line(&[(-5.0, -2.0), (1.0, -2.0)]);
+            if icon == Icon::ZoomIn {
+                line(&[(-2.0, -5.0), (-2.0, 1.0)]);
+            }
+        }
+        Icon::Fit => {
+            line(&[(-8.0, -4.0), (-8.0, -8.0), (-4.0, -8.0)]);
+            line(&[(4.0, -8.0), (8.0, -8.0), (8.0, -4.0)]);
+            line(&[(8.0, 4.0), (8.0, 8.0), (4.0, 8.0)]);
+            line(&[(-4.0, 8.0), (-8.0, 8.0), (-8.0, 4.0)]);
+        }
+        Icon::Pencil => {
+            line(&[
+                (-8.0, 8.0),
+                (-7.0, 3.0),
+                (4.0, -8.0),
+                (8.0, -4.0),
+                (-3.0, 7.0),
+                (-8.0, 8.0),
+            ]);
+            line(&[(1.0, -5.0), (5.0, -1.0)]);
+        }
+        Icon::Eraser => {
+            line(&[
+                (-3.0, 8.0),
+                (-8.0, 3.0),
+                (2.0, -7.0),
+                (7.0, -2.0),
+                (-3.0, 8.0),
+            ]);
+            line(&[(-4.0, -1.0), (1.0, 4.0)]);
+            line(&[(-3.0, 8.0), (8.0, 8.0)]);
+        }
+        Icon::Line => {
+            line(&[(-7.0, 7.0), (7.0, -7.0)]);
+            painter.circle_filled(at(-7.0, 7.0), 2.0, color);
+            painter.circle_filled(at(7.0, -7.0), 2.0, color);
+        }
+        Icon::Rect => {
+            let square = Rect::from_center_size(center, vec2(16.0, 12.0));
+            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
+        }
+        Icon::Fill => {
+            line(&[
+                (-8.0, 0.0),
+                (-1.0, -7.0),
+                (6.0, 0.0),
+                (-1.0, 7.0),
+                (-8.0, 0.0),
+            ]);
+            line(&[(-4.0, -4.0), (-7.0, -7.0)]);
+            painter.circle_filled(at(8.0, 6.0), 1.8, color);
+        }
+        Icon::Picker => {
+            line(&[
+                (-8.0, 8.0),
+                (-8.0, 5.0),
+                (2.0, -5.0),
+                (5.0, -2.0),
+                (-5.0, 8.0),
+                (-8.0, 8.0),
+            ]);
+            line(&[(0.0, -7.0), (7.0, 0.0)]);
+            painter.circle_stroke(at(5.5, -5.5), 2.5, stroke);
+        }
+        Icon::Select => {
+            let (left, top, right, bottom) = (-8.0, -6.0, 8.0, 6.0);
+            let mut x = left;
+            while x < right {
+                let end = (x + 3.0_f32).min(right);
+                line(&[(x, top), (end, top)]);
+                line(&[(x, bottom), (end, bottom)]);
+                x += 5.0;
+            }
+            let mut y = top;
+            while y < bottom {
+                let end = (y + 3.0_f32).min(bottom);
+                line(&[(left, y), (left, end)]);
+                line(&[(right, y), (right, end)]);
+                y += 5.0;
+            }
+        }
+        Icon::Text => {
+            line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);
+            line(&[(0.0, -8.0), (0.0, 8.0)]);
+            line(&[(-3.0, 8.0), (3.0, 8.0)]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_draws_something() {
+        for icon in Icon::ALL {
+            let ctx = egui::Context::default();
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                paint(
+                    ui.painter(),
+                    Rect::from_min_size(Pos2::ZERO, vec2(32.0, 32.0)),
+                    icon,
+                    theme::TEXT,
+                );
+            });
+            let drawn = output.shapes.len();
+            // Nothing goes to a graphics card here: drop the texture changes explicitly.
+            output.drop_without_applying_deltas();
+            assert!(drawn > 0, "{icon:?} is blank");
+        }
+    }
+}
