@@ -145,6 +145,26 @@ impl Document {
         self.cel_index(layer, frame).map(|i| &mut self.cels[i])
     }
 
+    /// Every cel: `cels()[frame * layers().len() + layer]`.
+    pub fn cels(&self) -> &[Grid] {
+        &self.cels
+    }
+
+    /// Swaps in a canvas of another size and returns the previous one. The caller
+    /// guarantees one grid of `cols` by `rows` per layer and frame.
+    pub(crate) fn replace_canvas(
+        &mut self,
+        cols: u32,
+        rows: u32,
+        cels: Vec<Grid>,
+    ) -> (u32, u32, Vec<Grid>) {
+        let previous = std::mem::replace(&mut self.cels, cels);
+        let size = (self.cols, self.rows);
+        self.cols = cols;
+        self.rows = rows;
+        (size.0, size.1, previous)
+    }
+
     fn cel_index(&self, layer: usize, frame: usize) -> Option<usize> {
         (layer < self.layers.len() && frame < self.frames.len())
             .then(|| frame * self.layers.len() + layer)

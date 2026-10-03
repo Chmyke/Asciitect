@@ -1,3 +1,5 @@
+mod resize;
+
 use std::collections::BTreeMap;
 
 use crate::{
@@ -284,13 +286,17 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        let size = (self.doc.cols(), self.doc.rows());
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty);
+        self.forget_if_resized(size);
     }
 
     pub fn redo(&mut self) {
+        let size = (self.doc.cols(), self.doc.rows());
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty);
+        self.forget_if_resized(size);
     }
 
     /// The part of the canvas changed since the last call: what the interface must redraw.

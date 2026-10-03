@@ -84,6 +84,21 @@ impl Grid {
         Some(std::mem::replace(&mut self.cells[index], cell))
     }
 
+    /// A grid of another size holding these cells moved by (`dx`, `dy`).
+    /// Cells that land outside are dropped.
+    pub fn resized(&self, cols: u32, rows: u32, dx: i32, dy: i32) -> Grid {
+        let mut out = Grid::new(cols, rows);
+        for y in 0..self.rows as i32 {
+            for x in 0..self.cols as i32 {
+                let cell = self.cells[self.index(x, y)];
+                if !cell.is_empty() {
+                    out.set(x + dx, y + dy, cell);
+                }
+            }
+        }
+        out
+    }
+
     fn index(&self, x: i32, y: i32) -> usize {
         y as usize * self.cols as usize + x as usize
     }

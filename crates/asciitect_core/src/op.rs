@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{Cell, CellRect, ColorId, Document, GlyphId, Rgb};
+use crate::{Cell, CellRect, ColorId, Document, GlyphId, Grid, MAX_CANVAS, Rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellChange {
@@ -20,6 +20,13 @@ pub enum Op {
     },
     /// Replaces a palette entry, recoloring every cell that refers to it.
     SetPaletteColor { id: ColorId, rgb: Rgb },
+    /// Replaces the canvas: its size and every cel, in document order.
+    /// A resize is done, and undone, this way.
+    ReplaceCanvas {
+        cols: u32,
+        rows: u32,
+        cels: Vec<Grid>,
+    },
 }
 
 /// The part of the canvas an edit touched.
@@ -57,6 +64,7 @@ pub enum OpError {
     OutOfBounds,
     UnknownGlyph(GlyphId),
     UnknownColor(ColorId),
+    BadCanvas,
 }
 
 impl fmt::Display for OpError {
@@ -66,6 +74,7 @@ impl fmt::Display for OpError {
             Self::OutOfBounds => write!(f, "cell outside the canvas"),
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
+            Self::BadCanvas => write!(f, "the canvas does not fit the document"),
         }
     }
 }
@@ -92,19 +101,7 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
                 if !grid.in_bounds(change.x as i32, change.y as i32) {
                     return Err(OpError::OutOfBounds);
                 }
-                if let Some(ink) = change.cell.ink {
-                    if !doc.font.contains(ink.glyph) {
-                        return Err(OpError::UnknownGlyph(ink.glyph));
-                    }
-                    if !doc.palette.contains(ink.fg) {
-                        return Err(OpError::UnknownColor(ink.fg));
-                    }
-                }
-                if let Some(bg) = change.cell.bg
-                    && !doc.palette.contains(bg)
-                {
-                    return Err(OpError::UnknownColor(bg));
-                }
+                check_cell(doc, change.cell)?;
             }
             let grid = doc.cel_mut(*layer, *frame).ok_or(OpError::NoSuchCel)?;
             let mut inverse = Vec::with_capacity(changes.len());
@@ -148,13 +145,58 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
                 dirty: Dirty::All,
             })
         }
+        Op::ReplaceCanvas { cols, rows, cels } => {
+            let valid = 1..=MAX_CANVAS;
+            let fits = valid.contains(cols)
+                && valid.contains(rows)
+                && cels.len() == doc.cels().len()
+                && cels
+                    .iter()
+                    .all(|grid| grid.cols() == *cols && grid.rows() == *rows);
+            if !fits {
+                return Err(OpError::BadCanvas);
+            }
+            for grid in cels {
+                for &cell in grid.cells() {
+                    check_cell(doc, cell)?;
+                }
+            }
+            let same = doc.cols() == *cols && doc.rows() == *rows && doc.cels() == cels.as_slice();
+            let (old_cols, old_rows, old) = doc.replace_canvas(*cols, *rows, cels.clone());
+            Ok(Applied {
+                inverse: Op::ReplaceCanvas {
+                    cols: old_cols,
+                    rows: old_rows,
+                    cels: old,
+                },
+                dirty: if same { Dirty::None } else { Dirty::All },
+            })
+        }
     }
+}
+
+/// Fails when a cell refers to a glyph or a color the document does not have.
+fn check_cell(doc: &Document, cell: Cell) -> Result<(), OpError> {
+    if let Some(ink) = cell.ink {
+        if !doc.font.contains(ink.glyph) {
+            return Err(OpError::UnknownGlyph(ink.glyph));
+        }
+        if !doc.palette.contains(ink.fg) {
+            return Err(OpError::UnknownColor(ink.fg));
+        }
+    }
+    if let Some(bg) = cell.bg
+        && !doc.palette.contains(bg)
+    {
+        return Err(OpError::UnknownColor(bg));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Font, Ink};
+    use crate::{Font, Grid, Ink};
 
     fn doc() -> Document {
         let mut font = Font::new(1, 1).unwrap();
@@ -290,6 +332,30 @@ mod tests {
                     rgb: Rgb::new(1, 2, 3),
                 },
                 OpError::UnknownColor(ColorId(99)),
+            ),
+            (
+                Op::ReplaceCanvas {
+                    cols: 3,
+                    rows: 2,
+                    cels: Vec::new(),
+                },
+                OpError::BadCanvas,
+            ),
+            (
+                Op::ReplaceCanvas {
+                    cols: 4,
+                    rows: 2,
+                    cels: vec![Grid::new(3, 2)],
+                },
+                OpError::BadCanvas,
+            ),
+            (
+                Op::ReplaceCanvas {
+                    cols: 0,
+                    rows: 2,
+                    cels: vec![Grid::new(0, 2)],
+                },
+                OpError::BadCanvas,
             ),
         ];
         for (op, expected) in cases {
