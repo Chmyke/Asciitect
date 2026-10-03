@@ -5,23 +5,15 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
-use crate::canvas::{self, Surface};
-use crate::colors::{self, ColorRequest};
+use crate::colors::ColorRequest;
 use crate::dialogs::{self, Answer, Dialog, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::files::{self, NativePicker, Picker};
-use crate::glyphs::{self, GlyphSheet};
+use crate::layout::{self, Panels};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
 use crate::shortcuts::{self, Action};
-use crate::{bars, tools};
-
-/// Width of the tools and colors panel, in points.
-const TOOLS_WIDTH: f32 = 184.0;
-
-/// Starting width of the glyph panel, in points.
-const GLYPHS_WIDTH: f32 = 220.0;
 
 /// The editor window. `show` draws all of it, so tests drive it without a window.
 pub struct App {
@@ -35,8 +27,7 @@ pub struct App {
     autosave: Option<Autosave>,
     /// A problem shown in the status bar, such as a failed backup.
     notice: Option<String>,
-    surface: Surface,
-    glyph_sheet: GlyphSheet,
+    pub panels: Panels,
     /// The window may close: the changes were saved or discarded.
     quit: bool,
     window_title: String,
@@ -52,8 +43,7 @@ impl Default for App {
             #[cfg(not(target_arch = "wasm32"))]
             autosave: None,
             notice: None,
-            surface: Surface::default(),
-            glyph_sheet: GlyphSheet::default(),
+            panels: Panels::default(),
             quit: false,
             window_title: String::new(),
         }
@@ -69,34 +59,12 @@ impl App {
         self.window(ui.ctx());
         self.backup(ui.ctx());
         self.keyboard(ui.ctx());
-        let mut clicked = None;
-        let mut color_request = None;
-        egui::Panel::top("top_bar").show(ui, |ui| {
-            clicked = clicked.or(bars::top(ui, &self.editor));
-        });
-        egui::Panel::bottom("status_bar").show(ui, |ui| {
-            bars::status(ui, &self.editor, self.notice.as_deref());
-        });
-        egui::Panel::left("tools")
-            .exact_size(TOOLS_WIDTH)
-            .resizable(false)
-            .show(ui, |ui| {
-                clicked = clicked.or(tools::show(ui, &self.editor));
-                ui.separator();
-                color_request = colors::show(ui, &mut self.editor);
-            });
-        egui::Panel::right("glyphs")
-            .default_size(GLYPHS_WIDTH)
-            .show(ui, |ui| {
-                glyphs::show(ui, &mut self.editor, &mut self.glyph_sheet)
-            });
-        egui::CentralPanel::no_frame().show(ui, |ui| {
-            canvas::show(ui, &mut self.editor, &mut self.surface);
-        });
-        if let Some(action) = clicked {
+        let notice = self.notice.as_deref();
+        let asked = layout::show(ui, &mut self.editor, &mut self.panels, notice);
+        if let Some(action) = asked.action {
             self.perform(action);
         }
-        if let Some(request) = color_request {
+        if let Some(request) = asked.color {
             self.dialog = Some(self.color_dialog(request));
         }
         if let Some(dialog) = &mut self.dialog

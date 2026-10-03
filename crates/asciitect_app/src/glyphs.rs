@@ -14,7 +14,7 @@ use crate::theme;
 const ATLAS_COLUMNS: u32 = 16;
 
 /// Side of a glyph button, in points.
-const TILE: f32 = 26.0;
+const TILE: f32 = 30.0;
 
 /// Name of the button that clears the brush glyph.
 pub const NO_GLYPH: &str = "No glyph";

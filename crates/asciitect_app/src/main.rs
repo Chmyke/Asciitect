@@ -7,7 +7,7 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Asciitect")
             .with_inner_size([1240.0, 820.0])
-            .with_min_inner_size([820.0, 560.0]),
+            .with_min_inner_size(asciitect_app::layout::MIN_WINDOW),
         ..Default::default()
     };
     eframe::run_native(

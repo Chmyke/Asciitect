@@ -18,10 +18,10 @@ const TOOLS: [(Icon, Action); 8] = [
     (Icon::Text, Action::Text),
 ];
 
-/// Four tools per row; the current one is highlighted. Returns the clicked tool's action.
+/// One column of tools; the current one is highlighted. Returns the clicked tool's action.
 pub fn show(ui: &mut Ui, editor: &Editor) -> Option<Action> {
     let mut clicked = None;
-    ui.horizontal_wrapped(|ui| {
+    ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (icon, action) in TOOLS {
             let selected = action.tool() == Some(editor.session.tool);

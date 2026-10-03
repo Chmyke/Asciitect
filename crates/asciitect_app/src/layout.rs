@@ -1,0 +1,70 @@
+//! Where the panels go around the canvas. Deciding what a click does stays in `app`.
+
+use eframe::egui::{self, Ui};
+
+use crate::canvas::{self, Surface};
+use crate::colors::{self, ColorRequest};
+use crate::editor::Editor;
+use crate::glyphs::{self, GlyphSheet};
+use crate::shortcuts::Action;
+use crate::{bars, tools};
+
+/// Width of the tool column, in points: one 32-point button and its margins.
+pub const TOOLS_WIDTH: f32 = 48.0;
+
+/// Width of the color column, in points: eight palette blocks and its margins.
+pub const COLORS_WIDTH: f32 = 164.0;
+
+/// Width of the glyph panel, in points.
+pub const GLYPHS_WIDTH: f32 = 280.0;
+
+/// The canvas never gets narrower than this, in points.
+pub const MIN_CANVAS_WIDTH: f32 = 320.0;
+
+/// The smallest window: the side panels and a usable canvas.
+pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
+
+/// What the panels keep from one frame to the next.
+#[derive(Default)]
+pub struct Panels {
+    pub surface: Surface,
+    pub glyph_sheet: GlyphSheet,
+}
+
+/// What the person asked for in the panels during this frame.
+#[derive(Default)]
+pub struct Asked {
+    pub action: Option<Action>,
+    pub color: Option<ColorRequest>,
+}
+
+/// Top bar, status bar, then tools, colors, canvas and glyphs from left to right.
+pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Option<&str>) -> Asked {
+    let mut asked = Asked::default();
+    egui::Panel::top("top_bar").show(ui, |ui| {
+        asked.action = asked.action.or(bars::top(ui, editor));
+    });
+    egui::Panel::bottom("status_bar").show(ui, |ui| {
+        bars::status(ui, editor, notice);
+    });
+    egui::Panel::left("tools")
+        .exact_size(TOOLS_WIDTH)
+        .resizable(false)
+        .show(ui, |ui| {
+            asked.action = asked.action.or(tools::show(ui, editor));
+        });
+    egui::Panel::left("colors")
+        .exact_size(COLORS_WIDTH)
+        .resizable(false)
+        .show(ui, |ui| {
+            asked.color = colors::show(ui, editor);
+        });
+    egui::Panel::right("glyphs")
+        .exact_size(GLYPHS_WIDTH)
+        .resizable(false)
+        .show(ui, |ui| glyphs::show(ui, editor, &mut panels.glyph_sheet));
+    egui::CentralPanel::no_frame().show(ui, |ui| {
+        canvas::show(ui, editor, &mut panels.surface);
+    });
+    asked
+}
