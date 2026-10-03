@@ -335,6 +335,37 @@ fn done_without_a_change_cancel_and_escape_leave_no_undo_step() {
 }
 
 #[test]
+fn the_plus_block_finishes_a_swatch_edit_and_keeps_its_color() {
+    let mut window = window();
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    type_hex(&mut window, "123456");
+    click_label(&mut window, ADD_COLOR);
+    assert_eq!(window.state().editor.session.palette_edit(), None);
+    assert_eq!(color(&window, white.0), Rgb::new(0x12, 0x34, 0x56));
+    window.state_mut().editor.session.undo();
+    assert_eq!(
+        color(&window, white.0),
+        Rgb::new(255, 255, 255),
+        "the edit is one undo step"
+    );
+}
+
+#[test]
+fn a_right_click_on_another_block_finishes_a_swatch_edit_and_keeps_its_color() {
+    let mut window = window();
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    type_hex(&mut window, "123456");
+    right_click(&mut window, &swatch_name(ColorId(4)));
+    assert_eq!(window.state().editor.session.palette_edit(), None);
+    assert_eq!(color(&window, white.0), Rgb::new(0x12, 0x34, 0x56));
+    assert_eq!(brush(&window, Well::Background), Some(ColorId(4)));
+    window.state_mut().editor.session.undo();
+    assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
+}
+
+#[test]
 fn escape_cancelling_a_swatch_edit_keeps_the_selection() {
     let mut window = window();
     window.state_mut().editor.session.select_all();

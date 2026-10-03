@@ -1,4 +1,6 @@
-use asciitect_core::{Align, Anchor, DocError, Document, Font, GlyphId, MAX_CANVAS, Session, Tool};
+use asciitect_core::{
+    Align, Anchor, ColorId, DocError, Document, Font, GlyphId, MAX_CANVAS, Rgb, Session, Tool,
+};
 
 fn document() -> Document {
     let mut font = Font::new(1, 1).unwrap();
@@ -153,4 +155,24 @@ fn undoing_a_resize_drops_a_selection_that_no_longer_fits() {
     session.select_all();
     session.undo();
     assert_eq!(session.selection(), None);
+}
+
+#[test]
+fn a_resize_during_a_palette_edit_finishes_it_and_two_undos_restore_both() {
+    let mut session = Session::new(document());
+    let id = ColorId(3);
+    let original = session.doc().palette.get(id).unwrap();
+    let edited = Rgb::new(1, 2, 3);
+    assert!(session.begin_palette_edit(id));
+    session.preview_palette_edit(edited);
+    session.resize_canvas(7, 5, Anchor::CENTER).unwrap();
+    assert_eq!(session.palette_edit(), None, "the edit was finished first");
+    assert_eq!(session.doc().palette.get(id), Some(edited));
+    assert_eq!((session.doc().cols(), session.doc().rows()), (7, 5));
+    session.undo();
+    assert_eq!((session.doc().cols(), session.doc().rows()), (4, 3));
+    assert_eq!(session.doc().palette.get(id), Some(edited));
+    session.undo();
+    assert_eq!(session.doc().palette.get(id), Some(original));
+    assert!(!session.can_undo());
 }
