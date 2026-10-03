@@ -120,6 +120,9 @@ La grammaire exacte est fixée dans le plan du lot 1.
 
 ## 7. Interface
 
+Précisé par `2026-10-03-ergonomie-design.md` (disposition, couleurs, taille du dessin,
+icône de l'application).
+
 - **Disposition** : barre d'icônes en haut (fichier, annuler, nom du document, zoom,
   export, raccourcis) ; outils et palette à gauche ; canevas au centre ; planche de glyphes
   et éditeur de glyphes à droite, toujours visibles ; timeline en bas ; barre d'état.
