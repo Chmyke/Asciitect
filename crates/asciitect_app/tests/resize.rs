@@ -337,3 +337,18 @@ fn every_handle_exists_at_the_fit_zoom() {
     }
     assert!(fitting >= 40, "the check covers many documents: {fitting}");
 }
+
+#[test]
+fn the_handles_are_inert_while_the_size_panel_is_open() {
+    let mut window = roomy();
+    assert_eq!(handles_shown(&window), 8);
+    ask(&mut window, 20, 10);
+    assert_eq!(
+        handles_shown(&window),
+        0,
+        "no handle to grab behind the panel"
+    );
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(handles_shown(&window), 8, "they are back once it closes");
+}

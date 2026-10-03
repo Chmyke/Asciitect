@@ -238,10 +238,8 @@ fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surf
     }
     if let Some(preview) = editor.resize_preview {
         // The new canvas, placed over the old one: the anchor decides how they line up.
-        let (dx, dy) = preview
-            .anchor
-            .offsets((cols, rows), (preview.cols, preview.rows));
-        let rect = cells(-dx, -dy, preview.cols, preview.rows);
+        let (x, y, w, h) = preview.cells((cols, rows));
+        let rect = cells(x, y, w, h);
         let corners = [
             rect.left_top(),
             rect.right_top(),

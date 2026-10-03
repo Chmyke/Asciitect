@@ -20,6 +20,16 @@ pub struct ResizePreview {
     pub anchor: Anchor,
 }
 
+impl ResizePreview {
+    /// The new canvas placed over the current one, whose size is `old`: x, y, width and height
+    /// in cells of the current canvas. The anchor decides how the two line up, so the new one
+    /// starts at a negative x or y where it grows on that side.
+    pub fn cells(&self, old: (u32, u32)) -> (i32, i32, u32, u32) {
+        let (dx, dy) = self.anchor.offsets(old, (self.cols, self.rows));
+        (-dx, -dy, self.cols, self.rows)
+    }
+}
+
 /// A resize handle being dragged: where the pointer was pressed, and whether Escape called it off.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandleDrag {
@@ -183,5 +193,33 @@ mod tests {
         editor.resize(12, 6, Anchor::TOP_LEFT).unwrap();
         assert!(!editor.crop_notice(), "growing cuts nothing");
         assert!(editor.resize(0, 6, Anchor::TOP_LEFT).is_err());
+    }
+
+    #[test]
+    fn the_preview_lines_up_with_the_canvas_by_its_anchor() {
+        use asciitect_core::Align::{self, Center, End, Start};
+        let preview = |anchor, cols, rows| ResizePreview { cols, rows, anchor };
+        let aligns: [Align; 3] = [Start, Center, End];
+        // (old size, new size, where the new canvas starts along one axis for each align)
+        let cases = [
+            ((4, 3), (8, 7), ([0, -2, -4], [0, -2, -4])),
+            ((8, 7), (4, 3), ([0, 2, 4], [0, 2, 4])),
+            // Odd differences round the middle toward the start of the old canvas.
+            ((7, 5), (4, 2), ([0, 2, 3], [0, 2, 3])),
+            ((4, 3), (5, 3), ([0, 0, -1], [0, 0, 0])),
+            ((5, 4), (5, 4), ([0, 0, 0], [0, 0, 0])),
+        ];
+        for (old, new, (xs, ys)) in cases {
+            for (i, h) in aligns.into_iter().enumerate() {
+                for (j, v) in aligns.into_iter().enumerate() {
+                    let anchor = Anchor { h, v };
+                    assert_eq!(
+                        preview(anchor, new.0, new.1).cells(old),
+                        (xs[i], ys[j], new.0, new.1),
+                        "{old:?} to {new:?}, {anchor:?}"
+                    );
+                }
+            }
+        }
     }
 }
