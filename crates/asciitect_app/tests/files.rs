@@ -1,0 +1,303 @@
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use asciitect_app::dialogs::Dialog;
+use asciitect_app::editor::Editor;
+use asciitect_app::files::Picker;
+use asciitect_io::{read_project, write_project};
+use common::*;
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId};
+use egui_kittest::kittest::Queryable;
+
+/// Answers file dialogs with paths chosen by the test; `None` is a cancelled dialog.
+#[derive(Clone, Default)]
+struct Answers {
+    open: Option<PathBuf>,
+    save: Option<PathBuf>,
+    png: Option<PathBuf>,
+}
+
+impl Picker for Answers {
+    fn open_project(&self) -> Option<PathBuf> {
+        self.open.clone()
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<PathBuf> {
+        self.save.clone()
+    }
+
+    fn save_png(&self, _suggested_name: &str) -> Option<PathBuf> {
+        self.png.clone()
+    }
+}
+
+fn answer_with(window: &mut Window, answers: Answers) {
+    window.state_mut().picker = Box::new(answers);
+}
+
+fn press(window: &mut Window, label: &str) {
+    window.get_by_role_and_label(Role::Button, label).click();
+    window.run();
+}
+
+fn ctrl(window: &mut Window, key: Key) {
+    window.key_press_modifiers(Modifiers::COMMAND, key);
+    window.run();
+}
+
+fn dialog_is(window: &Window, expected: fn(&Dialog) -> bool) -> bool {
+    window.state().dialog.as_ref().is_some_and(expected)
+}
+
+fn project(path: &Path) -> asciitect_core::Document {
+    read_project(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn save_asks_for_a_file_once_then_saves_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("art");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    press(&mut window, "Save");
+    let saved = dir.path().join("art.asciitect");
+    assert_eq!(
+        &project(&saved),
+        window.state().editor.session.doc(),
+        "the extension is added"
+    );
+    assert_eq!(window.state().editor.title(), "art");
+    answer_with(&mut window, Answers::default());
+    click(&mut window, 3, 2);
+    assert_eq!(window.state().editor.title(), "art *");
+    ctrl(&mut window, Key::S);
+    assert_eq!(
+        project(&saved)
+            .cel(0, 0)
+            .unwrap()
+            .cells()
+            .iter()
+            .filter(|c| !c.is_empty())
+            .count(),
+        2
+    );
+    assert!(!window.state().editor.is_modified());
+}
+
+#[test]
+fn open_replaces_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("small.asciitect");
+    let mut other = Editor::blank(4, 3).unwrap();
+    other.session.pointer_down(1, 1);
+    other.session.pointer_up(1, 1);
+    std::fs::write(&path, write_project(other.session.doc())).unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    ctrl(&mut window, Key::O);
+    let editor = &window.state().editor;
+    assert_eq!(editor.session.doc(), other.session.doc());
+    assert_eq!(editor.path.as_deref(), Some(path.as_path()));
+    window.get_by_label("4 × 3 cells");
+}
+
+#[test]
+fn a_broken_file_shows_a_message_and_keeps_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.asciitect");
+    std::fs::write(&path, "asciitect 1\ncanvas x 2\n").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    window
+        .state_mut()
+        .editor
+        .mark_saved(PathBuf::from("drawing.asciitect"));
+    ctrl(&mut window, Key::O);
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => {
+            assert!(message.contains("broken.asciitect"), "{message}");
+            assert!(message.contains("line 2"), "{message}");
+        }
+        _ => panic!("expected an error message"),
+    }
+    press(&mut window, "OK");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(painted(&window), 1, "the open document is untouched");
+}
+
+#[test]
+fn unsaved_changes_are_confirmed_before_a_new_document() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    press(&mut window, "New");
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Unsaved { .. })));
+    press(&mut window, "Cancel");
+    assert_eq!(painted(&window), 1);
+    press(&mut window, "New");
+    press(&mut window, "Discard changes");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::NewDocument { .. }
+    )));
+    press(&mut window, "Create");
+    let doc = window.state().editor.session.doc();
+    assert_eq!((doc.cols(), doc.rows()), (80, 25));
+    assert_eq!(painted(&window), 0);
+}
+
+#[test]
+fn save_first_keeps_the_work_then_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept.asciitect");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    press(&mut window, "New");
+    press(&mut window, "Save changes");
+    assert!(path.exists());
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::NewDocument { .. }
+    )));
+}
+
+#[test]
+fn a_cancelled_save_does_not_go_on() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    press(&mut window, "New");
+    answer_with(&mut window, Answers::default());
+    press(&mut window, "Save");
+    assert!(
+        window.state().dialog.is_none(),
+        "nothing was saved, nothing replaced"
+    );
+    assert_eq!(painted(&window), 1);
+}
+
+#[test]
+fn export_writes_the_frame_at_the_chosen_scale() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("frame.png");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(png.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    press(&mut window, "Export PNG");
+    window.get_by_label("512 × 256 pixels");
+    press(&mut window, "Export");
+    let bytes = std::fs::read(&png).unwrap();
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let info = decoder.read_info().unwrap();
+    assert_eq!((info.info().width, info.info().height), (512, 256));
+}
+
+#[test]
+fn an_export_too_large_explains_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("huge.png");
+    let mut window = window();
+    window.state_mut().editor = Editor::blank(1024, 1024).unwrap();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(png.clone()),
+            ..Answers::default()
+        },
+    );
+    press(&mut window, "Export PNG");
+    press(&mut window, "Export");
+    assert!(dialog_is(
+        &window,
+        |d| matches!(d, Dialog::Error(m) if m.contains("too large"))
+    ));
+    assert!(!png.exists());
+}
+
+/// Asks the window to close, as the system close button does.
+fn close_button(window: &mut Window) {
+    let input = window.input_mut();
+    input
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    window.step();
+    // The request lasts one frame, as with a real window.
+    let root = window.input_mut().viewports.get_mut(&ViewportId::ROOT);
+    root.unwrap().events.clear();
+    window.run();
+}
+
+fn sent(window: &Window, command: &ViewportCommand) -> bool {
+    window.output().viewport_output[&ViewportId::ROOT]
+        .commands
+        .contains(command)
+}
+
+#[test]
+fn closing_with_unsaved_changes_asks_first() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    close_button(&mut window);
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Unsaved { .. })));
+    assert!(
+        window.state().editor.is_modified(),
+        "the window stayed open"
+    );
+    window
+        .get_by_role_and_label(Role::Button, "Discard changes")
+        .click();
+    // From now on every frame asks the window to close: step rather than wait for calm.
+    window.step();
+    window.step();
+    assert!(sent(&window, &ViewportCommand::Close));
+}
+
+#[test]
+fn the_window_title_names_the_document() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    window
+        .state_mut()
+        .editor
+        .mark_saved(PathBuf::from("castle.asciitect"));
+    window.run();
+    assert_eq!(window.state().window_title(), "castle — Asciitect");
+    click(&mut window, 3, 2);
+    assert_eq!(window.state().window_title(), "castle * — Asciitect");
+}

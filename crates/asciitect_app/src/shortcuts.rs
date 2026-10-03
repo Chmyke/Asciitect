@@ -6,6 +6,11 @@ use eframe::egui::{Key, Modifiers};
 /// Everything a button or a key can ask the window to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Export,
     Undo,
     Redo,
     Cut,
@@ -52,7 +57,12 @@ const fn ctrl(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 19] = [
+    pub const ALL: [Action; 24] = [
+        Self::New,
+        Self::Open,
+        Self::Save,
+        Self::SaveAs,
+        Self::Export,
         Self::Undo,
         Self::Redo,
         Self::Cut,
@@ -77,6 +87,11 @@ impl Action {
     /// The name shown in tooltips; buttons are found by it in tests.
     pub fn label(self) -> &'static str {
         match self {
+            Self::New => "New",
+            Self::Open => "Open",
+            Self::Save => "Save",
+            Self::SaveAs => "Save as",
+            Self::Export => "Export PNG",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Cut => "Cut",
@@ -101,6 +116,15 @@ impl Action {
 
     pub fn binding(self) -> Option<Binding> {
         match self {
+            Self::New => ctrl(Key::N),
+            Self::Open => ctrl(Key::O),
+            Self::Save => ctrl(Key::S),
+            Self::SaveAs => Some(Binding {
+                key: Key::S,
+                command: true,
+                shift: true,
+            }),
+            Self::Export => ctrl(Key::E),
             Self::Undo => ctrl(Key::Z),
             Self::Redo => ctrl(Key::Y),
             Self::Cut => ctrl(Key::X),
@@ -213,6 +237,9 @@ mod tests {
         assert_eq!(resolve(Key::B, Modifiers::COMMAND), None);
         assert_eq!(resolve(Key::B, Modifiers::SHIFT), None);
         assert_eq!(resolve(Key::B, Modifiers::ALT), None);
+        assert_eq!(resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
+        let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        assert_eq!(resolve(Key::S, shift), Some(Action::SaveAs));
         let real_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         assert_eq!(resolve(Key::Y, real_ctrl), Some(Action::Redo));
     }
@@ -228,5 +255,6 @@ mod tests {
             shift: true,
         };
         assert_eq!(describe(save_as), "Ctrl+Shift+S");
+        assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
     }
 }

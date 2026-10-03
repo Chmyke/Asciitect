@@ -1,12 +1,14 @@
-//! The editor window: panels around the canvas, and what buttons and keys do.
+//! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
 use asciitect_core::Rgb;
-use eframe::egui::{self, Event, Key, Ui};
+use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
 use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorRequest};
-use crate::dialogs::{self, Answer, Dialog};
+use crate::dialogs::{self, Answer, Dialog, Pending};
 use crate::editor::Editor;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::files::{self, NativePicker, Picker};
 use crate::glyphs::{self, GlyphSheet};
 use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
@@ -18,13 +20,33 @@ const TOOLS_WIDTH: f32 = 184.0;
 const GLYPHS_WIDTH: f32 = 220.0;
 
 /// The editor window. `show` draws all of it, so tests drive it without a window.
-#[derive(Default)]
 pub struct App {
     pub editor: Editor,
     /// The open dialog; while there is one, the window behind it ignores keys.
     pub dialog: Option<Dialog>,
+    /// Where files are chosen; tests put their own here.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub picker: Box<dyn Picker>,
     surface: Surface,
     glyph_sheet: GlyphSheet,
+    /// The window may close: the changes were saved or discarded.
+    quit: bool,
+    window_title: String,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            editor: Editor::default(),
+            dialog: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            picker: Box::new(NativePicker),
+            surface: Surface::default(),
+            glyph_sheet: GlyphSheet::default(),
+            quit: false,
+            window_title: String::new(),
+        }
+    }
 }
 
 impl App {
@@ -33,6 +55,7 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.window(ui.ctx());
         self.keyboard(ui.ctx());
         let mut clicked = None;
         let mut color_request = None;
@@ -70,39 +93,51 @@ impl App {
         }
     }
 
-    fn color_dialog(&self, request: ColorRequest) -> Dialog {
-        let session = &self.editor.session;
-        let palette = &session.doc().palette;
-        let (target, id) = match request {
-            ColorRequest::Edit(id) => (Some(id), id),
-            ColorRequest::Add => (None, session.brush.fg),
-        };
-        let rgb = palette.get(id).unwrap_or(Rgb::new(255, 255, 255));
-        Dialog::color(target, rgb)
+    /// The title last given to the window.
+    pub fn window_title(&self) -> &str {
+        &self.window_title
     }
 
-    /// Acts on what was chosen in a dialog.
-    fn answer(&mut self, answer: Answer) {
-        let session = &mut self.editor.session;
-        match answer {
-            Answer::Cancel => {}
-            Answer::Color {
-                target: Some(id),
-                rgb,
-            } => session.set_palette_color(id, rgb),
-            Answer::Color { target: None, rgb } => {
-                session.brush.fg = session.add_color(rgb);
+    /// Keeps the window title current and asks before closing with unsaved changes.
+    fn window(&mut self, ctx: &egui::Context) {
+        let title = format!("{} — Asciitect", self.editor.title());
+        if title != self.window_title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
+        if self.quit {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else if ctx.input(|i| i.viewport().close_requested()) && self.editor.is_modified() {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if self.dialog.is_none() {
+                self.dialog = Some(self.unsaved(Pending::Close));
             }
         }
     }
 
     /// Does what a button or a shortcut asks.
     pub fn perform(&mut self, action: Action) {
-        let editor = &mut self.editor;
         if let Some(tool) = action.tool() {
-            editor.session.tool = tool;
+            self.editor.session.tool = tool;
             return;
         }
+        match action {
+            Action::New => self.request(Pending::New),
+            Action::Open => self.request(Pending::Open),
+            Action::Save => {
+                self.save(false);
+            }
+            Action::SaveAs => {
+                self.save(true);
+            }
+            Action::Export => self.dialog = Some(Dialog::export(self.editor.session.doc())),
+            _ => self.edit(action),
+        }
+    }
+
+    /// The actions that change the drawing, the selection or the view.
+    fn edit(&mut self, action: Action) {
+        let editor = &mut self.editor;
         let session = &mut editor.session;
         match action {
             Action::Undo => session.undo(),
@@ -129,15 +164,87 @@ impl App {
                 .view
                 .zoom_centered(editor.view.zoom.saturating_sub(1)),
             Action::ZoomFit => editor.fit_pending = true,
-            Action::Pencil
+            // Files and tools are handled by `perform`.
+            Action::New
+            | Action::Open
+            | Action::Save
+            | Action::SaveAs
+            | Action::Export
+            | Action::Pencil
             | Action::Eraser
             | Action::Line
             | Action::Rect
             | Action::Fill
             | Action::Picker
             | Action::Select
-            | Action::Text => {} // Chosen above.
+            | Action::Text => {}
         }
+    }
+
+    fn color_dialog(&self, request: ColorRequest) -> Dialog {
+        let session = &self.editor.session;
+        let palette = &session.doc().palette;
+        let (target, id) = match request {
+            ColorRequest::Edit(id) => (Some(id), id),
+            ColorRequest::Add => (None, session.brush.fg),
+        };
+        let rgb = palette.get(id).unwrap_or(Rgb::new(255, 255, 255));
+        Dialog::color(target, rgb)
+    }
+
+    fn unsaved(&self, then: Pending) -> Dialog {
+        Dialog::Unsaved {
+            name: self.editor.name(),
+            then,
+        }
+    }
+
+    /// Acts on what was chosen in a dialog.
+    fn answer(&mut self, answer: Answer) {
+        let session = &mut self.editor.session;
+        match answer {
+            Answer::Cancel => {}
+            Answer::Color {
+                target: Some(id),
+                rgb,
+            } => session.set_palette_color(id, rgb),
+            Answer::Color { target: None, rgb } => {
+                session.brush.fg = session.add_color(rgb);
+            }
+            Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
+                Ok(editor) => self.editor = editor,
+                Err(error) => self.fail(error.to_string()),
+            },
+            Answer::Export { scale } => self.export(scale),
+            Answer::Save(then) => {
+                if self.save(false) {
+                    self.proceed(then);
+                }
+            }
+            Answer::Discard(then) => self.proceed(then),
+        }
+    }
+
+    /// Asks about unsaved changes before replacing the document or closing.
+    fn request(&mut self, then: Pending) {
+        if self.editor.is_modified() {
+            self.dialog = Some(self.unsaved(then));
+        } else {
+            self.proceed(then);
+        }
+    }
+
+    /// Goes on once the changes are saved or may be lost.
+    fn proceed(&mut self, then: Pending) {
+        match then {
+            Pending::New => self.dialog = Some(Dialog::new_document()),
+            Pending::Open => self.open(),
+            Pending::Close => self.quit = true,
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        self.dialog = Some(Dialog::Error(message));
     }
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
@@ -179,6 +286,60 @@ impl App {
             }
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl App {
+    fn open(&mut self) {
+        let Some(path) = self.picker.open_project() else {
+            return;
+        };
+        match Editor::open(&path) {
+            Ok(editor) => self.editor = editor,
+            Err(message) => self.fail(message),
+        }
+    }
+
+    /// Saves to the document's file, asking for one when `choose` or when it has none.
+    /// Returns whether the document is now saved.
+    fn save(&mut self, choose: bool) -> bool {
+        let path = match &self.editor.path {
+            Some(path) if !choose => path.clone(),
+            _ => match self.picker.save_project(&self.editor.name()) {
+                Some(path) => files::with_extension(path, files::PROJECT_EXTENSION),
+                None => return false,
+            },
+        };
+        match self.editor.save(&path) {
+            Ok(()) => true,
+            Err(message) => {
+                self.fail(message);
+                false
+            }
+        }
+    }
+
+    fn export(&mut self, scale: u32) {
+        let Some(path) = self.picker.save_png(&self.editor.name()) else {
+            return;
+        };
+        let path = files::with_extension(path, files::PNG_EXTENSION);
+        if let Err(message) = self.editor.export_png(&path, scale) {
+            self.fail(message);
+        }
+    }
+}
+
+/// The browser build gets file access with the web release (lot 5).
+#[cfg(target_arch = "wasm32")]
+impl App {
+    fn open(&mut self) {}
+
+    fn save(&mut self, _choose: bool) -> bool {
+        false
+    }
+
+    fn export(&mut self, _scale: u32) {}
 }
 
 impl eframe::App for App {

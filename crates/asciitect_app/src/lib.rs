@@ -7,6 +7,8 @@ pub mod canvas;
 pub mod colors;
 pub mod dialogs;
 pub mod editor;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod files;
 pub mod frame;
 pub mod glyphs;
 pub mod icons;

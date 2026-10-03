@@ -9,6 +9,10 @@ use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    New,
+    Open,
+    Save,
+    Export,
     Undo,
     Redo,
     ZoomIn,
@@ -25,7 +29,11 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 13] = [
+    pub const ALL: [Icon; 17] = [
+        Self::New,
+        Self::Open,
+        Self::Save,
+        Self::Export,
         Self::Undo,
         Self::Redo,
         Self::ZoomIn,
@@ -90,6 +98,45 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         painter.add(egui::Shape::line(points, stroke));
     };
     match icon {
+        Icon::New => {
+            line(&[
+                (-6.0, -9.0),
+                (3.0, -9.0),
+                (7.0, -5.0),
+                (7.0, 9.0),
+                (-6.0, 9.0),
+                (-6.0, -9.0),
+            ]);
+            line(&[(3.0, -9.0), (3.0, -5.0), (7.0, -5.0)]);
+        }
+        Icon::Open => {
+            line(&[
+                (-9.0, -6.0),
+                (-3.0, -6.0),
+                (-1.0, -4.0),
+                (9.0, -4.0),
+                (9.0, 8.0),
+                (-9.0, 8.0),
+                (-9.0, -6.0),
+            ]);
+            line(&[(-9.0, -1.0), (9.0, -1.0)]);
+        }
+        Icon::Save => {
+            line(&[(0.0, -9.0), (0.0, 4.0)]);
+            line(&[(-4.0, 0.0), (0.0, 4.0), (4.0, 0.0)]);
+            line(&[(-8.0, 2.0), (-8.0, 8.0), (8.0, 8.0), (8.0, 2.0)]);
+        }
+        Icon::Export => {
+            line(&[
+                (1.0, -8.0),
+                (-8.0, -8.0),
+                (-8.0, 8.0),
+                (8.0, 8.0),
+                (8.0, -1.0),
+            ]);
+            line(&[(-1.0, 1.0), (9.0, -9.0)]);
+            line(&[(3.0, -9.0), (9.0, -9.0), (9.0, -3.0)]);
+        }
         Icon::Undo => {
             line(&[(-4.0, -7.0), (-9.0, -2.0), (-4.0, 3.0)]);
             line(&[
