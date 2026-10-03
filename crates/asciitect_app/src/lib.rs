@@ -4,8 +4,11 @@
 mod app;
 mod bars;
 pub mod canvas;
+pub mod colors;
+pub mod dialogs;
 pub mod editor;
 pub mod frame;
+pub mod glyphs;
 pub mod icons;
 pub mod shortcuts;
 pub mod theme;

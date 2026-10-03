@@ -1,9 +1,13 @@
 //! The editor window: panels around the canvas, and what buttons and keys do.
 
+use asciitect_core::Rgb;
 use eframe::egui::{self, Event, Key, Ui};
 
 use crate::canvas::{self, Surface};
+use crate::colors::{self, ColorRequest};
+use crate::dialogs::{self, Answer, Dialog};
 use crate::editor::Editor;
+use crate::glyphs::{self, GlyphSheet};
 use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
 
@@ -17,7 +21,10 @@ const GLYPHS_WIDTH: f32 = 220.0;
 #[derive(Default)]
 pub struct App {
     pub editor: Editor,
+    /// The open dialog; while there is one, the window behind it ignores keys.
+    pub dialog: Option<Dialog>,
     surface: Surface,
+    glyph_sheet: GlyphSheet,
 }
 
 impl App {
@@ -28,6 +35,7 @@ impl App {
     pub fn show(&mut self, ui: &mut Ui) {
         self.keyboard(ui.ctx());
         let mut clicked = None;
+        let mut color_request = None;
         egui::Panel::top("top_bar").show(ui, |ui| {
             clicked = clicked.or(bars::top(ui, &self.editor));
         });
@@ -37,15 +45,54 @@ impl App {
             .resizable(false)
             .show(ui, |ui| {
                 clicked = clicked.or(tools::show(ui, &self.editor));
+                ui.separator();
+                color_request = colors::show(ui, &mut self.editor);
             });
         egui::Panel::right("glyphs")
             .default_size(GLYPHS_WIDTH)
-            .show(ui, |_ui| {});
+            .show(ui, |ui| {
+                glyphs::show(ui, &mut self.editor, &mut self.glyph_sheet)
+            });
         egui::CentralPanel::no_frame().show(ui, |ui| {
             canvas::show(ui, &mut self.editor, &mut self.surface);
         });
         if let Some(action) = clicked {
             self.perform(action);
+        }
+        if let Some(request) = color_request {
+            self.dialog = Some(self.color_dialog(request));
+        }
+        if let Some(dialog) = &mut self.dialog
+            && let Some(answer) = dialogs::show(ui.ctx(), dialog)
+        {
+            self.dialog = None;
+            self.answer(answer);
+        }
+    }
+
+    fn color_dialog(&self, request: ColorRequest) -> Dialog {
+        let session = &self.editor.session;
+        let palette = &session.doc().palette;
+        let (target, id) = match request {
+            ColorRequest::Edit(id) => (Some(id), id),
+            ColorRequest::Add => (None, session.brush.fg),
+        };
+        let rgb = palette.get(id).unwrap_or(Rgb::new(255, 255, 255));
+        Dialog::color(target, rgb)
+    }
+
+    /// Acts on what was chosen in a dialog.
+    fn answer(&mut self, answer: Answer) {
+        let session = &mut self.editor.session;
+        match answer {
+            Answer::Cancel => {}
+            Answer::Color {
+                target: Some(id),
+                rgb,
+            } => session.set_palette_color(id, rgb),
+            Answer::Color { target: None, rgb } => {
+                session.brush.fg = session.add_color(rgb);
+            }
         }
     }
 
@@ -95,7 +142,7 @@ impl App {
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
     fn keyboard(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
