@@ -90,15 +90,25 @@ impl Session {
         self.free_bg = fg_free;
     }
 
-    /// What the painting tools write, once free colors have their palette entries.
+    /// What the painting tools write, once the free colors they use have palette entries.
     pub(super) fn brush_cell(&mut self) -> Cell {
-        if let Some(rgb) = self.free_fg.take() {
+        self.resolve_free_colors(self.brush.glyph.is_some());
+        self.brush.cell()
+    }
+
+    /// Gives the free colors a stroke is about to use their palette entries; the palette
+    /// cannot lose one, so a color that ends up unused must not join it. Nothing is painted on
+    /// a locked layer, and the glyph color is used only when `glyph` is.
+    pub(super) fn resolve_free_colors(&mut self, glyph: bool) {
+        if self.locked() {
+            return;
+        }
+        if glyph && let Some(rgb) = self.free_fg.take() {
             self.brush.fg = self.add_color(rgb);
         }
         if let Some(rgb) = self.free_bg.take() {
             self.brush.bg = Some(self.add_color(rgb));
         }
-        self.brush.cell()
     }
 
     /// Starts adjusting a palette entry. Returns false for an unknown one.
@@ -228,6 +238,60 @@ mod tests {
         s.tool = Tool::Eraser;
         click(&mut s, 1, 1);
         assert_eq!(colors(&s), before);
+    }
+
+    #[test]
+    fn a_free_glyph_color_waits_while_no_glyph_is_painted() {
+        let mut s = session();
+        let before = colors(&s);
+        s.brush.glyph = None;
+        s.set_free_color(Well::Glyph, RED);
+        s.set_free_color(Well::Background, TEAL);
+        click(&mut s, 1, 1);
+        assert_eq!(colors(&s), before + 1, "only the background was painted");
+        assert_eq!(
+            s.brush_entry(Well::Glyph),
+            None,
+            "the glyph color is pending"
+        );
+        assert_eq!(s.brush_rgb(Well::Glyph), Some(RED));
+        s.brush.glyph = Some(GlyphId(35));
+        click(&mut s, 2, 2);
+        assert_eq!(colors(&s), before + 2, "it joins with the first glyph");
+        assert!(s.brush_entry(Well::Glyph).is_some());
+    }
+
+    #[test]
+    fn a_locked_layer_takes_no_free_color_into_the_palette() {
+        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill, Tool::Text] {
+            let mut s = session();
+            s.doc.layer_mut(0).unwrap().locked = true;
+            let before = colors(&s);
+            s.tool = tool;
+            s.set_free_color(Well::Glyph, RED);
+            s.set_free_color(Well::Background, TEAL);
+            click(&mut s, 1, 1);
+            s.type_char('#');
+            assert_eq!(colors(&s), before, "{tool:?}");
+            assert_eq!(s.brush_entry(Well::Glyph), None, "{tool:?}");
+            assert_eq!(s.brush_entry(Well::Background), None, "{tool:?}");
+            assert_eq!(s.brush_rgb(Well::Glyph), Some(RED), "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn typing_resolves_both_free_colors() {
+        let mut s = session();
+        let before = colors(&s);
+        s.tool = Tool::Text;
+        s.set_free_color(Well::Glyph, RED);
+        s.set_free_color(Well::Background, TEAL);
+        click(&mut s, 1, 1);
+        s.type_char('#');
+        assert_eq!(colors(&s), before + 2);
+        let cell = s.doc().cel(0, 0).unwrap().get(1, 1).unwrap();
+        assert_eq!(s.doc().palette.get(cell.ink.unwrap().fg), Some(RED));
+        assert_eq!(s.doc().palette.get(cell.bg.unwrap()), Some(TEAL));
     }
 
     #[test]

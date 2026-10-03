@@ -504,7 +504,7 @@ impl Session {
         let Some(glyph) = self.doc.font.by_char(ch) else {
             return;
         };
-        self.brush_cell();
+        self.resolve_free_colors(true);
         let cell = Cell {
             ink: Some(Ink {
                 glyph,
