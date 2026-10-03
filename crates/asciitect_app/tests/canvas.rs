@@ -4,7 +4,9 @@ use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
 use asciitect_core::{Document, Font, Tool};
 use common::*;
-use eframe::egui::{Event, Modifiers, MouseWheelUnit, PointerButton, TouchPhase, pos2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+};
 use egui_kittest::kittest::Queryable;
 
 #[test]
@@ -65,12 +67,47 @@ fn the_line_tool_previews_while_dragging_and_draws_on_release() {
     assert!(window.state().editor.session.preview().is_empty());
 }
 
+/// A point `cells` cells beyond cell (15, 7) of the 16 x 8 document, on the diagonal.
+fn beyond_the_corner(window: &Window, cells: f32) -> Pos2 {
+    let (a, b) = (cell_center(window, 14, 6), cell_center(window, 15, 7));
+    let step = b - a;
+    let point = b + step * cells;
+    let area = window.get_by_label("Canvas").rect();
+    assert!(
+        point.x > b.x + step.x / 2.0 && point.y > b.y + step.y / 2.0,
+        "the point is past the image"
+    );
+    assert!(area.contains(point) || point.x > area.max.x || point.y > area.max.y);
+    point
+}
+
 #[test]
-fn gestures_that_leave_the_canvas_are_clipped() {
+fn a_line_released_beyond_the_edge_ends_on_the_last_cell() {
+    let mut window = window();
+    window.state_mut().editor.session.tool = Tool::Line;
+    let from = cell_center(&window, 12, 2);
+    let last = cell_center(&window, 15, 2);
+    let to = pos2(last.x + (last.x - from.x), last.y);
+    drag_points(&mut window, &[from, to]);
+    for x in 12..=15 {
+        assert_eq!(char_at(&window, x, 2), Some('#'), "cell {x}, 2");
+    }
+    assert_eq!(painted(&window), 4);
+    assert!(window.state().editor.session.preview().is_empty());
+}
+
+#[test]
+fn a_stroke_that_leaves_the_canvas_is_clipped_and_undoes_in_one_step() {
     let mut window = window();
     let inside = cell_center(&window, 14, 6);
-    drag_points(&mut window, &[inside, pos2(1235.0, 815.0)]);
-    assert!(painted(&window) >= 1, "the stroke runs to the edge");
+    let outside = beyond_the_corner(&window, 3.0);
+    drag_points(&mut window, &[inside, outside]);
+    assert_eq!(char_at(&window, 14, 6), Some('#'));
+    assert_eq!(
+        char_at(&window, 15, 7),
+        Some('#'),
+        "the stroke runs to the corner"
+    );
     window.state_mut().editor.session.undo();
     window.run();
     assert_eq!(painted(&window), 0, "the clipped stroke is one undo step");
@@ -129,4 +166,50 @@ fn a_canvas_too_large_to_display_says_so() {
     window.get_by_label(TOO_LARGE);
     drag_points(&mut window, &[pos2(600.0, 400.0), pos2(650.0, 420.0)]);
     assert_eq!(painted(&window), 0);
+}
+
+fn space(pressed: bool) -> Event {
+    Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+/// Holds Space, drags the left button by (-40, 25) from a cell, then lets everything go.
+fn space_drag(window: &mut Window, x: i32, y: i32) {
+    let from = cell_center(window, x, y);
+    let to = from + vec2(-40.0, 25.0);
+    send(
+        window,
+        [
+            Event::PointerMoved(from),
+            space(true),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+            button(to, PointerButton::Primary, false),
+            space(false),
+        ],
+    );
+}
+
+#[test]
+fn space_with_the_left_button_pans() {
+    let mut window = window();
+    space_drag(&mut window, 8, 4);
+    assert_eq!(window.state().editor.view.pan, vec2(-40.0, 25.0));
+    assert_eq!(painted(&window), 0, "panning does not paint");
+}
+
+#[test]
+fn space_does_not_pan_while_typing_text() {
+    let mut window = window();
+    window.state_mut().editor.session.tool = Tool::Text;
+    click(&mut window, 3, 3);
+    assert!(window.state().editor.session.accepts_text());
+    let pan = window.state().editor.view.pan;
+    space_drag(&mut window, 8, 4);
+    assert_eq!(window.state().editor.view.pan, pan);
 }
