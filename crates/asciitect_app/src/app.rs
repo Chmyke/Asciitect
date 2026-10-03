@@ -1,6 +1,6 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
-use asciitect_core::Rgb;
+use asciitect_core::{Rgb, Well};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
@@ -154,6 +154,7 @@ impl App {
                 .view
                 .zoom_centered(editor.view.zoom.saturating_sub(1)),
             Action::ZoomFit => editor.fit_pending = true,
+            Action::SwapColors => session.swap_brush_colors(),
             // Files, help and tools are handled by `perform`.
             Action::New
             | Action::Open
@@ -200,7 +201,8 @@ impl App {
                 rgb,
             } => session.set_palette_color(id, rgb),
             Answer::Color { target: None, rgb } => {
-                session.brush.fg = session.add_color(rgb);
+                let id = session.add_color(rgb);
+                session.set_brush_color(Well::Glyph, id);
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),

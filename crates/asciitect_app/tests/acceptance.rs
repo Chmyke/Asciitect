@@ -6,7 +6,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use asciitect_app::colors::swatch_name;
+use asciitect_app::colors::{NO_BACKGROUND, swatch_name};
 use asciitect_app::files::Picker;
 use asciitect_core::ColorId;
 use asciitect_io::DEFAULT_FONT_CREDIT;
@@ -76,7 +76,7 @@ fn draw_save_reopen_and_export() {
     drag(&mut window, &[(1, 1), (6, 4)]);
     press(&mut window, "Glyph A");
     press(&mut window, &swatch_name(ColorId(12)));
-    press(&mut window, "None");
+    press(&mut window, NO_BACKGROUND);
     key(&mut window, Modifiers::NONE, Key::B);
     click(&mut window, 3, 2);
     assert_eq!(char_at(&window, 1, 1), Some('@'));

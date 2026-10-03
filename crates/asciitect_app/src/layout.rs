@@ -3,7 +3,7 @@
 use eframe::egui::{self, Ui};
 
 use crate::canvas::{self, Surface};
-use crate::colors::{self, ColorRequest};
+use crate::colors::{self, ColorPanel, ColorRequest};
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::shortcuts::Action;
@@ -28,6 +28,7 @@ pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
 #[derive(Default)]
 pub struct Panels {
     pub surface: Surface,
+    pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
 }
 
@@ -57,7 +58,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Optio
         .exact_size(COLORS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
-            asked.color = colors::show(ui, editor);
+            asked.color = colors::show(ui, editor, &mut panels.colors, &mut panels.glyph_sheet);
         });
     egui::Panel::right("glyphs")
         .exact_size(GLYPHS_WIDTH)

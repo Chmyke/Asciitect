@@ -1,10 +1,10 @@
 //! The glyph sheet: every glyph of the document font; a click puts it on the brush.
 
-use asciitect_core::{ColorId, Font, Glyph, Grid, Ink, Palette, Rgb};
+use asciitect_core::{ColorId, Font, Glyph, GlyphId, Grid, Ink, Palette, Rgb};
 use asciitect_render::render_grid;
 use eframe::egui::{
-    self, Color32, CursorIcon, Rect, Sense, StrokeKind, TextureHandle, TextureOptions, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    self, Color32, CursorIcon, Rect, Sense, StrokeKind, TextureHandle, TextureId, TextureOptions,
+    Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::editor::Editor;
@@ -75,9 +75,60 @@ fn atlas(font: &Font, max_side: u32) -> Option<asciitect_render::Image> {
         });
         grid.set(x as i32, y as i32, asciitect_core::Cell { ink, bg: None });
     }
-    let text = theme::TEXT;
-    let palette = Palette::from_colors(vec![Rgb::new(text.r(), text.g(), text.b())]);
+    // Pure white, so that tinting the image gives the exact color asked for.
+    let palette = Palette::from_colors(vec![Rgb::new(255, 255, 255)]);
     render_grid(&grid, font, &palette, 1)
+}
+
+/// Paints one glyph of `font` centered in `rect`, as large as whole screen pixels allow,
+/// tinted with `tint`. Paints nothing when the font has no such glyph or no atlas.
+pub fn paint_glyph(
+    ui: &Ui,
+    sheet: &mut GlyphSheet,
+    font: &Font,
+    id: GlyphId,
+    rect: Rect,
+    tint: Color32,
+) {
+    let Some(index) = font.glyphs().iter().position(|glyph| glyph.id() == id) else {
+        return;
+    };
+    let Some(texture) = sheet.sync(ui.ctx(), font).map(|texture| texture.id()) else {
+        return;
+    };
+    paint_atlas_glyph(ui, texture, font, index, rect, tint);
+}
+
+/// Paints the glyph at `index` of the atlas `texture` centered in `rect`.
+fn paint_atlas_glyph(
+    ui: &Ui,
+    texture: TextureId,
+    font: &Font,
+    index: usize,
+    rect: Rect,
+    tint: Color32,
+) {
+    let (cell_w, cell_h) = (font.cell_w() as f32, font.cell_h() as f32);
+    let ppp = ui.ctx().pixels_per_point();
+    // Whole screen pixels per glyph pixel when the glyph is small, shrunk to fit otherwise.
+    let fit = (rect.width().min(rect.height()) * ppp) / cell_w.max(cell_h);
+    let scale = if fit >= 1.0 { fit.floor() } else { fit };
+    let rows = (font.glyphs().len() as u32).div_ceil(ATLAS_COLUMNS).max(1);
+    let (column, row) = (index as u32 % ATLAS_COLUMNS, index as u32 / ATLAS_COLUMNS);
+    let uv = Rect::from_min_size(
+        pos2(
+            column as f32 / ATLAS_COLUMNS as f32,
+            row as f32 / rows as f32,
+        ),
+        vec2(1.0 / ATLAS_COLUMNS as f32, 1.0 / rows as f32),
+    );
+    let size = vec2(cell_w * scale, cell_h * scale) / ppp;
+    ui.painter().image(
+        texture,
+        Rect::from_center_size(rect.center(), size),
+        uv,
+        tint,
+    );
 }
 
 /// The sheet. A click on a glyph puts it on the brush; "No glyph" paints backgrounds only.
@@ -92,14 +143,13 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
         .map(|glyph| (glyph.id(), glyph_name(glyph), glyph_label(glyph)))
         .collect();
     let texture = sheet.sync(ui.ctx(), font).map(|texture| texture.id());
-    // Whole screen pixels per glyph pixel when the glyph is small, shrunk to fit otherwise.
-    let fit = (TILE - 6.0) / cell_w.max(cell_h);
-    let scale = if fit >= 1.0 { fit.floor() } else { fit };
-    let brush = &mut editor.session.brush;
+    let current = editor.session.brush.glyph;
+    // `Some(None)` is a click on "No glyph".
+    let mut chosen = None;
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            let (rect, response) = tile(ui, NO_GLYPH, brush.glyph.is_none());
+            let (rect, response) = tile(ui, NO_GLYPH, current.is_none());
             ui.painter().line_segment(
                 [rect.shrink(7.0).left_bottom(), rect.shrink(7.0).right_top()],
                 (1.5, theme::DIM),
@@ -108,24 +158,12 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                 .on_hover_text("No glyph: paint backgrounds only")
                 .clicked()
             {
-                brush.glyph = None;
+                chosen = Some(None);
             }
             for (index, (id, name, label)) in glyphs.iter().enumerate() {
-                let (rect, response) = tile(ui, name, brush.glyph == Some(*id));
+                let (rect, response) = tile(ui, name, current == Some(*id));
                 if let Some(texture) = texture {
-                    let (column, row) =
-                        (index as u32 % ATLAS_COLUMNS, index as u32 / ATLAS_COLUMNS);
-                    let rows = (glyphs.len() as u32).div_ceil(ATLAS_COLUMNS).max(1);
-                    let uv = Rect::from_min_size(
-                        pos2(
-                            column as f32 / ATLAS_COLUMNS as f32,
-                            row as f32 / rows as f32,
-                        ),
-                        vec2(1.0 / ATLAS_COLUMNS as f32, 1.0 / rows as f32),
-                    );
-                    let size = vec2(cell_w * scale, cell_h * scale) / ui.ctx().pixels_per_point();
-                    let image = Rect::from_center_size(rect.center(), size);
-                    ui.painter().image(texture, image, uv, Color32::WHITE);
+                    paint_atlas_glyph(ui, texture, font, index, rect.shrink(3.0), theme::TEXT);
                 } else {
                     // No texture (font too large): the tile shows the glyph as text.
                     ui.painter().text(
@@ -137,11 +175,14 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                     );
                 }
                 if response.on_hover_text(name.as_str()).clicked() {
-                    brush.glyph = Some(*id);
+                    chosen = Some(Some(*id));
                 }
             }
         });
     });
+    if let Some(glyph) = chosen {
+        editor.session.brush.glyph = glyph;
+    }
 }
 
 /// A square button; the selected one gets the accent outline.

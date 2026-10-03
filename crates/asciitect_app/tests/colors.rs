@@ -1,8 +1,11 @@
 mod common;
 
-use asciitect_app::colors::swatch_name;
+use asciitect_app::colors::{
+    BRUSH_PREVIEW, NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH, swatch_name,
+};
 use asciitect_app::glyphs::NO_GLYPH;
-use asciitect_core::{ColorId, Rgb, Tool};
+use asciitect_app::shortcuts::Action;
+use asciitect_core::{ColorId, Rgb, Tool, Well};
 use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton};
@@ -53,15 +56,115 @@ fn color(window: &Window, id: u32) -> Rgb {
     doc.palette.get(ColorId(id)).unwrap()
 }
 
+fn click_label(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.run();
+}
+
+fn brush(window: &Window, well: Well) -> Option<ColorId> {
+    window.state().editor.session.brush_entry(well)
+}
+
 #[test]
-fn palette_clicks_choose_the_ink_and_the_background() {
+fn palette_clicks_color_the_active_well() {
     let mut window = window();
     press(&mut window, &swatch_name(ColorId(4)));
-    assert_eq!(window.state().editor.session.brush.fg, ColorId(4));
+    assert_eq!(
+        brush(&window, Well::Glyph),
+        Some(ColorId(4)),
+        "the glyph well starts active"
+    );
+    click_label(&mut window, WELL_BACKGROUND);
+    press(&mut window, &swatch_name(ColorId(12)));
+    assert_eq!(brush(&window, Well::Background), Some(ColorId(12)));
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(4)));
+    click_label(&mut window, WELL_GLYPH);
     right_click(&mut window, &swatch_name(ColorId(1)));
-    assert_eq!(window.state().editor.session.brush.bg, Some(ColorId(1)));
-    press(&mut window, "None");
-    assert_eq!(window.state().editor.session.brush.bg, None);
+    assert_eq!(
+        brush(&window, Well::Background),
+        Some(ColorId(1)),
+        "right-click is the background"
+    );
+    click_label(&mut window, NO_BACKGROUND);
+    assert_eq!(brush(&window, Well::Background), None);
+}
+
+#[test]
+fn x_and_the_button_swap_the_colors() {
+    let mut window = window();
+    press(&mut window, &swatch_name(ColorId(4)));
+    window.key_press(Key::X);
+    window.run();
+    assert_eq!(
+        brush(&window, Well::Glyph),
+        Some(ColorId(4)),
+        "no background: nothing to swap"
+    );
+    right_click(&mut window, &swatch_name(ColorId(1)));
+    window.key_press(Key::X);
+    window.run();
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(1)));
+    assert_eq!(brush(&window, Well::Background), Some(ColorId(4)));
+    press(&mut window, Action::SwapColors.label());
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(4)));
+}
+
+#[test]
+fn x_is_a_letter_while_the_text_tool_types() {
+    let mut window = window();
+    right_click(&mut window, &swatch_name(ColorId(1)));
+    let before = brush(&window, Well::Glyph);
+    press(&mut window, Action::Text.label());
+    click(&mut window, 2, 2);
+    window.key_press(Key::X);
+    send(&mut window, [Event::Text("x".into())]);
+    assert_eq!(char_at(&window, 2, 2), Some('x'));
+    assert_eq!(brush(&window, Well::Glyph), before, "typing does not swap");
+}
+
+#[test]
+fn the_palette_is_a_table_of_eight_columns() {
+    let window = window();
+    let at = |id: u32| window.get_by_label(&swatch_name(ColorId(id))).rect();
+    assert!(
+        (at(0).top() - at(7).top()).abs() < 0.5,
+        "eight blocks share a row"
+    );
+    assert!(
+        (at(0).left() - at(8).left()).abs() < 0.5,
+        "the ninth starts the next row"
+    );
+    assert!(at(8).top() > at(0).top());
+    assert!(
+        (at(1).left() - at(0).right()).abs() < 0.5,
+        "the blocks touch"
+    );
+}
+
+#[test]
+fn a_long_palette_scrolls_and_keeps_the_wells_in_view() {
+    let mut window = window();
+    for value in 0..300u32 {
+        let rgb = Rgb::new(1, (value >> 8) as u8, value as u8);
+        window.state_mut().editor.session.add_color(rgb);
+    }
+    window.run();
+    let well = window.get_by_label(WELL_GLYPH).rect();
+    assert!(
+        well.bottom() <= 820.0,
+        "the wells stay on screen: {}",
+        well.bottom()
+    );
+    click_label(&mut window, WELL_BACKGROUND);
+    assert_eq!(window.state().panels.colors.active, Well::Background);
+}
+
+#[test]
+fn a_brush_without_a_glyph_still_shows_its_preview() {
+    let mut window = window();
+    press(&mut window, NO_GLYPH);
+    right_click(&mut window, &swatch_name(ColorId(2)));
+    assert!(window.query_by_label(BRUSH_PREVIEW).is_some());
 }
 
 #[test]

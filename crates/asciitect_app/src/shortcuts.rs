@@ -30,6 +30,7 @@ pub enum Action {
     Picker,
     Select,
     Text,
+    SwapColors,
     Help,
 }
 
@@ -58,7 +59,7 @@ const fn ctrl(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 25] = [
+    pub const ALL: [Action; 26] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -83,6 +84,7 @@ impl Action {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::SwapColors,
         Self::Help,
     ];
 
@@ -113,6 +115,7 @@ impl Action {
             Self::Picker => "Color picker",
             Self::Select => "Select",
             Self::Text => "Text",
+            Self::SwapColors => "Swap colors",
             Self::Help => "Shortcuts and credits",
         }
     }
@@ -147,6 +150,7 @@ impl Action {
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
+            Self::SwapColors => plain(Key::X),
             Self::Help => plain(Key::F1),
         }
     }
@@ -246,6 +250,8 @@ mod tests {
         assert_eq!(resolve(Key::S, shift), Some(Action::SaveAs));
         let real_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         assert_eq!(resolve(Key::Y, real_ctrl), Some(Action::Redo));
+        assert_eq!(resolve(Key::X, Modifiers::NONE), Some(Action::SwapColors));
+        assert_eq!(resolve(Key::X, Modifiers::COMMAND), Some(Action::Cut));
     }
 
     #[test]

@@ -27,10 +27,11 @@ pub enum Icon {
     Select,
     Text,
     Keyboard,
+    Swap,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 18] = [
+    pub const ALL: [Icon; 19] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -49,6 +50,7 @@ impl Icon {
         Self::Select,
         Self::Text,
         Self::Keyboard,
+        Self::Swap,
     ];
 }
 
@@ -255,6 +257,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 }
             }
             line(&[(-5.0, 5.0), (5.0, 5.0)]);
+        }
+        Icon::Swap => {
+            line(&[(-8.0, -3.0), (8.0, -3.0)]);
+            line(&[(4.0, -7.0), (8.0, -3.0), (4.0, 1.0)]);
+            line(&[(8.0, 4.0), (-8.0, 4.0)]);
+            line(&[(-4.0, 0.0), (-8.0, 4.0), (-4.0, 8.0)]);
         }
         Icon::Text => {
             line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);
