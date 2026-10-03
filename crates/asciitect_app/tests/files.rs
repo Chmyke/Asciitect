@@ -247,8 +247,9 @@ fn an_export_too_large_explains_and_writes_nothing() {
     assert!(!png.exists());
 }
 
-/// Asks the window to close, as the system close button does.
-fn close_button(window: &mut Window) {
+/// Asks the window to close, as the system close button does. Returns whether the frame that
+/// handled the request refused it with `CancelClose`.
+fn close_button(window: &mut Window) -> bool {
     let input = window.input_mut();
     input
         .viewports
@@ -257,10 +258,12 @@ fn close_button(window: &mut Window) {
         .events
         .push(ViewportEvent::Close);
     window.step();
+    let refused = sent(window, &ViewportCommand::CancelClose);
     // The request lasts one frame, as with a real window.
     let root = window.input_mut().viewports.get_mut(&ViewportId::ROOT);
     root.unwrap().events.clear();
     window.run();
+    refused
 }
 
 fn sent(window: &Window, command: &ViewportCommand) -> bool {
@@ -273,11 +276,11 @@ fn sent(window: &Window, command: &ViewportCommand) -> bool {
 fn closing_with_unsaved_changes_asks_first() {
     let mut window = window();
     click(&mut window, 2, 2);
-    close_button(&mut window);
+    assert!(close_button(&mut window), "the request is refused");
     assert!(dialog_is(&window, |d| matches!(d, Dialog::Unsaved { .. })));
     assert!(
-        window.state().editor.is_modified(),
-        "the window stayed open"
+        !sent(&window, &ViewportCommand::Close),
+        "nothing closes before the person answers"
     );
     window
         .get_by_role_and_label(Role::Button, "Discard changes")
@@ -300,4 +303,25 @@ fn the_window_title_names_the_document() {
     assert_eq!(window.state().window_title(), "castle — Asciitect");
     click(&mut window, 3, 2);
     assert_eq!(window.state().window_title(), "castle * — Asciitect");
+}
+
+#[test]
+fn cancelling_the_close_keeps_the_window_and_the_work() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    assert!(close_button(&mut window), "the request is refused");
+    press(&mut window, "Cancel");
+    window.step();
+    window.step();
+    assert!(!sent(&window, &ViewportCommand::Close));
+    assert!(window.state().dialog.is_none());
+    assert!(window.state().editor.is_modified());
+    assert_eq!(painted(&window), 1);
+}
+
+#[test]
+fn closing_without_changes_is_not_held_back() {
+    let mut window = window();
+    assert!(!close_button(&mut window), "nothing to protect");
+    assert!(window.state().dialog.is_none());
 }
