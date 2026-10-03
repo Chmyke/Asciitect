@@ -21,9 +21,14 @@ pub const NO_GLYPH: &str = "No glyph";
 
 /// The name of a glyph button: its character when it has one, else its id.
 pub fn glyph_name(glyph: &Glyph) -> String {
+    format!("Glyph {}", glyph_label(glyph))
+}
+
+/// The short text standing for a glyph: its character, else `#` and its id.
+fn glyph_label(glyph: &Glyph) -> String {
     match glyph.ch() {
-        Some(ch) => format!("Glyph {ch}"),
-        None => format!("Glyph #{}", glyph.id().0),
+        Some(ch) => ch.to_string(),
+        None => format!("#{}", glyph.id().0),
     }
 }
 
@@ -36,11 +41,13 @@ pub struct GlyphSheet {
 }
 
 impl GlyphSheet {
-    /// Redraws the texture when the document font changed. `None` when it is too large.
+    /// Redraws the texture when the document font changed. `None` when the font is too
+    /// large for one texture.
     fn sync(&mut self, ctx: &egui::Context, font: &Font) -> Option<&TextureHandle> {
         if self.font.as_ref() != Some(font) {
             self.font = Some(font.clone());
-            self.texture = atlas(font).map(|image| {
+            let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
+            self.texture = atlas(font, max_side).map(|image| {
                 let size = [image.width as usize, image.height as usize];
                 let image = egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba);
                 ctx.load_texture("glyphs", image, TextureOptions::NEAREST)
@@ -50,9 +57,15 @@ impl GlyphSheet {
     }
 }
 
-fn atlas(font: &Font) -> Option<asciitect_render::Image> {
+/// `None` when the atlas would exceed `max_side` pixels in either direction.
+fn atlas(font: &Font, max_side: u32) -> Option<asciitect_render::Image> {
     let count = font.glyphs().len() as u32;
     let rows = count.div_ceil(ATLAS_COLUMNS).max(1);
+    let too_wide = u64::from(ATLAS_COLUMNS) * u64::from(font.cell_w()) > u64::from(max_side);
+    let too_high = u64::from(rows) * u64::from(font.cell_h()) > u64::from(max_side);
+    if too_wide || too_high {
+        return None;
+    }
     let mut grid = Grid::new(ATLAS_COLUMNS, rows);
     for (index, glyph) in font.glyphs().iter().enumerate() {
         let (x, y) = (index as u32 % ATLAS_COLUMNS, index as u32 / ATLAS_COLUMNS);
@@ -73,10 +86,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     let (cell_w, cell_h) = (font.cell_w() as f32, font.cell_h() as f32);
     let count = font.glyphs().len();
     ui.weak(format!("Glyphs · {count} · {cell_w}×{cell_h}"));
-    let glyphs: Vec<(asciitect_core::GlyphId, String)> = font
+    let glyphs: Vec<(asciitect_core::GlyphId, String, String)> = font
         .glyphs()
         .iter()
-        .map(|glyph| (glyph.id(), glyph_name(glyph)))
+        .map(|glyph| (glyph.id(), glyph_name(glyph), glyph_label(glyph)))
         .collect();
     let texture = sheet.sync(ui.ctx(), font).map(|texture| texture.id());
     // Whole screen pixels per glyph pixel when the glyph is small, shrunk to fit otherwise.
@@ -97,7 +110,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
             {
                 brush.glyph = None;
             }
-            for (index, (id, name)) in glyphs.iter().enumerate() {
+            for (index, (id, name, label)) in glyphs.iter().enumerate() {
                 let (rect, response) = tile(ui, name, brush.glyph == Some(*id));
                 if let Some(texture) = texture {
                     let (column, row) =
@@ -113,6 +126,15 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                     let size = vec2(cell_w * scale, cell_h * scale) / ui.ctx().pixels_per_point();
                     let image = Rect::from_center_size(rect.center(), size);
                     ui.painter().image(texture, image, uv, Color32::WHITE);
+                } else {
+                    // No texture (font too large): the tile shows the glyph as text.
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::monospace(11.0),
+                        theme::TEXT,
+                    );
                 }
                 if response.on_hover_text(name.as_str()).clicked() {
                     brush.glyph = Some(*id);
@@ -149,9 +171,21 @@ mod tests {
     #[test]
     fn the_atlas_holds_every_glyph_in_rows_of_sixteen() {
         let font = default_font();
-        let image = atlas(&font).unwrap();
+        let image = atlas(&font, 2048).unwrap();
         let rows = (font.glyphs().len() as u32).div_ceil(ATLAS_COLUMNS);
         assert_eq!((image.width, image.height), (16 * 8, rows * 8));
+    }
+
+    #[test]
+    fn a_font_too_large_for_one_texture_gets_no_atlas() {
+        let mut font = Font::new(64, 64).unwrap();
+        for _ in 0..600 {
+            font.push(None, vec![false; 64 * 64]).unwrap();
+        }
+        // 600 glyphs make 38 rows of 64 pixels: 2432 high.
+        assert_eq!(atlas(&font, 2048), None);
+        assert!(atlas(&font, 4096).is_some());
+        assert!(atlas(&default_font(), 2048).is_some());
     }
 
     #[test]
