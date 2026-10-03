@@ -235,6 +235,7 @@ mod tests {
     #[test]
     fn render_frame_flattens_the_layers() {
         let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.palette = Palette::vga_16();
         doc.add_layer("Top");
         doc.cel_mut(0, 0).unwrap().set(
             0,

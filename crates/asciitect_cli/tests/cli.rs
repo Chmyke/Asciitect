@@ -30,7 +30,7 @@ fn check_describes_a_valid_project() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(
         stdout.trim(),
-        "ok: 4x2 cells, 1 layer(s), 1 frame(s), 95 glyph(s), 16 color(s)"
+        "ok: 4x2 cells, 1 layer(s), 1 frame(s), 95 glyph(s), 64 color(s)"
     );
 }
 

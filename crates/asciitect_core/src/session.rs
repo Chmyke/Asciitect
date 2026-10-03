@@ -118,9 +118,11 @@ fn clamp(x: i32, y: i32) -> (i32, i32) {
 
 impl Session {
     pub fn new(mut doc: Document) -> Self {
-        let fg = match doc.palette.len() {
-            0 => doc.palette.push(Rgb::new(255, 255, 255)),
-            count => ColorId(count as u32 - 1),
+        let white = Rgb::new(255, 255, 255);
+        let fg = match doc.palette.find(white) {
+            Some(id) => id,
+            None if doc.palette.is_empty() => doc.palette.push(white),
+            None => ColorId(doc.palette.len() as u32 - 1),
         };
         let glyph = doc
             .font
@@ -601,7 +603,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Font;
+    use crate::{Font, Palette};
 
     fn document() -> Document {
         let mut font = Font::new(1, 1).unwrap();
@@ -644,9 +646,19 @@ mod tests {
     fn the_initial_brush_is_usable() {
         let s = session();
         assert_eq!(s.brush.glyph, Some(GlyphId(35)));
-        assert_eq!(s.brush.fg, ColorId(15));
+        assert_eq!(
+            s.doc().palette.get(s.brush.fg),
+            Some(Rgb::new(255, 255, 255))
+        );
         assert_eq!(s.brush.bg, None);
         assert_eq!(s.tool, Tool::Pencil);
+    }
+
+    #[test]
+    fn without_white_the_brush_takes_the_last_color() {
+        let mut doc = document();
+        doc.palette = Palette::from_colors(vec![Rgb::new(1, 2, 3), Rgb::new(4, 5, 6)]);
+        assert_eq!(Session::new(doc).brush.fg, ColorId(1));
     }
 
     #[test]
@@ -657,7 +669,7 @@ mod tests {
         let expected = Cell {
             ink: Some(Ink {
                 glyph: GlyphId(35),
-                fg: ColorId(15),
+                fg: s.brush.fg,
             }),
             bg: Some(ColorId(1)),
         };
@@ -833,7 +845,7 @@ mod tests {
     fn palette_edits_are_undoable_and_added_colors_are_reused() {
         let mut s = session();
         let id = s.add_color(Rgb::new(1, 2, 3));
-        assert_eq!(id, ColorId(16));
+        assert_eq!(id, ColorId(64));
         assert_eq!(s.add_color(Rgb::new(1, 2, 3)), id);
         s.set_palette_color(id, Rgb::new(9, 9, 9));
         assert_eq!(s.doc().palette.get(id), Some(Rgb::new(9, 9, 9)));

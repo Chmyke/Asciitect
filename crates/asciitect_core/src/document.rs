@@ -80,7 +80,7 @@ pub struct Document {
 }
 
 impl Document {
-    /// A blank document: one layer, one 100 ms frame, the default 16 colors.
+    /// A blank document: one layer, one 100 ms frame, the default palette.
     pub fn new(cols: u32, rows: u32, font: Font) -> Result<Self, DocError> {
         let valid = 1..=MAX_CANVAS;
         if !valid.contains(&cols) || !valid.contains(&rows) {
@@ -89,7 +89,7 @@ impl Document {
         Ok(Self {
             cols,
             rows,
-            palette: Palette::default_16(),
+            palette: Palette::resurrect_64(),
             font,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
@@ -295,10 +295,18 @@ mod tests {
         assert_eq!((doc.cols(), doc.rows()), (4, 3));
         assert_eq!(doc.layers().len(), 1);
         assert_eq!(doc.frames(), &[Frame { duration_ms: 100 }]);
-        assert_eq!(doc.palette.len(), 16);
+        assert_eq!(doc.palette.len(), 64);
         assert!(doc.cel(0, 0).is_some());
         assert!(doc.cel(1, 0).is_none());
         assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_new_document_uses_the_default_palette() {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(1), Some('a'), vec![true]).unwrap();
+        let doc = Document::new(2, 2, font).unwrap();
+        assert_eq!(doc.palette, Palette::resurrect_64());
     }
 
     #[test]

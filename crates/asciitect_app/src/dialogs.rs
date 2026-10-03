@@ -247,6 +247,7 @@ fn help(ui: &mut Ui) -> Option<Answer> {
     ui.separator();
     ui.heading("Credits");
     ui.label(DEFAULT_FONT_CREDIT);
+    ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
 

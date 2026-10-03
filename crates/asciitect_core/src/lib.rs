@@ -9,7 +9,7 @@ mod op;
 mod session;
 mod shape;
 
-pub use color::{ColorId, Palette, Rgb};
+pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use document::{DocError, Document, DocumentParts, Frame, Layer, Tag};
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE};
 pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};

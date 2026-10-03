@@ -1,4 +1,10 @@
-# Polices fournies avec Asciitect
+# Ressources fournies avec Asciitect
+
+## Palette par défaut
+
+- Resurrect 64, par Kerrie Lake (https://lospec.com/palette-list/resurrect-64).
+- Utilisation libre ; l'autrice est citée ici et dans la fenêtre des crédits.
+- Valeurs recopiées dans `crates/asciitect_core/src/color.rs`.
 
 ## default.asciifont
 

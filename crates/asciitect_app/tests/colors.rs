@@ -89,9 +89,9 @@ fn a_new_color_joins_the_palette_and_becomes_the_ink() {
     press(&mut window, "+");
     choose_hex(&mut window, "#123456");
     let session = &window.state().editor.session;
-    assert_eq!(session.doc().palette.len(), 17);
-    assert_eq!(session.brush.fg, ColorId(16));
-    assert_eq!(color(&window, 16), Rgb::new(0x12, 0x34, 0x56));
+    assert_eq!(session.doc().palette.len(), 65);
+    assert_eq!(session.brush.fg, ColorId(64));
+    assert_eq!(color(&window, 64), Rgb::new(0x12, 0x34, 0x56));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn cancel_leaves_the_palette_alone_and_keys_wait_for_the_dialog() {
     );
     press(&mut window, "Cancel");
     assert!(window.state().dialog.is_none());
-    assert_eq!(window.state().editor.session.doc().palette.len(), 16);
+    assert_eq!(window.state().editor.session.doc().palette.len(), 64);
 }
 
 #[test]

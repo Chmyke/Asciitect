@@ -40,7 +40,7 @@ pub struct Palette {
     colors: Vec<Rgb>,
 }
 
-const DEFAULT_16: [(u8, u8, u8); 16] = [
+const VGA_16: [(u8, u8, u8); 16] = [
     (0x00, 0x00, 0x00),
     (0x00, 0x00, 0xaa),
     (0x00, 0xaa, 0x00),
@@ -59,6 +59,21 @@ const DEFAULT_16: [(u8, u8, u8); 16] = [
     (0xff, 0xff, 0xff),
 ];
 
+/// Resurrect 64 by Kerrie Lake (lospec.com/palette-list/resurrect-64), in its published order.
+const RESURRECT_64: [u32; 64] = [
+    0x2e222f, 0x3e3546, 0x625565, 0x966c6c, 0xab947a, 0x694f62, 0x7f708a, 0x9babb2, 0xc7dcd0,
+    0xffffff, 0x6e2727, 0xb33831, 0xea4f36, 0xf57d4a, 0xae2334, 0xe83b3b, 0xfb6b1d, 0xf79617,
+    0xf9c22b, 0x7a3045, 0x9e4539, 0xcd683d, 0xe6904e, 0xfbb954, 0x4c3e24, 0x676633, 0xa2a947,
+    0xd5e04b, 0xfbff86, 0x165a4c, 0x239063, 0x1ebc73, 0x91db69, 0xcddf6c, 0x313638, 0x374e4a,
+    0x547e64, 0x92a984, 0xb2ba90, 0x0b5e65, 0x0b8a8f, 0x0eaf9b, 0x30e1b9, 0x8ff8e2, 0x323353,
+    0x484a77, 0x4d65b4, 0x4d9be6, 0x8fd3ff, 0x45293f, 0x6b3e75, 0x905ea9, 0xa884f3, 0xeaaded,
+    0x753c54, 0xa24b6f, 0xcf657f, 0xed8099, 0x831c5d, 0xc32454, 0xf04f78, 0xf68181, 0xfca790,
+    0xfdcbb0,
+];
+
+/// Shown in the credits: where the palette of a new document comes from.
+pub const DEFAULT_PALETTE_CREDIT: &str = "The default palette is Resurrect 64 by Kerrie Lake.";
+
 impl Palette {
     pub fn new() -> Self {
         Self::default()
@@ -69,11 +84,16 @@ impl Palette {
     }
 
     /// The classic 16 text-mode colors, black first and white last.
-    pub fn default_16() -> Self {
+    pub fn vga_16() -> Self {
+        Self::from_colors(VGA_16.iter().map(|&(r, g, b)| Rgb::new(r, g, b)).collect())
+    }
+
+    /// The palette of a new document.
+    pub fn resurrect_64() -> Self {
         Self::from_colors(
-            DEFAULT_16
+            RESURRECT_64
                 .iter()
-                .map(|&(r, g, b)| Rgb::new(r, g, b))
+                .map(|&v| Rgb::new((v >> 16) as u8, (v >> 8) as u8, v as u8))
                 .collect(),
         )
     }
@@ -152,12 +172,27 @@ mod tests {
 
     #[test]
     fn find_or_push_reuses_existing() {
-        let mut palette = Palette::default_16();
+        let mut palette = Palette::vga_16();
         assert_eq!(palette.len(), 16);
         let white = palette.find_or_push(Rgb::new(255, 255, 255));
         assert_eq!(white, ColorId(15));
         assert_eq!(palette.find_or_push(Rgb::new(1, 2, 3)), ColorId(16));
         assert_eq!(palette.len(), 17);
+    }
+
+    #[test]
+    fn resurrect_64_matches_the_published_palette() {
+        let palette = Palette::resurrect_64();
+        assert_eq!(palette.len(), 64);
+        let hex = |i: u32| palette.get(ColorId(i)).unwrap().to_hex();
+        assert_eq!(hex(0), "2e222f");
+        assert_eq!(hex(9), "ffffff");
+        assert_eq!(hex(31), "1ebc73");
+        assert_eq!(hex(63), "fdcbb0");
+        let mut unique = palette.colors().to_vec();
+        unique.sort_by_key(|c| (c.r, c.g, c.b));
+        unique.dedup();
+        assert_eq!(unique.len(), 64, "no color appears twice");
     }
 
     #[test]

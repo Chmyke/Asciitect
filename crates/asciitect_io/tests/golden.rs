@@ -3,12 +3,14 @@
 
 use std::path::Path;
 
-use asciitect_core::{ColorId, Document, Session, Tool};
+use asciitect_core::{ColorId, Document, Palette, Session, Tool};
 use asciitect_io::{default_font, export_png};
 
 /// A blue band on the bottom layer, yellow text on the top layer.
 fn sample() -> Document {
     let mut doc = Document::new(8, 3, default_font()).unwrap();
+    // The reference image predates the default palette: pin the colors it was made with.
+    doc.palette = Palette::vga_16();
     doc.add_layer("Text");
     let mut session = Session::new(doc);
 
