@@ -1,6 +1,6 @@
 //! The brush colors: palette entries, colors not in the palette yet, and editing an entry.
 
-use crate::{Cell, ColorId, Dirty, Rgb};
+use crate::{Cell, ColorId, Dirty, Document, Ink, Rgb};
 
 use super::Session;
 
@@ -20,6 +20,15 @@ pub(super) struct PaletteEdit {
 }
 
 impl Session {
+    /// Copies the document without temporary palette previews, leaving the live edit intact.
+    pub fn committed_snapshot(&self) -> Document {
+        let mut snapshot = self.doc.clone();
+        if let Some(edit) = &self.palette_edit {
+            snapshot.palette.set(edit.id, edit.original);
+        }
+        snapshot
+    }
+
     /// The color the brush shows for `well`; `None` is a transparent background.
     pub fn brush_rgb(&self, well: Well) -> Option<Rgb> {
         let (free, entry) = match well {
@@ -94,6 +103,26 @@ impl Session {
     pub(super) fn brush_cell(&mut self) -> Cell {
         self.resolve_free_colors(self.brush.glyph.is_some());
         self.brush.cell()
+    }
+
+    /// The next painted cell, if all colors it uses already exist. Looking does not
+    /// register a free color: a no-op fill must leave the document and history alone.
+    pub(super) fn existing_brush_cell(&self) -> Option<Cell> {
+        let ink = match self.brush.glyph {
+            Some(glyph) => {
+                let fg = match self.free_fg {
+                    Some(rgb) => self.doc.palette.find(rgb)?,
+                    None => self.brush.fg,
+                };
+                Some(Ink { glyph, fg })
+            }
+            None => None,
+        };
+        let bg = match self.free_bg {
+            Some(rgb) => Some(self.doc.palette.find(rgb)?),
+            None => self.brush.bg,
+        };
+        Some(Cell { ink, bg })
     }
 
     /// Gives the free colors a stroke is about to use their palette entries; the palette
@@ -372,6 +401,39 @@ mod tests {
         assert!(s.can_undo(), "the painted cell is still there to undo");
         s.undo();
         assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn a_committed_snapshot_excludes_the_palette_preview_without_changing_the_session() {
+        let mut s = session();
+        click(&mut s, 1, 1);
+        let original = s.doc().clone();
+        let id = s.brush.fg;
+        let revision = s.revision();
+        let state = s.state_id();
+        assert!(s.begin_palette_edit(id));
+        s.preview_palette_edit(TEAL);
+        let snapshot = s.committed_snapshot();
+        assert_eq!(snapshot.palette.get(id), original.palette.get(id));
+        assert_eq!(snapshot, original);
+        assert_eq!(s.doc().palette.get(id), Some(TEAL));
+        assert_eq!(s.palette_edit(), Some(id));
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.state_id(), state);
+        s.cancel_palette_edit();
+        assert_eq!(s.committed_snapshot(), original);
+    }
+
+    #[test]
+    fn a_committed_snapshot_includes_a_finished_palette_edit() {
+        let mut s = session();
+        let id = s.brush.fg;
+        assert!(s.begin_palette_edit(id));
+        s.preview_palette_edit(TEAL);
+        s.finish_palette_edit();
+        let snapshot = s.committed_snapshot();
+        assert_eq!(snapshot.palette.get(id), Some(TEAL));
+        assert_eq!(&snapshot, s.doc());
     }
 
     #[test]

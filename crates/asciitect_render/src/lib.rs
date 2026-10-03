@@ -2,6 +2,9 @@
 
 use asciitect_core::{CellRect, Document, Font, Grid, Palette, Rgb};
 
+mod thumbnail;
+pub use thumbnail::render_thumbnail;
+
 /// Largest image the renderer will allocate, in pixels.
 pub const MAX_PIXELS: u64 = 1 << 26;
 

@@ -4,7 +4,7 @@ use asciitect_app::App;
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, anchor_name, size_label};
+use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::Anchor;
 use common::*;
@@ -64,14 +64,10 @@ fn the_size_button_opens_a_panel_that_resizes_in_one_undo_step() {
 }
 
 #[test]
-fn the_anchor_buttons_choose_what_stays() {
+fn the_size_panel_has_no_anchor_picker() {
     let mut window = window();
-    click(&mut window, 0, 0);
     ask(&mut window, 4, 4);
-    press(&mut window, anchor_name(Anchor::TOP_LEFT));
-    press(&mut window, APPLY);
-    assert_eq!(size(&window), (4, 4));
-    assert_eq!(painted(&window), 1, "the top-left cell was kept");
+    assert!(window.query_by_label("Anchor top left").is_none());
 }
 
 #[test]
@@ -90,7 +86,6 @@ fn cutting_content_says_so_until_the_next_edit() {
     let mut window = window();
     click(&mut window, 15, 7);
     ask(&mut window, 4, 4);
-    press(&mut window, anchor_name(Anchor::TOP_LEFT));
     press(&mut window, APPLY);
     assert!(window.query_by_label_contains("Cropped").is_some());
     click(&mut window, 1, 1);
@@ -156,20 +151,14 @@ fn enter_on_the_focused_size_button_opens_the_panel_without_applying() {
 }
 
 #[test]
-fn enter_on_a_focused_anchor_picks_it_without_applying() {
-    let mut window = window();
-    ask_keyboard(&mut window);
-    window.state_mut().panels.resize.cols = 4;
-    window.state_mut().panels.resize.rows = 4;
-    window.run();
-    window
-        .get_by_role_and_label(Role::Button, anchor_name(Anchor::TOP_LEFT))
-        .focus();
-    window.run();
-    window.key_press(Key::Enter);
-    window.run();
-    assert!(window.state().panels.resize.open);
-    assert_eq!(window.state().panels.resize.anchor, Anchor::TOP_LEFT);
+fn dragging_a_border_away_from_its_handle_changes_only_that_edge() {
+    let mut window = roomy();
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Handle::Right) - vec2(0.0, cell.y * 2.0);
+    drag_points(&mut window, &[from, from + vec2(cell.x * 3.0, 0.0)]);
+    assert_eq!(size(&window), (19, 8));
+    assert_eq!(painted(&window), 0, "grabbing the border never paints");
+    window.state_mut().editor.session.undo();
     assert_eq!(size(&window), (16, 8));
 }
 

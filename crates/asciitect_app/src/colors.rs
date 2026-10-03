@@ -72,6 +72,7 @@ pub struct ColorPanel {
     /// The color the picker last showed or chose; the picker only follows the session when the
     /// color it should show differs from this one.
     synced: Option<Rgb>,
+    usage: Option<(ColorId, usize)>,
 }
 
 /// The name of a palette swatch; tests find swatches by it.
@@ -113,7 +114,18 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
                     }
                 });
             });
-            editing(ui, &mut editor.session);
+            if editor.session.palette_edit().is_none() {
+                let entry = editor.session.brush_entry(panel.active);
+                if ui
+                    .add_enabled(entry.is_some(), egui::Button::new("Edit shared swatch"))
+                    .on_hover_text("Change this palette color everywhere it is used")
+                    .clicked()
+                    && let Some(id) = entry
+                {
+                    editor.session.begin_palette_edit(id);
+                }
+            }
+            editing(ui, &mut editor.session, panel);
             picker(ui, &mut editor.session, panel);
         });
 }
@@ -226,11 +238,25 @@ fn add_block(ui: &mut Ui) -> Response {
 }
 
 /// While a swatch is edited: what is going on, the buttons that end it, and Escape.
-fn editing(ui: &mut Ui, session: &mut Session) {
-    if session.palette_edit().is_none() {
+fn editing(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
+    let Some(id) = session.palette_edit() else {
+        panel.usage = None;
         return;
+    };
+    if panel.usage.is_none_or(|(cached, _)| cached != id) {
+        let count = session
+            .doc()
+            .cels()
+            .iter()
+            .flat_map(|grid| grid.cells())
+            .filter(|cell| cell.bg == Some(id) || cell.ink.is_some_and(|ink| ink.fg == id))
+            .count();
+        panel.usage = Some((id, count));
     }
     ui.label(RichText::new(EDIT_BANNER).color(theme::AMBER));
+    if let Some((_, count)) = panel.usage {
+        ui.weak(format!("{count} cells use this swatch"));
+    }
     ui.horizontal(|ui| {
         if ui.button(EDIT_DONE).clicked() {
             session.finish_palette_edit();

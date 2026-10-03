@@ -212,6 +212,33 @@ impl Document {
         self.flatten_rect(frame, canvas)
     }
 
+    /// Merges one cell without allocating a grid, using the same layer order as `flatten`.
+    pub fn flatten_cell(&self, frame: usize, x: i32, y: i32) -> Option<Cell> {
+        if frame >= self.frames.len()
+            || x < 0
+            || y < 0
+            || x as u32 >= self.cols
+            || y as u32 >= self.rows
+        {
+            return None;
+        }
+        let mut cell = Cell::EMPTY;
+        for layer in (0..self.layers.len()).rev() {
+            if !self.layers[layer].visible {
+                continue;
+            }
+            let below = self.cel(layer, frame)?.get(x, y)?;
+            if cell.ink.is_none() {
+                cell.ink = below.ink;
+            }
+            if below.bg.is_some() {
+                cell.bg = below.bg;
+                break;
+            }
+        }
+        Some(cell)
+    }
+
     /// `flatten` for one rectangle of the canvas. `None` when the frame does not
     /// exist, or the rectangle is empty or reaches outside the canvas.
     pub fn flatten_rect(&self, frame: usize, rect: CellRect) -> Option<Grid> {
@@ -226,21 +253,7 @@ impl Document {
         for y in 0..rect.h as i32 {
             for x in 0..rect.w as i32 {
                 let (source_x, source_y) = (rect.x as i32 + x, rect.y as i32 + y);
-                let mut cell = Cell::EMPTY;
-                for layer in (0..self.layers.len()).rev() {
-                    if !self.layers[layer].visible {
-                        continue;
-                    }
-                    let below = self.cel(layer, frame)?.get(source_x, source_y)?;
-                    if cell.ink.is_none() {
-                        cell.ink = below.ink;
-                    }
-                    if below.bg.is_some() {
-                        cell.bg = below.bg;
-                        break;
-                    }
-                }
-                out.set(x, y, cell);
+                out.set(x, y, self.flatten_cell(frame, source_x, source_y)?);
             }
         }
         Some(out)

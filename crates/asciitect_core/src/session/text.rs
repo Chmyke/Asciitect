@@ -1,0 +1,127 @@
+//! Text entry in the cell grid.
+
+use super::*;
+
+impl Session {
+    pub fn text_cursor(&self) -> Option<TextCursor> {
+        self.text_cursor
+    }
+
+    /// True when typed characters go to the canvas rather than to shortcuts.
+    pub fn accepts_text(&self) -> bool {
+        self.tool == Tool::Text && self.text_cursor.is_some()
+    }
+
+    /// Stops text entry: the cursor goes away until the next click with the text tool.
+    pub fn end_text(&mut self) {
+        self.text_cursor = None;
+    }
+
+    /// Writes the glyph standing for `ch` at the cursor and advances.
+    /// Characters the font does not have are skipped.
+    pub fn type_char(&mut self, ch: char) {
+        let Some(cursor) = self.text_cursor else {
+            return;
+        };
+        let Some(glyph) = self.doc.font.by_char(ch) else {
+            return;
+        };
+        let writable = !self.locked()
+            && self
+                .doc
+                .cel(self.layer, self.frame)
+                .is_some_and(|grid| grid.in_bounds(cursor.x, cursor.y));
+        if writable {
+            self.resolve_free_colors(true);
+            let cell = Cell {
+                ink: Some(Ink {
+                    glyph,
+                    fg: self.brush.fg,
+                }),
+                bg: self.brush.bg,
+            };
+            self.write([(cursor.x, cursor.y, cell)]);
+        }
+        self.text_cursor = Some(TextCursor {
+            x: cursor.x.saturating_add(1),
+            ..cursor
+        });
+    }
+
+    pub fn text_newline(&mut self) {
+        if let Some(cursor) = self.text_cursor.as_mut() {
+            cursor.x = cursor.home_x;
+            cursor.y = cursor.y.saturating_add(1);
+        }
+    }
+
+    pub fn text_backspace(&mut self) {
+        let Some(cursor) = self.text_cursor else {
+            return;
+        };
+        if cursor.x <= 0 {
+            return;
+        }
+        let cursor = TextCursor {
+            x: cursor.x - 1,
+            ..cursor
+        };
+        self.write([(cursor.x, cursor.y, Cell::EMPTY)]);
+        self.text_cursor = Some(cursor);
+    }
+
+    /// Pastes text as one edit. CRLF is one newline; unavailable characters are skipped.
+    pub fn paste_text(&mut self, text: &str) {
+        if !self.accepts_text() || self.locked() {
+            return;
+        }
+        self.history.end_group();
+        self.history.begin_group();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    self.text_newline();
+                }
+                '\n' => self.text_newline(),
+                _ => self.type_char(ch),
+            }
+        }
+        self.history.end_group();
+    }
+
+    /// Moves the insertion point within the canvas, including its trailing column.
+    pub fn move_text_cursor(&mut self, dx: i32, dy: i32) {
+        if let Some(cursor) = &mut self.text_cursor {
+            cursor.x = cursor.x.saturating_add(dx).clamp(0, self.doc.cols() as i32);
+            cursor.y = cursor
+                .y
+                .saturating_add(dy)
+                .clamp(0, self.doc.rows() as i32 - 1);
+        }
+    }
+
+    pub fn text_home(&mut self) {
+        if let Some(cursor) = &mut self.text_cursor {
+            cursor.x = cursor.home_x;
+        }
+    }
+
+    /// Moves after the last occupied cell on the row, or to the line origin.
+    pub fn text_end(&mut self) {
+        let Some(cursor) = self.text_cursor else {
+            return;
+        };
+        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+            return;
+        };
+        let x = (0..self.doc.cols() as i32)
+            .rev()
+            .find(|&x| grid.get(x, cursor.y).is_some_and(|cell| !cell.is_empty()))
+            .map_or(cursor.home_x, |x| x + 1);
+        self.text_cursor = Some(TextCursor { x, ..cursor });
+    }
+}

@@ -111,6 +111,8 @@ fn copy_and_paste_follow_the_pointer() {
         &mut window,
         [Event::PointerMoved(target), Event::Paste("x".into())],
     );
+    assert_eq!(painted(&window), 1, "paste is only a preview until Enter");
+    key(&mut window, Key::Enter);
     assert_eq!(
         char_at(&window, 6, 4),
         Some('#'),

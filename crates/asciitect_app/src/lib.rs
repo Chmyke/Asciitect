@@ -4,6 +4,7 @@
 mod app;
 mod bars;
 pub mod canvas;
+mod canvas_overlay;
 pub mod colors;
 pub mod dialogs;
 pub mod editor;

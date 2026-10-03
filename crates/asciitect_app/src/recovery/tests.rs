@@ -1,0 +1,274 @@
+use super::*;
+
+pub(super) fn edited() -> Editor {
+    let mut editor = Editor::blank(4, 3).unwrap();
+    editor.session.pointer_down(1, 1);
+    editor.session.pointer_up(1, 1);
+    editor
+}
+
+fn backups(dir: &Path) -> Vec<PathBuf> {
+    Recovery::new(dir).list()
+}
+
+pub(super) fn settle(autosave: &mut Autosave, now: f64, editor: &Editor) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while autosave.worker.is_some() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        autosave.tick(now + 0.01, editor);
+    }
+    assert!(autosave.worker.is_none(), "backup worker did not finish");
+}
+
+pub(super) fn check(autosave: &mut Autosave, now: f64, editor: &Editor) {
+    autosave.tick(now, editor);
+    settle(autosave, now, editor);
+}
+
+#[test]
+fn a_live_windows_backup_is_neither_offered_nor_discarded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = Autosave::named(dir.path().to_owned(), "session-first".to_owned());
+    check(&mut first, INTERVAL, &edited());
+    let second = Autosave::named(dir.path().to_owned(), "session-second".to_owned());
+    assert!(second.leftovers().is_empty(), "the owner is still alive");
+    assert!(second.discard(std::slice::from_ref(&first.file)).is_err());
+    assert!(first.file.exists());
+}
+
+#[test]
+fn tick_reports_a_write_failure_on_a_later_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::named(dir.path().to_owned(), "session-busy".to_owned());
+    std::fs::create_dir(&autosave.file).unwrap();
+    let editor = edited();
+    autosave.tick(INTERVAL, &editor);
+    assert!(
+        autosave.problem().is_none(),
+        "the UI only submits the write"
+    );
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while autosave.problem().is_none() && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        autosave.tick(INTERVAL + 0.1, &editor);
+    }
+    assert!(
+        autosave.problem().is_some(),
+        "the worker error reaches the UI"
+    );
+}
+
+#[test]
+fn a_changed_document_is_backed_up_after_the_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let editor = edited();
+    assert_eq!(autosave.tick(1.0, &editor), INTERVAL - 1.0);
+    assert!(backups(dir.path()).is_empty(), "too early");
+    check(&mut autosave, INTERVAL, &editor);
+    assert!(autosave.problem().is_none());
+    let files = backups(dir.path());
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    assert_eq!(&read_project(&text).unwrap(), editor.session.doc());
+}
+
+#[test]
+fn cancelling_a_palette_preview_cannot_leave_its_color_in_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let mut editor = edited();
+    let original = editor.session.doc().clone();
+    let color = editor.session.brush.fg;
+    let revision = editor.session.revision();
+    assert!(editor.session.begin_palette_edit(color));
+    editor
+        .session
+        .preview_palette_edit(asciitect_core::Rgb::new(1, 2, 3));
+    check(&mut autosave, INTERVAL, &editor);
+    editor.session.cancel_palette_edit();
+    assert_eq!(editor.session.revision(), revision);
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    let backup = read_project(&std::fs::read_to_string(&autosave.file).unwrap()).unwrap();
+    assert_eq!(backup.palette.get(color), original.palette.get(color));
+    assert_eq!(backup, original);
+}
+
+#[test]
+fn confirming_a_palette_preview_is_backed_up_at_the_next_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let mut editor = edited();
+    let color = editor.session.brush.fg;
+    assert!(editor.session.begin_palette_edit(color));
+    editor
+        .session
+        .preview_palette_edit(asciitect_core::Rgb::new(1, 2, 3));
+    check(&mut autosave, INTERVAL, &editor);
+    editor.session.finish_palette_edit();
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    let backup = read_project(&std::fs::read_to_string(&autosave.file).unwrap()).unwrap();
+    assert_eq!(
+        backup.palette.get(color),
+        Some(asciitect_core::Rgb::new(1, 2, 3))
+    );
+    assert_eq!(&backup, editor.session.doc());
+}
+
+#[test]
+fn a_saved_document_needs_no_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let mut editor = edited();
+    check(&mut autosave, INTERVAL, &editor);
+    editor.mark_saved(dir.path().join("art.asciitect"));
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    assert!(backups(dir.path()).is_empty());
+    let blank = Editor::blank(4, 3).unwrap();
+    check(&mut autosave, 3.0 * INTERVAL, &blank);
+    assert!(
+        backups(dir.path()).is_empty(),
+        "an untouched document has nothing to keep"
+    );
+}
+
+#[test]
+fn a_backup_from_an_earlier_run_is_recovered_without_a_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let editor = edited();
+    let mut crashed = Autosave::named(dir.path().to_owned(), "session-crashed".to_owned());
+    check(&mut crashed, INTERVAL, &editor);
+    drop(crashed);
+    let mut next = Autosave::named(dir.path().to_owned(), "session-next".to_owned());
+    let leftovers = next.leftovers();
+    assert_eq!(leftovers.len(), 1);
+    let recovered = next.recover(&leftovers[0]).unwrap();
+    assert_eq!(recovered.session.doc(), editor.session.doc());
+    assert!(recovered.is_modified());
+    let files = backups(dir.path());
+    assert_eq!(files.len(), 1, "the old file went once the new one existed");
+    assert!(files[0].ends_with("session-next.asciitect"));
+    assert!(
+        next.leftovers().is_empty(),
+        "this run's own backup is not a leftover"
+    );
+}
+
+#[test]
+fn a_failed_backup_is_reported_until_a_check_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("not-a-folder");
+    std::fs::write(&blocked, "x").unwrap();
+    let mut autosave = Autosave::new(blocked.clone());
+    let mut editor = edited();
+    check(&mut autosave, INTERVAL, &editor);
+    assert!(autosave.problem().is_some());
+    check(&mut autosave, INTERVAL + 1.0, &editor);
+    assert!(
+        autosave.problem().is_some(),
+        "the report stays between two checks"
+    );
+    editor.session.pointer_down(2, 2);
+    editor.session.pointer_up(2, 2);
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    assert!(autosave.problem().is_some(), "it keeps trying");
+    std::fs::remove_file(&blocked).unwrap();
+    check(&mut autosave, 3.0 * INTERVAL, &editor);
+    assert!(autosave.problem().is_none(), "a good check clears it");
+    assert_eq!(backups(&blocked).len(), 1);
+}
+
+#[test]
+fn a_new_document_at_the_same_revision_is_backed_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let first = edited();
+    check(&mut autosave, INTERVAL, &first);
+    let mut second = Editor::blank(6, 2).unwrap();
+    second.session.pointer_down(5, 1);
+    second.session.pointer_up(5, 1);
+    assert_eq!(
+        second.session.revision(),
+        first.session.revision(),
+        "revisions restart with each document"
+    );
+    autosave.document_replaced();
+    check(&mut autosave, 2.0 * INTERVAL, &second);
+    let files = backups(dir.path());
+    assert_eq!(files.len(), 1);
+    let text = std::fs::read_to_string(&files[0]).unwrap();
+    assert_eq!(&read_project(&text).unwrap(), second.session.doc());
+}
+
+#[test]
+fn a_replaced_document_that_is_unmodified_drops_the_old_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    check(&mut autosave, INTERVAL, &edited());
+    autosave.document_replaced();
+    check(&mut autosave, 2.0 * INTERVAL, &Editor::blank(4, 3).unwrap());
+    assert!(backups(dir.path()).is_empty());
+}
+
+#[test]
+fn a_backup_deleted_from_outside_is_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let editor = edited();
+    check(&mut autosave, INTERVAL, &editor);
+    let file = backups(dir.path()).remove(0);
+    std::fs::remove_file(&file).unwrap();
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    assert_eq!(backups(dir.path()), vec![file]);
+}
+
+#[test]
+fn a_backup_that_cannot_be_removed_is_removed_at_a_later_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let mut editor = edited();
+    check(&mut autosave, INTERVAL, &editor);
+    // A folder where the file was: removing "the file" fails.
+    std::fs::remove_file(&autosave.file).unwrap();
+    std::fs::create_dir(&autosave.file).unwrap();
+    editor.mark_saved(dir.path().join("art.asciitect"));
+    check(&mut autosave, 2.0 * INTERVAL, &editor);
+    assert!(autosave.problem().is_some());
+    std::fs::remove_dir(&autosave.file).unwrap();
+    std::fs::write(&autosave.file, "old").unwrap();
+    check(&mut autosave, 3.0 * INTERVAL, &editor);
+    assert!(autosave.problem().is_none());
+    assert!(
+        backups(dir.path()).is_empty(),
+        "the failed clear was retried"
+    );
+}
+
+#[test]
+fn discarding_a_backup_already_gone_is_fine() {
+    let dir = tempfile::tempdir().unwrap();
+    let autosave = Autosave::new(dir.path().to_owned());
+    let kept = dir.path().join("session-kept.asciitect");
+    std::fs::write(&kept, "x").unwrap();
+    let gone = dir.path().join("session-gone.asciitect");
+    autosave.discard(&[gone, kept.clone()]).unwrap();
+    assert!(!kept.exists(), "the others still go");
+}
+
+#[test]
+fn the_data_folder_follows_the_system_conventions() {
+    let vars = |name: &str| match name {
+        "APPDATA" => Some("C:/Users/ada/AppData/Roaming".to_owned()),
+        "HOME" => Some("/home/ada".to_owned()),
+        _ => None,
+    };
+    let expected = if cfg!(windows) {
+        PathBuf::from("C:/Users/ada/AppData/Roaming/Asciitect")
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from("/home/ada/Library/Application Support/Asciitect")
+    } else {
+        PathBuf::from("/home/ada/.local/share/asciitect")
+    };
+    assert_eq!(data_dir(vars), Some(expected));
+    assert_eq!(data_dir(|_| None), None);
+}

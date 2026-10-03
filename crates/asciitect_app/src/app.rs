@@ -84,7 +84,7 @@ impl App {
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if ctx.input(|i| i.viewport().close_requested()) {
-            if self.editor.is_modified() {
+            if self.editor.is_modified() || self.editor.session.has_floating_selection() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 if self.dialog.is_none() {
                     self.dialog = Some(self.unsaved(Pending::Close));
@@ -100,8 +100,7 @@ impl App {
     pub fn perform(&mut self, action: Action) {
         if let Some(tool) = action.tool() {
             // A text cursor left behind would swallow the next shortcut letters.
-            self.editor.session.end_text();
-            self.editor.session.tool = tool;
+            self.editor.session.set_tool(tool);
             return;
         }
         match action {
@@ -113,7 +112,13 @@ impl App {
             Action::SaveAs => {
                 self.save(true);
             }
-            Action::Export => self.dialog = Some(Dialog::export(self.editor.session.doc())),
+            Action::Export => {
+                self.editor.session.commit_floating();
+                self.dialog = Some(Dialog::export_frame(
+                    self.editor.session.doc(),
+                    self.editor.session.frame(),
+                ));
+            }
             Action::Help => self.dialog = Some(Dialog::Help),
             _ => self.edit(action),
         }
@@ -188,7 +193,10 @@ impl App {
                     self.proceed(then);
                 }
             }
-            Answer::Discard(then) => self.proceed(then),
+            Answer::Discard(then) => {
+                self.editor.session.cancel_selection_gesture();
+                self.proceed(then);
+            }
             Answer::Recover(path) => self.recover(&path),
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
         }
@@ -196,7 +204,7 @@ impl App {
 
     /// Asks about unsaved changes before replacing the document or closing.
     fn request(&mut self, then: Pending) {
-        if self.editor.is_modified() {
+        if self.editor.is_modified() || self.editor.session.has_floating_selection() {
             self.dialog = Some(self.unsaved(then));
         } else {
             self.proceed(then);
@@ -248,7 +256,13 @@ impl App {
             match event {
                 Event::Copy => self.copy_out(ctx, Action::Copy),
                 Event::Cut => self.copy_out(ctx, Action::Cut),
-                Event::Paste(_) => self.perform(Action::Paste),
+                Event::Paste(text) => {
+                    if typing {
+                        self.editor.session.paste_text(&text);
+                    } else {
+                        self.perform(Action::Paste);
+                    }
+                }
                 Event::Text(text) if typing => {
                     for ch in text.chars() {
                         self.editor.session.type_char(ch);
@@ -260,14 +274,46 @@ impl App {
                     modifiers,
                     ..
                 } => {
-                    if typing && !modifiers.command {
+                    if key == Key::Escape && self.escape_is_taken() {
+                        continue;
+                    }
+                    if key == Key::Escape && self.editor.session.cancel_pointer_gesture() {
+                        continue;
+                    }
+                    if !modifiers.command
+                        && self.editor.session.has_floating_selection()
+                        && key == Key::Enter
+                    {
+                        self.editor.session.commit_floating();
+                    } else if typing && !modifiers.command {
                         let session = &mut self.editor.session;
                         match key {
                             Key::Enter => session.text_newline(),
                             Key::Backspace => session.text_backspace(),
                             Key::Escape => session.end_text(),
+                            Key::ArrowLeft => session.move_text_cursor(-1, 0),
+                            Key::ArrowRight => session.move_text_cursor(1, 0),
+                            Key::ArrowUp => session.move_text_cursor(0, -1),
+                            Key::ArrowDown => session.move_text_cursor(0, 1),
+                            Key::Home => session.text_home(),
+                            Key::End => session.text_end(),
                             _ => {}
                         }
+                    } else if !modifiers.command
+                        && self.editor.session.tool == asciitect_core::Tool::Select
+                        && matches!(
+                            key,
+                            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                        )
+                    {
+                        let (dx, dy) = match key {
+                            Key::ArrowLeft => (-1, 0),
+                            Key::ArrowRight => (1, 0),
+                            Key::ArrowUp => (0, -1),
+                            Key::ArrowDown => (0, 1),
+                            _ => (0, 0),
+                        };
+                        self.editor.session.move_selection(dx, dy);
                     } else if let Some(action) = shortcuts::resolve(key, modifiers)
                         && !(action == Action::Deselect && self.escape_is_taken())
                     {
@@ -355,6 +401,7 @@ impl App {
     /// Saves to the document's file, asking for one when `choose` or when it has none.
     /// Returns whether the document is now saved.
     fn save(&mut self, choose: bool) -> bool {
+        self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
         let path = match &self.editor.path {
             Some(path) if !choose => path.clone(),
@@ -373,6 +420,7 @@ impl App {
     }
 
     fn export(&mut self, scale: u32) {
+        self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
         let Some(path) = self.picker.save_png(&self.editor.name()) else {
             return;

@@ -1,0 +1,88 @@
+use asciitect_core::{CellRect, Dirty};
+
+fn cell(x: u32, y: u32) -> Dirty {
+    Dirty::Cells(CellRect { x, y, w: 1, h: 1 })
+}
+
+#[test]
+fn merging_sparse_regions_covers_every_edit_without_overlapping_patches() {
+    let (cols, rows) = (241_u32, 139_u32);
+    let mut first = Dirty::None;
+    let mut second = Dirty::None;
+    let mut changed = Vec::new();
+    for i in 0..37 {
+        let point = ((i * 71 + 7) % cols, (i * 31 + 11) % rows);
+        changed.push(point);
+        if i % 2 == 0 {
+            first = first.union(cell(point.0, point.1));
+        } else {
+            second = second.union(cell(point.0, point.1));
+        }
+    }
+    let dirty = first.union(second);
+    assert_eq!(dirty.union(Dirty::None), dirty);
+    assert_eq!(Dirty::None.union(dirty), dirty);
+    assert_eq!(dirty.union(Dirty::All), Dirty::All);
+    assert_eq!(Dirty::All.union(dirty), Dirty::All);
+    let mut painted = vec![false; (cols * rows) as usize];
+    for region in dirty.regions(cols, rows) {
+        assert!(region.w > 0 && region.h > 0);
+        assert!(region.x + region.w <= cols && region.y + region.h <= rows);
+        for y in region.y..region.y + region.h {
+            for x in region.x..region.x + region.w {
+                let previous = std::mem::replace(&mut painted[(y * cols + x) as usize], true);
+                assert!(!previous, "patches overlap at ({x}, {y})");
+            }
+        }
+    }
+    for (x, y) in changed {
+        assert!(
+            painted[(y * cols + x) as usize],
+            "changed cell ({x}, {y}) was missed"
+        );
+    }
+}
+
+#[test]
+fn a_dense_edit_coalesces_to_one_clipped_region() {
+    let (cols, rows) = (73, 59);
+    let mut dirty = Dirty::None;
+    for y in 0..rows {
+        for x in 0..cols {
+            dirty = dirty.union(cell(x, y));
+        }
+    }
+    assert_eq!(
+        dirty.regions(cols, rows).collect::<Vec<_>>(),
+        vec![CellRect {
+            x: 0,
+            y: 0,
+            w: cols,
+            h: rows
+        }]
+    );
+}
+
+#[test]
+fn small_edits_keep_their_exact_rectangle() {
+    let dirty = cell(3, 4).union(cell(5, 6));
+    assert_eq!(
+        dirty,
+        Dirty::Cells(CellRect {
+            x: 3,
+            y: 4,
+            w: 3,
+            h: 3
+        })
+    );
+    assert_eq!(
+        dirty.regions(4, 5).collect::<Vec<_>>(),
+        vec![CellRect {
+            x: 3,
+            y: 4,
+            w: 1,
+            h: 1
+        }]
+    );
+    assert!(Dirty::None.regions(4, 5).next().is_none());
+}

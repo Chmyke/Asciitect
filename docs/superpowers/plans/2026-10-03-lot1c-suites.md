@@ -1,5 +1,10 @@
 # Lot 1c — ergonomie : suites
 
+Suite du 2026-10-03 : les arbitrages Atelier et les corrections de performance sont suivis
+dans [Atelier — socle et optimisations](2026-10-03-atelier-socle.md). Les notes ci-dessous
+décrivent l'état de fin du lot 1c ; la nouvelle spec remplace notamment le sélecteur d'ancrage
+par les bords manipulables et traite les reports fill, cache des glyphes et copies de resize.
+
 État au 2026-10-03 : les neuf tâches du plan `2026-10-03-lot1c-ergonomie.md` sont livrées sur
 la branche `lot1c-ergonomie`, relues une à une, puis relues d'ensemble ; la vague de correction
 qui a suivi a été relue à son tour. `verify.ps1` → `PASS` observé sur `f3e482d`. L'application a

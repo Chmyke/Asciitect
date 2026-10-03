@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use asciitect_core::{Anchor, DocError, Document, Session};
+use asciitect_core::{Anchor, DocError, Document, Session, StateId};
 use asciitect_io::default_font;
 use eframe::egui::Pos2;
 
@@ -43,8 +43,8 @@ pub struct Editor {
     pub view: View,
     /// The file the document was opened from or last saved to.
     pub path: Option<PathBuf>,
-    /// `session.revision()` when the document was last saved; `None` if it never was.
-    saved_revision: Option<u64>,
+    /// The document state last saved; `None` if it has never been saved.
+    saved_state: Option<StateId>,
     /// The cell under the pointer while it is over the canvas.
     pub hover: Option<(i32, i32)>,
     /// Fit the zoom to the canvas area on the next frame.
@@ -63,12 +63,12 @@ impl Editor {
     /// A document as it is on disk: nothing to save yet.
     pub fn new(doc: Document) -> Self {
         let session = Session::new(doc);
-        let saved_revision = Some(session.revision());
+        let saved_state = Some(session.state_id());
         Self {
             session,
             view: View::default(),
             path: None,
-            saved_revision,
+            saved_state,
             hover: None,
             fit_pending: true,
             wheel: 0.0,
@@ -86,19 +86,20 @@ impl Editor {
     /// A document restored from a backup: it has never been saved.
     pub fn recovered(doc: Document) -> Self {
         Self {
-            saved_revision: None,
+            saved_state: None,
             ..Self::new(doc)
         }
     }
 
     pub fn is_modified(&self) -> bool {
-        self.saved_revision != Some(self.session.revision())
+        self.saved_state != Some(self.session.state_id())
     }
 
     /// Records that the document now matches the file at `path`.
     pub fn mark_saved(&mut self, path: PathBuf) {
+        self.session.finish_palette_edit();
         self.path = Some(path);
-        self.saved_revision = Some(self.session.revision());
+        self.saved_state = Some(self.session.state_id());
     }
 
     /// Resizes the canvas as one undo step; `anchor` says which part of the drawing stays.

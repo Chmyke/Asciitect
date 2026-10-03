@@ -9,7 +9,7 @@ use asciitect_io::{read_project, write_project};
 use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Answers file dialogs with paths chosen by the test; `None` is a cancelled dialog.
 #[derive(Clone, Default)]
@@ -218,6 +218,7 @@ fn export_writes_the_frame_at_the_chosen_scale() {
     click(&mut window, 2, 2);
     press(&mut window, "Export PNG");
     window.get_by_label("512 × 256 pixels");
+    window.get_by_label("PNG preview");
     press(&mut window, "Export");
     let bytes = std::fs::read(&png).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
@@ -239,12 +240,27 @@ fn an_export_too_large_explains_and_writes_nothing() {
         },
     );
     press(&mut window, "Export PNG");
+    window.get_by_label_contains("image is too large");
+    window.get_by_label("PNG preview");
+    assert!(
+        window
+            .get_by_role_and_label(Role::Button, "Export")
+            .accesskit_node()
+            .is_disabled()
+    );
     press(&mut window, "Export");
-    assert!(dialog_is(
-        &window,
-        |d| matches!(d, Dialog::Error(m) if m.contains("too large"))
-    ));
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Export { .. })));
     assert!(!png.exists());
+    if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
+        *scale = 1;
+    }
+    window.run();
+    assert!(
+        !window
+            .get_by_role_and_label(Role::Button, "Export")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 /// Asks the window to close, as the system close button does. Returns whether the frame that

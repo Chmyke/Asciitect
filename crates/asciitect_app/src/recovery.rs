@@ -1,12 +1,19 @@
-//! Automatic backups of unsaved work, offered again after a crash. Desktop only.
+//! ROLE: Schedule desktop recovery snapshots and protect each live window's backup.
+//! OWNER: App owns Autosave; a worker shares its lease until its write has ended.
+//! INVARIANTS: One job in flight; only the newest pending snapshot is retained.
 
+mod worker;
+
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use asciitect_io::{Recovery, read_project, write_project};
+use asciitect_io::{Recovery, read_project};
 
 use crate::editor::Editor;
+use worker::{Snapshot, Worker};
 
 /// Seconds between two backups of a changed document.
 pub const INTERVAL: f64 = 10.0;
@@ -39,10 +46,13 @@ pub struct Autosave {
     name: String,
     /// Where this launch's backup lives.
     file: PathBuf,
+    owner: Option<Arc<File>>,
+    gate: Arc<Mutex<u64>>,
+    generation: u64,
+    worker: Option<Worker>,
+    pending: Option<Snapshot>,
     /// The revision of the document whose content is in the file, `None` when unknown.
     stored: Option<u64>,
-    /// This launch's backup file is believed to exist.
-    has_file: bool,
     /// The error of the last check, kept until a check succeeds.
     problem: Option<String>,
     next_at: f64,
@@ -51,21 +61,45 @@ pub struct Autosave {
 impl Autosave {
     /// Backups named after this launch: its start time and process.
     pub fn new(dir: PathBuf) -> Self {
-        let millis = SystemTime::now()
+        let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |time| time.as_millis());
-        Self::named(dir, format!("session-{millis:016}-{}", std::process::id()))
+            .map_or(0, |time| time.as_nanos());
+        for attempt in 0_u64.. {
+            let name = format!("session-{nanos:020}-{}-{attempt}", std::process::id());
+            let claim = Recovery::new(&dir).claim(&name);
+            if matches!(&claim, Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+                || dir.join(format!("{name}.asciitect")).exists()
+            {
+                continue;
+            }
+            return Self::with_claim(dir, name, claim);
+        }
+        unreachable!("all recovery session names exhausted")
     }
 
     /// `name` uses letters, digits, `-` and `_` only.
     pub fn named(dir: PathBuf, name: String) -> Self {
+        let claim = Recovery::new(&dir).claim(&name);
+        Self::with_claim(dir, name, claim)
+    }
+
+    fn with_claim(dir: PathBuf, name: String, claim: io::Result<File>) -> Self {
+        let recovery = Recovery::new(dir.clone());
+        let (owner, problem) = match claim {
+            Ok(owner) => (Some(Arc::new(owner)), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
         Self {
             file: dir.join(format!("{name}.asciitect")),
-            recovery: Recovery::new(dir),
+            recovery,
             name,
+            owner,
+            gate: Arc::new(Mutex::new(0)),
+            generation: 0,
+            worker: None,
+            pending: None,
             stored: None,
-            has_file: false,
-            problem: None,
+            problem,
             next_at: INTERVAL,
         }
     }
@@ -76,19 +110,32 @@ impl Autosave {
             .list()
             .into_iter()
             .filter(|path| *path != self.file)
+            .filter(|path| self.claim_backup(path).is_ok())
             .collect()
     }
 
     /// Called every frame with the time in seconds. At each check, backs up a changed
-    /// document, or removes the backup once the document is saved; between checks it
-    /// changes nothing. Returns the seconds until the next check.
+    /// document, or removes its saved backup. Worker completions are polled each frame.
+    /// Returns the seconds until the next check or worker poll.
     pub fn tick(&mut self, now: f64, editor: &Editor) -> f64 {
+        if !editor.is_modified()
+            && (self.pending.is_some()
+                || self
+                    .worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.generation == self.generation))
+        {
+            self.invalidate();
+        }
+        self.poll();
         if now < self.next_at {
-            return self.next_at - now;
+            return self.wait(self.next_at - now);
         }
         self.next_at = now + INTERVAL;
-        self.problem = self.check(editor).err().map(|error| error.to_string());
-        INTERVAL
+        if let Err(error) = self.check(editor) {
+            self.problem = Some(error.to_string());
+        }
+        self.wait(INTERVAL)
     }
 
     /// The error of the last check, until a later check succeeds.
@@ -98,36 +145,53 @@ impl Autosave {
 
     /// The window now shows another document: whatever the file holds is out of date.
     pub fn document_replaced(&mut self) {
+        self.invalidate();
         self.stored = None;
     }
 
     fn check(&mut self, editor: &Editor) -> io::Result<()> {
         if !editor.is_modified() {
-            self.clear()
+            self.clear()?;
+            self.problem = None;
+            Ok(())
         } else if self.stored != Some(editor.session.revision()) || !self.file.exists() {
-            // A missing file is written again: another window may have discarded it.
-            self.store(editor)
+            let revision = editor.session.revision();
+            let scheduled = self
+                .pending
+                .as_ref()
+                .map(|snapshot| snapshot.revision)
+                .or_else(|| {
+                    self.worker
+                        .as_ref()
+                        .filter(|worker| worker.generation == self.generation)
+                        .map(|worker| worker.revision)
+                });
+            if scheduled != Some(revision) {
+                let snapshot = Snapshot {
+                    revision,
+                    document: editor.session.committed_snapshot(),
+                };
+                if self.worker.is_some() {
+                    self.pending = Some(snapshot);
+                } else {
+                    self.start(snapshot)?;
+                }
+            }
+            Ok(())
         } else {
+            self.problem = None;
             Ok(())
         }
-    }
-
-    fn store(&mut self, editor: &Editor) -> io::Result<()> {
-        let text = write_project(editor.session.doc());
-        self.recovery.store(&self.name, &text)?;
-        self.stored = Some(editor.session.revision());
-        self.has_file = true;
-        Ok(())
     }
 
     /// Removes this run's backup: the work is saved, or it was deliberately dropped.
     /// A backup that could not be removed stays known, so the next call tries again.
     pub fn clear(&mut self) -> io::Result<()> {
-        if self.has_file {
-            self.recovery.clear(&self.name)?;
-            self.has_file = false;
-        }
+        self.invalidate();
         self.stored = None;
+        if self.owner.is_some() {
+            self.recovery.clear(&self.name)?;
+        }
         Ok(())
     }
 
@@ -135,10 +199,20 @@ impl Autosave {
     /// then the old file goes: the work is never without a copy on disk.
     pub fn recover(&mut self, path: &Path) -> Result<Editor, String> {
         let about = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+        let _claim = self.claim_backup(path).map_err(|e| about(&e))?;
         let text = std::fs::read_to_string(path).map_err(|e| about(&e))?;
         let doc = read_project(&text).map_err(|e| about(&e))?;
         let editor = Editor::recovered(doc);
-        self.store(&editor).map_err(|e| about(&e))?;
+        self.invalidate();
+        if self.owner.is_none() {
+            self.owner = Some(Arc::new(
+                self.recovery.claim(&self.name).map_err(|e| about(&e))?,
+            ));
+        }
+        self.recovery
+            .store(&self.name, &text)
+            .map_err(|e| about(&e))?;
+        self.stored = Some(editor.session.revision());
         if let Err(error) = std::fs::remove_file(path) {
             // The window keeps its document, so the file no longer matches it.
             self.stored = None;
@@ -151,7 +225,10 @@ impl Autosave {
     pub fn discard(&self, paths: &[PathBuf]) -> io::Result<()> {
         let mut result = Ok(());
         for path in paths {
-            match std::fs::remove_file(path) {
+            let removed = self
+                .claim_backup(path)
+                .and_then(|_claim| std::fs::remove_file(path));
+            match removed {
                 Err(error) if error.kind() != io::ErrorKind::NotFound && result.is_ok() => {
                     result = Err(error);
                 }
@@ -160,192 +237,35 @@ impl Autosave {
         }
         result
     }
+
+    fn claim_backup(&self, path: &Path) -> io::Result<File> {
+        if path == self.file
+            || path.parent() != self.file.parent()
+            || path
+                .extension()
+                .is_none_or(|extension| extension != "asciitect")
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not an earlier backup",
+            ));
+        }
+        let name = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid backup name"))?;
+        self.recovery.claim(name)
+    }
+}
+
+impl Drop for Autosave {
+    fn drop(&mut self) {
+        self.invalidate();
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    fn edited() -> Editor {
-        let mut editor = Editor::blank(4, 3).unwrap();
-        editor.session.pointer_down(1, 1);
-        editor.session.pointer_up(1, 1);
-        editor
-    }
-
-    fn backups(dir: &Path) -> Vec<PathBuf> {
-        Recovery::new(dir).list()
-    }
-
-    #[test]
-    fn a_changed_document_is_backed_up_after_the_interval() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        let editor = edited();
-        assert_eq!(autosave.tick(1.0, &editor), INTERVAL - 1.0);
-        assert!(backups(dir.path()).is_empty(), "too early");
-        autosave.tick(INTERVAL, &editor);
-        assert!(autosave.problem().is_none());
-        let files = backups(dir.path());
-        assert_eq!(files.len(), 1);
-        let text = std::fs::read_to_string(&files[0]).unwrap();
-        assert_eq!(&read_project(&text).unwrap(), editor.session.doc());
-    }
-
-    #[test]
-    fn a_saved_document_needs_no_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        let mut editor = edited();
-        autosave.tick(INTERVAL, &editor);
-        editor.mark_saved(dir.path().join("art.asciitect"));
-        autosave.tick(2.0 * INTERVAL, &editor);
-        assert!(backups(dir.path()).is_empty());
-        let blank = Editor::blank(4, 3).unwrap();
-        autosave.tick(3.0 * INTERVAL, &blank);
-        assert!(
-            backups(dir.path()).is_empty(),
-            "an untouched document has nothing to keep"
-        );
-    }
-
-    #[test]
-    fn a_backup_from_an_earlier_run_is_recovered_without_a_gap() {
-        let dir = tempfile::tempdir().unwrap();
-        let editor = edited();
-        let mut crashed = Autosave::named(dir.path().to_owned(), "session-crashed".to_owned());
-        crashed.tick(INTERVAL, &editor);
-        let mut next = Autosave::named(dir.path().to_owned(), "session-next".to_owned());
-        let leftovers = next.leftovers();
-        assert_eq!(leftovers.len(), 1);
-        let recovered = next.recover(&leftovers[0]).unwrap();
-        assert_eq!(recovered.session.doc(), editor.session.doc());
-        assert!(recovered.is_modified());
-        let files = backups(dir.path());
-        assert_eq!(files.len(), 1, "the old file went once the new one existed");
-        assert!(files[0].ends_with("session-next.asciitect"));
-        assert!(
-            next.leftovers().is_empty(),
-            "this run's own backup is not a leftover"
-        );
-    }
-
-    #[test]
-    fn a_failed_backup_is_reported_until_a_check_succeeds() {
-        let dir = tempfile::tempdir().unwrap();
-        let blocked = dir.path().join("not-a-folder");
-        std::fs::write(&blocked, "x").unwrap();
-        let mut autosave = Autosave::new(blocked.clone());
-        let mut editor = edited();
-        autosave.tick(INTERVAL, &editor);
-        assert!(autosave.problem().is_some());
-        autosave.tick(INTERVAL + 1.0, &editor);
-        assert!(
-            autosave.problem().is_some(),
-            "the report stays between two checks"
-        );
-        editor.session.pointer_down(2, 2);
-        editor.session.pointer_up(2, 2);
-        autosave.tick(2.0 * INTERVAL, &editor);
-        assert!(autosave.problem().is_some(), "it keeps trying");
-        std::fs::remove_file(&blocked).unwrap();
-        autosave.tick(3.0 * INTERVAL, &editor);
-        assert!(autosave.problem().is_none(), "a good check clears it");
-        assert_eq!(backups(&blocked).len(), 1);
-    }
-
-    #[test]
-    fn a_new_document_at_the_same_revision_is_backed_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        let first = edited();
-        autosave.tick(INTERVAL, &first);
-        let mut second = Editor::blank(6, 2).unwrap();
-        second.session.pointer_down(5, 1);
-        second.session.pointer_up(5, 1);
-        assert_eq!(
-            second.session.revision(),
-            first.session.revision(),
-            "revisions restart with each document"
-        );
-        autosave.document_replaced();
-        autosave.tick(2.0 * INTERVAL, &second);
-        let files = backups(dir.path());
-        assert_eq!(files.len(), 1);
-        let text = std::fs::read_to_string(&files[0]).unwrap();
-        assert_eq!(&read_project(&text).unwrap(), second.session.doc());
-    }
-
-    #[test]
-    fn a_replaced_document_that_is_unmodified_drops_the_old_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        autosave.tick(INTERVAL, &edited());
-        autosave.document_replaced();
-        autosave.tick(2.0 * INTERVAL, &Editor::blank(4, 3).unwrap());
-        assert!(backups(dir.path()).is_empty());
-    }
-
-    #[test]
-    fn a_backup_deleted_from_outside_is_written_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        let editor = edited();
-        autosave.tick(INTERVAL, &editor);
-        let file = backups(dir.path()).remove(0);
-        std::fs::remove_file(&file).unwrap();
-        autosave.tick(2.0 * INTERVAL, &editor);
-        assert_eq!(backups(dir.path()), vec![file]);
-    }
-
-    #[test]
-    fn a_backup_that_cannot_be_removed_is_removed_at_a_later_check() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut autosave = Autosave::new(dir.path().to_owned());
-        let mut editor = edited();
-        autosave.tick(INTERVAL, &editor);
-        // A folder where the file was: removing "the file" fails.
-        std::fs::remove_file(&autosave.file).unwrap();
-        std::fs::create_dir(&autosave.file).unwrap();
-        editor.mark_saved(dir.path().join("art.asciitect"));
-        autosave.tick(2.0 * INTERVAL, &editor);
-        assert!(autosave.problem().is_some());
-        std::fs::remove_dir(&autosave.file).unwrap();
-        std::fs::write(&autosave.file, "old").unwrap();
-        autosave.tick(3.0 * INTERVAL, &editor);
-        assert!(autosave.problem().is_none());
-        assert!(
-            backups(dir.path()).is_empty(),
-            "the failed clear was retried"
-        );
-    }
-
-    #[test]
-    fn discarding_a_backup_already_gone_is_fine() {
-        let dir = tempfile::tempdir().unwrap();
-        let autosave = Autosave::new(dir.path().to_owned());
-        let kept = dir.path().join("session-kept.asciitect");
-        std::fs::write(&kept, "x").unwrap();
-        let gone = dir.path().join("session-gone.asciitect");
-        autosave.discard(&[gone, kept.clone()]).unwrap();
-        assert!(!kept.exists(), "the others still go");
-    }
-
-    #[test]
-    fn the_data_folder_follows_the_system_conventions() {
-        let vars = |name: &str| match name {
-            "APPDATA" => Some("C:/Users/ada/AppData/Roaming".to_owned()),
-            "HOME" => Some("/home/ada".to_owned()),
-            _ => None,
-        };
-        let expected = if cfg!(windows) {
-            PathBuf::from("C:/Users/ada/AppData/Roaming/Asciitect")
-        } else if cfg!(target_os = "macos") {
-            PathBuf::from("/home/ada/Library/Application Support/Asciitect")
-        } else {
-            PathBuf::from("/home/ada/.local/share/asciitect")
-        };
-        assert_eq!(data_dir(vars), Some(expected));
-        assert_eq!(data_dir(|_| None), None);
-    }
-}
+#[cfg(test)]
+mod concurrency_tests;

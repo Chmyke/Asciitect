@@ -21,6 +21,7 @@ impl Session {
         if old == (cols, rows) {
             return Ok(false);
         }
+        self.cancel_selection_gesture();
         self.finish_palette_edit();
         // A stroke in progress ends here: its cells belong to the old canvas.
         if self.drag.take().is_some() {
@@ -43,7 +44,7 @@ impl Session {
             .map(|grid| grid.resized(cols, rows, dx, dy))
             .collect();
         let cropped = filled(&cels) < before;
-        self.commit(&Op::ReplaceCanvas { cols, rows, cels });
+        self.commit(Op::ReplaceCanvas { cols, rows, cels });
         Ok(cropped)
     }
 

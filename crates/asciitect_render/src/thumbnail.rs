@@ -1,0 +1,159 @@
+//! ROLE: Sample a frame into bounded preview pixels without allocating the full image.
+//! INVARIANTS: Nearest-neighbor samples match the full renderer, including transparency.
+
+use asciitect_core::Document;
+
+use crate::{Image, MAX_PIXELS};
+
+/// Samples native pixels into `bounds`; large documents never allocate a full flattened frame.
+pub fn render_thumbnail(doc: &Document, frame: usize, bounds: (u32, u32)) -> Option<Image> {
+    if frame >= doc.frames().len() || bounds.0 == 0 || bounds.1 == 0 {
+        return None;
+    }
+    let (glyph_w, glyph_h) = (doc.font.cell_w(), doc.font.cell_h());
+    let (full_w, full_h) = (doc.cols() * glyph_w, doc.rows() * glyph_h);
+    let (width, height) = fit_size((full_w, full_h), bounds);
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return None;
+    }
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    for y in 0..height {
+        let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
+        for x in 0..width {
+            let source_x = (u64::from(x) * u64::from(full_w) / u64::from(width)) as u32;
+            let cell = doc.flatten_cell(
+                frame,
+                (source_x / glyph_w) as i32,
+                (source_y / glyph_h) as i32,
+            )?;
+            let ink = cell.ink.and_then(|ink| {
+                let glyph = doc.font.get(ink.glyph)?;
+                let offset = (source_y % glyph_h) * glyph_w + source_x % glyph_w;
+                glyph.bits()[offset as usize]
+                    .then(|| doc.palette.get(ink.fg))
+                    .flatten()
+            });
+            if let Some(rgb) = ink.or_else(|| cell.bg.and_then(|id| doc.palette.get(id))) {
+                let offset = (y as usize * width as usize + x as usize) * 4;
+                rgba[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 255]);
+            }
+        }
+    }
+    Some(Image {
+        width,
+        height,
+        rgba,
+    })
+}
+
+fn fit_size(full: (u32, u32), bounds: (u32, u32)) -> (u32, u32) {
+    if full.0 <= bounds.0 && full.1 <= bounds.1 {
+        full
+    } else if u64::from(full.0) * u64::from(bounds.1) > u64::from(full.1) * u64::from(bounds.0) {
+        (
+            bounds.0,
+            (u64::from(full.1) * u64::from(bounds.0) / u64::from(full.0)).max(1) as u32,
+        )
+    } else {
+        (
+            (u64::from(full.0) * u64::from(bounds.1) / u64::from(full.1)).max(1) as u32,
+            bounds.1,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use asciitect_core::{Cell, ColorId, Font, GlyphId, Ink, Palette, Rgb};
+
+    fn drawing() -> Document {
+        let mut font = Font::new(2, 2).unwrap();
+        font.insert(GlyphId(3), None, vec![true, false, false, true])
+            .unwrap();
+        let mut doc = Document::new(3, 2, font).unwrap();
+        doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+        doc.cel_mut(0, 0).unwrap().set(
+            1,
+            0,
+            Cell {
+                ink: Some(Ink {
+                    glyph: GlyphId(3),
+                    fg: ColorId(0),
+                }),
+                bg: None,
+            },
+        );
+        doc.add_layer("Top");
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            1,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1)),
+            },
+        );
+        doc
+    }
+
+    #[test]
+    fn a_preview_that_fits_is_the_exact_native_image() {
+        let doc = drawing();
+        assert_eq!(
+            render_thumbnail(&doc, 0, (320, 200)),
+            crate::render_frame(&doc, 0, 1)
+        );
+    }
+
+    #[test]
+    fn shrinking_samples_the_corresponding_pixels_of_the_full_render() {
+        let doc = drawing();
+        let full = crate::render_frame(&doc, 0, 1).unwrap();
+        let preview = render_thumbnail(&doc, 0, (4, 2)).unwrap();
+        assert_eq!((preview.width, preview.height), (3, 2));
+        let expected: Vec<u8> = [0_usize, 2, 4, 12, 14, 16]
+            .into_iter()
+            .flat_map(|pixel| full.rgba[pixel * 4..pixel * 4 + 4].iter().copied())
+            .collect();
+        assert_eq!(preview.rgba, expected);
+    }
+
+    #[test]
+    fn an_oversized_export_still_has_a_bounded_preview() {
+        let mut doc = Document::new(1024, 1024, Font::new(64, 64).unwrap()).unwrap();
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(0)),
+            },
+        );
+        assert!(crate::render_frame(&doc, 0, 1).is_none());
+        let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
+        assert_eq!((preview.width, preview.height), (200, 200));
+        assert_eq!(preview.rgba.len(), 200 * 200 * 4);
+        assert_eq!(preview.rgba[3], 255);
+        assert_eq!(&preview.rgba[4..8], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_preview_uses_the_requested_frame_and_visible_layers() {
+        let mut doc = drawing();
+        doc.add_frame(100);
+        doc.layer_mut(1).unwrap().visible = false;
+        let first = render_thumbnail(&doc, 0, (320, 200)).unwrap();
+        let second = render_thumbnail(&doc, 1, (320, 200)).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(Some(first), crate::render_frame(&doc, 0, 1));
+        assert!(second.rgba.iter().all(|&byte| byte == 0));
+        assert!(render_thumbnail(&doc, 9, (320, 200)).is_none());
+    }
+
+    #[test]
+    fn an_empty_preview_area_is_refused() {
+        let doc = drawing();
+        assert!(render_thumbnail(&doc, 0, (0, 200)).is_none());
+        assert!(render_thumbnail(&doc, 0, (320, 0)).is_none());
+    }
+}

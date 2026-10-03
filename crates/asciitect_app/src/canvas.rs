@@ -22,6 +22,9 @@ pub struct Surface {
     texture: Option<TextureHandle>,
     /// Image size in pixels when the texture was last filled.
     size: Option<(u32, u32)>,
+    pub grid: bool,
+    pub transparency: bool,
+    preview_sheet: crate::glyphs::GlyphSheet,
 }
 
 impl Surface {
@@ -56,6 +59,17 @@ impl Surface {
                 if let Some(texture) = &mut self.texture {
                     let at = [x as usize, y as usize];
                     texture.set_partial(at, color_image(&image), TextureOptions::NEAREST);
+                }
+            }
+            Some(Update::Patches(patches)) => {
+                if let Some(texture) = &mut self.texture {
+                    for patch in patches {
+                        texture.set_partial(
+                            [patch.x as usize, patch.y as usize],
+                            color_image(&patch.image),
+                            TextureOptions::NEAREST,
+                        );
+                    }
                 }
             }
             Some(Update::Nothing) | None => {}
@@ -113,7 +127,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         ui.ctx().set_cursor_icon(icon);
     }
     let painter = ui.painter_at(area);
-    paint(&painter, area, image, editor, surface);
+    paint(ui, &painter, area, image, editor, surface);
     if editable {
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
     }
@@ -203,10 +217,20 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     }
 }
 
-fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surface: &Surface) {
+fn paint(
+    ui: &mut Ui,
+    painter: &egui::Painter,
+    area: Rect,
+    image: Rect,
+    editor: &Editor,
+    surface: &mut Surface,
+) {
     painter.rect_filled(area, 0.0, theme::BG);
     // Transparent cells show the card color.
     painter.rect_filled(image, 0.0, theme::CARD);
+    if surface.transparency {
+        crate::canvas_overlay::checkerboard(painter, image.intersect(area));
+    }
     if let Some(texture) = &surface.texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
@@ -220,8 +244,18 @@ fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surf
     let session = &editor.session;
     let (cols, rows) = (session.doc().cols(), session.doc().rows());
     let cells = |x, y, w, h| view::cells_rect(image, cols, rows, x, y, w, h);
-    for (x, y) in session.preview() {
-        painter.rect_filled(cells(x, y, 1, 1), 0.0, theme::BLUE.gamma_multiply(0.5));
+    let mut paint_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    paint_ui.set_clip_rect(area);
+    crate::canvas_overlay::gesture(
+        &paint_ui,
+        painter,
+        image,
+        editor,
+        &mut surface.preview_sheet,
+        surface.transparency,
+    );
+    if surface.grid {
+        crate::canvas_overlay::grid(painter, image, cols, rows);
     }
     if let Some(outline) = session.selection_outline() {
         let rect = cells(outline.x, outline.y, outline.w, outline.h);
@@ -240,6 +274,7 @@ fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surf
         // The new canvas, placed over the old one: the anchor decides how they line up.
         let (x, y, w, h) = preview.cells((cols, rows));
         let rect = cells(x, y, w, h);
+        crate::canvas_overlay::shade_cropped(painter, image, rect);
         let corners = [
             rect.left_top(),
             rect.right_top(),

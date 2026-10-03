@@ -1,25 +1,60 @@
+//! ROLE: Atomically replace project files and manage recovery file ownership.
+//! INVARIANTS: A writer owns its temporary; a live backup owner holds its sidecar lock.
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Writes a file without ever leaving it half-written: the text goes to
-/// `<path>.tmp` first, then replaces `path` in one step.
+/// Writes to an exclusively created sibling, then replaces the destination in one step.
 pub fn save_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    let saved = write_synced(&temporary, text).and_then(|()| fs::rename(&temporary, path));
-    if saved.is_err() {
-        // Best effort: the original file is what matters, and it is untouched.
-        let _ = fs::remove_file(&temporary);
-    }
-    saved
+    PreparedSave::write(path, text)?.commit()
 }
 
-fn write_synced(path: &Path, text: &str) -> io::Result<()> {
-    let mut file = fs::File::create(path)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+/// A fully written sibling that can be committed or dropped without changing the target.
+pub struct PreparedSave {
+    temporary: PathBuf,
+    target: PathBuf,
+}
+
+impl PreparedSave {
+    fn write(path: &Path, text: &str) -> io::Result<Self> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        for attempt in 0_u64.. {
+            let mut temporary = path.as_os_str().to_owned();
+            temporary.push(format!(".{}.{stamp}.{attempt}.tmp", std::process::id()));
+            let temporary = PathBuf::from(temporary);
+            let mut file = match fs::File::create_new(&temporary) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            };
+            let prepared = Self {
+                temporary,
+                target: path.to_owned(),
+            };
+            let written = file
+                .write_all(text.as_bytes())
+                .and_then(|()| file.sync_all());
+            drop(file);
+            written?;
+            return Ok(prepared);
+        }
+        Err(io::Error::other("could not allocate a temporary file"))
+    }
+
+    pub fn commit(self) -> io::Result<()> {
+        fs::rename(&self.temporary, &self.target)
+    }
+}
+
+impl Drop for PreparedSave {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
 }
 
 /// A folder of automatic backups, one file per open document.
@@ -33,9 +68,29 @@ impl Recovery {
     }
 
     pub fn store(&self, name: &str, text: &str) -> io::Result<()> {
+        self.prepare(name, text)?.commit()
+    }
+
+    /// Prepares a backup outside the caller's commit/cancellation critical section.
+    pub fn prepare(&self, name: &str, text: &str) -> io::Result<PreparedSave> {
         let path = self.path(name)?;
         fs::create_dir_all(&self.dir)?;
-        save_atomic(&path, text)
+        PreparedSave::write(&path, text)
+    }
+
+    /// Claims a backup until the returned file closes; stale locks expire with the process.
+    pub fn claim(&self, name: &str) -> io::Result<fs::File> {
+        let lock = self.path(name)?.with_extension("lock");
+        fs::create_dir_all(&self.dir)?;
+        // PITFALL: keep the sidecar inode stable; unlinking it could create two owners.
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock)?;
+        file.try_lock().map_err(io::Error::from)?;
+        Ok(file)
     }
 
     /// Backups left by a previous run, sorted by name.
@@ -49,6 +104,7 @@ impl Recovery {
             .filter(|path| {
                 path.extension()
                     .is_some_and(|extension| extension == "asciitect")
+                    && path.is_file()
             })
             .collect();
         files.sort();
@@ -123,6 +179,44 @@ mod tests {
         let path = dir.path().join("missing").join("art.asciitect");
         assert!(save_atomic(&path, "text").is_err());
         assert!(entries(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn saving_does_not_overwrite_another_writers_temporary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        let interrupted = dir.path().join("art.asciitect.tmp");
+        fs::write(&interrupted, "another writer's unfinished work").unwrap();
+        save_atomic(&path, "finished").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "finished");
+        assert_eq!(
+            fs::read_to_string(interrupted).unwrap(),
+            "another writer's unfinished work"
+        );
+    }
+
+    #[test]
+    fn concurrent_writers_each_publish_one_complete_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        let first = "a".repeat(256 * 1024);
+        let second = "b".repeat(256 * 1024);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                barrier.wait();
+                save_atomic(&path, &first)
+            });
+            let b = scope.spawn(|| {
+                barrier.wait();
+                save_atomic(&path, &second)
+            });
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+        });
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved == first || saved == second);
+        assert_eq!(entries(dir.path()), vec!["art.asciitect"]);
     }
 
     #[test]

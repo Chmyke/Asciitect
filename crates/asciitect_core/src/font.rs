@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 /// Largest glyph cell, in pixels per side.
 pub const MAX_CELL_SIZE: u32 = 64;
@@ -56,9 +56,16 @@ impl std::error::Error for FontError {}
 /// A sheet of glyphs sharing one cell size. Sheet order is display order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Font {
+    data: Arc<FontData>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FontData {
     cell_w: u32,
     cell_h: u32,
     glyphs: Vec<Glyph>,
+    indices: BTreeMap<GlyphId, usize>,
+    characters: BTreeMap<char, GlyphId>,
 }
 
 impl Font {
@@ -68,26 +75,41 @@ impl Font {
             return Err(FontError::BadCellSize);
         }
         Ok(Self {
-            cell_w,
-            cell_h,
-            glyphs: Vec::new(),
+            data: Arc::new(FontData {
+                cell_w,
+                cell_h,
+                glyphs: Vec::new(),
+                indices: BTreeMap::new(),
+                characters: BTreeMap::new(),
+            }),
         })
     }
 
     pub fn cell_w(&self) -> u32 {
-        self.cell_w
+        self.data.cell_w
     }
 
     pub fn cell_h(&self) -> u32 {
-        self.cell_h
+        self.data.cell_h
     }
 
     pub fn glyphs(&self) -> &[Glyph] {
-        &self.glyphs
+        &self.data.glyphs
+    }
+
+    /// Whether both fonts share the same immutable snapshot. Caches can check this in
+    /// constant time; editing a shared font detaches it before changing its content.
+    pub fn same_data(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+    }
+
+    /// Position in sheet order, independent of the numeric glyph id.
+    pub fn glyph_index(&self, id: GlyphId) -> Option<usize> {
+        self.data.indices.get(&id).copied()
     }
 
     pub fn get(&self, id: GlyphId) -> Option<&Glyph> {
-        self.glyphs.iter().find(|g| g.id == id)
+        self.glyph_index(id).map(|index| &self.data.glyphs[index])
     }
 
     pub fn contains(&self, id: GlyphId) -> bool {
@@ -96,7 +118,7 @@ impl Font {
 
     /// The first glyph standing for `ch`.
     pub fn by_char(&self, ch: char) -> Option<GlyphId> {
-        self.glyphs.iter().find(|g| g.ch == Some(ch)).map(|g| g.id)
+        self.data.characters.get(&ch).copied()
     }
 
     /// Adds a glyph with a caller-chosen id (used when reading files).
@@ -106,23 +128,28 @@ impl Font {
         ch: Option<char>,
         bits: Vec<bool>,
     ) -> Result<(), FontError> {
-        if bits.len() != (self.cell_w * self.cell_h) as usize {
+        if bits.len() != (self.cell_w() * self.cell_h()) as usize {
             return Err(FontError::BadBitmapSize);
         }
         if self.contains(id) {
             return Err(FontError::DuplicateId(id));
         }
-        self.glyphs.push(Glyph { id, ch, bits });
+        let data = Arc::make_mut(&mut self.data);
+        data.indices.insert(id, data.glyphs.len());
+        if let Some(ch) = ch {
+            data.characters.entry(ch).or_insert(id);
+        }
+        data.glyphs.push(Glyph { id, ch, bits });
         Ok(())
     }
 
     /// Adds a glyph with the next free id.
     pub fn push(&mut self, ch: Option<char>, bits: Vec<bool>) -> Result<GlyphId, FontError> {
         let next = self
-            .glyphs
-            .iter()
-            .map(|g| g.id.0.saturating_add(1))
-            .max()
+            .data
+            .indices
+            .last_key_value()
+            .map(|(id, _)| id.0.saturating_add(1))
             .unwrap_or(0);
         self.insert(GlyphId(next), ch, bits)?;
         Ok(GlyphId(next))
@@ -130,17 +157,72 @@ impl Font {
 
     /// Whether a glyph pixel is lit. Unknown glyphs and out-of-cell pixels are unlit.
     pub fn pixel(&self, id: GlyphId, x: u32, y: u32) -> bool {
-        if x >= self.cell_w || y >= self.cell_h {
+        if x >= self.cell_w() || y >= self.cell_h() {
             return false;
         }
         self.get(id)
-            .is_some_and(|g| g.bits[(y * self.cell_w + x) as usize])
+            .is_some_and(|g| g.bits[(y * self.cell_w() + x) as usize])
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cloned_fonts_share_bitmaps_until_a_valid_edit() {
+        let mut font = Font::new(2, 1).unwrap();
+        font.insert(GlyphId(80), Some('x'), vec![true, false])
+            .unwrap();
+        let snapshot = font.clone();
+        assert!(std::ptr::eq(
+            font.glyphs().as_ptr(),
+            snapshot.glyphs().as_ptr()
+        ));
+        assert_eq!(
+            font.insert(GlyphId(80), None, vec![false, true]),
+            Err(FontError::DuplicateId(GlyphId(80)))
+        );
+        assert_eq!(
+            font.insert(GlyphId(3), None, vec![true]),
+            Err(FontError::BadBitmapSize)
+        );
+        assert!(
+            std::ptr::eq(font.glyphs().as_ptr(), snapshot.glyphs().as_ptr()),
+            "rejected edits leave the cached snapshot current"
+        );
+        font.insert(GlyphId(3), Some('y'), vec![false, true])
+            .unwrap();
+        assert!(snapshot.get(GlyphId(3)).is_none());
+        assert_eq!(snapshot.get(GlyphId(80)).unwrap().bits(), &[true, false]);
+        assert_eq!(font.get(GlyphId(3)).unwrap().bits(), &[false, true]);
+    }
+
+    #[test]
+    fn arbitrary_ids_keep_sheet_order_and_the_first_character_match() {
+        let mut font = Font::new(1, 1).unwrap();
+        for (id, ch, bit) in [(91, 'x', true), (4, 'y', false), (70, 'x', false)] {
+            font.insert(GlyphId(id), Some(ch), vec![bit]).unwrap();
+        }
+        assert_eq!(
+            font.glyphs().iter().map(Glyph::id).collect::<Vec<_>>(),
+            vec![GlyphId(91), GlyphId(4), GlyphId(70)]
+        );
+        assert_eq!(font.by_char('x'), Some(GlyphId(91)));
+        assert!(font.pixel(GlyphId(91), 0, 0));
+        assert!(!font.pixel(GlyphId(4), 0, 0));
+        assert_eq!(font.push(None, vec![true]), Ok(GlyphId(92)));
+        let mut equivalent = Font::new(1, 1).unwrap();
+        for glyph in font.glyphs() {
+            equivalent
+                .insert(glyph.id(), glyph.ch(), glyph.bits().to_vec())
+                .unwrap();
+        }
+        assert_eq!(
+            font, equivalent,
+            "equality follows content, not snapshot identity"
+        );
+    }
 
     #[test]
     fn new_rejects_bad_cell_sizes() {

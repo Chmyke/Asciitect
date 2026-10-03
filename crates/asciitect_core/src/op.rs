@@ -1,4 +1,9 @@
+//! ROLE: Validated document edits, their inverses and rendering invalidation.
+//! INVARIANTS: Rejected edits change nothing; owned canvas edits transfer their grids.
+
 use std::fmt;
+
+pub use crate::dirty::Dirty;
 
 use crate::{Cell, CellRect, ColorId, Document, GlyphId, Grid, MAX_CANVAS, Rgb};
 
@@ -29,30 +34,20 @@ pub enum Op {
     },
 }
 
-/// The part of the canvas an edit touched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dirty {
-    None,
-    Cells(CellRect),
-    All,
-}
-
-impl Dirty {
-    pub fn union(self, other: Dirty) -> Dirty {
-        match (self, other) {
-            (Dirty::None, dirty) | (dirty, Dirty::None) => dirty,
-            (Dirty::All, _) | (_, Dirty::All) => Dirty::All,
-            (Dirty::Cells(a), Dirty::Cells(b)) => {
-                let x = a.x.min(b.x);
-                let y = a.y.min(b.y);
-                let right = (a.x + a.w).max(b.x + b.w);
-                let bottom = (a.y + a.h).max(b.y + b.h);
-                Dirty::Cells(CellRect {
-                    x,
-                    y,
-                    w: right - x,
-                    h: bottom - y,
-                })
+impl Op {
+    /// Heap payload retained by this operation, excluding allocator overhead.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        match self {
+            Self::SetCells { changes, .. } => {
+                changes.capacity() * std::mem::size_of::<CellChange>()
+            }
+            Self::SetPaletteColor { .. } => 0,
+            Self::ReplaceCanvas { cels, .. } => {
+                cels.capacity() * std::mem::size_of::<Grid>()
+                    + cels
+                        .iter()
+                        .map(|grid| std::mem::size_of_val(grid.cells()))
+                        .sum::<usize>()
             }
         }
     }
@@ -90,30 +85,32 @@ pub struct Applied {
 
 /// Applies an edit. A rejected edit leaves the document untouched.
 pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
+    apply_owned(doc, op.clone())
+}
+
+/// Applies an edit, transferring its buffers to the document or the inverse.
+/// Validation finishes before any mutation; a rejected edit leaves the document untouched.
+pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
     match op {
         Op::SetCells {
             layer,
             frame,
-            changes,
+            mut changes,
         } => {
-            let grid = doc.cel(*layer, *frame).ok_or(OpError::NoSuchCel)?;
-            for change in changes {
+            let grid = doc.cel(layer, frame).ok_or(OpError::NoSuchCel)?;
+            for change in &changes {
                 if !grid.in_bounds(change.x as i32, change.y as i32) {
                     return Err(OpError::OutOfBounds);
                 }
                 check_cell(doc, change.cell)?;
             }
-            let grid = doc.cel_mut(*layer, *frame).ok_or(OpError::NoSuchCel)?;
-            let mut inverse = Vec::with_capacity(changes.len());
+            let grid = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
             let mut dirty = Dirty::None;
-            for change in changes {
+            for change in &mut changes {
                 let previous = grid
                     .set(change.x as i32, change.y as i32, change.cell)
                     .unwrap_or(Cell::EMPTY);
-                inverse.push(CellChange {
-                    cell: previous,
-                    ..*change
-                });
+                change.cell = previous;
                 dirty = dirty.union(Dirty::Cells(CellRect {
                     x: change.x,
                     y: change.y,
@@ -122,27 +119,21 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
                 }));
             }
             // Undo in reverse so a cell changed twice gets its first value back.
-            inverse.reverse();
+            changes.reverse();
             Ok(Applied {
                 inverse: Op::SetCells {
-                    layer: *layer,
-                    frame: *frame,
-                    changes: inverse,
+                    layer,
+                    frame,
+                    changes,
                 },
                 dirty,
             })
         }
         Op::SetPaletteColor { id, rgb } => {
-            let previous = doc
-                .palette
-                .set(*id, *rgb)
-                .ok_or(OpError::UnknownColor(*id))?;
+            let previous = doc.palette.set(id, rgb).ok_or(OpError::UnknownColor(id))?;
             Ok(Applied {
-                inverse: Op::SetPaletteColor {
-                    id: *id,
-                    rgb: previous,
-                },
-                dirty: if previous == *rgb {
+                inverse: Op::SetPaletteColor { id, rgb: previous },
+                dirty: if previous == rgb {
                     Dirty::None
                 } else {
                     Dirty::All
@@ -151,22 +142,22 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
         }
         Op::ReplaceCanvas { cols, rows, cels } => {
             let valid = 1..=MAX_CANVAS;
-            let fits = valid.contains(cols)
-                && valid.contains(rows)
+            let fits = valid.contains(&cols)
+                && valid.contains(&rows)
                 && cels.len() == doc.cels().len()
                 && cels
                     .iter()
-                    .all(|grid| grid.cols() == *cols && grid.rows() == *rows);
+                    .all(|grid| grid.cols() == cols && grid.rows() == rows);
             if !fits {
                 return Err(OpError::BadCanvas);
             }
-            for grid in cels {
+            for grid in &cels {
                 for &cell in grid.cells() {
                     check_cell(doc, cell)?;
                 }
             }
-            let same = doc.cols() == *cols && doc.rows() == *rows && doc.cels() == cels.as_slice();
-            let (old_cols, old_rows, old) = doc.replace_canvas(*cols, *rows, cels.clone());
+            let same = doc.cols() == cols && doc.rows() == rows && doc.cels() == cels.as_slice();
+            let (old_cols, old_rows, old) = doc.replace_canvas(cols, rows, cels);
             Ok(Applied {
                 inverse: Op::ReplaceCanvas {
                     cols: old_cols,
@@ -200,6 +191,36 @@ fn check_cell(doc: &Document, cell: Cell) -> Result<(), OpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_canvas_replacement_transfers_the_incoming_and_previous_grids() {
+        let mut doc = Document::new(2, 2, crate::Font::new(1, 1).unwrap()).unwrap();
+        let previous = doc.cels()[0].cells().as_ptr();
+        let cels = vec![Grid::new(4, 3)];
+        let incoming = cels[0].cells().as_ptr();
+        let applied = apply_owned(
+            &mut doc,
+            Op::ReplaceCanvas {
+                cols: 4,
+                rows: 3,
+                cels,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            doc.cels()[0].cells().as_ptr(),
+            incoming,
+            "the new canvas is moved, not cloned"
+        );
+        let Op::ReplaceCanvas { cels, .. } = applied.inverse else {
+            panic!("canvas inverse")
+        };
+        assert_eq!(
+            cels[0].cells().as_ptr(),
+            previous,
+            "the original allocation belongs to undo"
+        );
+    }
     use crate::{Font, Grid, Ink};
 
     fn doc() -> Document {

@@ -1,12 +1,25 @@
-use crate::{Dirty, Document, Op, OpError, apply};
+//! ROLE: Grouped reversible edits and identities of the states they connect.
+//! OWNER: The editing session owns its history and retained operation buffers.
+//! INVARIANTS: A state id is never reused for a new edit; a gesture replays as one group.
+
+use crate::op::apply_owned;
+use crate::{Dirty, Document, Op, OpError};
 
 /// Linear undo/redo. Edits made between `begin_group` and `end_group`
 /// (one pencil stroke, for instance) undo as a single step.
 #[derive(Default)]
 pub struct History {
-    undo: Vec<Vec<Op>>,
-    redo: Vec<Vec<Op>>,
-    open: Option<Vec<Op>>,
+    undo: Vec<Group>,
+    redo: Vec<Group>,
+    open: Option<Group>,
+    state: u64,
+    next_state: u64,
+}
+
+/// The operations restore the state from before this group was recorded.
+struct Group {
+    operations: Vec<Op>,
+    state: u64,
 }
 
 impl History {
@@ -14,15 +27,43 @@ impl History {
         Self::default()
     }
 
+    /// Identifies this exact historical state, including edits inside an open group.
+    pub fn state_id(&self) -> u64 {
+        self.state
+    }
+
+    /// Estimated retained heap bytes, excluding allocator overhead.
+    pub fn retained_bytes(&self) -> usize {
+        let payload = |group: &Group| {
+            group.operations.capacity() * std::mem::size_of::<Op>()
+                + group
+                    .operations
+                    .iter()
+                    .map(Op::retained_bytes)
+                    .sum::<usize>()
+        };
+        (self.undo.capacity() + self.redo.capacity()) * std::mem::size_of::<Group>()
+            + self
+                .undo
+                .iter()
+                .chain(&self.redo)
+                .chain(self.open.iter())
+                .map(payload)
+                .sum::<usize>()
+    }
+
     pub fn begin_group(&mut self) {
         if self.open.is_none() {
-            self.open = Some(Vec::new());
+            self.open = Some(Group {
+                operations: Vec::new(),
+                state: self.state,
+            });
         }
     }
 
     pub fn end_group(&mut self) {
         if let Some(group) = self.open.take()
-            && !group.is_empty()
+            && !group.operations.is_empty()
         {
             self.undo.push(group);
         }
@@ -30,20 +71,33 @@ impl History {
 
     /// Applies an edit and records how to undo it. Edits that change nothing are not recorded.
     pub fn apply(&mut self, doc: &mut Document, op: &Op) -> Result<Dirty, OpError> {
-        let applied = apply(doc, op)?;
+        self.apply_owned(doc, op.clone())
+    }
+
+    pub fn apply_owned(&mut self, doc: &mut Document, op: Op) -> Result<Dirty, OpError> {
+        let applied = apply_owned(doc, op)?;
         if applied.dirty == Dirty::None {
             return Ok(Dirty::None);
         }
         self.redo.clear();
         match &mut self.open {
-            Some(group) => group.push(applied.inverse),
-            None => self.undo.push(vec![applied.inverse]),
+            Some(group) => group.operations.push(applied.inverse),
+            None => self.undo.push(Group {
+                operations: vec![applied.inverse],
+                state: self.state,
+            }),
         }
+        self.next_state += 1;
+        self.state = self.next_state;
         Ok(applied.dirty)
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty() || self.open.as_ref().is_some_and(|group| !group.is_empty())
+        !self.undo.is_empty()
+            || self
+                .open
+                .as_ref()
+                .is_some_and(|group| !group.operations.is_empty())
     }
 
     pub fn can_redo(&self) -> bool {
@@ -52,26 +106,31 @@ impl History {
 
     pub fn undo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
-        Self::replay(&mut self.undo, &mut self.redo, doc)
+        Self::replay(&mut self.undo, &mut self.redo, doc, &mut self.state)
     }
 
     pub fn redo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
-        Self::replay(&mut self.redo, &mut self.undo, doc)
+        Self::replay(&mut self.redo, &mut self.undo, doc, &mut self.state)
     }
 
     /// Pops a group from `from`, applies it last-edit-first, and pushes the
     /// group that reverses it onto `to`.
-    fn replay(from: &mut Vec<Vec<Op>>, to: &mut Vec<Vec<Op>>, doc: &mut Document) -> Dirty {
+    fn replay(
+        from: &mut Vec<Group>,
+        to: &mut Vec<Group>,
+        doc: &mut Document,
+        state: &mut u64,
+    ) -> Dirty {
         let Some(group) = from.pop() else {
             return Dirty::None;
         };
         let mut dirty = Dirty::None;
-        let mut reverse = Vec::with_capacity(group.len());
-        for op in group.iter().rev() {
+        let mut reverse = Vec::with_capacity(group.operations.len());
+        for op in group.operations.into_iter().rev() {
             // Recorded inverses were produced by `apply`, so they fit the state they restore.
             // A failure here is a broken invariant: loud in development, skipped in release.
-            match apply(doc, op) {
+            match apply_owned(doc, op) {
                 Ok(applied) => {
                     dirty = dirty.union(applied.dirty);
                     reverse.push(applied.inverse);
@@ -82,7 +141,11 @@ impl History {
             }
         }
         if !reverse.is_empty() {
-            to.push(reverse);
+            to.push(Group {
+                operations: reverse,
+                state: *state,
+            });
+            *state = group.state;
         }
         dirty
     }
@@ -92,6 +155,57 @@ impl History {
 mod tests {
     use super::*;
     use crate::{Cell, CellChange, ColorId, Font, GlyphId, Ink};
+
+    #[test]
+    fn undo_and_redo_transfer_the_stored_canvas_without_cloning_it() {
+        let mut doc = doc();
+        let previous = doc.cels()[0].cells().as_ptr();
+        let mut history = History::new();
+        history
+            .apply(
+                &mut doc,
+                &Op::ReplaceCanvas {
+                    cols: 4,
+                    rows: 2,
+                    cels: vec![crate::Grid::new(4, 2)],
+                },
+            )
+            .unwrap();
+        let resized = doc.cels()[0].cells().as_ptr();
+        history.undo(&mut doc);
+        assert_eq!(doc.cels()[0].cells().as_ptr(), previous);
+        history.redo(&mut doc);
+        assert_eq!(doc.cels()[0].cells().as_ptr(), resized);
+    }
+
+    #[test]
+    fn retained_memory_counts_payloads_in_undo_redo_and_open_groups() {
+        let mut doc = doc();
+        let mut history = History::new();
+        assert_eq!(history.retained_bytes(), 0);
+        history.begin_group();
+        history.apply(&mut doc, &put(0)).unwrap();
+        assert!(history.retained_bytes() >= std::mem::size_of::<CellChange>());
+        history.end_group();
+        history
+            .apply(
+                &mut doc,
+                &Op::ReplaceCanvas {
+                    cols: 64,
+                    rows: 64,
+                    cels: vec![crate::Grid::new(64, 64)],
+                },
+            )
+            .unwrap();
+        history.undo(&mut doc);
+        let retained = history.retained_bytes();
+        assert!(retained >= 64 * 64 * std::mem::size_of::<Cell>());
+        history.apply(&mut doc, &put(1)).unwrap();
+        assert!(
+            history.retained_bytes() < retained,
+            "a new branch drops the old redo payload"
+        );
+    }
 
     fn doc() -> Document {
         let mut font = Font::new(1, 1).unwrap();

@@ -116,6 +116,20 @@ fn without_backups_nothing_is_asked() {
 }
 
 #[test]
+fn another_live_window_keeps_ownership_of_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut owner = backed_up_window(dir.path());
+    click(&mut owner, 2, 2);
+    owner.run_steps(PAST_INTERVAL);
+    assert_eq!(files(dir.path()).len(), 1);
+    let second = window_of(App::new().with_recovery(dir.path().to_owned()));
+    assert!(second.state().dialog.is_none());
+    drop(owner);
+    let next = window_of(App::new().with_recovery(dir.path().to_owned()));
+    assert!(matches!(next.state().dialog, Some(Dialog::Recover(_))));
+}
+
+#[test]
 fn an_unreadable_backup_says_so_and_stays() {
     let dir = tempfile::tempdir().unwrap();
     Recovery::new(dir.path())

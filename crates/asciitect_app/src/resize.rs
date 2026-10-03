@@ -3,8 +3,8 @@
 
 use asciitect_core::{Align, Anchor, MAX_CANVAS};
 use eframe::egui::{
-    CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Stroke,
+    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::dialogs::number;
@@ -13,9 +13,6 @@ use crate::theme;
 
 /// Name of the button that applies the size asked for.
 pub const APPLY: &str = "Apply";
-
-/// Side of an anchor button, in points.
-const ANCHOR_SIZE: f32 = 22.0;
 
 /// Side of a canvas handle, in points.
 const HANDLE_SIZE: f32 = 10.0;
@@ -127,27 +124,38 @@ impl Handle {
         area.contains(center)
             .then(|| Rect::from_center_size(center, Vec2::splat(HANDLE_SIZE)))
     }
+
+    /// The entire border can be dragged. Its hit area stays outside the cells so it
+    /// never steals a stroke along the first or last row.
+    fn hit_rect(self, area: Rect, image: Rect) -> Option<Rect> {
+        let half = HANDLE_SIZE / 2.0;
+        let rect = match self {
+            Self::Left | Self::Right => {
+                let x = if self == Self::Left {
+                    image.left() - HANDLE_OFFSET
+                } else {
+                    image.right() + HANDLE_OFFSET
+                };
+                Rect::from_min_max(pos2(x - half, image.top()), pos2(x + half, image.bottom()))
+            }
+            Self::Top | Self::Bottom => {
+                let y = if self == Self::Top {
+                    image.top() - HANDLE_OFFSET
+                } else {
+                    image.bottom() + HANDLE_OFFSET
+                };
+                Rect::from_min_max(pos2(image.left(), y - half), pos2(image.right(), y + half))
+            }
+            _ => self.rect(area, image)?,
+        }
+        .intersect(area);
+        rect.is_positive().then_some(rect)
+    }
 }
 
 /// The size button's text, e.g. "80 × 25".
 pub fn size_label(cols: u32, rows: u32) -> String {
     format!("{cols} × {rows}")
-}
-
-/// Accessible name of the anchor button for `anchor`.
-pub fn anchor_name(anchor: Anchor) -> &'static str {
-    use Align::{Center, End, Start};
-    match (anchor.h, anchor.v) {
-        (Start, Start) => "Anchor top left",
-        (Center, Start) => "Anchor top",
-        (End, Start) => "Anchor top right",
-        (Start, Center) => "Anchor left",
-        (Center, Center) => "Anchor center",
-        (End, Center) => "Anchor right",
-        (Start, End) => "Anchor bottom left",
-        (Center, End) => "Anchor bottom",
-        (End, End) => "Anchor bottom right",
-    }
 }
 
 /// What the size panel keeps between frames: whether it is open, and the size asked for.
@@ -181,11 +189,9 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         .show(|ui| {
             number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
             number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
-            let anchor_focused = anchor_grid(ui, &mut panel.anchor);
-            // Enter applies too; a field being edited has committed its text by now. The
-            // Enter that opened the panel from the keyboard, or that picks a focused anchor,
-            // is not an Apply.
-            let enter = !just_opened && !anchor_focused && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.weak("Drag a canvas border to resize one side.");
+            // The Enter that opened the panel is not an Apply.
+            let enter = !just_opened && ui.input(|i| i.key_pressed(Key::Enter));
             ui.button(APPLY).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);
@@ -211,7 +217,7 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
 pub fn handles(ui: &Ui, editor: &mut Editor, area: Rect, image: Rect) -> Option<Handle> {
     let mut hovered = None;
     for handle in Handle::ALL {
-        let Some(rect) = handle.rect(area, image) else {
+        let Some(rect) = handle.hit_rect(area, image) else {
             continue;
         };
         let response = ui.interact(rect, ui.id().with(handle.name()), Sense::drag());
@@ -338,49 +344,21 @@ pub fn paint_handles(
     }
 }
 
-/// Nine small buttons, one per anchor; the chosen one is highlighted.
-/// Returns whether one of them has keyboard focus.
-fn anchor_grid(ui: &mut Ui, chosen: &mut Anchor) -> bool {
-    let mut focused = false;
-    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-    for v in [Align::Start, Align::Center, Align::End] {
-        ui.horizontal(|ui| {
-            for h in [Align::Start, Align::Center, Align::End] {
-                let anchor = Anchor { h, v };
-                let response = anchor_button(ui, anchor, anchor == *chosen);
-                if response.clicked() {
-                    *chosen = anchor;
-                }
-                focused |= response.has_focus();
-            }
-        });
-    }
-    focused
-}
-
-fn anchor_button(ui: &mut Ui, anchor: Anchor, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ANCHOR_SIZE, ANCHOR_SIZE), Sense::click());
-    let name = anchor_name(anchor);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-    let response = response.on_hover_text(name);
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        let fill = if selected {
-            theme::BLUE
-        } else if response.hovered() {
-            theme::SLIDER_TRACK
-        } else {
-            theme::CARD2
-        };
-        painter.rect_filled(rect, 4.0, fill);
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_border_can_be_dragged_when_its_middle_is_offscreen() {
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let image = Rect::from_min_max(pos2(20.0, -100.0), pos2(60.0, 40.0));
+        let hit = Handle::Right
+            .hit_rect(area, image)
+            .expect("visible lower segment");
+        assert!(hit.contains(pos2(69.0, 20.0)));
+        assert!(!hit.intersects(image));
+        assert!(area.contains_rect(hit));
+    }
 
     #[test]
     fn a_handle_moves_its_own_side_and_keeps_the_opposite_one() {

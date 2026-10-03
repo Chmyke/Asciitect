@@ -78,6 +78,20 @@ fn brush(window: &Window, well: Well) -> Option<ColorId> {
 }
 
 #[test]
+fn shared_color_edit_is_available_without_a_double_click() {
+    let mut window = window();
+    let id = brush(&window, Well::Glyph).unwrap();
+    let original = color(&window, id.0);
+    press(&mut window, "Edit shared swatch");
+    assert_eq!(window.state().editor.session.palette_edit(), Some(id));
+    type_hex(&mut window, "1256ab");
+    assert_eq!(color(&window, id.0), Rgb::new(0x12, 0x56, 0xab));
+    press(&mut window, EDIT_CANCEL);
+    assert_eq!(color(&window, id.0), original);
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
 fn palette_clicks_color_the_active_well() {
     let mut window = window();
     press(&mut window, &swatch_name(ColorId(4)));
@@ -420,8 +434,13 @@ fn the_picker_fits_the_color_column() {
 #[test]
 fn the_picker_has_no_numeric_fields() {
     let window = window();
+    let picker_left = window.get_by_label(SV_SQUARE).rect().left();
+    let picker_right = window.get_by_label(SV_SQUARE).rect().right();
     assert!(
-        window.query_all_by_role(Role::SpinButton).next().is_none(),
+        !window.query_all_by_role(Role::SpinButton).any(|node| {
+            let x = node.rect().center().x;
+            x >= picker_left && x <= picker_right
+        }),
         "hue, saturation, value and hex only"
     );
 }

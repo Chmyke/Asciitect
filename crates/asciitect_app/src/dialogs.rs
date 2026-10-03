@@ -10,6 +10,9 @@ use eframe::egui::{self, DragValue, Id, Ui};
 use crate::editor::NEW_SIZE;
 use crate::shortcuts::{Action, describe};
 
+mod export_preview;
+use export_preview::ExportPreview;
+
 /// Height, in points, above which the list of shortcuts scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
@@ -30,6 +33,7 @@ pub enum Dialog {
     Export {
         scale: u32,
         frame_px: (u32, u32),
+        preview: ExportPreview,
     },
     Unsaved {
         name: String,
@@ -51,12 +55,17 @@ impl Dialog {
     }
 
     pub fn export(doc: &Document) -> Self {
+        Self::export_frame(doc, 0)
+    }
+
+    pub fn export_frame(doc: &Document, frame: usize) -> Self {
         Self::Export {
             scale: 4,
             frame_px: (
                 doc.cols() * doc.font.cell_w(),
                 doc.rows() * doc.font.cell_h(),
             ),
+            preview: ExportPreview::new(doc, frame),
         }
     }
 }
@@ -85,7 +94,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
         answer = match dialog {
             Dialog::NewDocument { cols, rows } => new_document(ui, cols, rows),
-            Dialog::Export { scale, frame_px } => export(ui, scale, *frame_px),
+            Dialog::Export {
+                scale,
+                frame_px,
+                preview,
+            } => export(ui, scale, *frame_px, preview),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
@@ -133,7 +146,12 @@ fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
     }
 }
 
-fn export(ui: &mut Ui, scale: &mut u32, frame_px: (u32, u32)) -> Option<Answer> {
+fn export(
+    ui: &mut Ui,
+    scale: &mut u32,
+    frame_px: (u32, u32),
+    preview: &mut ExportPreview,
+) -> Option<Answer> {
     ui.heading("Export PNG");
     number(ui, "Scale", scale, MAX_SCALE);
     let (width, height) = (
@@ -141,10 +159,24 @@ fn export(ui: &mut Ui, scale: &mut u32, frame_px: (u32, u32)) -> Option<Answer> 
         u64::from(frame_px.1) * u64::from(*scale),
     );
     ui.weak(format!("{width} × {height} pixels"));
-    match buttons(ui, &["Export", "Cancel"])? {
-        "Export" => Some(Answer::Export { scale: *scale }),
-        _ => Some(Answer::Cancel),
+    preview.show(ui, *scale);
+    let can_export = width * height <= asciitect_render::MAX_PIXELS;
+    if !can_export {
+        ui.label("This image is too large. Reduce the scale or canvas size.");
     }
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(can_export, egui::Button::new("Export"))
+            .clicked()
+        {
+            Some(Answer::Export { scale: *scale })
+        } else if ui.button("Cancel").clicked() {
+            Some(Answer::Cancel)
+        } else {
+            None
+        }
+    })
+    .inner
 }
 
 fn unsaved(ui: &mut Ui, name: &str, then: Pending) -> Option<Answer> {

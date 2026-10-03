@@ -68,6 +68,31 @@ pub fn show(
         .resizable(false)
         .show(ui, |ui| glyphs::show(ui, editor, &mut panels.glyph_sheet));
     egui::CentralPanel::no_frame().show(ui, |ui| {
+        egui::Frame::NONE
+            .fill(crate::theme::CARD)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(crate::canvas_overlay::tool_name(editor.session.tool));
+                    ui.separator();
+                    ui.toggle_value(&mut panels.surface.grid, "Grid");
+                    ui.toggle_value(&mut panels.surface.transparency, "Transparency");
+                });
+                if editor.session.has_floating_selection() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Floating selection");
+                        if ui.button("Apply · Enter").clicked() {
+                            editor.session.commit_floating();
+                        }
+                        if ui.button("Cancel · Esc").clicked() {
+                            editor.session.cancel_selection_gesture();
+                        }
+                    });
+                } else {
+                    ui.weak(crate::canvas_overlay::hint(editor.session.tool));
+                }
+            });
         canvas::show(ui, editor, &mut panels.surface, canvas_editable);
     });
     asked
