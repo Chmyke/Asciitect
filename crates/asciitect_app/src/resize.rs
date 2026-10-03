@@ -23,6 +23,10 @@ const HANDLE_SIZE: f32 = 10.0;
 /// How far a handle's center lies outside the canvas image, in points.
 const HANDLE_OFFSET: f32 = 9.0;
 
+/// How far from the canvas image the handles reach, in points: the canvas is fitted into the
+/// area minus this on every side, so that they stay inside it.
+pub const HANDLE_GUTTER: f32 = HANDLE_OFFSET + HANDLE_SIZE / 2.0;
+
 /// How far the size label sits from the pointer while a handle is dragged, in points.
 const LABEL_OFFSET: f32 = 14.0;
 

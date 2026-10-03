@@ -82,9 +82,11 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.
+    // The handles sit around the image: leave them room, or they would fall outside the area.
     if editor.fit_pending && ui.ctx().cumulative_pass_nr() > 0 {
+        let room = area.size() - Vec2::splat(2.0 * resize::HANDLE_GUTTER);
         editor.view = View {
-            zoom: view::fit(area.size(), image_px, ppp),
+            zoom: view::fit(room, image_px, ppp),
             pan: Vec2::ZERO,
         };
         editor.fit_pending = false;

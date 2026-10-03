@@ -3,7 +3,9 @@ mod common;
 use asciitect_app::App;
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
-use asciitect_app::resize::{APPLY, Handle, anchor_name, size_label};
+use asciitect_app::layout::MIN_WINDOW;
+use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, anchor_name, size_label};
+use asciitect_app::shortcuts::Action;
 use asciitect_core::Anchor;
 use common::*;
 use eframe::egui::accesskit::Role;
@@ -252,4 +254,44 @@ fn escape_during_a_handle_drag_cancels_it() {
     send(&mut window, [button(to, PointerButton::Primary, false)]);
     assert_eq!(size(&window), (16, 8));
     assert!(!window.state().editor.session.can_undo());
+}
+
+/// How many of the eight handles the window shows.
+fn handles_shown(window: &Window) -> usize {
+    Handle::ALL
+        .iter()
+        .filter(|handle| window.query_by_label(handle.name()).is_some())
+        .count()
+}
+
+#[test]
+fn every_handle_exists_at_the_fit_zoom() {
+    let mut fitting = 0;
+    let windows = [vec2(1240.0, 820.0), vec2(MIN_WINDOW[0], MIN_WINDOW[1])];
+    let mut documents = vec![(80, 25), (16, 8), (10, 40), (150, 20)];
+    // Widths for which the image comes within a handle of the edge of the canvas area.
+    documents.extend((20..=100).step_by(2).map(|cols| (cols, 10)));
+    for size in windows {
+        for &(cols, rows) in &documents {
+            let mut app = App::new();
+            app.editor = Editor::blank(cols, rows).unwrap();
+            let mut window = window_sized(app, size);
+            press(&mut window, Action::ZoomFit.label());
+            let area = window.get_by_label("Canvas").rect();
+            // A zoom below 1:1 does not exist: an image wider than the area at 1:1 has no
+            // room for the handles on that axis, and panning brings them back.
+            let cell = Vec2::splat(8.0);
+            let at_one = vec2(cols as f32, rows as f32) * cell + Vec2::splat(2.0 * HANDLE_GUTTER);
+            if at_one.x <= area.width() && at_one.y <= area.height() {
+                fitting += 1;
+                assert_eq!(
+                    handles_shown(&window),
+                    8,
+                    "{cols} x {rows} in {size:?}: zoom {}",
+                    window.state().editor.view.zoom
+                );
+            }
+        }
+    }
+    assert!(fitting >= 40, "the check covers many documents: {fitting}");
 }
