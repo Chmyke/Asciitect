@@ -9,7 +9,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::glyphs::NO_GLYPH;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
-use asciitect_core::{ColorId, Rgb, Well};
+use asciitect_core::{ColorId, Rgb, Tool, Well};
 use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, vec2};
@@ -250,6 +250,26 @@ fn the_hex_field_takes_pasted_codes_and_flags_the_rest() {
             "{bad}"
         );
     }
+}
+
+#[test]
+fn typing_in_the_hex_field_does_not_fire_shortcuts() {
+    let mut window = window();
+    press(&mut window, Action::Line.label());
+    window.get_by_role(Role::TextInput).click();
+    window.run();
+    window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
+    // Keys that are tool shortcuts when no text field has the focus.
+    for key in [Key::E, Key::B, Key::U, Key::G, Key::F, Key::X] {
+        window.key_press(key);
+        window.run();
+    }
+    send(&mut window, [Event::Text("fedcba".into())]);
+    assert_eq!(window.state().editor.session.tool, Tool::Line);
+    assert_eq!(
+        shown(&window, Well::Glyph),
+        Some(Rgb::new(0xfe, 0xdc, 0xba))
+    );
 }
 
 #[test]
