@@ -4,13 +4,14 @@
 use asciitect_core::{ColorId, Rgb, Session, Well};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Rect, Response, RichText, Sense, Stroke, StrokeKind,
-    TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, color_picker, vec2,
+    TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::bars::action_button;
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::icons::Icon;
+use crate::picker::{self, Hsv};
 use crate::shortcuts::Action;
 use crate::theme;
 
@@ -28,12 +29,6 @@ const PREVIEW: f32 = 48.0;
 
 /// Height of a well row, in points.
 const ROW: f32 = 24.0;
-
-/// Size of the type of the picker's R, G, B row, in points.
-const PICKER_TEXT: f32 = 10.0;
-
-/// Space between the widgets of the picker's R, G, B row, in points.
-const PICKER_GAP: f32 = 2.0;
 
 /// Name of the row that makes the glyph color the one the palette changes.
 pub const WELL_GLYPH: &str = "Glyph color";
@@ -67,8 +62,9 @@ pub const EDIT_BANNER: &str = "Editing swatch — every cell using it changes";
 pub struct ColorPanel {
     /// The well a click on the palette paints.
     pub active: Well,
-    /// The color of the picker.
-    pub color: Color32,
+    /// The color of the picker. Hue, saturation and value rather than RGB, so the hue stays
+    /// while the color passes through a grey or a black.
+    pub hsv: Hsv,
     /// The text of the hex field.
     pub hex: String,
     /// The hex field holds something that is not a color.
@@ -142,7 +138,7 @@ fn palette(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
                         let Some(&rgb) = colors.get(index) else {
                             if add_block(ui).clicked() {
                                 session.finish_palette_edit();
-                                let id = session.add_color(to_rgb(panel.color));
+                                let id = session.add_color(panel.hsv.to_rgb());
                                 session.set_brush_color(active, id);
                             }
                             continue;
@@ -199,12 +195,10 @@ fn swatch(
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_ui(|ui| {
-            ui.label(format!(
-                "#{} · click: paint the active color · right-click: background · double-click: edit",
-                rgb.to_hex()
-            ));
-        })
+        .on_hover_text(format!(
+            "#{} · click: paint the active color · right-click: background · double-click: edit",
+            rgb.to_hex()
+        ))
 }
 
 /// The "+" block that adds the picker's color to the palette.
@@ -262,15 +256,15 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
     {
         show_in_picker(panel, rgb);
     }
-    ui.scope(|ui| {
-        compact(ui);
-        if color_picker::color_picker_color32(ui, &mut panel.color, color_picker::Alpha::Opaque) {
-            let rgb = to_rgb(panel.color);
+    if picker::show(ui, &mut panel.hsv) {
+        let rgb = panel.hsv.to_rgb();
+        // Moving the hue of a grey changes nothing the brush can show.
+        if panel.synced != Some(rgb) {
             panel.hex = rgb.to_hex();
             panel.hex_error = false;
             choose(session, panel, rgb);
         }
-    });
+    }
     ui.horizontal(|ui| {
         let label = ui.label(HEX_FIELD);
         let field = TextEdit::singleline(&mut panel.hex)
@@ -279,7 +273,7 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
         if ui.add(field).labelled_by(label.id).changed() {
             match parse_hex(&panel.hex) {
                 Some(rgb) => {
-                    panel.color = to_color(rgb);
+                    panel.hsv = Hsv::of(rgb, panel.hsv.h);
                     panel.hex_error = false;
                     choose(session, panel, rgb);
                 }
@@ -289,23 +283,9 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
     });
 }
 
-/// Sizes the picker to the column: its sliders span the width, and its row of buttons and
-/// R, G, B values, which has no room to wrap, gets small type and tight spacing.
-fn compact(ui: &mut Ui) {
-    let width = ui.available_width();
-    let style = ui.style_mut();
-    style.spacing.slider_width = width;
-    style.spacing.item_spacing.x = PICKER_GAP;
-    style.spacing.button_padding = vec2(PICKER_GAP, 1.0);
-    style.spacing.interact_size.x = 0.0;
-    if let Some(font) = style.text_styles.get_mut(&TextStyle::Button) {
-        font.size = PICKER_TEXT;
-    }
-}
-
-/// Makes the picker and the hex field show `rgb`.
+/// Makes the picker and the hex field show `rgb`; a grey keeps the hue the picker had.
 fn show_in_picker(panel: &mut ColorPanel, rgb: Rgb) {
-    panel.color = to_color(rgb);
+    panel.hsv = Hsv::of(rgb, panel.hsv.h);
     panel.hex = rgb.to_hex();
     panel.hex_error = false;
     panel.synced = Some(rgb);
@@ -440,10 +420,6 @@ fn crossed(painter: &egui::Painter, rect: Rect) {
 
 fn to_color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.r, rgb.g, rgb.b)
-}
-
-fn to_rgb(color: Color32) -> Rgb {
-    Rgb::new(color.r(), color.g(), color.b())
 }
 
 #[cfg(test)]

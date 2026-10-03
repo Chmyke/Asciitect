@@ -8,11 +8,12 @@ use asciitect_app::colors::{
 use asciitect_app::editor::Editor;
 use asciitect_app::glyphs::NO_GLYPH;
 use asciitect_app::layout::MIN_WINDOW;
+use asciitect_app::picker::{HUE_STRIP, Hsv, SQUARE_HEIGHT, STRIP_HEIGHT, SV_SQUARE};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, Rgb, Tool, Well};
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton, vec2};
+use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
@@ -349,12 +350,112 @@ fn clicking_another_swatch_keeps_the_edit_then_acts_as_a_click() {
 fn the_picker_fits_the_color_column() {
     let window = window();
     let first = window.get_by_label(&swatch_name(ColorId(0))).rect();
-    let right = first.left() + 148.0;
+    let (left, right) = (first.left(), first.left() + 148.0);
     let hex = window.get_by_role(Role::TextInput).rect();
     assert!(hex.right() <= right + 0.5, "hex field: {}", hex.right());
-    for part in window.get_all_by_role(Role::SpinButton) {
-        assert!(part.rect().right() <= right + 0.5, "{:?}", part.rect());
+    for (name, height) in [(SV_SQUARE, SQUARE_HEIGHT), (HUE_STRIP, STRIP_HEIGHT)] {
+        let rect = window.get_by_label(name).rect();
+        assert!(rect.left() >= left - 0.5, "{name}: {rect:?}");
+        assert!(rect.right() <= right + 0.5, "{name}: {rect:?}");
+        // The column's scroll area leaves 147 of its 148 points to its content.
+        assert!(rect.width() >= 146.5, "{name} fills the column: {rect:?}");
+        assert!((rect.height() - height).abs() < 0.5, "{name}: {rect:?}");
     }
+}
+
+#[test]
+fn the_picker_has_no_numeric_fields() {
+    let window = window();
+    assert!(
+        window.query_all_by_role(Role::SpinButton).next().is_none(),
+        "hue, saturation, value and hex only"
+    );
+}
+
+#[test]
+fn clicking_the_square_picks_a_free_color_and_shows_its_hex() {
+    let mut window = window();
+    let before = palette_len(&window);
+    let square = window.get_by_label(SV_SQUARE).rect();
+    // Three quarters of the way right and a quarter down: s = 0.75, v = 0.75.
+    let at = square.left_top() + vec2(square.width() * 0.75, square.height() * 0.25);
+    drag_points(&mut window, &[at]);
+    let expected = Hsv {
+        h: 0.0,
+        s: 0.75,
+        v: 0.75,
+    }
+    .to_rgb();
+    assert_eq!(shown(&window, Well::Glyph), Some(expected));
+    assert_eq!(window.state().panels.colors.hex, expected.to_hex());
+    assert_eq!(brush(&window, Well::Glyph), None, "a free color");
+    assert_eq!(palette_len(&window), before, "trying a color adds nothing");
+}
+
+/// Presses inside the square, then drags to `to`, which may lie outside: the picked position
+/// stops at the edge of the square.
+fn drag_in_square(window: &mut Window, to: impl FnOnce(Rect) -> Pos2) {
+    let square = window.get_by_label(SV_SQUARE).rect();
+    drag_points(window, &[square.center(), to(square)]);
+}
+
+#[test]
+fn dragging_in_the_square_follows_the_pointer_and_stops_at_its_edge() {
+    let mut window = window();
+    drag_in_square(&mut window, |square| square.right_top() + vec2(30.0, -30.0));
+    assert_eq!(shown(&window, Well::Glyph), Some(Rgb::new(255, 0, 0)));
+    assert_eq!(window.state().panels.colors.hsv.s, 1.0);
+    drag_in_square(&mut window, |square| {
+        square.center_bottom() + vec2(0.0, 30.0)
+    });
+    assert_eq!(shown(&window, Well::Glyph), Some(Rgb::new(0, 0, 0)));
+}
+
+#[test]
+fn clicking_the_strip_changes_the_hue() {
+    let mut window = window();
+    type_hex(&mut window, "ff0000");
+    window.get_by_label(HUE_STRIP).click();
+    window.run();
+    assert!((window.state().panels.colors.hsv.h - 0.5).abs() < 0.01);
+    assert_eq!(shown(&window, Well::Glyph), Some(Rgb::new(0, 255, 255)));
+    assert_eq!(window.state().panels.colors.hex, "00ffff");
+}
+
+#[test]
+fn the_hue_survives_a_trip_through_grey() {
+    let mut window = window();
+    type_hex(&mut window, "ff0000");
+    window.get_by_label(HUE_STRIP).click();
+    window.run();
+    // The left edge is grey whatever the hue.
+    drag_in_square(&mut window, |square| square.left_center() - vec2(30.0, 0.0));
+    let grey = shown(&window, Well::Glyph).unwrap();
+    assert!(grey.r == grey.g && grey.g == grey.b, "{grey:?}");
+    assert!((window.state().panels.colors.hsv.h - 0.5).abs() < 0.01);
+    // Following a grey swatch from the palette does not reset it either.
+    let swatch = (0..64)
+        .map(ColorId)
+        .find(|&id| {
+            let rgb = color(&window, id.0);
+            rgb.r == rgb.g && rgb.g == rgb.b
+        })
+        .expect("the palette has a grey");
+    press(&mut window, &swatch_name(swatch));
+    assert!((window.state().panels.colors.hsv.h - 0.5).abs() < 0.01);
+    // Back to the square: the hue is still there.
+    drag_in_square(&mut window, |square| square.right_top() + vec2(30.0, -30.0));
+    assert_eq!(shown(&window, Well::Glyph), Some(Rgb::new(0, 255, 255)));
+}
+
+#[test]
+fn picking_in_the_square_while_editing_a_swatch_recolors_it_live() {
+    let mut window = window();
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    drag_in_square(&mut window, |square| square.right_top() + vec2(30.0, -30.0));
+    assert_ne!(color(&window, white.0), Rgb::new(255, 255, 255));
+    assert_eq!(window.state().editor.session.palette_edit(), Some(white));
 }
 
 #[test]
