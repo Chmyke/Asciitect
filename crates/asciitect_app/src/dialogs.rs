@@ -112,7 +112,7 @@ fn buttons(ui: &mut Ui, labels: &[&'static str]) -> Option<&'static str> {
 }
 
 /// A whole number from 1 to `max`, with its label as accessible name.
-fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
+pub(crate) fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
     ui.horizontal(|ui| {
         let label = ui.label(name);
         ui.add(DragValue::new(value).range(1..=max))

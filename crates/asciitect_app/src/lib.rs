@@ -15,6 +15,7 @@ pub mod icons;
 pub mod layout;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod recovery;
+pub mod resize;
 pub mod shortcuts;
 pub mod theme;
 mod tools;

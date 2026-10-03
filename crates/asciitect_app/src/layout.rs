@@ -6,6 +6,7 @@ use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
+use crate::resize::ResizePanel;
 use crate::shortcuts::Action;
 use crate::{bars, tools};
 
@@ -30,6 +31,7 @@ pub struct Panels {
     pub surface: Surface,
     pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
+    pub resize: ResizePanel,
 }
 
 /// What the person asked for in the panels during this frame.
@@ -42,7 +44,7 @@ pub struct Asked {
 pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Option<&str>) -> Asked {
     let mut asked = Asked::default();
     egui::Panel::top("top_bar").show(ui, |ui| {
-        asked.action = asked.action.or(bars::top(ui, editor));
+        asked.action = asked.action.or(bars::top(ui, editor, &mut panels.resize));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
         bars::status(ui, editor, notice);

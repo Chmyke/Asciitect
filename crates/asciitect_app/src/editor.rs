@@ -2,13 +2,21 @@
 
 use std::path::PathBuf;
 
-use asciitect_core::{DocError, Document, Session};
+use asciitect_core::{Anchor, DocError, Document, Session};
 use asciitect_io::default_font;
 
 use crate::view::View;
 
 /// Size of a new document, in cells.
 pub const NEW_SIZE: (u32, u32) = (80, 25);
+
+/// A new canvas size being considered: shown as a frame on the canvas, not applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResizePreview {
+    pub cols: u32,
+    pub rows: u32,
+    pub anchor: Anchor,
+}
 
 pub struct Editor {
     pub session: Session,
@@ -23,6 +31,10 @@ pub struct Editor {
     pub fit_pending: bool,
     /// Smooth wheel travel, in points, not yet worth a zoom step.
     pub wheel: f32,
+    /// The size the open size panel would give the canvas.
+    pub resize_preview: Option<ResizePreview>,
+    /// `session.revision()` right after a resize that cut content off.
+    cropped_at: Option<u64>,
 }
 
 impl Editor {
@@ -38,6 +50,8 @@ impl Editor {
             hover: None,
             fit_pending: true,
             wheel: 0.0,
+            resize_preview: None,
+            cropped_at: None,
         }
     }
 
@@ -62,6 +76,18 @@ impl Editor {
     pub fn mark_saved(&mut self, path: PathBuf) {
         self.path = Some(path);
         self.saved_revision = Some(self.session.revision());
+    }
+
+    /// Resizes the canvas as one undo step; `anchor` says which part of the drawing stays.
+    pub fn resize(&mut self, cols: u32, rows: u32, anchor: Anchor) -> Result<(), DocError> {
+        let cut = self.session.resize_canvas(cols, rows, anchor)?;
+        self.cropped_at = cut.then(|| self.session.revision());
+        Ok(())
+    }
+
+    /// Whether the last resize cut content off and nothing has changed since.
+    pub fn crop_notice(&self) -> bool {
+        self.cropped_at == Some(self.session.revision())
     }
 
     /// The file name without its extension, or "Untitled".
@@ -94,6 +120,7 @@ impl Default for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asciitect_core::Anchor;
 
     #[test]
     fn a_new_document_is_saved_until_it_changes() {
@@ -129,5 +156,19 @@ mod tests {
         let editor = Editor::default();
         let doc = editor.session.doc();
         assert_eq!((doc.cols(), doc.rows()), NEW_SIZE);
+    }
+
+    #[test]
+    fn the_crop_notice_lasts_until_the_next_edit() {
+        let mut editor = Editor::blank(8, 4).unwrap();
+        editor.session.pointer_down(7, 3);
+        editor.session.pointer_up(7, 3);
+        editor.resize(4, 4, Anchor::TOP_LEFT).unwrap();
+        assert!(editor.crop_notice());
+        editor.session.undo();
+        assert!(!editor.crop_notice());
+        editor.resize(12, 6, Anchor::TOP_LEFT).unwrap();
+        assert!(!editor.crop_notice(), "growing cuts nothing");
+        assert!(editor.resize(0, 6, Anchor::TOP_LEFT).is_err());
     }
 }

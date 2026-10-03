@@ -225,6 +225,26 @@ fn paint(painter: &egui::Painter, area: Rect, image: Rect, editor: &Editor, surf
         let rect = cells(cursor.x, cursor.y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
     }
+    if let Some(preview) = editor.resize_preview {
+        // The new canvas, placed over the old one: the anchor decides how they line up.
+        let (dx, dy) = preview
+            .anchor
+            .offsets((cols, rows), (preview.cols, preview.rows));
+        let rect = cells(-dx, -dy, preview.cols, preview.rows);
+        let corners = [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+            rect.left_top(),
+        ];
+        painter.extend(egui::Shape::dashed_line(
+            &corners,
+            Stroke::new(1.0, theme::BLUE),
+            4.0,
+            4.0,
+        ));
+    }
     if let Some((x, y)) = editor.hover {
         let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
