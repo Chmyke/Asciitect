@@ -15,6 +15,11 @@ pub type Window = Harness<'static, App>;
 pub fn window() -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
+    window_of(app)
+}
+
+/// The window at its usual size, showing `app`.
+pub fn window_of(app: App) -> Window {
     let mut window = Harness::builder()
         .with_size(vec2(1240.0, 820.0))
         // Frames of a real screen, so two quick clicks make a double-click.

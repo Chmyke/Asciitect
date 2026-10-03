@@ -1,6 +1,8 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
 use asciitect_core::Rgb;
+use std::path::PathBuf;
+
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
 use crate::canvas::{self, Surface};
@@ -10,6 +12,8 @@ use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::files::{self, NativePicker, Picker};
 use crate::glyphs::{self, GlyphSheet};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::recovery::Autosave;
 use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
 
@@ -27,6 +31,10 @@ pub struct App {
     /// Where files are chosen; tests put their own here.
     #[cfg(not(target_arch = "wasm32"))]
     pub picker: Box<dyn Picker>,
+    #[cfg(not(target_arch = "wasm32"))]
+    autosave: Option<Autosave>,
+    /// A problem shown in the status bar, such as a failed backup.
+    notice: Option<String>,
     surface: Surface,
     glyph_sheet: GlyphSheet,
     /// The window may close: the changes were saved or discarded.
@@ -41,6 +49,9 @@ impl Default for App {
             dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             picker: Box::new(NativePicker),
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave: None,
+            notice: None,
             surface: Surface::default(),
             glyph_sheet: GlyphSheet::default(),
             quit: false,
@@ -56,13 +67,16 @@ impl App {
 
     pub fn show(&mut self, ui: &mut Ui) {
         self.window(ui.ctx());
+        self.backup(ui.ctx());
         self.keyboard(ui.ctx());
         let mut clicked = None;
         let mut color_request = None;
         egui::Panel::top("top_bar").show(ui, |ui| {
             clicked = clicked.or(bars::top(ui, &self.editor));
         });
-        egui::Panel::bottom("status_bar").show(ui, |ui| bars::status(ui, &self.editor));
+        egui::Panel::bottom("status_bar").show(ui, |ui| {
+            bars::status(ui, &self.editor, self.notice.as_deref());
+        });
         egui::Panel::left("tools")
             .exact_size(TOOLS_WIDTH)
             .resizable(false)
@@ -222,6 +236,8 @@ impl App {
                 }
             }
             Answer::Discard(then) => self.proceed(then),
+            Answer::Recover(path) => self.recover(&path),
+            Answer::DiscardBackups(paths) => self.discard_backups(&paths),
         }
     }
 
@@ -239,7 +255,10 @@ impl App {
         match then {
             Pending::New => self.dialog = Some(Dialog::new_document()),
             Pending::Open => self.open(),
-            Pending::Close => self.quit = true,
+            Pending::Close => {
+                self.quit = true;
+                self.forget_backup();
+            }
         }
     }
 
@@ -290,6 +309,60 @@ impl App {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl App {
+    /// Backs up unsaved work in `dir`, and offers the backups an earlier run left there.
+    pub fn with_recovery(mut self, dir: PathBuf) -> Self {
+        let autosave = Autosave::new(dir);
+        let leftovers = autosave.leftovers();
+        if !leftovers.is_empty() {
+            self.dialog = Some(Dialog::Recover(leftovers));
+        }
+        self.autosave = Some(autosave);
+        self
+    }
+
+    fn backup(&mut self, ctx: &egui::Context) {
+        let Some(autosave) = &mut self.autosave else {
+            return;
+        };
+        let wait = match autosave.tick(ctx.input(|i| i.time), &self.editor) {
+            Ok(wait) => {
+                self.notice = None;
+                wait
+            }
+            Err(error) => {
+                self.notice = Some(format!("Automatic backup failed: {error}"));
+                crate::recovery::INTERVAL
+            }
+        };
+        // Wake up for the next backup even if nothing else happens.
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    }
+
+    fn forget_backup(&mut self) {
+        if let Some(autosave) = &mut self.autosave {
+            // Closing anyway: a backup that cannot be removed is offered next time.
+            let _ = autosave.clear();
+        }
+    }
+
+    fn recover(&mut self, path: &std::path::Path) {
+        let Some(autosave) = &mut self.autosave else {
+            return;
+        };
+        match autosave.recover(path) {
+            Ok(editor) => self.editor = editor,
+            Err(message) => self.fail(message),
+        }
+    }
+
+    fn discard_backups(&mut self, paths: &[PathBuf]) {
+        if let Some(autosave) = &self.autosave
+            && let Err(error) = autosave.discard(paths)
+        {
+            self.fail(format!("Could not remove a backup: {error}"));
+        }
+    }
+
     fn open(&mut self) {
         let Some(path) = self.picker.open_project() else {
             return;
@@ -333,6 +406,14 @@ impl App {
 /// The browser build gets file access with the web release (lot 5).
 #[cfg(target_arch = "wasm32")]
 impl App {
+    fn backup(&mut self, _ctx: &egui::Context) {}
+
+    fn forget_backup(&mut self) {}
+
+    fn recover(&mut self, _path: &std::path::Path) {}
+
+    fn discard_backups(&mut self, _paths: &[PathBuf]) {}
+
     fn open(&mut self) {}
 
     fn save(&mut self, _choose: bool) -> bool {

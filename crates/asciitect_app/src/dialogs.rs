@@ -1,5 +1,7 @@
 //! Modal dialogs. A dialog only collects an answer; the window acts on it.
 
+use std::path::PathBuf;
+
 use asciitect_core::{ColorId, Document, MAX_CANVAS, Rgb};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, Color32, DragValue, Id, Ui, color_picker};
@@ -35,6 +37,8 @@ pub enum Dialog {
         then: Pending,
     },
     Error(String),
+    /// Backups left by a run that ended before its work was saved, oldest first.
+    Recover(Vec<PathBuf>),
 }
 
 impl Dialog {
@@ -68,11 +72,22 @@ impl Dialog {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     Cancel,
-    Color { target: Option<ColorId>, rgb: Rgb },
-    Create { cols: u32, rows: u32 },
-    Export { scale: u32 },
+    Color {
+        target: Option<ColorId>,
+        rgb: Rgb,
+    },
+    Create {
+        cols: u32,
+        rows: u32,
+    },
+    Export {
+        scale: u32,
+    },
     Save(Pending),
     Discard(Pending),
+    /// Opens this backup.
+    Recover(PathBuf),
+    DiscardBackups(Vec<PathBuf>),
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
@@ -85,6 +100,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::Export { scale, frame_px } => export(ui, scale, *frame_px),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::Error(message) => error(ui, message),
+            Dialog::Recover(files) => recover(ui, files),
         };
     });
     if answer.is_none() && response.should_close() {
@@ -188,6 +204,22 @@ fn error(ui: &mut Ui, message: &str) -> Option<Answer> {
     ui.heading("Something went wrong");
     ui.label(message);
     buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+}
+
+fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
+    ui.heading("Recover unsaved work");
+    ui.label("Asciitect closed before this work was saved.");
+    if files.len() > 1 {
+        ui.weak(format!(
+            "{} backups were found; the most recent opens, the others wait.",
+            files.len()
+        ));
+    }
+    match buttons(ui, &["Recover", "Discard backups", "Later"])? {
+        "Recover" => files.last().cloned().map(Answer::Recover),
+        "Discard backups" => Some(Answer::DiscardBackups(files.to_vec())),
+        _ => Some(Answer::Cancel),
+    }
 }
 
 fn to_rgb(color: Color32) -> Rgb {

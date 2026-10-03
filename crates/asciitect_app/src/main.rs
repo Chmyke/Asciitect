@@ -15,7 +15,12 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             asciitect_app::theme::apply(&cc.egui_ctx);
-            Ok(Box::new(asciitect_app::App::new()))
+            let app = asciitect_app::App::new();
+            let app = match asciitect_app::recovery::recovery_dir() {
+                Some(dir) => app.with_recovery(dir),
+                None => app,
+            };
+            Ok(Box::new(app))
         }),
     )
 }

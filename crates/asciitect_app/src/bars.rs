@@ -5,6 +5,7 @@ use eframe::egui::{self, Ui};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::shortcuts::Action;
+use crate::theme;
 
 /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
 pub fn action_button(
@@ -68,14 +69,18 @@ pub fn top(ui: &mut Ui, editor: &Editor) -> Option<Action> {
     clicked
 }
 
-/// Canvas size and the cell under the pointer.
-pub fn status(ui: &mut Ui, editor: &Editor) {
+/// Canvas size, the cell under the pointer, and a problem worth knowing, if any.
+pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
         if let Some((x, y)) = editor.hover {
             ui.separator();
             ui.weak(format!("{x}, {y}"));
+        }
+        if let Some(notice) = notice {
+            ui.separator();
+            ui.colored_label(theme::RED, notice);
         }
     });
 }
