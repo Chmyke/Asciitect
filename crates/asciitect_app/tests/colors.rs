@@ -335,6 +335,29 @@ fn done_without_a_change_cancel_and_escape_leave_no_undo_step() {
 }
 
 #[test]
+fn escape_cancelling_a_swatch_edit_keeps_the_selection() {
+    let mut window = window();
+    window.state_mut().editor.session.select_all();
+    let white = brush(&window, Well::Glyph).unwrap();
+    double_click(&mut window, &swatch_name(white));
+    assert_eq!(window.state().editor.session.palette_edit(), Some(white));
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().editor.session.palette_edit(), None);
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the Escape was the edit's"
+    );
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(
+        window.state().editor.session.selection(),
+        None,
+        "the next one deselects"
+    );
+}
+
+#[test]
 fn clicking_another_swatch_keeps_the_edit_then_acts_as_a_click() {
     let mut window = window();
     let white = brush(&window, Well::Glyph).unwrap();

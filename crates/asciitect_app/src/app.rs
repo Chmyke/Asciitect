@@ -58,8 +58,7 @@ impl App {
         self.backup(ui.ctx());
         self.keyboard(ui.ctx());
         let notice = self.notice.as_deref();
-        let asked = layout::show(ui, &mut self.editor, &mut self.panels, notice);
-        if let Some(action) = asked.action {
+        if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
         if let Some(dialog) = &mut self.dialog
@@ -229,6 +228,15 @@ impl App {
         }
     }
 
+    /// Something transient is open that Escape calls off, and calling it off is all Escape
+    /// does then: a swatch being edited, the size panel, a handle being dragged. They see the
+    /// key later in the frame.
+    fn escape_is_taken(&self) -> bool {
+        self.editor.session.palette_edit().is_some()
+            || self.panels.resize.open
+            || self.editor.handle_drag.is_some()
+    }
+
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
     fn keyboard(&mut self, ctx: &egui::Context) {
         if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
@@ -260,7 +268,9 @@ impl App {
                             Key::Escape => session.end_text(),
                             _ => {}
                         }
-                    } else if let Some(action) = shortcuts::resolve(key, modifiers) {
+                    } else if let Some(action) = shortcuts::resolve(key, modifiers)
+                        && !(action == Action::Deselect && self.escape_is_taken())
+                    {
                         self.perform(action);
                     }
                 }

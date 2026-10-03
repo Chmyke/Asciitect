@@ -34,19 +34,19 @@ pub struct Panels {
     pub resize: ResizePanel,
 }
 
-/// What the person asked for in the panels during this frame.
-#[derive(Default)]
-pub struct Asked {
-    pub action: Option<Action>,
-}
-
-/// Top bar, status bar, then tools, colors, canvas and glyphs from left to right.
-pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Option<&str>) -> Asked {
-    let mut asked = Asked::default();
+/// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
+/// what the person asked for in the panels during this frame.
+pub fn show(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panels: &mut Panels,
+    notice: Option<&str>,
+) -> Option<Action> {
+    let mut asked = None;
     // A click that closes the size panel is the panel's: the canvas under it ignores it.
     let canvas_editable = !panels.resize.open;
     egui::Panel::top("top_bar").show(ui, |ui| {
-        asked.action = asked.action.or(bars::top(ui, editor, &mut panels.resize));
+        asked = asked.or(bars::top(ui, editor, &mut panels.resize));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
         bars::status(ui, editor, notice);
@@ -55,7 +55,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Optio
         .exact_size(TOOLS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
-            asked.action = asked.action.or(tools::show(ui, editor));
+            asked = asked.or(tools::show(ui, editor));
         });
     egui::Panel::left("colors")
         .exact_size(COLORS_WIDTH)

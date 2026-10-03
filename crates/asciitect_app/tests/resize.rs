@@ -233,6 +233,48 @@ fn the_handles_sit_outside_the_drawing() {
 }
 
 #[test]
+fn escape_closing_the_panel_keeps_the_selection() {
+    let mut window = window();
+    window.state_mut().editor.session.select_all();
+    ask(&mut window, 20, 10);
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(!window.state().panels.resize.open);
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the Escape was the panel's"
+    );
+}
+
+#[test]
+fn escape_cancelling_a_handle_drag_keeps_the_selection() {
+    let mut window = roomy();
+    window.state_mut().editor.session.select_all();
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Handle::Bottom);
+    let to = from + vec2(0.0, cell.y * 4.0);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
+    );
+    assert!(window.state().editor.handle_drag.is_some());
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().editor.resize_preview, None);
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(window.state().editor.handle_drag, None);
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the Escape was the drag's"
+    );
+    assert_eq!(size(&window), (16, 8));
+}
+
+#[test]
 fn escape_during_a_handle_drag_cancels_it() {
     let mut window = roomy();
     let cell = cell_size(&window);
