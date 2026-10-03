@@ -26,10 +26,11 @@ pub enum Icon {
     Picker,
     Select,
     Text,
+    Keyboard,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 17] = [
+    pub const ALL: [Icon; 18] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -47,6 +48,7 @@ impl Icon {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::Keyboard,
     ];
 }
 
@@ -243,6 +245,16 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(right, y), (right, end)]);
                 y += 5.0;
             }
+        }
+        Icon::Keyboard => {
+            let body = Rect::from_center_size(center, vec2(22.0, 16.0));
+            painter.rect_stroke(body, 3.0, stroke, StrokeKind::Inside);
+            for x in [-6.0, -2.0, 2.0, 6.0] {
+                for y in [-3.0, 1.0] {
+                    painter.circle_filled(at(x, y), 0.8, color);
+                }
+            }
+            line(&[(-5.0, 5.0), (5.0, 5.0)]);
         }
         Icon::Text => {
             line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);

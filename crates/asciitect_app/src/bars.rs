@@ -55,7 +55,11 @@ pub fn top(ui: &mut Ui, editor: &Editor) -> Option<Action> {
         ui.label(egui::RichText::new(editor.title()).strong());
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (icon, action) in [(Icon::Fit, Action::ZoomFit), (Icon::ZoomIn, Action::ZoomIn)] {
+            for (icon, action) in [
+                (Icon::Keyboard, Action::Help),
+                (Icon::Fit, Action::ZoomFit),
+                (Icon::ZoomIn, Action::ZoomIn),
+            ] {
                 if action_button(ui, icon, action, false, true) {
                     clicked = Some(action);
                 }

@@ -30,6 +30,7 @@ pub enum Action {
     Picker,
     Select,
     Text,
+    Help,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -57,7 +58,7 @@ const fn ctrl(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 24] = [
+    pub const ALL: [Action; 25] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -82,6 +83,7 @@ impl Action {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::Help,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -111,6 +113,7 @@ impl Action {
             Self::Picker => "Color picker",
             Self::Select => "Select",
             Self::Text => "Text",
+            Self::Help => "Shortcuts and credits",
         }
     }
 
@@ -144,6 +147,7 @@ impl Action {
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
+            Self::Help => plain(Key::F1),
         }
     }
 

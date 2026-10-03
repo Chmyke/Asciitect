@@ -145,6 +145,7 @@ impl App {
                 self.save(true);
             }
             Action::Export => self.dialog = Some(Dialog::export(self.editor.session.doc())),
+            Action::Help => self.dialog = Some(Dialog::Help),
             _ => self.edit(action),
         }
     }
@@ -178,12 +179,13 @@ impl App {
                 .view
                 .zoom_centered(editor.view.zoom.saturating_sub(1)),
             Action::ZoomFit => editor.fit_pending = true,
-            // Files and tools are handled by `perform`.
+            // Files, help and tools are handled by `perform`.
             Action::New
             | Action::Open
             | Action::Save
             | Action::SaveAs
             | Action::Export
+            | Action::Help
             | Action::Pencil
             | Action::Eraser
             | Action::Line

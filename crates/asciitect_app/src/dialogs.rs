@@ -3,10 +3,12 @@
 use std::path::PathBuf;
 
 use asciitect_core::{ColorId, Document, MAX_CANVAS, Rgb};
+use asciitect_io::DEFAULT_FONT_CREDIT;
 use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, Color32, DragValue, Id, Ui, color_picker};
 
 use crate::editor::NEW_SIZE;
+use crate::shortcuts::{Action, describe};
 
 /// What to do once unsaved changes are saved or discarded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,8 @@ pub enum Dialog {
     Error(String),
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
+    /// Every shortcut, and where the built-in font comes from.
+    Help,
 }
 
 impl Dialog {
@@ -101,6 +105,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
+            Dialog::Help => help(ui),
         };
     });
     if answer.is_none() && response.should_close() {
@@ -220,6 +225,21 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
         "Discard backups" => Some(Answer::DiscardBackups(files.to_vec())),
         _ => Some(Answer::Cancel),
     }
+}
+
+fn help(ui: &mut Ui) -> Option<Answer> {
+    ui.heading("Shortcuts");
+    egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+        for action in Action::ALL {
+            ui.label(action.label());
+            ui.weak(action.binding().map(describe).unwrap_or_default());
+            ui.end_row();
+        }
+    });
+    ui.separator();
+    ui.heading("Credits");
+    ui.label(DEFAULT_FONT_CREDIT);
+    buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
 
 fn to_rgb(color: Color32) -> Rgb {
