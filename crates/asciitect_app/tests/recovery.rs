@@ -1,14 +1,43 @@
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
+use asciitect_app::files::Picker;
 use asciitect_io::{Recovery, write_project};
 use common::*;
 use eframe::egui::accesskit::Role;
+use eframe::egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::Queryable;
+
+/// Frames of a bit more than one backup interval (10 s) at the harness's 60 frames a second.
+const PAST_INTERVAL: usize = 660;
+
+/// Answers the save dialog with a path chosen by the test.
+struct SaveTo(PathBuf);
+
+impl Picker for SaveTo {
+    fn open_project(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+
+    fn save_png(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// A blank 16 x 8 document that backs up into `dir`.
+fn backed_up_window(dir: &Path) -> Window {
+    let mut app = App::new().with_recovery(dir.to_owned());
+    app.editor = Editor::blank(16, 8).unwrap();
+    window_of(app)
+}
 
 /// Leaves a backup in `dir` as a run that crashed would, and returns its document.
 fn crashed_run(dir: &Path, name: &str) -> asciitect_core::Document {
@@ -96,4 +125,85 @@ fn an_unreadable_backup_says_so_and_stays() {
     press(&mut window, "Recover");
     assert!(matches!(window.state().dialog, Some(Dialog::Error(_))));
     assert_eq!(files(dir.path()), vec!["session-broken.asciitect"]);
+}
+
+#[test]
+fn a_drawing_is_backed_up_while_the_window_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = backed_up_window(dir.path());
+    click(&mut window, 2, 2);
+    window.run_steps(PAST_INTERVAL);
+    let backups = Recovery::new(dir.path()).list();
+    assert_eq!(backups.len(), 1);
+    let text = std::fs::read_to_string(&backups[0]).unwrap();
+    assert_eq!(
+        &asciitect_io::read_project(&text).unwrap(),
+        window.state().editor.session.doc()
+    );
+}
+
+#[test]
+fn saving_removes_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let mut window = backed_up_window(dir.path());
+    click(&mut window, 2, 2);
+    window.run_steps(PAST_INTERVAL);
+    assert_eq!(files(dir.path()).len(), 1);
+    window.state_mut().picker = Box::new(SaveTo(saved.path().join("art")));
+    press(&mut window, "Save");
+    window.run_steps(PAST_INTERVAL);
+    assert!(files(dir.path()).is_empty());
+    assert!(saved.path().join("art.asciitect").exists());
+}
+
+#[test]
+fn closing_without_saving_removes_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = backed_up_window(dir.path());
+    click(&mut window, 2, 2);
+    window.run_steps(PAST_INTERVAL);
+    assert_eq!(files(dir.path()).len(), 1);
+    window
+        .input_mut()
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    window.step();
+    window
+        .input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .clear();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Discard changes")
+        .click();
+    // From now on every frame asks the window to close: step rather than wait for calm.
+    window.step();
+    window.step();
+    assert!(
+        window.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::Close)
+    );
+    assert!(files(dir.path()).is_empty());
+}
+
+#[test]
+fn a_failed_backup_stays_in_the_status_bar() {
+    let dir = tempfile::tempdir().unwrap();
+    let not_a_folder = dir.path().join("recovery");
+    std::fs::write(&not_a_folder, "x").unwrap();
+    let mut window = backed_up_window(&not_a_folder);
+    click(&mut window, 2, 2);
+    window.run_steps(PAST_INTERVAL);
+    window.get_by_label_contains("Automatic backup failed");
+    window.run_steps(30);
+    window.get_by_label_contains("Automatic backup failed");
+    assert_eq!(painted(&window), 1, "the drawing goes on");
 }

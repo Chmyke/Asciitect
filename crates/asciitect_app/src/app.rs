@@ -226,7 +226,7 @@ impl App {
                 session.brush.fg = session.add_color(rgb);
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
-                Ok(editor) => self.editor = editor,
+                Ok(editor) => self.replace_editor(editor),
                 Err(error) => self.fail(error.to_string()),
             },
             Answer::Export { scale } => self.export(scale),
@@ -321,21 +321,27 @@ impl App {
     }
 
     fn backup(&mut self, ctx: &egui::Context) {
+        // Once the window is closing, its backup has been dealt with and must not come back.
+        if self.quit {
+            return;
+        }
         let Some(autosave) = &mut self.autosave else {
             return;
         };
-        let wait = match autosave.tick(ctx.input(|i| i.time), &self.editor) {
-            Ok(wait) => {
-                self.notice = None;
-                wait
-            }
-            Err(error) => {
-                self.notice = Some(format!("Automatic backup failed: {error}"));
-                crate::recovery::INTERVAL
-            }
-        };
+        let wait = autosave.tick(ctx.input(|i| i.time), &self.editor);
+        self.notice = autosave
+            .problem()
+            .map(|problem| format!("Automatic backup failed: {problem}"));
         // Wake up for the next backup even if nothing else happens.
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    }
+
+    /// Shows another document; the backup of the previous one is out of date.
+    fn replace_editor(&mut self, editor: Editor) {
+        self.editor = editor;
+        if let Some(autosave) = &mut self.autosave {
+            autosave.document_replaced();
+        }
     }
 
     fn forget_backup(&mut self) {
@@ -350,7 +356,7 @@ impl App {
             return;
         };
         match autosave.recover(path) {
-            Ok(editor) => self.editor = editor,
+            Ok(editor) => self.replace_editor(editor),
             Err(message) => self.fail(message),
         }
     }
@@ -368,7 +374,7 @@ impl App {
             return;
         };
         match Editor::open(&path) {
-            Ok(editor) => self.editor = editor,
+            Ok(editor) => self.replace_editor(editor),
             Err(message) => self.fail(message),
         }
     }
@@ -407,6 +413,10 @@ impl App {
 #[cfg(target_arch = "wasm32")]
 impl App {
     fn backup(&mut self, _ctx: &egui::Context) {}
+
+    fn replace_editor(&mut self, editor: Editor) {
+        self.editor = editor;
+    }
 
     fn forget_backup(&mut self) {}
 
