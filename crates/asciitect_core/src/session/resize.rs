@@ -21,6 +21,7 @@ impl Session {
         if old == (cols, rows) {
             return Ok(false);
         }
+        self.finish_palette_edit();
         // A stroke in progress ends here: its cells belong to the old canvas.
         if self.drag.take().is_some() {
             self.history.end_group();

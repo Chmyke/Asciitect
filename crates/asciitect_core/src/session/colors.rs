@@ -1,0 +1,359 @@
+//! The brush colors: palette entries, colors not in the palette yet, and editing an entry.
+
+use crate::{Cell, ColorId, Dirty, Rgb};
+
+use super::Session;
+
+/// One of the two colors of the brush.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Well {
+    #[default]
+    Glyph,
+    Background,
+}
+
+/// A palette entry being adjusted: the palette shows the new color, the history does not
+/// know it yet.
+pub(super) struct PaletteEdit {
+    id: ColorId,
+    original: Rgb,
+}
+
+impl Session {
+    /// The color the brush shows for `well`; `None` is a transparent background.
+    pub fn brush_rgb(&self, well: Well) -> Option<Rgb> {
+        let (free, entry) = match well {
+            Well::Glyph => (self.free_fg, Some(self.brush.fg)),
+            Well::Background => (self.free_bg, self.brush.bg),
+        };
+        free.or_else(|| entry.and_then(|id| self.doc.palette.get(id)))
+    }
+
+    /// The palette entry `well` paints with; `None` for a free color or no background.
+    pub fn brush_entry(&self, well: Well) -> Option<ColorId> {
+        match well {
+            Well::Glyph => self.free_fg.is_none().then_some(self.brush.fg),
+            Well::Background => self.brush.bg.filter(|_| self.free_bg.is_none()),
+        }
+    }
+
+    /// Paints `well` with a palette entry. Returns false, changing nothing, for an unknown one.
+    pub fn set_brush_color(&mut self, well: Well, id: ColorId) -> bool {
+        if !self.doc.palette.contains(id) {
+            return false;
+        }
+        match well {
+            Well::Glyph => {
+                self.brush.fg = id;
+                self.free_fg = None;
+            }
+            Well::Background => {
+                self.brush.bg = Some(id);
+                self.free_bg = None;
+            }
+        }
+        true
+    }
+
+    /// Paints `well` with any color. One the palette lacks joins it at the first stroke,
+    /// so trying colors does not fill the palette.
+    pub fn set_free_color(&mut self, well: Well, rgb: Rgb) {
+        if let Some(id) = self.doc.palette.find(rgb) {
+            self.set_brush_color(well, id);
+            return;
+        }
+        match well {
+            Well::Glyph => self.free_fg = Some(rgb),
+            Well::Background => self.free_bg = Some(rgb),
+        }
+    }
+
+    /// Makes the brush background transparent.
+    pub fn clear_background(&mut self) {
+        self.brush.bg = None;
+        self.free_bg = None;
+    }
+
+    /// Exchanges the glyph and background colors. Without a background there is nothing
+    /// to exchange.
+    pub fn swap_brush_colors(&mut self) {
+        if self.brush.bg.is_none() && self.free_bg.is_none() {
+            return;
+        }
+        let (fg_id, fg_free) = (self.brush.fg, self.free_fg.take());
+        let (bg_id, bg_free) = (self.brush.bg, self.free_bg.take());
+        if let Some(id) = bg_id {
+            self.brush.fg = id;
+        }
+        self.free_fg = bg_free;
+        self.brush.bg = Some(fg_id);
+        self.free_bg = fg_free;
+    }
+
+    /// What the painting tools write, once free colors have their palette entries.
+    pub(super) fn brush_cell(&mut self) -> Cell {
+        if let Some(rgb) = self.free_fg.take() {
+            self.brush.fg = self.add_color(rgb);
+        }
+        if let Some(rgb) = self.free_bg.take() {
+            self.brush.bg = Some(self.add_color(rgb));
+        }
+        self.brush.cell()
+    }
+
+    /// Starts adjusting a palette entry. Returns false for an unknown one.
+    pub fn begin_palette_edit(&mut self, id: ColorId) -> bool {
+        self.finish_palette_edit();
+        let Some(original) = self.doc.palette.get(id) else {
+            return false;
+        };
+        self.palette_edit = Some(PaletteEdit { id, original });
+        true
+    }
+
+    /// The entry being adjusted.
+    pub fn palette_edit(&self) -> Option<ColorId> {
+        self.palette_edit.as_ref().map(|edit| edit.id)
+    }
+
+    /// Shows the entry being adjusted in another color, without recording an edit.
+    pub fn preview_palette_edit(&mut self, rgb: Rgb) {
+        let Some(edit) = &self.palette_edit else {
+            return;
+        };
+        if self.doc.palette.set(edit.id, rgb) != Some(rgb) {
+            self.dirty = Dirty::All;
+        }
+    }
+
+    /// Keeps the adjusted color as one undo step; none when the color did not change.
+    pub fn finish_palette_edit(&mut self) {
+        let Some(edit) = self.palette_edit.take() else {
+            return;
+        };
+        // Back to the original first, so the recorded edit goes from it to the new color.
+        if let Some(current) = self.doc.palette.set(edit.id, edit.original) {
+            self.set_palette_color(edit.id, current);
+        }
+    }
+
+    /// Gives the entry its original color back.
+    pub fn cancel_palette_edit(&mut self) {
+        if let Some(edit) = self.palette_edit.take() {
+            self.doc.palette.set(edit.id, edit.original);
+            self.dirty = Dirty::All;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Document, Font, GlyphId, Tool};
+
+    const RED: Rgb = Rgb::new(250, 1, 2);
+    const TEAL: Rgb = Rgb::new(3, 200, 190);
+
+    fn session() -> Session {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(35), Some('#'), vec![true]).unwrap();
+        Session::new(Document::new(6, 4, font).unwrap())
+    }
+
+    fn click(session: &mut Session, x: i32, y: i32) {
+        session.pointer_down(x, y);
+        session.pointer_up(x, y);
+    }
+
+    fn colors(session: &Session) -> usize {
+        session.doc().palette.len()
+    }
+
+    #[test]
+    fn a_free_color_joins_the_palette_at_the_first_stroke() {
+        let mut s = session();
+        let before = colors(&s);
+        s.set_free_color(Well::Glyph, RED);
+        s.set_free_color(Well::Background, TEAL);
+        assert_eq!(
+            colors(&s),
+            before,
+            "trying colors does not grow the palette"
+        );
+        assert_eq!(s.brush_rgb(Well::Glyph), Some(RED));
+        assert_eq!(s.brush_rgb(Well::Background), Some(TEAL));
+        assert_eq!(s.brush_entry(Well::Glyph), None);
+        click(&mut s, 1, 1);
+        assert_eq!(colors(&s), before + 2);
+        let cell = s.doc().cel(0, 0).unwrap().get(1, 1).unwrap();
+        assert_eq!(s.doc().palette.get(cell.ink.unwrap().fg), Some(RED));
+        assert_eq!(s.doc().palette.get(cell.bg.unwrap()), Some(TEAL));
+        assert_eq!(s.brush_entry(Well::Glyph), Some(cell.ink.unwrap().fg));
+        click(&mut s, 2, 2);
+        assert_eq!(colors(&s), before + 2, "the entry is reused");
+    }
+
+    #[test]
+    fn a_color_already_in_the_palette_reuses_its_entry() {
+        let mut s = session();
+        let before = colors(&s);
+        let existing = s.doc().palette.get(ColorId(3)).unwrap();
+        s.set_free_color(Well::Background, existing);
+        assert_eq!(s.brush_entry(Well::Background), Some(ColorId(3)));
+        click(&mut s, 0, 0);
+        assert_eq!(colors(&s), before);
+    }
+
+    #[test]
+    fn every_painting_tool_resolves_a_free_color_and_the_eraser_does_not() {
+        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill] {
+            let mut s = session();
+            let before = colors(&s);
+            s.tool = tool;
+            s.set_free_color(Well::Glyph, RED);
+            click(&mut s, 1, 1);
+            assert_eq!(colors(&s), before + 1, "{tool:?}");
+        }
+        let mut s = session();
+        let before = colors(&s);
+        s.set_free_color(Well::Glyph, RED);
+        s.tool = Tool::Text;
+        click(&mut s, 1, 1);
+        assert_eq!(colors(&s), before, "placing the cursor paints nothing");
+        s.type_char('#');
+        assert_eq!(colors(&s), before + 1);
+        let mut s = session();
+        let before = colors(&s);
+        s.set_free_color(Well::Glyph, RED);
+        s.tool = Tool::Eraser;
+        click(&mut s, 1, 1);
+        assert_eq!(colors(&s), before);
+    }
+
+    #[test]
+    fn choosing_an_entry_replaces_a_free_color() {
+        let mut s = session();
+        s.set_free_color(Well::Glyph, RED);
+        assert!(s.set_brush_color(Well::Glyph, ColorId(4)));
+        assert_eq!(s.brush_entry(Well::Glyph), Some(ColorId(4)));
+        assert!(!s.set_brush_color(Well::Glyph, ColorId(9999)));
+        assert_eq!(s.brush_entry(Well::Glyph), Some(ColorId(4)));
+        assert!(s.set_brush_color(Well::Background, ColorId(2)));
+        assert_eq!(s.brush.bg, Some(ColorId(2)));
+        s.set_free_color(Well::Background, TEAL);
+        s.clear_background();
+        assert_eq!(s.brush_rgb(Well::Background), None);
+        assert_eq!(s.brush.bg, None);
+    }
+
+    #[test]
+    fn swap_exchanges_entries_and_free_colors() {
+        let mut s = session();
+        let glyph = s.brush_rgb(Well::Glyph);
+        s.swap_brush_colors();
+        assert_eq!(
+            s.brush_rgb(Well::Glyph),
+            glyph,
+            "no background: nothing to swap"
+        );
+        assert_eq!(s.brush_rgb(Well::Background), None);
+        s.set_brush_color(Well::Glyph, ColorId(4));
+        s.set_brush_color(Well::Background, ColorId(2));
+        s.swap_brush_colors();
+        assert_eq!(s.brush_entry(Well::Glyph), Some(ColorId(2)));
+        assert_eq!(s.brush_entry(Well::Background), Some(ColorId(4)));
+        s.set_free_color(Well::Glyph, RED);
+        s.swap_brush_colors();
+        assert_eq!(s.brush_rgb(Well::Background), Some(RED));
+        assert_eq!(s.brush_entry(Well::Glyph), Some(ColorId(4)));
+        s.set_free_color(Well::Glyph, TEAL);
+        s.swap_brush_colors();
+        assert_eq!(s.brush_rgb(Well::Glyph), Some(RED));
+        assert_eq!(s.brush_rgb(Well::Background), Some(TEAL));
+    }
+
+    #[test]
+    fn the_picker_tool_forgets_free_colors() {
+        let mut s = session();
+        s.set_brush_color(Well::Background, ColorId(2));
+        click(&mut s, 1, 1);
+        s.set_free_color(Well::Glyph, RED);
+        s.set_free_color(Well::Background, TEAL);
+        s.tool = Tool::Picker;
+        click(&mut s, 1, 1);
+        assert_eq!(s.brush_entry(Well::Background), Some(ColorId(2)));
+        assert!(s.brush_entry(Well::Glyph).is_some());
+    }
+
+    #[test]
+    fn a_palette_edit_previews_live_and_is_one_undo_step() {
+        let mut s = session();
+        let id = s.brush.fg;
+        let original = s.doc().palette.get(id).unwrap();
+        click(&mut s, 1, 1);
+        assert!(s.begin_palette_edit(id));
+        assert_eq!(s.palette_edit(), Some(id));
+        let revision = s.revision();
+        s.take_dirty();
+        s.preview_palette_edit(RED);
+        s.preview_palette_edit(TEAL);
+        assert_eq!(s.doc().palette.get(id), Some(TEAL));
+        assert_eq!(s.take_dirty(), Dirty::All);
+        assert_eq!(s.revision(), revision, "a preview is not an edit yet");
+        s.finish_palette_edit();
+        assert_eq!(s.palette_edit(), None);
+        assert_eq!(s.doc().palette.get(id), Some(TEAL));
+        s.undo();
+        assert_eq!(s.doc().palette.get(id), Some(original));
+        assert!(s.can_undo(), "the painted cell is still there to undo");
+        s.undo();
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn an_edit_without_a_change_or_cancelled_leaves_no_undo_step() {
+        let mut s = session();
+        let id = s.brush.fg;
+        let original = s.doc().palette.get(id).unwrap();
+        assert!(s.begin_palette_edit(id));
+        s.finish_palette_edit();
+        assert!(!s.can_undo());
+        assert!(s.begin_palette_edit(id));
+        s.preview_palette_edit(RED);
+        s.preview_palette_edit(original);
+        s.finish_palette_edit();
+        assert!(!s.can_undo());
+        assert!(s.begin_palette_edit(id));
+        s.preview_palette_edit(RED);
+        s.cancel_palette_edit();
+        assert_eq!(s.doc().palette.get(id), Some(original));
+        assert_eq!(s.palette_edit(), None);
+        assert!(!s.can_undo());
+        s.set_palette_color(id, original);
+        assert!(!s.can_undo(), "setting the same color changes nothing");
+        assert!(!s.begin_palette_edit(ColorId(9999)));
+    }
+
+    #[test]
+    fn another_action_finishes_a_palette_edit_first() {
+        let mut s = session();
+        let id = s.brush.fg;
+        let original = s.doc().palette.get(id).unwrap();
+        s.begin_palette_edit(id);
+        s.preview_palette_edit(RED);
+        click(&mut s, 0, 0);
+        assert_eq!(s.palette_edit(), None);
+        assert_eq!(s.doc().palette.get(id), Some(RED));
+        s.begin_palette_edit(id);
+        s.preview_palette_edit(TEAL);
+        s.undo();
+        assert_eq!(
+            s.doc().palette.get(id),
+            Some(RED),
+            "the edit was finished, then undone"
+        );
+        s.undo();
+        s.undo();
+        assert_eq!(s.doc().palette.get(id), Some(original));
+    }
+}

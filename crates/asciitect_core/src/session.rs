@@ -1,4 +1,7 @@
+mod colors;
 mod resize;
+
+pub use colors::Well;
 
 use std::collections::BTreeMap;
 
@@ -99,7 +102,12 @@ pub struct Session {
     doc: Document,
     history: History,
     pub tool: Tool,
+    /// Colors written here directly lose to a pending free color: use `set_brush_color`.
     pub brush: Brush,
+    /// Colors chosen for the brush that are not in the palette yet.
+    free_fg: Option<Rgb>,
+    free_bg: Option<Rgb>,
+    palette_edit: Option<colors::PaletteEdit>,
     layer: usize,
     frame: usize,
     drag: Option<Drag>,
@@ -139,6 +147,9 @@ impl Session {
                 fg,
                 bg: None,
             },
+            free_fg: None,
+            free_bg: None,
+            palette_edit: None,
             layer: 0,
             frame: 0,
             drag: None,
@@ -154,7 +165,8 @@ impl Session {
         &self.doc
     }
 
-    pub fn into_document(self) -> Document {
+    pub fn into_document(mut self) -> Document {
+        self.finish_palette_edit();
         self.doc
     }
 
@@ -189,6 +201,7 @@ impl Session {
     }
 
     pub fn pointer_down(&mut self, x: i32, y: i32) {
+        self.finish_palette_edit();
         let point = clamp(x, y);
         // A previous gesture whose release was lost must not keep its history group open.
         if self.drag.take().is_some() {
@@ -207,7 +220,8 @@ impl Session {
         match self.tool {
             Tool::Pencil => {
                 self.history.begin_group();
-                self.paint(&[point], self.brush.cell());
+                let cell = self.brush_cell();
+                self.paint(&[point], cell);
             }
             Tool::Eraser => {
                 self.history.begin_group();
@@ -242,7 +256,10 @@ impl Session {
         };
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
-            Tool::Pencil => self.paint(&line_cells(previous, point), self.brush.cell()),
+            Tool::Pencil => {
+                let cell = self.brush_cell();
+                self.paint(&line_cells(previous, point), cell);
+            }
             Tool::Eraser => self.paint(&line_cells(previous, point), Cell::EMPTY),
             _ => {}
         }
@@ -255,8 +272,14 @@ impl Session {
         };
         match drag.tool {
             Tool::Pencil | Tool::Eraser => self.history.end_group(),
-            Tool::Line => self.paint(&line_cells(drag.start, point), self.brush.cell()),
-            Tool::Rect => self.paint(&rect_cells(drag.start, point), self.brush.cell()),
+            Tool::Line => {
+                let cell = self.brush_cell();
+                self.paint(&line_cells(drag.start, point), cell);
+            }
+            Tool::Rect => {
+                let cell = self.brush_cell();
+                self.paint(&rect_cells(drag.start, point), cell);
+            }
             Tool::Select => {
                 if drag.moving {
                     self.move_selection(point.0 - drag.start.0, point.1 - drag.start.1);
@@ -286,6 +309,7 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty);
@@ -293,6 +317,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
+        self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty);
@@ -479,6 +504,7 @@ impl Session {
         let Some(glyph) = self.doc.font.by_char(ch) else {
             return;
         };
+        self.brush_cell();
         let cell = Cell {
             ink: Some(Ink {
                 glyph,
@@ -585,7 +611,8 @@ impl Session {
             return;
         };
         let region = flood_cells(grid, point);
-        self.paint(&region, self.brush.cell());
+        let cell = self.brush_cell();
+        self.paint(&region, cell);
     }
 
     fn pick(&mut self, point: (i32, i32)) {
@@ -603,6 +630,8 @@ impl Session {
             self.brush.glyph = None;
         }
         self.brush.bg = cell.bg;
+        self.free_fg = None;
+        self.free_bg = None;
     }
 }
 

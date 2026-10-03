@@ -142,7 +142,11 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
                     id: *id,
                     rgb: previous,
                 },
-                dirty: Dirty::All,
+                dirty: if previous == *rgb {
+                    Dirty::None
+                } else {
+                    Dirty::All
+                },
             })
         }
         Op::ReplaceCanvas { cols, rows, cels } => {
