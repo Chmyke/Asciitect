@@ -3,7 +3,7 @@
 
 use asciitect_core::{Align, Anchor, MAX_CANVAS};
 use eframe::egui::{
-    Align2, CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Rect, Response,
+    CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
@@ -291,6 +291,24 @@ fn follow_drag(ui: &Ui, editor: &mut Editor, image: Rect, finished: bool) {
     }
 }
 
+/// Where the size label goes while a handle is dragged: below and right of the pointer,
+/// flipped to its other side when that would leave `area`, then kept inside.
+fn label_rect(pointer: Pos2, size: Vec2, area: Rect) -> Rect {
+    let mut min = pointer + Vec2::splat(LABEL_OFFSET);
+    if min.x + size.x > area.right() {
+        min.x = pointer.x - LABEL_OFFSET - size.x;
+    }
+    if min.y + size.y > area.bottom() {
+        min.y = pointer.y - LABEL_OFFSET - size.y;
+    }
+    // A pointer far outside the area flips the label out of it too.
+    let min = pos2(
+        min.x.min(area.right() - size.x).max(area.left()),
+        min.y.min(area.bottom() - size.y).max(area.top()),
+    );
+    Rect::from_min_size(min, size)
+}
+
 /// Draws the handles, and the size being asked for next to the pointer during a drag.
 pub fn paint_handles(
     painter: &Painter,
@@ -312,13 +330,11 @@ pub fn paint_handles(
     if let Some(preview) = editor.resize_preview.filter(|_| dragged.is_some())
         && let Some(pointer) = painter.ctx().input(|i| i.pointer.latest_pos())
     {
-        painter.text(
-            pointer + Vec2::splat(LABEL_OFFSET),
-            Align2::LEFT_TOP,
-            size_label(preview.cols, preview.rows),
-            TextStyle::Body.resolve(&painter.ctx().global_style()),
-            theme::TEXT,
-        );
+        let font = TextStyle::Body.resolve(&painter.ctx().global_style());
+        let label =
+            painter.layout_no_wrap(size_label(preview.cols, preview.rows), font, theme::TEXT);
+        let rect = label_rect(pointer, label.size(), area);
+        painter.galley(rect.min, label, theme::TEXT);
     }
 }
 
@@ -400,5 +416,59 @@ mod tests {
             (MAX_CANVAS, MAX_CANVAS)
         );
         assert_eq!(Handle::Right.dragged_size((4, 3), (i32::MIN, 0)), (1, 3));
+    }
+
+    #[test]
+    fn the_size_label_stays_inside_the_area() {
+        let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(500.0, 350.0));
+        let size = vec2(64.0, 16.0);
+        let [left, top, right, bottom] = [area.left(), area.top(), area.right(), area.bottom()];
+        let (cx, cy) = (area.center().x, area.center().y);
+        let pointers = [
+            pos2(cx, cy),
+            pos2(left, cy),
+            pos2(right, cy),
+            pos2(cx, top),
+            pos2(cx, bottom),
+            pos2(left, top),
+            pos2(right, top),
+            pos2(left, bottom),
+            pos2(right, bottom),
+            pos2(left - 80.0, cy),
+            pos2(right + 80.0, cy),
+            pos2(cx, top - 80.0),
+            pos2(cx, bottom + 80.0),
+            pos2(right + 500.0, bottom + 500.0),
+            pos2(left - 500.0, top - 500.0),
+        ];
+        for pointer in pointers {
+            let rect = label_rect(pointer, size, area);
+            assert_eq!(rect.size(), size);
+            assert!(area.contains_rect(rect), "{pointer:?} gave {rect:?}");
+        }
+    }
+
+    #[test]
+    fn the_size_label_flips_to_the_other_side_of_the_pointer() {
+        let area = Rect::from_min_max(pos2(100.0, 50.0), pos2(500.0, 350.0));
+        let size = vec2(64.0, 16.0);
+        let free = label_rect(pos2(200.0, 100.0), size, area);
+        assert_eq!(
+            free.min,
+            pos2(214.0, 114.0),
+            "below and right of the pointer"
+        );
+        let near_right = label_rect(pos2(480.0, 100.0), size, area);
+        assert!(
+            near_right.right() <= 480.0,
+            "left of the pointer: {near_right:?}"
+        );
+        assert_eq!(near_right.top(), 114.0);
+        let near_bottom = label_rect(pos2(200.0, 340.0), size, area);
+        assert!(
+            near_bottom.bottom() <= 340.0,
+            "above the pointer: {near_bottom:?}"
+        );
+        assert_eq!(near_bottom.left(), 214.0);
     }
 }
