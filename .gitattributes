@@ -5,3 +5,4 @@
 *.asciitect text eol=lf
 *.asciifont text eol=lf
 *.png binary
+*.ico binary

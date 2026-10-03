@@ -23,6 +23,9 @@ eframe = { version = "0.36.2", default-features = false, features = ["x11", "way
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.17.2"
 
+[build-dependencies]
+winresource = "0.1"
+
 [dev-dependencies]
 egui_kittest = "0.36.2"
 png = "0.18.1"
