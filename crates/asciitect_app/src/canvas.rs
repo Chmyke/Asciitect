@@ -10,8 +10,8 @@ use eframe::egui::{
 
 use crate::editor::Editor;
 use crate::frame::{Update, frame_size, update_for};
-use crate::theme;
 use crate::view::{self, View};
+use crate::{resize, theme};
 
 /// Shown instead of a canvas whose image would not fit on the graphics card.
 pub const TOO_LARGE: &str = "This canvas is too large to display. It can still be saved.";
@@ -95,8 +95,12 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     editor.hover = response
         .hover_pos()
         .map(|pos| view::cell_at(image, cols, rows, pos));
-    if !panning && editable {
-        gestures(ui, &response, editor, image);
+    let mut hovered_handle = None;
+    if editable {
+        if !panning {
+            gestures(ui, &response, editor, image);
+        }
+        hovered_handle = resize::handles(ui, editor, area, image);
     }
     if response.hovered() {
         let icon = if panning {
@@ -106,7 +110,11 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         };
         ui.ctx().set_cursor_icon(icon);
     }
-    paint(&ui.painter_at(area), area, image, editor, surface);
+    let painter = ui.painter_at(area);
+    paint(&painter, area, image, editor, surface);
+    if editable {
+        resize::paint_handles(&painter, editor, area, image, hovered_handle);
+    }
 }
 
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.

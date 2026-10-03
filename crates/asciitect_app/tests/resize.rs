@@ -3,11 +3,11 @@ mod common;
 use asciitect_app::App;
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
-use asciitect_app::resize::{APPLY, anchor_name, size_label};
+use asciitect_app::resize::{APPLY, Handle, anchor_name, size_label};
 use asciitect_core::Anchor;
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton};
+use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
@@ -169,4 +169,87 @@ fn enter_on_a_focused_anchor_picks_it_without_applying() {
     assert!(window.state().panels.resize.open);
     assert_eq!(window.state().panels.resize.anchor, Anchor::TOP_LEFT);
     assert_eq!(size(&window), (16, 8));
+}
+
+/// Width and height of one cell on screen, in points.
+fn cell_size(window: &Window) -> Vec2 {
+    cell_center(window, 1, 1) - cell_center(window, 0, 0)
+}
+
+fn handle_center(window: &Window, handle: Handle) -> Pos2 {
+    window.get_by_label(handle.name()).rect().center()
+}
+
+/// The usual window at a small zoom, so the handles stay in view while the canvas grows.
+fn roomy() -> Window {
+    let mut window = window();
+    window.state_mut().editor.view.zoom = 2;
+    window.run();
+    window
+}
+
+#[test]
+fn dragging_a_handle_resizes_from_that_side() {
+    let mut window = roomy();
+    click(&mut window, 0, 0);
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Handle::Right);
+    drag_points(&mut window, &[from, from + vec2(cell.x * 3.0, 0.0)]);
+    assert_eq!(size(&window), (19, 8));
+    assert_eq!(
+        char_at(&window, 0, 0),
+        Some('#'),
+        "growing on the right moves nothing"
+    );
+
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Handle::Left);
+    drag_points(&mut window, &[from, from - vec2(cell.x * 2.0, 0.0)]);
+    assert_eq!(size(&window), (21, 8));
+    assert_eq!(
+        char_at(&window, 2, 0),
+        Some('#'),
+        "growing on the left pushes the drawing right"
+    );
+
+    window.state_mut().editor.session.undo();
+    assert_eq!(size(&window), (19, 8), "one undo step per gesture");
+    assert_eq!(window.state().editor.resize_preview, None);
+}
+
+#[test]
+fn the_handles_sit_outside_the_drawing() {
+    let window = roomy();
+    let first = cell_center(&window, 0, 0);
+    let last = cell_center(&window, 15, 7);
+    let cell = cell_size(&window);
+    let image = Rect::from_min_max(first - cell / 2.0, last + cell / 2.0);
+    for handle in Handle::ALL {
+        let rect = window.get_by_label(handle.name()).rect();
+        assert!(!image.intersects(rect), "{handle:?} covers a cell");
+    }
+}
+
+#[test]
+fn escape_during_a_handle_drag_cancels_it() {
+    let mut window = roomy();
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Handle::Bottom);
+    let to = from + vec2(0.0, cell.y * 4.0);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
+    );
+    let preview = window.state().editor.resize_preview.unwrap();
+    assert_eq!((preview.cols, preview.rows), (16, 12));
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().editor.resize_preview, None);
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(size(&window), (16, 8));
+    assert!(!window.state().editor.session.can_undo());
 }

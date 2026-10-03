@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use asciitect_core::{Anchor, DocError, Document, Session};
 use asciitect_io::default_font;
+use eframe::egui::Pos2;
 
+use crate::resize::Handle;
 use crate::view::View;
 
 /// Size of a new document, in cells.
@@ -16,6 +18,14 @@ pub struct ResizePreview {
     pub cols: u32,
     pub rows: u32,
     pub anchor: Anchor,
+}
+
+/// A resize handle being dragged: where the pointer was pressed, and whether Escape called it off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandleDrag {
+    pub handle: Handle,
+    pub start: Pos2,
+    pub cancelled: bool,
 }
 
 pub struct Editor {
@@ -33,6 +43,8 @@ pub struct Editor {
     pub wheel: f32,
     /// The size the open size panel would give the canvas.
     pub resize_preview: Option<ResizePreview>,
+    /// The canvas handle being dragged, if any.
+    pub handle_drag: Option<HandleDrag>,
     /// `session.revision()` right after a resize that cut content off.
     cropped_at: Option<u64>,
 }
@@ -51,6 +63,7 @@ impl Editor {
             fit_pending: true,
             wheel: 0.0,
             resize_preview: None,
+            handle_drag: None,
             cropped_at: None,
         }
     }

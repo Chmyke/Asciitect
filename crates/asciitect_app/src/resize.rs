@@ -1,13 +1,14 @@
-//! The canvas size button in the top bar and the small panel it opens.
+//! Ways to change the canvas size: the button in the top bar with the small panel it opens,
+//! and the handles around the canvas.
 
 use asciitect_core::{Align, Anchor, MAX_CANVAS};
 use eframe::egui::{
-    Key, Popup, PopupCloseBehavior, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
-    WidgetType, vec2,
+    Align2, CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Rect, Response,
+    Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::dialogs::number;
-use crate::editor::{Editor, ResizePreview};
+use crate::editor::{Editor, HandleDrag, ResizePreview};
 use crate::theme;
 
 /// Name of the button that applies the size asked for.
@@ -15,6 +16,114 @@ pub const APPLY: &str = "Apply";
 
 /// Side of an anchor button, in points.
 const ANCHOR_SIZE: f32 = 22.0;
+
+/// Side of a canvas handle, in points.
+const HANDLE_SIZE: f32 = 10.0;
+
+/// How far a handle's center lies outside the canvas image, in points.
+const HANDLE_OFFSET: f32 = 9.0;
+
+/// How far the size label sits from the pointer while a handle is dragged, in points.
+const LABEL_OFFSET: f32 = 14.0;
+
+/// One of the eight grips around the canvas image: four sides and four corners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handle {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Handle {
+    pub const ALL: [Handle; 8] = [
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+
+    /// Accessible name of the handle.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "Resize handle left",
+            Self::Right => "Resize handle right",
+            Self::Top => "Resize handle top",
+            Self::Bottom => "Resize handle bottom",
+            Self::TopLeft => "Resize handle top left",
+            Self::TopRight => "Resize handle top right",
+            Self::BottomLeft => "Resize handle bottom left",
+            Self::BottomRight => "Resize handle bottom right",
+        }
+    }
+
+    /// The part of the drawing that stays put: the side opposite to the handle.
+    pub fn anchor(self) -> Anchor {
+        let (h, v) = self.pull();
+        let stays = |pull: i64| if pull < 0 { Align::End } else { Align::Start };
+        Anchor {
+            h: stays(h),
+            v: stays(v),
+        }
+    }
+
+    /// The canvas size once this handle moved by `delta` cells, kept within the limits.
+    pub fn dragged_size(self, size: (u32, u32), delta: (i32, i32)) -> (u32, u32) {
+        let (h, v) = self.pull();
+        let side = |size: u32, pull: i64, delta: i32| {
+            (i64::from(size) + pull * i64::from(delta)).clamp(1, i64::from(MAX_CANVAS)) as u32
+        };
+        (side(size.0, h, delta.0), side(size.1, v, delta.1))
+    }
+
+    /// How a move to the right, then downward, changes the width and the height:
+    /// 1 grows, -1 shrinks, 0 leaves that side alone.
+    fn pull(self) -> (i64, i64) {
+        match self {
+            Self::Left => (-1, 0),
+            Self::Right => (1, 0),
+            Self::Top => (0, -1),
+            Self::Bottom => (0, 1),
+            Self::TopLeft => (-1, -1),
+            Self::TopRight => (1, -1),
+            Self::BottomLeft => (-1, 1),
+            Self::BottomRight => (1, 1),
+        }
+    }
+
+    fn cursor(self) -> CursorIcon {
+        match self {
+            Self::Left | Self::Right => CursorIcon::ResizeHorizontal,
+            Self::Top | Self::Bottom => CursorIcon::ResizeVertical,
+            Self::TopLeft | Self::BottomRight => CursorIcon::ResizeNwSe,
+            Self::TopRight | Self::BottomLeft => CursorIcon::ResizeNeSw,
+        }
+    }
+
+    /// Where the handle sits around `image`, or `None` when its center is out of `area`.
+    fn rect(self, area: Rect, image: Rect) -> Option<Rect> {
+        let (h, v) = self.pull();
+        let place = |pull: i64, min: f32, max: f32| match pull {
+            -1 => min - HANDLE_OFFSET,
+            1 => max + HANDLE_OFFSET,
+            _ => (min + max) / 2.0,
+        };
+        let center = pos2(
+            place(h, image.min.x, image.max.x),
+            place(v, image.min.y, image.max.y),
+        );
+        area.contains(center)
+            .then(|| Rect::from_center_size(center, Vec2::splat(HANDLE_SIZE)))
+    }
+}
 
 /// The size button's text, e.g. "80 × 25".
 pub fn size_label(cols: u32, rows: u32) -> String {
@@ -80,11 +189,133 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         editor.resize(panel.cols, panel.rows, panel.anchor).ok();
         panel.open = false;
     }
-    editor.resize_preview = panel.open.then_some(ResizePreview {
-        cols: panel.cols,
-        rows: panel.rows,
-        anchor: panel.anchor,
-    });
+    // A handle drag on the canvas owns the preview while it lasts; the panel is shut then.
+    if panel.open {
+        editor.resize_preview = Some(ResizePreview {
+            cols: panel.cols,
+            rows: panel.rows,
+            anchor: panel.anchor,
+        });
+    } else if editor.handle_drag.is_none() {
+        editor.resize_preview = None;
+    }
+}
+
+/// The handles around `image`: dragging one previews, then applies, a new canvas size in
+/// whole cells. Returns the handle under the pointer. They are drawn by `paint_handles`,
+/// once the canvas itself is.
+pub fn handles(ui: &Ui, editor: &mut Editor, area: Rect, image: Rect) -> Option<Handle> {
+    let mut hovered = None;
+    for handle in Handle::ALL {
+        let Some(rect) = handle.rect(area, image) else {
+            continue;
+        };
+        let response = ui.interact(rect, ui.id().with(handle.name()), Sense::drag());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, handle.name()));
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(handle.cursor());
+        }
+        if response.hovered() {
+            hovered = Some(handle);
+        }
+        if response.drag_started_by(PointerButton::Primary)
+            && let Some(start) = ui.input(|i| i.pointer.press_origin())
+        {
+            editor.handle_drag = Some(HandleDrag {
+                handle,
+                start,
+                cancelled: false,
+            });
+        }
+        if editor.handle_drag.is_some_and(|drag| drag.handle == handle) {
+            follow_drag(
+                ui,
+                editor,
+                image,
+                response.drag_stopped_by(PointerButton::Primary),
+            );
+        }
+    }
+    // A drag whose handle vanished (the window was resized under it) ends without applying.
+    if let Some(drag) = &mut editor.handle_drag
+        && !ui.input(|i| i.pointer.primary_down())
+    {
+        drag.cancelled = true;
+        follow_drag(ui, editor, image, true);
+    }
+    hovered
+}
+
+/// Moves the preview with the pointer; once `finished`, applies the size unless Escape
+/// called the drag off.
+fn follow_drag(ui: &Ui, editor: &mut Editor, image: Rect, finished: bool) {
+    let Some(mut drag) = editor.handle_drag else {
+        return;
+    };
+    drag.cancelled |= ui.input(|i| i.key_pressed(Key::Escape));
+    let doc = editor.session.doc();
+    let current = (doc.cols(), doc.rows());
+    // The pointer may have left the window: keep the last size then.
+    let size = ui
+        .input(|i| i.pointer.latest_pos())
+        .map(|pos| {
+            let cell = vec2(
+                image.width() / current.0 as f32,
+                image.height() / current.1 as f32,
+            );
+            let moved = (pos - drag.start) / cell;
+            let delta = (moved.x.round() as i32, moved.y.round() as i32);
+            drag.handle.dragged_size(current, delta)
+        })
+        .or(editor.resize_preview.map(|p| (p.cols, p.rows)))
+        .unwrap_or(current);
+    if finished {
+        editor.handle_drag = None;
+        editor.resize_preview = None;
+        if !drag.cancelled && size != current {
+            editor.resize(size.0, size.1, drag.handle.anchor()).ok();
+            // The canvas was laid out for the old size: draw it again.
+            ui.ctx().request_repaint();
+        }
+    } else {
+        editor.handle_drag = Some(drag);
+        editor.resize_preview = (!drag.cancelled).then_some(ResizePreview {
+            cols: size.0,
+            rows: size.1,
+            anchor: drag.handle.anchor(),
+        });
+    }
+}
+
+/// Draws the handles, and the size being asked for next to the pointer during a drag.
+pub fn paint_handles(
+    painter: &Painter,
+    editor: &Editor,
+    area: Rect,
+    image: Rect,
+    hovered: Option<Handle>,
+) {
+    let dragged = editor.handle_drag.map(|drag| drag.handle);
+    for handle in Handle::ALL {
+        let Some(rect) = handle.rect(area, image) else {
+            continue;
+        };
+        let active = hovered == Some(handle) || dragged == Some(handle);
+        let line = if active { theme::BLUE } else { theme::LINE };
+        painter.rect_filled(rect, 2.0, theme::CARD2);
+        painter.rect_stroke(rect, 2.0, Stroke::new(1.0, line), StrokeKind::Inside);
+    }
+    if let Some(preview) = editor.resize_preview.filter(|_| dragged.is_some())
+        && let Some(pointer) = painter.ctx().input(|i| i.pointer.latest_pos())
+    {
+        painter.text(
+            pointer + Vec2::splat(LABEL_OFFSET),
+            Align2::LEFT_TOP,
+            size_label(preview.cols, preview.rows),
+            TextStyle::Body.resolve(&painter.ctx().global_style()),
+            theme::TEXT,
+        );
+    }
 }
 
 /// Nine small buttons, one per anchor; the chosen one is highlighted.
@@ -125,4 +356,45 @@ fn anchor_button(ui: &mut Ui, anchor: Anchor, selected: bool) -> Response {
         painter.rect_stroke(rect, 4.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_handle_moves_its_own_side_and_keeps_the_opposite_one() {
+        let size = (10, 6);
+        assert_eq!(Handle::Right.dragged_size(size, (3, 9)), (13, 6));
+        assert_eq!(Handle::Left.dragged_size(size, (-3, 9)), (13, 6));
+        assert_eq!(Handle::Left.dragged_size(size, (4, 0)), (6, 6));
+        assert_eq!(Handle::Bottom.dragged_size(size, (9, -2)), (10, 4));
+        assert_eq!(Handle::Top.dragged_size(size, (9, -2)), (10, 8));
+        assert_eq!(Handle::TopLeft.dragged_size(size, (-1, -1)), (11, 7));
+        assert_eq!(Handle::BottomRight.dragged_size(size, (2, 3)), (12, 9));
+        let stays = |handle: Handle| (handle.anchor().h, handle.anchor().v);
+        assert_eq!(stays(Handle::Right).0, Align::Start);
+        assert_eq!(stays(Handle::Left).0, Align::End);
+        assert_eq!(stays(Handle::Bottom).1, Align::Start);
+        assert_eq!(stays(Handle::Top).1, Align::End);
+        assert_eq!(stays(Handle::TopLeft), (Align::End, Align::End));
+        assert_eq!(stays(Handle::BottomRight), (Align::Start, Align::Start));
+        assert_eq!(stays(Handle::TopRight), (Align::Start, Align::End));
+        assert_eq!(stays(Handle::BottomLeft), (Align::End, Align::Start));
+    }
+
+    #[test]
+    fn a_dragged_size_stays_within_the_limits() {
+        assert_eq!(Handle::Left.dragged_size((4, 3), (100, 0)), (1, 3));
+        assert_eq!(Handle::Top.dragged_size((4, 3), (0, i32::MAX)), (4, 1));
+        assert_eq!(
+            Handle::Right.dragged_size((1000, 3), (5000, 0)),
+            (MAX_CANVAS, 3)
+        );
+        assert_eq!(
+            Handle::BottomRight.dragged_size((4, 3), (i32::MAX, i32::MAX)),
+            (MAX_CANVAS, MAX_CANVAS)
+        );
+        assert_eq!(Handle::Right.dragged_size((4, 3), (i32::MIN, 0)), (1, 3));
+    }
 }
