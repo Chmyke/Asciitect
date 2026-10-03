@@ -43,6 +43,8 @@ pub struct Asked {
 /// Top bar, status bar, then tools, colors, canvas and glyphs from left to right.
 pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Option<&str>) -> Asked {
     let mut asked = Asked::default();
+    // A click that closes the size panel is the panel's: the canvas under it ignores it.
+    let canvas_editable = !panels.resize.open;
     egui::Panel::top("top_bar").show(ui, |ui| {
         asked.action = asked.action.or(bars::top(ui, editor, &mut panels.resize));
     });
@@ -66,7 +68,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panels: &mut Panels, notice: Optio
         .resizable(false)
         .show(ui, |ui| glyphs::show(ui, editor, &mut panels.glyph_sheet));
     egui::CentralPanel::no_frame().show(ui, |ui| {
-        canvas::show(ui, editor, &mut panels.surface);
+        canvas::show(ui, editor, &mut panels.surface, canvas_editable);
     });
     asked
 }

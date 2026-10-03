@@ -2,7 +2,8 @@
 
 use asciitect_core::{Align, Anchor, MAX_CANVAS};
 use eframe::egui::{
-    Key, Popup, PopupCloseBehavior, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, vec2,
+    Key, Popup, PopupCloseBehavior, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    WidgetType, vec2,
 };
 
 use crate::dialogs::number;
@@ -53,10 +54,12 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let button = ui
         .button(size_label(cols, rows))
         .on_hover_text("Canvas size");
+    let mut just_opened = false;
     if button.clicked() {
         panel.open = !panel.open;
         if panel.open {
             (panel.cols, panel.rows, panel.anchor) = (cols, rows, Anchor::CENTER);
+            just_opened = true;
         }
     }
     let applied = Popup::from_response(&button)
@@ -65,9 +68,12 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         .show(|ui| {
             number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
             number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
-            anchor_grid(ui, &mut panel.anchor);
-            // Enter applies too; a field being edited has committed its text by now.
-            ui.button(APPLY).clicked() || ui.input(|i| i.key_pressed(Key::Enter))
+            let anchor_focused = anchor_grid(ui, &mut panel.anchor);
+            // Enter applies too; a field being edited has committed its text by now. The
+            // Enter that opened the panel from the keyboard, or that picks a focused anchor,
+            // is not an Apply.
+            let enter = !just_opened && !anchor_focused && ui.input(|i| i.key_pressed(Key::Enter));
+            ui.button(APPLY).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);
     if applied {
@@ -82,21 +88,26 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
 }
 
 /// Nine small buttons, one per anchor; the chosen one is highlighted.
-fn anchor_grid(ui: &mut Ui, chosen: &mut Anchor) {
+/// Returns whether one of them has keyboard focus.
+fn anchor_grid(ui: &mut Ui, chosen: &mut Anchor) -> bool {
+    let mut focused = false;
     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
     for v in [Align::Start, Align::Center, Align::End] {
         ui.horizontal(|ui| {
             for h in [Align::Start, Align::Center, Align::End] {
                 let anchor = Anchor { h, v };
-                if anchor_button(ui, anchor, anchor == *chosen) {
+                let response = anchor_button(ui, anchor, anchor == *chosen);
+                if response.clicked() {
                     *chosen = anchor;
                 }
+                focused |= response.has_focus();
             }
         });
     }
+    focused
 }
 
-fn anchor_button(ui: &mut Ui, anchor: Anchor, selected: bool) -> bool {
+fn anchor_button(ui: &mut Ui, anchor: Anchor, selected: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ANCHOR_SIZE, ANCHOR_SIZE), Sense::click());
     let name = anchor_name(anchor);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
@@ -113,5 +124,5 @@ fn anchor_button(ui: &mut Ui, anchor: Anchor, selected: bool) -> bool {
         painter.rect_filled(rect, 4.0, fill);
         painter.rect_stroke(rect, 4.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
     }
-    response.clicked()
+    response
 }

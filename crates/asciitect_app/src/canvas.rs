@@ -69,8 +69,9 @@ fn color_image(image: &Image) -> egui::ColorImage {
     egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
 }
 
-/// Shows the canvas in the rest of `ui` and forwards gestures to the session.
-pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface) {
+/// Shows the canvas in the rest of `ui` and forwards gestures to the session, unless
+/// `editable` is false: a click that dismisses a panel must not also draw.
+pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
         ui.centered_and_justified(|ui| ui.label(TOO_LARGE));
@@ -94,7 +95,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface) {
     editor.hover = response
         .hover_pos()
         .map(|pos| view::cell_at(image, cols, rows, pos));
-    if !panning {
+    if !panning && editable {
         gestures(ui, &response, editor, image);
     }
     if response.hovered() {

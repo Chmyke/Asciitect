@@ -31,6 +31,17 @@ fn ask(window: &mut Window, cols: u32, rows: u32) {
     window.run();
 }
 
+/// Opens the size panel with the keyboard: focus the button, press Enter.
+fn ask_keyboard(window: &mut Window) {
+    let (cols, rows) = size(window);
+    window
+        .get_by_role_and_label(Role::Button, &size_label(cols, rows))
+        .focus();
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+}
+
 #[test]
 fn the_size_button_opens_a_panel_that_resizes_in_one_undo_step() {
     let mut window = window();
@@ -129,4 +140,33 @@ fn a_click_outside_closes_the_panel_without_resizing() {
     assert!(!window.state().panels.resize.open);
     assert_eq!(size(&window), (16, 8));
     assert_eq!(window.state().editor.resize_preview, None);
+    assert_eq!(painted(&window), 0, "the click only closed the panel");
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
+fn enter_on_the_focused_size_button_opens_the_panel_without_applying() {
+    let mut window = window();
+    ask_keyboard(&mut window);
+    assert!(window.state().panels.resize.open);
+    assert_eq!(size(&window), (16, 8));
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
+fn enter_on_a_focused_anchor_picks_it_without_applying() {
+    let mut window = window();
+    ask_keyboard(&mut window);
+    window.state_mut().panels.resize.cols = 4;
+    window.state_mut().panels.resize.rows = 4;
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, anchor_name(Anchor::TOP_LEFT))
+        .focus();
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(window.state().panels.resize.open);
+    assert_eq!(window.state().panels.resize.anchor, Anchor::TOP_LEFT);
+    assert_eq!(size(&window), (16, 8));
 }
