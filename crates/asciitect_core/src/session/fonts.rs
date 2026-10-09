@@ -1,0 +1,587 @@
+//! Live glyph strokes, independent variants and document-safe font replacement.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{Font, FontError, GlyphId, Op, line_cells};
+
+use super::{Session, clamp};
+
+pub(super) struct GlyphStroke {
+    id: GlyphId,
+    last: (i32, i32),
+    ink: bool,
+}
+
+impl Session {
+    /// Begins one undoable bitmap gesture. Invalid glyphs and starting pixels are ignored.
+    pub fn begin_glyph_stroke(&mut self, id: GlyphId, x: i32, y: i32, ink: bool) -> bool {
+        if !self.doc.font.contains(id) || !self.glyph_pixel_inside(x, y) {
+            return false;
+        }
+        self.finish_glyph_stroke();
+        self.finish_palette_edit();
+        self.cancel_pointer_gesture();
+        self.history.end_group();
+        self.history.begin_group();
+        self.glyph_stroke = Some(GlyphStroke {
+            id,
+            last: (x, y),
+            ink,
+        });
+        self.paint_glyph_segment(id, (x, y), (x, y), ink);
+        true
+    }
+
+    /// Interpolates the pointer path, clipping pixels outside the glyph cell.
+    pub fn drag_glyph_stroke(&mut self, x: i32, y: i32) {
+        let point = clamp(x, y);
+        let Some(stroke) = self.glyph_stroke.as_mut() else {
+            return;
+        };
+        let (id, ink) = (stroke.id, stroke.ink);
+        let previous = std::mem::replace(&mut stroke.last, point);
+        self.paint_glyph_segment(id, previous, point, ink);
+    }
+
+    /// Closes the history group; its pixels already belong to committed snapshots.
+    pub fn finish_glyph_stroke(&mut self) {
+        if self.glyph_stroke.take().is_some() {
+            self.history.end_group();
+        }
+    }
+
+    /// Copies a glyph into a new variant without assigning its source character twice.
+    pub fn duplicate_glyph(&mut self, id: GlyphId) -> Result<GlyphId, FontError> {
+        let bits = self
+            .doc
+            .font
+            .get(id)
+            .ok_or(FontError::UnknownGlyph(id))?
+            .bits()
+            .to_vec();
+        self.insert_glyph(None, bits)
+    }
+
+    /// Extends the sheet with an empty glyph.
+    pub fn add_glyph(&mut self, ch: Option<char>) -> Result<GlyphId, FontError> {
+        self.insert_glyph(
+            ch,
+            vec![false; (self.doc.font.cell_w() * self.doc.font.cell_h()) as usize],
+        )
+    }
+
+    /// Reuses the incoming masks by character while retaining existing document glyph ids.
+    /// Unmatched glyphs survive, resized with nearest-neighbor sampling when needed.
+    /// Equal anonymous masks match one for one, preserving variants on repeated imports.
+    pub fn use_font(&mut self, font: Font) -> Result<(), FontError> {
+        if self.doc.font == font {
+            self.prepare_font_edit();
+            return Ok(());
+        }
+        let old = &self.doc.font;
+        let mut replacement = Font::new(font.cell_w(), font.cell_h())?;
+        let mut used = BTreeSet::new();
+        let mut custom: BTreeMap<&[bool], Vec<GlyphId>> = BTreeMap::new();
+        for glyph in font.glyphs().iter().filter(|glyph| glyph.ch().is_none()) {
+            custom.entry(glyph.bits()).or_default().push(glyph.id());
+        }
+        for glyph in old.glyphs() {
+            let matched = glyph.ch().and_then(|ch| font.by_char(ch));
+            let bits = if let Some(id) = matched {
+                used.insert(id);
+                font.get(id)
+                    .expect("character lookup points to an existing glyph")
+                    .bits()
+                    .to_vec()
+            } else {
+                let mut bits = Vec::with_capacity((font.cell_w() * font.cell_h()) as usize);
+                for y in 0..font.cell_h() {
+                    for x in 0..font.cell_w() {
+                        bits.push(old.pixel(
+                            glyph.id(),
+                            x * old.cell_w() / font.cell_w(),
+                            y * old.cell_h() / font.cell_h(),
+                        ));
+                    }
+                }
+                bits
+            };
+            if glyph.ch().is_none()
+                && let Some(id) = custom.get_mut(bits.as_slice()).and_then(Vec::pop)
+            {
+                used.insert(id);
+            }
+            replacement.insert(glyph.id(), glyph.ch(), bits)?;
+        }
+        for glyph in font.glyphs() {
+            if !used.contains(&glyph.id()) {
+                replacement.push(glyph.ch(), glyph.bits().to_vec())?;
+            }
+        }
+        self.prepare_font_edit();
+        self.commit(Op::ReplaceFont { font: replacement });
+        self.validate_brush_glyph();
+        Ok(())
+    }
+
+    /// Counts every reference across all layers and frames, including hidden content.
+    pub fn glyph_usage(&self, id: GlyphId) -> usize {
+        self.doc
+            .cels()
+            .iter()
+            .flat_map(|grid| grid.cells())
+            .filter(|cell| cell.ink.is_some_and(|ink| ink.glyph == id))
+            .count()
+    }
+
+    fn insert_glyph(&mut self, ch: Option<char>, bits: Vec<bool>) -> Result<GlyphId, FontError> {
+        let mut font = self.doc.font.clone();
+        let id = font.push(ch, bits)?;
+        self.prepare_font_edit();
+        self.commit(Op::ReplaceFont { font });
+        Ok(id)
+    }
+
+    fn prepare_font_edit(&mut self) {
+        self.finish_glyph_stroke();
+        self.finish_palette_edit();
+        self.cancel_pointer_gesture();
+        self.history.end_group();
+    }
+
+    pub(super) fn validate_brush_glyph(&mut self) {
+        if self
+            .brush
+            .glyph
+            .is_some_and(|id| !self.doc.font.contains(id))
+        {
+            self.brush.glyph = self
+                .doc
+                .font
+                .by_char('#')
+                .or_else(|| self.doc.font.glyphs().first().map(|glyph| glyph.id()));
+        }
+    }
+
+    fn glyph_pixel_inside(&self, x: i32, y: i32) -> bool {
+        x >= 0
+            && y >= 0
+            && (x as u32) < self.doc.font.cell_w()
+            && (y as u32) < self.doc.font.cell_h()
+    }
+
+    fn paint_glyph_segment(&mut self, id: GlyphId, from: (i32, i32), to: (i32, i32), ink: bool) {
+        let changes = line_cells(from, to)
+            .into_iter()
+            .filter(|&(x, y)| {
+                self.glyph_pixel_inside(x, y) && self.doc.font.pixel(id, x as u32, y as u32) != ink
+            })
+            .map(|(x, y)| (y as u32 * self.doc.font.cell_w() + x as u32, ink))
+            .collect();
+        let previous = self.history.state_id();
+        if let Ok(dirty) = self
+            .history
+            .apply_owned(&mut self.doc, Op::SetGlyphPixels { id, changes })
+        {
+            self.changed(dirty, previous);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Cell, CellRect, ColorId, Dirty, Document, Font, GlyphId, Ink, Rgb, Session, Tool};
+
+    const A: GlyphId = GlyphId(7);
+
+    fn session() -> Session {
+        let mut font = Font::new(4, 3).unwrap();
+        font.insert(A, Some('A'), vec![false; 12]).unwrap();
+        font.insert(GlyphId(90), None, vec![true; 12]).unwrap();
+        Session::new(Document::new(3, 2, font).unwrap())
+    }
+
+    #[test]
+    fn a_glyph_stroke_is_live_interpolated_and_undoes_as_one_saved_state() {
+        let mut s = session();
+        s.pointer_down(0, 0);
+        s.pointer_up(0, 0);
+        s.pointer_down(1, 0);
+        s.pointer_up(1, 0);
+        let before = s.doc().clone();
+        let saved = s.state_id();
+        s.take_dirty();
+        assert!(s.begin_glyph_stroke(A, 0, 0, true));
+        assert!(s.doc().font.pixel(A, 0, 0));
+        assert_ne!(s.state_id(), saved);
+        assert_eq!(
+            s.take_dirty(),
+            Dirty::Cells(CellRect {
+                x: 0,
+                y: 0,
+                w: 2,
+                h: 1
+            })
+        );
+        assert_eq!(s.committed_snapshot(), *s.doc());
+        s.drag_glyph_stroke(3, 0);
+        for x in 0..4 {
+            assert!(s.doc().font.pixel(A, x, 0));
+        }
+        assert_eq!(s.glyph_usage(A), 2);
+        assert_eq!(s.doc().cels(), before.cels());
+        let edited = s.doc().clone();
+        let edited_id = s.state_id();
+        s.finish_glyph_stroke();
+        s.undo();
+        assert_eq!(s.doc(), &before);
+        assert_eq!(s.state_id(), saved);
+        s.redo();
+        assert_eq!(s.doc(), &edited);
+        assert_eq!(s.state_id(), edited_id);
+    }
+
+    #[test]
+    fn invalid_and_unchanged_strokes_preserve_redo_and_state() {
+        let mut s = session();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        s.undo();
+        let state = s.state_id();
+        let revision = s.revision();
+        assert!(!s.begin_glyph_stroke(GlyphId(99), 0, 0, true));
+        assert!(!s.begin_glyph_stroke(A, -1, 0, true));
+        assert!(s.begin_glyph_stroke(A, 0, 0, false));
+        s.drag_glyph_stroke(3, 2);
+        s.finish_glyph_stroke();
+        assert_eq!(s.state_id(), state);
+        assert_eq!(s.revision(), revision);
+        assert!(s.can_redo());
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn an_unused_glyph_changes_saved_state_and_recovery_without_redrawing_the_canvas() {
+        let mut s = session();
+        let original = s.doc().clone();
+        let saved = s.state_id();
+        s.take_dirty();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        let edited = s.state_id();
+        assert_ne!(edited, saved);
+        assert_eq!(s.revision(), 1);
+        assert_eq!(s.take_dirty(), Dirty::None);
+        assert!(s.committed_snapshot().font.pixel(A, 0, 0));
+        assert!(s.can_undo());
+        s.undo();
+        assert_eq!(s.doc(), &original);
+        assert_eq!(s.state_id(), saved);
+        assert_eq!(s.revision(), 2);
+        assert_eq!(s.take_dirty(), Dirty::None);
+        s.redo();
+        assert_eq!(s.state_id(), edited);
+        assert_eq!(s.revision(), 3);
+        assert_eq!(s.take_dirty(), Dirty::None);
+        s.undo();
+        s.begin_glyph_stroke(A, 3, 2, true);
+        assert!(
+            !s.can_redo(),
+            "an unused glyph edit still creates a new history branch"
+        );
+    }
+
+    #[test]
+    fn sparse_glyph_edits_invalidate_only_reference_regions_across_all_cels() {
+        let mut doc = Document::new(160, 160, session().doc().font.clone()).unwrap();
+        let hidden = doc.add_layer("Hidden");
+        doc.layer_mut(hidden).unwrap().visible = false;
+        let frame = doc.add_frame(100);
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: A,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        for (layer, frame, x, y) in [
+            (0, 0, 1, 2),
+            (0, 0, 159, 159),
+            (hidden, 0, 81, 82),
+            (0, frame, 120, 12),
+        ] {
+            doc.cel_mut(layer, frame).unwrap().set(x, y, cell);
+        }
+        let mut s = Session::new(doc);
+        s.take_dirty();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        let dirty = s.take_dirty();
+        assert!(matches!(dirty, Dirty::Tiles(_)));
+        let regions: Vec<_> = dirty.regions(160, 160).collect();
+        assert!(regions.iter().map(|r| r.w * r.h).sum::<u32>() <= 4 * 32 * 32);
+        for (x, y) in [(1, 2), (159, 159), (81, 82), (120, 12)] {
+            assert!(
+                regions
+                    .iter()
+                    .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            );
+        }
+        s.undo();
+        assert_eq!(s.take_dirty(), dirty);
+        s.redo();
+        assert_eq!(s.take_dirty(), dirty);
+    }
+
+    #[test]
+    fn other_edits_and_tool_changes_finish_the_glyph_group() {
+        let mut s = session();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        s.set_palette_color(ColorId(0), Rgb::new(1, 2, 3));
+        s.drag_glyph_stroke(3, 0);
+        assert!(!s.doc().font.pixel(A, 3, 0));
+        s.undo();
+        assert!(s.doc().font.pixel(A, 0, 0));
+        s.undo();
+        assert!(!s.doc().font.pixel(A, 0, 0));
+        s.begin_glyph_stroke(A, 1, 1, true);
+        s.set_tool(Tool::Rect);
+        s.drag_glyph_stroke(3, 1);
+        assert!(!s.doc().font.pixel(A, 3, 1));
+    }
+
+    #[test]
+    fn palette_preview_finishes_the_glyph_stroke_before_it_starts() {
+        let mut s = session();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        s.begin_palette_edit(ColorId(0));
+        s.drag_glyph_stroke(3, 0);
+        assert!(!s.doc().font.pixel(A, 3, 0));
+    }
+
+    #[test]
+    fn duplication_is_an_independent_variant_and_undo_keeps_the_brush_valid() {
+        let mut s = session();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        let variant = s.duplicate_glyph(A).unwrap();
+        assert_ne!(variant, A);
+        assert_eq!(s.doc().font.get(variant).unwrap().ch(), None);
+        assert!(s.doc().font.pixel(variant, 0, 0));
+        s.brush.glyph = Some(variant);
+        s.begin_glyph_stroke(variant, 0, 0, false);
+        s.finish_glyph_stroke();
+        assert!(s.doc().font.pixel(A, 0, 0));
+        assert!(!s.doc().font.pixel(variant, 0, 0));
+        s.undo();
+        s.undo();
+        assert!(!s.doc().font.contains(variant));
+        assert!(s.brush.glyph.is_some_and(|id| s.doc().font.contains(id)));
+        s.redo();
+        assert!(s.doc().font.contains(variant));
+    }
+
+    #[test]
+    fn adding_a_blank_character_and_undoing_restores_the_font() {
+        let mut s = session();
+        let before = s.doc().font.clone();
+        let new = s.add_glyph(Some('Z')).unwrap();
+        assert_eq!(s.doc().font.by_char('Z'), Some(new));
+        assert_eq!(s.doc().font.get(new).unwrap().bits(), &[false; 12]);
+        s.undo();
+        assert_eq!(s.doc().font, before);
+    }
+
+    #[test]
+    fn using_a_font_matches_characters_preserves_custom_ids_and_resizes_unmatched() {
+        let mut s = session();
+        s.pointer_down(0, 0);
+        s.pointer_up(0, 0);
+        let before = s.doc().clone();
+        let mut imported = Font::new(2, 2).unwrap();
+        imported
+            .insert(GlyphId(1), Some('A'), vec![true, false, false, true])
+            .unwrap();
+        imported
+            .insert(A, Some('B'), vec![false, true, true, false])
+            .unwrap();
+        s.use_font(imported).unwrap();
+        assert_eq!(s.doc().font.by_char('A'), Some(A));
+        assert_eq!(
+            s.doc().font.get(A).unwrap().bits(),
+            &[true, false, false, true]
+        );
+        assert_eq!(s.doc().font.get(GlyphId(90)).unwrap().bits(), &[true; 4]);
+        assert_ne!(s.doc().font.by_char('B'), Some(A));
+        assert_eq!(s.doc().cels(), before.cels());
+        assert!(s.doc().validate().is_ok());
+        let after = s.doc().clone();
+        s.undo();
+        assert_eq!(s.doc(), &before);
+        s.redo();
+        assert_eq!(s.doc(), &after);
+    }
+
+    #[test]
+    fn glyph_usage_counts_hidden_layers_and_all_frames() {
+        let mut doc = session().into_document();
+        let layer = doc.add_layer("Hidden");
+        doc.layer_mut(layer).unwrap().visible = false;
+        let frame = doc.add_frame(120);
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: A,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
+        doc.cel_mut(layer, frame).unwrap().set(0, 0, cell);
+        let s = Session::new(doc);
+        assert_eq!(s.glyph_usage(A), 2);
+        assert_eq!(s.glyph_usage(GlyphId(90)), 0);
+    }
+
+    #[test]
+    fn editing_one_glyph_shares_other_bitmaps_and_retains_only_pixel_history() {
+        let mut s = session();
+        let snapshot = s.doc().font.clone();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        s.drag_glyph_stroke(3, 0);
+        s.drag_glyph_stroke(3, 2);
+        s.finish_glyph_stroke();
+        assert_eq!(
+            s.doc().font.get(GlyphId(90)).unwrap().bits().as_ptr(),
+            snapshot.get(GlyphId(90)).unwrap().bits().as_ptr()
+        );
+        assert!(!snapshot.pixel(A, 0, 0));
+        assert!(
+            s.history_bytes() < 2048,
+            "one small stroke must not retain font snapshots per pixel"
+        );
+    }
+
+    #[test]
+    fn applying_the_current_font_does_not_duplicate_custom_glyphs_or_add_history() {
+        let mut s = session();
+        let before = s.doc().clone();
+        let state = s.state_id();
+        s.use_font(s.doc().font.clone()).unwrap();
+        assert_eq!(s.doc(), &before);
+        assert_eq!(s.state_id(), state);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn reapplying_a_source_font_preserves_merged_custom_glyphs_and_saved_state() {
+        let mut s = session();
+        let mut source = Font::new(4, 3).unwrap();
+        source.insert(GlyphId(900), None, vec![false; 12]).unwrap();
+        s.use_font(source.clone()).unwrap();
+        assert_eq!(s.doc().font.glyphs().len(), 3);
+        let merged = s.doc().font.clone();
+        let saved = s.state_id();
+        let revision = s.revision();
+        s.take_dirty();
+        s.use_font(source).unwrap();
+        assert_eq!(s.doc().font, merged);
+        assert_eq!(s.state_id(), saved);
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.take_dirty(), Dirty::None);
+    }
+
+    #[test]
+    fn matching_custom_variants_preserves_the_sources_bitmap_multiplicity() {
+        let mut s = session();
+        let mut source = Font::new(4, 3).unwrap();
+        source.insert(GlyphId(800), None, vec![true; 12]).unwrap();
+        source.insert(GlyphId(900), None, vec![true; 12]).unwrap();
+        s.use_font(source.clone()).unwrap();
+        let variants: Vec<_> = s
+            .doc()
+            .font
+            .glyphs()
+            .iter()
+            .filter(|glyph| glyph.ch().is_none())
+            .collect();
+        assert_eq!(variants.len(), 2);
+        assert_eq!(variants[0].id(), GlyphId(90));
+        assert_eq!(variants[0].bits(), variants[1].bits());
+        assert_ne!(variants[0].id(), variants[1].id());
+        let saved = s.state_id();
+        s.use_font(source).unwrap();
+        assert_eq!(s.doc().font.glyphs().len(), 3);
+        assert_eq!(s.state_id(), saved);
+    }
+
+    #[test]
+    fn matching_custom_glyphs_uses_resized_pixels_and_keeps_existing_ids() {
+        let mut s = session();
+        let mut source = Font::new(2, 2).unwrap();
+        source.insert(GlyphId(900), None, vec![true; 4]).unwrap();
+        s.use_font(source).unwrap();
+        assert_eq!(s.doc().font.glyphs().len(), 2);
+        assert_eq!(s.doc().font.get(GlyphId(90)).unwrap().bits(), &[true; 4]);
+    }
+
+    #[test]
+    fn equal_ids_in_different_fonts_do_not_replace_different_custom_pixels() {
+        let mut s = session();
+        let mut source = Font::new(4, 3).unwrap();
+        source.insert(GlyphId(90), None, vec![false; 12]).unwrap();
+        s.use_font(source.clone()).unwrap();
+        assert_eq!(s.doc().font.get(GlyphId(90)).unwrap().bits(), &[true; 12]);
+        assert_eq!(s.doc().font.glyphs().len(), 3);
+        let imported = s.doc().font.glyphs().last().unwrap();
+        assert_ne!(imported.id(), GlyphId(90));
+        assert_eq!(imported.ch(), None);
+        assert_eq!(imported.bits(), &[false; 12]);
+        let saved = s.state_id();
+        s.use_font(source).unwrap();
+        assert_eq!(s.state_id(), saved);
+    }
+
+    #[test]
+    fn unmatched_characters_are_resampled_with_their_original_ids() {
+        let mut font = Font::new(2, 2).unwrap();
+        font.insert(A, Some('A'), vec![true, false, false, true])
+            .unwrap();
+        let mut s = Session::new(Document::new(1, 1, font).unwrap());
+        s.use_font(Font::new(4, 4).unwrap()).unwrap();
+        assert_eq!(s.doc().font.by_char('A'), Some(A));
+        assert_eq!(
+            s.doc().font.get(A).unwrap().bits(),
+            &[
+                true, true, false, false, true, true, false, false, false, false, true, true,
+                false, false, true, true
+            ]
+        );
+    }
+
+    #[test]
+    fn a_strokes_history_size_does_not_grow_with_the_font_sheet() {
+        let mut small = session();
+        let mut doc = session().into_document();
+        for id in 100..2100 {
+            doc.font.insert(GlyphId(id), None, vec![true; 12]).unwrap();
+        }
+        let mut large = Session::new(doc);
+        for s in [&mut small, &mut large] {
+            s.begin_glyph_stroke(A, 0, 0, true);
+            s.drag_glyph_stroke(3, 2);
+            s.finish_glyph_stroke();
+        }
+        assert_eq!(small.history_bytes(), large.history_bytes());
+    }
+
+    #[test]
+    fn extreme_pointer_coordinates_are_clipped_and_eraser_interpolates() {
+        let mut s = session();
+        s.begin_glyph_stroke(A, 0, 1, true);
+        s.drag_glyph_stroke(i32::MAX, 1);
+        s.finish_glyph_stroke();
+        assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[true; 4]);
+        s.begin_glyph_stroke(A, 3, 1, false);
+        s.drag_glyph_stroke(i32::MIN, 1);
+        s.finish_glyph_stroke();
+        assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[false; 4]);
+        s.undo();
+        assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[true; 4]);
+    }
+}

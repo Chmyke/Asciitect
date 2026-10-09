@@ -97,6 +97,7 @@ impl Editor {
 
     /// Records that the document now matches the file at `path`.
     pub fn mark_saved(&mut self, path: PathBuf) {
+        self.session.finish_glyph_stroke();
         self.session.finish_palette_edit();
         self.path = Some(path);
         self.saved_state = Some(self.session.state_id());

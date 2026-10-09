@@ -49,6 +49,57 @@ impl Default for App {
 }
 
 impl App {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn font_request(&mut self, request: crate::fonts::Request) {
+        use crate::fonts::Request;
+        match request {
+            Request::Open | Request::Import => {
+                let outline = matches!(request, Request::Import);
+                let path = if outline {
+                    self.picker.import_font()
+                } else {
+                    self.picker.open_font()
+                };
+                if let Some(path) = path
+                    && let Err(error) = self.panels.fonts.load(&path, outline)
+                {
+                    self.panels.fonts.error(error);
+                }
+            }
+            Request::Export => {
+                self.editor.session.finish_glyph_stroke();
+                let Some(path) = self.picker.save_font(&self.editor.name()) else {
+                    return;
+                };
+                let path = files::with_extension(path, "asciifont");
+                let project = self
+                    .editor
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.canonicalize().ok());
+                if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("asciitect"))
+                    || project.is_some_and(|p| path.canonicalize().ok().as_ref() == Some(&p))
+                {
+                    self.panels
+                        .fonts
+                        .error("Refusing to overwrite a project with a font.".into());
+                    return;
+                }
+                let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
+                if let Err(error) = asciitect_io::save_atomic(&path, &text) {
+                    self.panels
+                        .fonts
+                        .error(format!("{}: {error}", path.display()));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn font_request(&mut self, _request: crate::fonts::Request) {}
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -60,6 +111,14 @@ impl App {
         let notice = self.notice.as_deref();
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
+        }
+        if self.dialog.is_none() {
+            if let Some(request) = self.panels.fonts.show(ui.ctx(), &mut self.editor) {
+                self.font_request(request);
+            }
+            if !self.panels.fonts.is_open {
+                self.panels.glyph_editor.modal(ui.ctx(), &mut self.editor);
+            }
         }
         if let Some(dialog) = &mut self.dialog
             && let Some(answer) = dialogs::show(ui.ctx(), dialog)
@@ -113,6 +172,7 @@ impl App {
                 self.save(true);
             }
             Action::Export => {
+                self.editor.session.finish_glyph_stroke();
                 self.editor.session.commit_floating();
                 self.dialog = Some(Dialog::export_frame(
                     self.editor.session.doc(),
@@ -247,7 +307,11 @@ impl App {
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
     fn keyboard(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some() || ctx.egui_wants_keyboard_input() {
+        if self.dialog.is_some()
+            || self.panels.fonts.is_open
+            || self.panels.glyph_editor.new_open
+            || ctx.egui_wants_keyboard_input()
+        {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
@@ -358,6 +422,8 @@ impl App {
     /// Shows another document; the backup of the previous one is out of date.
     fn replace_editor(&mut self, editor: Editor) {
         self.editor = editor;
+        self.panels.fonts = crate::fonts::FontPanel::default();
+        self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
         if let Some(autosave) = &mut self.autosave {
             autosave.document_replaced();
         }
@@ -401,6 +467,7 @@ impl App {
     /// Saves to the document's file, asking for one when `choose` or when it has none.
     /// Returns whether the document is now saved.
     fn save(&mut self, choose: bool) -> bool {
+        self.editor.session.finish_glyph_stroke();
         self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
         let path = match &self.editor.path {
@@ -420,6 +487,7 @@ impl App {
     }
 
     fn export(&mut self, scale: u32) {
+        self.editor.session.finish_glyph_stroke();
         self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
         let Some(path) = self.picker.save_png(&self.editor.name()) else {
@@ -439,6 +507,8 @@ impl App {
 
     fn replace_editor(&mut self, editor: Editor) {
         self.editor = editor;
+        self.panels.fonts = crate::fonts::FontPanel::default();
+        self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
     }
 
     fn forget_backup(&mut self) {}

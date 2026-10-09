@@ -142,6 +142,7 @@ impl Session {
 
     /// Starts adjusting a palette entry. Returns false for an unknown one.
     pub fn begin_palette_edit(&mut self, id: ColorId) -> bool {
+        self.finish_glyph_stroke();
         self.finish_palette_edit();
         let Some(original) = self.doc.palette.get(id) else {
             return false;

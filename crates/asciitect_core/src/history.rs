@@ -76,7 +76,7 @@ impl History {
 
     pub fn apply_owned(&mut self, doc: &mut Document, op: Op) -> Result<Dirty, OpError> {
         let applied = apply_owned(doc, op)?;
-        if applied.dirty == Dirty::None {
+        if !applied.changed {
             return Ok(Dirty::None);
         }
         self.redo.clear();

@@ -13,7 +13,7 @@ pub struct GlyphId(pub u32);
 pub struct Glyph {
     id: GlyphId,
     ch: Option<char>,
-    bits: Vec<bool>,
+    bits: Arc<Vec<bool>>,
 }
 
 impl Glyph {
@@ -37,6 +37,8 @@ pub enum FontError {
     BadCellSize,
     BadBitmapSize,
     DuplicateId(GlyphId),
+    UnknownGlyph(GlyphId),
+    IdExhausted,
 }
 
 impl fmt::Display for FontError {
@@ -47,6 +49,8 @@ impl fmt::Display for FontError {
             }
             Self::BadBitmapSize => write!(f, "glyph bitmap does not match the cell size"),
             Self::DuplicateId(id) => write!(f, "glyph {} is defined twice", id.0),
+            Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
+            Self::IdExhausted => write!(f, "no unused glyph identifier remains"),
         }
     }
 }
@@ -139,7 +143,11 @@ impl Font {
         if let Some(ch) = ch {
             data.characters.entry(ch).or_insert(id);
         }
-        data.glyphs.push(Glyph { id, ch, bits });
+        data.glyphs.push(Glyph {
+            id,
+            ch,
+            bits: Arc::new(bits),
+        });
         Ok(())
     }
 
@@ -149,10 +157,43 @@ impl Font {
             .data
             .indices
             .last_key_value()
-            .map(|(id, _)| id.0.saturating_add(1))
-            .unwrap_or(0);
+            .map(|(id, _)| id.0.checked_add(1))
+            .unwrap_or(Some(0));
+        let next = match next {
+            Some(next) => next,
+            None => {
+                let mut candidate = 0;
+                for id in self.data.indices.keys() {
+                    if id.0 != candidate {
+                        break;
+                    }
+                    candidate = candidate.checked_add(1).ok_or(FontError::IdExhausted)?;
+                }
+                candidate
+            }
+        };
         self.insert(GlyphId(next), ch, bits)?;
         Ok(GlyphId(next))
+    }
+
+    /// Detaches the edited mask only; all other glyph bitmaps remain shared.
+    pub(crate) fn bits_mut(&mut self, id: GlyphId) -> Option<&mut Vec<bool>> {
+        let index = self.glyph_index(id)?;
+        let data = Arc::make_mut(&mut self.data);
+        Some(Arc::make_mut(&mut data.glyphs[index].bits))
+    }
+
+    /// Estimated snapshot payload; shared allocations may be counted more than once.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.data.glyphs.capacity() * std::mem::size_of::<Glyph>()
+            + self
+                .data
+                .glyphs
+                .iter()
+                .map(|glyph| glyph.bits.capacity())
+                .sum::<usize>()
+            + self.data.indices.len() * std::mem::size_of::<(GlyphId, usize)>()
+            + self.data.characters.len() * std::mem::size_of::<(char, GlyphId)>()
     }
 
     /// Whether a glyph pixel is lit. Unknown glyphs and out-of-cell pixels are unlit.
@@ -168,6 +209,13 @@ impl Font {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pushing_past_the_largest_id_uses_an_unused_id() {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(u32::MAX), None, vec![true]).unwrap();
+        assert_eq!(font.push(None, vec![false]), Ok(GlyphId(0)));
+    }
 
     #[test]
     fn cloned_fonts_share_bitmaps_until_a_valid_edit() {

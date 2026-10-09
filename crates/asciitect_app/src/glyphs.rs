@@ -1,4 +1,6 @@
-//! The glyph sheet: every glyph of the document font; a click puts it on the brush.
+//! ROLE: Display every document glyph and the brush preview through lazy atlas pages.
+//! OWNER: The application owns the sheet and its GPU cache.
+//! INVARIANTS: Only requested pages are rasterized; stale pages expire after one frame.
 
 use asciitect_core::{ColorId, Font, Glyph, GlyphId, Grid, Ink, Palette, Rgb};
 use asciitect_render::render_grid;
@@ -6,12 +8,14 @@ use eframe::egui::{
     self, Color32, CursorIcon, Rect, Sense, StrokeKind, TextureHandle, TextureId, TextureOptions,
     Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
+use std::collections::BTreeMap;
 
 use crate::editor::Editor;
 use crate::theme;
 
-/// Glyphs per row in the texture that holds them all.
+/// Each page stays small even when the device supports much larger textures.
 const ATLAS_COLUMNS: u32 = 16;
+const ATLAS_ROWS: u32 = 16;
 
 /// Side of a glyph button, in points.
 const TILE: u32 = 30;
@@ -32,14 +36,100 @@ fn glyph_label(glyph: &Glyph) -> String {
     }
 }
 
-/// Every glyph of a font drawn once, in rows of `ATLAS_COLUMNS`, light on transparent.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AtlasLayout {
+    columns: u32,
+    rows: u32,
+}
+
+impl AtlasLayout {
+    fn new(font: &Font, max_side: u32) -> Option<Self> {
+        let columns = ATLAS_COLUMNS.min(max_side / font.cell_w());
+        let rows = ATLAS_ROWS.min(max_side / font.cell_h());
+        (columns > 0 && rows > 0).then_some(Self { columns, rows })
+    }
+
+    fn capacity(self) -> usize {
+        (self.columns * self.rows) as usize
+    }
+
+    fn glyphs(self, font: &Font, page: usize) -> &[Glyph] {
+        let start = (page * self.capacity()).min(font.glyphs().len());
+        let end = (start + self.capacity()).min(font.glyphs().len());
+        &font.glyphs()[start..end]
+    }
+
+    fn uv(self, index: usize) -> Rect {
+        let local = (index % self.capacity()) as u32;
+        Rect::from_min_size(
+            pos2(
+                (local % self.columns) as f32 / self.columns as f32,
+                (local / self.columns) as f32 / self.rows as f32,
+            ),
+            vec2(1.0 / self.columns as f32, 1.0 / self.rows as f32),
+        )
+    }
+}
+
+struct AtlasPage {
+    texture: Option<TextureHandle>,
+    labels: Vec<(String, String)>,
+    last_frame: u64,
+}
+
+impl AtlasPage {
+    fn refresh(&mut self, cached: &Font, font: &Font, layout: AtlasLayout, number: usize) -> bool {
+        let old = layout.glyphs(cached, number);
+        let new = layout.glyphs(font, number);
+        if new.is_empty() {
+            return false;
+        }
+        if old != new {
+            let mut changes = old.iter().zip(new).enumerate().filter(|(_, (a, b))| a != b);
+            let single = changes
+                .next()
+                .filter(|_| old.len() == new.len() && changes.next().is_none());
+            if let (Some(texture), Some((index, (_, glyph)))) = (&mut self.texture, single) {
+                let pixels = glyph
+                    .bits()
+                    .iter()
+                    .map(|&lit| {
+                        if lit {
+                            Color32::WHITE
+                        } else {
+                            Color32::TRANSPARENT
+                        }
+                    })
+                    .collect();
+                let image =
+                    egui::ColorImage::new([font.cell_w() as usize, font.cell_h() as usize], pixels);
+                let origin = [
+                    index % layout.columns as usize * font.cell_w() as usize,
+                    index / layout.columns as usize * font.cell_h() as usize,
+                ];
+                texture.set_partial(origin, image, TextureOptions::NEAREST);
+            } else {
+                self.texture = None;
+            }
+            if !old
+                .iter()
+                .map(|g| (g.id(), g.ch()))
+                .eq(new.iter().map(|g| (g.id(), g.ch())))
+            {
+                self.labels = labels(new);
+            }
+        }
+        true
+    }
+}
+
+/// Bitmap pages and labels for the current and previous frame, independent of font size.
 pub struct GlyphSheet {
     pub tile_size: u32,
-    texture: Option<TextureHandle>,
-    /// The font the texture was drawn from.
     font: Option<Font>,
-    max_side: u32,
-    labels: Vec<(String, String)>,
+    layout: Option<AtlasLayout>,
+    pages: BTreeMap<usize, AtlasPage>,
+    frame: u64,
     heading: String,
 }
 
@@ -47,62 +137,102 @@ impl Default for GlyphSheet {
     fn default() -> Self {
         Self {
             tile_size: TILE,
-            texture: None,
             font: None,
-            max_side: 0,
-            labels: Vec::new(),
+            layout: None,
+            pages: BTreeMap::new(),
+            frame: 0,
             heading: String::new(),
         }
     }
 }
 
 impl GlyphSheet {
-    /// Redraws the texture when the document font changed. `None` when the font is too
-    /// large for one texture.
-    fn sync(&mut self, ctx: &egui::Context, font: &Font) -> Option<&TextureHandle> {
+    fn sync(&mut self, ctx: &egui::Context, font: &Font) {
+        let frame = ctx.cumulative_frame_nr();
+        if self.frame != frame {
+            self.frame = frame;
+            self.pages
+                .retain(|_, page| page.last_frame >= frame.saturating_sub(1));
+        }
         let changed = !self
             .font
             .as_ref()
             .is_some_and(|cached| cached.same_data(font));
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
+        let layout = AtlasLayout::new(font, max_side);
+        let resized = self.font.as_ref().is_none_or(|cached| {
+            cached.cell_w() != font.cell_w() || cached.cell_h() != font.cell_h()
+        });
+        if resized || self.layout != layout {
+            self.pages.clear();
+            self.layout = layout;
+        } else if changed && let (Some(cached), Some(layout)) = (&self.font, layout) {
+            self.pages
+                .retain(|&index, page| page.refresh(cached, font, layout, index));
+        }
         if changed {
+            if resized
+                || self
+                    .font
+                    .as_ref()
+                    .is_none_or(|cached| cached.glyphs().len() != font.glyphs().len())
+            {
+                self.heading = format!(
+                    "Glyphs · {} · {}×{}",
+                    font.glyphs().len(),
+                    font.cell_w(),
+                    font.cell_h()
+                );
+            }
             self.font = Some(font.clone());
-            self.labels = font
-                .glyphs()
-                .iter()
-                .map(|glyph| (glyph_name(glyph), glyph_label(glyph)))
-                .collect();
-            self.heading = format!(
-                "Glyphs · {} · {}×{}",
-                font.glyphs().len(),
-                font.cell_w(),
-                font.cell_h()
-            );
         }
-        if changed || self.max_side != max_side {
-            self.max_side = max_side;
-            self.texture = atlas(font, max_side).map(|image| {
-                let size = [image.width as usize, image.height as usize];
-                let image = egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba);
-                ctx.load_texture("glyphs", image, TextureOptions::NEAREST)
-            });
+    }
+
+    fn glyph_texture(
+        &mut self,
+        ctx: &egui::Context,
+        font: &Font,
+        index: usize,
+    ) -> Option<(TextureId, Rect)> {
+        self.sync(ctx, font);
+        let layout = self.layout?;
+        font.glyphs().get(index)?;
+        let number = index / layout.capacity();
+        let page = self.pages.entry(number).or_insert_with(|| AtlasPage {
+            texture: None,
+            labels: labels(layout.glyphs(font, number)),
+            last_frame: self.frame,
+        });
+        page.last_frame = self.frame;
+        if page.texture.is_none() {
+            let image = atlas(font, layout, number)?;
+            let size = [image.width as usize, image.height as usize];
+            let image = egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba);
+            page.texture = Some(ctx.load_texture("glyphs", image, TextureOptions::NEAREST));
         }
-        self.texture.as_ref()
+        Some((page.texture.as_ref()?.id(), layout.uv(index)))
+    }
+
+    fn glyph_labels(&self, index: usize) -> Option<&(String, String)> {
+        let capacity = self.layout?.capacity();
+        self.pages
+            .get(&(index / capacity))?
+            .labels
+            .get(index % capacity)
     }
 }
 
-/// `None` when the atlas would exceed `max_side` pixels in either direction.
-fn atlas(font: &Font, max_side: u32) -> Option<asciitect_render::Image> {
-    let count = font.glyphs().len() as u32;
-    let rows = count.div_ceil(ATLAS_COLUMNS).max(1);
-    let too_wide = u64::from(ATLAS_COLUMNS) * u64::from(font.cell_w()) > u64::from(max_side);
-    let too_high = u64::from(rows) * u64::from(font.cell_h()) > u64::from(max_side);
-    if too_wide || too_high {
-        return None;
-    }
-    let mut grid = Grid::new(ATLAS_COLUMNS, rows);
-    for (index, glyph) in font.glyphs().iter().enumerate() {
-        let (x, y) = (index as u32 % ATLAS_COLUMNS, index as u32 / ATLAS_COLUMNS);
+fn labels(glyphs: &[Glyph]) -> Vec<(String, String)> {
+    glyphs
+        .iter()
+        .map(|glyph| (glyph_name(glyph), glyph_label(glyph)))
+        .collect()
+}
+
+fn atlas(font: &Font, layout: AtlasLayout, page: usize) -> Option<asciitect_render::Image> {
+    let mut grid = Grid::new(layout.columns, layout.rows);
+    for (index, glyph) in layout.glyphs(font, page).iter().enumerate() {
+        let (x, y) = (index as u32 % layout.columns, index as u32 / layout.columns);
         let ink = Some(Ink {
             glyph: glyph.id(),
             fg: ColorId(0),
@@ -127,18 +257,18 @@ pub fn paint_glyph(
     let Some(index) = font.glyph_index(id) else {
         return;
     };
-    let Some(texture) = sheet.sync(ui.ctx(), font).map(|texture| texture.id()) else {
+    let Some((texture, uv)) = sheet.glyph_texture(ui.ctx(), font, index) else {
         return;
     };
-    paint_atlas_glyph(ui, texture, font, index, rect, tint);
+    paint_atlas_glyph(ui, texture, font, uv, rect, tint);
 }
 
-/// Paints the glyph at `index` of the atlas `texture` centered in `rect`.
+/// Paints the atlas region `uv` centered in `rect`.
 fn paint_atlas_glyph(
     ui: &Ui,
     texture: TextureId,
     font: &Font,
-    index: usize,
+    uv: Rect,
     rect: Rect,
     tint: Color32,
 ) {
@@ -147,15 +277,6 @@ fn paint_atlas_glyph(
     // Whole screen pixels per glyph pixel when the glyph is small, shrunk to fit otherwise.
     let fit = (rect.width() / cell_w).min(rect.height() / cell_h) * ppp;
     let scale = if fit >= 1.0 { fit.floor() } else { fit };
-    let rows = (font.glyphs().len() as u32).div_ceil(ATLAS_COLUMNS).max(1);
-    let (column, row) = (index as u32 % ATLAS_COLUMNS, index as u32 / ATLAS_COLUMNS);
-    let uv = Rect::from_min_size(
-        pos2(
-            column as f32 / ATLAS_COLUMNS as f32,
-            row as f32 / rows as f32,
-        ),
-        vec2(1.0 / ATLAS_COLUMNS as f32, 1.0 / rows as f32),
-    );
     let size = vec2(cell_w * scale, cell_h * scale) / ppp;
     ui.painter().image(
         texture,
@@ -168,7 +289,7 @@ fn paint_atlas_glyph(
 /// The sheet. A click on a glyph puts it on the brush; "No glyph" paints backgrounds only.
 pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     let font = &editor.session.doc().font;
-    let texture = sheet.sync(ui.ctx(), font).map(|texture| texture.id());
+    sheet.sync(ui.ctx(), font);
     ui.weak(&sheet.heading);
     ui.add(egui::Slider::new(&mut sheet.tile_size, 24..=64).text("Glyph size"));
     let size = sheet.tile_size.clamp(24, 64) as f32;
@@ -181,55 +302,73 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
             .floor()
             .max(1.0) as usize;
         let count = font.glyphs().len() + 1;
-        egui::ScrollArea::vertical().show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
-            for row in rows {
-                ui.horizontal(|ui| {
-                    for item in row * columns..((row + 1) * columns).min(count) {
-                        ui.push_id(item, |ui| {
-                            if item == 0 {
-                                let (rect, response) = tile(ui, NO_GLYPH, current.is_none(), size);
-                                ui.painter().line_segment(
-                                    [rect.shrink(7.0).left_bottom(), rect.shrink(7.0).right_top()],
-                                    (1.5, theme::DIM),
-                                );
-                                if response
-                                    .on_hover_text("No glyph: paint backgrounds only")
-                                    .clicked()
-                                {
-                                    chosen = Some(None);
-                                }
-                            } else {
-                                let index = item - 1;
-                                let id = font.glyphs()[index].id();
-                                let (name, label) = &sheet.labels[index];
-                                let (rect, response) = tile(ui, name, current == Some(id), size);
-                                if let Some(texture) = texture {
-                                    paint_atlas_glyph(
-                                        ui,
-                                        texture,
-                                        font,
-                                        index,
-                                        rect.shrink(3.0),
-                                        theme::TEXT,
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height())
+            .show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
+                for row in rows {
+                    ui.horizontal(|ui| {
+                        for item in row * columns..((row + 1) * columns).min(count) {
+                            ui.push_id(item, |ui| {
+                                if item == 0 {
+                                    let (rect, response) =
+                                        tile(ui, NO_GLYPH, current.is_none(), size);
+                                    ui.painter().line_segment(
+                                        [
+                                            rect.shrink(7.0).left_bottom(),
+                                            rect.shrink(7.0).right_top(),
+                                        ],
+                                        (1.5, theme::DIM),
                                     );
+                                    if response
+                                        .on_hover_text("No glyph: paint backgrounds only")
+                                        .clicked()
+                                    {
+                                        chosen = Some(None);
+                                    }
                                 } else {
-                                    ui.painter().text(
-                                        rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        label,
-                                        egui::FontId::monospace(11.0),
-                                        theme::TEXT,
-                                    );
+                                    let index = item - 1;
+                                    let id = font.glyphs()[index].id();
+                                    let texture = sheet.glyph_texture(ui.ctx(), font, index);
+                                    let fallback;
+                                    let (name, label) =
+                                        if let Some(labels) = sheet.glyph_labels(index) {
+                                            labels
+                                        } else {
+                                            fallback = (
+                                                glyph_name(&font.glyphs()[index]),
+                                                glyph_label(&font.glyphs()[index]),
+                                            );
+                                            &fallback
+                                        };
+                                    let (rect, response) =
+                                        tile(ui, name, current == Some(id), size);
+                                    if let Some((texture, uv)) = texture {
+                                        paint_atlas_glyph(
+                                            ui,
+                                            texture,
+                                            font,
+                                            uv,
+                                            rect.shrink(3.0),
+                                            theme::TEXT,
+                                        );
+                                    } else {
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            label,
+                                            egui::FontId::monospace(11.0),
+                                            theme::TEXT,
+                                        );
+                                    }
+                                    if response.on_hover_text(name).clicked() {
+                                        chosen = Some(Some(id));
+                                    }
                                 }
-                                if response.on_hover_text(name).clicked() {
-                                    chosen = Some(Some(id));
-                                }
-                            }
-                        });
-                    }
-                });
-            }
-        });
+                            });
+                        }
+                    });
+                }
+            });
     });
     if let Some(glyph) = chosen {
         editor.session.brush.glyph = glyph;
@@ -261,17 +400,51 @@ mod tests {
     use asciitect_io::default_font;
 
     #[test]
+    fn a_glyph_beyond_one_texture_is_still_painted() {
+        let ctx = egui::Context::default();
+        let mut font = Font::new(64, 64).unwrap();
+        for _ in 0..600 {
+            font.push(None, vec![true; 64 * 64]).unwrap();
+        }
+        let mut sheet = GlyphSheet::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.ctx().input_mut(|input| input.max_texture_side = 2048);
+            paint_glyph(
+                ui,
+                &mut sheet,
+                &font,
+                GlyphId(599),
+                Rect::from_min_size(pos2(10.0, 10.0), vec2(32.0, 32.0)),
+                Color32::WHITE,
+            );
+        });
+        let painted = output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id != TextureId::default())
+        });
+        output.drop_without_applying_deltas();
+        assert!(
+            painted,
+            "a valid glyph must remain visible when the complete font exceeds the device texture limit"
+        );
+        assert_eq!(sheet.pages.len(), 1, "unrequested pages stay unallocated");
+    }
+
+    #[test]
     fn a_cached_font_retries_when_texture_capacity_changes() {
         let ctx = egui::Context::default();
         let font = default_font();
         let mut sheet = GlyphSheet::default();
+        ctx.input_mut(|input| input.max_texture_side = 4);
+        assert!(sheet.glyph_texture(&ctx, &font, 0).is_none());
         ctx.input_mut(|input| input.max_texture_side = 64);
-        assert!(sheet.sync(&ctx, &font).is_none());
-        ctx.input_mut(|input| input.max_texture_side = 2048);
         assert!(
-            sheet.sync(&ctx, &font).is_some(),
+            sheet.glyph_texture(&ctx, &font, 0).is_some(),
             "a failed atlas must not remain cached after the device capacity changes"
         );
+        assert_eq!(sheet.pages[&0].texture.as_ref().unwrap().size(), [64, 64]);
+        ctx.input_mut(|input| input.max_texture_side = 32);
+        assert!(sheet.glyph_texture(&ctx, &font, 0).is_some());
+        assert_eq!(sheet.pages[&0].texture.as_ref().unwrap().size(), [32, 32]);
     }
 
     #[test]
@@ -282,37 +455,110 @@ mod tests {
         let mut second = Font::new(1, 1).unwrap();
         second.insert(GlyphId(9), None, vec![false]).unwrap();
         let mut sheet = GlyphSheet::default();
-        let first_texture = sheet.sync(&ctx, &first).unwrap().id();
+        let first_texture = sheet.glyph_texture(&ctx, &first, 0).unwrap().0;
         assert_eq!(
-            sheet.sync(&ctx, &first.clone()).unwrap().id(),
+            sheet.glyph_texture(&ctx, &first.clone(), 0).unwrap().0,
             first_texture
         );
         assert!(first.insert(GlyphId(9), None, vec![false]).is_err());
-        assert_eq!(sheet.sync(&ctx, &first).unwrap().id(), first_texture);
-        let second_texture = sheet.sync(&ctx, &second).unwrap().id();
-        assert_ne!(second_texture, first_texture);
+        assert_eq!(
+            sheet.glyph_texture(&ctx, &first, 0).unwrap().0,
+            first_texture
+        );
+        let second_texture = sheet.glyph_texture(&ctx, &second, 0).unwrap().0;
+        assert_eq!(
+            second_texture, first_texture,
+            "single glyph changes update the existing texture"
+        );
         second.insert(GlyphId(3), None, vec![true]).unwrap();
-        assert_ne!(sheet.sync(&ctx, &second).unwrap().id(), second_texture);
+        assert_ne!(
+            sheet.glyph_texture(&ctx, &second, 0).unwrap().0,
+            second_texture
+        );
     }
 
     #[test]
-    fn the_atlas_holds_every_glyph_in_rows_of_sixteen() {
-        let font = default_font();
-        let image = atlas(&font, 2048).unwrap();
-        let rows = (font.glyphs().len() as u32).div_ceil(ATLAS_COLUMNS);
-        assert_eq!((image.width, image.height), (16 * 8, rows * 8));
-    }
-
-    #[test]
-    fn a_font_too_large_for_one_texture_gets_no_atlas() {
-        let mut font = Font::new(64, 64).unwrap();
-        for _ in 0..600 {
-            font.push(None, vec![false; 64 * 64]).unwrap();
+    fn atlas_pages_preserve_pixels_and_page_local_coordinates() {
+        let mut font = Font::new(2, 1).unwrap();
+        for index in 0..600 {
+            font.push(None, vec![index == 256, index == 599]).unwrap();
         }
-        // 600 glyphs make 38 rows of 64 pixels: 2432 high.
-        assert_eq!(atlas(&font, 2048), None);
-        assert!(atlas(&font, 4096).is_some());
-        assert!(atlas(&default_font(), 2048).is_some());
+        let layout = AtlasLayout::new(&font, 64).unwrap();
+        let second_page = atlas(&font, layout, 1).unwrap();
+        assert_eq!((second_page.width, second_page.height), (32, 16));
+        assert_eq!(&second_page.rgba[..8], &[255, 255, 255, 255, 0, 0, 0, 0]);
+        assert_eq!(
+            layout.uv(256),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(0.0625, 0.0625))
+        );
+        let final_page = atlas(&font, layout, 2).unwrap();
+        // Glyph 599 is cell (7, 5) in page 2; its right pixel is lit.
+        let pixel = (5 * 32 + 15) * 4;
+        assert_eq!(&final_page.rgba[pixel..pixel + 4], &[255, 255, 255, 255]);
+        assert!(final_page.rgba[pixel + 4..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn bitmap_changes_reuse_other_pages_and_existing_labels() {
+        let ctx = egui::Context::default();
+        let mut original = Font::new(1, 1).unwrap();
+        let mut edited = Font::new(1, 1).unwrap();
+        for index in 0..600 {
+            original.push(None, vec![false]).unwrap();
+            edited.push(None, vec![index == 300]).unwrap();
+        }
+        let mut sheet = GlyphSheet::default();
+        let unchanged = sheet.glyph_texture(&ctx, &original, 0).unwrap().0;
+        let changed = sheet.glyph_texture(&ctx, &original, 300).unwrap().0;
+        let labels = sheet.glyph_labels(300).unwrap().0.as_ptr();
+        assert_eq!(sheet.glyph_texture(&ctx, &edited, 300).unwrap().0, changed);
+        assert_eq!(sheet.glyph_texture(&ctx, &edited, 0).unwrap().0, unchanged);
+        assert_eq!(sheet.glyph_labels(300).unwrap().0.as_ptr(), labels);
+        assert_eq!(sheet.pages.len(), 2);
+    }
+
+    #[test]
+    fn a_single_pixel_edit_only_uploads_the_changed_glyph() {
+        let ctx = egui::Context::default();
+        let mut original = Font::new(2, 1).unwrap();
+        let mut edited = Font::new(2, 1).unwrap();
+        for index in 0..300 {
+            original.push(None, vec![false, false]).unwrap();
+            edited.push(None, vec![false, index == 270]).unwrap();
+        }
+        let mut sheet = GlyphSheet::default();
+        sheet.glyph_texture(&ctx, &original, 270).unwrap();
+        ctx.tex_manager().write().take_delta().clear();
+        sheet.glyph_texture(&ctx, &edited, 270).unwrap();
+        let mut delta = ctx.tex_manager().write().take_delta();
+        let uploads = delta
+            .set
+            .values()
+            .flatten()
+            .map(|image| (image.pos, image.image.size()))
+            .collect::<Vec<_>>();
+        delta.clear();
+        assert_eq!(uploads, vec![(Some([28, 0]), [2, 1])]);
+    }
+
+    #[test]
+    fn browsing_pages_releases_textures_that_are_no_longer_used() {
+        let ctx = egui::Context::default();
+        let mut font = Font::new(1, 1).unwrap();
+        for _ in 0..2048 {
+            font.push(None, vec![true]).unwrap();
+        }
+        let mut sheet = GlyphSheet::default();
+        for index in (0..2048).step_by(256) {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(sheet.glyph_texture(ui.ctx(), &font, index).is_some());
+            });
+            output.drop_without_applying_deltas();
+            assert!(
+                sheet.pages.len() <= 2,
+                "scrolling must not retain every visited page"
+            );
+        }
     }
 
     #[test]

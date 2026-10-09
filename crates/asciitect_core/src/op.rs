@@ -5,7 +5,7 @@ use std::fmt;
 
 pub use crate::dirty::Dirty;
 
-use crate::{Cell, CellRect, ColorId, Document, GlyphId, Grid, MAX_CANVAS, Rgb};
+use crate::{Cell, CellRect, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellChange {
@@ -25,6 +25,13 @@ pub enum Op {
     },
     /// Replaces a palette entry, recoloring every cell that refers to it.
     SetPaletteColor { id: ColorId, rgb: Rgb },
+    /// Writes row-major bitmap positions; a later change to the same pixel wins.
+    SetGlyphPixels {
+        id: GlyphId,
+        changes: Vec<(u32, bool)>,
+    },
+    /// Replaces a font while keeping every glyph referred to by the drawing available.
+    ReplaceFont { font: Font },
     /// Replaces the canvas: its size and every cel, in document order.
     /// A resize is done, and undone, this way.
     ReplaceCanvas {
@@ -42,6 +49,10 @@ impl Op {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
             Self::SetPaletteColor { .. } => 0,
+            Self::SetGlyphPixels { changes, .. } => {
+                changes.capacity() * std::mem::size_of::<(u32, bool)>()
+            }
+            Self::ReplaceFont { font } => font.retained_bytes(),
             Self::ReplaceCanvas { cels, .. } => {
                 cels.capacity() * std::mem::size_of::<Grid>()
                     + cels
@@ -80,6 +91,8 @@ impl std::error::Error for OpError {}
 pub struct Applied {
     /// Applying this restores the document to its state before the edit.
     pub inverse: Op,
+    /// Whether document content changed, independently of visible canvas damage.
+    pub changed: bool,
     pub dirty: Dirty,
 }
 
@@ -121,6 +134,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             // Undo in reverse so a cell changed twice gets its first value back.
             changes.reverse();
             Ok(Applied {
+                changed: !changes.is_empty(),
                 inverse: Op::SetCells {
                     layer,
                     frame,
@@ -132,12 +146,63 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
         Op::SetPaletteColor { id, rgb } => {
             let previous = doc.palette.set(id, rgb).ok_or(OpError::UnknownColor(id))?;
             Ok(Applied {
+                changed: previous != rgb,
                 inverse: Op::SetPaletteColor { id, rgb: previous },
                 dirty: if previous == rgb {
                     Dirty::None
                 } else {
                     Dirty::All
                 },
+            })
+        }
+        Op::SetGlyphPixels { id, mut changes } => {
+            let glyph = doc.font.get(id).ok_or(OpError::UnknownGlyph(id))?;
+            if changes
+                .iter()
+                .any(|(index, _)| *index as usize >= glyph.bits().len())
+            {
+                return Err(OpError::OutOfBounds);
+            }
+            if changes
+                .iter()
+                .all(|(index, ink)| glyph.bits()[*index as usize] == *ink)
+            {
+                return Ok(Applied {
+                    changed: false,
+                    inverse: Op::SetGlyphPixels {
+                        id,
+                        changes: Vec::new(),
+                    },
+                    dirty: Dirty::None,
+                });
+            }
+            let bits = doc.font.bits_mut(id).ok_or(OpError::UnknownGlyph(id))?;
+            for (index, ink) in &mut changes {
+                std::mem::swap(&mut bits[*index as usize], ink);
+            }
+            changes.reverse();
+            Ok(Applied {
+                changed: true,
+                inverse: Op::SetGlyphPixels { id, changes },
+                dirty: glyph_dirty(doc, id),
+            })
+        }
+        Op::ReplaceFont { font } => {
+            for grid in doc.cels() {
+                for cell in grid.cells() {
+                    if let Some(ink) = cell.ink
+                        && !font.contains(ink.glyph)
+                    {
+                        return Err(OpError::UnknownGlyph(ink.glyph));
+                    }
+                }
+            }
+            let same = doc.font == font;
+            let previous = std::mem::replace(&mut doc.font, font);
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::ReplaceFont { font: previous },
+                dirty: if same { Dirty::None } else { Dirty::All },
             })
         }
         Op::ReplaceCanvas { cols, rows, cels } => {
@@ -159,6 +224,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             let same = doc.cols() == cols && doc.rows() == rows && doc.cels() == cels.as_slice();
             let (old_cols, old_rows, old) = doc.replace_canvas(cols, rows, cels);
             Ok(Applied {
+                changed: !same,
                 inverse: Op::ReplaceCanvas {
                     cols: old_cols,
                     rows: old_rows,
@@ -168,6 +234,24 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             })
         }
     }
+}
+
+/// Every reference can affect rendering, including other frames and occluded layers.
+fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
+    let mut dirty = Dirty::None;
+    for grid in doc.cels() {
+        for (index, cell) in grid.cells().iter().enumerate() {
+            if cell.ink.is_some_and(|ink| ink.glyph == id) {
+                dirty = dirty.union(Dirty::Cells(CellRect {
+                    x: index as u32 % doc.cols(),
+                    y: index as u32 / doc.cols(),
+                    w: 1,
+                    h: 1,
+                }));
+            }
+        }
+    }
+    dirty
 }
 
 /// Fails when a cell refers to a glyph or a color the document does not have.
@@ -191,6 +275,53 @@ fn check_cell(doc: &Document, cell: Cell) -> Result<(), OpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glyph_pixel_edits_are_atomic_and_restore_repeated_pixels_in_order() {
+        let mut doc = doc();
+        let original = doc.clone();
+        assert_eq!(
+            apply(
+                &mut doc,
+                &Op::SetGlyphPixels {
+                    id: GlyphId(1),
+                    changes: vec![(0, false), (1, false)]
+                }
+            )
+            .unwrap_err(),
+            OpError::OutOfBounds
+        );
+        assert_eq!(doc, original);
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(1),
+                changes: vec![(0, false), (0, true), (0, false)],
+            },
+        )
+        .unwrap();
+        assert!(!doc.font.pixel(GlyphId(1), 0, 0));
+        apply(&mut doc, &applied.inverse).unwrap();
+        assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn replacing_a_font_rejects_dangling_cell_references_atomically() {
+        let mut doc = doc();
+        doc.cel_mut(0, 0).unwrap().set(0, 0, cell(1));
+        let before = doc.clone();
+        assert_eq!(
+            apply(
+                &mut doc,
+                &Op::ReplaceFont {
+                    font: Font::new(1, 1).unwrap()
+                }
+            )
+            .unwrap_err(),
+            OpError::UnknownGlyph(GlyphId(1))
+        );
+        assert_eq!(doc, before);
+    }
 
     #[test]
     fn owned_canvas_replacement_transfers_the_incoming_and_previous_grids() {

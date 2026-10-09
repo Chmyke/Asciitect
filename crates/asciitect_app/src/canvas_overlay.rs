@@ -170,7 +170,14 @@ fn selection(
             if let Some(ink) = cell.ink
                 && let Some(rgb) = doc.palette.get(ink.fg)
             {
-                glyphs::paint_glyph(ui, sheet, &doc.font, ink.glyph, rect, color(rgb));
+                glyphs::paint_glyph(
+                    ui,
+                    sheet,
+                    session.selection_preview_font(),
+                    ink.glyph,
+                    rect,
+                    color(rgb),
+                );
             }
         }
     }

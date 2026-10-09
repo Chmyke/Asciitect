@@ -12,6 +12,24 @@ pub fn default_font() -> Font {
     read_font_file(DEFAULT_FONT).expect("the built-in font is valid")
 }
 
+pub fn builtin_fonts() -> Vec<(&'static str, Font)> {
+    let original = default_font();
+    let mut tall = Font::new(8, 16).expect("the built-in cell dimensions are valid");
+    for glyph in original.glyphs() {
+        let bits = glyph
+            .bits()
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .flat_map(|row| row.iter().chain(row))
+            .copied()
+            .collect();
+        tall.insert(glyph.id(), glyph.ch(), bits)
+            .expect("the built-in glyphs are valid");
+    }
+    vec![("Font8x8 8×8", original), ("Font8x8 Tall 8×16", tall)]
+}
+
 #[cfg(test)]
 mod tests {
     use std::ops::Range;
@@ -23,6 +41,29 @@ mod tests {
     fn the_credit_names_the_source_of_the_font() {
         assert!(DEFAULT_FONT_CREDIT.contains("font8x8"));
         assert!(DEFAULT_FONT_CREDIT.contains("public domain"));
+    }
+
+    #[test]
+    fn library_contains_original_and_explicitly_named_tall_derivative() {
+        let library = builtin_fonts();
+        assert_eq!(library.len(), 2);
+        let original = &library[0].1;
+        let tall = &library[1].1;
+        assert_eq!(original, &default_font());
+        assert!(library[1].0.contains("Tall"));
+        assert_eq!((tall.cell_w(), tall.cell_h()), (8, 16));
+        for glyph in original.glyphs() {
+            let stretched = tall.get(glyph.id()).unwrap();
+            assert_eq!(stretched.ch(), glyph.ch());
+            for y in 0..16 {
+                for x in 0..8 {
+                    assert_eq!(
+                        tall.pixel(glyph.id(), x, y),
+                        original.pixel(glyph.id(), x, y / 2)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

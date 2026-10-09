@@ -8,7 +8,9 @@ publish.workspace = true
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
 asciitect_render = { path = "../asciitect_render" }
+ab_glyph_rasterizer = "0.1.10"
 png = "0.18.1"
+ttf-parser = "0.25.1"
 
 [dev-dependencies]
 font8x8 = "0.3.1"

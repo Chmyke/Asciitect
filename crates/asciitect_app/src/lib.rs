@@ -10,7 +10,9 @@ pub mod dialogs;
 pub mod editor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
+pub mod fonts;
 pub mod frame;
+pub mod glyph_editor;
 pub mod glyphs;
 pub mod icon;
 pub mod icons;

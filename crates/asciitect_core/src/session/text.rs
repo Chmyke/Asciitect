@@ -75,6 +75,7 @@ impl Session {
         if !self.accepts_text() || self.locked() {
             return;
         }
+        self.finish_glyph_stroke();
         self.history.end_group();
         self.history.begin_group();
         let mut chars = text.chars().peekable();

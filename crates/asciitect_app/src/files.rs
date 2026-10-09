@@ -15,12 +15,39 @@ pub trait Picker {
     fn open_project(&self) -> Option<PathBuf>;
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf>;
     fn save_png(&self, suggested_name: &str) -> Option<PathBuf>;
+    fn open_font(&self) -> Option<PathBuf> {
+        None
+    }
+    fn import_font(&self) -> Option<PathBuf> {
+        None
+    }
+    fn save_font(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The system file dialogs.
 pub struct NativePicker;
 
 impl Picker for NativePicker {
+    fn open_font(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("Asciitect font", &["asciifont"])
+            .pick_file()
+    }
+
+    fn import_font(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("Outline font", &["ttf", "otf"])
+            .pick_file()
+    }
+
+    fn save_font(&self, suggested_name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_file_name(format!("{suggested_name}.asciifont"))
+            .add_filter("Asciitect font", &["asciifont"])
+            .save_file()
+    }
     fn open_project(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .add_filter("Asciitect project", &[PROJECT_EXTENSION])
@@ -67,6 +94,7 @@ impl Editor {
 
     /// Writes the project; the previous file stays whole if writing fails.
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
+        self.session.finish_glyph_stroke();
         let text = write_project(self.session.doc());
         save_atomic(path, &text).map_err(|e| about(path, e))?;
         self.mark_saved(path.to_owned());

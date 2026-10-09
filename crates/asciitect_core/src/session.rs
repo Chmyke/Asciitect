@@ -1,4 +1,5 @@
 mod colors;
+mod fonts;
 mod resize;
 mod selection;
 mod text;
@@ -59,6 +60,7 @@ struct Clip {
     w: u32,
     h: u32,
     cells: Vec<Cell>,
+    font: crate::Font,
 }
 
 /// Where the next typed character goes. `home_x` is the column a new line returns to.
@@ -120,6 +122,7 @@ pub struct Session {
     free_fg: Option<Rgb>,
     free_bg: Option<Rgb>,
     palette_edit: Option<colors::PaletteEdit>,
+    glyph_stroke: Option<fonts::GlyphStroke>,
     layer: usize,
     frame: usize,
     drag: Option<Drag>,
@@ -164,6 +167,7 @@ impl Session {
             free_fg: None,
             free_bg: None,
             palette_edit: None,
+            glyph_stroke: None,
             layer: 0,
             frame: 0,
             drag: None,
@@ -182,6 +186,7 @@ impl Session {
     }
 
     pub fn into_document(mut self) -> Document {
+        self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.doc
     }
@@ -214,6 +219,7 @@ impl Session {
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
+            self.finish_glyph_stroke();
             self.cancel_selection_gesture();
             self.end_text();
             self.layer = layer;
@@ -224,6 +230,7 @@ impl Session {
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
+            self.finish_glyph_stroke();
             self.cancel_selection_gesture();
             self.end_text();
             self.frame = frame;
@@ -233,6 +240,7 @@ impl Session {
     }
 
     pub fn pointer_down(&mut self, x: i32, y: i32) {
+        self.finish_glyph_stroke();
         let point = clamp(x, y);
         if self.floating.is_some() && self.tool != Tool::Select {
             self.cancel_selection_gesture();
@@ -313,6 +321,10 @@ impl Session {
     /// Ends a pointer gesture without applying its pending shape or selection.
     /// Pencil and eraser marks already drawn remain one undoable edit.
     pub fn cancel_pointer_gesture(&mut self) -> bool {
+        if self.glyph_stroke.is_some() {
+            self.finish_glyph_stroke();
+            return true;
+        }
         if self.cancel_selection_gesture() {
             return true;
         }
@@ -374,25 +386,31 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
         }
         self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
+        let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
-        self.changed(dirty);
+        self.changed(dirty, previous);
         self.forget_if_resized(size);
+        self.validate_brush_glyph();
     }
 
     pub fn redo(&mut self) {
+        self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
         }
         self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
+        let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
-        self.changed(dirty);
+        self.changed(dirty, previous);
         self.forget_if_resized(size);
+        self.validate_brush_glyph();
     }
 
     /// The part of the canvas changed since the last call: what the interface must redraw.
@@ -403,6 +421,7 @@ impl Session {
     /// Returns the palette entry for a color, adding it if needed.
     /// Growing the palette is not an undo step: an unused entry is harmless.
     pub fn add_color(&mut self, rgb: Rgb) -> ColorId {
+        self.finish_glyph_stroke();
         let before = self.doc.palette.len();
         let id = self.doc.palette.find_or_push(rgb);
         if self.doc.palette.len() != before {
@@ -436,16 +455,18 @@ impl Session {
     }
 
     fn commit(&mut self, op: Op) {
+        self.finish_glyph_stroke();
+        let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
-            self.changed(dirty);
+            self.changed(dirty, previous);
         }
     }
 
-    fn changed(&mut self, dirty: Dirty) {
-        if dirty != Dirty::None {
+    fn changed(&mut self, dirty: Dirty, previous: u64) {
+        if self.history.state_id() != previous {
             self.revision += 1;
-            self.dirty = self.dirty.union(dirty);
         }
+        self.dirty = self.dirty.union(dirty);
     }
 
     /// Writes cells on the current layer and frame as one edit.

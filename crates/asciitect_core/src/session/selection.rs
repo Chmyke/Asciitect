@@ -1,14 +1,91 @@
 //! Selection, clipboard and temporary placement.
 
 use super::*;
+use crate::{Font, FontError};
 
 pub(super) struct Floating {
     clip: Clip,
     at: (i32, i32),
     pub(super) source: Option<CellRect>,
+    pending_font: Option<Font>,
+}
+
+impl Clip {
+    /// Rebinds copied masks without changing any existing glyph in the destination font.
+    fn remap_font(&mut self, target: &Font) -> Result<Option<Font>, FontError> {
+        if self.font.same_data(target) {
+            return Ok(None);
+        }
+        let mut candidate = target.clone();
+        let mut masks: BTreeMap<(Option<char>, &[bool]), GlyphId> = BTreeMap::new();
+        for glyph in target.glyphs() {
+            masks
+                .entry((glyph.ch(), glyph.bits()))
+                .or_insert(glyph.id());
+        }
+        let mut added_masks: BTreeMap<(Option<char>, Vec<bool>), GlyphId> = BTreeMap::new();
+        let mut remapped = BTreeMap::new();
+        for cell in &mut self.cells {
+            let Some(ink) = &mut cell.ink else { continue };
+            let id = if let Some(&id) = remapped.get(&ink.glyph) {
+                id
+            } else {
+                let source = self
+                    .font
+                    .get(ink.glyph)
+                    .ok_or(FontError::UnknownGlyph(ink.glyph))?;
+                let bits = if self.font.cell_w() == target.cell_w()
+                    && self.font.cell_h() == target.cell_h()
+                {
+                    source.bits().to_vec()
+                } else {
+                    let mut bits = Vec::with_capacity((target.cell_w() * target.cell_h()) as usize);
+                    for y in 0..target.cell_h() {
+                        for x in 0..target.cell_w() {
+                            bits.push(self.font.pixel(
+                                ink.glyph,
+                                x * self.font.cell_w() / target.cell_w(),
+                                y * self.font.cell_h() / target.cell_h(),
+                            ));
+                        }
+                    }
+                    bits
+                };
+                let key = (source.ch(), bits);
+                let same_id = target
+                    .get(ink.glyph)
+                    .filter(|glyph| glyph.ch() == key.0 && glyph.bits() == key.1)
+                    .map(|glyph| glyph.id());
+                let id = if let Some(id) = same_id
+                    .or_else(|| masks.get(&(key.0, key.1.as_slice())).copied())
+                    .or_else(|| added_masks.get(&key).copied())
+                {
+                    id
+                } else {
+                    let id = candidate.push(key.0, key.1.clone())?;
+                    added_masks.insert(key, id);
+                    id
+                };
+                remapped.insert(ink.glyph, id);
+                id
+            };
+            ink.glyph = id;
+        }
+        let pending = (!candidate.same_data(target)).then(|| candidate.clone());
+        self.font = candidate;
+        Ok(pending)
+    }
 }
 
 impl Session {
+    /// The masks used by the floating selection, including uncommitted pasted glyphs.
+    pub fn selection_preview_font(&self) -> &Font {
+        self.floating
+            .as_ref()
+            .and_then(|floating| floating.pending_font.as_ref())
+            .unwrap_or(&self.doc.font)
+    }
+
     pub fn has_floating_selection(&self) -> bool {
         self.floating.is_some()
     }
@@ -63,6 +140,7 @@ impl Session {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.finish_glyph_stroke();
         if self.tool != tool {
             self.cancel_selection_gesture();
         }
@@ -97,9 +175,28 @@ impl Session {
         if self.locked() {
             return;
         }
+        self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.history.end_group();
+        self.history.begin_group();
+        if let Some(pending) = &floating.pending_font {
+            let mut font = self.doc.font.clone();
+            // Only glyphs still used by the final, clipped placement join the document.
+            for ink in changes.values().filter_map(|cell| cell.ink) {
+                if !font.contains(ink.glyph) {
+                    let glyph = pending
+                        .get(ink.glyph)
+                        .expect("pasted cells refer to the prepared font");
+                    font.insert(glyph.id(), glyph.ch(), glyph.bits().to_vec())
+                        .expect("prepared glyphs fit the destination font");
+                }
+            }
+            if !font.same_data(&self.doc.font) {
+                self.commit(Op::ReplaceFont { font });
+            }
+        }
         self.write(changes.into_iter().map(|((x, y), cell)| (x, y, cell)));
+        self.history.end_group();
         let (x, y) = floating.at;
         self.selection = self.clip_rect(
             (x, y),
@@ -136,6 +233,7 @@ impl Session {
                 clip,
                 at: (rect.x as i32, rect.y as i32),
                 source: Some(rect),
+                pending_font: None,
             });
         }
     }
@@ -158,6 +256,7 @@ impl Session {
             cells: rect_points(rect)
                 .map(|(x, y)| grid.get(x, y).unwrap_or(Cell::EMPTY))
                 .collect(),
+            font: self.doc.font.clone(),
         })
     }
 
@@ -261,8 +360,7 @@ impl Session {
                 row.iter()
                     .map(|cell| match cell.ink {
                         None => ' ',
-                        Some(ink) => self
-                            .doc
+                        Some(ink) => clip
                             .font
                             .get(ink.glyph)
                             .and_then(|glyph| glyph.ch())
@@ -295,7 +393,7 @@ impl Session {
         if self.locked() {
             return;
         }
-        let Some(clip) = self
+        let Some(mut clip) = self
             .clipboard
             .as_ref()
             .filter(|clip| clip.cells.iter().any(|cell| !cell.is_empty()))
@@ -303,6 +401,10 @@ impl Session {
         else {
             return;
         };
+        let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
+            return;
+        };
+        self.finish_glyph_stroke();
         self.cancel_selection_gesture();
         self.history.end_group();
         self.drag = None;
@@ -312,6 +414,7 @@ impl Session {
             clip,
             at: clamp(x, y),
             source: None,
+            pending_font,
         });
     }
 

@@ -32,6 +32,8 @@ pub struct Panels {
     pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
     pub resize: ResizePanel,
+    pub glyph_editor: crate::glyph_editor::GlyphEditor,
+    pub fonts: crate::fonts::FontPanel,
 }
 
 /// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
@@ -66,7 +68,25 @@ pub fn show(
     egui::Panel::right("glyphs")
         .exact_size(GLYPHS_WIDTH)
         .resizable(false)
-        .show(ui, |ui| glyphs::show(ui, editor, &mut panels.glyph_sheet));
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Typographer");
+                if ui.button("Fonts…").clicked() {
+                    editor.session.finish_glyph_stroke();
+                    panels.fonts.open(&editor.session.doc().font);
+                }
+            });
+            let sheet_height = (ui.available_height() * 0.46).max(120.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), sheet_height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    glyphs::show(ui, editor, &mut panels.glyph_sheet);
+                },
+            );
+            ui.separator();
+            panels.glyph_editor.show(ui, editor);
+        });
     egui::CentralPanel::no_frame().show(ui, |ui| {
         egui::Frame::NONE
             .fill(crate::theme::CARD)
