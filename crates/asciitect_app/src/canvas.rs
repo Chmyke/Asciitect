@@ -19,6 +19,9 @@ pub const TOO_LARGE: &str = "This canvas is too large to display. It can still b
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
 pub struct Surface {
+    pub onion: bool,
+    onion_key: Option<(u64, usize)>,
+    onion_texture: Option<TextureHandle>,
     texture: Option<TextureHandle>,
     /// Image size in pixels when the texture was last filled.
     size: Option<(u32, u32)>,
@@ -46,6 +49,19 @@ impl Surface {
             dirty
         };
         self.size = Some(size);
+        if self.onion {
+            let key = (editor.session.revision(), editor.session.frame());
+            if self.onion_key != Some(key) || !matches!(dirty, Dirty::None) {
+                self.onion_key = Some(key);
+                self.onion_texture = crate::animation::onion_image(doc, editor.session.frame())
+                    .map(|image| {
+                        ctx.load_texture("onion-skin", color_image(&image), TextureOptions::NEAREST)
+                    });
+            }
+        } else {
+            self.onion_key = None;
+            self.onion_texture = None;
+        }
         match update_for(doc, editor.session.frame(), dirty) {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), TextureOptions::NEAREST),
@@ -232,6 +248,10 @@ fn paint(
         crate::canvas_overlay::checkerboard(painter, image.intersect(area));
     }
     if let Some(texture) = &surface.texture {
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        painter.image(texture.id(), image, uv, Color32::WHITE);
+    }
+    if let Some(texture) = &surface.onion_texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
     }

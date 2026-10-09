@@ -1,0 +1,178 @@
+use asciitect_core::{Document, Font, GlyphId, Layer, Session, Tag};
+
+fn session() -> Session {
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    Session::new(Document::new(3, 2, font).unwrap())
+}
+
+#[test]
+fn undo_structure_cancels_the_gesture_before_retargeting_the_active_cel() {
+    for layer in [true, false] {
+        let mut s = session();
+        if layer {
+            s.insert_layer();
+        } else {
+            s.insert_frame(false);
+        }
+        s.set_tool(asciitect_core::Tool::Line);
+        s.pointer_down(0, 0);
+        s.undo();
+        s.pointer_up(2, 1);
+        assert!(
+            s.doc()
+                .cel(0, 0)
+                .unwrap()
+                .cells()
+                .iter()
+                .all(|c| c.is_empty())
+        );
+        s.redo();
+        assert_eq!(
+            if layer {
+                s.doc().layers().len()
+            } else {
+                s.doc().frames().len()
+            },
+            2
+        );
+    }
+}
+
+#[test]
+fn duration_drag_is_one_undo_step_and_frame_changes_close_it() {
+    let mut s = session();
+    s.begin_duration_edit();
+    s.set_frame_duration(200);
+    s.set_frame_duration(350);
+    s.finish_duration_edit();
+    s.undo();
+    assert_eq!(s.doc().frames()[0].duration_ms, 100);
+    s.redo();
+    assert_eq!(s.doc().frames()[0].duration_ms, 350);
+    s.begin_duration_edit();
+    s.set_frame_duration(400);
+    s.insert_frame(false);
+    s.undo();
+    assert_eq!(s.doc().frames().len(), 1);
+    assert_eq!(s.doc().frames()[0].duration_ms, 400);
+    s.undo();
+    assert_eq!(s.doc().frames()[0].duration_ms, 350);
+}
+
+#[test]
+fn frames_duplicate_all_layers_and_round_trip_history() {
+    let mut s = session();
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    s.insert_layer();
+    s.pointer_down(1, 0);
+    s.pointer_up(1, 0);
+    let before = s.doc().clone();
+    s.insert_frame(true);
+    assert_eq!(s.frame(), 1);
+    for l in 0..2 {
+        assert_eq!(s.doc().cel(l, 0), s.doc().cel(l, 1));
+    }
+    s.undo();
+    assert_eq!(s.doc(), &before);
+    assert_eq!(s.frame(), 0);
+    s.redo();
+    assert_eq!(s.doc().frames().len(), 2);
+    s.set_frame(1);
+    s.set_frame_duration(275);
+    assert_eq!(s.doc().frames()[1].duration_ms, 275);
+    let before_delete = s.doc().clone();
+    s.delete_frame();
+    assert_eq!(s.frame(), 0);
+    s.undo();
+    assert_eq!(s.doc(), &before_delete);
+    assert!(s.doc().validate().is_ok());
+}
+
+#[test]
+fn layers_and_frames_reorder_without_losing_cells() {
+    let mut s = session();
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    let marked = s.doc().cel(0, 0).unwrap().clone();
+    s.insert_layer();
+    s.move_layer(0);
+    assert_eq!(s.doc().cel(1, 0), Some(&marked));
+    s.insert_frame(false);
+    s.move_frame(0);
+    assert_eq!(s.doc().cel(1, 1), Some(&marked));
+    s.delete_layer();
+    s.undo();
+    s.redo();
+    assert!(s.layer() < s.doc().layers().len());
+    s.delete_layer();
+    assert_eq!(s.doc().layers().len(), 1);
+    s.delete_frame();
+    s.delete_frame();
+    assert_eq!(s.doc().frames().len(), 1);
+    assert!(s.doc().validate().is_ok());
+}
+
+#[test]
+fn switching_frames_ends_the_old_stroke_and_locked_layers_ignore_paint() {
+    let mut s = session();
+    s.insert_frame(false);
+    s.set_frame(0);
+    s.pointer_down(0, 0);
+    s.set_frame(1);
+    s.pointer_drag(2, 1);
+    s.pointer_up(2, 1);
+    assert!(
+        s.doc()
+            .cel(0, 1)
+            .unwrap()
+            .cells()
+            .iter()
+            .all(|c| c.is_empty())
+    );
+    s.update_layer(Layer {
+        name: "Locked".into(),
+        visible: false,
+        locked: true,
+    });
+    s.pointer_down(1, 1);
+    s.pointer_up(1, 1);
+    assert!(
+        s.doc()
+            .cel(0, 1)
+            .unwrap()
+            .cells()
+            .iter()
+            .all(|c| c.is_empty())
+    );
+    s.undo();
+    assert!(!s.doc().layers()[0].locked);
+}
+
+#[test]
+fn existing_tags_stay_valid_and_undo_restores_them_exactly() {
+    let mut d = session().into_document();
+    d.add_frame(100);
+    d.add_frame(100);
+    d.tags.push(Tag {
+        name: "walk".into(),
+        from: 1,
+        to: 2,
+    });
+    let mut s = Session::new(d);
+    let before = s.doc().clone();
+    s.insert_frame(false);
+    assert!(s.doc().validate().is_ok());
+    s.undo();
+    assert_eq!(s.doc(), &before);
+    s.set_frame(1);
+    s.delete_frame();
+    assert!(s.doc().validate().is_ok());
+    s.undo();
+    assert_eq!(s.doc(), &before);
+    s.move_frame(0);
+    assert!(s.doc().validate().is_ok());
+    s.undo();
+    assert_eq!(s.doc(), &before);
+}

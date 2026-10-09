@@ -17,6 +17,7 @@ pub struct CellChange {
 /// An edit to a document. Every edit goes through an `Op`, so every edit can be undone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
+    Timeline(crate::TimelineEdit),
     /// Writes cells in order; a later change to the same cell wins.
     SetCells {
         layer: usize,
@@ -24,14 +25,19 @@ pub enum Op {
         changes: Vec<CellChange>,
     },
     /// Replaces a palette entry, recoloring every cell that refers to it.
-    SetPaletteColor { id: ColorId, rgb: Rgb },
+    SetPaletteColor {
+        id: ColorId,
+        rgb: Rgb,
+    },
     /// Writes row-major bitmap positions; a later change to the same pixel wins.
     SetGlyphPixels {
         id: GlyphId,
         changes: Vec<(u32, bool)>,
     },
     /// Replaces a font while keeping every glyph referred to by the drawing available.
-    ReplaceFont { font: Font },
+    ReplaceFont {
+        font: Font,
+    },
     /// Replaces the canvas: its size and every cel, in document order.
     /// A resize is done, and undone, this way.
     ReplaceCanvas {
@@ -45,6 +51,7 @@ impl Op {
     /// Heap payload retained by this operation, excluding allocator overhead.
     pub(crate) fn retained_bytes(&self) -> usize {
         match self {
+            Self::Timeline(edit) => edit.retained_bytes(),
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
@@ -105,6 +112,7 @@ pub fn apply(doc: &mut Document, op: &Op) -> Result<Applied, OpError> {
 /// Validation finishes before any mutation; a rejected edit leaves the document untouched.
 pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
     match op {
+        Op::Timeline(edit) => edit.apply(doc),
         Op::SetCells {
             layer,
             frame,
@@ -255,7 +263,7 @@ fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
 }
 
 /// Fails when a cell refers to a glyph or a color the document does not have.
-fn check_cell(doc: &Document, cell: Cell) -> Result<(), OpError> {
+pub(crate) fn check_cell(doc: &Document, cell: Cell) -> Result<(), OpError> {
     if let Some(ink) = cell.ink {
         if !doc.font.contains(ink.glyph) {
             return Err(OpError::UnknownGlyph(ink.glyph));

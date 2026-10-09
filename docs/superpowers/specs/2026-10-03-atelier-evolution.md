@@ -51,7 +51,28 @@ lot 2. Animation, calques, durées, tags, pelure d'oignon puis GIF restent aux l
 L'aperçu d'animation suit la lecture. Les nouvelles préférences de cette section ne signifient
 pas que ces sous-systèmes sont déjà livrés.
 
-## Vérification
+## Atelier Animation — décision du 2026-10-10
+
+Maquette validée, choix **A1** : le panneau droit alterne entre **Typographer** et
+**Animation** par onglets. Les calques sont placés à gauche de la timeline inférieure,
+dont la hauteur est ajustable. Le canevas conserve ses outils et son zoom.
+
+Ce premier incrément relie la création des poses à l'export GIF déjà livré : ajout,
+duplication, suppression et réordonnancement des frames ; durée individuelle en ms ;
+lecture/pause, précédent/suivant et boucle. Les calques disposent de création, nom,
+ordre, visibilité, verrouillage et suppression. Un document conserve au moins une
+frame et un calque. Les modifications du document sont annulables.
+
+L'aperçu Animation suit la lecture en pixels exacts, indépendamment du zoom du canevas.
+La pelure d'oignon montre les différences avec les frames voisines ; elle reste un
+affichage d'édition, absent du document et de tous les exports. La lecture suspend
+l'édition du canevas. Le réglage de boucle de lecture est distinct de celui de l'export.
+
+L'éditeur de tags reste un incrément ultérieur du lot 3. Les tags présents dans les
+fichiers restent valides après modification de la séquence et sont restaurés par undo.
+Pas de nouvelle dépendance ni de modification du format de projet.
+
+## Vérification de l'Atelier
 
 Tests de contrats avant correction, scénarios egui pour les gestes, références de rendu,
 aller-retour de fichiers et concurrence des sauvegardes. `verify.ps1` est l'autorité finale.

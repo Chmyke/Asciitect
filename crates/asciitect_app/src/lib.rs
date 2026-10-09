@@ -1,6 +1,7 @@
 //! The Asciitect editor window. Every editing rule lives in `asciitect_core`:
 //! this crate turns gestures into session calls and shows the result.
 
+pub mod animation;
 mod app;
 mod bars;
 pub mod canvas;

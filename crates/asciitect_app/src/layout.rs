@@ -28,6 +28,7 @@ pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
 /// What the panels keep from one frame to the next.
 #[derive(Default)]
 pub struct Panels {
+    pub animation: crate::animation::AnimationPanel,
     pub surface: Surface,
     pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
@@ -46,13 +47,22 @@ pub fn show(
 ) -> Option<Action> {
     let mut asked = None;
     // A click that closes the size panel is the panel's: the canvas under it ignores it.
-    let canvas_editable = !panels.resize.open;
+    panels.animation.tick(ui.ctx(), editor);
+    let canvas_editable = !panels.resize.open && !panels.animation.playback.is_playing();
     egui::Panel::top("top_bar").show(ui, |ui| {
         asked = asked.or(bars::top(ui, editor, &mut panels.resize));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
         bars::status(ui, editor, notice);
     });
+    egui::Panel::bottom("timeline")
+        .default_size(210.0)
+        .min_size(150.0)
+        .max_size((ui.available_height() * 0.45).max(150.0))
+        .resizable(true)
+        .show(ui, |ui| {
+            panels.animation.show_timeline(ui, editor);
+        });
     egui::Panel::left("tools")
         .exact_size(TOOLS_WIDTH)
         .resizable(false)
@@ -70,7 +80,25 @@ pub fn show(
         .resizable(false)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.strong("Typographer");
+                if ui
+                    .selectable_label(!panels.animation.active_tab, "Typographer")
+                    .clicked()
+                {
+                    panels.animation.active_tab = false;
+                }
+                if ui
+                    .selectable_label(panels.animation.active_tab, "Animation")
+                    .clicked()
+                {
+                    editor.session.finish_glyph_stroke();
+                    panels.animation.active_tab = true;
+                }
+            });
+            if panels.animation.active_tab {
+                panels.animation.show_preview(ui, editor);
+                return;
+            }
+            ui.horizontal(|ui| {
                 if ui.button("Fonts…").clicked() {
                     editor.session.finish_glyph_stroke();
                     panels.fonts.open(&editor.session.doc().font);
@@ -113,7 +141,13 @@ pub fn show(
                     ui.weak(crate::canvas_overlay::hint(editor.session.tool));
                 }
             });
-        canvas::show(ui, editor, &mut panels.surface, canvas_editable);
+        panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
+        canvas::show(
+            ui,
+            editor,
+            &mut panels.surface,
+            canvas_editable && !panels.animation.playback.is_playing(),
+        );
     });
     asked
 }

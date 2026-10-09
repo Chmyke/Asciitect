@@ -1,3 +1,4 @@
+mod animation;
 mod colors;
 mod fonts;
 mod resize;
@@ -123,6 +124,7 @@ pub struct Session {
     free_bg: Option<Rgb>,
     palette_edit: Option<colors::PaletteEdit>,
     glyph_stroke: Option<fonts::GlyphStroke>,
+    duration_edit: bool,
     layer: usize,
     frame: usize,
     drag: Option<Drag>,
@@ -168,6 +170,7 @@ impl Session {
             free_bg: None,
             palette_edit: None,
             glyph_stroke: None,
+            duration_edit: false,
             layer: 0,
             frame: 0,
             drag: None,
@@ -219,9 +222,7 @@ impl Session {
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
-            self.finish_glyph_stroke();
-            self.cancel_selection_gesture();
-            self.end_text();
+            self.finish_cel_edit();
             self.layer = layer;
         }
         valid
@@ -230,9 +231,7 @@ impl Session {
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
-            self.finish_glyph_stroke();
-            self.cancel_selection_gesture();
-            self.end_text();
+            self.finish_cel_edit();
             self.frame = frame;
             self.dirty = Dirty::All;
         }
@@ -240,6 +239,7 @@ impl Session {
     }
 
     pub fn pointer_down(&mut self, x: i32, y: i32) {
+        self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
         if self.floating.is_some() && self.tool != Tool::Select {
@@ -386,36 +386,48 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
         }
+        self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty, previous);
         self.forget_if_resized(size);
+        self.clamp_active_cel();
         self.validate_brush_glyph();
     }
 
     pub fn redo(&mut self) {
+        self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
         }
+        self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty, previous);
         self.forget_if_resized(size);
+        self.clamp_active_cel();
         self.validate_brush_glyph();
     }
 
     /// The part of the canvas changed since the last call: what the interface must redraw.
     pub fn take_dirty(&mut self) -> Dirty {
         std::mem::replace(&mut self.dirty, Dirty::None)
+    }
+
+    /// Whether any pixels need refreshing, including transient palette previews.
+    /// Additional views inspect this before the canvas consumes `take_dirty`.
+    pub fn needs_redraw(&self) -> bool {
+        self.dirty != Dirty::None
     }
 
     /// Returns the palette entry for a color, adding it if needed.
@@ -455,6 +467,9 @@ impl Session {
     }
 
     fn commit(&mut self, op: Op) {
+        if !matches!(op, Op::Timeline(crate::TimelineEdit::Duration { .. })) {
+            self.finish_duration_edit();
+        }
         self.finish_glyph_stroke();
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {

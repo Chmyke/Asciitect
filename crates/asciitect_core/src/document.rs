@@ -1,5 +1,8 @@
 use std::fmt;
 
+mod timeline;
+pub use timeline::TimelineEdit;
+
 use crate::{Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

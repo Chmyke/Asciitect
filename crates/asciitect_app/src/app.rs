@@ -105,6 +105,9 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
+            self.panels.animation.playback.stop();
+        }
         self.window(ui.ctx());
         self.backup(ui.ctx());
         self.keyboard(ui.ctx());
@@ -157,6 +160,7 @@ impl App {
 
     /// Does what a button or a shortcut asks.
     pub fn perform(&mut self, action: Action) {
+        self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             // A text cursor left behind would swallow the next shortcut letters.
             self.editor.session.set_tool(tool);
@@ -424,6 +428,7 @@ impl App {
     /// Shows another document; the backup of the previous one is out of date.
     fn replace_editor(&mut self, editor: Editor) {
         self.editor = editor;
+        self.panels.animation = crate::animation::AnimationPanel::default();
         self.panels.fonts = crate::fonts::FontPanel::default();
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
         if let Some(autosave) = &mut self.autosave {
@@ -519,6 +524,7 @@ impl App {
 
     fn replace_editor(&mut self, editor: Editor) {
         self.editor = editor;
+        self.panels.animation = crate::animation::AnimationPanel::default();
         self.panels.fonts = crate::fonts::FontPanel::default();
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
     }
