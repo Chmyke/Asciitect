@@ -174,6 +174,7 @@ impl App {
             Action::Export => {
                 self.editor.session.finish_glyph_stroke();
                 self.editor.session.commit_floating();
+                self.editor.session.finish_palette_edit();
                 self.dialog = Some(Dialog::export_frame(
                     self.editor.session.doc(),
                     self.editor.session.frame(),
@@ -248,6 +249,7 @@ impl App {
                 Err(error) => self.fail(error.to_string()),
             },
             Answer::Export { scale } => self.export(scale),
+            Answer::ExportGif { bytes } => self.export_gif(&bytes),
             Answer::Save(then) => {
                 if self.save(false) {
                     self.proceed(then);
@@ -498,6 +500,16 @@ impl App {
             self.fail(message);
         }
     }
+
+    fn export_gif(&mut self, bytes: &[u8]) {
+        let Some(path) = self.picker.save_gif(&self.editor.name()) else {
+            return;
+        };
+        let path = files::with_extension(path, "gif");
+        if let Err(message) = self.editor.export_gif_bytes(&path, bytes) {
+            self.fail(message);
+        }
+    }
 }
 
 /// The browser build gets file access with the web release (lot 5).
@@ -524,6 +536,7 @@ impl App {
     }
 
     fn export(&mut self, _scale: u32) {}
+    fn export_gif(&mut self, _bytes: &[u8]) {}
 }
 
 impl eframe::App for App {

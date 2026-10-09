@@ -15,6 +15,9 @@ pub trait Picker {
     fn open_project(&self) -> Option<PathBuf>;
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf>;
     fn save_png(&self, suggested_name: &str) -> Option<PathBuf>;
+    fn save_gif(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
     fn open_font(&self) -> Option<PathBuf> {
         None
     }
@@ -30,6 +33,12 @@ pub trait Picker {
 pub struct NativePicker;
 
 impl Picker for NativePicker {
+    fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_file_name(format!("{suggested_name}.gif"))
+            .add_filter("GIF animation", &["gif"])
+            .save_file()
+    }
     fn open_font(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .add_filter("Asciitect font", &["asciifont"])
@@ -83,6 +92,19 @@ fn about(path: &Path, error: impl std::fmt::Display) -> String {
 }
 
 impl Editor {
+    /// Saves the bytes used by the GIF preview without re-encoding the document.
+    pub fn export_gif_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let is_project = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION));
+        let is_current = self.path.as_ref().is_some_and(|project| {
+            matches!((path.canonicalize(), project.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        });
+        if is_project || is_current {
+            return Err(about(path, "refusing to overwrite a project"));
+        }
+        asciitect_io::save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
+    }
     /// Reads a project. A file that cannot be read leaves nothing changed.
     pub fn open(path: &Path) -> Result<Editor, String> {
         let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;

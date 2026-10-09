@@ -1,0 +1,308 @@
+use std::sync::Arc;
+
+use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
+use asciitect_io::{GifOptions, GifPlayback, export_gif};
+use asciitect_render::render_frame;
+
+fn drawing() -> Document {
+    let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+    doc.add_frame(125);
+    for (frame, x, color) in [(0, 0, 0), (1, 2, 1)] {
+        doc.cel_mut(0, frame).unwrap().set(
+            x,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(color)),
+            },
+        );
+    }
+    doc
+}
+
+#[test]
+fn gif_preserves_scaled_pixels_transparency_and_loop_seam() {
+    let doc = drawing();
+    let encoded = export_gif(
+        &doc,
+        GifOptions {
+            scale: 2,
+            looping: true,
+        },
+    )
+    .unwrap();
+    assert!(encoded.timing_adjusted);
+    let mut playback = GifPlayback::new(Arc::from(encoded.bytes)).unwrap();
+    assert!(playback.looping());
+    for (frame, delay) in [(0, 100), (1, 130), (0, 100)] {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, frame, 2).unwrap());
+        assert_eq!(playback.delay_ms(), delay);
+    }
+}
+
+#[test]
+fn one_shot_playback_stops_on_the_last_image() {
+    let doc = drawing();
+    let encoded = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(encoded.bytes)).unwrap();
+    assert!(!playback.looping());
+    assert!(playback.advance().unwrap());
+    assert!(playback.advance().unwrap());
+    assert!(!playback.advance().unwrap());
+    assert_eq!(playback.image(), &render_frame(&doc, 1, 1).unwrap());
+}
+
+#[test]
+fn unused_document_colors_do_not_force_quantization_or_rejection() {
+    let mut doc = drawing();
+    for value in 0..300u16 {
+        doc.palette
+            .push(Rgb::new((value >> 8) as u8, value as u8, 0));
+    }
+    assert!(
+        export_gif(
+            &doc,
+            GifOptions {
+                scale: 1,
+                looping: true
+            }
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn rejects_excess_colors_and_invalid_scales_without_changing_document() {
+    let mut doc = Document::new(257, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(
+        (0..257u16)
+            .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
+            .collect(),
+    );
+    for x in 0..257 {
+        doc.cel_mut(0, 0).unwrap().set(
+            x,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(x as u32)),
+            },
+        );
+    }
+    let before = doc.clone();
+    let error = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("colors"));
+    assert_eq!(doc, before);
+    assert!(
+        export_gif(
+            &drawing(),
+            GifOptions {
+                scale: 0,
+                looping: true
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn local_palettes_preserve_more_than_256_colors_across_the_animation() {
+    let mut doc = Document::new(256, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(100);
+    doc.palette = Palette::from_colors(
+        (0..512u16)
+            .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
+            .collect(),
+    );
+    for frame in 0..2 {
+        for x in 0..256 {
+            doc.cel_mut(0, frame).unwrap().set(
+                x,
+                0,
+                Cell {
+                    ink: None,
+                    bg: Some(ColorId(frame as u32 * 256 + x as u32)),
+                },
+            );
+        }
+    }
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    for frame in 0..2 {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, frame, 1).unwrap());
+    }
+}
+
+#[test]
+fn identical_images_merge_and_long_delays_survive_block_splitting() {
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(700_000);
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    assert!(!result.timing_adjusted);
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    let mut durations = Vec::new();
+    while playback.advance().unwrap() {
+        durations.push(playback.delay_ms());
+        assert_eq!(playback.image().rgba, [0, 0, 0, 0]);
+    }
+    assert_eq!(durations, [655_350, 44_750]);
+}
+
+#[test]
+fn sparse_opaque_changes_are_encoded_as_smaller_rectangles() {
+    let mut doc = Document::new(128, 32, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(100);
+    for frame in 0..2 {
+        for y in 0..32 {
+            for x in 0..128 {
+                doc.cel_mut(0, frame).unwrap().set(
+                    x,
+                    y,
+                    Cell {
+                        ink: None,
+                        bg: Some(ColorId(0)),
+                    },
+                );
+            }
+        }
+    }
+    doc.cel_mut(0, 1).unwrap().set(
+        30,
+        10,
+        Cell {
+            ink: None,
+            bg: Some(ColorId(1)),
+        },
+    );
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 2,
+            looping: true,
+        },
+    )
+    .unwrap();
+    let mut decoder = gif::DecodeOptions::new()
+        .read_info(result.bytes.as_slice())
+        .unwrap();
+    assert_eq!(decoder.read_next_frame().unwrap().unwrap().width, 256);
+    let frame = decoder.read_next_frame().unwrap().unwrap();
+    assert_eq!(
+        (frame.left, frame.top, frame.width, frame.height),
+        (60, 20, 2, 2)
+    );
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    for index in [0, 1, 0] {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, index, 2).unwrap());
+    }
+}
+
+#[test]
+fn cancelled_work_and_oversized_images_fail_before_encoding() {
+    let error = asciitect_io::export_gif_cancellable(
+        &drawing(),
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+        || true,
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("cancelled"));
+    let doc = Document::new(1024, 1, Font::new(64, 1).unwrap()).unwrap();
+    assert!(
+        export_gif(
+            &doc,
+            GifOptions {
+                scale: 1,
+                looping: false
+            }
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("large")
+    );
+}
+
+#[test]
+fn cancelling_after_encoding_starts_returns_an_error_without_panicking() {
+    let checks = std::cell::Cell::new(0);
+    let result = asciitect_io::export_gif_cancellable(
+        &drawing(),
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+        || {
+            checks.set(checks.get() + 1);
+            checks.get() > 5
+        },
+    );
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+}
+
+#[test]
+fn zero_duration_is_explicitly_adjusted_and_binary_saves_preserve_bytes() {
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(0);
+    doc.cel_mut(0, 1).unwrap().set(
+        0,
+        0,
+        Cell {
+            ink: None,
+            bg: Some(ColorId(0)),
+        },
+    );
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    assert!(result.timing_adjusted);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("animation.gif");
+    asciitect_io::save_bytes_atomic(&path, &result.bytes).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), result.bytes);
+    assert!(asciitect_io::save_bytes_atomic(dir.path(), &result.bytes).is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    assert!(playback.advance().unwrap());
+    assert_eq!(playback.delay_ms(), 100);
+    assert!(playback.advance().unwrap());
+    assert_eq!(playback.delay_ms(), 10);
+}

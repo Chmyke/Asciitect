@@ -8,7 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Writes to an exclusively created sibling, then replaces the destination in one step.
 pub fn save_atomic(path: &Path, text: &str) -> io::Result<()> {
-    PreparedSave::write(path, text)?.commit()
+    save_bytes_atomic(path, text.as_bytes())
+}
+
+/// Writes exactly the prepared binary bytes, preserving the old file on failure.
+pub fn save_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    PreparedSave::write(path, bytes)?.commit()
 }
 
 /// A fully written sibling that can be committed or dropped without changing the target.
@@ -18,7 +23,7 @@ pub struct PreparedSave {
 }
 
 impl PreparedSave {
-    fn write(path: &Path, text: &str) -> io::Result<Self> {
+    fn write(path: &Path, bytes: &[u8]) -> io::Result<Self> {
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -36,9 +41,7 @@ impl PreparedSave {
                 temporary,
                 target: path.to_owned(),
             };
-            let written = file
-                .write_all(text.as_bytes())
-                .and_then(|()| file.sync_all());
+            let written = file.write_all(bytes).and_then(|()| file.sync_all());
             drop(file);
             written?;
             return Ok(prepared);
@@ -75,7 +78,7 @@ impl Recovery {
     pub fn prepare(&self, name: &str, text: &str) -> io::Result<PreparedSave> {
         let path = self.path(name)?;
         fs::create_dir_all(&self.dir)?;
-        PreparedSave::write(&path, text)
+        PreparedSave::write(&path, text.as_bytes())
     }
 
     /// Claims a backup until the returned file closes; stale locks expire with the process.

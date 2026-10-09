@@ -4,6 +4,7 @@ mod builtin;
 mod export;
 mod fontblock;
 mod fontfile;
+mod gif_export;
 mod import_font;
 mod project;
 mod text;
@@ -11,6 +12,10 @@ mod text;
 pub use builtin::{DEFAULT_FONT_CREDIT, builtin_fonts, default_font};
 pub use export::{ExportError, encode_png, export_png};
 pub use fontfile::{read_font_file, write_font_file};
+pub use gif_export::{
+    GifError, GifExport, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
+    gif_dimensions,
+};
 pub use import_font::{
     ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
 };
@@ -21,4 +26,4 @@ pub use text::FormatError;
 mod save;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use save::{Recovery, save_atomic};
+pub use save::{Recovery, save_atomic, save_bytes_atomic};

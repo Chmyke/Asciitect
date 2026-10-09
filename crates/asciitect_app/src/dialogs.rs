@@ -11,7 +11,10 @@ use crate::editor::NEW_SIZE;
 use crate::shortcuts::{Action, describe};
 
 mod export_preview;
+mod gif_export;
+mod gif_preview;
 use export_preview::ExportPreview;
+pub use gif_export::GifExportDialog;
 
 /// Height, in points, above which the list of shortcuts scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
@@ -34,6 +37,7 @@ pub enum Dialog {
         scale: u32,
         frame_px: (u32, u32),
         preview: ExportPreview,
+        gif: Box<GifExportDialog>,
     },
     Unsaved {
         name: String,
@@ -66,6 +70,7 @@ impl Dialog {
                 doc.rows() * doc.font.cell_h(),
             ),
             preview: ExportPreview::new(doc, frame),
+            gif: Box::new(GifExportDialog::new(doc)),
         }
     }
 }
@@ -80,6 +85,9 @@ pub enum Answer {
     },
     Export {
         scale: u32,
+    },
+    ExportGif {
+        bytes: std::sync::Arc<[u8]>,
     },
     Save(Pending),
     Discard(Pending),
@@ -98,7 +106,8 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 scale,
                 frame_px,
                 preview,
-            } => export(ui, scale, *frame_px, preview),
+                gif,
+            } => export(ui, scale, *frame_px, preview, gif),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
@@ -151,17 +160,39 @@ fn export(
     scale: &mut u32,
     frame_px: (u32, u32),
     preview: &mut ExportPreview,
+    gif: &mut GifExportDialog,
 ) -> Option<Answer> {
-    ui.heading("Export PNG");
+    ui.heading(if gif.enabled {
+        "Export GIF"
+    } else {
+        "Export PNG"
+    });
+    ui.horizontal(|ui| {
+        if ui.selectable_label(!gif.enabled, "PNG").clicked() {
+            gif.enabled = false;
+            gif.deactivate();
+        }
+        if ui.selectable_label(gif.enabled, "GIF").clicked() {
+            gif.enabled = true;
+        }
+    });
     number(ui, "Scale", scale, MAX_SCALE);
     let (width, height) = (
         u64::from(frame_px.0) * u64::from(*scale),
         u64::from(frame_px.1) * u64::from(*scale),
     );
     ui.weak(format!("{width} × {height} pixels"));
-    preview.show(ui, *scale);
-    let can_export = width * height <= asciitect_render::MAX_PIXELS;
-    if !can_export {
+    if gif.enabled {
+        gif.show(ui, *scale);
+    } else {
+        preview.show(ui, *scale);
+    }
+    let can_export = if gif.enabled {
+        gif.prepared_bytes().is_some()
+    } else {
+        width * height <= asciitect_render::MAX_PIXELS
+    };
+    if !can_export && !gif.enabled {
         ui.label("This image is too large. Reduce the scale or canvas size.");
     }
     ui.horizontal(|ui| {
@@ -169,7 +200,11 @@ fn export(
             .add_enabled(can_export, egui::Button::new("Export"))
             .clicked()
         {
-            Some(Answer::Export { scale: *scale })
+            if gif.enabled {
+                gif.bytes().map(|bytes| Answer::ExportGif { bytes })
+            } else {
+                Some(Answer::Export { scale: *scale })
+            }
         } else if ui.button("Cancel").clicked() {
             Some(Answer::Cancel)
         } else {

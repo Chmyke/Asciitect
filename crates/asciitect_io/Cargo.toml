@@ -10,6 +10,7 @@ asciitect_core = { path = "../asciitect_core" }
 asciitect_render = { path = "../asciitect_render" }
 ab_glyph_rasterizer = "0.1.10"
 png = "0.18.1"
+gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 ttf-parser = "0.25.1"
 
 [dev-dependencies]
