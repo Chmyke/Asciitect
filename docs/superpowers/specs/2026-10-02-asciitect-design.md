@@ -170,7 +170,7 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 | 1. Socle et dessin | Les cinq crates, le modèle complet, le format, le rendu, la commande de vérification, le canevas et les outils de dessin, la palette, la planche de glyphes en lecture, l'export PNG, la récupération | On dessine une image fixe en couleurs avec une police intégrée, on l'enregistre, on la rouvre, on l'exporte en PNG |
 | 2. Police | Import TTF, bibliothèque intégrée, planche extensible, éditeur de glyphes en direct, fichiers `.asciifont` | Retoucher un pixel de glyphe change le dessin aussitôt ; une police se réutilise d'un projet à l'autre |
 | 3. Calques et animation | Calques, frames, timeline, pelure d'oignon, tags, lecture | Une animation à plusieurs calques se lit en boucle dans le logiciel |
-| 4. Exports | GIF, planche de sprites, texte brut | Le GIF exporté, relu, redonne les frames du document |
+| 4. Exports | GIF optimisé sans perte avec aperçu animé et poids final, planche de sprites, texte brut | Le GIF relu restitue les pixels de l'animation à l'échelle choisie ; l'aperçu et le poids correspondent au fichier enregistré |
 | 5. Publication | Version web, installateur, page du site, édition des raccourcis | Le logiciel se télécharge et s'essaie depuis le site |
 
 **Détail du lot 1.** Il se fait en deux plans : 1a, tout ce qui ne dépend pas de l'interface
@@ -181,6 +181,72 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 - `asciitect_cli` sait rendre un fichier en PNG et valider un fichier.
 - La compilation web est vérifiée dès ce lot, pour que rien dans le socle ne suppose un
   disque ou un système particulier. La mise en ligne attend le lot 5.
+
+### Détail du lot 4 — export GIF
+
+Décision du 2026-10-10 : **A1, export exact uniquement**. La réduction volontaire des
+couleurs (A2) n'est pas retenue. L'art utilise généralement peu de couleurs, choisies à la
+main ; cela ne limite pas la palette libre du document et ne dispense pas de vérifier
+les couleurs réellement utilisées par l'animation exportée.
+
+**Fidélité et optimisation.**
+
+- Conserver les pixels et la transparence du rendu à l'échelle entière choisie, sans
+  lissage, tramage, quantification des couleurs ni suppression d'images distinctes.
+- Optimiser automatiquement les tables de couleurs (entrées utilisées, couleurs
+  identiques) et l'encodage des images complètes ou des zones de différences. Ces choix
+  restent internes ; aucun curseur « qualité » ni sélecteur d'algorithme.
+- Des images consécutives identiques peuvent être regroupées si leur durée cumulée et
+  le résultat de la lecture sont préservés. Le nombre de blocs GIF n'est donc pas tenu
+  d'être égal au nombre de frames du document.
+- Gérer les effacements et la composition des images, y compris le passage d'un pixel
+  opaque à transparent et le retour de la dernière image à la première en boucle.
+  L'optimisation ne doit pas laisser de traces des images précédentes.
+- Le gain dépend du dessin et de son animation ; ne pas promettre un pourcentage de
+  réduction ni assimiler la réduction du nombre de pixels à celle du poids compressé.
+
+**Limites du format.** Une table GIF comporte au plus 256 entrées, dont une réservée
+lorsque la transparence est utilisée. Les palettes locales peuvent conserver des couleurs
+différentes selon les images : le nombre de couleurs du document ou de toute l'animation
+ne suffit pas, seul, à conclure que l'export est impossible. Si l'encodeur retenu ne peut
+pas représenter exactement les couleurs et la transparence nécessaires, expliquer la
+limite et refuser l'export ; ne jamais réduire les couleurs silencieusement.
+
+Conserver les durées du document plutôt que proposer un réglage de cadence. Le GIF code
+les délais par pas de 10 ms : lorsqu'une adaptation est nécessaire, l'annoncer et faire
+jouer l'aperçu avec les durées effectivement encodées. Ne pas présenter la fidélité des
+pixels comme une garantie de fidélité temporelle ; ne pas modifier les durées du document.
+
+**Dialogue d'export.** Prolonger le dialogue existant, en conservant l'interface en anglais :
+
+- Choix du format, échelle entière existante (minimum ×1) et dimensions en pixels.
+- Pour le GIF, choix de lecture en boucle ou unique ; ce réglage ne sert pas à alléger
+  le fichier et ne duplique pas les images pour représenter les répétitions.
+- Aperçu animé sur damier, obtenu par décodage et composition du GIF préparé, avec accès
+  à un affichage 1:1 pour examiner les pixels. Le comparatif original/optimisé est inutile
+  et n'est pas proposé puisque l'optimisation préserve les pixels.
+- Poids final mesuré sur les octets encodés, indication de fidélité des pixels et, si
+  nécessaire, information sur l'adaptation des durées.
+- Après un changement de réglage, préparer un nouveau résultat sans bloquer durablement
+  l'interface. Tant qu'il n'est pas prêt, ne pas présenter l'ancien poids comme actuel ni
+  permettre d'enregistrer un résultat périmé. Une erreur de préparation est explicite.
+- Enregistrer les mêmes octets que ceux utilisés pour l'aperçu et le calcul du poids,
+  sans réencodage divergent au clic sur Export.
+
+**Contraintes et validation du futur lot.** Encodage/décodage dans `asciitect_io`, rendu
+déterministe dans `asciitect_render`, présentation dans `asciitect_app`. Préserver la
+compilation `wasm32-unknown-unknown` ; aucune nouvelle dépendance sans accord préalable
+de Mickaël, ni recours obligatoire à un exécutable externe réservé au bureau.
+
+Rattacher à `verify.ps1` les vérifications du contrat : GIF décodé et composé comparé au
+rendu de référence à l'échelle choisie, transparence et effacements, raccord de boucle,
+images identiques et durées cumulées, palettes locales et limites de couleurs, durées
+adaptées signalées, poids égal au nombre d'octets enregistrés, invalidation de l'aperçu
+après modification des réglages. Comparer la séquence visible dans le temps plutôt que
+le seul nombre de blocs GIF. Les exports planche de sprites et texte brut restent dans
+le périmètre du lot 4.
+
+Référence du format : [spécification GIF89a](https://www.w3.org/Graphics/GIF/spec-gif89a.txt).
 
 ## 11. Contraintes
 
