@@ -7,7 +7,7 @@ const DEFAULT_FONT: &str = include_str!("../assets/default.asciifont");
 /// Where the built-in font comes from, as the window shows it.
 pub const DEFAULT_FONT_CREDIT: &str = "The built-in 8×8 font comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.";
 
-/// The font every new document starts with: 8x8, printable ASCII.
+/// The font every new document starts with: 8x8, ASCII with Latin-1, box drawing and blocks.
 pub fn default_font() -> Font {
     read_font_file(DEFAULT_FONT).expect("the built-in font is valid")
 }
@@ -67,13 +67,84 @@ mod tests {
     }
 
     #[test]
-    fn covers_printable_ascii_with_ids_equal_to_codes() {
+    fn covers_ascii_latin_box_and_block_with_ids_equal_to_codes() {
         let font = default_font();
         assert_eq!((font.cell_w(), font.cell_h()), (8, 8));
-        assert_eq!(font.glyphs().len(), 95);
-        for code in 0x20u8..=0x7e {
-            assert_eq!(font.by_char(code as char), Some(GlyphId(u32::from(code))));
+        let ranges = [
+            0x20..=0x7eu32,
+            0xa0..=0xff,
+            0x2500..=0x257f,
+            0x2580..=0x259f,
+        ];
+        let expected: usize = ranges.iter().map(|range| range.clone().count()).sum();
+        assert_eq!(font.glyphs().len(), expected, "351 glyphs");
+        for code in ranges.into_iter().flatten() {
+            let ch = char::from_u32(code).unwrap();
+            assert_eq!(font.by_char(ch), Some(GlyphId(code)), "U+{code:04X}");
         }
+    }
+
+    #[test]
+    fn the_drawing_glyphs_look_like_what_they_name() {
+        let font = default_font();
+        let lit = |ch: char| {
+            let id = font.by_char(ch).unwrap();
+            (0..8)
+                .flat_map(|y| (0..8).map(move |x| (x, y)))
+                .filter(|&(x, y)| font.pixel(id, x, y))
+                .count()
+        };
+        assert_eq!(lit('█'), 64, "full block");
+        assert_eq!(lit('▀'), 32, "upper half block");
+        assert!(
+            lit('░') < lit('▒') && lit('▒') < lit('▓'),
+            "shades get denser"
+        );
+        let line = font.by_char('─').unwrap();
+        assert!(
+            (0..8).all(|x| (0..8).any(|y| font.pixel(line, x, y))),
+            "a horizontal line spans the cell"
+        );
+        let accent = |ch: char| {
+            let id = font.by_char(ch).unwrap();
+            (0..2).any(|y| (0..8).any(|x| font.pixel(id, x, y)))
+        };
+        assert!(
+            accent('é') && !accent('e'),
+            "the accent sits in the top rows"
+        );
+    }
+
+    #[test]
+    fn reapplying_the_built_in_font_keeps_the_letters_of_an_older_drawing() {
+        use asciitect_core::{Cell, ColorId, Document, Ink, Session, cell_char};
+        // The font a project made before this lot carries: printable ASCII only.
+        let mut older = Font::new(8, 8).unwrap();
+        for glyph in default_font().glyphs().iter().filter(|g| g.id().0 <= 0x7e) {
+            older
+                .insert(glyph.id(), glyph.ch(), glyph.bits().to_vec())
+                .unwrap();
+        }
+        assert_eq!(older.glyphs().len(), 95);
+        let a = older.by_char('A').unwrap();
+        let mut doc = Document::new(4, 1, older).unwrap();
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: a,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
+        let mut session = Session::new(doc);
+        session.use_font(default_font()).unwrap();
+        let doc = session.doc();
+        let relit = doc.flatten_cell(0, 0, 0).unwrap();
+        assert_eq!(cell_char(&doc.font, relit), Some('A'));
+        assert!(
+            doc.font.by_char('█').is_some(),
+            "the blocks are now available"
+        );
     }
 
     #[test]

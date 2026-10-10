@@ -28,9 +28,10 @@ fn check_describes_a_valid_project() {
     let output = cli(&["check", &project(dir.path())]);
     assert!(output.status.success(), "{}", stderr(&output));
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let glyphs = default_font().glyphs().len();
     assert_eq!(
         stdout.trim(),
-        "ok: 4x2 cells, 1 layer(s), 1 frame(s), 95 glyph(s), 64 color(s)"
+        format!("ok: 4x2 cells, 1 layer(s), 1 frame(s), {glyphs} glyph(s), 64 color(s)")
     );
 }
 

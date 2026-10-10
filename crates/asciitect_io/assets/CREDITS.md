@@ -10,6 +10,9 @@
 
 - Origine : jeu de glyphes 8×8 « font8x8 » de Daniel Hepper, d'après les polices VGA d'IBM
   et le travail de Marcel Sondaar.
+- Contenu : ASCII imprimable (U+0020–U+007E), latin-1 (U+00A0–U+00FF), filets de boîte
+  (U+2500–U+257F) et blocs (U+2580–U+259F), soit 351 glyphes tirés des jeux `basic`, `latin`,
+  `box` et `block` de font8x8 ; l'identifiant de chaque glyphe est son point de code.
 - Licence des glyphes : domaine public (mention « License: Public Domain » dans le fichier
   d'origine, https://github.com/dhepper/font8x8).
 - Conversion : `examples/gen_default_font.rs`, à partir de la crate Rust `font8x8` 0.3.1
