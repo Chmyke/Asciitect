@@ -19,6 +19,7 @@ pub mod icon;
 pub mod icons;
 pub mod layout;
 pub mod picker;
+pub mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod recovery;
 pub mod resize;
