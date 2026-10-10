@@ -181,7 +181,7 @@ fn export(
     frame_px: (u32, u32),
     preview: &mut ExportPreview,
     gif: &mut GifExportDialog,
-    text: &TextExportDialog,
+    text: &mut TextExportDialog,
 ) -> Option<Answer> {
     ui.heading(match *format {
         ExportFormat::Png => "Export PNG",

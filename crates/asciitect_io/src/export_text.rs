@@ -7,7 +7,8 @@ use crate::ExportError;
 /// The text of a frame, and how much of the drawing it could not carry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextExport {
-    /// One line per row, `\n` after every line; empty for an empty drawing.
+    /// The rows up to the last one that is not blank, `\n` after every line; empty when every
+    /// row is blank.
     pub text: String,
     /// Cells whose glyph has no usable character, written as `NO_CHARACTER`.
     pub without_character: usize,

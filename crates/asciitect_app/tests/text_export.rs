@@ -8,6 +8,7 @@ use asciitect_core::{Cell, ColorId, Document, Ink};
 use asciitect_io::default_font;
 use common::*;
 use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Modifiers, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2};
 use egui_kittest::kittest::Queryable;
 
 /// Answers the text file dialog; `None` is a cancelled dialog.
@@ -161,7 +162,24 @@ fn an_empty_frame_says_the_file_will_be_empty() {
     let doc = Document::new(6, 4, default_font()).unwrap();
     let mut window = window_exporting(doc, None);
     choose(&mut window, "TXT");
-    window.get_by_label_contains("frame is empty");
+    window.get_by_label_contains("No characters");
+    window.get_by_label("0 bytes");
+}
+
+#[test]
+fn a_frame_with_only_background_colors_is_not_called_empty() {
+    let mut doc = Document::new(6, 4, default_font()).unwrap();
+    for x in 0..6 {
+        let cell = Cell {
+            ink: None,
+            bg: Some(ColorId(1)),
+        };
+        doc.cel_mut(0, 0).unwrap().set(x, 1, cell);
+    }
+    let mut window = window_exporting(doc, None);
+    choose(&mut window, "TXT");
+    window.get_by_label_contains("No characters");
+    assert_eq!(window.query_all_by_label_contains("is empty").count(), 0);
     window.get_by_label("0 bytes");
 }
 
@@ -203,6 +221,83 @@ fn only_the_visible_lines_of_a_tall_drawing_are_built() {
     assert_eq!(window.query_all_by_label("r000").count(), 1);
     assert_eq!(window.query_all_by_label("r399").count(), 0);
     assert!(prepared(&window).ends_with("r399\n"));
+}
+
+/// Where the first row labelled `label` is drawn.
+fn first_row(window: &Window, label: &str) -> Rect {
+    window.query_all_by_label(label).next().unwrap().rect()
+}
+
+/// Rolls the wheel over `pointer`, then lets the smooth scrolling settle.
+fn wheel(window: &mut Window, pointer: Pos2, delta: Vec2) {
+    window.event(Event::PointerMoved(pointer));
+    window.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta,
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    window.run_steps(15);
+}
+
+#[test]
+fn a_newly_opened_dialog_starts_at_the_top_of_the_preview() {
+    let mut doc = Document::new(4, 400, default_font()).unwrap();
+    for y in 0..400 {
+        write(&mut doc, 0, y, &format!("r{y:03}"));
+    }
+    let mut window = window_exporting(doc, None);
+    choose(&mut window, "TXT");
+    let over_the_preview = window.get_by_label("r000").rect().center();
+    wheel(&mut window, over_the_preview, Vec2::new(0.0, -1000.0));
+    assert_eq!(
+        window.query_all_by_label("r000").count(),
+        0,
+        "the wheel must scroll the preview for this test to mean anything"
+    );
+    choose(&mut window, "Cancel");
+    assert!(window.state().dialog.is_none());
+    window.state_mut().perform(Action::Export);
+    window.run();
+    choose(&mut window, "TXT");
+    assert_eq!(window.query_all_by_label("r000").count(), 1);
+}
+
+#[test]
+fn the_preview_box_keeps_its_width_wherever_the_text_is_short() {
+    let mut doc = Document::new(4, 400, default_font()).unwrap();
+    for y in 0..400 {
+        write(&mut doc, 0, y, &format!("r{y:03}"));
+    }
+    let mut window = window_exporting(doc, None);
+    choose(&mut window, "TXT");
+    // Well to the right of the text, but inside the box the preview may take.
+    let in_the_box = first_row(&window, "r000").center() + Vec2::new(200.0, 0.0);
+    wheel(&mut window, in_the_box, Vec2::new(0.0, -1000.0));
+    assert_eq!(window.query_all_by_label("r000").count(), 0);
+}
+
+/// Short rows first, then wide ones: the widest line is not in view at the top.
+fn short_then_wide() -> Document {
+    let mut doc = Document::new(120, 200, default_font()).unwrap();
+    for y in 0..200 {
+        let row = if y < 100 { "ab" } else { &"x".repeat(100) };
+        write(&mut doc, 0, y, row);
+    }
+    doc
+}
+
+#[test]
+fn the_preview_scrolls_sideways_as_far_as_the_widest_line() {
+    let mut window = window_exporting(short_then_wide(), None);
+    choose(&mut window, "TXT");
+    let first = first_row(&window, "ab");
+    wheel(&mut window, first.center(), Vec2::new(-300.0, 0.0));
+    let moved = first_row(&window, "ab");
+    assert!(
+        moved.min.x < first.min.x - 100.0,
+        "{first:?} then {moved:?}"
+    );
 }
 
 #[test]
