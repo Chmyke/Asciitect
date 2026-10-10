@@ -25,6 +25,16 @@ pub const MIN_CANVAS_WIDTH: f32 = 320.0;
 /// The smallest window: the side panels and a usable canvas.
 pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
 
+/// The timeline's height in points, as the person last left it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimelineHeight(pub f32);
+
+impl Default for TimelineHeight {
+    fn default() -> Self {
+        Self(crate::preferences::DEFAULT_TIMELINE_HEIGHT)
+    }
+}
+
 /// What the panels keep from one frame to the next.
 #[derive(Default)]
 pub struct Panels {
@@ -35,6 +45,7 @@ pub struct Panels {
     pub resize: ResizePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
+    pub timeline_height: TimelineHeight,
 }
 
 /// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
@@ -55,14 +66,15 @@ pub fn show(
     egui::Panel::bottom("status_bar").show(ui, |ui| {
         bars::status(ui, editor, notice);
     });
-    egui::Panel::bottom("timeline")
-        .default_size(210.0)
+    let timeline = egui::Panel::bottom("timeline")
+        .default_size(panels.timeline_height.0)
         .min_size(150.0)
         .max_size((ui.available_height() * 0.45).max(150.0))
         .resizable(true)
         .show(ui, |ui| {
             panels.animation.show_timeline(ui, editor);
         });
+    panels.timeline_height = TimelineHeight(timeline.response.rect.height());
     egui::Panel::left("tools")
         .exact_size(TOOLS_WIDTH)
         .resizable(false)

@@ -37,6 +37,24 @@ pub enum ExportFormat {
     Text,
 }
 
+/// What the export dialog opens with, remembered from one export to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportSettings {
+    pub format: ExportFormat,
+    pub scale: u32,
+    pub looping: bool,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            format: ExportFormat::Png,
+            scale: 4,
+            looping: true,
+        }
+    }
+}
+
 pub enum Dialog {
     NewDocument {
         cols: u32,
@@ -75,16 +93,37 @@ impl Dialog {
     }
 
     pub fn export_frame(doc: &Document, frame: usize) -> Self {
+        Self::export_with(doc, frame, ExportSettings::default())
+    }
+
+    /// The export dialog opened on `settings` rather than the defaults.
+    pub fn export_with(doc: &Document, frame: usize, settings: ExportSettings) -> Self {
+        let mut gif = GifExportDialog::new(doc);
+        gif.looping = settings.looping;
         Self::Export {
-            format: ExportFormat::Png,
-            scale: 4,
+            format: settings.format,
+            scale: settings.scale,
             frame_px: (
                 doc.cols() * doc.font.cell_w(),
                 doc.rows() * doc.font.cell_h(),
             ),
             preview: ExportPreview::new(doc, frame),
-            gif: Box::new(GifExportDialog::new(doc)),
+            gif: Box::new(gif),
             text: TextExportDialog::new(doc, frame),
+        }
+    }
+
+    /// The export dialog's current choices; `None` for any other dialog.
+    pub fn export_settings(&self) -> Option<ExportSettings> {
+        match self {
+            Self::Export {
+                format, scale, gif, ..
+            } => Some(ExportSettings {
+                format: *format,
+                scale: *scale,
+                looping: gif.looping,
+            }),
+            _ => None,
         }
     }
 }

@@ -1,17 +1,23 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
-use crate::dialogs::{self, Answer, Dialog, Pending};
+use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::files::{self, NativePicker, Picker};
-use crate::layout::{self, Panels};
+use crate::layout::{self, Panels, TimelineHeight};
+use crate::preferences::{self, Preferences};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
 use crate::shortcuts::{self, Action};
+
+/// Seconds without a change before the settings are written: a window being dragged is not
+/// written sixty times a second.
+const PREFERENCES_SETTLE: f64 = 1.0;
 
 /// The editor window. `show` draws all of it, so tests drive it without a window.
 pub struct App {
@@ -29,6 +35,14 @@ pub struct App {
     /// The window may close: the changes were saved or discarded.
     quit: bool,
     window_title: String,
+    /// The settings last applied or written; compared each frame to notice a change.
+    prefs: Preferences,
+    /// Where the settings are written; `None` in tests and in the browser.
+    prefs_file: Option<PathBuf>,
+    /// When the settings changed and are not written yet, in `ctx.input().time` seconds.
+    prefs_changed_at: Option<f64>,
+    /// What the export dialog opens with.
+    pub export_settings: ExportSettings,
 }
 
 impl Default for App {
@@ -37,13 +51,17 @@ impl Default for App {
             editor: Editor::default(),
             dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
-            picker: Box::new(NativePicker),
+            picker: Box::new(NativePicker::default()),
             #[cfg(not(target_arch = "wasm32"))]
             autosave: None,
             notice: None,
             panels: Panels::default(),
             quit: false,
             window_title: String::new(),
+            prefs: Preferences::default(),
+            prefs_file: None,
+            prefs_changed_at: None,
+            export_settings: ExportSettings::default(),
         }
     }
 }
@@ -104,6 +122,89 @@ impl App {
         Self::default()
     }
 
+    /// Starts from `prefs`, and keeps `file` current with the person's settings.
+    pub fn with_preferences(mut self, prefs: Preferences, file: Option<PathBuf>) -> Self {
+        self.panels.surface.grid = prefs.grid;
+        self.panels.surface.transparency = prefs.transparency;
+        self.panels.animation.onion = prefs.onion;
+        self.panels.animation.looping = prefs.looping;
+        self.panels.animation.active_tab = prefs.animation_tab;
+        self.panels.timeline_height = TimelineHeight(prefs.timeline_height);
+        self.export_settings = ExportSettings {
+            format: prefs.export_format,
+            scale: prefs.export_scale,
+            looping: prefs.export_loop,
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = &prefs.last_dir {
+            self.picker.remember_directory(dir);
+        }
+        self.prefs = prefs;
+        self.prefs_file = file;
+        self
+    }
+
+    /// The settings as they are now, the window included.
+    fn current_preferences(&self, ctx: &egui::Context) -> Preferences {
+        let (minimized, maximized, size, position) = ctx.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.minimized.unwrap_or(false),
+                viewport.maximized.unwrap_or(false),
+                viewport
+                    .inner_rect
+                    .map(|rect| [rect.width(), rect.height()]),
+                viewport.outer_rect.map(|rect| [rect.min.x, rect.min.y]),
+            )
+        });
+        let window = preferences::observe(self.prefs.window, minimized, maximized, size, position);
+        #[cfg(not(target_arch = "wasm32"))]
+        let last_dir = self.picker.directory();
+        #[cfg(target_arch = "wasm32")]
+        let last_dir = None;
+        Preferences {
+            window,
+            grid: self.panels.surface.grid,
+            transparency: self.panels.surface.transparency,
+            onion: self.panels.animation.onion,
+            looping: self.panels.animation.looping,
+            animation_tab: self.panels.animation.active_tab,
+            timeline_height: self.panels.timeline_height.0,
+            last_dir,
+            export_format: self.export_settings.format,
+            export_scale: self.export_settings.scale,
+            export_loop: self.export_settings.looping,
+        }
+    }
+
+    /// Writes the settings a second after they last changed, and at once when the window
+    /// closes. A write that fails is retried at the next change: nobody is interrupted for
+    /// a convenience file.
+    fn remember(&mut self, ctx: &egui::Context) {
+        if let Some(settings) = self.dialog.as_ref().and_then(Dialog::export_settings) {
+            self.export_settings = settings;
+        }
+        let now = ctx.input(|i| i.time);
+        let current = self.current_preferences(ctx);
+        if current != self.prefs {
+            self.prefs = current;
+            self.prefs_changed_at.get_or_insert(now);
+        }
+        let Some(changed_at) = self.prefs_changed_at else {
+            return;
+        };
+        let closing = self.quit || ctx.input(|i| i.viewport().close_requested());
+        if now - changed_at < PREFERENCES_SETTLE && !closing {
+            ctx.request_repaint_after(Duration::from_secs_f64(PREFERENCES_SETTLE));
+            return;
+        }
+        self.prefs_changed_at = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(file) = &self.prefs_file {
+            let _ = preferences::store(file, &self.prefs);
+        }
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
         if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
             self.panels.animation.playback.stop();
@@ -129,6 +230,7 @@ impl App {
             self.dialog = None;
             self.answer(answer);
         }
+        self.remember(ui.ctx());
     }
 
     /// The title last given to the window.
@@ -179,9 +281,10 @@ impl App {
                 self.editor.session.finish_glyph_stroke();
                 self.editor.session.commit_floating();
                 self.editor.session.finish_palette_edit();
-                self.dialog = Some(Dialog::export_frame(
+                self.dialog = Some(Dialog::export_with(
                     self.editor.session.doc(),
                     self.editor.session.frame(),
+                    self.export_settings,
                 ));
             }
             Action::Help => self.dialog = Some(Dialog::Help),

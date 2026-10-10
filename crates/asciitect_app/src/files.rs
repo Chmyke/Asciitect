@@ -31,61 +31,116 @@ pub trait Picker {
     fn save_font(&self, _suggested_name: &str) -> Option<PathBuf> {
         None
     }
+    /// The folder the dialogs open in, when one is remembered.
+    fn directory(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Opens the next dialogs in `dir`.
+    fn remember_directory(&self, _dir: &Path) {}
 }
 
-/// The system file dialogs.
-pub struct NativePicker;
+/// The system file dialogs, opened in the folder of the last chosen file.
+#[derive(Default)]
+pub struct NativePicker {
+    dir: std::cell::RefCell<Option<PathBuf>>,
+}
+
+impl NativePicker {
+    /// A dialog that opens in the remembered folder.
+    fn dialog(&self) -> rfd::FileDialog {
+        match self.dir.borrow().as_ref() {
+            Some(dir) => rfd::FileDialog::new().set_directory(dir),
+            None => rfd::FileDialog::new(),
+        }
+    }
+
+    /// Remembers the folder of a chosen file, and hands the choice back.
+    fn noted(&self, picked: Option<PathBuf>) -> Option<PathBuf> {
+        if let Some(parent) = picked.as_deref().and_then(Path::parent)
+            && !parent.as_os_str().is_empty()
+        {
+            *self.dir.borrow_mut() = Some(parent.to_path_buf());
+        }
+        picked
+    }
+}
 
 impl Picker for NativePicker {
-    fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_file_name(format!("{suggested_name}.gif"))
-            .add_filter("GIF animation", &["gif"])
-            .save_file()
+    fn directory(&self) -> Option<PathBuf> {
+        self.dir.borrow().clone()
     }
+
+    fn remember_directory(&self, dir: &Path) {
+        *self.dir.borrow_mut() = Some(dir.to_path_buf());
+    }
+
+    fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
+        self.noted(
+            self.dialog()
+                .set_file_name(format!("{suggested_name}.gif"))
+                .add_filter("GIF animation", &["gif"])
+                .save_file(),
+        )
+    }
+
     fn open_font(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter("Asciitect font", &["asciifont"])
-            .pick_file()
+        self.noted(
+            self.dialog()
+                .add_filter("Asciitect font", &["asciifont"])
+                .pick_file(),
+        )
     }
 
     fn import_font(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter("Outline font", &["ttf", "otf"])
-            .pick_file()
+        self.noted(
+            self.dialog()
+                .add_filter("Outline font", &["ttf", "otf"])
+                .pick_file(),
+        )
     }
 
     fn save_font(&self, suggested_name: &str) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_file_name(format!("{suggested_name}.asciifont"))
-            .add_filter("Asciitect font", &["asciifont"])
-            .save_file()
+        self.noted(
+            self.dialog()
+                .set_file_name(format!("{suggested_name}.asciifont"))
+                .add_filter("Asciitect font", &["asciifont"])
+                .save_file(),
+        )
     }
+
     fn open_project(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter("Asciitect project", &[PROJECT_EXTENSION])
-            .pick_file()
+        self.noted(
+            self.dialog()
+                .add_filter("Asciitect project", &[PROJECT_EXTENSION])
+                .pick_file(),
+        )
     }
 
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_file_name(format!("{suggested_name}.{PROJECT_EXTENSION}"))
-            .add_filter("Asciitect project", &[PROJECT_EXTENSION])
-            .save_file()
+        self.noted(
+            self.dialog()
+                .set_file_name(format!("{suggested_name}.{PROJECT_EXTENSION}"))
+                .add_filter("Asciitect project", &[PROJECT_EXTENSION])
+                .save_file(),
+        )
     }
 
     fn save_png(&self, suggested_name: &str) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_file_name(format!("{suggested_name}.{PNG_EXTENSION}"))
-            .add_filter("PNG image", &[PNG_EXTENSION])
-            .save_file()
+        self.noted(
+            self.dialog()
+                .set_file_name(format!("{suggested_name}.{PNG_EXTENSION}"))
+                .add_filter("PNG image", &[PNG_EXTENSION])
+                .save_file(),
+        )
     }
 
     fn save_text(&self, suggested_name: &str) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .set_file_name(format!("{suggested_name}.{TEXT_EXTENSION}"))
-            .add_filter("Plain text", &[TEXT_EXTENSION])
-            .save_file()
+        self.noted(
+            self.dialog()
+                .set_file_name(format!("{suggested_name}.{TEXT_EXTENSION}"))
+                .add_filter("Plain text", &[TEXT_EXTENSION])
+                .save_file(),
+        )
     }
 }
 
@@ -274,6 +329,30 @@ mod tests {
         assert_eq!(
             with_extension(PathBuf::from("a/art.txt"), PROJECT_EXTENSION),
             PathBuf::from("a/art.txt")
+        );
+    }
+
+    #[test]
+    fn the_picker_remembers_the_folder_of_the_last_chosen_file() {
+        let picker = NativePicker::default();
+        assert_eq!(picker.directory(), None);
+        assert_eq!(picker.noted(None), None);
+        assert_eq!(
+            picker.directory(),
+            None,
+            "a cancelled dialog changes nothing"
+        );
+        let chosen = PathBuf::from("art").join("fire.asciitect");
+        assert_eq!(picker.noted(Some(chosen.clone())), Some(chosen.clone()));
+        assert_eq!(picker.directory().as_deref(), chosen.parent());
+        picker.remember_directory(Path::new("elsewhere"));
+        assert_eq!(picker.directory().as_deref(), Some(Path::new("elsewhere")));
+        let bare = PathBuf::from("bare.png");
+        assert_eq!(picker.noted(Some(bare.clone())), Some(bare));
+        assert_eq!(
+            picker.directory().as_deref(),
+            Some(Path::new("elsewhere")),
+            "a bare name has no folder"
         );
     }
 }
