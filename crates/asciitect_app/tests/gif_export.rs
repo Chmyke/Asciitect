@@ -76,7 +76,13 @@ fn export_saves_the_previewed_animation_bytes_and_exact_size() {
     window.get_by_label("GIF").click();
     window.step();
     window.step();
-    assert!(matches!(&window.state().dialog, Some(Dialog::Export { gif, .. }) if gif.enabled));
+    assert!(matches!(
+        &window.state().dialog,
+        Some(Dialog::Export {
+            format: asciitect_app::dialogs::ExportFormat::Gif,
+            ..
+        })
+    ));
     wait_ready(&mut window);
     let Some(Dialog::Export { gif, .. }) = &window.state().dialog else {
         panic!()

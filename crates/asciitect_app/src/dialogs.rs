@@ -13,8 +13,10 @@ use crate::shortcuts::{Action, describe};
 mod export_preview;
 mod gif_export;
 mod gif_preview;
+mod text_export;
 use export_preview::ExportPreview;
 pub use gif_export::GifExportDialog;
+pub use text_export::TextExportDialog;
 
 /// Height, in points, above which the list of shortcuts scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
@@ -27,6 +29,14 @@ pub enum Pending {
     Close,
 }
 
+/// The file format chosen in the export dialog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Gif,
+    Text,
+}
+
 pub enum Dialog {
     NewDocument {
         cols: u32,
@@ -34,10 +44,12 @@ pub enum Dialog {
     },
     /// `frame_px` is the frame size in pixels at scale 1.
     Export {
+        format: ExportFormat,
         scale: u32,
         frame_px: (u32, u32),
         preview: ExportPreview,
         gif: Box<GifExportDialog>,
+        text: TextExportDialog,
     },
     Unsaved {
         name: String,
@@ -64,6 +76,7 @@ impl Dialog {
 
     pub fn export_frame(doc: &Document, frame: usize) -> Self {
         Self::Export {
+            format: ExportFormat::Png,
             scale: 4,
             frame_px: (
                 doc.cols() * doc.font.cell_w(),
@@ -71,6 +84,7 @@ impl Dialog {
             ),
             preview: ExportPreview::new(doc, frame),
             gif: Box::new(GifExportDialog::new(doc)),
+            text: TextExportDialog::new(doc, frame),
         }
     }
 }
@@ -89,6 +103,9 @@ pub enum Answer {
     ExportGif {
         bytes: std::sync::Arc<[u8]>,
     },
+    ExportText {
+        text: std::sync::Arc<str>,
+    },
     Save(Pending),
     Discard(Pending),
     /// Opens this backup.
@@ -103,11 +120,13 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
         answer = match dialog {
             Dialog::NewDocument { cols, rows } => new_document(ui, cols, rows),
             Dialog::Export {
+                format,
                 scale,
                 frame_px,
                 preview,
                 gif,
-            } => export(ui, scale, *frame_px, preview, gif),
+                text,
+            } => export(ui, format, scale, *frame_px, preview, gif, text),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
@@ -157,53 +176,66 @@ fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
 
 fn export(
     ui: &mut Ui,
+    format: &mut ExportFormat,
     scale: &mut u32,
     frame_px: (u32, u32),
     preview: &mut ExportPreview,
     gif: &mut GifExportDialog,
+    text: &TextExportDialog,
 ) -> Option<Answer> {
-    ui.heading(if gif.enabled {
-        "Export GIF"
-    } else {
-        "Export PNG"
+    ui.heading(match *format {
+        ExportFormat::Png => "Export PNG",
+        ExportFormat::Gif => "Export GIF",
+        ExportFormat::Text => "Export text",
     });
     ui.horizontal(|ui| {
-        if ui.selectable_label(!gif.enabled, "PNG").clicked() {
-            gif.enabled = false;
-            gif.deactivate();
-        }
-        if ui.selectable_label(gif.enabled, "GIF").clicked() {
-            gif.enabled = true;
+        for (choice, label) in [
+            (ExportFormat::Png, "PNG"),
+            (ExportFormat::Gif, "GIF"),
+            (ExportFormat::Text, "TXT"),
+        ] {
+            if ui.selectable_label(*format == choice, label).clicked() && *format != choice {
+                if *format == ExportFormat::Gif {
+                    gif.deactivate();
+                }
+                *format = choice;
+            }
         }
     });
-    number(ui, "Scale", scale, MAX_SCALE);
-    let (width, height) = (
-        u64::from(frame_px.0) * u64::from(*scale),
-        u64::from(frame_px.1) * u64::from(*scale),
-    );
-    ui.weak(format!("{width} × {height} pixels"));
-    if gif.enabled {
-        gif.show(ui, *scale);
-    } else {
-        preview.show(ui, *scale);
-    }
-    let can_export = if gif.enabled {
-        gif.prepared_bytes().is_some()
-    } else {
-        width * height <= asciitect_render::MAX_PIXELS
+    let can_export = match *format {
+        ExportFormat::Text => {
+            text.show(ui);
+            text.can_save()
+        }
+        ExportFormat::Png | ExportFormat::Gif => {
+            number(ui, "Scale", scale, MAX_SCALE);
+            let (width, height) = (
+                u64::from(frame_px.0) * u64::from(*scale),
+                u64::from(frame_px.1) * u64::from(*scale),
+            );
+            ui.weak(format!("{width} × {height} pixels"));
+            if *format == ExportFormat::Gif {
+                gif.show(ui, *scale);
+                gif.prepared_bytes().is_some()
+            } else {
+                preview.show(ui, *scale);
+                let fits = width * height <= asciitect_render::MAX_PIXELS;
+                if !fits {
+                    ui.label("This image is too large. Reduce the scale or canvas size.");
+                }
+                fits
+            }
+        }
     };
-    if !can_export && !gif.enabled {
-        ui.label("This image is too large. Reduce the scale or canvas size.");
-    }
     ui.horizontal(|ui| {
         if ui
             .add_enabled(can_export, egui::Button::new("Export"))
             .clicked()
         {
-            if gif.enabled {
-                gif.bytes().map(|bytes| Answer::ExportGif { bytes })
-            } else {
-                Some(Answer::Export { scale: *scale })
+            match *format {
+                ExportFormat::Png => Some(Answer::Export { scale: *scale }),
+                ExportFormat::Gif => gif.bytes().map(|bytes| Answer::ExportGif { bytes }),
+                ExportFormat::Text => text.text().map(|text| Answer::ExportText { text }),
             }
         } else if ui.button("Cancel").clicked() {
             Some(Answer::Cancel)

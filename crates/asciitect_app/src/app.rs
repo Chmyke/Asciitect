@@ -254,6 +254,7 @@ impl App {
             },
             Answer::Export { scale } => self.export(scale),
             Answer::ExportGif { bytes } => self.export_gif(&bytes),
+            Answer::ExportText { text } => self.export_text(&text),
             Answer::Save(then) => {
                 if self.save(false) {
                     self.proceed(then);
@@ -515,6 +516,16 @@ impl App {
             self.fail(message);
         }
     }
+
+    fn export_text(&mut self, text: &str) {
+        let Some(path) = self.picker.save_text(&self.editor.name()) else {
+            return;
+        };
+        let path = files::with_extension(path, files::TEXT_EXTENSION);
+        if let Err(message) = self.editor.export_text(&path, text) {
+            self.fail(message);
+        }
+    }
 }
 
 /// The browser build gets file access with the web release (lot 5).
@@ -543,6 +554,7 @@ impl App {
 
     fn export(&mut self, _scale: u32) {}
     fn export_gif(&mut self, _bytes: &[u8]) {}
+    fn export_text(&mut self, _text: &str) {}
 }
 
 impl eframe::App for App {

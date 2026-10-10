@@ -17,7 +17,6 @@ use eframe::egui::{Context, Ui};
 use super::gif_preview::GifPreview;
 
 pub struct GifExportDialog {
-    pub enabled: bool,
     pub looping: bool,
     doc: Arc<Document>,
     wanted: Option<GifOptions>,
@@ -44,7 +43,6 @@ struct Worker {
 impl GifExportDialog {
     pub(super) fn new(doc: &Document) -> Self {
         Self {
-            enabled: false,
             looping: true,
             doc: Arc::new(doc.clone()),
             wanted: None,
