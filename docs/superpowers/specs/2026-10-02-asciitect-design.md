@@ -177,6 +177,7 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 | 3. Calques et animation | Calques, frames, timeline, pelure d'oignon, lecture | Une animation à plusieurs calques se lit en boucle dans le logiciel |
 | 4. Exports | GIF optimisé sans perte avec aperçu animé et poids final, texte brut | Le GIF relu restitue les pixels de l'animation à l'échelle choisie ; l'aperçu et le poids correspondent au fichier enregistré ; le fichier texte relu redonne les caractères de l'image courante |
 | 5. Publication | Version web, installateur, page du site, édition des raccourcis | Le logiciel se télécharge et s'essaie depuis le site |
+| 4 bis. Confort d'usage | Zoom sous ×1, préférences mémorisées, blocs, cadres et accents dans la police intégrée | Un grand dessin tient dans la fenêtre ; les réglages reviennent au lancement suivant ; un mur se dessine avec `█` |
 
 **Détail du lot 1.** Il se fait en deux plans : 1a, tout ce qui ne dépend pas de l'interface
 (`docs/superpowers/plans/2026-10-02-lot1a-socle-sans-interface.md`), puis 1b, l'application.
@@ -324,6 +325,62 @@ changement du format de projet. Rattacher à `verify.ps1` :
   que s'il y a lieu, le fichier enregistré contient exactement le texte de l'aperçu ;
 - pour les trois formats : refus d'écraser un projet, et un fichier déjà présent reste
   intact quand l'export est refusé.
+
+### Détail du lot 4 bis — confort d'usage
+
+Décisions du 2026-10-10, par questions à choix (A1 à chaque fois). Trois fonctions
+indépendantes, livrées avant le lot 5 : l'usage quotidien les réclame, et les préférences
+mémorisées sont le préalable des raccourcis modifiables du lot 5.
+
+**Zoom sous ×1.** Les crans de zoom sont ¼, ½, 1, 2, 3 … 32 : entiers au-dessus de 1 comme
+aujourd'hui, moitiés en dessous. La molette, les boutons, les raccourcis et Ajuster parcourent
+cette échelle ; une valeur hors échelle est ramenée au cran le plus proche. Ajuster choisit le
+plus grand cran qui montre tout le dessin avec la place des poignées, et ¼ au minimum même si
+le dessin déborde encore. Sous ×1 l'image est lissée : un trait d'un pixel reste visible,
+atténué. À ×1 et au-dessus le rendu reste net, pixel pour pixel. La barre affiche « ½× » et
+« ¼× ». Sélection, poignées, grille et cellule sous la souris fonctionnent aux crans réduits
+sans traitement particulier. Non retenu : fraction libre, réglage du lissage.
+
+**Préférences mémorisées.** Un fichier texte `preferences.txt` dans le dossier d'Asciitect de
+l'utilisateur (celui qui contient `recovery`), première ligne `asciitect-preferences 1`, puis
+une ligne `clé valeur` par réglage. Retenus : taille, position et état maximisé de la
+fenêtre ; grille ; fond transparent ; pelure d'oignon ; boucle de lecture ; onglet actif du
+panneau droit ; hauteur de la timeline ; dernier dossier des dialogues de fichiers, un seul
+pour tous ; format, échelle et boucle du dialogue d'export. Jamais rien du document, ni la
+police, ni le zoom. Lu une fois au lancement ; écrit par l'écriture atomique existante une
+seconde après le dernier changement, et aussitôt quand la fenêtre se ferme. Un fichier absent,
+abîmé, d'une version plus récente, une clé inconnue ou une valeur hors bornes donnent la
+valeur par défaut de ce qui n'est pas lisible, sans message ; supprimer le fichier remet tout à
+zéro. Une taille de fenêtre sous le minimum est ramenée au minimum. Les tests et la version
+web n'écrivent rien (le lot 5 rangera le même texte dans la mémoire du navigateur). Non
+retenu : fichiers récents, bouton de réinitialisation, mécanisme de persistance d'eframe (deux
+dépendances), JSON, mémoriser la dernière police pour les nouveaux documents.
+
+**Police intégrée.** `default.asciifont` passe de 95 à 351 glyphes : ASCII imprimable
+(U+0020–U+007E), latin-1 (U+00A0–U+00FF, lettres accentuées), traits de cadre
+(U+2500–U+257F) et blocs (U+2580–U+259F), tous tirés de font8x8 (domaine public, même
+crédit), identifiants égaux aux points de code, régénérés par `examples/gen_default_font.rs`.
+« Font8x8 Tall 8×16 » en dérive comme avant. Un nouveau document les a ; un document existant
+garde sa police et les obtient en réappliquant la police intégrée (Fonts → Apply font), les
+caractères déjà posés étant conservés. La saisie au clavier d'un caractère présent dans la
+police le pose directement. Non retenu : grec, hiragana et autres familles de font8x8 ;
+extension de l'import TTF.
+
+**Contraintes et validation.** Aucune nouvelle dépendance ; aucun changement des formats
+`.asciitect` et `.asciifont` (seul le contenu de la police intégrée change). Compilation
+`wasm32-unknown-unknown` préservée : le fichier de préférences n'existe que sur le bureau.
+Rattacher à `verify.ps1` :
+
+- zoom : l'échelle des crans dans les deux sens et ses bornes, le rappel au cran le plus
+  proche, Ajuster à ½ et à ¼ et son plancher, le libellé de la barre, les poignées visibles
+  à Ajuster pour tout dessin qui tient à ¼, les options de texture (net en agrandissement,
+  lissé en réduction) ;
+- préférences : aller-retour texte ↔ valeurs, fichier absent, abîmé, de version future, clé
+  inconnue, valeur hors bornes, fins de ligne Windows et BOM, taille sous le minimum ;
+  application au lancement (grille, pelure, onglet, hauteur de timeline, export) et écriture
+  dans le fichier une seconde après un changement ; dossier retenu après un choix de fichier ;
+- police : nombre et plages de glyphes, identifiants, allure des blocs, trames, traits et
+  accents, dérivée 8×16, un ancien projet s'ouvre, réappliquer conserve les lettres.
 
 ## 11. Contraintes
 
