@@ -39,7 +39,7 @@ pub struct App {
     prefs: Preferences,
     /// Where the settings are written; `None` in tests and in the browser.
     prefs_file: Option<PathBuf>,
-    /// When the settings changed and are not written yet, in `ctx.input().time` seconds.
+    /// When the settings last changed, if they are not written yet, in `ctx.input().time` seconds.
     prefs_changed_at: Option<f64>,
     /// What the export dialog opens with.
     pub export_settings: ExportSettings,
@@ -169,7 +169,12 @@ impl App {
             onion: self.panels.animation.onion,
             looping: self.panels.animation.looping,
             animation_tab: self.panels.animation.active_tab,
-            timeline_height: self.panels.timeline_height.0,
+            // A collapsed window squeezes the panel: its height is not the person's choice.
+            timeline_height: if minimized {
+                self.prefs.timeline_height
+            } else {
+                self.panels.timeline_height.0
+            },
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
@@ -181,14 +186,11 @@ impl App {
     /// closes. A write that fails is retried at the next change: nobody is interrupted for
     /// a convenience file.
     fn remember(&mut self, ctx: &egui::Context) {
-        if let Some(settings) = self.dialog.as_ref().and_then(Dialog::export_settings) {
-            self.export_settings = settings;
-        }
         let now = ctx.input(|i| i.time);
         let current = self.current_preferences(ctx);
         if current != self.prefs {
             self.prefs = current;
-            self.prefs_changed_at.get_or_insert(now);
+            self.prefs_changed_at = Some(now);
         }
         let Some(changed_at) = self.prefs_changed_at else {
             return;
@@ -224,11 +226,16 @@ impl App {
                 self.panels.glyph_editor.modal(ui.ctx(), &mut self.editor);
             }
         }
-        if let Some(dialog) = &mut self.dialog
-            && let Some(answer) = dialogs::show(ui.ctx(), dialog)
-        {
-            self.dialog = None;
-            self.answer(answer);
+        if let Some(dialog) = &mut self.dialog {
+            let answer = dialogs::show(ui.ctx(), dialog);
+            // Taken before the dialog goes: a choice made in the frame that closes it counts.
+            if let Some(settings) = dialog.export_settings() {
+                self.export_settings = settings;
+            }
+            if let Some(answer) = answer {
+                self.dialog = None;
+                self.answer(answer);
+            }
         }
         self.remember(ui.ctx());
     }
