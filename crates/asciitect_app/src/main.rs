@@ -16,10 +16,9 @@ fn main() -> eframe::Result {
         }))
         .with_inner_size(placement.map_or(DEFAULT_WINDOW_SIZE, |placement| placement.size))
         .with_min_inner_size(asciitect_app::layout::MIN_WINDOW);
+    // The position is recorded but not restored: a screen unplugged since would leave the
+    // window out of sight with no visible way back, so the system places it.
     if let Some(placement) = placement {
-        if let Some(position) = placement.position {
-            viewport = viewport.with_position(position);
-        }
         viewport = viewport.with_maximized(placement.maximized);
     }
     let options = eframe::NativeOptions {

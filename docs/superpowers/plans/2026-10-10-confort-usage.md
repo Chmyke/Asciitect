@@ -1924,9 +1924,11 @@ aucun avertissement, compilation `wasm32-unknown-unknown` comprise.
 - Version web (lot 5) : WebGL1 n'accepte pas `generate_mipmap` sur une texture de taille
   quelconque ; à cadrer avec le repli de contexte.
 
-**Décision en attente de Mickaël.** Une position de fenêtre mémorisée sur un écran débranché
-rouvre la fenêtre hors de tout écran ; seul remède : supprimer `preferences.txt`. Garder la
-position (choix A1 du cadrage) en le sachant, ou ne restaurer que la taille et l'état maximisé.
+**Décision de Mickaël (2026-10-10, après la relecture d'ensemble).** Une position de fenêtre
+mémorisée sur un écran débranché rouvrirait la fenêtre hors de tout écran, seul remède :
+supprimer `preferences.txt`. Choix A1 : le lancement ne restaure que la taille et l'état
+maximisé ; la position reste notée dans le fichier (`window-position`) pour une restauration
+sécurisée plus tard. Appliqué dans `main.rs` après le verdict ci-dessus, re-vérifié.
 
 **À regarder à l'œil par Mickaël** (seul contrôle non automatisé) : le lissage à ½ et ¼ sur son
 vrai dessin et la netteté à 1× ; la fenêtre qui revient à sa place, sa taille et son état

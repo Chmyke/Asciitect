@@ -20,6 +20,7 @@ pub const DEFAULT_TIMELINE_HEIGHT: f32 = 210.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowPlacement {
     pub size: [f32; 2],
+    /// Recorded for a later, guarded restore; the launch does not apply it.
     pub position: Option<[f32; 2]>,
     pub maximized: bool,
 }

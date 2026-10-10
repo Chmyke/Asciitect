@@ -344,7 +344,9 @@ sans traitement particulier. Non retenu : fraction libre, réglage du lissage.
 **Préférences mémorisées.** Un fichier texte `preferences.txt` dans le dossier d'Asciitect de
 l'utilisateur (celui qui contient `recovery`), première ligne `asciitect-preferences 1`, puis
 une ligne `clé valeur` par réglage. Retenus : taille, position et état maximisé de la
-fenêtre ; grille ; fond transparent ; pelure d'oignon ; boucle de lecture ; onglet actif du
+fenêtre (décision du 2026-10-10 après relecture : la position est notée dans le fichier mais
+**pas restaurée** au lancement, Windows place la fenêtre ; une position mémorisée sur un écran
+débranché la rouvrirait hors de tout écran, sans remède visible) ; grille ; fond transparent ; pelure d'oignon ; boucle de lecture ; onglet actif du
 panneau droit ; hauteur de la timeline ; dernier dossier des dialogues de fichiers, un seul
 pour tous ; format, échelle et boucle du dialogue d'export. Jamais rien du document, ni la
 police, ni le zoom. Lu une fois au lancement ; écrit par l'écriture atomique existante une
