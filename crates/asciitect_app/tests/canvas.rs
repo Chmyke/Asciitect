@@ -2,6 +2,7 @@ mod common;
 
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
+use asciitect_app::view::{MAX_ZOOM, MIN_ZOOM};
 use asciitect_core::{Document, Font, Tool};
 use common::*;
 use eframe::egui::{
@@ -146,6 +147,22 @@ fn wheel(unit: MouseWheelUnit, delta: Vec2) -> Event {
         phase: TouchPhase::Move,
         modifiers: Modifiers::NONE,
     }
+}
+
+#[test]
+fn a_huge_wheel_travel_stops_at_the_ends_of_the_scale() {
+    let mut window = window();
+    let pos = cell_center(&window, 3, 2);
+    // Far beyond what `i64` holds: the step count saturates and must not be walked one by one.
+    // Frames are stepped, not run to idle: egui smooths such a travel for far too long.
+    let huge = |sign: f32| wheel(MouseWheelUnit::Line, vec2(0.0, sign * 1e30));
+    window.event(Event::PointerMoved(pos));
+    window.event(huge(1.0));
+    window.step();
+    assert_eq!(window.state().editor.view.zoom, MAX_ZOOM);
+    window.event(huge(-1.0));
+    window.step();
+    assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
 }
 
 #[test]

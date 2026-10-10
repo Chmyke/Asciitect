@@ -192,12 +192,17 @@ fn zoom_and_pan(
         let steps = ui.input(|i| wheel_steps(&i.events, &mut editor.wheel));
         if steps != 0 {
             let mut zoom = editor.view.zoom;
+            // The scale is short: stop at its end rather than walk every step of a huge travel.
             for _ in 0..steps.unsigned_abs() {
-                zoom = if steps > 0 {
+                let next = if steps > 0 {
                     view::zoom_in(zoom)
                 } else {
                     view::zoom_out(zoom)
                 };
+                if next == zoom {
+                    break;
+                }
+                zoom = next;
             }
             editor.view.zoom_to(zoom, pointer, area);
         }

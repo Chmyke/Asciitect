@@ -67,6 +67,8 @@ pub fn snap(zoom: f32) -> f32 {
     let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
     if zoom >= 1.0 {
         zoom.round()
+    } else if zoom >= 0.75 {
+        1.0
     } else if zoom >= 0.375 {
         0.5
     } else {
@@ -293,6 +295,8 @@ mod tests {
         assert_eq!(snap(2.4), 2.0);
         assert_eq!(snap(2.6), 3.0);
         assert_eq!(snap(0.7), 0.5);
+        assert_eq!(snap(0.74), 0.5);
+        assert_eq!(snap(0.8), 1.0);
         assert_eq!(snap(0.3), MIN_ZOOM);
         assert_eq!(snap(0.0), MIN_ZOOM);
         assert_eq!(snap(99.0), MAX_ZOOM);
