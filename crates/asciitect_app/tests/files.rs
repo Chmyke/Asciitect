@@ -216,7 +216,7 @@ fn export_writes_the_frame_at_the_chosen_scale() {
         },
     );
     click(&mut window, 2, 2);
-    press(&mut window, "Export PNG");
+    press(&mut window, "Export…");
     window.get_by_label("512 × 256 pixels");
     window.get_by_label("PNG preview");
     press(&mut window, "Export");
@@ -239,7 +239,7 @@ fn an_export_too_large_explains_and_writes_nothing() {
             ..Answers::default()
         },
     );
-    press(&mut window, "Export PNG");
+    press(&mut window, "Export…");
     window.get_by_label_contains("image is too large");
     window.get_by_label("PNG preview");
     assert!(

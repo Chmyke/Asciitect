@@ -95,7 +95,7 @@ impl Action {
             Self::Open => "Open",
             Self::Save => "Save",
             Self::SaveAs => "Save as",
-            Self::Export => "Export PNG",
+            Self::Export => "Export…",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Cut => "Cut",

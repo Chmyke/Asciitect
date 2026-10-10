@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use asciitect_io::{export_png, read_project, save_atomic, write_project};
+use asciitect_io::{export_png, read_project, save_atomic, save_bytes_atomic, write_project};
 
 use crate::editor::Editor;
 
 pub const PROJECT_EXTENSION: &str = "asciitect";
 pub const PNG_EXTENSION: &str = "png";
+pub const TEXT_EXTENSION: &str = "txt";
 
 /// Where files are chosen. The desktop asks with system dialogs; tests answer directly.
 pub trait Picker {
@@ -16,6 +17,9 @@ pub trait Picker {
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf>;
     fn save_png(&self, suggested_name: &str) -> Option<PathBuf>;
     fn save_gif(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+    fn save_text(&self, _suggested_name: &str) -> Option<PathBuf> {
         None
     }
     fn open_font(&self) -> Option<PathBuf> {
@@ -76,6 +80,13 @@ impl Picker for NativePicker {
             .add_filter("PNG image", &[PNG_EXTENSION])
             .save_file()
     }
+
+    fn save_text(&self, suggested_name: &str) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_file_name(format!("{suggested_name}.{TEXT_EXTENSION}"))
+            .add_filter("Plain text", &[TEXT_EXTENSION])
+            .save_file()
+    }
 }
 
 /// Adds `extension` when the chosen name has none.
@@ -92,8 +103,8 @@ fn about(path: &Path, error: impl std::fmt::Display) -> String {
 }
 
 impl Editor {
-    /// Saves the bytes used by the GIF preview without re-encoding the document.
-    pub fn export_gif_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    /// Writes an export through a temporary file. Never writes over a project.
+    fn write_export(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
         let is_project = path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION));
@@ -103,8 +114,14 @@ impl Editor {
         if is_project || is_current {
             return Err(about(path, "refusing to overwrite a project"));
         }
-        asciitect_io::save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
+        save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
     }
+
+    /// Saves the bytes used by the GIF preview without re-encoding the document.
+    pub fn export_gif_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.write_export(path, bytes)
+    }
+
     /// Reads a project. A file that cannot be read leaves nothing changed.
     pub fn open(path: &Path) -> Result<Editor, String> {
         let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;
@@ -123,17 +140,16 @@ impl Editor {
         Ok(())
     }
 
-    /// Writes the current frame as a PNG. Never writes over the project itself.
+    /// Saves the text shown by the export preview.
+    pub fn export_text(&self, path: &Path, text: &str) -> Result<(), String> {
+        self.write_export(path, text.as_bytes())
+    }
+
+    /// Writes the current frame as a PNG.
     pub fn export_png(&self, path: &Path, scale: u32) -> Result<(), String> {
-        if let Some(project) = &self.path
-            && let (Ok(a), Ok(b)) = (path.canonicalize(), project.canonicalize())
-            && a == b
-        {
-            return Err(about(path, "refusing to overwrite the project"));
-        }
         let doc = self.session.doc();
         let png = export_png(doc, self.session.frame(), scale).map_err(|e| e.to_string())?;
-        std::fs::write(path, png).map_err(|e| about(path, e))
+        self.write_export(path, &png)
     }
 }
 
@@ -186,6 +202,49 @@ mod tests {
                 .unwrap()
                 .starts_with("asciitect 1")
         );
+    }
+
+    #[test]
+    fn no_export_writes_over_a_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other.asciitect");
+        std::fs::write(&other, "original").unwrap();
+        let editor = Editor::blank(5, 3).unwrap();
+        for result in [
+            editor.export_png(&other, 1),
+            editor.export_gif_bytes(&other, b"GIF89a"),
+            editor.export_text(&other, "A\n"),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("refusing"), "{error}");
+            assert!(error.contains("other.asciitect"), "{error}");
+        }
+        assert_eq!(std::fs::read(&other).unwrap(), b"original");
+    }
+
+    #[test]
+    fn an_export_replaces_an_existing_file_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let editor = Editor::blank(5, 3).unwrap();
+        let png = dir.path().join("frame.png");
+        std::fs::write(&png, vec![7u8; 100_000]).unwrap();
+        editor.export_png(&png, 2).unwrap();
+        let expected = export_png(editor.session.doc(), 0, 2).unwrap();
+        assert_eq!(std::fs::read(&png).unwrap(), expected);
+        let text = dir.path().join("frame.txt");
+        std::fs::write(&text, "a much longer text than the new one").unwrap();
+        editor.export_text(&text, "A\n").unwrap();
+        assert_eq!(std::fs::read(&text).unwrap(), b"A\n");
+    }
+
+    #[test]
+    fn an_export_that_cannot_be_written_names_the_file_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let editor = Editor::blank(5, 3).unwrap();
+        let path = dir.path().join("missing").join("art.txt");
+        let error = editor.export_text(&path, "A\n").unwrap_err();
+        assert!(error.contains("art.txt"), "{error}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
