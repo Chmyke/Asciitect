@@ -58,7 +58,7 @@ moins probable. Chacune a son test dans la tâche indiquée.
 
 ---
 
-### Tâche 1 : la règle « une case → un caractère » dans le noyau
+### Task 1: la règle « une case → un caractère » dans le noyau
 
 **Fichiers :**
 - Créer : `crates/asciitect_core/src/plain_text.rs`
@@ -195,7 +195,7 @@ git commit -m "feat(core): one rule reads a cell as a plain character"
 
 ---
 
-### Tâche 2 : le texte d'une frame dans `asciitect_io`
+### Task 2: le texte d'une frame dans `asciitect_io`
 
 **Fichiers :**
 - Créer : `crates/asciitect_io/src/export_text.rs`
@@ -482,7 +482,7 @@ git commit -m "feat(io): export one frame as plain text"
 
 ---
 
-### Tâche 3 : une seule écriture protégée pour les trois formats
+### Task 3: une seule écriture protégée pour les trois formats
 
 **Fichiers :**
 - Modifier : `crates/asciitect_app/src/files.rs`
@@ -638,7 +638,7 @@ git commit -m "fix(app): every export writes through the protected path"
 
 ---
 
-### Tâche 4 : le format TXT dans le dialogue d'export
+### Task 4: le format TXT dans le dialogue d'export
 
 **Fichiers :**
 - Créer : `crates/asciitect_app/src/dialogs/text_export.rs`
@@ -1231,7 +1231,7 @@ git commit -m "feat(app): plain text format in the export dialog"
 
 ---
 
-### Tâche 5 : vérification du lot
+### Task 5: vérification du lot
 
 **Fichiers :**
 - Modifier : ce plan (section « État »).
