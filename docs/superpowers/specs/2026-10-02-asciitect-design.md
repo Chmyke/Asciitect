@@ -268,7 +268,8 @@ et le dit ; « exporter ce qu'on voit » reste le rôle du PNG et du GIF.
 - L'image courante, calques visibles fusionnés selon la règle de superposition du rendu.
 - Une ligne par rangée de la grille, de haut en bas.
 - Une case sans glyphe donne une espace ; un glyphe qui a un caractère donne ce caractère ;
-  un glyphe sans caractère donne `?`.
+  un glyphe sans caractère donne `?`. Un caractère de contrôle (saut de ligne, tabulation)
+  compte comme une absence de caractère : il casserait la grille.
 - Cette règle est celle de la copie d'une sélection en texte. Une seule fonction la porte,
   utilisée par la copie et par l'export : les deux ne peuvent pas diverger.
 - Les espaces de fin de ligne et les lignes vides de fin sont retirés. Les espaces et les
@@ -276,7 +277,8 @@ et le dit ; « exporter ce qu'on voit » reste le rôle du PNG et du GIF.
 - UTF-8 sans BOM, fins de ligne LF, un saut de ligne final. Un dessin vide donne un fichier
   vide.
 
-**Dialogue d'export.** Un troisième format, **Text**, à côté de PNG et GIF, en anglais :
+**Dialogue d'export.** Un troisième format, **TXT**, à côté de PNG et GIF, en anglais
+(« Text » nomme déjà l'outil de saisie) :
 
 - L'échelle et les dimensions en pixels ne s'affichent pas pour ce format.
 - Aperçu du texte exact qui sera écrit, en police à chasse fixe, défilable dans les deux
@@ -286,8 +288,9 @@ et le dit ; « exporter ce qu'on voit » reste le rôle du PNG et du GIF.
 - Quand des cases utilisent un glyphe sans caractère, un second avis en donne le nombre et
   rappelle qu'elles sont écrites `?`. Sans case concernée, cet avis n'apparaît pas.
 - Poids du fichier en octets, mesuré sur le texte préparé.
-- Le texte est préparé une fois à l'entrée dans le format ; Export enregistre ces mêmes
+- Le texte est préparé une fois, à l'ouverture du dialogue ; Export enregistre ces mêmes
   octets, sans nouvelle conversion.
+- Une image vide est signalée : le fichier serait vide.
 
 **Enregistrement.** Fichier `.txt`, nommé par défaut d'après le projet. L'écriture passe
 par un fichier temporaire puis un remplacement, et refuse d'écraser un projet (extension
@@ -295,7 +298,7 @@ par un fichier temporaire puis un remplacement, et refuse d'écraser un projet (
 
 **Correction rattachée (audit du 2026-10-10).** L'export PNG écrivait directement dans le
 fichier et ne refusait que le projet ouvert. PNG, GIF et texte passent désormais par la
-même écriture protégée. L'action et son infobulle s'appellent « Export », et non plus
+même écriture protégée. L'action et son infobulle s'appellent « Export… », et non plus
 « Export PNG ».
 
 **Version web.** Comme pour le GIF : la conversion compile pour `wasm32-unknown-unknown`,
@@ -317,7 +320,7 @@ changement du format de projet. Rattacher à `verify.ps1` :
   vide, un caractère hors ASCII, l'absence de retour chariot et de BOM ;
 - le nombre de cases sans caractère ;
 - la copie de sélection et l'export donnent le même texte pour les mêmes cases ;
-- par l'interface : le format Text affiche l'aperçu et les avis, l'avis chiffré n'apparaît
+- par l'interface : le format TXT affiche l'aperçu et les avis, l'avis chiffré n'apparaît
   que s'il y a lieu, le fichier enregistré contient exactement le texte de l'aperçu ;
 - pour les trois formats : refus d'écraser un projet, et un fichier déjà présent reste
   intact quand l'export est refusé.
