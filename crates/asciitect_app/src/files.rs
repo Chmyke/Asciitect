@@ -223,6 +223,24 @@ mod tests {
     }
 
     #[test]
+    fn no_export_writes_over_the_open_project_whatever_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.txt");
+        let mut editor = Editor::blank(5, 3).unwrap();
+        editor.save(&path).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        for result in [
+            editor.export_png(&path, 1),
+            editor.export_gif_bytes(&path, b"GIF89a"),
+            editor.export_text(&path, "A\n"),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("refusing"), "{error}");
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    }
+
+    #[test]
     fn an_export_replaces_an_existing_file_whole() {
         let dir = tempfile::tempdir().unwrap();
         let editor = Editor::blank(5, 3).unwrap();
