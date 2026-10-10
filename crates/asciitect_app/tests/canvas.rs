@@ -2,7 +2,7 @@ mod common;
 
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
-use asciitect_app::view::{MAX_ZOOM, MIN_ZOOM};
+use asciitect_app::view::{self, MAX_ZOOM, MIN_ZOOM};
 use asciitect_core::{Document, Font, Tool};
 use common::*;
 use eframe::egui::{
@@ -163,6 +163,20 @@ fn a_huge_wheel_travel_stops_at_the_ends_of_the_scale() {
     window.event(huge(-1.0));
     window.step();
     assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
+}
+
+#[test]
+fn the_wheel_zooms_out_below_one_and_stops_at_a_quarter() {
+    let mut window = window();
+    let pos = cell_center(&window, 3, 2);
+    send(&mut window, [Event::PointerMoved(pos)]);
+    let mut expected = window.state().editor.view.zoom;
+    for _ in 0..40 {
+        send(&mut window, [wheel(MouseWheelUnit::Line, vec2(0.0, -1.0))]);
+        expected = view::zoom_out(expected);
+        assert_eq!(window.state().editor.view.zoom, expected);
+    }
+    assert_eq!(window.state().editor.view.zoom, view::MIN_ZOOM);
 }
 
 #[test]

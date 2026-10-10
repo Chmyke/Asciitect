@@ -4,8 +4,8 @@ use asciitect_core::Dirty;
 use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, WidgetType,
-    pos2,
+    Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
+    Vec2, WidgetInfo, WidgetType, pos2,
 };
 
 use crate::editor::Editor;
@@ -15,6 +15,14 @@ use crate::{resize, theme};
 
 /// Shown instead of a canvas whose image would not fit on the graphics card.
 pub const TOO_LARGE: &str = "This canvas is too large to display. It can still be saved.";
+
+/// Crisp pixels when the image is enlarged, averaged pixels when it is reduced below 1:1.
+pub const CANVAS_TEXTURE: TextureOptions = TextureOptions {
+    magnification: TextureFilter::Nearest,
+    minification: TextureFilter::Linear,
+    wrap_mode: TextureWrapMode::ClampToEdge,
+    mipmap_mode: Some(TextureFilter::Linear),
+};
 
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
@@ -55,7 +63,7 @@ impl Surface {
                 self.onion_key = Some(key);
                 self.onion_texture = crate::animation::onion_image(doc, editor.session.frame())
                     .map(|image| {
-                        ctx.load_texture("onion-skin", color_image(&image), TextureOptions::NEAREST)
+                        ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE)
                     });
             }
         } else {
@@ -64,17 +72,17 @@ impl Surface {
         }
         match update_for(doc, editor.session.frame(), dirty) {
             Some(Update::Full(image)) => match &mut self.texture {
-                Some(texture) => texture.set(color_image(&image), TextureOptions::NEAREST),
+                Some(texture) => texture.set(color_image(&image), CANVAS_TEXTURE),
                 None => {
                     let image = color_image(&image);
-                    let texture = ctx.load_texture("canvas", image, TextureOptions::NEAREST);
+                    let texture = ctx.load_texture("canvas", image, CANVAS_TEXTURE);
                     self.texture = Some(texture);
                 }
             },
             Some(Update::Patch { x, y, image }) => {
                 if let Some(texture) = &mut self.texture {
                     let at = [x as usize, y as usize];
-                    texture.set_partial(at, color_image(&image), TextureOptions::NEAREST);
+                    texture.set_partial(at, color_image(&image), CANVAS_TEXTURE);
                 }
             }
             Some(Update::Patches(patches)) => {
@@ -83,7 +91,7 @@ impl Surface {
                         texture.set_partial(
                             [patch.x as usize, patch.y as usize],
                             color_image(&patch.image),
-                            TextureOptions::NEAREST,
+                            CANVAS_TEXTURE,
                         );
                     }
                 }
@@ -343,6 +351,16 @@ mod tests {
             .collect();
         delta.clear();
         found
+    }
+
+    #[test]
+    fn the_canvas_is_crisp_when_enlarged_and_smooth_when_reduced() {
+        assert_eq!(CANVAS_TEXTURE.magnification, TextureFilter::Nearest);
+        assert_eq!(CANVAS_TEXTURE.minification, TextureFilter::Linear);
+        assert!(
+            CANVAS_TEXTURE.mipmap_mode.is_some(),
+            "a quarter-size view averages four pixels per side, not two"
+        );
     }
 
     #[test]

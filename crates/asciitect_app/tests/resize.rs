@@ -330,6 +330,19 @@ fn every_handle_exists_at_the_fit_zoom() {
 }
 
 #[test]
+fn a_drawing_that_overflows_even_at_a_quarter_still_shows_and_zooms() {
+    let mut app = App::new();
+    // 1600 pixels wide: more than four times the smallest canvas area.
+    app.editor = Editor::blank(200, 10).unwrap();
+    let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    press(&mut window, Action::ZoomFit.label());
+    assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
+    assert!(window.query_by_label(TOO_LARGE).is_none());
+    press(&mut window, Action::ZoomIn.label());
+    assert_eq!(window.state().editor.view.zoom, 0.5);
+}
+
+#[test]
 fn the_handles_are_inert_while_the_size_panel_is_open() {
     let mut window = roomy();
     assert_eq!(handles_shown(&window), 8);

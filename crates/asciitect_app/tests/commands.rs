@@ -1,5 +1,8 @@
 mod common;
 
+use asciitect_app::App;
+use asciitect_app::editor::Editor;
+use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Tool;
 use common::*;
 use eframe::egui::accesskit::Role;
@@ -179,6 +182,33 @@ fn the_zoom_follows_its_buttons_and_keys() {
     key(&mut window, Key::Equals);
     press(&mut window, "Fit to window");
     assert_eq!(window.state().editor.view.zoom, fitted);
+}
+
+#[test]
+fn fit_goes_below_one_for_a_wide_drawing_and_the_bar_names_the_fraction() {
+    for (cols, expected, label) in [(150, 0.5, "½×"), (250, MIN_ZOOM, "¼×")] {
+        let mut app = App::new();
+        app.editor = Editor::blank(cols, 10).unwrap();
+        let mut window = window_of(app);
+        press(&mut window, "Fit to window");
+        assert_eq!(window.state().editor.view.zoom, expected, "{cols} columns");
+        window.get_by_label(label);
+    }
+}
+
+#[test]
+fn zooming_in_from_a_quarter_climbs_through_a_half_to_one() {
+    let mut app = App::new();
+    app.editor = Editor::blank(250, 10).unwrap();
+    let mut window = window_of(app);
+    press(&mut window, "Fit to window");
+    press(&mut window, "Zoom in");
+    assert_eq!(window.state().editor.view.zoom, 0.5);
+    press(&mut window, "Zoom in");
+    assert_eq!(window.state().editor.view.zoom, 1.0);
+    window.get_by_label("1×");
+    key(&mut window, Key::Minus);
+    assert_eq!(window.state().editor.view.zoom, 0.5);
 }
 
 #[test]
