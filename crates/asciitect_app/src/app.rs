@@ -146,6 +146,9 @@ impl App {
 
     /// The settings as they are now, the window included.
     fn current_preferences(&self, ctx: &egui::Context) -> Preferences {
+        // The system reports the window in points scaled by the interface zoom; the next launch
+        // asks for it in points at the native scale.
+        let zoom = ctx.zoom_factor();
         let (minimized, maximized, size, position) = ctx.input(|i| {
             let viewport = i.viewport();
             (
@@ -153,8 +156,10 @@ impl App {
                 viewport.maximized.unwrap_or(false),
                 viewport
                     .inner_rect
-                    .map(|rect| [rect.width(), rect.height()]),
-                viewport.outer_rect.map(|rect| [rect.min.x, rect.min.y]),
+                    .map(|rect| [rect.width() * zoom, rect.height() * zoom]),
+                viewport
+                    .outer_rect
+                    .map(|rect| [rect.min.x * zoom, rect.min.y * zoom]),
             )
         });
         let window = preferences::observe(self.prefs.window, minimized, maximized, size, position);
@@ -402,6 +407,19 @@ impl App {
         }
     }
 
+    /// Shows another document; the backup of the previous one is out of date. The person's
+    /// animation choices carry over, the rest starts afresh.
+    fn replace_editor(&mut self, editor: Editor) {
+        self.editor = editor;
+        self.panels.animation = self.panels.animation.for_new_document();
+        self.panels.fonts = crate::fonts::FontPanel::default();
+        self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(autosave) = &mut self.autosave {
+            autosave.document_replaced();
+        }
+    }
+
     fn fail(&mut self, message: String) {
         self.dialog = Some(Dialog::Error(message));
     }
@@ -538,17 +556,6 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
 
-    /// Shows another document; the backup of the previous one is out of date.
-    fn replace_editor(&mut self, editor: Editor) {
-        self.editor = editor;
-        self.panels.animation = crate::animation::AnimationPanel::default();
-        self.panels.fonts = crate::fonts::FontPanel::default();
-        self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
-        if let Some(autosave) = &mut self.autosave {
-            autosave.document_replaced();
-        }
-    }
-
     fn forget_backup(&mut self) {
         if let Some(autosave) = &mut self.autosave {
             // Closing anyway: a backup that cannot be removed is offered next time.
@@ -644,13 +651,6 @@ impl App {
 #[cfg(target_arch = "wasm32")]
 impl App {
     fn backup(&mut self, _ctx: &egui::Context) {}
-
-    fn replace_editor(&mut self, editor: Editor) {
-        self.editor = editor;
-        self.panels.animation = crate::animation::AnimationPanel::default();
-        self.panels.fonts = crate::fonts::FontPanel::default();
-        self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
-    }
 
     fn forget_backup(&mut self) {}
 

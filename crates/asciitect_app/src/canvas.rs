@@ -338,8 +338,9 @@ fn paint(
 mod tests {
     use super::*;
 
-    /// Takes the canvas texture changes egui would send to the graphics card.
-    fn uploads(ctx: &egui::Context) -> Vec<(Option<[usize; 2]>, [usize; 2])> {
+    /// Takes the canvas texture changes egui would send to the graphics card, with the
+    /// filters each one asks for.
+    fn deltas(ctx: &egui::Context) -> Vec<(Option<[usize; 2]>, [usize; 2], TextureOptions)> {
         let mut delta = ctx.tex_manager().write().take_delta();
         let found = delta
             .set
@@ -347,10 +348,18 @@ mod tests {
             // The default texture holds egui's own font.
             .filter(|(id, _)| **id != egui::TextureId::default())
             .flat_map(|(_, images)| images.iter())
-            .map(|image| (image.pos, image.image.size()))
+            .map(|image| (image.pos, image.image.size(), image.options))
             .collect();
         delta.clear();
         found
+    }
+
+    /// The same changes without their filters.
+    fn uploads(ctx: &egui::Context) -> Vec<(Option<[usize; 2]>, [usize; 2])> {
+        deltas(ctx)
+            .into_iter()
+            .map(|(pos, size, _)| (pos, size))
+            .collect()
     }
 
     #[test]
@@ -369,11 +378,12 @@ mod tests {
         let mut editor = Editor::blank(6, 4).unwrap();
         let mut surface = Surface::default();
         assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 32)));
-        assert_eq!(uploads(&ctx), vec![(None, [48, 32])]);
+        // Every upload carries the filters again: the graphics card re-applies them each time.
+        assert_eq!(deltas(&ctx), vec![(None, [48, 32], CANVAS_TEXTURE)]);
         editor.session.pointer_down(2, 1);
         editor.session.pointer_up(2, 1);
         surface.sync(&ctx, &mut editor);
-        assert_eq!(uploads(&ctx), vec![(Some([16, 8]), [8, 8])]);
+        assert_eq!(deltas(&ctx), vec![(Some([16, 8]), [8, 8], CANVAS_TEXTURE)]);
         surface.sync(&ctx, &mut editor);
         assert_eq!(uploads(&ctx), vec![], "nothing changed");
     }

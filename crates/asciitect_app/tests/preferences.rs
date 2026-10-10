@@ -2,18 +2,61 @@
 
 mod common;
 
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
 use asciitect_app::App;
 use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
-use asciitect_app::preferences::{self, Preferences};
+use asciitect_app::files::Picker;
+use asciitect_app::preferences::{self, Preferences, WindowPlacement};
 use common::*;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, ViewportEvent, ViewportId, vec2};
+use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
     window.get_by_role_and_label(Role::Button, label).click();
     window.run();
+}
+
+/// What the system reports about the window, as the running window would.
+fn report_window(window: &mut Window, inner: Rect, outer: Rect, maximized: bool) {
+    let viewport = window
+        .input_mut()
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default();
+    viewport.inner_rect = Some(inner);
+    viewport.outer_rect = Some(outer);
+    viewport.maximized = Some(maximized);
+}
+
+/// A picker that only remembers its folder; the test keeps a handle on that folder.
+#[derive(Clone, Default)]
+struct Folder(Rc<RefCell<Option<PathBuf>>>);
+
+impl Picker for Folder {
+    fn open_project(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn save_png(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn directory(&self) -> Option<PathBuf> {
+        self.0.borrow().clone()
+    }
+
+    fn remember_directory(&self, dir: &Path) {
+        *self.0.borrow_mut() = Some(dir.to_path_buf());
+    }
 }
 
 fn remembered() -> Preferences {
@@ -224,4 +267,116 @@ fn a_minimized_window_keeps_the_remembered_timeline_height() {
         "the screen should squeeze the panel for this test to mean anything"
     );
     assert_eq!(preferences::load(&file).timeline_height, 300.0);
+}
+
+#[test]
+fn a_new_document_keeps_the_remembered_animation_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    preferences::store(&file, &remembered()).unwrap();
+    let mut app = App::new().with_preferences(remembered(), Some(file.clone()));
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app);
+    press(&mut window, "New");
+    press(&mut window, "Create");
+    let animation = &window.state().panels.animation;
+    assert!(animation.onion, "onion skin stays on");
+    assert!(!animation.looping, "looping stays off");
+    assert!(animation.active_tab, "the animation tab stays in front");
+    wait_for_the_write(&mut window);
+    let stored = preferences::load(&file);
+    assert!(
+        stored.onion && !stored.looping && stored.animation_tab,
+        "{stored:?}"
+    );
+}
+
+#[test]
+fn the_window_placement_comes_from_the_inner_and_outer_rects() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new().with_preferences(Preferences::default(), Some(file.clone()));
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app);
+    // The frame around the window makes the outer rect larger and start up and to the left.
+    report_window(
+        &mut window,
+        Rect::from_min_size(pos2(120.0, 80.0), vec2(1000.0, 700.0)),
+        Rect::from_min_size(pos2(110.0, 50.0), vec2(1016.0, 739.0)),
+        false,
+    );
+    wait_for_the_write(&mut window);
+    let normal = WindowPlacement {
+        size: [1000.0, 700.0],
+        position: Some([110.0, 50.0]),
+        maximized: false,
+    };
+    assert_eq!(preferences::load(&file).window, Some(normal));
+    // Maximized, the rects are the screen's: only the flag changes.
+    report_window(
+        &mut window,
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1040.0)),
+        Rect::from_min_size(pos2(-8.0, -8.0), vec2(1936.0, 1056.0)),
+        true,
+    );
+    wait_for_the_write(&mut window);
+    let maximized = WindowPlacement {
+        maximized: true,
+        ..normal
+    };
+    assert_eq!(preferences::load(&file).window, Some(maximized));
+}
+
+#[test]
+fn the_window_placement_is_stored_without_the_interface_zoom() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new().with_preferences(Preferences::default(), Some(file.clone()));
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app);
+    // Ctrl + zooms the interface; the system then reports the rects in zoomed points.
+    window.ctx.set_zoom_factor(2.0);
+    window.step();
+    report_window(
+        &mut window,
+        Rect::from_min_size(pos2(60.0, 40.0), vec2(500.0, 350.0)),
+        Rect::from_min_size(pos2(55.0, 25.0), vec2(508.0, 369.5)),
+        false,
+    );
+    wait_for_the_write(&mut window);
+    assert_eq!(
+        preferences::load(&file).window,
+        Some(WindowPlacement {
+            size: [1000.0, 700.0],
+            position: Some([110.0, 50.0]),
+            maximized: false,
+        })
+    );
+}
+
+#[test]
+fn the_dialog_folder_goes_to_the_picker_and_back_to_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let remembered_dir = dir.path().join("sketches");
+    let chosen_dir = dir.path().join("exports");
+    let folder = Folder::default();
+    let mut app = App::new();
+    app.picker = Box::new(folder.clone());
+    let prefs = Preferences {
+        last_dir: Some(remembered_dir.clone()),
+        ..Preferences::default()
+    };
+    let mut app = app.with_preferences(prefs, Some(file.clone()));
+    assert_eq!(
+        folder.directory(),
+        Some(remembered_dir),
+        "the picker opens where the last run ended"
+    );
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app);
+    // A file chosen somewhere else moves the folder the dialogs open in.
+    folder.remember_directory(&chosen_dir);
+    wait_for_the_write(&mut window);
+    assert_eq!(preferences::load(&file).last_dir, Some(chosen_dir));
 }

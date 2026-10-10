@@ -35,7 +35,30 @@ mod tests {
     use std::ops::Range;
 
     use super::*;
-    use asciitect_core::GlyphId;
+    use crate::{read_project, write_project};
+    use asciitect_core::{Cell, ColorId, Document, GlyphId, Ink, Session, cell_char};
+
+    /// A drawing made before the font grew: printable ASCII only, with an `A` in its first cell.
+    fn older_drawing() -> Document {
+        let mut older = Font::new(8, 8).unwrap();
+        for glyph in default_font().glyphs().iter().filter(|g| g.id().0 <= 0x7e) {
+            older
+                .insert(glyph.id(), glyph.ch(), glyph.bits().to_vec())
+                .unwrap();
+        }
+        assert_eq!(older.glyphs().len(), 95);
+        let a = older.by_char('A').unwrap();
+        let mut doc = Document::new(4, 1, older).unwrap();
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: a,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
+        doc
+    }
 
     #[test]
     fn the_credit_names_the_source_of_the_font() {
@@ -87,15 +110,27 @@ mod tests {
     #[test]
     fn the_drawing_glyphs_look_like_what_they_name() {
         let font = default_font();
-        let lit = |ch: char| {
+        let lit_in = |ch: char, xs: Range<u32>, ys: Range<u32>| {
             let id = font.by_char(ch).unwrap();
-            (0..8)
-                .flat_map(|y| (0..8).map(move |x| (x, y)))
+            ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
                 .filter(|&(x, y)| font.pixel(id, x, y))
                 .count()
         };
+        let lit = |ch: char| lit_in(ch, 0..8, 0..8);
         assert_eq!(lit('█'), 64, "full block");
         assert_eq!(lit('▀'), 32, "upper half block");
+        assert_eq!(
+            lit_in('▀', 0..8, 0..4),
+            32,
+            "the upper half is the top rows"
+        );
+        assert_eq!(lit_in('▀', 0..8, 4..8), 0);
+        assert_eq!(
+            lit_in('▌', 0..4, 0..8),
+            32,
+            "the left half is the left columns"
+        );
+        assert_eq!(lit_in('▌', 4..8, 0..8), 0);
         assert!(
             lit('░') < lit('▒') && lit('▒') < lit('▓'),
             "shades get denser"
@@ -117,26 +152,7 @@ mod tests {
 
     #[test]
     fn reapplying_the_built_in_font_keeps_the_letters_of_an_older_drawing() {
-        use asciitect_core::{Cell, ColorId, Document, Ink, Session, cell_char};
-        // The font a project made before this lot carries: printable ASCII only.
-        let mut older = Font::new(8, 8).unwrap();
-        for glyph in default_font().glyphs().iter().filter(|g| g.id().0 <= 0x7e) {
-            older
-                .insert(glyph.id(), glyph.ch(), glyph.bits().to_vec())
-                .unwrap();
-        }
-        assert_eq!(older.glyphs().len(), 95);
-        let a = older.by_char('A').unwrap();
-        let mut doc = Document::new(4, 1, older).unwrap();
-        let cell = Cell {
-            ink: Some(Ink {
-                glyph: a,
-                fg: ColorId(0),
-            }),
-            bg: None,
-        };
-        doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
-        let mut session = Session::new(doc);
+        let mut session = Session::new(older_drawing());
         session.use_font(default_font()).unwrap();
         let doc = session.doc();
         let relit = doc.flatten_cell(0, 0, 0).unwrap();
@@ -145,6 +161,19 @@ mod tests {
             doc.font.by_char('█').is_some(),
             "the blocks are now available"
         );
+    }
+
+    #[test]
+    fn an_older_project_opens_with_the_font_it_carries() {
+        let doc = read_project(&write_project(&older_drawing())).unwrap();
+        assert_eq!(
+            doc.font.glyphs().len(),
+            95,
+            "the built-in font does not leak in"
+        );
+        assert!(doc.font.by_char('█').is_none());
+        let cell = doc.flatten_cell(0, 0, 0).unwrap();
+        assert_eq!(cell_char(&doc.font, cell), Some('A'));
     }
 
     #[test]

@@ -30,6 +30,17 @@ impl Default for AnimationPanel {
     }
 }
 impl AnimationPanel {
+    /// A fresh panel for another document that keeps the person's own choices: the tab,
+    /// onion skin and looping.
+    pub fn for_new_document(&self) -> Self {
+        Self {
+            active_tab: self.active_tab,
+            onion: self.onion,
+            looping: self.looping,
+            ..Self::default()
+        }
+    }
+
     pub fn tick(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         if editor.session.revision() != self.revision {
             self.playback.stop();
