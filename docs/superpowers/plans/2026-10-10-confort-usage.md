@@ -1841,7 +1841,7 @@ git commit -m "feat(io): built-in font gains Latin-1, box drawing and block elem
 **Fichiers :**
 - Modifier : ce plan (section « État »).
 
-- [ ] **Étape 1 : lancer la commande qui fait autorité**
+- [x] **Étape 1 : lancer la commande qui fait autorité**
 
 Depuis l'outil PowerShell :
 
@@ -1852,7 +1852,7 @@ cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\micka\Deskt
 Attendu : la dernière ligne est `PASS`. Compter environ six minutes. Si le formatage échoue,
 lancer `cargo fmt --all` par la forme de commande des contraintes globales, puis relancer.
 
-- [ ] **Étape 2 : noter le verdict**
+- [x] **Étape 2 : noter le verdict**
 
 Ajouter à la fin de ce plan une section `## État` : la date, le verdict de `verify.ps1`, le
 nombre de tests (477 avant le lot), les arbitrages pris en route et ce qui reste à regarder à
@@ -1861,9 +1861,76 @@ la grille à ¼, la fenêtre qui revient à sa place après fermeture (y compris
 planche de 351 glyphes et ses infobulles pour les caractères que la police de l'interface
 peut ne pas avoir.
 
-- [ ] **Étape 3 : commit**
+- [x] **Étape 3 : commit**
 
 ```bash
 git add docs/superpowers/plans/2026-10-10-confort-usage.md
 git commit -m "docs: record the comfort lot verdict"
 ```
+
+## État
+
+2026-10-10 (soir) : les cinq tâches de code sont livrées sur la branche `confort-usage`
+(`5cb528d`, `043af1a`, `72fb382`, `31eea30`, `ff5d061`, `d1d5913`, `a6cd592`), chacune relue par
+un relecteur indépendant (deux rondes de correction, tâches 1 et 4), puis la branche relue
+d'ensemble et corrigée en une vague (`388bcfd`), re-relue. `verify.ps1` → **PASS** observé par
+le contrôleur sur `388bcfd` : 514 tests réussis (477 avant le lot), aucun échec, aucun ignoré,
+aucun avertissement, compilation `wasm32-unknown-unknown` comprise.
+
+**Ce que les relectures ont changé.**
+
+- Tâche 1 : le rappel au cran le plus proche oubliait l'intervalle [0,75 ; 1) (le code du plan
+  était faux : 0,9 donnait ½) ; corrigé et épinglé. La boucle de la molette est bornée (un
+  delta saturé aurait tourné ~9·10¹⁸ fois) ; un test d'interface le pince.
+- Tâche 4 : le délai d'écriture était compté depuis le premier changement non écrit, pas le
+  dernier (code du plan faux) ; corrigé, test à deux changements. Les choix du dialogue d'export
+  sont copiés avant la fermeture du dialogue. La hauteur de timeline n'est pas relue quand la
+  fenêtre est réduite. Test d'écriture immédiate à la fermeture.
+- Relecture d'ensemble : **défaut transversal** — Nouveau, Ouvrir et Récupérer reconstruisaient
+  le panneau Animation et remettaient à zéro pelure d'oignon, boucle et onglet, puis
+  l'écrivaient dans le fichier. `AnimationPanel::for_new_document` conserve les trois ;
+  `replace_editor` n'a plus qu'une copie. Ajoutés : tests de bout en bout de la fenêtre
+  (rects → fichier), du dossier des dialogues (dans les deux sens), des options de texture à
+  chaque envoi ; le facteur de zoom d'interface (Ctrl + / −) est appliqué à la taille et à la
+  position mémorisées ; orientation des demi-blocs épinglée ; un projet à 95 glyphes relu
+  garde sa police.
+
+**Arbitrages pris en route.**
+
+| Arbitrage | Raison | Coût si c'est faux |
+|---|---|---|
+| Les dessins de 300 colonnes des tests deviennent 250 colonnes | 2 400 px dépassent la limite de texture du harnais (2 048) ; 2 000 px forcent toujours le cran ¼ | Le plancher est couvert par un dessin un peu plus petit |
+| Police : les points de code latin-1 viennent de la position dans la table, pas de l'étiquette | font8x8 0.3.1 étiquette trois entrées U+00B2 (il faut B2, B3, B4) ; les tables cadres et blocs sont justes | Un futur font8x8 corrigé rendrait le contournement inutile, pas faux |
+| Le test CLI lit le nombre de glyphes depuis `default_font()` | Il codait « 95 glyph(s) » en dur | Il ne détecte plus un mauvais compte ; `builtin.rs` le fait |
+| Garde « réduite » sur la hauteur de timeline conservée | Lecture d'egui-winit : une vraie réduction ne rétrécit sans doute pas le panneau ; la garde ne coûte qu'une condition | Une branche morte |
+| Dernier résidu parqué : pas de test du rect de fenêtre mémorisé pendant la réduction | La règle `observe` a son test unitaire et le test de timeline exerce la même lecture de `minimized` | Un champ interverti à `app.rs` passerait inaperçu jusqu'à la recette à l'œil |
+| Écriture des préférences silencieuse en cas d'échec, retentée au prochain changement | Fichier de confort : personne n'est interrompu | Un dossier illisible n'est jamais signalé |
+| Sonnet pour réaliser et relire (relecture d'ensemble comprise), haiku pour les re-relectures | Consigne de Mickaël pour ce projet | Une relecture d'ensemble moins fine |
+| Travail dans l'arbre principal sur la branche, commits à chemins nommés | Une autre session écrit dans `docs/maquettes/` | Aucun fichier étranger n'a été ajouté |
+
+**Reporté, sans urgence** (détail dans le registre SDD, supprimé après fusion).
+
+- Cycle de dépendance `layout` ↔ `preferences` et valeurs par défaut d'export en double : à
+  résoudre quand le lot 5 extraira la logique d'attente d'écriture de `App` vers un type pur,
+  partagé avec la mémoire du navigateur.
+- `wheel_steps` additionne des `i64` saturés : deux événements saturés dans une image débordent
+  (panique en debug) ; cas pathologique.
+- Tests : `run()` non bornés dans le test à deux changements (marges tenues) ; `run_steps(3)` ;
+  la fermeture `snap` masque `pub fn snap` ; `==` flottant dans `zoom_label` ; quelques sondes
+  manquantes du fichier de préférences (clés mélangées, bornes 1 et 64, octets non UTF-8).
+- U+00A0 et U+00AD sont des tuiles vides de la planche ; l'export texte les écrirait tels quels.
+- La grille se cache sous 6 points par case : le bouton Grid ne fait rien à ½ et ¼.
+- Coût de la régénération des mipmaps à chaque trait : non mesuré.
+- Version web (lot 5) : WebGL1 n'accepte pas `generate_mipmap` sur une texture de taille
+  quelconque ; à cadrer avec le repli de contexte.
+
+**Décision en attente de Mickaël.** Une position de fenêtre mémorisée sur un écran débranché
+rouvre la fenêtre hors de tout écran ; seul remède : supprimer `preferences.txt`. Garder la
+position (choix A1 du cadrage) en le sachant, ou ne restaurer que la taille et l'état maximisé.
+
+**À regarder à l'œil par Mickaël** (seul contrôle non automatisé) : le lissage à ½ et ¼ sur son
+vrai dessin et la netteté à 1× ; la fenêtre qui revient à sa place, sa taille et son état
+maximisé après fermeture (puis réduite et restaurée : la timeline garde sa hauteur) ; le dossier
+des dialogues ; la planche de 351 glyphes, ses infobulles pour les caractères que la police de
+l'interface n'a pas, la saisie directe de `é` ; Fonts → Font8x8 → Apply font sur son dessin du
+2026-10-10 pour y gagner les blocs ; la fluidité d'un grand canevas pendant un trait (mipmaps).
