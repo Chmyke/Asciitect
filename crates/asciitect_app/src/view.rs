@@ -2,16 +2,19 @@
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
+/// Smallest zoom, in screen pixels per image pixel: a quarter of the real size.
+pub const MIN_ZOOM: f32 = 0.25;
+
 /// Largest zoom, in screen pixels per image pixel.
-pub const MAX_ZOOM: u32 = 32;
+pub const MAX_ZOOM: f32 = 32.0;
 
 /// How much of the image panning must leave in sight, in points.
 const KEEP_VISIBLE: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
-    /// Screen pixels per image pixel, 1 to `MAX_ZOOM`.
-    pub zoom: u32,
+    /// Screen pixels per image pixel: `MIN_ZOOM`, a half, then whole numbers up to `MAX_ZOOM`.
+    pub zoom: f32,
     /// Offset of the image center from the center of the canvas area, in points.
     pub pan: Vec2,
 }
@@ -19,7 +22,7 @@ pub struct View {
 impl Default for View {
     fn default() -> Self {
         Self {
-            zoom: 1,
+            zoom: 1.0,
             pan: Vec2::ZERO,
         }
     }
@@ -28,7 +31,7 @@ impl Default for View {
 impl View {
     /// Where the image is drawn. `image_px` is its size in image pixels.
     pub fn image_rect(&self, area: Rect, image_px: Vec2, pixels_per_point: f32) -> Rect {
-        let size = image_px * (self.zoom as f32 / pixels_per_point);
+        let size = image_px * (self.zoom / pixels_per_point);
         let min = area.center() + self.pan - size * 0.5;
         // Snapped to a screen pixel so the nearest-neighbor image stays crisp.
         let snap = |value: f32| (value * pixels_per_point).round() / pixels_per_point;
@@ -36,33 +39,83 @@ impl View {
     }
 
     /// Changes the zoom and keeps the image point under `anchor` where it is.
-    pub fn zoom_to(&mut self, zoom: u32, anchor: Pos2, area: Rect) {
-        let zoom = zoom.clamp(1, MAX_ZOOM);
-        let ratio = zoom as f32 / self.zoom as f32;
+    pub fn zoom_to(&mut self, zoom: f32, anchor: Pos2, area: Rect) {
+        let zoom = snap(zoom);
+        let ratio = zoom / self.zoom;
         let from_center = anchor - area.center();
         self.pan = from_center - (from_center - self.pan) * ratio;
         self.zoom = zoom;
     }
 
     /// Changes the zoom around the center of the canvas area.
-    pub fn zoom_centered(&mut self, zoom: u32) {
-        let zoom = zoom.clamp(1, MAX_ZOOM);
-        self.pan *= zoom as f32 / self.zoom as f32;
+    pub fn zoom_centered(&mut self, zoom: f32) {
+        let zoom = snap(zoom);
+        self.pan *= zoom / self.zoom;
         self.zoom = zoom;
     }
 
     /// Keeps part of the image in sight.
     pub fn clamp_pan(&mut self, area: Vec2, image_px: Vec2, pixels_per_point: f32) {
-        let size = image_px * (self.zoom as f32 / pixels_per_point);
+        let size = image_px * (self.zoom / pixels_per_point);
         let bound = ((size + area) * 0.5 - Vec2::splat(KEEP_VISIBLE)).max(Vec2::ZERO);
         self.pan = self.pan.clamp(-bound, bound);
     }
 }
 
-/// The largest zoom that shows the whole image, at least 1.
-pub fn fit(area: Vec2, image_px: Vec2, pixels_per_point: f32) -> u32 {
-    let zoom = (area.x * pixels_per_point / image_px.x).min(area.y * pixels_per_point / image_px.y);
-    (zoom.floor() as u32).clamp(1, MAX_ZOOM)
+/// The nearest step of the zoom scale: a quarter, a half, then whole numbers.
+pub fn snap(zoom: f32) -> f32 {
+    let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+    if zoom >= 1.0 {
+        zoom.round()
+    } else if zoom >= 0.375 {
+        0.5
+    } else {
+        MIN_ZOOM
+    }
+}
+
+/// The next step up: doubling below 1, then one more screen pixel per image pixel.
+pub fn zoom_in(zoom: f32) -> f32 {
+    let zoom = snap(zoom);
+    if zoom < 1.0 {
+        zoom * 2.0
+    } else {
+        (zoom + 1.0).min(MAX_ZOOM)
+    }
+}
+
+/// The next step down: one screen pixel less per image pixel, then halving below 1.
+pub fn zoom_out(zoom: f32) -> f32 {
+    let zoom = snap(zoom);
+    if zoom > 1.0 {
+        zoom - 1.0
+    } else {
+        (zoom / 2.0).max(MIN_ZOOM)
+    }
+}
+
+/// The zoom as the bar shows it: `¼×`, `½×`, then `3×`.
+pub fn zoom_label(zoom: f32) -> String {
+    if zoom == MIN_ZOOM {
+        "¼×".into()
+    } else if zoom == 0.5 {
+        "½×".into()
+    } else {
+        format!("{zoom}×")
+    }
+}
+
+/// The largest zoom step that shows the whole image: whole numbers down to 1, then a half,
+/// then a quarter even when the image still overflows.
+pub fn fit(area: Vec2, image_px: Vec2, pixels_per_point: f32) -> f32 {
+    let raw = (area.x * pixels_per_point / image_px.x).min(area.y * pixels_per_point / image_px.y);
+    if raw >= 1.0 {
+        raw.floor().min(MAX_ZOOM)
+    } else if raw >= 0.5 {
+        0.5
+    } else {
+        MIN_ZOOM
+    }
 }
 
 /// The cell under a screen position. Outside the image it is negative or past the last cell.
@@ -95,7 +148,7 @@ mod tests {
     #[test]
     fn the_image_is_centered_and_scaled_by_the_zoom() {
         let view = View {
-            zoom: 2,
+            zoom: 2.0,
             pan: Vec2::ZERO,
         };
         let rect = view.image_rect(area(), IMAGE, 1.0);
@@ -104,7 +157,7 @@ mod tests {
             Rect::from_min_size(pos2(236.0, 168.0), vec2(128.0, 64.0))
         );
         let moved = View {
-            zoom: 2,
+            zoom: 2.0,
             pan: vec2(10.0, -4.0),
         };
         assert_eq!(moved.image_rect(area(), IMAGE, 1.0).min, pos2(246.0, 164.0));
@@ -113,7 +166,7 @@ mod tests {
     #[test]
     fn a_dense_screen_keeps_one_image_pixel_on_whole_screen_pixels() {
         let view = View {
-            zoom: 3,
+            zoom: 3.0,
             pan: vec2(0.3, 0.3),
         };
         let rect = view.image_rect(area(), IMAGE, 2.0);
@@ -152,19 +205,19 @@ mod tests {
 
     /// The image point, in image pixels, under a screen position.
     fn image_point(view: &View, pos: Pos2) -> Vec2 {
-        (pos - view.image_rect(area(), IMAGE, 1.0).min) / view.zoom as f32
+        (pos - view.image_rect(area(), IMAGE, 1.0).min) / view.zoom
     }
 
     #[test]
     fn zooming_keeps_the_point_under_the_anchor() {
         let mut view = View {
-            zoom: 2,
+            zoom: 2.0,
             pan: vec2(10.0, -6.0),
         };
         let anchor = pos2(180.0, 120.0);
         let before = image_point(&view, anchor);
-        view.zoom_to(8, anchor, area());
-        assert_eq!(view.zoom, 8);
+        view.zoom_to(8.0, anchor, area());
+        assert_eq!(view.zoom, 8.0);
         let after = image_point(&view, anchor);
         assert!(
             (after - before).length() < 0.51,
@@ -175,49 +228,101 @@ mod tests {
     #[test]
     fn the_zoom_stays_within_its_limits() {
         let mut view = View::default();
-        view.zoom_to(0, pos2(300.0, 200.0), area());
-        assert_eq!(view.zoom, 1);
-        view.zoom_to(99, pos2(300.0, 200.0), area());
+        view.zoom_to(0.0, pos2(300.0, 200.0), area());
+        assert_eq!(view.zoom, MIN_ZOOM);
+        view.zoom_to(99.0, pos2(300.0, 200.0), area());
         assert_eq!(view.zoom, MAX_ZOOM);
     }
 
     #[test]
     fn zooming_from_the_buttons_keeps_the_center() {
         let mut view = View {
-            zoom: 2,
+            zoom: 2.0,
             pan: vec2(10.0, -6.0),
         };
-        view.zoom_centered(4);
+        view.zoom_centered(4.0);
         assert_eq!(
             view,
             View {
-                zoom: 4,
+                zoom: 4.0,
                 pan: vec2(20.0, -12.0)
             }
         );
-        view.zoom_centered(0);
+        view.zoom_centered(0.0);
         assert_eq!(
             view,
             View {
-                zoom: 1,
-                pan: vec2(5.0, -3.0)
+                zoom: MIN_ZOOM,
+                pan: vec2(1.25, -0.75)
             }
         );
     }
 
     #[test]
     fn fit_is_the_largest_zoom_that_shows_everything() {
-        assert_eq!(fit(vec2(400.0, 300.0), IMAGE, 1.0), 6);
-        assert_eq!(fit(vec2(400.0, 300.0), IMAGE, 2.0), 12);
-        assert_eq!(fit(vec2(400.0, 300.0), vec2(4000.0, 100.0), 1.0), 1);
+        assert_eq!(fit(vec2(400.0, 300.0), IMAGE, 1.0), 6.0);
+        assert_eq!(fit(vec2(400.0, 300.0), IMAGE, 2.0), 12.0);
+        assert_eq!(
+            fit(vec2(400.0, 300.0), vec2(4000.0, 100.0), 1.0),
+            MIN_ZOOM,
+            "an image ten times wider than the area goes to the floor"
+        );
         assert_eq!(fit(vec2(400.0, 300.0), vec2(8.0, 8.0), 1.0), MAX_ZOOM);
-        assert_eq!(fit(vec2(0.0, 0.0), IMAGE, 1.0), 1);
+        assert_eq!(fit(vec2(0.0, 0.0), IMAGE, 1.0), MIN_ZOOM);
+    }
+
+    #[test]
+    fn the_zoom_scale_halves_below_one_and_counts_by_one_above() {
+        assert_eq!(zoom_in(MIN_ZOOM), 0.5);
+        assert_eq!(zoom_in(0.5), 1.0);
+        assert_eq!(zoom_in(1.0), 2.0);
+        assert_eq!(zoom_in(MAX_ZOOM), MAX_ZOOM);
+        assert_eq!(zoom_out(3.0), 2.0);
+        assert_eq!(zoom_out(1.0), 0.5);
+        assert_eq!(zoom_out(0.5), MIN_ZOOM);
+        assert_eq!(zoom_out(MIN_ZOOM), MIN_ZOOM);
+        let mut zoom = 5.0;
+        for _ in 0..100 {
+            zoom = zoom_out(zoom);
+        }
+        assert_eq!(zoom, MIN_ZOOM, "many steps at once stop at the floor");
+    }
+
+    #[test]
+    fn an_off_scale_zoom_snaps_to_the_nearest_step() {
+        assert_eq!(snap(2.4), 2.0);
+        assert_eq!(snap(2.6), 3.0);
+        assert_eq!(snap(0.7), 0.5);
+        assert_eq!(snap(0.3), MIN_ZOOM);
+        assert_eq!(snap(0.0), MIN_ZOOM);
+        assert_eq!(snap(99.0), MAX_ZOOM);
+    }
+
+    #[test]
+    fn fit_goes_below_one_for_a_large_image() {
+        let area = Vec2::new(700.0, 500.0);
+        assert_eq!(fit(area, Vec2::new(100.0, 50.0), 1.0), 7.0);
+        assert_eq!(fit(area, Vec2::new(1200.0, 80.0), 1.0), 0.5);
+        assert_eq!(fit(area, Vec2::new(2400.0, 80.0), 1.0), MIN_ZOOM);
+        assert_eq!(
+            fit(area, Vec2::new(9000.0, 80.0), 1.0),
+            MIN_ZOOM,
+            "the floor even when the image still overflows"
+        );
+    }
+
+    #[test]
+    fn the_label_names_the_fractions() {
+        assert_eq!(zoom_label(MIN_ZOOM), "¼×");
+        assert_eq!(zoom_label(0.5), "½×");
+        assert_eq!(zoom_label(1.0), "1×");
+        assert_eq!(zoom_label(12.0), "12×");
     }
 
     #[test]
     fn panning_cannot_lose_the_image() {
         let mut view = View {
-            zoom: 1,
+            zoom: 1.0,
             pan: vec2(1000.0, -1000.0),
         };
         view.clamp_pan(vec2(400.0, 300.0), IMAGE, 1.0);

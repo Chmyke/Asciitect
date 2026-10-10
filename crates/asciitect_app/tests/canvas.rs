@@ -131,7 +131,7 @@ fn the_wheel_zooms_around_the_pointer() {
         modifiers: Modifiers::NONE,
     };
     send(&mut window, [Event::PointerMoved(pos), wheel]);
-    assert_eq!(window.state().editor.view.zoom, zoom + 1);
+    assert_eq!(window.state().editor.view.zoom, zoom + 1.0);
     assert_eq!(
         window.state().editor.hover,
         Some((3, 2)),
@@ -168,7 +168,7 @@ fn small_wheel_events_add_up_to_one_zoom_step() {
     send(&mut window, events);
     assert_eq!(
         window.state().editor.view.zoom,
-        zoom + 1,
+        zoom + 1.0,
         "60 points make one step"
     );
 }

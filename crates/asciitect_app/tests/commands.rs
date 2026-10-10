@@ -173,7 +173,7 @@ fn the_zoom_follows_its_buttons_and_keys() {
     let mut window = window();
     let fitted = window.state().editor.view.zoom;
     press(&mut window, "Zoom in");
-    assert_eq!(window.state().editor.view.zoom, fitted + 1);
+    assert_eq!(window.state().editor.view.zoom, fitted + 1.0);
     key(&mut window, Key::Minus);
     assert_eq!(window.state().editor.view.zoom, fitted);
     key(&mut window, Key::Equals);

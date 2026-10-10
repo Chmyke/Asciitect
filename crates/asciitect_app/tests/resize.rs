@@ -6,6 +6,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, size_label};
 use asciitect_app::shortcuts::Action;
+use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Anchor;
 use common::*;
 use eframe::egui::accesskit::Role;
@@ -174,7 +175,7 @@ fn handle_center(window: &Window, handle: Handle) -> Pos2 {
 /// The usual window at a small zoom, so the handles stay in view while the canvas grows.
 fn roomy() -> Window {
     let mut window = window();
-    window.state_mut().editor.view.zoom = 2;
+    window.state_mut().editor.view.zoom = 2.0;
     window.run();
     window
 }
@@ -299,7 +300,7 @@ fn handles_shown(window: &Window) -> usize {
 fn every_handle_exists_at_the_fit_zoom() {
     let mut fitting = 0;
     let windows = [vec2(1240.0, 820.0), vec2(MIN_WINDOW[0], MIN_WINDOW[1])];
-    let mut documents = vec![(80, 25), (16, 8), (10, 40), (150, 20)];
+    let mut documents = vec![(80, 25), (16, 8), (10, 40), (150, 20), (150, 10), (250, 10)];
     // Widths for which the image comes within a handle of the edge of the canvas area.
     documents.extend((20..=100).step_by(2).map(|cols| (cols, 10)));
     for size in windows {
@@ -309,11 +310,12 @@ fn every_handle_exists_at_the_fit_zoom() {
             let mut window = window_sized(app, size);
             press(&mut window, Action::ZoomFit.label());
             let area = window.get_by_label("Canvas").rect();
-            // A zoom below 1:1 does not exist: an image wider than the area at 1:1 has no
+            // The zoom stops at a quarter: an image wider than the area even then has no
             // room for the handles on that axis, and panning brings them back.
             let cell = Vec2::splat(8.0);
-            let at_one = vec2(cols as f32, rows as f32) * cell + Vec2::splat(2.0 * HANDLE_GUTTER);
-            if at_one.x <= area.width() && at_one.y <= area.height() {
+            let at_min =
+                vec2(cols as f32, rows as f32) * cell * MIN_ZOOM + Vec2::splat(2.0 * HANDLE_GUTTER);
+            if at_min.x <= area.width() && at_min.y <= area.height() {
                 fitting += 1;
                 assert_eq!(
                     handles_shown(&window),

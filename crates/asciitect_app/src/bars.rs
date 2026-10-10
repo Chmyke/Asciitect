@@ -66,7 +66,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
                     clicked = Some(action);
                 }
             }
-            ui.label(format!("{}×", editor.view.zoom));
+            ui.label(crate::view::zoom_label(editor.view.zoom));
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }

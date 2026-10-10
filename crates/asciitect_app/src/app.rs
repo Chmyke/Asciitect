@@ -213,10 +213,12 @@ impl App {
             Action::Delete => session.delete_selection(),
             Action::SelectAll => session.select_all(),
             Action::Deselect => session.clear_selection(),
-            Action::ZoomIn => editor.view.zoom_centered(editor.view.zoom + 1),
+            Action::ZoomIn => editor
+                .view
+                .zoom_centered(crate::view::zoom_in(editor.view.zoom)),
             Action::ZoomOut => editor
                 .view
-                .zoom_centered(editor.view.zoom.saturating_sub(1)),
+                .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
             // Files, help and tools are handled by `perform`.
