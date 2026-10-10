@@ -1236,7 +1236,7 @@ git commit -m "feat(app): plain text format in the export dialog"
 **Fichiers :**
 - Modifier : ce plan (section « État »).
 
-- [ ] **Étape 1 : lancer la commande qui fait autorité**
+- [x] **Étape 1 : lancer la commande qui fait autorité**
 
 Depuis l'outil PowerShell :
 
@@ -1247,15 +1247,66 @@ cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\micka\Deskt
 Attendu : la dernière ligne est `PASS`. Compter environ six minutes. Si le formatage échoue,
 lancer `cargo fmt --all` par la forme de commande des contraintes globales, puis relancer.
 
-- [ ] **Étape 2 : noter le verdict**
+- [x] **Étape 2 : noter le verdict**
 
 Ajouter à la fin de ce plan une section `## État` : la date, le verdict de `verify.ps1`, le
 nombre de tests, les arbitrages pris en route et ce qui reste à regarder à l'œil par Mickaël
 (l'aperçu du texte et ses avis dans la vraie fenêtre).
 
-- [ ] **Étape 3 : commit**
+- [x] **Étape 3 : commit**
 
 ```bash
 git add docs/superpowers/plans/2026-10-10-export-texte.md
 git commit -m "docs: record the plain text export verdict"
 ```
+
+## État
+
+2026-10-10 : les quatre tâches de code sont livrées sur la branche `lot4-export-texte`
+(`35c226f`, `4a00972`, `4d3134d`, `9f3ceb7`, `60a6d94`, `4fdced0`), chacune relue par un
+relecteur indépendant, puis la branche relue d'ensemble. `verify.ps1` → **PASS** sur
+`4fdced0` : 477 tests réussis (443 avant le lot), aucun échec, aucun ignoré, aucun
+avertissement, compilation `wasm32-unknown-unknown` comprise.
+
+**Ce que les relectures ont changé.**
+
+- Tâche 3 : le plan ne testait plus le refus d'écraser le projet ouvert quand celui-ci ne
+  s'appelle pas `.asciitect` (le contrôle d'extension passait avant). Un test l'épingle
+  désormais, et échoue si l'on retire la garde.
+- Relecture d'ensemble : aucun défaut bloquant. Quatre points mineurs corrigés dans
+  `4fdced0` : l'aperçu garde une largeur fixe de 420 points et défile jusqu'à la ligne la
+  plus large de tout le texte ; un dialogue rouvert repart du coin haut gauche ; l'avis
+  d'image sans caractère dit « No characters: the file will be empty. » (une image qui n'a
+  que des fonds de couleur n'est pas « vide ») ; le repérage des lignes ne dépend plus de
+  l'absence de retour chariot.
+
+**Arbitrages pris en route.**
+
+| Arbitrage | Raison | Coût si c'est faux |
+|---|---|---|
+| Travail dans l'arbre principal, sur la branche, sans arbre de travail séparé | `verify.ps1` et les commandes du plan supposent la racine du dépôt ; pas de recompilation complète | Une autre session écrivait dans `docs/maquettes/` : les commits n'ajoutent que des chemins nommés |
+| La tâche 5 est faite par le contrôleur | Son contenu est cette section | Une tâche sans relecture propre ; la relecture d'ensemble a vu le reste |
+| Sonnet pour réaliser et relire, y compris la relecture d'ensemble ; haiku pour les re-relectures | Consigne de Mickaël pour ce projet | Une relecture d'ensemble moins fine qu'avec le modèle le plus capable |
+| Le commentaire de `export_text` garde ses deux paragraphes | Le second énonce la règle de retrait, invisible dans la signature | Un commentaire plus long que « une phrase de rôle » |
+| Le titre du dialogue reste « Export text » | Anglais courant ; la collision à éviter portait sur le choix de format, qui s'appelle `TXT` | Une chaîne visible à changer |
+| Le bras `Png \| Gif` du dialogue reteste le format | Les deux formats partagent l'échelle et la ligne de dimensions | Un `match` un peu moins plat |
+| Une vague de correction après une relecture d'ensemble déjà favorable | Quatre points peu coûteux, dont trois se seraient vus à l'œil | Un commit de plus |
+| L'aperçu fait toujours 420 points de large (`min_scrolled_width`) | Sans cela le dialogue gardait la largeur étroite de la vue PNG et l'avis se repliait sur une colonne de 100 points | Un dialogue plus large que nécessaire pour un très petit dessin |
+
+**Reporté, sans urgence.**
+
+- La ligne la plus large est choisie au nombre de caractères, pas à la largeur mesurée : avec
+  des glyphes de repli plus larges, le défilement horizontal peut s'arrêter un peu court.
+- Le texte est préparé à chaque ouverture du dialogue, même pour un PNG ; non mesuré sur
+  1024 × 1024.
+- U+2028, U+2029 et U+FEFF ne comptent pas comme « sans caractère utilisable » ; il faut
+  une police retouchée à la main pour y arriver.
+- Le test d'aller-retour entre formats n'affirme rien de positif sur la vue GIF ; pas de
+  test de la branche d'erreur du volet texte (inatteignable depuis l'interface).
+- `export_png` encode l'image avant de vérifier la destination ; `"gif"` reste un littéral
+  là où PNG et texte ont une constante ; trois commentaires courts en plus de la règle.
+
+**À regarder à l'œil par Mickaël** (seul contrôle non automatisé) : dans la vraie fenêtre,
+Export… puis TXT — l'allure de l'aperçu et de ses avis, le défilement dans les deux sens
+sur un grand dessin, et l'affichage de caractères hors ASCII (`█`, filets de boîte, Braille)
+que la police de l'interface peut ne pas avoir alors que le fichier est juste.
