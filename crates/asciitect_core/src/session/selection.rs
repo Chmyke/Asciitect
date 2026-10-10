@@ -349,8 +349,8 @@ impl Session {
         }
     }
 
-    /// The clipboard as text, one line per row. A cell shows its glyph's character, a space
-    /// when it has no ink and `?` when its glyph has no character; `None` when it is empty.
+    /// The clipboard as text, one line per row, each cell read by `cell_char`; a glyph
+    /// without a usable character shows as `NO_CHARACTER`. `None` when it is empty.
     pub fn clipboard_text(&self) -> Option<String> {
         let clip = self.clipboard.as_ref()?;
         let rows: Vec<String> = clip
@@ -358,14 +358,7 @@ impl Session {
             .chunks((clip.w as usize).max(1))
             .map(|row| {
                 row.iter()
-                    .map(|cell| match cell.ink {
-                        None => ' ',
-                        Some(ink) => clip
-                            .font
-                            .get(ink.glyph)
-                            .and_then(|glyph| glyph.ch())
-                            .unwrap_or('?'),
-                    })
+                    .map(|&cell| crate::cell_char(&clip.font, cell).unwrap_or(crate::NO_CHARACTER))
                     .collect()
             })
             .collect();
