@@ -46,15 +46,20 @@ voyant l'animation changer, et exporte un GIF.
 - **Couleurs** : couleurs libres, palette par document, couleur de trait et de fond.
 - **Police** : bibliothèque intégrée, import TTF, planche de glyphes extensible, éditeur de
   glyphes en direct, enregistrement d'une police pour la réutiliser.
-- **Calques et animation** : calques, frames avec durée, timeline, pelure d'oignon, tags
-  d'animation, lecture en boucle.
-- **Exports** : PNG, GIF, planche de sprites, texte brut quand les glyphes correspondent à
-  de vrais caractères.
+- **Calques et animation** : calques, frames avec durée, timeline, pelure d'oignon, lecture
+  en boucle.
+- **Exports** : PNG, GIF, texte brut (les caractères seuls, sans couleurs ni dessins de
+  glyphes).
 
 ### Hors première version
 
 Formats de la scène (.ans, .xp), vidéo, HTML, conversion d'image en ASCII, glyphes animés,
 glyphes multicolores, scripts, mode tuilé, opacité et modes de fusion des calques.
+
+Retirés le 2026-10-10 par Mickaël : l'**éditeur de tags d'animation** et la **planche de
+sprites**. Ce sont des besoins de jeu vidéo, pas ceux du public visé, et ils alourdissent
+l'outil. Le modèle et le format de fichier continuent de porter les tags (section 4) : un
+fichier qui en contient les garde, sans que l'interface les montre.
 
 ## 4. Le document
 
@@ -169,8 +174,8 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 |---|---|---|
 | 1. Socle et dessin | Les cinq crates, le modèle complet, le format, le rendu, la commande de vérification, le canevas et les outils de dessin, la palette, la planche de glyphes en lecture, l'export PNG, la récupération | On dessine une image fixe en couleurs avec une police intégrée, on l'enregistre, on la rouvre, on l'exporte en PNG |
 | 2. Police | Import TTF, bibliothèque intégrée, planche extensible, éditeur de glyphes en direct, fichiers `.asciifont` | Retoucher un pixel de glyphe change le dessin aussitôt ; une police se réutilise d'un projet à l'autre |
-| 3. Calques et animation | Calques, frames, timeline, pelure d'oignon, tags, lecture | Une animation à plusieurs calques se lit en boucle dans le logiciel |
-| 4. Exports | GIF optimisé sans perte avec aperçu animé et poids final, planche de sprites, texte brut | Le GIF relu restitue les pixels de l'animation à l'échelle choisie ; l'aperçu et le poids correspondent au fichier enregistré |
+| 3. Calques et animation | Calques, frames, timeline, pelure d'oignon, lecture | Une animation à plusieurs calques se lit en boucle dans le logiciel |
+| 4. Exports | GIF optimisé sans perte avec aperçu animé et poids final, texte brut | Le GIF relu restitue les pixels de l'animation à l'échelle choisie ; l'aperçu et le poids correspondent au fichier enregistré ; le fichier texte relu redonne les caractères de l'image courante |
 | 5. Publication | Version web, installateur, page du site, édition des raccourcis | Le logiciel se télécharge et s'essaie depuis le site |
 
 **Détail du lot 1.** Il se fait en deux plans : 1a, tout ce qui ne dépend pas de l'interface
@@ -243,10 +248,79 @@ rendu de référence à l'échelle choisie, transparence et effacements, raccord
 images identiques et durées cumulées, palettes locales et limites de couleurs, durées
 adaptées signalées, poids égal au nombre d'octets enregistrés, invalidation de l'aperçu
 après modification des réglages. Comparer la séquence visible dans le temps plutôt que
-le seul nombre de blocs GIF. Les exports planche de sprites et texte brut restent dans
-le périmètre du lot 4.
+le seul nombre de blocs GIF. L'export texte brut reste dans le périmètre du lot 4 (détail
+ci-dessous) ; la planche de sprites en est retirée (section 3).
 
 Référence du format : [spécification GIF89a](https://www.w3.org/Graphics/GIF/spec-gif89a.txt).
+
+### Détail du lot 4 — export texte
+
+Décision du 2026-10-10 : **A1, un petit export**. Il sert à coller un dessin là où seul du
+texte passe : un message, un README, un terminal.
+
+**Ce qu'un fichier texte ne peut pas porter.** Un `.txt` contient des codes de caractères,
+pas leur dessin : celui qui l'ouvre le voit dans sa propre police. Les couleurs, les
+retouches de glyphes et les glyphes inventés ne s'y trouvent donc pas. L'export l'assume
+et le dit ; « exporter ce qu'on voit » reste le rôle du PNG et du GIF.
+
+**Ce qui est écrit.**
+
+- L'image courante, calques visibles fusionnés selon la règle de superposition du rendu.
+- Une ligne par rangée de la grille, de haut en bas.
+- Une case sans glyphe donne une espace ; un glyphe qui a un caractère donne ce caractère ;
+  un glyphe sans caractère donne `?`.
+- Cette règle est celle de la copie d'une sélection en texte. Une seule fonction la porte,
+  utilisée par la copie et par l'export : les deux ne peuvent pas diverger.
+- Les espaces de fin de ligne et les lignes vides de fin sont retirés. Les espaces et les
+  lignes vides du début restent : ils portent la position du dessin.
+- UTF-8 sans BOM, fins de ligne LF, un saut de ligne final. Un dessin vide donne un fichier
+  vide.
+
+**Dialogue d'export.** Un troisième format, **Text**, à côté de PNG et GIF, en anglais :
+
+- L'échelle et les dimensions en pixels ne s'affichent pas pour ce format.
+- Aperçu du texte exact qui sera écrit, en police à chasse fixe, défilable dans les deux
+  sens. Seules les lignes visibles sont dessinées, pour qu'une grille de 1024 × 1024 reste
+  fluide.
+- Un avis permanent dit ce qui n'est pas exporté : couleurs et dessins de glyphes.
+- Quand des cases utilisent un glyphe sans caractère, un second avis en donne le nombre et
+  rappelle qu'elles sont écrites `?`. Sans case concernée, cet avis n'apparaît pas.
+- Poids du fichier en octets, mesuré sur le texte préparé.
+- Le texte est préparé une fois à l'entrée dans le format ; Export enregistre ces mêmes
+  octets, sans nouvelle conversion.
+
+**Enregistrement.** Fichier `.txt`, nommé par défaut d'après le projet. L'écriture passe
+par un fichier temporaire puis un remplacement, et refuse d'écraser un projet (extension
+`.asciitect` ou chemin du projet ouvert).
+
+**Correction rattachée (audit du 2026-10-10).** L'export PNG écrivait directement dans le
+fichier et ne refusait que le projet ouvert. PNG, GIF et texte passent désormais par la
+même écriture protégée. L'action et son infobulle s'appellent « Export », et non plus
+« Export PNG ».
+
+**Version web.** Comme pour le GIF : la conversion compile pour `wasm32-unknown-unknown`,
+l'enregistrement d'un fichier reste réservé au bureau jusqu'au lot 5 et le dialogue le dit.
+
+**Non retenu, pour ne pas le redemander.** Couleurs pour terminal (séquences ANSI), toutes
+les frames dans un seul fichier, bouton de copie dans le dialogue (Tout sélectionner puis
+Copier le fait déjà), choix du caractère de remplacement, commande dans `asciitect_cli`.
+L'export de la police en fichier TTF, qui permettrait au texte de garder sa typographie
+ailleurs, est une idée notée : c'est un chantier à cadrer à part.
+
+**Contraintes et validation.** Conversion dans `asciitect_io`, règle du caractère dans
+`asciitect_core`, présentation dans `asciitect_app`. Aucune nouvelle dépendance, aucun
+changement du format de projet. Rattacher à `verify.ps1` :
+
+- les trois cas de la règle, la superposition des calques, un calque masqué ignoré, le
+  choix de l'image courante parmi plusieurs frames ;
+- le retrait des espaces et des lignes de fin, la conservation de ceux du début, le dessin
+  vide, un caractère hors ASCII, l'absence de retour chariot et de BOM ;
+- le nombre de cases sans caractère ;
+- la copie de sélection et l'export donnent le même texte pour les mêmes cases ;
+- par l'interface : le format Text affiche l'aperçu et les avis, l'avis chiffré n'apparaît
+  que s'il y a lieu, le fichier enregistré contient exactement le texte de l'aperçu ;
+- pour les trois formats : refus d'écraser un projet, et un fichier déjà présent reste
+  intact quand l'export est refusé.
 
 ## 11. Contraintes
 

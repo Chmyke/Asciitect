@@ -47,7 +47,7 @@ Une ancienne sauvegarde en vol ne doit jamais recréer un document abandonné ou
 
 Le Typographe met l'édition bitmap en regard du dessin, affiche ses usages et propose une
 variante par duplication. Import/bibliothèque de polices et fichiers .asciifont restent au
-lot 2. Animation, calques, durées, tags, pelure d'oignon puis GIF restent aux lots 3 et 4.
+lot 2. Animation, calques, durées, pelure d'oignon puis GIF restent aux lots 3 et 4.
 L'aperçu d'animation suit la lecture. Les nouvelles préférences de cette section ne signifient
 pas que ces sous-systèmes sont déjà livrés.
 
@@ -68,7 +68,8 @@ La pelure d'oignon montre les différences avec les frames voisines ; elle reste
 affichage d'édition, absent du document et de tous les exports. La lecture suspend
 l'édition du canevas. Le réglage de boucle de lecture est distinct de celui de l'export.
 
-L'éditeur de tags reste un incrément ultérieur du lot 3. Les tags présents dans les
+L'éditeur de tags est retiré de la première version (décision du 2026-10-10, voir la
+section 3 de la spec principale). Les tags présents dans les
 fichiers restent valides après modification de la séquence et sont restaurés par undo.
 Pas de nouvelle dépendance ni de modification du format de projet.
 
