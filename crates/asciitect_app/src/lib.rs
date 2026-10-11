@@ -24,6 +24,7 @@ pub mod preferences;
 pub mod recovery;
 pub mod resize;
 pub mod shortcuts;
+pub mod startup;
 pub mod theme;
 mod tools;
 pub mod view;

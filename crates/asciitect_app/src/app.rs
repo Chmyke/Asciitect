@@ -24,6 +24,9 @@ pub struct App {
     pub editor: Editor,
     /// The open dialog; while there is one, the window behind it ignores keys.
     pub dialog: Option<Dialog>,
+    /// A dialog waiting for the open one to be answered: a launch error behind a recovery
+    /// offer.
+    queued: Option<Dialog>,
     /// Where files are chosen; tests put their own here.
     #[cfg(not(target_arch = "wasm32"))]
     pub picker: Box<dyn Picker>,
@@ -50,6 +53,7 @@ impl Default for App {
         Self {
             editor: Editor::default(),
             dialog: None,
+            queued: None,
             #[cfg(not(target_arch = "wasm32"))]
             picker: Box::new(NativePicker::default()),
             #[cfg(not(target_arch = "wasm32"))]
@@ -240,6 +244,9 @@ impl App {
             if let Some(answer) = answer {
                 self.dialog = None;
                 self.answer(answer);
+                if self.dialog.is_none() {
+                    self.dialog = self.queued.take();
+                }
             }
         }
         self.remember(ui.ctx());
@@ -420,8 +427,13 @@ impl App {
         }
     }
 
+    /// Says what went wrong, after the dialog already open if there is one.
     fn fail(&mut self, message: String) {
-        self.dialog = Some(Dialog::Error(message));
+        let error = Dialog::Error(message);
+        match self.dialog {
+            Some(_) => self.queued = Some(error),
+            None => self.dialog = Some(error),
+        }
     }
 
     /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
@@ -534,9 +546,22 @@ impl App {
         let autosave = Autosave::new(dir);
         let leftovers = autosave.leftovers();
         if !leftovers.is_empty() {
-            self.dialog = Some(Dialog::Recover(leftovers));
+            // Unsaved work is offered first; a launch error waits behind it.
+            let waiting = self.dialog.replace(Dialog::Recover(leftovers));
+            self.queued = waiting.or(self.queued.take());
         }
         self.autosave = Some(autosave);
+        self
+    }
+
+    /// Opens the project handed over at launch, as File → Open does; the dialogs then open
+    /// in its folder. A file that cannot be read leaves the blank document and says why.
+    pub fn with_document(mut self, path: &std::path::Path) -> Self {
+        if self.open_path(path)
+            && let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+        {
+            self.picker.remember_directory(dir);
+        }
         self
     }
 
@@ -582,12 +607,22 @@ impl App {
     }
 
     fn open(&mut self) {
-        let Some(path) = self.picker.open_project() else {
-            return;
-        };
-        match Editor::open(&path) {
-            Ok(editor) => self.replace_editor(editor),
-            Err(message) => self.fail(message),
+        if let Some(path) = self.picker.open_project() {
+            self.open_path(&path);
+        }
+    }
+
+    /// Shows the project at `path`, or says why it cannot be read. Returns whether it opened.
+    fn open_path(&mut self, path: &std::path::Path) -> bool {
+        match Editor::open(path) {
+            Ok(editor) => {
+                self.replace_editor(editor);
+                true
+            }
+            Err(message) => {
+                self.fail(message);
+                false
+            }
         }
     }
 

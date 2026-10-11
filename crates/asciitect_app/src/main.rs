@@ -7,6 +7,10 @@ fn main() -> eframe::Result {
     let file = preferences::file();
     let prefs = file.as_deref().map(preferences::load).unwrap_or_default();
     let placement = prefs.window;
+    let document = asciitect_app::startup::document(
+        std::env::args_os().skip(1),
+        &std::env::current_dir().unwrap_or_default(),
+    );
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("Asciitect")
         .with_icon(std::sync::Arc::new(eframe::egui::IconData {
@@ -31,6 +35,11 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             asciitect_app::theme::apply(&cc.egui_ctx);
             let app = asciitect_app::App::new().with_preferences(prefs, file);
+            // After the preferences: the folder of a drawing opened this way wins.
+            let app = match &document {
+                Some(path) => app.with_document(path),
+                None => app,
+            };
             let app = match asciitect_app::recovery::recovery_dir() {
                 Some(dir) => app.with_recovery(dir),
                 None => app,
