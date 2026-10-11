@@ -392,7 +392,7 @@ chacun a sa spec détaillée, son plan et son verdict.
 | Morceau | Contenu | Terminé quand |
 |---|---|---|
 | 5 a. Installateur | Un fichier à double-cliquer qui installe Asciitect sur Windows ; les dessins s'ouvrent d'un double-clic | L'installateur fabriqué par commande s'installe, ouvre un dessin et se désinstalle sans laisser de trace, sans intervention humaine |
-| 5 b. Essai dans le navigateur | Point d'entrée web, fichiers par téléchargement, préférences dans la mémoire du navigateur | À cadrer |
+| 5 b. Essai dans le navigateur | Point d'entrée web, fichiers par téléchargement, préférences dans la mémoire du navigateur | Le dossier web fabriqué par commande démarre dans Edge, y dessine, enregistre, rouvre et exporte des fichiers identiques à ceux du bureau, sans intervention humaine |
 | 5 c. Page du site | Page Asciitect du site, tournage du logiciel en action | À cadrer |
 | 5 d. Raccourcis modifiables | Un écran pour changer les touches | À cadrer |
 
@@ -527,6 +527,228 @@ Avec `verify.ps1 -Installer`, avant une sortie, sur une machine qui a un vrai bu
 - ce lancement n'utilise pas les vraies données de l'utilisateur (dossier de données
   redirigé) : `%APPDATA%\Asciitect` est identique avant et après le test ;
 - désinstallation silencieuse : plus de programme, plus d'association, plus de raccourcis.
+
+### Détail du lot 5 b — essai dans le navigateur
+
+Décisions du 2026-10-11 (questions à choix) : **un avertissement avant de quitter l'onglet,
+seulement si le dessin n'est pas enregistré**, et rien d'autre (pas de copie de secours en
+ligne) ; **polices : import TTF et polices par fichier, sans la liste « Your fonts »** ; **le
+téléphone n'est pas une cible : rien n'est prévu pour lui**, ni message ni détection ; **un
+petit module web maison** pour les fichiers, plutôt qu'une bibliothèque de dialogues ; **le nom
+du fichier est demandé à chaque enregistrement, déjà rempli**.
+
+Une sonde jetable a précédé cette spec (`docs/maquettes/sonde-web/`, `NOTES.md`). Observé : le
+logiciel entier s'affiche dans Edge en moins d'une seconde ; le fichier à télécharger pèse
+5,6 Mio, 1,6 Mio une fois compressé par le serveur ; Edge sans fenêtre se pilote par son port
+de débogage depuis un script Node sans aucune dépendance (clics, touches, fichier téléchargé
+puis relu, fichier fourni à l'ouverture, avertissement de fermeture, mémoire du navigateur).
+Non essayé : Firefox, Safari, macOS.
+
+**Ce que voit l'utilisateur.**
+
+- Une page qui occupe tout l'onglet : fond sombre, « Loading Asciitect… », puis le logiciel.
+  C'est le logiciel entier, depuis le même code que le bureau, en anglais.
+- Le titre de l'onglet est celui de la fenêtre du bureau : le nom du dessin, une étoile s'il
+  est modifié, « — Asciitect ».
+- Les quatre boutons de fichier (nouveau, ouvrir, enregistrer, exporter) sont là. Les messages
+  « File export is available in the desktop app. » disparaissent.
+- Après le chargement de ses trois fichiers, la page ne contacte plus personne : ni mesure
+  d'audience, ni police distante, ni cookie.
+
+**Ce que le navigateur n'a pas**, et qui reste un avantage du bureau : la copie de secours et
+sa récupération, la liste « Your fonts » et ses boutons, le dernier dossier des dialogues, la
+taille de fenêtre mémorisée, l'ouverture par double-clic, les raccourcis Ctrl+N et Ctrl+Maj+S.
+
+**Ouvrir.**
+
+- Ctrl+O ou le bouton : si le dessin est modifié, la confirmation habituelle d'abord ; puis le
+  sélecteur de fichier du navigateur, limité aux `.asciitect`.
+- Le fichier choisi passe par les contrôles de Fichier → Ouvrir du bureau : mêmes messages,
+  l'erreur nomme le fichier, un fichier illisible ne change rien au dessin en cours.
+- Le dessin prend le nom du fichier et n'est pas marqué modifié. Annuler le sélecteur ne fait
+  rien.
+- Un fichier de plus de 64 Mio est refusé avant d'être lu (la limite des polices du bureau,
+  appliquée ici à tout fichier choisi).
+
+**Enregistrer.**
+
+- Ctrl+S ou le bouton ouvre une petite fenêtre « Save drawing » : un champ avec le nom actuel,
+  sans extension, déjà sélectionné. Entrée lance le téléchargement de `<nom>.asciitect` ;
+  Échap annule et le dessin reste modifié.
+- Un nom vide, ou contenant un caractère interdit dans un nom de fichier Windows
+  (`\ / : * ? " < > |`), ne se valide pas : le bouton est grisé et la raison est écrite.
+- Dès que le téléchargement est lancé, le dessin porte ce nom et n'est plus marqué modifié.
+  **Limite assumée :** une page ne sait pas si le navigateur a vraiment écrit le fichier ; si
+  la personne annule dans son navigateur, Asciitect croit le dessin enregistré.
+- **Limite assumée :** chaque enregistrement dépose un nouveau fichier ; le navigateur numérote
+  les suivants (« dessin (1).asciitect »).
+- « Enregistrer puis continuer », depuis la confirmation d'un dessin modifié, passe par la
+  même fenêtre ; l'annuler abandonne l'action en attente, comme annuler le dialogue de Windows.
+- « Enregistrer sous » n'existe pas dans le navigateur : la fenêtre de nom le remplace.
+
+**Exporter.** Le dialogue d'export est celui du bureau. PNG, GIF et texte partent en
+téléchargement sous le nom du dessin (`<nom>.png`, `.gif`, `.txt`), sans demander de nom.
+
+**Polices.** Le panneau « Fonts… » garde la bibliothèque fournie, « Open .asciifont… »,
+« Import TTF / OTF… » avec ses réglages et son aperçu, et « Export .asciifont… », qui
+télécharge `<nom>.asciifont`. Les deux ouvertures passent par le sélecteur du navigateur et
+par les contrôles du bureau.
+
+**Avant de quitter.** Fermer l'onglet, le recharger ou partir ailleurs avec un dessin modifié
+(ou une sélection flottante : la condition du bureau) fait apparaître la confirmation standard
+du navigateur, dont le texte n'est pas le nôtre. Dessin enregistré : aucune question.
+
+**Préférences.** Le texte du fichier de préférences du bureau, sans changement de format, est
+rangé dans la mémoire du navigateur sous une seule clé, une seconde après le dernier
+changement, et relu au démarrage. Sont retenus : grille, fond transparent, pelure d'oignon,
+boucle de lecture, onglet et hauteur de la timeline, format, échelle et boucle d'export. Ne le
+sont pas : la fenêtre et le dernier dossier. Une mémoire refusée (navigation privée) ou
+illisible donne les réglages par défaut, sans message. **Limite assumée :** un réglage changé
+moins d'une seconde avant de fermer l'onglet est perdu.
+
+**Raccourcis et presse-papiers.**
+
+- Le navigateur garde Ctrl+N (il ouvre une fenêtre) et Edge garde Ctrl+Maj+S : une page ne
+  peut pas les reprendre. Dans le navigateur, « Nouveau » passe par son bouton ; son infobulle
+  et l'aide (F1) n'annoncent pas de raccourci. Le morceau 5 d devra connaître cette liste.
+- Tous les autres raccourcis de la table sont repris au navigateur : F1 ouvre l'aide
+  d'Asciitect et non celle d'Edge, Ctrl+E ouvre l'export. Copier, couper et coller restent au
+  navigateur : c'est par lui qu'ils atteignent le presse-papiers.
+- Sur Mac, les infobulles et l'aide disent « Cmd » au lieu de « Ctrl » (report du lot 1 b, qui
+  devient visible avec le navigateur).
+- Le copier-coller fonctionne à l'intérieur d'Asciitect comme sur le bureau, et en texte avec
+  les autres logiciels.
+
+**Quand ça ne démarre pas, quand ça casse.**
+
+- Le navigateur doit offrir WebGL 2. Sinon la page affiche « This browser cannot run
+  Asciitect. The desktop app can. », sans tenter d'affichage dégradé : sur l'ancien WebGL, le
+  canevas reste noir (lissage sous ×1 du lot 4 bis), et un second rendu ne pourrait être essayé
+  sur aucune machine disponible. Même message quand JavaScript est coupé.
+- Une panne du logiciel remplace l'image figée par un panneau : « Asciitect stopped. Unsaved
+  changes are lost. » et un bouton « Reload ».
+- Le lien vers la page de téléchargement s'ajoute à ces deux messages au morceau 5 c, quand
+  cette page existe.
+
+**Calculs longs.** Le navigateur n'offre pas de travail en arrière-plan à une page simple.
+L'export GIF et l'import TTF deviennent des calculs pas à pas (une image de l'animation, un
+paquet de glyphes), avancés par l'interface entre deux affichages dans une durée bornée.
+Changer un réglage ou fermer le dialogue arrête le calcul au pas suivant. Le bureau passe au
+même mécanisme, qui remplace ses deux fils de travail (GIF, import) : ce qui est testé sur le
+bureau est ce qui tourne en ligne. Le fil de la copie de secours ne change pas. Les fichiers
+produits sont identiques, à l'octet près, à ceux d'aujourd'hui.
+
+**Architecture.**
+
+- Lire un projet depuis son texte, écrire son texte, produire les octets d'un PNG deviennent
+  des fonctions sans disque, communes aux deux mondes. Le bureau garde autour d'elles ses
+  dialogues, ses chemins et son écriture par fichier temporaire : son comportement et ses
+  tests ne changent pas.
+- Les enchaînements du navigateur (fenêtre de nom, téléchargement, fichier qui arrive plus
+  tard, drapeau « à confirmer avant de quitter », préférences) sont du code ordinaire, compilé
+  partout, écrit contre une petite interface « ce que le navigateur sait faire ». Les tests
+  d'interface habituels les rejouent sur le bureau avec un faux navigateur.
+- Seule une couche mince appelle réellement le navigateur : sélecteur de fichier,
+  téléchargement, mémoire, avertissement de fermeture, titre de l'onglet, reprise des touches.
+  Elle n'existe que pour la cible web et n'est couverte que par le banc d'essai décrit plus
+  bas ; aucune règle n'y vit.
+- La logique d'attente avant écriture des préférences quitte `App` pour un type sans disque,
+  servi par le fichier du bureau comme par la mémoire du navigateur (report du lot 4 bis, avec
+  le cycle `layout` ↔ `preferences` et les valeurs d'export en double).
+
+**Fabrication.**
+
+- `packaging/web/index.html` (suivi par git) et `packaging/build-web.ps1`, qui produit
+  `packaging/out/web/` : `index.html`, `asciitect.js`, `asciitect_bg.wasm`, `LICENSE`,
+  `THIRD-PARTY-NOTICES.txt`. Le dossier ne contient que des chemins relatifs : il se pose tel
+  quel dans n'importe quel sous-dossier d'un site.
+- Les crédits couvrent aussi ce que la version web embarque : `scripts/notices.ps1` traite les
+  deux cibles, sous les mêmes contrôles.
+- **Aucun chemin du dossier utilisateur dans ce qui est publié.** Relevé du 2026-10-11 :
+  `C:\Users\micka\…` apparaît 93 fois dans `target/release/asciitect.exe`, et la sonde l'a vu
+  dans le fichier web. Les deux fabrications (web et installateur) l'effacent, et échouent si
+  le chemin du profil se trouve encore dans le fichier produit.
+- Le fichier web de plus de 8 Mio arrête la commande : c'est le signe d'une compilation de
+  mise au point (29 Mio) partie à la place de la bonne.
+- Outils : `wasm-bindgen` en ligne de commande, à la version exacte du `Cargo.lock` ; Node 22
+  ou plus récent et Edge pour le banc. Un outil absent ou de mauvaise version arrête la
+  commande avec la marche à suivre.
+- Dépendances : `wasm-bindgen`, `wasm-bindgen-futures`, `web-sys`, `js-sys` et `log` (le
+  journal dans la console du navigateur), déclarées pour la cible web seulement. Toutes sont
+  déjà dans `Cargo.lock` : aucun paquet nouveau. Le programme Windows n'en reçoit aucune.
+
+**Hors de ce morceau.** La mise en ligne, l'adresse de l'essai, la page et son bouton
+« Essayer » (morceau 5 c) ; le téléphone ; la copie de secours et « Your fonts » en ligne.
+
+**Écarté en écrivant, à réviser si besoin.** Le vrai « Enregistrer » qui réécrit le même
+fichier (Chrome et Edge seulement : un second chemin à entretenir) ; déposer un fichier sur la
+page pour l'ouvrir ; l'usage hors connexion ; un rendu dégradé pour l'ancien WebGL ; demander
+aussi le nom des exports ; un raccourci de remplacement pour « Nouveau » ; un outil de
+réduction du fichier web (gain non mesuré) ; un banc pour Firefox et Safari (il demanderait un
+pilote à installer).
+
+**Ajouté en écrivant, non discuté au cadrage** : les crédits de la version web ; la limite de
+64 Mio ; « Cmd » sur Mac ; le garde-fou de 8 Mio ; `asciitect-cli` complété pour servir de
+référence au banc (voir plus bas).
+
+**Risques connus.**
+
+- Un pas du GIF est une image entière : à grande échelle, l'interface peut saccader pendant
+  l'export en ligne. À mesurer en écrivant le plan ; au-delà de 200 ms par pas, la question
+  revient à Mickaël avant de continuer.
+- Le sélecteur de fichier s'ouvre une image après le clic. Edge l'accepte (observé) ; Safari
+  est plus strict et n'a pas été essayé.
+- Comment le banc désigne un bouton sans coordonnées fragiles, et comment il prive Edge de
+  WebGL 2 pour l'essai du message : à sonder en écrivant le plan.
+
+**Contraintes et validation.** Aucun changement du format de projet ni du format des
+préférences. Sous Windows, le bureau ne change que par le calcul pas à pas. `verify.ps1`, sans option, reste
+la seule commande qui fait autorité : l'étape « compilation pour le web » y devient la
+fabrication du dossier web suivie du banc.
+
+À chaque `verify.ps1`, sur le bureau, par les tests d'interface et un faux navigateur :
+
+- ouvrir : le projet choisi est affiché, le titre porte son nom, rien n'est modifié ; un
+  fichier illisible laisse le dessin et donne l'erreur à son nom ; un dessin modifié demande
+  confirmation d'abord ; un fichier trop gros est refusé ;
+- enregistrer : la fenêtre s'ouvre avec le nom actuel ; Entrée produit un seul téléchargement,
+  au bon nom, dont le contenu est le texte du projet ; le titre suit, le dessin n'est plus
+  modifié ; nom vide ou interdit non validable ; Échap n'enregistre rien ; « enregistrer puis
+  continuer » enchaîne l'action en attente, et s'arrête si la fenêtre est annulée ;
+- exporter : PNG, GIF et texte partent au nom du dessin, avec les octets des fonctions
+  d'export ;
+- polices : ouvrir une `.asciifont`, importer une TTF avec ses réglages, exporter ; pas de
+  « Your fonts » ;
+- avant de quitter : le drapeau suit l'état modifié et la sélection flottante ;
+- préférences : écrites une seconde après le changement, relues au démarrage, sans fenêtre ni
+  dossier ; une mémoire refusée ou illisible donne les réglages par défaut ;
+- raccourcis : pas de Ctrl+N ni de Ctrl+Maj+S annoncés dans le navigateur ; « Cmd » sur Mac ;
+- calcul pas à pas : le GIF et la police importée sont identiques quel que soit le nombre de
+  pas ; un changement de réglage arrête le calcul en cours.
+
+À chaque `verify.ps1`, dans Edge sans fenêtre, sur le dossier fabriqué :
+
+- la page démarre avant un délai fixé, sans erreur ni avertissement dans la console
+  (avertissements graphiques compris), et le titre de l'onglet est le bon ;
+- un trait tracé sur le canevas met l'étoile au titre, et quitter la page déclenche alors la
+  confirmation du navigateur ;
+- Ctrl+S puis Entrée : un fichier est téléchargé, `asciitect-cli check` l'accepte, et quitter
+  la page ne demande plus rien ;
+- un projet d'essai suivi par git, ouvert puis enregistré, redonne le même fichier à l'octet
+  près ; son export PNG, son export GIF, son export texte et la police importée d'une TTF
+  d'essai sont identiques à ce que `asciitect-cli` produit sur le bureau pour les mêmes
+  réglages (la commande gagne ce qui lui manque pour cela) ;
+- une préférence changée est retrouvée après rechargement de la page ;
+- F1 ouvre l'aide d'Asciitect sans ouvrir d'onglet ; Ctrl+E ouvre l'export ;
+- sans WebGL 2, le message s'affiche à la place du logiciel.
+
+Prouvé une fois, à la manière du lot 5 a (un commit qui casse, un commit qui l'annule) : une
+panne au démarrage fait échouer le banc et affiche le panneau ; un avertissement de fermeture
+retiré fait échouer le banc.
+
+À regarder à l'œil par Mickaël : l'essai à la main dans Edge ou Chrome, et dans Firefox s'il
+l'a ; un copier-coller avec un autre logiciel ; la sensation d'un gros export GIF ; le texte
+de la confirmation du navigateur.
 
 ## 11. Contraintes
 
