@@ -23,18 +23,35 @@ $markers = [ordered]@{
     'MIT-0'           = 'MIT No Attribution'
     '0BSD'            = 'Permission to use, copy, modify'
 }
-# Whether the notices hold the texts a license expression asks for: every term of an AND,
+# Crates that ship no license text of their own (their repository holds it at the workspace
+# root). They rely on the standard texts present elsewhere in the notices. A text-less crate
+# missing here stops the script until someone has read its license; an entry that is no
+# longer needed stops it too, so the list cannot rot.
+$textless = @(
+    'accesskit', 'clipboard-win', 'ecolor', 'eframe', 'egui', 'egui_glow', 'egui-wgpu',
+    'egui-winit', 'emath', 'epaint', 'gl_generator', 'khronos_api', 'profiling'
+)
+# Whether $script:haystack holds the texts a license expression asks for: every term of an AND,
 # one term of an OR. AND binds tighter than OR, "X WITH exception" counts as X, and a
-# reciprocal or unknown license is never the one relied on.
+# reciprocal or unknown license is never the one relied on. The whole expression must be
+# consumed and its parentheses must balance.
 function Test-Term {
     $token = $script:tokens[$script:at]
     $script:at++
+    if ($null -eq $token) {
+        $script:malformed = $true
+        return $false
+    }
     if ($token -eq '(') {
         $ok = Test-Or
-        $script:at++
+        if ($script:at -lt $script:tokens.Count -and $script:tokens[$script:at] -eq ')') {
+            $script:at++
+        } else {
+            $script:malformed = $true
+        }
     } else {
         $ok = $token -notmatch 'GPL' -and $markers.Contains($token) -and
-            $script:notices.IndexOf($markers[$token], [StringComparison]::OrdinalIgnoreCase) -ge 0
+            $script:haystack.IndexOf($markers[$token], [StringComparison]::OrdinalIgnoreCase) -ge 0
     }
     if ($script:at -lt $script:tokens.Count -and $script:tokens[$script:at] -eq 'WITH') { $script:at += 2 }
     $ok
@@ -56,6 +73,46 @@ function Test-Or {
         $ok = $ok -or $next
     }
     $ok
+}
+# Whether $text holds what a whole license expression asks for. Legacy manifests write
+# "MIT/Apache-2.0" for a choice.
+function Test-License([string]$expression, [string]$text) {
+    $script:tokens = @([regex]::Matches($expression.Replace('/', ' OR '), '\(|\)|[^\s()]+') | ForEach-Object { $_.Value })
+    $script:at = 0
+    $script:haystack = $text
+    $script:malformed = $false
+    if ($script:tokens.Count -eq 0) { return $false }
+    $ok = Test-Or
+    return [bool]($ok -and -not $script:malformed -and $script:at -eq $script:tokens.Count)
+}
+# The evaluator proves itself on every run: each failure path below is exercised here.
+$mit = $markers['MIT']
+$apache = $markers['Apache-2.0']
+$unicode = $markers['Unicode-3.0']
+$cases = @(
+    @('MIT', $mit, $true),
+    @('MIT', '', $false),
+    @('MIT AND GPL-3.0-only', $mit, $false),
+    @('GPL-3.0-or-later', $mit, $false),
+    @('LGPL-2.1', $mit, $false),
+    @('MPL-2.0', "$mit $apache", $false),
+    @('Apache-2.0 OR GPL-2.0-only', $apache, $true),
+    @('(MIT OR Apache-2.0) AND Unicode-3.0', $mit, $false),
+    @('(MIT OR Apache-2.0) AND Unicode-3.0', "$mit $unicode", $true),
+    @('MIT OR Apache-2.0 AND Unicode-3.0', $mit, $true),
+    @('MIT AND Apache-2.0', $mit, $false),
+    @('Apache-2.0 WITH LLVM-exception', $apache, $true),
+    @('MIT/Apache-2.0', $mit, $true),
+    @('MIT GPL-3.0-only', $mit, $false),
+    @('MIT FOO', $mit, $false),
+    @('(MIT', $mit, $false),
+    @('MIT)', $mit, $false),
+    @('MIT AND', $mit, $false)
+)
+foreach ($case in $cases) {
+    if ((Test-License $case[0] $case[1]) -ne $case[2]) {
+        throw "Self-test failed: '$($case[0])' should give $($case[2])"
+    }
 }
 Push-Location $root
 try {
@@ -84,7 +141,15 @@ try {
     [void]$text.Append("- Default palette: Resurrect 64 by Kerrie Lake. Free to use.`n")
     [void]$text.Append("  https://lospec.com/palette-list/resurrect-64`n`n")
     [void]$text.Append("Rust crates built into the Windows program`n")
-    $ordered = $visited | ForEach-Object { $packages[$_] } | Where-Object { $_.source } | Sort-Object -Property @{ Expression = { $_.name + ' ' + $_.version } }
+    # Ordinal order, so the file does not depend on the culture of the machine.
+    $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
+    foreach ($p in @($visited | ForEach-Object { $packages[$_] } | Where-Object { $_.source })) {
+        $byKey.Add($p.name + ' ' + $p.version, $p)
+    }
+    $sortKeys = [string[]]@($byKey.Keys)
+    [Array]::Sort($sortKeys, [StringComparer]::Ordinal)
+    $ordered = @($sortKeys | ForEach-Object { $byKey[$_] })
+    $crateTexts = @{}
     foreach ($p in $ordered) {
         if (-not $p.license) { throw "No license declared: $($p.name) $($p.version)" }
         [void]$text.Append("`n=== $($p.name) $($p.version) - $($p.license) ===`n")
@@ -93,22 +158,40 @@ try {
         $files = Get-ChildItem -LiteralPath $directory -File -Recurse
         # License texts are not always at the crate root: fonts keep theirs next to the font.
         $fontFolders = @($files | Where-Object { $_.Extension -in @('.ttf', '.otf') } | ForEach-Object { $_.DirectoryName } | Sort-Object -Unique)
+        # Source files are never license texts, whatever their name starts with.
         $licenses = $files | Where-Object {
-            $_.Name -match '^((UN)?LICEN[CS]E|COPYING|NOTICE|OFL|UFL)' -or ($_.Extension -eq '.txt' -and $_.DirectoryName -in $fontFolders)
+            $_.Extension -notin @('.rs', '.c', '.h', '.py', '.js', '.toml', '.json') -and
+            ($_.Name -match '^((UN)?LICEN[CS]E|COPYING|NOTICE|OFL|UFL)' -or ($_.Extension -eq '.txt' -and $_.DirectoryName -in $fontFolders))
         }
         $relative = @($licenses | ForEach-Object { $_.FullName.Substring($directory.Length + 1).Replace('\', '/') })
         [Array]::Sort($relative, [StringComparer]::Ordinal)
+        $own = New-Object Text.StringBuilder
         foreach ($name in $relative) {
             $body = [IO.File]::ReadAllText((Join-Path $directory $name)).Replace("`r`n", "`n").TrimEnd()
             [void]$text.Append("`n--- $name ---`n$body`n")
+            [void]$own.Append("$body`n")
         }
+        $crateTexts[$p.id] = $own.ToString()
     }
     $script:notices = $text.ToString()
+    # Each crate answers for itself, except the pinned text-less ones.
+    $textlessFound = @($ordered | Where-Object { $crateTexts[$_.id].Length -eq 0 } | ForEach-Object { $_.name } | Sort-Object -Unique)
     foreach ($p in $ordered) {
-        # Legacy manifests write "MIT/Apache-2.0" for a choice.
-        $script:tokens = @([regex]::Matches($p.license.Replace('/', ' OR '), '\(|\)|[^\s()]+') | ForEach-Object { $_.Value })
-        $script:at = 0
-        if (-not (Test-Or)) { throw "License text missing or license to review: $($p.name) $($p.version) - $($p.license)" }
+        if ($crateTexts[$p.id].Length -eq 0 -and $textless -cnotcontains $p.name) {
+            throw ('Crate ships no license text: ' + $p.name + ' ' + $p.version + ' - ' + $p.license +
+                '. Read its license, then add ''' + $p.name + ''' to $textless in scripts/notices.ps1.')
+        }
+    }
+    foreach ($entry in $textless) {
+        if ($textlessFound -cnotcontains $entry) {
+            throw ('Stale entry in $textless: ''' + $entry + ''' is not in the dependency tree or now ships a license text. Remove it from scripts/notices.ps1.')
+        }
+    }
+    foreach ($p in $ordered) {
+        $searched = if ($crateTexts[$p.id].Length -eq 0) { $script:notices } else { $crateTexts[$p.id] }
+        if (-not (Test-License $p.license $searched)) {
+            throw "License text missing or license to review: $($p.name) $($p.version) - $($p.license)"
+        }
     }
     if ($Check) {
         if (-not (Test-Path -LiteralPath $target) -or [IO.File]::ReadAllText($target) -cne $script:notices) {
