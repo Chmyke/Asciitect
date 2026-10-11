@@ -12,10 +12,16 @@ if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $verifie
     (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne ([IO.File]::ReadAllText($verified)).Trim()) {
     throw 'This release program was not approved: run verify.ps1 -Installer.'
 }
-$compiler = Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe'
-if (-not (Test-Path -LiteralPath $compiler)) {
+# Per-user install first, then the two all-users folders, then PATH.
+$compiler = $null
+foreach ($folder in (Join-Path $env:LOCALAPPDATA 'Programs'), ${env:ProgramFiles(x86)}, $env:ProgramFiles) {
+    if (-not $folder) { continue }
+    $candidate = Join-Path $folder 'Inno Setup 6/ISCC.exe'
+    if (Test-Path -LiteralPath $candidate) { $compiler = $candidate; break }
+}
+if (-not $compiler) {
     $found = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if (-not $found) { throw 'Inno Setup 6 is required: install it from https://jrsoftware.org/isdl.php' }
+    if (-not $found) { throw 'Inno Setup 6.3 or later is required: install it from https://jrsoftware.org/isdl.php' }
     $compiler = $found.Source
 }
 & $compiler /Q "/DAppVersion=$version" (Join-Path $PSScriptRoot 'asciitect.iss')

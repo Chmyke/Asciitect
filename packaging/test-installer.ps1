@@ -41,8 +41,11 @@ try {
     foreach ($file in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $appDir $file))) { throw "Not installed: $file" }
     }
-    if ((Get-Item -LiteralPath "$classes\.asciitect").GetValue('') -cne 'Asciitect.Drawing') { throw 'The .asciitect extension is not associated' }
-    $command = (Get-Item -LiteralPath "$classes\Asciitect.Drawing\shell\open\command").GetValue('')
+    $extensionKey = Get-Item -LiteralPath "$classes\.asciitect" -ErrorAction SilentlyContinue
+    if (-not $extensionKey -or $extensionKey.GetValue('') -cne 'Asciitect.Drawing') { throw 'The .asciitect extension is not associated' }
+    $commandKey = Get-Item -LiteralPath "$classes\Asciitect.Drawing\shell\open\command" -ErrorAction SilentlyContinue
+    if (-not $commandKey) { throw 'Association command mismatch: the open command is missing' }
+    $command = $commandKey.GetValue('')
     if ($command -cne ('"' + $exe + '" "%1"')) { throw "Association command mismatch: $command" }
     foreach ($shortcut in $startMenu, $desktop) {
         if (-not (Test-Path -LiteralPath $shortcut)) { throw "Missing shortcut: $shortcut" }
@@ -84,7 +87,12 @@ try {
     }
     if ((Get-DataState) -cne $before) { throw "The test changed the real data folder: $realData" }
 } finally {
-    # A failed run must not block the next one: take the installation away again.
+    # A failed run must not block the next one: close the program this test started (only the
+    # one running from $exe), then take the installation away again.
+    Get-Process -Name asciitect -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object {
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        [void]$_.WaitForExit(15000)
+    }
     if (Test-Path -LiteralPath $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList $silent -Wait }
 }
 Remove-Item -LiteralPath $work -Recurse -Force
