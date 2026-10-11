@@ -38,5 +38,6 @@ Root: HKCU; Subkey: "Software\Classes\.asciitect"; ValueType: string; ValueName:
 Root: HKCU; Subkey: "Software\Classes\.asciitect\OpenWithProgids"; ValueType: string; ValueName: "Asciitect.Drawing"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing"; ValueType: string; ValueName: ""; ValueData: "Asciitect drawing"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\asciitect.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\asciitect.exe"" ""%1"""
 [Run]
 Filename: "{app}\asciitect.exe"; Description: "Launch Asciitect"; Flags: nowait postinstall skipifsilent
