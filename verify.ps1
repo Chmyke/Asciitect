@@ -1,4 +1,6 @@
 # Single authoritative verification command for Asciitect.
+# With -Installer, also builds the release program and its installer, and tests it for real.
+param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -23,5 +25,15 @@ try {
     }
     cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render -p asciitect_io -p asciitect_app
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    if ($Installer) {
+        cargo build --release --locked -p asciitect_app
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $reports = Join-Path $PSScriptRoot 'target/reports'
+        [void](New-Item -ItemType Directory -Force $reports)
+        $hash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/release/asciitect.exe') -Algorithm SHA256).Hash
+        [IO.File]::WriteAllText((Join-Path $reports 'verified-sha256.txt'), $hash, (New-Object Text.UTF8Encoding($false)))
+        & (Join-Path $PSScriptRoot 'packaging/build-installer.ps1')
+        & (Join-Path $PSScriptRoot 'packaging/test-installer.ps1')
+    }
     Write-Output 'PASS'
 } finally { Pop-Location }

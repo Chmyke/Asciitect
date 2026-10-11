@@ -213,3 +213,11 @@ fn opening_without_changing_anything_leaves_no_backup() {
     window.run_steps(PAST_INTERVAL);
     assert!(Recovery::new(backups.path()).list().is_empty());
 }
+
+#[test]
+fn the_installer_sample_is_a_project_this_version_opens() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/sample.asciitect");
+    if let Err(message) = Editor::open(&sample) {
+        panic!("{message}");
+    }
+}
