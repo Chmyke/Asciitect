@@ -53,7 +53,14 @@ function Test-Term {
         $ok = $token -notmatch 'GPL' -and $markers.Contains($token) -and
             $script:haystack.IndexOf($markers[$token], [StringComparison]::OrdinalIgnoreCase) -ge 0
     }
-    if ($script:at -lt $script:tokens.Count -and $script:tokens[$script:at] -eq 'WITH') { $script:at += 2 }
+    if ($script:at -lt $script:tokens.Count -and $script:tokens[$script:at] -eq 'WITH') {
+        # The exception name must exist and must not be an operator or a parenthesis.
+        if ($script:at + 1 -lt $script:tokens.Count -and $script:tokens[$script:at + 1] -notin @('(', ')', 'AND', 'OR', 'WITH')) {
+            $script:at += 2
+        } else {
+            $script:malformed = $true
+        }
+    }
     $ok
 }
 function Test-And {
@@ -102,6 +109,11 @@ $cases = @(
     @('MIT OR Apache-2.0 AND Unicode-3.0', $mit, $true),
     @('MIT AND Apache-2.0', $mit, $false),
     @('Apache-2.0 WITH LLVM-exception', $apache, $true),
+    @('MIT WITH (', $mit, $false),
+    @('Apache-2.0 WITH )', $apache, $false),
+    @('(Apache-2.0 WITH) )', $apache, $false),
+    @('MIT WITH', $mit, $false),
+    @('MIT WITH AND Apache-2.0', "$mit $apache", $false),
     @('MIT/Apache-2.0', $mit, $true),
     @('MIT GPL-3.0-only', $mit, $false),
     @('MIT FOO', $mit, $false),
