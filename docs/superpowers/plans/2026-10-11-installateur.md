@@ -1279,3 +1279,95 @@ ce qui est reporté, et la liste « À regarder à l'œil par Mickaël » :
 git add docs/superpowers/plans/2026-10-11-installateur.md
 git commit -m "docs: record the installer lot verdict"
 ```
+
+## État
+
+2026-10-11 : les quatre tâches de code sont livrées sur la branche `lot5-installateur`
+(`258cafa`, `2828a87`, `bc59f37`, `b930b93`, `d9abd0a`, `f4ec097`, `6507841`), chacune relue
+par un relecteur indépendant (deux rondes de correction pour la tâche 3, une pour la tâche 4),
+puis la branche relue d'ensemble et corrigée en une vague (`3056f32`), re-relue.
+`verify.ps1 -Installer` → **PASS** observé par le contrôleur sur `3056f32` : 530 tests réussis
+(514 avant le lot), aucun échec, aucun ignoré, aucun avertissement, compilation
+`wasm32-unknown-unknown` comprise, installateur fabriqué puis installé, réinstallé, ouvert sur
+un dessin par son fichier et désinstallé. 47 secondes avec les caches chauds.
+`packaging/out/Asciitect-Setup-0.1.0.exe` : 4 736 604 octets, SHA-256
+`E1ED13C816361A5D048991895396A0B99B27B1753DDA53F8100FBB6806D02321`. Après le test, la machine
+n'a ni dossier d'installation, ni raccourci, ni association.
+
+**Ce que les relectures ont changé.**
+
+- Tâche 3 : le script des crédits écrit dans ce plan avait deux défauts. L'ordre des crates
+  suivait la langue de la machine (`bitflags` avant `bit-set`) : la comparaison octet par octet
+  aurait échoué à tort ailleurs ; tri ordinal. Le contrôle des licences cherchait chaque texte
+  dans le fichier entier : le texte d'une crate couvrait celui d'une autre ; chaque crate est
+  maintenant jugée sur ses propres textes, les 13 crates qui n'en livrent aucun sont nommées
+  dans une liste (une absente de la liste, ou une entrée devenue inutile, arrête la commande),
+  une expression mal formée est refusée, et une table de 23 cas éprouve l'évaluateur à chaque
+  lancement. Seconde ronde : une clause `WITH` avalait une parenthèse.
+- Tâche 4 : le compilateur d'Inno Setup n'était cherché que dans le dossier de l'utilisateur ;
+  une installation pour tous les utilisateurs aurait été déclarée absente. Le test arrête son
+  propre programme avant de nettoyer, et une clé manquante donne son message à lui.
+- Relecture d'ensemble : le test annonçait « aucune trace » sans vérifier que le dossier
+  d'installation avait disparu, ni l'icône des fichiers, ni le nom du type ; ajoutés. Il prouve
+  maintenant que le programme lancé a bien écrit dans son dossier de données d'essai, ce qui
+  donne son sens à la comparaison des vraies données avant et après. `MinVersion=10.0` : un
+  programme Rust 1.98 ne démarre pas sous Windows 7 ou 8.
+
+**Arbitrages pris en route.**
+
+| Arbitrage | Raison | Coût si c'est faux |
+|---|---|---|
+| La preuve que le test mord (étape 9) reste dans l'historique : un commit qui casse la recette, un commit qui l'annule | La fabrication refuse un arbre modifié ; prouver l'échec demande donc un commit | Deux commits de bruit, à fondre avant fusion si l'historique propre compte |
+| Cette preuve relance la fabrication et le test seuls, pas toute la vérification deux fois | Le programme et son empreinte ne changent pas quand seule la recette change | Rien : la vérification complète a tourné sur le dernier commit |
+| La vérification finale et cette section viennent après la relecture d'ensemble, pas avant | La vague de correction change le dernier commit | Rien |
+| Le contrôle « arbre propre » et la recherche d'Inno Setup restent après la construction du programme final | Une minute d'attente avant un refus, contre un contrôle écrit deux fois | Une minute perdue sur un refus |
+| Les deux correctifs mineurs du test (arrêt du programme, messages) sont passés avec le correctif important | Le test d'installation ne devait retourner sur la machine qu'une fois | Rien |
+| Les lignes de co-auteur des commits nomment le modèle qui a écrit ; `258cafa` et `2828a87` portent « Opus » à tort, et `efde032` n'en a pas | Consigne corrigée en cours de route ; l'historique n'a pas été réécrit | Une attribution inexacte sur trois commits |
+| Sonnet pour réaliser et relire (relecture d'ensemble comprise), haiku pour les re-relectures | Consigne de Mickaël pour ce projet | Une relecture d'ensemble moins fine |
+| Travail dans l'arbre principal sur la branche, commits à chemins nommés | Une autre session écrit dans `docs/maquettes/` | Aucun fichier étranger n'a été ajouté |
+
+**À régler avant la mise en ligne (morceau 5 c).**
+
+- Les 13 crates qui ne livrent aucun texte de licence (egui, eframe, epaint, accesskit…)
+  figurent dans les crédits avec leur nom, leur licence et leur adresse, sans ligne de
+  copyright. Les licences MIT et Apache demandent que la mention voyage avec le programme :
+  ajouter les auteurs déclarés ou le texte du dépôt d'origine avant le premier téléchargement
+  public.
+- Rendre le dépôt public est un geste de Mickaël, à ce moment-là.
+- Un programme qui ne peut pas ouvrir sa fenêtre (machine sans OpenGL 2, bureau à distance) ne
+  montre rien : comportement antérieur à ce lot, que l'installateur rend visible aux premiers
+  utilisateurs.
+
+**Reporté, sans urgence.**
+
+- Trois tests de sauvegarde de secours (`recovery::tests`, attente de 3 s d'un fil de travail)
+  ont échoué une fois sous charge pendant ce lot, puis réussi seuls et aux deux lancements
+  complets suivants. Antérieurs à ce lot, non corrigés.
+- `queued` ne retient qu'un dialogue : un second `fail` pendant qu'un premier attend
+  l'écraserait (inatteignable aujourd'hui). Pas de test de `with_document` sur un nom de
+  fichier nu.
+- `check-identity.ps1` ne contrôle pas `LegalCopyright` ; `verify.ps1` suppose `target/debug`.
+- Crédits : les crates de construction sont listées aussi ; `-Check` ne dit pas ce qui
+  diffère ; coût du contrôle à chaque `verify.ps1` non mesuré à froid.
+- Test d'installation : la lecture de `.Path` et l'attente dans le nettoyage ne sont pas
+  gardées ; `git status` en échec vaut « arbre propre » ; la version du `Cargo.toml` est lue
+  par la même expression dans trois scripts ; l'identifiant et le type sont écrits dans la
+  recette et dans le test.
+- Le contrôle du dossier de données d'essai dépend du nom `session-*.lock` du code de
+  récupération : s'il change, le test doit suivre.
+
+**Limite d'usage à connaître.** Dès qu'Asciitect est installé pour de bon sur cette machine,
+`verify.ps1 -Installer` refuse de tourner (« This test needs a machine without Asciitect ») :
+c'est voulu, il ne doit pas abîmer une vraie installation. Le désinstaller avant une sortie.
+`verify.ps1` sans option n'est pas concerné.
+
+**À regarder à l'œil par Mickaël** (seuls contrôles non automatisés) :
+
+- lancer `packaging/out/Asciitect-Setup-0.1.0.exe` à la main : l'avertissement de Windows, les
+  deux écrans en anglais, la case de lancement ;
+- l'icône des fichiers `.asciitect` dans l'Explorateur, le double-clic sur un vrai dessin, puis
+  sur un second (seconde fenêtre) ;
+- le nom « Asciitect » dans le gestionnaire des tâches et dans « Ouvrir avec » ;
+- relancer l'installateur pendant qu'Asciitect est ouvert : il demande de le fermer, sans
+  forcer ;
+- la désinstallation depuis les Paramètres de Windows.
