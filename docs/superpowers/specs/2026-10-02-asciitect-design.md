@@ -28,7 +28,7 @@ voyant l'animation changer, et exporte un GIF.
 | Police | Glyphes en pixels allumés ou éteints ; une TTF importée est convertie |
 | Jeu de glyphes | Planche libre : on part de l'ASCII, on ajoute et on invente |
 | Bibliothèque | Des polices fournies dès l'installation, plus celles de l'utilisateur |
-| Modèle | Gratuit, distribué sur le site vitrine |
+| Modèle | Gratuit et libre (licence MIT, décision du 2026-10-11), distribué sur le site vitrine |
 | Première version publique | La promesse entière, construite en lots internes |
 | Langue de l'interface | Anglais seulement |
 | Format de projet | Texte lisible, un seul fichier, police incluse |
@@ -383,6 +383,150 @@ Rattacher à `verify.ps1` :
   dans le fichier une seconde après un changement ; dossier retenu après un choix de fichier ;
 - police : nombre et plages de glyphes, identifiants, allure des blocs, trames, traits et
   accents, dérivée 8×16, un ancien projet s'ouvre, réappliquer conserve les lettres.
+
+### Détail du lot 5 — découpage
+
+Décisions du 2026-10-11 (questions à choix). Le lot 5 réunit quatre chantiers indépendants ;
+chacun a sa spec détaillée, son plan et son verdict.
+
+| Morceau | Contenu | Terminé quand |
+|---|---|---|
+| 5 a. Installateur | Un fichier à double-cliquer qui installe Asciitect sur Windows ; les dessins s'ouvrent d'un double-clic | L'installateur fabriqué par commande s'installe, ouvre un dessin et se désinstalle sans laisser de trace, sans intervention humaine |
+| 5 b. Essai dans le navigateur | Point d'entrée web, fichiers par téléchargement, préférences dans la mémoire du navigateur | À cadrer |
+| 5 c. Page du site | Page Asciitect du site, tournage du logiciel en action | À cadrer |
+| 5 d. Raccourcis modifiables | Un écran pour changer les touches | À cadrer |
+
+- **Ordre.** L'installateur d'abord : choix de Mickaël, la recommandation était de commencer
+  par le navigateur, le plus incertain. Les raccourcis modifiables en dernier : son choix, ils
+  restent dans la première version. Entre les deux, le navigateur précède la page, dont les
+  boutons « Essayer » et « Télécharger » dépendent des morceaux b et a.
+- **Recette à l'œil du lot 4 bis.** Réponse de Mickaël : rien de bloquant. Ses remarques
+  d'essai ne sont pas arrivées par écrit.
+
+### Détail du lot 5 a — installateur
+
+Décisions du 2026-10-11 : **les dessins `.asciitect` s'ouvrent d'un double-clic** (pas les
+polices `.asciifont` : ouvrir une police seule n'a pas de sens évident) ; **Asciitect est
+gratuit et libre, sous licence MIT**, comme Sortypix ; cadrage validé tel quel. Le précédent
+est `Sortypix\packaging\` (Inno Setup 6) : sa recette est recopiée et adaptée, sans dépendance
+entre les deux projets.
+
+**Ce que voit l'utilisateur.**
+
+- Un fichier `Asciitect-Setup-<version>.exe`. Deux écrans, en anglais comme le logiciel, sans
+  droits d'administrateur : l'installation va dans le dossier de l'utilisateur
+  (`%LOCALAPPDATA%\Programs\Asciitect`). Windows 64 bits seulement.
+- Un raccourci dans le menu Démarrer et un sur le bureau, posés d'office. Une case finale
+  propose de lancer Asciitect.
+- Les fichiers `.asciitect` portent l'icône d'Asciitect et s'ouvrent d'un double-clic.
+- Installer une version plus récente remplace l'ancienne. Si Asciitect est ouvert,
+  l'installateur demande de le fermer ; il ne force jamais la fermeture.
+- La désinstallation retire le programme, les raccourcis et l'association des fichiers. Elle
+  ne touche ni aux dessins, ni aux préférences, ni aux sauvegardes de secours
+  (`%APPDATA%\Asciitect`).
+- Windows présente le programme sous le nom « Asciitect », éditeur « Mickael Mancini », avec
+  la version du dépôt (gestionnaire des tâches, propriétés du fichier, menu « Ouvrir avec »).
+  Relevé du 2026-10-11 : le programme se présente aujourd'hui comme « asciitect_app », sans
+  éditeur.
+- **Limite assumée :** l'installateur n'est pas signé. Windows affiche un avertissement
+  « éditeur inconnu » à son lancement ; la page du site l'expliquera et publiera l'empreinte
+  SHA-256, comme celle de Sortypix. Une signature s'ajoute plus tard sans rien refaire.
+
+**Ouverture d'un fichier au lancement.** C'est le seul changement de comportement du logiciel.
+
+- `asciitect.exe <chemin>` ouvre ce projet. Le premier argument est un chemin, rendu absolu ;
+  les suivants sont ignorés. Il n'y a pas d'options de ligne de commande.
+- L'ouverture passe par la fonction de Fichier → Ouvrir : mêmes contrôles, mêmes messages,
+  les deux ne peuvent pas diverger.
+- Un fichier illisible (absent, abîmé, d'une version plus récente) laisse un dessin vide et
+  affiche l'erreur habituelle.
+- Des sauvegardes de secours en attente sont proposées comme aujourd'hui, par-dessus le dessin
+  ouvert ; en récupérer une le remplace. Quand le fichier est illisible **et** que des
+  sauvegardes attendent, aucun des deux messages n'est perdu : la récupération d'abord,
+  l'erreur ensuite.
+- Le dossier du dessin ouvert devient le dernier dossier des dialogues, comme après un choix
+  dans Fichier → Ouvrir : l'export suivant s'ouvre à côté du dessin.
+- Chaque double-clic lance une fenêtre de plus. Chacune a déjà sa sauvegarde de secours, que
+  les autres fenêtres ne proposent pas, et son titre au nom du dessin. **Limite assumée :**
+  les préférences sont lues au lancement et réécrites en entier par chaque fenêtre ; la
+  dernière qui écrit l'emporte, sans abîmer le fichier (écriture par fichier temporaire).
+- La version web n'a pas d'arguments : rien ne change pour elle.
+
+**Association.** Inscrite pour l'utilisateur seul, donc sans droits d'administrateur :
+l'extension `.asciitect`, un type « Asciitect drawing », l'icône du programme, la commande
+`"<programme>" "%1"`. Rien d'autre n'est réclamé (`.asciifont`, `.txt`, `.png`, `.gif`). La
+désinstallation l'efface.
+
+**Licence et crédits.**
+
+- `LICENSE` à la racine : MIT, « Copyright (c) 2026 Mickael Mancini ». Les crates déclarent
+  cette licence. Ajouter ce fichier ne publie rien : rendre le dépôt public est un geste
+  séparé, décidé à la mise en ligne.
+- `packaging/THIRD-PARTY-NOTICES.txt`, en anglais, fabriqué par `scripts/notices.ps1` : les
+  ressources fournies (police font8x8, domaine public ; palette Resurrect 64 de Kerrie Lake),
+  puis chaque dépendance embarquée dans le programme Windows, avec sa licence et ses textes.
+  Une dépendance sans licence, ou sous licence à réciprocité (GPL), arrête la commande.
+- Les polices de l'interface viennent d'egui et sont dans le programme. Leurs licences (SIL
+  OFL, Ubuntu Font Licence, celles de Hack et de la police d'icônes) sont rangées dans un
+  sous-dossier de leur crate, pas à sa racine : la commande cherche dans toute la crate, et
+  un contrôle échoue si une licence déclarée n'a pas son texte. Relevé du 2026-10-11 : le
+  fichier publié de Sortypix nomme ces licences sans en reproduire le texte ; ne pas recopier
+  ce défaut.
+- Abel, police des tests d'import, n'est pas livrée : elle n'y figure pas.
+- L'installateur pose `LICENSE` et `THIRD-PARTY-NOTICES.txt` à côté du programme.
+
+**Fabrication.**
+
+- `packaging/asciitect.iss` et `packaging/build-installer.ps1`. La version vient d'un seul
+  endroit, le `Cargo.toml` du workspace, transmise au compilateur d'installateur.
+- L'identifiant d'application d'Inno Setup est fixé une fois pour toutes : c'est lui qui fait
+  qu'une version remplace la précédente.
+- La commande refuse un arbre git modifié, et refuse un programme qui n'est pas celui que la
+  vérification vient d'approuver (empreinte notée par `verify.ps1`).
+- Sortie dans `packaging/out/`, ignoré par git : l'installateur et `SHA256.txt`. La copie
+  vers le site appartient au morceau 5 c.
+- Inno Setup 6 doit être installé ; son absence arrête la commande avec un message clair.
+
+**Hors de ce morceau** (validé avec le cadrage) : signature payante, macOS et Linux, mise à
+jour automatique (le logiciel n'a aucun accès réseau), association des polices.
+
+**Écarté en écrivant, à réviser si besoin.** Une fenêtre unique qui recevrait les fichiers
+suivants ; une case à cocher pour le raccourci du bureau (choix de Mickaël : posé d'office) ;
+des traductions de l'installateur ; une archive sans installation ; la livraison de
+`asciitect_cli`, outil de développement.
+
+**Contraintes et validation.** Aucune nouvelle dépendance, aucun changement du format de
+projet, compilation `wasm32-unknown-unknown` préservée. `verify.ps1` reste la seule commande
+qui fait autorité.
+
+À chaque `verify.ps1` :
+
+- arguments de lancement : aucun, un chemin, un chemin relatif rendu absolu, des arguments en
+  trop ;
+- par l'interface : lancé avec un projet valide, le dessin est affiché, le titre porte son
+  nom, rien n'est marqué modifié ; lancé avec un fichier illisible, dessin vide et erreur ;
+  avec des sauvegardes en attente, la proposition s'affiche et la refuser laisse le dessin
+  ouvert ; illisible et sauvegardes, les deux messages dans l'ordre ; le dossier des dialogues
+  est celui du dessin ;
+- `THIRD-PARTY-NOTICES.txt` est à jour (régénéré puis comparé) et contient le texte de chaque
+  licence déclarée.
+
+Avec `verify.ps1 -Installer`, avant une sortie, sur une machine qui a un vrai bureau :
+
+- le programme final est construit, son empreinte notée, l'installateur fabriqué ;
+- le test refuse de tourner si Asciitect est déjà installé ou si l'association existe : il ne
+  doit pas abîmer une vraie installation ;
+- installation silencieuse dans un dossier dont le nom contient une espace et un accent ; le
+  programme posé a l'empreinte du programme vérifié ; ses propriétés disent « Asciitect »,
+  l'éditeur et la version ;
+- la commande d'association est exactement `"<programme>" "%1"` ; les deux raccourcis
+  existent ;
+- le programme installé est lancé sur un projet d'essai suivi par git (`packaging/`), copié
+  dans un dossier à espace et accent ; le titre de sa fenêtre porte le nom du projet ; la
+  fenêtre est fermée ;
+- ce lancement n'utilise pas les vraies données de l'utilisateur (dossier de données
+  redirigé) : `%APPDATA%\Asciitect` est identique avant et après le test ;
+- désinstallation silencieuse : plus de programme, plus d'association, plus de raccourcis.
 
 ## 11. Contraintes
 
