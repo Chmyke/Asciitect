@@ -47,6 +47,13 @@ try {
     if (-not $commandKey) { throw 'Association command mismatch: the open command is missing' }
     $command = $commandKey.GetValue('')
     if ($command -cne ('"' + $exe + '" "%1"')) { throw "Association command mismatch: $command" }
+    # The type's display name and the icon .asciitect files carry in Explorer.
+    $typeKey = Get-Item -LiteralPath "$classes\Asciitect.Drawing" -ErrorAction SilentlyContinue
+    if (-not $typeKey) { throw 'The Asciitect.Drawing type is missing' }
+    if ($typeKey.GetValue('') -cne 'Asciitect drawing') { throw "File type name mismatch: $($typeKey.GetValue(''))" }
+    $iconKey = Get-Item -LiteralPath "$classes\Asciitect.Drawing\DefaultIcon" -ErrorAction SilentlyContinue
+    if (-not $iconKey) { throw 'File type icon mismatch: the DefaultIcon key is missing' }
+    if ($iconKey.GetValue('') -cne ($exe + ',0')) { throw "File type icon mismatch: $($iconKey.GetValue(''))" }
     foreach ($shortcut in $startMenu, $desktop) {
         if (-not (Test-Path -LiteralPath $shortcut)) { throw "Missing shortcut: $shortcut" }
     }
@@ -74,6 +81,11 @@ try {
         Stop-Process -Id $window.Id -Force
         throw "Window title is '$seen', expected '$title'"
     }
+    # The program claims its backup file under %APPDATA%\Asciitect\recovery at launch: finding
+    # it under the stand-in folder proves the redirect worked, so that the check that the real
+    # data folder is unchanged means something.
+    $claims = Get-ChildItem -LiteralPath (Join-Path $fakeAppData 'Asciitect/recovery') -Filter 'session-*.lock' -ErrorAction SilentlyContinue
+    if (-not $claims) { throw "The program did not use the stand-in data folder: no backup claim under $fakeAppData" }
     [void]$window.CloseMainWindow()
     if (-not $window.WaitForExit(15000)) {
         Stop-Process -Id $window.Id -Force
@@ -84,6 +96,13 @@ try {
     if ($p.ExitCode -ne 0) { throw "Uninstall failed: $($p.ExitCode)" }
     foreach ($trace in @($exe) + $traces) {
         if (Test-Path -LiteralPath $trace) { throw "Left behind after uninstall: $trace" }
+    }
+    # The uninstaller removes its own folder in a second, asynchronous phase.
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Test-Path -LiteralPath $appDir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 250 }
+    if (Test-Path -LiteralPath $appDir) {
+        $left = (Get-ChildItem -LiteralPath $appDir -Force -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join ', '
+        throw "Left behind after uninstall: the folder $appDir still holds: $left"
     }
     if ((Get-DataState) -cne $before) { throw "The test changed the real data folder: $realData" }
 } finally {

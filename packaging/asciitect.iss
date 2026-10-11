@@ -8,6 +8,7 @@ AppVersion={#AppVersion}
 AppPublisher=Mickael Mancini
 DefaultDirName={localappdata}\Programs\Asciitect
 PrivilegesRequired=lowest
+MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
