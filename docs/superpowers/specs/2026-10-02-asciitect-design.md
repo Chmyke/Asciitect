@@ -611,9 +611,10 @@ moins d'une seconde avant de fermer l'onglet est perdu.
 - Le navigateur garde Ctrl+N (il ouvre une fenêtre) et Edge garde Ctrl+Maj+S : une page ne
   peut pas les reprendre. Dans le navigateur, « Nouveau » passe par son bouton ; son infobulle
   et l'aide (F1) n'annoncent pas de raccourci. Le morceau 5 d devra connaître cette liste.
-- Tous les autres raccourcis de la table sont repris au navigateur : F1 ouvre l'aide
-  d'Asciitect et non celle d'Edge, Ctrl+E ouvre l'export. Copier, couper et coller restent au
-  navigateur : c'est par lui qu'ils atteignent le presse-papiers.
+- Les autres raccourcis de la table sont repris au navigateur : F1 ouvre l'aide d'Asciitect
+  et non celle d'Edge, Ctrl+E ouvre l'export. Deux exceptions restent au navigateur : copier,
+  couper et coller, qui atteignent le presse-papiers par lui ; et les simples caractères (les
+  lettres d'outils), sans quoi un champ de texte ne recevrait plus la saisie (seconde sonde).
 - Sur Mac, les infobulles et l'aide disent « Cmd » au lieu de « Ctrl » (report du lot 1 b, qui
   devient visible avec le navigateur).
 - Le copier-coller fonctionne à l'intérieur d'Asciitect comme sur le bureau, et en texte avec
@@ -664,10 +665,10 @@ produits sont identiques, à l'octet près, à ceux d'aujourd'hui.
   quel dans n'importe quel sous-dossier d'un site.
 - Les crédits couvrent aussi ce que la version web embarque : `scripts/notices.ps1` traite les
   deux cibles, sous les mêmes contrôles.
-- **Aucun chemin du dossier utilisateur dans ce qui est publié.** Relevé du 2026-10-11 :
-  `C:\Users\micka\…` apparaît 93 fois dans `target/release/asciitect.exe`, et la sonde l'a vu
-  dans le fichier web. Les deux fabrications (web et installateur) l'effacent, et échouent si
-  le chemin du profil se trouve encore dans le fichier produit.
+- **Aucun chemin du dossier utilisateur dans ce qui est publié.** Relevé du 2026-10-11
+  (seconde sonde) : `C:\Users\micka\…` apparaît 374 fois dans `asciitect.exe` et 237 fois dans
+  le fichier web. Les deux fabrications (web et installateur) l'effacent, et échouent si le
+  chemin du profil se trouve encore dans le fichier produit.
 - Le fichier web de plus de 8 Mio arrête la commande : c'est le signe d'une compilation de
   mise au point (29 Mio) partie à la place de la bonne.
 - Outils : `wasm-bindgen` en ligne de commande, à la version exacte du `Cargo.lock` ; Node 22
