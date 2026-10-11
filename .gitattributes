@@ -4,5 +4,6 @@
 *.md text eol=lf
 *.asciitect text eol=lf
 *.asciifont text eol=lf
+packaging/THIRD-PARTY-NOTICES.txt text eol=lf
 *.png binary
 *.ico binary
