@@ -12,6 +12,8 @@ try {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo test --workspace --locked
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # What Windows shows for the program, read on the binary the tests just built.
+    & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # Everything but the command line must stay portable to the browser.
     $targets = rustup target list --installed
     if ($targets -notcontains 'wasm32-unknown-unknown') {
