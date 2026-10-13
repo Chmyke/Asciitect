@@ -1,11 +1,14 @@
-//! ROLE: Encode exact document animations with bounded memory and cancellable work.
+//! ROLE: Encode exact document animations with bounded memory, one image at a time.
 //! INVARIANTS: No quantization; delays describe the encoded playback, not the document.
 
 use std::fmt;
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use asciitect_core::Document;
 use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, render_frame};
+
+use crate::job::{Job, Progress, Step};
 
 mod decode;
 mod frames;
@@ -44,96 +47,233 @@ fn codec(error: impl fmt::Display) -> GifError {
     GifError(format!("GIF: {error}"))
 }
 
+/// Encodes the whole animation at once: a loop over [`GifJob`].
 pub fn export_gif(doc: &Document, options: GifOptions) -> Result<GifExport, GifError> {
-    export_gif_cancellable(doc, options, || false)
+    let mut job = GifJob::new(Arc::new(doc.clone()), options)?;
+    loop {
+        if let Step::Done { output, .. } = job.step()? {
+            return Ok(output);
+        }
+    }
 }
 
-/// Cancellation is checked between frames and while writing compressed data.
+/// Like [`export_gif`], asking `cancelled` before every step and once before the result.
 pub fn export_gif_cancellable(
     doc: &Document,
     options: GifOptions,
     cancelled: impl Fn() -> bool,
 ) -> Result<GifExport, GifError> {
-    let (width, height) = dimensions(doc, options.scale)?;
-    let mut colors = Some(Colors::default());
-    let mut transparent = false;
-    for index in 0..doc.frames().len() {
+    let mut job = GifJob::new(Arc::new(doc.clone()), options)?;
+    loop {
         check_cancel(&cancelled)?;
-        let image = render(doc, index)?;
-        transparent |= image
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .any(|pixel| pixel[3] == 0);
-        if let Some(table) = &mut colors
-            && !table.include(&image)
-        {
-            colors = None;
+        if let Step::Done { output, .. } = job.step()? {
+            check_cancel(&cancelled)?;
+            return Ok(output);
         }
     }
-    if let Some(table) = &mut colors
-        && !table.finish(transparent)
-    {
-        colors = None;
-    }
-    let table = colors
-        .as_ref()
-        .map_or(&[][..], |table| table.bytes.as_slice());
-    let writer = BoundedWriter {
-        bytes: Vec::new(),
-        cancelled: &cancelled,
-    };
-    let mut encoder = gif::Encoder::new(writer, width, height, table).map_err(codec)?;
-    if options.looping {
-        encoder.set_repeat(gif::Repeat::Infinite).map_err(codec)?;
-    }
-    let mut previous = None;
-    let mut pending: Option<Image> = None;
-    let mut delay = 0u64;
-    let mut timing_adjusted = false;
-    for (index, source) in doc.frames().iter().enumerate() {
-        check_cancel(&cancelled)?;
-        let image = render(doc, index)?;
-        let ticks = ((u64::from(source.duration_ms) + 5) / 10).max(1);
-        timing_adjusted |= ticks * 10 != u64::from(source.duration_ms);
-        if pending.as_ref().is_some_and(|p| p != &image) {
-            let current = pending.take().ok_or_else(|| codec("missing frame"))?;
-            frames::write(
-                &mut encoder,
-                &current,
-                previous.as_ref(),
-                delay,
-                frames::Encoding {
-                    scale: options.scale,
-                    colors: colors.as_ref(),
-                    transparent,
-                },
-            )?;
-            previous = Some(current);
-            delay = 0;
-        }
-        pending = Some(image);
-        delay += ticks;
-    }
-    if let Some(current) = pending {
-        frames::write(
-            &mut encoder,
-            &current,
-            previous.as_ref(),
-            delay,
-            frames::Encoding {
-                scale: options.scale,
-                colors: colors.as_ref(),
-                transparent,
+}
+
+/// An export that advances one piece at a time: a scan of each image for its colors, then an
+/// encoding of each image, then the last write: 2 N + 1 steps for N images, known from the start.
+/// Dropping the job cancels it.
+pub struct GifJob {
+    doc: Arc<Document>,
+    options: GifOptions,
+    width: u16,
+    height: u16,
+    state: State,
+    progress: Progress,
+}
+
+enum State {
+    Scan(Scan),
+    Encode(Box<Encode>),
+    Finished,
+}
+
+/// First pass: the global palette must be known before the first byte is written.
+struct Scan {
+    next: usize,
+    colors: Option<Colors>,
+    transparent: bool,
+}
+
+/// Second pass: an image is written once the next one is known to differ from it.
+struct Encode {
+    encoder: gif::Encoder<BoundedWriter>,
+    colors: Option<Colors>,
+    transparent: bool,
+    next: usize,
+    previous: Option<Image>,
+    pending: Option<Image>,
+    delay: u64,
+    timing_adjusted: bool,
+}
+
+/// Cost of a step is counted in pixels: one per drawn pixel rendered or scanned, and for a
+/// write this many per drawn pixel plus one per pixel of the file. Measured on the desktop
+/// (release), one unit is about 7 to 10 ms per million, from a 2 Mpx animation to a 16 Mpx one.
+const WRITE_PER_DRAWN_PIXEL: u64 = 3;
+
+impl GifJob {
+    /// Checks the size now, so a doomed export never starts.
+    pub fn new(doc: Arc<Document>, options: GifOptions) -> Result<Self, GifError> {
+        let (width, height) = dimensions(&doc, options.scale)?;
+        let steps = u32::try_from(2 * doc.frames().len() + 1).unwrap_or(u32::MAX);
+        Ok(Self {
+            doc,
+            options,
+            width,
+            height,
+            state: State::Scan(Scan {
+                next: 0,
+                colors: Some(Colors::default()),
+                transparent: false,
+            }),
+            progress: Progress {
+                done: 0,
+                total: steps,
             },
-        )?;
+        })
     }
-    let bytes = encoder.into_inner().map_err(codec)?.bytes;
-    Ok(GifExport {
-        bytes,
-        timing_adjusted,
-    })
+
+    fn step_state(&mut self) -> Result<Step<GifExport>, GifError> {
+        let frames = self.doc.frames().len();
+        let scaled = u64::from(self.width) * u64::from(self.height);
+        let drawn = scaled / u64::from(self.options.scale).pow(2);
+        // Writing an image looks every drawn pixel up (twice over) and compresses every scaled one.
+        let write_cost = WRITE_PER_DRAWN_PIXEL * drawn + scaled;
+        match &mut self.state {
+            State::Scan(scan) => {
+                let image = render(&self.doc, scan.next)?;
+                let cost = image_pixels(&image);
+                scan.transparent |= image
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] == 0);
+                if let Some(table) = &mut scan.colors
+                    && !table.include(&image)
+                {
+                    scan.colors = None;
+                }
+                scan.next += 1;
+                if scan.next == frames {
+                    let mut colors = scan.colors.take();
+                    if let Some(table) = &mut colors
+                        && !table.finish(scan.transparent)
+                    {
+                        colors = None;
+                    }
+                    let table = colors
+                        .as_ref()
+                        .map_or(&[][..], |table| table.bytes.as_slice());
+                    let writer = BoundedWriter { bytes: Vec::new() };
+                    let mut encoder =
+                        gif::Encoder::new(writer, self.width, self.height, table).map_err(codec)?;
+                    if self.options.looping {
+                        encoder.set_repeat(gif::Repeat::Infinite).map_err(codec)?;
+                    }
+                    self.state = State::Encode(Box::new(Encode {
+                        encoder,
+                        colors,
+                        transparent: scan.transparent,
+                        next: 0,
+                        previous: None,
+                        pending: None,
+                        delay: 0,
+                        timing_adjusted: false,
+                    }));
+                }
+                Ok(Step::Pending { cost })
+            }
+            State::Encode(encode) => {
+                let scale = self.options.scale;
+                if encode.next == frames {
+                    // The last image waits for no successor.
+                    let mut cost = 0;
+                    if let Some(current) = encode.pending.take() {
+                        encode.write(&current, scale)?;
+                        cost = write_cost;
+                    }
+                    let State::Encode(encode) = std::mem::replace(&mut self.state, State::Finished)
+                    else {
+                        return Err(codec("export lost its state"));
+                    };
+                    let encode = *encode;
+                    let timing_adjusted = encode.timing_adjusted;
+                    let bytes = encode.encoder.into_inner().map_err(codec)?.bytes;
+                    return Ok(Step::Done {
+                        cost,
+                        output: GifExport {
+                            bytes,
+                            timing_adjusted,
+                        },
+                    });
+                }
+                let source = &self.doc.frames()[encode.next];
+                let image = render(&self.doc, encode.next)?;
+                let mut cost = image_pixels(&image);
+                let ticks = ((u64::from(source.duration_ms) + 5) / 10).max(1);
+                encode.timing_adjusted |= ticks * 10 != u64::from(source.duration_ms);
+                if encode.pending.as_ref().is_some_and(|p| p != &image) {
+                    let current = encode
+                        .pending
+                        .take()
+                        .ok_or_else(|| codec("missing frame"))?;
+                    encode.write(&current, scale)?;
+                    encode.previous = Some(current);
+                    encode.delay = 0;
+                    cost += write_cost;
+                }
+                encode.pending = Some(image);
+                encode.delay += ticks;
+                encode.next += 1;
+                Ok(Step::Pending { cost })
+            }
+            State::Finished => Err(codec("export already finished")),
+        }
+    }
+}
+
+impl Job for GifJob {
+    type Output = GifExport;
+    type Error = GifError;
+
+    /// One image: scanned for colors, or compared and encoded. A failure ends the job.
+    fn step(&mut self) -> Result<Step<GifExport>, GifError> {
+        let step = self.step_state();
+        match &step {
+            Ok(_) => self.progress.done += 1,
+            Err(_) => self.state = State::Finished,
+        }
+        step
+    }
+
+    fn progress(&self) -> Progress {
+        self.progress
+    }
+}
+
+impl Encode {
+    fn write(&mut self, current: &Image, scale: u32) -> Result<(), GifError> {
+        frames::write(
+            &mut self.encoder,
+            current,
+            self.previous.as_ref(),
+            self.delay,
+            frames::Encoding {
+                scale,
+                colors: self.colors.as_ref(),
+                transparent: self.transparent,
+            },
+        )
+    }
+}
+
+fn image_pixels(image: &Image) -> u64 {
+    u64::from(image.width) * u64::from(image.height)
 }
 
 pub fn gif_dimensions(doc: &Document, scale: u32) -> Result<(u32, u32), GifError> {
@@ -167,16 +307,12 @@ fn check_cancel(cancelled: &impl Fn() -> bool) -> Result<(), GifError> {
     }
 }
 
-struct BoundedWriter<'a, F> {
+struct BoundedWriter {
     bytes: Vec<u8>,
-    cancelled: &'a F,
 }
 
-impl<F: Fn() -> bool> Write for BoundedWriter<'_, F> {
+impl Write for BoundedWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if (self.cancelled)() {
-            return Err(io::Error::other("export cancelled"));
-        }
         if bytes.len() > MAX_GIF_BYTES.saturating_sub(self.bytes.len()) {
             return Err(io::Error::other(
                 "file too large; reduce the scale or animation length",
