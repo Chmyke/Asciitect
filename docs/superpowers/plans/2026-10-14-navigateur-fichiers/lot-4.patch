@@ -1,0 +1,622 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index a15cf75..bb11985 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -349,10 +349,10 @@ impl App {
+             Action::New => self.request(Pending::New),
+             Action::Open => self.request(Pending::Open),
+             Action::Save => {
+-                self.save(false);
++                self.begin_save(false, None);
+             }
+             Action::SaveAs => {
+-                self.save(true);
++                self.begin_save(true, None);
+             }
+             Action::Export => {
+                 self.editor.session.finish_glyph_stroke();
+@@ -438,10 +438,11 @@ impl App {
+             Answer::ExportGif { bytes } => self.export_gif(&bytes),
+             Answer::ExportText { text } => self.export_text(&text),
+             Answer::Save(then) => {
+-                if self.save(false) {
++                if self.begin_save(false, Some(then)) {
+                     self.proceed(then);
+                 }
+             }
++            Answer::Download { name, then } => self.download_project(&name, then),
+             Answer::Discard(then) => {
+                 self.editor.session.cancel_selection_gesture();
+                 self.proceed(then);
+@@ -485,6 +486,26 @@ impl App {
+         }
+     }
+ 
++    /// Starts saving the drawing: in a page, by opening the window that asks for a name, which
++    /// carries `then` to go on once the drawing is downloaded; on the desktop, by writing the
++    /// file (asking for one when `choose` or when it has none). Returns whether the drawing is
++    /// saved by now, which is never the case in a page.
++    fn begin_save(&mut self, choose: bool, then: Option<Pending>) -> bool {
++        match self.browser {
++            Some(_) => {
++                self.ask_for_name(then);
++                false
++            }
++            #[cfg(not(target_arch = "wasm32"))]
++            None => self.save_with_picker(choose),
++            #[cfg(target_arch = "wasm32")]
++            None => {
++                let _ = choose;
++                false
++            }
++        }
++    }
++
+     /// Shows another document; the backup of the previous one is out of date. The person's
+     /// animation choices carry over, the rest starts afresh.
+     fn replace_editor(&mut self, editor: Editor) {
+@@ -699,7 +720,7 @@ impl App {
+ 
+     /// Saves to the document's file, asking for one when `choose` or when it has none.
+     /// Returns whether the document is now saved.
+-    fn save(&mut self, choose: bool) -> bool {
++    fn save_with_picker(&mut self, choose: bool) -> bool {
+         self.editor.session.finish_glyph_stroke();
+         self.editor.session.commit_floating();
+         self.editor.session.finish_palette_edit();
+@@ -764,10 +785,6 @@ impl App {
+ 
+     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
+ 
+-    fn save(&mut self, _choose: bool) -> bool {
+-        false
+-    }
+-
+     fn export(&mut self, _scale: u32) {}
+     fn export_gif(&mut self, _bytes: &[u8]) {}
+     fn export_text(&mut self, _text: &str) {}
+diff --git a/crates/asciitect_app/src/app/online.rs b/crates/asciitect_app/src/app/online.rs
+index 4a3ef34..aa3521d 100644
+--- a/crates/asciitect_app/src/app/online.rs
++++ b/crates/asciitect_app/src/app/online.rs
+@@ -6,7 +6,9 @@ use std::path::PathBuf;
+ 
+ use super::App;
+ use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
++use crate::dialogs::{Dialog, Pending};
+ use crate::editor::Editor;
++use crate::exchange::{PROJECT_EXTENSION, file_name};
+ 
+ impl App {
+     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
+@@ -44,6 +46,29 @@ impl App {
+         }
+     }
+ 
++    /// Opens the small window that asks what to call the downloaded drawing, with the name it
++    /// has now. `then` goes on once the drawing is downloaded; cancelling the window drops it.
++    pub(super) fn ask_for_name(&mut self, then: Option<Pending>) {
++        self.editor.session.finish_glyph_stroke();
++        self.editor.session.commit_floating();
++        self.editor.session.finish_palette_edit();
++        self.dialog = Some(Dialog::save_drawing(self.editor.name(), then));
++    }
++
++    /// Downloads the drawing as `<name>.asciitect`. From then on the drawing has that name and
++    /// nothing is left to save, as far as the page can tell.
++    pub(super) fn download_project(&mut self, name: &str, then: Option<Pending>) {
++        let Some(browser) = self.browser.clone() else {
++            return;
++        };
++        let text = self.editor.project_text();
++        browser.download(&file_name(name, PROJECT_EXTENSION), text.as_bytes());
++        self.editor.mark_saved_as(name);
++        if let Some(then) = then {
++            self.proceed(then);
++        }
++    }
++
+     /// Shows the project the person chose, or says why it cannot be read and changes nothing.
+     /// The drawing takes the name of the file and is not modified.
+     fn open_picked(&mut self, file: PickedFile) {
+diff --git a/crates/asciitect_app/src/dialogs.rs b/crates/asciitect_app/src/dialogs.rs
+index 7e3568c..195613d 100644
+--- a/crates/asciitect_app/src/dialogs.rs
++++ b/crates/asciitect_app/src/dialogs.rs
+@@ -8,6 +8,7 @@ use asciitect_render::MAX_SCALE;
+ use eframe::egui::{self, DragValue, Id, Ui};
+ 
+ use crate::editor::NEW_SIZE;
++use crate::exchange::file_name_problem;
+ use crate::shortcuts::{Action, describe};
+ 
+ mod export_preview;
+@@ -73,6 +74,14 @@ pub enum Dialog {
+         name: String,
+         then: Pending,
+     },
++    /// The browser version asks what to call the downloaded drawing. `then` is what goes on
++    /// once it is downloaded.
++    SaveDrawing {
++        name: String,
++        then: Option<Pending>,
++        /// Not shown yet: the first frame selects the name and gives the field the focus.
++        fresh: bool,
++    },
+     Error(String),
+     /// Backups left by a run that ended before its work was saved, oldest first.
+     Recover(Vec<PathBuf>),
+@@ -113,6 +122,15 @@ impl Dialog {
+         }
+     }
+ 
++    /// The window that asks for the name of the downloaded drawing, with `name` selected.
++    pub fn save_drawing(name: String, then: Option<Pending>) -> Self {
++        Self::SaveDrawing {
++            name,
++            then,
++            fresh: true,
++        }
++    }
++
+     /// The export dialog's current choices; `None` for any other dialog.
+     pub fn export_settings(&self) -> Option<ExportSettings> {
+         match self {
+@@ -146,6 +164,11 @@ pub enum Answer {
+         text: std::sync::Arc<str>,
+     },
+     Save(Pending),
++    /// Downloads the drawing under this name (no extension), then goes on with `then`.
++    Download {
++        name: String,
++        then: Option<Pending>,
++    },
+     Discard(Pending),
+     /// Opens this backup.
+     Recover(PathBuf),
+@@ -167,6 +190,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
+                 text,
+             } => export(ui, format, scale, *frame_px, preview, gif, text),
+             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
++            Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
+             Dialog::Error(message) => error(ui, message),
+             Dialog::Recover(files) => recover(ui, files),
+             Dialog::Help => help(ui),
+@@ -295,6 +319,64 @@ fn unsaved(ui: &mut Ui, name: &str, then: Pending) -> Option<Answer> {
+     }
+ }
+ 
++/// The small window of the browser version: a name, selected, and the way to download.
++fn save_drawing(
++    ui: &mut Ui,
++    name: &mut String,
++    then: Option<Pending>,
++    fresh: &mut bool,
++) -> Option<Answer> {
++    ui.heading("Save drawing");
++    let edit = ui
++        .horizontal(|ui| {
++            let label = ui.label("Name");
++            egui::TextEdit::singleline(name)
++                .show(ui)
++                .response
++                .response
++                .labelled_by(label.id)
++        })
++        .inner;
++    if std::mem::take(fresh) {
++        let id = edit.id;
++        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
++            let end = egui::text::CCursor::new(name.chars().count());
++            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
++            state.cursor.set_char_range(Some(all));
++            state.store(ui.ctx(), id);
++        }
++        edit.request_focus();
++    }
++    let problem = file_name_problem(name);
++    if let Some(reason) = problem {
++        ui.label(reason);
++    }
++    // Enter in the field ends it; with a name that cannot be used, the field keeps the focus.
++    let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
++    if entered && problem.is_some() {
++        edit.request_focus();
++    }
++    let download = |name: &str| Answer::Download {
++        name: name.trim().to_owned(),
++        then,
++    };
++    ui.horizontal(|ui| {
++        if ui
++            .add_enabled(problem.is_none(), egui::Button::new("Download"))
++            .clicked()
++        {
++            Some(download(name))
++        } else if ui.button("Cancel").clicked() {
++            Some(Answer::Cancel)
++        } else if entered && problem.is_none() {
++            Some(download(name))
++        } else {
++            None
++        }
++    })
++    .inner
++}
++
+ fn error(ui: &mut Ui, message: &str) -> Option<Answer> {
+     ui.heading("Something went wrong");
+     ui.label(message);
+diff --git a/crates/asciitect_app/src/exchange.rs b/crates/asciitect_app/src/exchange.rs
+index 2baf333..88ee4cc 100644
+--- a/crates/asciitect_app/src/exchange.rs
++++ b/crates/asciitect_app/src/exchange.rs
+@@ -2,6 +2,8 @@
+ //! downloads both go through these functions, so both write the same bytes and word their
+ //! errors the same way.
+ 
++use std::path::PathBuf;
++
+ use asciitect_io::{export_png, read_project, write_project};
+ 
+ use crate::editor::Editor;
+@@ -13,6 +15,25 @@ pub const TEXT_EXTENSION: &str = "txt";
+ /// The message of a file that cannot be read as text, as the desktop's own file read words it.
+ const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+ 
++/// The characters a file name cannot hold on Windows, the strictest system.
++const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
++
++/// Why `name` cannot be the name of a downloaded file, in words for the person; `None` when it
++/// can. A name of spaces only is empty.
++pub fn file_name_problem(name: &str) -> Option<&'static str> {
++    if name.trim().is_empty() {
++        Some("Enter a name.")
++    } else if name.contains(FORBIDDEN) {
++        Some("A name cannot contain any of these: \\ / : * ? \" < > |")
++    } else {
++        None
++    }
++}
++
++/// `name` followed by `.extension`: the name a download gets.
++pub fn file_name(name: &str, extension: &str) -> String {
++    format!("{name}.{extension}")
++}
+ impl Editor {
+     /// Reads a project from its text; `name` is the file it came from and starts any error
+     /// message. The editor has no file yet: the caller decides what to call it.
+@@ -27,6 +48,12 @@ impl Editor {
+         Self::from_text(name, text)
+     }
+ 
++    /// Records that the document now matches a downloaded file called `name`.
++    /// There is no folder in a page: the file's path is its bare name.
++    pub fn mark_saved_as(&mut self, name: &str) {
++        self.mark_saved(PathBuf::from(file_name(name, PROJECT_EXTENSION)));
++    }
++
+     /// The text of the project file, with a glyph stroke in progress finished first.
+     pub fn project_text(&mut self) -> String {
+         self.session.finish_glyph_stroke();
+@@ -90,6 +117,41 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_name_that_is_empty_or_holds_a_forbidden_character_has_a_reason() {
++        for empty in ["", " ", "   "] {
++            assert_eq!(file_name_problem(empty), Some("Enter a name."), "{empty:?}");
++        }
++        for forbidden in ['\\', '/', ':', '*', '?', '"', '<', '>', '|'] {
++            let name = format!("my{forbidden}art");
++            let reason = file_name_problem(&name).unwrap_or_default();
++            assert!(
++                reason.starts_with("A name cannot contain"),
++                "{name}: {reason}"
++            );
++        }
++        for fine in [
++            "Untitled",
++            "my art",
++            "castle.v2",
++            "naïve ✓",
++            "-x_(1)",
++            "a b ",
++        ] {
++            assert_eq!(file_name_problem(fine), None, "{fine}");
++        }
++    }
++
++    #[test]
++    fn the_name_a_drawing_gets_is_the_stem_of_its_downloaded_file() {
++        let mut editor = drawn();
++        assert!(editor.is_modified());
++        editor.mark_saved_as("my.art");
++        assert!(!editor.is_modified());
++        assert_eq!(editor.name(), "my.art");
++        assert_eq!(file_name("my.art", PROJECT_EXTENSION), "my.art.asciitect");
++    }
++
+     #[test]
+     fn png_bytes_are_those_of_the_png_export() {
+         let editor = drawn();
+diff --git a/crates/asciitect_app/tests/web_save.rs b/crates/asciitect_app/tests/web_save.rs
+new file mode 100644
+index 0000000..8511e9a
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_save.rs
+@@ -0,0 +1,273 @@
++//! Saving in a page: the small "Save drawing" window asks for a name at every save, and the
++//! drawing is downloaded as `<name>.asciitect`.
++
++mod common;
++
++use asciitect_app::browser::FileKind;
++use asciitect_app::dialogs::Dialog;
++use asciitect_app::editor::Editor;
++use asciitect_app::shortcuts::Action;
++use asciitect_core::Tool;
++use asciitect_io::{read_project, write_project};
++use common::fake_browser::FakeBrowser;
++use common::*;
++use eframe::egui::accesskit::Role;
++use eframe::egui::{Event, Key, Modifiers};
++use egui_kittest::kittest::{NodeT, Queryable};
++
++const FORBIDDEN_REASON: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
++
++fn press(window: &mut Window, label: &str) {
++    window.get_by_role_and_label(Role::Button, label).click();
++    window.run();
++}
++
++fn ctrl(window: &mut Window, key: Key) {
++    window.key_press_modifiers(Modifiers::COMMAND, key);
++    window.run();
++}
++
++fn type_text(window: &mut Window, text: &str) {
++    window.event(Event::Text(text.to_owned()));
++    window.run();
++}
++
++fn enter(window: &mut Window) {
++    window.key_press(Key::Enter);
++    window.run();
++}
++
++/// What the name field holds, from the window's own state.
++fn name_in_window(window: &Window) -> String {
++    match &window.state().dialog {
++        Some(Dialog::SaveDrawing { name, .. }) => name.clone(),
++        _ => panic!("the Save drawing window should be open"),
++    }
++}
++
++fn set_name(window: &mut Window, new: &str) {
++    match &mut window.state_mut().dialog {
++        Some(Dialog::SaveDrawing { name, .. }) => *name = new.to_owned(),
++        _ => panic!("the Save drawing window should be open"),
++    }
++    window.run();
++}
++
++fn download_is_greyed(window: &Window) -> bool {
++    window
++        .get_by_role_and_label(Role::Button, "Download")
++        .accesskit_node()
++        .is_disabled()
++}
++
++#[test]
++fn ctrl_s_opens_the_window_with_the_current_name_and_it_is_selected() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::S);
++    window.get_by_label("Save drawing");
++    assert_eq!(name_in_window(&window), "Untitled");
++    assert!(
++        browser.downloads.borrow().is_empty(),
++        "nothing downloaded yet"
++    );
++    // Typing replaces what is selected: the name was selected and the field had the focus.
++    type_text(&mut window, "castle");
++    assert_eq!(name_in_window(&window), "castle");
++}
++
++#[test]
++fn enter_downloads_one_file_with_the_text_of_the_project_and_the_drawing_takes_its_name() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::S);
++    type_text(&mut window, "my art");
++    enter(&mut window);
++    let doc = window.state().editor.session.doc().clone();
++    {
++        let downloads = browser.downloads.borrow();
++        assert_eq!(downloads.len(), 1, "one download");
++        assert_eq!(downloads[0].0, "my art.asciitect");
++        assert_eq!(downloads[0].1, write_project(&doc).into_bytes());
++        assert_eq!(
++            read_project(std::str::from_utf8(&downloads[0].1).unwrap()).unwrap(),
++            doc
++        );
++    }
++    assert!(window.state().dialog.is_none());
++    assert_eq!(window.state().editor.title(), "my art");
++    assert_eq!(window.state().window_title(), "my art — Asciitect");
++    assert!(!window.state().editor.is_modified());
++    assert_eq!(*browser.leaving.borrow(), [true, false]);
++}
++
++#[test]
++fn the_window_opens_at_every_save_with_the_name_the_drawing_has_by_then() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::S);
++    type_text(&mut window, "first");
++    enter(&mut window);
++    // A saved drawing is saved again all the same: nothing is written over the first file.
++    ctrl(&mut window, Key::S);
++    assert_eq!(name_in_window(&window), "first");
++    assert_eq!(browser.downloads.borrow().len(), 1);
++    enter(&mut window);
++    assert_eq!(
++        browser.download_names(),
++        ["first.asciitect", "first.asciitect"]
++    );
++}
++
++#[test]
++fn the_toolbar_button_does_the_same_as_ctrl_s() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    press(&mut window, "Save");
++    window.get_by_label("Save drawing");
++    assert_eq!(name_in_window(&window), "Untitled");
++}
++
++#[test]
++fn a_name_that_is_empty_or_forbidden_cannot_be_confirmed_and_says_why() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::S);
++    for bad in ["", "   "] {
++        set_name(&mut window, bad);
++        assert!(download_is_greyed(&window), "{bad:?}");
++        window.get_by_label("Enter a name.");
++    }
++    for bad in [
++        "a\\b", "a/b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b",
++    ] {
++        set_name(&mut window, bad);
++        assert!(download_is_greyed(&window), "{bad}");
++        window.get_by_label(FORBIDDEN_REASON);
++    }
++    // Enter and the greyed button do nothing with such a name.
++    set_name(&mut window, "a/b");
++    enter(&mut window);
++    window
++        .get_by_role_and_label(Role::Button, "Download")
++        .click();
++    window.run();
++    assert!(browser.downloads.borrow().is_empty());
++    assert!(matches!(
++        window.state().dialog,
++        Some(Dialog::SaveDrawing { .. })
++    ));
++    assert!(window.state().editor.is_modified());
++    // A usable name is accepted, and the reason goes.
++    set_name(&mut window, "a b.c");
++    assert!(!download_is_greyed(&window));
++    assert!(window.query_by_label("Enter a name.").is_none());
++    assert!(window.query_by_label(FORBIDDEN_REASON).is_none());
++    // Typing a forbidden character is caught as well.
++    set_name(&mut window, "");
++    window
++        .get_by_role_and_label(Role::TextInput, "Name")
++        .click();
++    window.run();
++    type_text(&mut window, "x/y");
++    assert!(download_is_greyed(&window));
++    window.get_by_label(FORBIDDEN_REASON);
++}
++
++#[test]
++fn escape_and_cancel_save_nothing_and_the_drawing_stays_modified() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::S);
++    window.key_press(Key::Escape);
++    window.run();
++    assert!(window.state().dialog.is_none(), "Escape closes the window");
++    ctrl(&mut window, Key::S);
++    press(&mut window, "Cancel");
++    assert!(window.state().dialog.is_none());
++    assert!(browser.downloads.borrow().is_empty());
++    assert!(window.state().editor.is_modified());
++    assert_eq!(window.state().editor.title(), "Untitled *");
++}
++
++#[test]
++fn save_and_continue_goes_through_the_same_window_and_then_goes_on() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::O);
++    press(&mut window, "Save changes");
++    window.get_by_label("Save drawing");
++    assert!(
++        browser.requests.borrow().is_empty(),
++        "not before the download"
++    );
++    type_text(&mut window, "kept");
++    enter(&mut window);
++    assert_eq!(browser.download_names(), ["kept.asciitect"]);
++    assert_eq!(browser.requests.borrow().len(), 1);
++    assert_eq!(browser.requests.borrow()[0].0, FileKind::Project);
++    // The same for a new document.
++    click(&mut window, 3, 3);
++    window.state_mut().perform(Action::New);
++    window.run();
++    press(&mut window, "Save changes");
++    enter(&mut window);
++    assert_eq!(browser.downloads.borrow().len(), 2);
++    assert!(matches!(
++        window.state().dialog,
++        Some(Dialog::NewDocument { .. })
++    ));
++}
++
++#[test]
++fn cancelling_the_window_gives_up_the_action_that_was_waiting() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    let drawn = window.state().editor.session.doc().clone();
++    ctrl(&mut window, Key::O);
++    press(&mut window, "Save changes");
++    window.key_press(Key::Escape);
++    window.run();
++    assert!(window.state().dialog.is_none());
++    assert!(browser.requests.borrow().is_empty(), "no chooser");
++    assert!(browser.downloads.borrow().is_empty());
++    assert_eq!(window.state().editor.session.doc(), &drawn);
++    assert!(window.state().editor.is_modified());
++    // Same for New.
++    window.state_mut().perform(Action::New);
++    window.run();
++    press(&mut window, "Save changes");
++    press(&mut window, "Cancel");
++    assert!(window.state().dialog.is_none(), "no New document dialog");
++}
++
++#[test]
++fn saving_puts_a_floating_selection_down_first() {
++    let browser = FakeBrowser::new();
++    let mut drawn = Editor::blank(6, 4).unwrap();
++    drawn.session.pointer_down(0, 0);
++    drawn.session.pointer_up(0, 0);
++    let mut app = asciitect_app::App::new().with_browser(browser.clone());
++    app.editor = Editor::new(drawn.session.doc().clone());
++    app.editor.session.tool = Tool::Select;
++    app.editor.session.pointer_down(0, 0);
++    app.editor.session.pointer_up(0, 0);
++    app.editor.session.copy();
++    app.editor.session.paste(2, 1);
++    let mut window = window_of(app);
++    assert_eq!(painted(&window), 1);
++    ctrl(&mut window, Key::S);
++    assert!(!window.state().editor.session.has_floating_selection());
++    enter(&mut window);
++    let downloads = browser.downloads.borrow();
++    let saved = read_project(std::str::from_utf8(&downloads[0].1).unwrap()).unwrap();
++    let cells = saved.cel(0, 0).unwrap().cells();
++    assert_eq!(cells.iter().filter(|cell| !cell.is_empty()).count(), 2);
++}

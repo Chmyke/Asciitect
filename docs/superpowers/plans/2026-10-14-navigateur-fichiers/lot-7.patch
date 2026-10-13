@@ -1,0 +1,521 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index b5b8e50..b18eeee 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -16,7 +16,7 @@ use crate::layout::{self, Panels, TimelineHeight};
+ use crate::preferences::{self, Keeper, Preferences};
+ #[cfg(not(target_arch = "wasm32"))]
+ use crate::recovery::Autosave;
+-use crate::shortcuts::{self, Action};
++use crate::shortcuts::{Action, Keyboard};
+ 
+ /// An export the export dialog asked for.
+ enum Output {
+@@ -278,6 +278,7 @@ impl App {
+         if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
+             self.panels.animation.playback.stop();
+         }
++        Keyboard::publish(ui.ctx(), self.browser.is_some());
+         self.receive();
+         self.window(ui.ctx());
+         self.backup(ui.ctx());
+@@ -665,7 +666,7 @@ impl App {
+                             _ => (0, 0),
+                         };
+                         self.editor.session.move_selection(dx, dy);
+-                    } else if let Some(action) = shortcuts::resolve(key, modifiers)
++                    } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
+                         && !(action == Action::Deselect && self.escape_is_taken())
+                     {
+                         self.perform(action);
+diff --git a/crates/asciitect_app/src/bars.rs b/crates/asciitect_app/src/bars.rs
+index e9fb1e1..26f021b 100644
+--- a/crates/asciitect_app/src/bars.rs
++++ b/crates/asciitect_app/src/bars.rs
+@@ -5,7 +5,7 @@ use eframe::egui::{self, Ui};
+ use crate::editor::Editor;
+ use crate::icons::{self, Icon};
+ use crate::resize::{self, ResizePanel};
+-use crate::shortcuts::{Action, describe};
++use crate::shortcuts::{Action, Keyboard};
+ use crate::theme;
+ 
+ /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
+@@ -16,20 +16,17 @@ pub fn action_button(
+     selected: bool,
+     enabled: bool,
+ ) -> bool {
+-    icons::button(ui, icon, action.label(), &action.tip(), selected, enabled).clicked()
++    let tip = Keyboard::of(ui.ctx()).tip(action);
++    icons::button(ui, icon, action.label(), &tip, selected, enabled).clicked()
+ }
+ 
+-/// File buttons; the browser build only creates documents until the web release (lot 5).
+-const FILES: &[(Icon, Action)] = if cfg!(target_arch = "wasm32") {
+-    &[(Icon::New, Action::New)]
+-} else {
+-    &[
+-        (Icon::New, Action::New),
+-        (Icon::Open, Action::Open),
+-        (Icon::Save, Action::Save),
+-        (Icon::Export, Action::Export),
+-    ]
+-};
++/// File buttons: the same four on the desktop and in a page.
++const FILES: [(Icon, Action); 4] = [
++    (Icon::New, Action::New),
++    (Icon::Open, Action::Open),
++    (Icon::Save, Action::Save),
++    (Icon::Export, Action::Export),
++];
+ 
+ /// Files, undo and redo, the document name and size, then the zoom on the right.
+ /// Returns the clicked action.
+@@ -37,7 +34,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
+     let mut clicked = None;
+     ui.horizontal(|ui| {
+         ui.spacing_mut().item_spacing.x = 6.0;
+-        for &(icon, action) in FILES {
++        for (icon, action) in FILES {
+             if action_button(ui, icon, action, false, true) {
+                 clicked = Some(action);
+             }
+@@ -82,7 +79,11 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
+         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
+         if editor.crop_notice() {
+             ui.separator();
+-            let undo = Action::Undo.binding().map(describe).unwrap_or_default();
++            let keys = Keyboard::of(ui.ctx());
++            let undo = keys
++                .binding(Action::Undo)
++                .map(|binding| keys.describe(binding))
++                .unwrap_or_default();
+             ui.weak(format!("Cropped · {undo} restores"));
+         }
+         if let Some((x, y)) = editor.hover {
+diff --git a/crates/asciitect_app/src/dialogs.rs b/crates/asciitect_app/src/dialogs.rs
+index 1eaba7d..47b09c8 100644
+--- a/crates/asciitect_app/src/dialogs.rs
++++ b/crates/asciitect_app/src/dialogs.rs
+@@ -9,7 +9,7 @@ use eframe::egui::{self, DragValue, Id, Ui};
+ 
+ use crate::editor::NEW_SIZE;
+ use crate::exchange::file_name_problem;
+-use crate::shortcuts::{Action, describe};
++use crate::shortcuts::Keyboard;
+ 
+ mod export_preview;
+ mod gif_export;
+@@ -202,7 +202,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
+             Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
+             Dialog::Error(message) => error(ui, message),
+             Dialog::Recover(files) => recover(ui, files),
+-            Dialog::Help => help(ui),
++            Dialog::Help => help(ui, Keyboard::of(ctx)),
+         };
+     });
+     if answer.is_none() && response.should_close() {
+@@ -408,16 +408,20 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
+     }
+ }
+ 
+-fn help(ui: &mut Ui) -> Option<Answer> {
++fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
+     ui.heading("Shortcuts");
+     // The list scrolls so the credits and the Close button stay in a small window.
+     egui::ScrollArea::vertical()
+         .max_height(HELP_LIST_HEIGHT)
+         .show(ui, |ui| {
+             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+-                for action in Action::ALL {
++                for action in keys.actions() {
+                     ui.label(action.label());
+-                    ui.weak(action.binding().map(describe).unwrap_or_default());
++                    ui.weak(
++                        keys.binding(action)
++                            .map(|binding| keys.describe(binding))
++                            .unwrap_or_default(),
++                    );
+                     ui.end_row();
+                 }
+             });
+diff --git a/crates/asciitect_app/src/shortcuts.rs b/crates/asciitect_app/src/shortcuts.rs
+index d4ee115..b8f7ea7 100644
+--- a/crates/asciitect_app/src/shortcuts.rs
++++ b/crates/asciitect_app/src/shortcuts.rs
+@@ -1,7 +1,7 @@
+ //! The one table of keyboard shortcuts. Key dispatch and tooltips both read it.
+ 
+ use asciitect_core::Tool;
+-use eframe::egui::{Key, Modifiers};
++use eframe::egui::{Context, Id, Key, Modifiers};
+ 
+ /// Everything a button or a key can ask the window to do.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -169,52 +169,126 @@ impl Action {
+         }
+     }
+ 
+-    /// "Label · Shortcut", or just the label when the action has no key.
++    /// "Label · Shortcut" on the desktop, or just the label when the action has no key.
+     pub fn tip(self) -> String {
+-        match self.binding() {
+-            Some(binding) => format!("{} · {}", self.label(), describe(binding)),
+-            None => self.label().to_owned(),
+-        }
++        Keyboard::DESKTOP.tip(self)
+     }
+ }
+ 
+-/// How a binding is written in tooltips, e.g. "Ctrl+Shift+S".
+-pub fn describe(binding: Binding) -> String {
+-    let mut text = String::new();
+-    if binding.command {
+-        text.push_str("Ctrl+");
++/// How the one table of shortcuts reads where it is used. A page cannot take Ctrl+N and
++/// Ctrl+Shift+S from the browser, so it offers neither: New has no key there, and Save as does
++/// not exist (the window that asks for a name replaces it). A Mac writes Cmd where the table
++/// says Ctrl.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Keyboard {
++    pub browser: bool,
++    pub mac: bool,
++}
++
++impl Keyboard {
++    pub const DESKTOP: Self = Self {
++        browser: false,
++        mac: false,
++    };
++    pub const BROWSER: Self = Self {
++        browser: true,
++        mac: false,
++    };
++
++    /// Where the window drawn in `ctx` lives: the operating system `ctx` was told about, and
++    /// whether the window said it is a page (`publish`).
++    pub fn of(ctx: &Context) -> Self {
++        Self {
++            browser: ctx
++                .data(|data| data.get_temp::<bool>(Id::new("asciitect-keyboard-in-page")))
++                .unwrap_or(false),
++            mac: ctx.os().is_mac(),
++        }
++    }
++
++    /// Tells everything drawn in `ctx` whether the window is a page.
++    pub fn publish(ctx: &Context, browser: bool) {
++        ctx.data_mut(|data| data.insert_temp(Id::new("asciitect-keyboard-in-page"), browser));
+     }
+-    if binding.shift {
+-        text.push_str("Shift+");
++
++    /// Whether `action` exists here.
++    pub fn offers(self, action: Action) -> bool {
++        !(self.browser && action == Action::SaveAs)
++    }
++
++    /// The actions of the table that exist here, in the table's order.
++    pub fn actions(self) -> impl Iterator<Item = Action> {
++        Action::ALL
++            .into_iter()
++            .filter(move |action| self.offers(*action))
++    }
++
++    /// The key of `action` here; `None` when it has none.
++    pub fn binding(self, action: Action) -> Option<Binding> {
++        if !self.offers(action) || (self.browser && action == Action::New) {
++            return None;
++        }
++        action.binding()
++    }
++
++    /// How a binding is written in tooltips, e.g. "Ctrl+Shift+S", or "Cmd+Shift+S" on a Mac.
++    pub fn describe(self, binding: Binding) -> String {
++        let mut text = String::new();
++        if binding.command {
++            text.push_str(if self.mac { "Cmd+" } else { "Ctrl+" });
++        }
++        if binding.shift {
++            text.push_str("Shift+");
++        }
++        text.push_str(binding.key.symbol_or_name());
++        text
++    }
++
++    /// "Label · Shortcut", or just the label when the action has no key here.
++    pub fn tip(self, action: Action) -> String {
++        match self.binding(action) {
++            Some(binding) => format!("{} · {}", action.label(), self.describe(binding)),
++            None => action.label().to_owned(),
++        }
++    }
++
++    /// The action bound to a key press here. Ctrl and Shift must match exactly; Alt never
++    /// matches.
++    pub fn resolve(self, key: Key, modifiers: Modifiers) -> Option<Action> {
++        if modifiers.alt {
++            return None;
++        }
++        let pressed = Binding {
++            key,
++            command: modifiers.command,
++            shift: modifiers.shift,
++        };
++        Action::ALL
++            .into_iter()
++            .find(|action| self.binding(*action) == Some(pressed))
+     }
+-    text.push_str(binding.key.symbol_or_name());
+-    text
+ }
+ 
+-/// The action bound to a key press. Ctrl and Shift must match exactly; Alt never matches.
++/// How a binding is written in tooltips on the desktop, e.g. "Ctrl+Shift+S".
++pub fn describe(binding: Binding) -> String {
++    Keyboard::DESKTOP.describe(binding)
++}
++
++/// The action bound to a key press on the desktop.
+ pub fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
+-    if modifiers.alt {
+-        return None;
+-    }
+-    let pressed = Binding {
+-        key,
+-        command: modifiers.command,
+-        shift: modifiers.shift,
+-    };
+-    Action::ALL
+-        .into_iter()
+-        .find(|action| action.binding() == Some(pressed))
++    Keyboard::DESKTOP.resolve(key, modifiers)
+ }
+ 
+ /// Whether the browser must be kept from acting on this key press: the table owns the key and
+ /// the browser has no business with it (F1 opens its help, Ctrl+E searches from the address bar).
++/// Ctrl+N and Ctrl+Shift+S are not in the page's table: the browser keeps them.
+ ///
+ /// Copy, cut and paste stay with the browser: it turns them into the clipboard events that
+ /// carry the text. A plain character key stays with it too: stopping its default action would
+ /// also stop the text the browser derives from it, which a text field needs. `names_a_character`
+ /// tells those keys (`"e"`) from the named ones (`"F1"`, `"Delete"`).
+ pub fn belongs_to_page(key: Key, modifiers: Modifiers, names_a_character: bool) -> bool {
+-    match resolve(key, modifiers) {
++    match Keyboard::BROWSER.resolve(key, modifiers) {
+         None | Some(Action::Cut | Action::Copy | Action::Paste) => false,
+         Some(_) => modifiers.command || !names_a_character,
+     }
+@@ -288,7 +362,9 @@ mod tests {
+         assert!(belongs_to_page(Key::F1, Modifiers::NONE, false));
+         assert!(belongs_to_page(Key::E, Modifiers::COMMAND, true));
+         assert!(belongs_to_page(Key::Z, Modifiers::COMMAND, true));
+-        assert!(belongs_to_page(
++        // The browser keeps Ctrl+N and Ctrl+Shift+S, which a page cannot take.
++        assert!(!belongs_to_page(Key::N, Modifiers::COMMAND, true));
++        assert!(!belongs_to_page(
+             Key::S,
+             Modifiers::COMMAND | Modifiers::SHIFT,
+             true
+@@ -309,4 +385,84 @@ mod tests {
+         assert!(!belongs_to_page(Key::F5, Modifiers::NONE, false));
+         assert!(!belongs_to_page(Key::F1, Modifiers::ALT, false));
+     }
++
++    #[test]
++    fn the_desktop_table_has_not_moved() {
++        assert_eq!(Keyboard::DESKTOP.binding(Action::New), ctrl(Key::N));
++        assert!(Keyboard::DESKTOP.offers(Action::SaveAs));
++        assert_eq!(Keyboard::DESKTOP.actions().count(), Action::ALL.len());
++        assert_eq!(
++            Keyboard::DESKTOP.resolve(Key::N, Modifiers::COMMAND),
++            Some(Action::New)
++        );
++        assert_eq!(Action::New.tip(), "New · Ctrl+N");
++        assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
++    }
++
++    #[test]
++    fn in_a_page_new_has_no_key_and_save_as_does_not_exist() {
++        let page = Keyboard::BROWSER;
++        assert_eq!(page.binding(Action::New), None);
++        assert_eq!(page.tip(Action::New), "New");
++        assert!(!page.offers(Action::SaveAs));
++        assert_eq!(page.binding(Action::SaveAs), None);
++        assert!(!page.actions().any(|action| action == Action::SaveAs));
++        assert!(page.actions().any(|action| action == Action::New));
++        assert_eq!(page.actions().count(), Action::ALL.len() - 1);
++        // The keys that are not offered resolve to nothing; the others still do.
++        assert_eq!(page.resolve(Key::N, Modifiers::COMMAND), None);
++        assert_eq!(
++            page.resolve(Key::S, Modifiers::COMMAND | Modifiers::SHIFT),
++            None
++        );
++        assert_eq!(page.resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
++        assert_eq!(page.tip(Action::Save), "Save · Ctrl+S");
++        // No two actions of the page share a key.
++        let keys: Vec<Binding> = page.actions().filter_map(|a| page.binding(a)).collect();
++        for (index, key) in keys.iter().enumerate() {
++            assert!(!keys[index + 1..].contains(key), "{key:?}");
++        }
++    }
++
++    #[test]
++    fn on_a_mac_the_command_key_is_called_cmd() {
++        let mac = Keyboard {
++            browser: false,
++            mac: true,
++        };
++        assert_eq!(mac.tip(Action::Undo), "Undo · Cmd+Z");
++        assert_eq!(mac.tip(Action::SaveAs), "Save as · Cmd+Shift+S");
++        assert_eq!(mac.tip(Action::Pencil), "Pencil · B", "no Ctrl to rename");
++        assert_eq!(mac.tip(Action::Help), "Shortcuts and credits · F1");
++        let page = Keyboard {
++            browser: true,
++            mac: true,
++        };
++        assert_eq!(page.tip(Action::Export), "Export… · Cmd+E");
++        assert_eq!(page.tip(Action::New), "New");
++    }
++
++    #[test]
++    fn the_page_takes_a_key_from_the_browser_exactly_when_its_own_table_owns_it() {
++        for action in Action::ALL {
++            let Some(binding) = action.binding() else {
++                continue;
++            };
++            let modifiers = Modifiers {
++                command: binding.command,
++                shift: binding.shift,
++                ..Modifiers::NONE
++            };
++            // F1, Delete and Escape are named keys; every other key of the table is a character.
++            let character = !matches!(binding.key, Key::F1 | Key::Delete | Key::Escape);
++            let clipboard = matches!(action, Action::Cut | Action::Copy | Action::Paste);
++            let in_page_table = Keyboard::BROWSER.binding(action).is_some();
++            let expected = in_page_table && !clipboard && (binding.command || !character);
++            assert_eq!(
++                belongs_to_page(binding.key, modifiers, character),
++                expected,
++                "{action:?}"
++            );
++        }
++    }
+ }
+diff --git a/crates/asciitect_app/tests/web_shortcuts.rs b/crates/asciitect_app/tests/web_shortcuts.rs
+new file mode 100644
+index 0000000..c83b621
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_shortcuts.rs
+@@ -0,0 +1,111 @@
++//! The shortcuts a page announces: no Ctrl+N for New, no Save as, "Cmd" on a Mac.
++
++mod common;
++
++use asciitect_app::dialogs::Dialog;
++use asciitect_app::shortcuts::Action;
++use common::fake_browser::FakeBrowser;
++use common::*;
++use eframe::egui::accesskit::Role;
++use eframe::egui::os::OperatingSystem;
++use eframe::egui::{Key, Modifiers};
++use egui_kittest::kittest::{NodeT, Queryable};
++
++/// The tooltip of a button, once the pointer has rested on it: the one label that is not the
++/// button itself.
++fn tooltip_of(window: &mut Window, button: &str) -> String {
++    window.get_by_label(button).hover();
++    window.run_steps(60);
++    window
++        .query_all_by_label_contains(button)
++        .map(|node| node.accesskit_node())
++        .find(|node| node.role() == Role::Label)
++        .and_then(|node| node.value())
++        .unwrap_or_else(|| panic!("no tooltip for {button}"))
++}
++
++fn open_help(window: &mut Window) {
++    window.state_mut().perform(Action::Help);
++    window.run();
++}
++
++#[test]
++fn a_page_does_not_announce_ctrl_n_for_new_but_the_desktop_does() {
++    let browser = FakeBrowser::new();
++    let mut page = window_in_browser(&browser);
++    assert_eq!(tooltip_of(&mut page, "New"), "New");
++    let mut desktop = window();
++    assert_eq!(tooltip_of(&mut desktop, "New"), "New · Ctrl+N");
++}
++
++#[test]
++fn the_help_of_a_page_has_no_save_as_and_no_key_for_new() {
++    let browser = FakeBrowser::new();
++    let mut page = window_in_browser(&browser);
++    open_help(&mut page);
++    assert!(matches!(page.state().dialog, Some(Dialog::Help)));
++    // The rows of the list are labels; the buttons of the bar behind are buttons.
++    page.get_by_role_and_label(Role::Label, "New");
++    page.get_by_role_and_label(Role::Label, "Save");
++    page.get_by_role_and_label(Role::Label, "Ctrl+S");
++    assert!(
++        page.query_by_role_and_label(Role::Label, "Save as")
++            .is_none()
++    );
++    assert!(page.query_by_label("Ctrl+N").is_none());
++    assert!(page.query_by_label("Ctrl+Shift+S").is_none());
++    let mut desktop = window();
++    open_help(&mut desktop);
++    desktop.get_by_role_and_label(Role::Label, "Save as");
++    desktop.get_by_label("Ctrl+N");
++    desktop.get_by_label("Ctrl+Shift+S");
++}
++
++#[test]
++fn on_a_mac_tooltips_and_help_say_cmd() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    window.ctx.set_os(OperatingSystem::Mac);
++    window.run();
++    assert_eq!(tooltip_of(&mut window, "Undo"), "Undo · Cmd+Z");
++    window.get_by_label("Undo").hover();
++    open_help(&mut window);
++    window.get_by_label("Cmd+S");
++    window.get_by_label("Cmd+E");
++    assert!(window.query_by_label_contains("Ctrl+").is_none());
++}
++
++#[test]
++fn ctrl_n_and_ctrl_shift_s_do_nothing_in_a_page() {
++    let browser = FakeBrowser::new();
++    let mut page = window_in_browser(&browser);
++    click(&mut page, 2, 2);
++    page.key_press_modifiers(Modifiers::COMMAND, Key::N);
++    page.run();
++    page.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
++    page.run();
++    assert!(page.state().dialog.is_none(), "neither key does anything");
++    assert!(browser.downloads.borrow().is_empty());
++    // On the desktop the same keys act: Ctrl+N asks about the unsaved drawing.
++    let mut desktop = window();
++    click(&mut desktop, 2, 2);
++    desktop.key_press_modifiers(Modifiers::COMMAND, Key::N);
++    desktop.run();
++    assert!(matches!(
++        desktop.state().dialog,
++        Some(Dialog::Unsaved { .. })
++    ));
++}
++
++#[test]
++fn the_save_as_action_in_a_page_is_the_same_window_as_save() {
++    // An action that cannot be reached by a key or a button still must not do something else.
++    let browser = FakeBrowser::new();
++    let mut page = window_in_browser(&browser);
++    page.state_mut().perform(Action::SaveAs);
++    page.run();
++    assert!(matches!(
++        page.state().dialog,
++        Some(Dialog::SaveDrawing { .. })
++    ));
++}

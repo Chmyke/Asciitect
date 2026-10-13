@@ -769,7 +769,10 @@ fabrication du dossier web suivie du banc.
 - un projet d'essai suivi par git, ouvert puis enregistré, redonne le même fichier à l'octet
   près ; son export PNG, son export GIF, son export texte et la police importée d'une TTF
   d'essai sont identiques à ce que `asciitect-cli` produit sur le bureau pour les mêmes
-  réglages (la commande gagne ce qui lui manque pour cela) ;
+  réglages (la commande gagne ce qui lui manque pour cela). Pour la police, « identique »
+  veut dire mêmes caractères et mêmes pixels : « Apply font » fond la police importée dans
+  celle du dessin et renumérote les glyphes, les identifiants du fichier diffèrent donc de
+  ceux d'un import seul (constaté le 2026-10-14) ;
 - une préférence changée est retrouvée après rechargement de la page ;
 - F1 ouvre l'aide d'Asciitect sans ouvrir d'onglet ; Ctrl+E ouvre l'export ;
 - sans WebGL 2, le message s'affiche à la place du logiciel.

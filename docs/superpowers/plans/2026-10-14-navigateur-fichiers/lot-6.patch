@@ -1,0 +1,691 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index 308ae99..b5b8e50 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -86,8 +86,21 @@ impl Default for App {
+ }
+ 
+ impl App {
+-    #[cfg(not(target_arch = "wasm32"))]
++    /// Does what the font panel asked for: in a page, through the browser's chooser and a
++    /// download; on the desktop, through the system's dialogs.
+     fn font_request(&mut self, request: crate::fonts::Request) {
++        match self.browser {
++            Some(_) => self.font_request_online(request),
++            #[cfg(not(target_arch = "wasm32"))]
++            None => self.font_request_with_picker(request),
++            // A page without its browser interface cannot reach any file.
++            #[cfg(target_arch = "wasm32")]
++            None => {}
++        }
++    }
++
++    #[cfg(not(target_arch = "wasm32"))]
++    fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
+         use crate::fonts::Request;
+         match request {
+             Request::Open | Request::Import => {
+@@ -134,9 +147,6 @@ impl App {
+         }
+     }
+ 
+-    #[cfg(target_arch = "wasm32")]
+-    fn font_request(&mut self, _request: crate::fonts::Request) {}
+-
+     pub fn new() -> Self {
+         Self::default()
+     }
+@@ -194,6 +204,7 @@ impl App {
+             ..stored
+         };
+         self.browser = Some(Rc::clone(&browser));
++        self.panels.fonts.set_browser(true);
+         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
+     }
+ 
+@@ -546,6 +557,7 @@ impl App {
+         self.editor = editor;
+         self.panels.animation = self.panels.animation.for_new_document();
+         self.panels.fonts = crate::fonts::FontPanel::default();
++        self.panels.fonts.set_browser(self.browser.is_some());
+         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
+         #[cfg(not(target_arch = "wasm32"))]
+         if let Some(autosave) = &mut self.autosave {
+diff --git a/crates/asciitect_app/src/app/online.rs b/crates/asciitect_app/src/app/online.rs
+index b6a42c8..b7f99cc 100644
+--- a/crates/asciitect_app/src/app/online.rs
++++ b/crates/asciitect_app/src/app/online.rs
+@@ -8,7 +8,10 @@ use super::{App, Output};
+ use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
+ use crate::dialogs::{Dialog, Pending};
+ use crate::editor::Editor;
+-use crate::exchange::{GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name};
++use crate::exchange::{
++    FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
++};
++use crate::fonts::Request;
+ 
+ impl App {
+     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
+@@ -33,15 +36,19 @@ impl App {
+             match arrival {
+                 Arrival::File(file) => match kind {
+                     FileKind::Project => self.open_picked(file),
++                    FileKind::Font | FileKind::OutlineFont => self.font_picked(kind, file),
+                 },
+-                Arrival::TooLarge { name, .. } => {
+-                    self.fail(format!(
++                Arrival::TooLarge { name, .. } => self.refuse(
++                    kind,
++                    format!(
+                         "{name}: {} exceeds the {} MiB limit.",
+                         kind.noun(),
+                         MAX_FILE_BYTES / 1024 / 1024
+-                    ));
++                    ),
++                ),
++                Arrival::Unreadable { name, reason } => {
++                    self.refuse(kind, format!("{name}: {reason}"));
+                 }
+-                Arrival::Unreadable { name, reason } => self.fail(format!("{name}: {reason}")),
+             }
+         }
+     }
+@@ -93,6 +100,53 @@ impl App {
+         }
+     }
+ 
++    /// Says why a file of `kind` was not taken: in the font panel for a font, in a dialog
++    /// otherwise.
++    fn refuse(&mut self, kind: FileKind, message: String) {
++        match kind {
++            FileKind::Project => self.fail(message),
++            FileKind::Font | FileKind::OutlineFont => {
++                if self.panels.fonts.is_open {
++                    self.panels.fonts.error(message);
++                }
++            }
++        }
++    }
++
++    /// Previews the font file the person chose in the font panel. A panel that was closed
++    /// meanwhile ignores it.
++    fn font_picked(&mut self, kind: FileKind, file: PickedFile) {
++        if !self.panels.fonts.is_open {
++            return;
++        }
++        let label = std::path::Path::new(&file.name)
++            .file_stem()
++            .unwrap_or_default()
++            .to_string_lossy()
++            .into_owned();
++        let outline = kind == FileKind::OutlineFont;
++        if let Err(message) = self.panels.fonts.accept(label, file.bytes, outline) {
++            self.panels.fonts.error(message);
++        }
++    }
++
++    /// What the font panel asked for, in a page: the browser's chooser for the two ways to open
++    /// a font, a download for the document's font.
++    pub(super) fn font_request_online(&mut self, request: Request) {
++        match request {
++            Request::Open => self.ask_for_file(FileKind::Font),
++            Request::Import => self.ask_for_file(FileKind::OutlineFont),
++            Request::Export => {
++                self.editor.session.finish_glyph_stroke();
++                let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
++                if let Some(browser) = &self.browser {
++                    let name = file_name(&self.editor.name(), FONT_EXTENSION);
++                    browser.download(&name, text.as_bytes());
++                }
++            }
++        }
++    }
++
+     /// Shows the project the person chose, or says why it cannot be read and changes nothing.
+     /// The drawing takes the name of the file and is not modified.
+     fn open_picked(&mut self, file: PickedFile) {
+diff --git a/crates/asciitect_app/src/browser.rs b/crates/asciitect_app/src/browser.rs
+index ed7dd10..fd18075 100644
+--- a/crates/asciitect_app/src/browser.rs
++++ b/crates/asciitect_app/src/browser.rs
+@@ -17,6 +17,10 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+ pub enum FileKind {
+     /// A drawing, `.asciitect`.
+     Project,
++    /// A bitmap font, `.asciifont`.
++    Font,
++    /// An outline font to convert, `.ttf` or `.otf`.
++    OutlineFont,
+ }
+ 
+ impl FileKind {
+@@ -24,6 +28,8 @@ impl FileKind {
+     pub fn accept(self) -> &'static str {
+         match self {
+             Self::Project => ".asciitect",
++            Self::Font => ".asciifont",
++            Self::OutlineFont => ".ttf,.otf",
+         }
+     }
+ 
+@@ -31,6 +37,7 @@ impl FileKind {
+     pub fn noun(self) -> &'static str {
+         match self {
+             Self::Project => "Project file",
++            Self::Font | Self::OutlineFont => "Font file",
+         }
+     }
+ }
+@@ -105,7 +112,11 @@ mod tests {
+     #[test]
+     fn each_kind_offers_its_own_extensions() {
+         assert_eq!(FileKind::Project.accept(), ".asciitect");
++        assert_eq!(FileKind::Font.accept(), ".asciifont");
++        assert_eq!(FileKind::OutlineFont.accept(), ".ttf,.otf");
+         assert_eq!(FileKind::Project.noun(), "Project file");
++        assert_eq!(FileKind::Font.noun(), "Font file");
++        assert_eq!(FileKind::OutlineFont.noun(), "Font file");
+     }
+ 
+     #[test]
+diff --git a/crates/asciitect_app/src/exchange.rs b/crates/asciitect_app/src/exchange.rs
+index a7109e2..11ec0c4 100644
+--- a/crates/asciitect_app/src/exchange.rs
++++ b/crates/asciitect_app/src/exchange.rs
+@@ -12,6 +12,7 @@ pub const PROJECT_EXTENSION: &str = "asciitect";
+ pub const PNG_EXTENSION: &str = "png";
+ pub const TEXT_EXTENSION: &str = "txt";
+ pub const GIF_EXTENSION: &str = "gif";
++pub const FONT_EXTENSION: &str = "asciifont";
+ 
+ /// The message of a file that cannot be read as text, as the desktop's own file read words it.
+ const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+diff --git a/crates/asciitect_app/src/fonts.rs b/crates/asciitect_app/src/fonts.rs
+index 1824931..81c4438 100644
+--- a/crates/asciitect_app/src/fonts.rs
++++ b/crates/asciitect_app/src/fonts.rs
+@@ -37,6 +37,9 @@ pub struct FontPanel {
+     /// The conversion in progress: dropped when the panel closes or another font is picked.
+     job: Option<Runner<FontImportJob>>,
+     pilot: Pilot,
++    /// Lives in a page: font files come through the browser, and there is no library of fonts
++    /// kept on the computer.
++    browser: bool,
+ }
+ 
+ impl Default for FontPanel {
+@@ -63,6 +66,7 @@ impl Default for FontPanel {
+             bytes: None,
+             job: None,
+             pilot: Pilot::default(),
++            browser: false,
+         }
+     }
+ }
+@@ -77,7 +81,15 @@ impl FontPanel {
+         self.bytes = None;
+         self.job = None;
+         #[cfg(not(target_arch = "wasm32"))]
+-        self.refresh_library();
++        if !self.browser {
++            self.refresh_library();
++        }
++    }
++
++    /// Makes the panel that of a page: font files come through the browser, and the fonts kept
++    /// on the computer are not offered.
++    pub fn set_browser(&mut self, browser: bool) {
++        self.browser = browser;
+     }
+ 
+     /// How the next conversions advance. The font never depends on it.
+@@ -119,11 +131,15 @@ impl FontPanel {
+                         }
+                     }
+                 });
+-                #[cfg(not(target_arch = "wasm32"))]
+                 self.file_controls(ui, &mut request);
+                 self.import_controls(ui);
+                 #[cfg(not(target_arch = "wasm32"))]
+-                self.save_controls(ui, editor, &mut request);
++                if !self.browser {
++                    self.save_controls(ui, editor, &mut request);
++                }
++                if self.browser {
++                    self.export_controls(ui, &mut request);
++                }
+                 ui.separator();
+                 ui.strong(&self.label);
+                 if let Some(font) = &self.preview {
+@@ -249,6 +265,49 @@ impl FontPanel {
+     pub fn error(&mut self, message: String) {
+         self.message = Some(message);
+     }
++
++    /// Shows a font file that was read whole: the font itself for an `.asciifont`, the start of a
++    /// conversion with the panel's settings for an outline font. `label` names the preview. A
++    /// file that is not a font leaves the preview as it was. The panel must be open.
++    pub fn accept(&mut self, label: String, bytes: Vec<u8>, outline: bool) -> Result<(), String> {
++        if outline {
++            self.import(label, Arc::from(bytes));
++        } else {
++            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
++            let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
++            self.bytes = None;
++            self.job = None;
++            self.preview = Some(font);
++            self.label = label;
++            self.message = None;
++        }
++        Ok(())
++    }
++
++    /// The buttons that open a font file, and the fonts kept on this computer when there are
++    /// any.
++    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
++        #[cfg(not(target_arch = "wasm32"))]
++        self.library_controls(ui);
++        ui.horizontal(|ui| {
++            if ui.button("Open .asciifont…").clicked() {
++                *request = Some(Request::Open);
++            }
++            if ui
++                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
++                .clicked()
++            {
++                *request = Some(Request::Import);
++            }
++        });
++    }
++
++    /// The only way out of a page for the document's font: a download.
++    fn export_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
++        if ui.button("Export .asciifont…").clicked() {
++            *request = Some(Request::Export);
++        }
++    }
+ }
+ 
+ fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
+@@ -271,9 +330,9 @@ fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
+ 
+ #[cfg(not(target_arch = "wasm32"))]
+ impl FontPanel {
+-    /// The fonts kept on this computer, and the buttons that open a font file.
+-    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+-        if !self.library.is_empty() {
++    /// The fonts kept on this computer.
++    fn library_controls(&mut self, ui: &mut Ui) {
++        if !self.browser && !self.library.is_empty() {
+             ui.label("Your fonts");
+             let mut chosen = None;
+             egui::ScrollArea::vertical()
+@@ -292,17 +351,6 @@ impl FontPanel {
+                 self.error(error);
+             }
+         }
+-        ui.horizontal(|ui| {
+-            if ui.button("Open .asciifont…").clicked() {
+-                *request = Some(Request::Open);
+-            }
+-            if ui
+-                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
+-                .clicked()
+-            {
+-                *request = Some(Request::Import);
+-            }
+-        });
+     }
+ 
+     fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
+@@ -373,27 +421,12 @@ impl FontPanel {
+         };
+         let bytes =
+             read_bounded(path, limit).map_err(|error| format!("{}: {error}", path.display()))?;
+-        if outline {
+-            let label = path
+-                .file_stem()
+-                .unwrap_or_default()
+-                .to_string_lossy()
+-                .into_owned();
+-            self.import(label, Arc::from(bytes));
+-        } else {
+-            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+-            let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
+-            self.bytes = None;
+-            self.job = None;
+-            self.preview = Some(font);
+-            self.label = path
+-                .file_stem()
+-                .unwrap_or_default()
+-                .to_string_lossy()
+-                .into_owned();
+-            self.message = None;
+-        }
+-        Ok(())
++        let label = path
++            .file_stem()
++            .unwrap_or_default()
++            .to_string_lossy()
++            .into_owned();
++        self.accept(label, bytes, outline)
+     }
+ }
+ 
+@@ -682,4 +715,75 @@ mod tests {
+         panel.import("Abel".into(), abel());
+         assert!(!panel.busy() && panel.message.is_some());
+     }
++
++    /// Whether the panel shows the list of fonts kept on the computer, with one font listed.
++    fn shows_your_fonts(browser: bool) -> bool {
++        use egui_kittest::kittest::Queryable;
++        let mut panel = FontPanel {
++            is_open: true,
++            preview: Some(asciitect_io::default_font()),
++            ..Default::default()
++        };
++        panel.set_browser(browser);
++        panel
++            .library
++            .push(("Mine".into(), std::path::PathBuf::from("Mine.asciifont")));
++        let editor = Editor::blank(8, 4).unwrap();
++        let mut harness = egui_kittest::Harness::builder()
++            .with_size(vec2(800.0, 700.0))
++            .build_ui_state(
++                |ui, (panel, editor): &mut (FontPanel, Editor)| {
++                    panel.show(ui.ctx(), editor);
++                },
++                (panel, editor),
++            );
++        harness.run();
++        harness.query_by_label("Your fonts").is_some()
++    }
++
++    #[test]
++    fn a_page_offers_no_list_of_fonts_kept_on_the_computer_even_when_one_is_known() {
++        assert!(shows_your_fonts(false), "the desktop panel lists them");
++        assert!(!shows_your_fonts(true), "the page's panel does not");
++    }
++
++    #[test]
++    fn an_outline_font_that_arrives_is_converted_with_the_settings_of_the_panel() {
++        let mut panel = FontPanel::default();
++        panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
++        panel.options.cell_w = 9;
++        panel.options.threshold = 100;
++        panel.accept("Abel".into(), abel().to_vec(), true).unwrap();
++        assert!(panel.busy());
++        frames_until_idle(&mut panel, 1000);
++        let expected = asciitect_io::import_ttf(&abel(), panel.options).unwrap();
++        assert_eq!(panel.preview.as_ref(), Some(&expected));
++        assert_eq!(panel.label, "Abel");
++        assert!(!panel.settings_changed());
++        let by_default = asciitect_io::import_ttf(&abel(), FontPanel::default().options).unwrap();
++        assert_ne!(
++            expected, by_default,
++            "the test settings are not the defaults"
++        );
++    }
++
++    #[test]
++    fn bytes_that_are_not_a_font_give_the_message_the_desktop_gives_and_keep_the_preview() {
++        let font = asciitect_io::default_font();
++        let mut panel = FontPanel {
++            preview: Some(font.clone()),
++            ..Default::default()
++        };
++        for junk in [&b"not a font"[..], &[0xff, 0xfe, 0x00][..]] {
++            let dir = tempfile::tempdir().unwrap();
++            let path = dir.path().join("junk.asciifont");
++            std::fs::write(&path, junk).unwrap();
++            let from_disk = panel.load(&path, false).unwrap_err();
++            let from_bytes = panel
++                .accept("junk".into(), junk.to_vec(), false)
++                .unwrap_err();
++            assert_eq!(from_bytes, from_disk);
++            assert_eq!(panel.preview, Some(font.clone()));
++        }
++    }
+ }
+diff --git a/crates/asciitect_app/tests/web_fonts.rs b/crates/asciitect_app/tests/web_fonts.rs
+new file mode 100644
+index 0000000..6afe11c
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_fonts.rs
+@@ -0,0 +1,234 @@
++//! Fonts in a page: bitmap fonts and outline fonts come through the browser's chooser, the
++//! document's font leaves as a download, and there is no library of fonts kept on the computer.
++
++mod common;
++
++use std::rc::Rc;
++
++use asciitect_app::App;
++use asciitect_app::browser::{Arrival, FileKind, MAX_FILE_BYTES};
++use asciitect_app::dialogs::Dialog;
++use asciitect_app::editor::Editor;
++use asciitect_app::work::{FRAME_BUDGET, Pilot};
++use asciitect_core::{Font, GlyphId};
++use asciitect_io::{ImportOptions, import_ttf, read_font_file, write_font_file};
++use common::fake_browser::FakeBrowser;
++use common::*;
++use eframe::egui::accesskit::Role;
++use egui_kittest::kittest::{NodeT, Queryable};
++
++fn abel() -> Vec<u8> {
++    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
++        .join("../asciitect_io/assets/Abel-Regular.ttf");
++    std::fs::read(path).unwrap()
++}
++
++/// A small bitmap font with a glyph the default font does not have.
++fn tiny() -> Font {
++    let mut font = Font::new(2, 2).unwrap();
++    font.insert(GlyphId(900), Some('#'), vec![true, false, false, true])
++        .unwrap();
++    font
++}
++
++/// A page with its font panel open.
++fn with_panel() -> (Window, Rc<FakeBrowser>) {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    window.get_by_label("Fonts…").click();
++    window.run();
++    // The conversions advance by frames, as they do in a page.
++    window.state_mut().panels.fonts.set_pilot(Pilot::InFrame {
++        budget: FRAME_BUDGET,
++    });
++    (window, browser)
++}
++
++fn press(window: &mut Window, label: &str) {
++    window.get_by_role_and_label(Role::Button, label).click();
++    window.run();
++}
++
++fn apply_is_greyed(window: &Window) -> bool {
++    window
++        .get_by_role_and_label(Role::Button, "Apply font")
++        .accesskit_node()
++        .is_disabled()
++}
++
++#[test]
++fn the_panel_in_a_page_has_the_three_font_buttons_and_no_library() {
++    let (window, _browser) = with_panel();
++    window.get_by_label("Built-in library");
++    window.get_by_label("Open .asciifont…");
++    window.get_by_label("Import TTF / OTF…");
++    // The export button is right there, not behind the library's "Save document font".
++    window.get_by_label("Export .asciifont…");
++    for gone in ["Your fonts", "Save document font", "Add to library"] {
++        assert!(window.query_by_label(gone).is_none(), "{gone}");
++    }
++}
++
++#[test]
++fn open_asciifont_asks_the_browser_and_previews_the_font_that_arrives() {
++    let (mut window, browser) = with_panel();
++    press(&mut window, "Open .asciifont…");
++    assert_eq!(
++        *browser.requests.borrow(),
++        [(FileKind::Font, MAX_FILE_BYTES)]
++    );
++    let before = window.state().editor.session.doc().clone();
++    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
++    window.run();
++    window.get_by_label("tiny");
++    window.get_by_label("1 glyphs · 2 × 2 pixels");
++    assert_eq!(
++        window.state().editor.session.doc(),
++        &before,
++        "only a preview"
++    );
++    press(&mut window, "Apply font");
++    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
++    assert_eq!(char_at(&window, 0, 0), None);
++    assert!(
++        window
++            .state()
++            .editor
++            .session
++            .doc()
++            .font
++            .by_char('#')
++            .is_some()
++    );
++}
++
++#[test]
++fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() {
++    let (mut window, browser) = with_panel();
++    press(&mut window, "Open .asciifont…");
++    browser.deliver_file("junk.asciifont", &b"not a font"[..]);
++    window.run();
++    let desktop = read_font_file("not a font").unwrap_err().to_string();
++    window.get_by_label(&desktop);
++    window.get_by_label("Document font");
++    assert!(
++        !apply_is_greyed(&window),
++        "the document font is still previewed"
++    );
++    assert!(
++        !matches!(window.state().dialog, Some(Dialog::Error(_))),
++        "the message is the panel's"
++    );
++}
++
++#[test]
++fn import_ttf_converts_the_font_that_arrives_and_applies_it() {
++    let (mut window, browser) = with_panel();
++    press(&mut window, "Import TTF / OTF…");
++    assert_eq!(
++        *browser.requests.borrow(),
++        [(FileKind::OutlineFont, MAX_FILE_BYTES)]
++    );
++    browser.deliver_file("Abel-Regular.ttf", abel());
++    window.run();
++    // Converted between frames; the font is the importer's, byte for byte, with the panel's
++    // settings.
++    for _ in 0..2000 {
++        if window.query_by_label("Converting font…").is_none() {
++            break;
++        }
++        window.step();
++    }
++    window.run();
++    assert!(window.query_by_label("Converting font…").is_none());
++    window.get_by_label("Abel-Regular");
++    let settings = ImportOptions {
++        cell_w: 8,
++        cell_h: 16,
++        pixel_height: 14.0,
++        threshold: 128,
++    };
++    let expected = import_ttf(&abel(), settings).unwrap();
++    assert!(!apply_is_greyed(&window));
++    press(&mut window, "Apply font");
++    // The characters the importer made are now the document's, pixel for pixel.
++    let font = &window.state().editor.session.doc().font;
++    assert_eq!((font.cell_w(), font.cell_h()), (8, 16));
++    for ch in "ABCabc09#@".chars() {
++        let imported = expected.get(expected.by_char(ch).unwrap()).unwrap();
++        let applied = font.get(font.by_char(ch).unwrap()).unwrap();
++        assert!(applied.bits() == imported.bits(), "{ch}");
++    }
++}
++
++#[test]
++fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() {
++    let browser = FakeBrowser::new();
++    let mut app = App::new().with_browser(browser.clone());
++    app.editor = Editor::blank(16, 8).unwrap();
++    app.editor.mark_saved_as("castle");
++    let mut window = window_of(app);
++    window.get_by_label("Fonts…").click();
++    window.run();
++    press(&mut window, "Export .asciifont…");
++    let font = window.state().editor.session.doc().font.clone();
++    let downloads = browser.downloads.borrow();
++    assert_eq!(downloads.len(), 1);
++    assert_eq!(downloads[0].0, "castle.asciifont");
++    assert_eq!(downloads[0].1, write_font_file(&font).into_bytes());
++    assert_eq!(
++        read_font_file(std::str::from_utf8(&downloads[0].1).unwrap()).unwrap(),
++        font
++    );
++}
++
++#[test]
++fn a_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
++    let (mut window, browser) = with_panel();
++    press(&mut window, "Import TTF / OTF…");
++    browser.deliver(Arrival::TooLarge {
++        name: "huge.ttf".into(),
++        size: MAX_FILE_BYTES + 1,
++    });
++    window.run();
++    window.get_by_label("huge.ttf: Font file exceeds the 64 MiB limit.");
++    press(&mut window, "Open .asciifont…");
++    browser.deliver(Arrival::Unreadable {
++        name: "gone.asciifont".into(),
++        reason: "the file could not be read".into(),
++    });
++    window.run();
++    window.get_by_label("gone.asciifont: the file could not be read");
++    assert!(window.state().dialog.is_none());
++}
++
++#[test]
++fn a_font_that_arrives_after_the_panel_closed_is_ignored() {
++    let (mut window, browser) = with_panel();
++    press(&mut window, "Open .asciifont…");
++    press(&mut window, "Cancel");
++    assert!(!window.state().panels.fonts.is_open);
++    let before = window.state().editor.session.doc().clone();
++    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
++    window.run();
++    assert_eq!(window.state().editor.session.doc(), &before);
++    assert!(window.state().dialog.is_none());
++    window.get_by_label("Fonts…").click();
++    window.run();
++    window.get_by_label("Document font");
++}
++
++#[test]
++fn a_new_drawing_keeps_the_page_panel_without_a_library() {
++    let (mut window, _browser) = with_panel();
++    press(&mut window, "Cancel");
++    window
++        .state_mut()
++        .perform(asciitect_app::shortcuts::Action::New);
++    window.run();
++    press(&mut window, "Create");
++    window.get_by_label("Fonts…").click();
++    window.run();
++    window.get_by_label("Export .asciifont…");
++    assert!(window.query_by_label("Save document font").is_none());
++}

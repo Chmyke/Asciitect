@@ -1,0 +1,483 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index bb11985..308ae99 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -18,6 +18,16 @@ use crate::preferences::{self, Keeper, Preferences};
+ use crate::recovery::Autosave;
+ use crate::shortcuts::{self, Action};
+ 
++/// An export the export dialog asked for.
++enum Output {
++    /// The current frame as a PNG, scaled.
++    Png { scale: u32 },
++    /// The animation the dialog prepared.
++    Gif(std::sync::Arc<[u8]>),
++    /// The text the dialog showed.
++    Text(std::sync::Arc<str>),
++}
++
+ /// The editor window. `show` draws all of it, so tests drive it without a window.
+ pub struct App {
+     pub editor: Editor,
+@@ -358,11 +368,13 @@ impl App {
+                 self.editor.session.finish_glyph_stroke();
+                 self.editor.session.commit_floating();
+                 self.editor.session.finish_palette_edit();
+-                self.dialog = Some(Dialog::export_with(
++                let mut dialog = Dialog::export_with(
+                     self.editor.session.doc(),
+                     self.editor.session.frame(),
+                     self.export_settings,
+-                ));
++                );
++                dialog.set_saves_files(self.can_save_files());
++                self.dialog = Some(dialog);
+             }
+             Action::Help => self.dialog = Some(Dialog::Help),
+             _ => self.edit(action),
+@@ -434,9 +446,9 @@ impl App {
+                 Ok(editor) => self.replace_editor(editor),
+                 Err(error) => self.fail(error.to_string()),
+             },
+-            Answer::Export { scale } => self.export(scale),
+-            Answer::ExportGif { bytes } => self.export_gif(&bytes),
+-            Answer::ExportText { text } => self.export_text(&text),
++            Answer::Export { scale } => self.export(Output::Png { scale }),
++            Answer::ExportGif { bytes } => self.export(Output::Gif(bytes)),
++            Answer::ExportText { text } => self.export(Output::Text(text)),
+             Answer::Save(then) => {
+                 if self.begin_save(false, Some(then)) {
+                     self.proceed(then);
+@@ -486,6 +498,28 @@ impl App {
+         }
+     }
+ 
++    /// Whether a file can leave the window: written on the desktop, downloaded in a page.
++    fn can_save_files(&self) -> bool {
++        self.browser.is_some() || cfg!(not(target_arch = "wasm32"))
++    }
++
++    /// Hands an export over: as a download named after the drawing in a page, through the
++    /// system's save dialog on the desktop.
++    fn export(&mut self, what: Output) {
++        match self.browser {
++            Some(_) => self.download_export(what),
++            #[cfg(not(target_arch = "wasm32"))]
++            None => match what {
++                Output::Png { scale } => self.export_png_to_disk(scale),
++                Output::Gif(bytes) => self.export_gif_to_disk(&bytes),
++                Output::Text(text) => self.export_text_to_disk(&text),
++            },
++            // A page without its browser interface cannot reach any file.
++            #[cfg(target_arch = "wasm32")]
++            None => {}
++        }
++    }
++
+     /// Starts saving the drawing: in a page, by opening the window that asks for a name, which
+     /// carries `then` to go on once the drawing is downloaded; on the desktop, by writing the
+     /// file (asking for one when `choose` or when it has none). Returns whether the drawing is
+@@ -740,7 +774,7 @@ impl App {
+         }
+     }
+ 
+-    fn export(&mut self, scale: u32) {
++    fn export_png_to_disk(&mut self, scale: u32) {
+         self.editor.session.finish_glyph_stroke();
+         self.editor.session.commit_floating();
+         self.editor.session.finish_palette_edit();
+@@ -753,7 +787,7 @@ impl App {
+         }
+     }
+ 
+-    fn export_gif(&mut self, bytes: &[u8]) {
++    fn export_gif_to_disk(&mut self, bytes: &[u8]) {
+         let Some(path) = self.picker.save_gif(&self.editor.name()) else {
+             return;
+         };
+@@ -763,7 +797,7 @@ impl App {
+         }
+     }
+ 
+-    fn export_text(&mut self, text: &str) {
++    fn export_text_to_disk(&mut self, text: &str) {
+         let Some(path) = self.picker.save_text(&self.editor.name()) else {
+             return;
+         };
+@@ -784,10 +818,6 @@ impl App {
+     fn recover(&mut self, _path: &std::path::Path) {}
+ 
+     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
+-
+-    fn export(&mut self, _scale: u32) {}
+-    fn export_gif(&mut self, _bytes: &[u8]) {}
+-    fn export_text(&mut self, _text: &str) {}
+ }
+ 
+ impl eframe::App for App {
+diff --git a/crates/asciitect_app/src/app/online.rs b/crates/asciitect_app/src/app/online.rs
+index aa3521d..b6a42c8 100644
+--- a/crates/asciitect_app/src/app/online.rs
++++ b/crates/asciitect_app/src/app/online.rs
+@@ -4,11 +4,11 @@
+ 
+ use std::path::PathBuf;
+ 
+-use super::App;
++use super::{App, Output};
+ use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
+ use crate::dialogs::{Dialog, Pending};
+ use crate::editor::Editor;
+-use crate::exchange::{PROJECT_EXTENSION, file_name};
++use crate::exchange::{GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name};
+ 
+ impl App {
+     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
+@@ -69,6 +69,30 @@ impl App {
+         }
+     }
+ 
++    /// Downloads an export under the name of the drawing, without asking for a name. The drawing
++    /// keeps its state: an export is not a save.
++    pub(super) fn download_export(&mut self, what: Output) {
++        let Some(browser) = self.browser.clone() else {
++            return;
++        };
++        let name = self.editor.name();
++        match what {
++            Output::Png { scale } => {
++                self.editor.session.finish_glyph_stroke();
++                self.editor.session.commit_floating();
++                self.editor.session.finish_palette_edit();
++                match self.editor.png_bytes(scale) {
++                    Ok(png) => browser.download(&file_name(&name, PNG_EXTENSION), &png),
++                    Err(message) => self.fail(message),
++                }
++            }
++            Output::Gif(bytes) => browser.download(&file_name(&name, GIF_EXTENSION), &bytes),
++            Output::Text(text) => {
++                browser.download(&file_name(&name, TEXT_EXTENSION), text.as_bytes());
++            }
++        }
++    }
++
+     /// Shows the project the person chose, or says why it cannot be read and changes nothing.
+     /// The drawing takes the name of the file and is not modified.
+     fn open_picked(&mut self, file: PickedFile) {
+diff --git a/crates/asciitect_app/src/dialogs.rs b/crates/asciitect_app/src/dialogs.rs
+index 195613d..1eaba7d 100644
+--- a/crates/asciitect_app/src/dialogs.rs
++++ b/crates/asciitect_app/src/dialogs.rs
+@@ -131,6 +131,15 @@ impl Dialog {
+         }
+     }
+ 
++    /// Says whether the export dialog can hand its file over, by writing or downloading it. Where
++    /// it cannot, Export stays greyed and a sentence says so. Any other dialog ignores it.
++    pub fn set_saves_files(&mut self, saves_files: bool) {
++        if let Self::Export { gif, text, .. } = self {
++            gif.set_saves_files(saves_files);
++            text.set_saves_files(saves_files);
++        }
++    }
++
+     /// The export dialog's current choices; `None` for any other dialog.
+     pub fn export_settings(&self) -> Option<ExportSettings> {
+         match self {
+diff --git a/crates/asciitect_app/src/dialogs/gif_export.rs b/crates/asciitect_app/src/dialogs/gif_export.rs
+index 62d82aa..b1996b7 100644
+--- a/crates/asciitect_app/src/dialogs/gif_export.rs
++++ b/crates/asciitect_app/src/dialogs/gif_export.rs
+@@ -28,7 +28,7 @@ pub struct GifExportDialog {
+     /// whole frame.
+     just_changed: bool,
+     pilot: Pilot,
+-    /// Whether this build can write the file. Only the browser build cannot; tests set it.
++    /// Whether the window can hand the file over; it says so when it opens the dialog.
+     saves_files: bool,
+     /// How many preparations were started, for the tests.
+     #[cfg(test)]
+@@ -203,7 +203,7 @@ impl GifExportDialog {
+             retiring: None,
+             just_changed: false,
+             pilot: Pilot::default(),
+-            saves_files: cfg!(not(target_arch = "wasm32")),
++            saves_files: false,
+             #[cfg(test)]
+             started: 0,
+             #[cfg(test)]
+@@ -226,8 +226,7 @@ impl GifExportDialog {
+         self.pilot = pilot;
+     }
+ 
+-    /// Makes this dialog behave as a build that cannot (or can) write files.
+-    #[cfg(test)]
++    /// Says whether the file can be handed over (written, or downloaded).
+     pub(super) fn set_saves_files(&mut self, saves_files: bool) {
+         self.saves_files = saves_files;
+     }
+@@ -240,8 +239,8 @@ impl GifExportDialog {
+         self.ready.as_ref().map(|ready| ready.bytes.clone())
+     }
+ 
+-    /// The Export button is enabled once the preview is ready, in a build that writes files:
+-    /// the browser build cannot yet (saving there comes with the plan for file access).
++    /// The Export button is enabled once the preview is ready, where the file can be handed
++    /// over.
+     pub(super) fn can_save(&self) -> bool {
+         self.ready.is_some() && self.saves_files
+     }
+diff --git a/crates/asciitect_app/src/dialogs/text_export.rs b/crates/asciitect_app/src/dialogs/text_export.rs
+index e9bbf0b..2b37e6d 100644
+--- a/crates/asciitect_app/src/dialogs/text_export.rs
++++ b/crates/asciitect_app/src/dialogs/text_export.rs
+@@ -13,6 +13,8 @@ const PREVIEW: (f32, f32) = (420.0, 200.0);
+ 
+ pub struct TextExportDialog {
+     prepared: Result<Prepared, String>,
++    /// Whether the window can hand the file over; it says so when it opens the dialog.
++    saves_files: bool,
+     /// True until the preview is first drawn: the scroll position is kept by egui from one
+     /// dialog to the next, so a new dialog sets it to the top left itself.
+     never_shown: bool,
+@@ -47,6 +49,7 @@ impl TextExportDialog {
+             .map_err(|error| error.to_string());
+         Self {
+             prepared,
++            saves_files: false,
+             never_shown: true,
+         }
+     }
+@@ -60,10 +63,15 @@ impl TextExportDialog {
+         self.prepared.as_ref().ok().map(|ready| ready.text.clone())
+     }
+ 
+-    /// Files are written by the desktop app only: the browser build cannot yet (saving there
+-    /// comes with the plan for file access).
++    /// Says whether the file can be handed over (written, or downloaded).
++    pub(super) fn set_saves_files(&mut self, saves_files: bool) {
++        self.saves_files = saves_files;
++    }
++
++    /// The Export button is enabled once the text is prepared, where the file can be handed
++    /// over.
+     pub(super) fn can_save(&self) -> bool {
+-        self.prepared.is_ok() && cfg!(not(target_arch = "wasm32"))
++        self.prepared.is_ok() && self.saves_files
+     }
+ 
+     pub(super) fn show(&mut self, ui: &mut Ui) {
+@@ -122,7 +130,7 @@ impl TextExportDialog {
+             self.never_shown = false;
+         }
+         ui.label(format!("{} bytes", ready.text.len()));
+-        if cfg!(target_arch = "wasm32") {
++        if !self.saves_files {
+             ui.label("File export is available in the desktop app.");
+         }
+     }
+diff --git a/crates/asciitect_app/src/exchange.rs b/crates/asciitect_app/src/exchange.rs
+index 88ee4cc..a7109e2 100644
+--- a/crates/asciitect_app/src/exchange.rs
++++ b/crates/asciitect_app/src/exchange.rs
+@@ -11,6 +11,7 @@ use crate::editor::Editor;
+ pub const PROJECT_EXTENSION: &str = "asciitect";
+ pub const PNG_EXTENSION: &str = "png";
+ pub const TEXT_EXTENSION: &str = "txt";
++pub const GIF_EXTENSION: &str = "gif";
+ 
+ /// The message of a file that cannot be read as text, as the desktop's own file read words it.
+ const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+diff --git a/crates/asciitect_app/tests/web_export.rs b/crates/asciitect_app/tests/web_export.rs
+new file mode 100644
+index 0000000..4678110
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_export.rs
+@@ -0,0 +1,187 @@
++//! Exporting in a page: PNG, GIF and text leave as downloads under the name of the drawing, with
++//! the bytes of the export functions, without asking for a name.
++
++mod common;
++
++use asciitect_app::App;
++use asciitect_app::dialogs::Dialog;
++use asciitect_app::editor::Editor;
++use asciitect_app::shortcuts::Action;
++use asciitect_app::work::Pilot;
++use asciitect_core::{Cell, ColorId, Document, Ink};
++use asciitect_io::{GifOptions, default_font, export_gif, export_png, export_text};
++use common::fake_browser::FakeBrowser;
++use common::*;
++use eframe::egui::accesskit::Role;
++use egui_kittest::kittest::{NodeT, Queryable};
++
++const SENTENCE: &str = "File export is available in the desktop app.";
++
++/// "Hi" on the first row of a two-frame drawing.
++fn greeting() -> Document {
++    let mut doc = Document::new(6, 3, default_font()).unwrap();
++    doc.add_frame(125);
++    for (x, ch) in "Hi".chars().enumerate() {
++        let cell = Cell {
++            ink: Some(Ink {
++                glyph: doc.font.by_char(ch).unwrap(),
++                fg: ColorId(0),
++            }),
++            bg: None,
++        };
++        doc.cel_mut(0, 0).unwrap().set(x as i32, 0, cell);
++    }
++    doc.cel_mut(0, 1).unwrap().set(
++        5,
++        2,
++        Cell {
++            ink: None,
++            bg: Some(ColorId(2)),
++        },
++    );
++    doc
++}
++
++/// A page showing `doc` under the name `castle`, with the export dialog open.
++fn exporting(doc: Document) -> (Window, std::rc::Rc<FakeBrowser>) {
++    let browser = FakeBrowser::new();
++    let mut app = App::new().with_browser(browser.clone());
++    app.editor = Editor::new(doc);
++    app.editor.mark_saved_as("castle");
++    let mut window = window_of(app);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    // The GIF advances one step a frame, whatever the machine: the test counts frames.
++    if let Some(Dialog::Export { gif, .. }) = &mut window.state_mut().dialog {
++        gif.set_pilot(Pilot::InFrame { budget: 1 });
++    }
++    (window, browser)
++}
++
++fn choose(window: &mut Window, label: &str) {
++    window.get_by_label(label).click();
++    window.run_steps(3);
++}
++
++fn export(window: &mut Window) {
++    window.get_by_role_and_label(Role::Button, "Export").click();
++    window.run();
++}
++
++fn export_is_greyed(window: &Window) -> bool {
++    window
++        .get_by_role_and_label(Role::Button, "Export")
++        .accesskit_node()
++        .is_disabled()
++}
++
++/// Frames until the GIF is prepared: a frame count, not a duration.
++fn prepare_gif(window: &mut Window) {
++    for _ in 0..60 {
++        window.step();
++        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
++            && gif.prepared_bytes().is_some()
++        {
++            window.step();
++            return;
++        }
++    }
++    panic!("the GIF was not prepared in 60 frames");
++}
++
++#[test]
++fn a_png_is_downloaded_under_the_name_of_the_drawing_with_the_bytes_of_the_export() {
++    let (mut window, browser) = exporting(greeting());
++    assert!(!export_is_greyed(&window));
++    assert!(window.query_by_label(SENTENCE).is_none());
++    export(&mut window);
++    let doc = window.state().editor.session.doc().clone();
++    let downloads = browser.downloads.borrow();
++    assert_eq!(downloads.len(), 1);
++    assert_eq!(downloads[0].0, "castle.png");
++    // 4 is the scale the dialog opens with.
++    assert_eq!(downloads[0].1, export_png(&doc, 0, 4).unwrap());
++    drop(downloads);
++    assert!(window.state().dialog.is_none(), "no name was asked for");
++    assert!(!window.state().editor.is_modified());
++}
++
++#[test]
++fn the_png_follows_the_scale_chosen_in_the_dialog() {
++    let (mut window, browser) = exporting(greeting());
++    if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
++        *scale = 2;
++    }
++    window.run_steps(3);
++    export(&mut window);
++    let doc = window.state().editor.session.doc().clone();
++    assert_eq!(
++        browser.downloads.borrow()[0].1,
++        export_png(&doc, 0, 2).unwrap()
++    );
++}
++
++#[test]
++fn a_gif_is_downloaded_with_the_prepared_bytes_and_the_sentence_is_gone() {
++    let (mut window, browser) = exporting(greeting());
++    choose(&mut window, "GIF");
++    assert!(
++        window.query_by_label(SENTENCE).is_none(),
++        "not even at the first frame"
++    );
++    assert!(
++        export_is_greyed(&window),
++        "nothing to export before the end"
++    );
++    prepare_gif(&mut window);
++    assert!(window.query_by_label(SENTENCE).is_none());
++    assert!(!export_is_greyed(&window));
++    export(&mut window);
++    let doc = window.state().editor.session.doc().clone();
++    let expected = export_gif(
++        &doc,
++        GifOptions {
++            scale: 4,
++            looping: true,
++        },
++    )
++    .unwrap()
++    .bytes;
++    let downloads = browser.downloads.borrow();
++    assert_eq!(downloads.len(), 1);
++    assert_eq!(downloads[0].0, "castle.gif");
++    assert_eq!(downloads[0].1, expected);
++    assert_eq!(&downloads[0].1[..3], b"GIF");
++}
++
++#[test]
++fn the_text_is_downloaded_as_the_text_export_writes_it() {
++    let (mut window, browser) = exporting(greeting());
++    choose(&mut window, "TXT");
++    assert!(window.query_by_label(SENTENCE).is_none());
++    assert!(!export_is_greyed(&window));
++    export(&mut window);
++    let doc = window.state().editor.session.doc().clone();
++    let downloads = browser.downloads.borrow();
++    assert_eq!(downloads.len(), 1);
++    assert_eq!(downloads[0].0, "castle.txt");
++    assert_eq!(
++        downloads[0].1,
++        export_text(&doc, 0).unwrap().text.into_bytes()
++    );
++    assert_eq!(downloads[0].1, b"Hi\n");
++}
++
++#[test]
++fn an_export_is_not_a_save_the_drawing_stays_modified_and_keeps_its_name() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    export(&mut window);
++    assert_eq!(browser.download_names(), ["Untitled.png"]);
++    assert!(window.state().editor.is_modified());
++    assert_eq!(window.state().editor.title(), "Untitled *");
++    assert_eq!(browser.leaving.borrow().last(), Some(&true));
++}

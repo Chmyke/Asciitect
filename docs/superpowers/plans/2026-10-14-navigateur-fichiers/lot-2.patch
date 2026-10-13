@@ -1,0 +1,564 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index 2a19914..ec5e597 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -1,9 +1,11 @@
+ //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
+ 
+ use std::path::PathBuf;
++use std::rc::Rc;
+ 
+ use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
+ 
++use crate::browser::{Browser, BrowserStore};
+ use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
+ use crate::editor::Editor;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -38,6 +40,10 @@ pub struct App {
+     keeper: Keeper,
+     /// What the export dialog opens with.
+     pub export_settings: ExportSettings,
++    /// The page this window lives in; `None` on the desktop.
++    browser: Option<Rc<dyn Browser>>,
++    /// Whether the browser was last told to ask before the tab goes.
++    warned: bool,
+ }
+ 
+ // Derivable only in the browser build, where the desktop-only fields are absent.
+@@ -58,6 +64,8 @@ impl Default for App {
+             window_title: String::new(),
+             keeper: Keeper::new(Preferences::default(), None),
+             export_settings: ExportSettings::default(),
++            browser: None,
++            warned: false,
+         }
+     }
+ }
+@@ -158,6 +166,22 @@ impl App {
+         self
+     }
+ 
++    /// Lives in `browser`'s page: its memory holds the settings (the window and the last folder
++    /// are not kept there), and it is told when leaving the page would lose work.
++    pub fn with_browser(mut self, browser: Rc<dyn Browser>) -> Self {
++        let stored = browser
++            .read_preferences()
++            .map(|text| Preferences::from_text(&text))
++            .unwrap_or_default();
++        let prefs = Preferences {
++            window: None,
++            last_dir: None,
++            ..stored
++        };
++        self.browser = Some(Rc::clone(&browser));
++        self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
++    }
++
+     /// The settings as they are now, the window included.
+     fn current_preferences(&self, ctx: &egui::Context) -> Preferences {
+         // The system reports the window in points scaled by the interface zoom; the next launch
+@@ -176,15 +200,21 @@ impl App {
+                     .map(|rect| [rect.min.x * zoom, rect.min.y * zoom]),
+             )
+         });
+-        let window = preferences::observe(
+-            self.keeper.seen().window,
+-            minimized,
+-            maximized,
+-            size,
+-            position,
+-        );
++        // A page has no window of its own and no folder to remember.
++        let in_page = self.browser.is_some();
++        let window = if in_page {
++            None
++        } else {
++            preferences::observe(
++                self.keeper.seen().window,
++                minimized,
++                maximized,
++                size,
++                position,
++            )
++        };
+         #[cfg(not(target_arch = "wasm32"))]
+-        let last_dir = self.picker.directory();
++        let last_dir = self.picker.directory().filter(|_| !in_page);
+         #[cfg(target_arch = "wasm32")]
+         let last_dir = None;
+         Preferences {
+@@ -252,6 +282,24 @@ impl App {
+             }
+         }
+         self.remember(ui.ctx());
++        self.watch_leaving();
++    }
++
++    /// Whether closing the window or leaving the page would lose work: unsaved changes, or a
++    /// selection still floating above the drawing.
++    fn has_unsaved_work(&self) -> bool {
++        self.editor.is_modified() || self.editor.session.has_floating_selection()
++    }
++
++    /// Tells the browser whether it must ask before the page goes, when that changed.
++    fn watch_leaving(&mut self) {
++        let warn = self.has_unsaved_work();
++        if let Some(browser) = &self.browser
++            && warn != self.warned
++        {
++            browser.warn_before_leaving(warn);
++            self.warned = warn;
++        }
+     }
+ 
+     /// The title last given to the window.
+@@ -271,7 +319,7 @@ impl App {
+         if self.quit {
+             ctx.send_viewport_cmd(ViewportCommand::Close);
+         } else if ctx.input(|i| i.viewport().close_requested()) {
+-            if self.editor.is_modified() || self.editor.session.has_floating_selection() {
++            if self.has_unsaved_work() {
+                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                 if self.dialog.is_none() {
+                     self.dialog = Some(self.unsaved(Pending::Close));
+@@ -399,7 +447,7 @@ impl App {
+ 
+     /// Asks about unsaved changes before replacing the document or closing.
+     fn request(&mut self, then: Pending) {
+-        if self.editor.is_modified() || self.editor.session.has_floating_selection() {
++        if self.has_unsaved_work() {
+             self.dialog = Some(self.unsaved(then));
+         } else {
+             self.proceed(then);
+diff --git a/crates/asciitect_app/src/browser.rs b/crates/asciitect_app/src/browser.rs
+new file mode 100644
+index 0000000..13993c7
+--- /dev/null
++++ b/crates/asciitect_app/src/browser.rs
+@@ -0,0 +1,107 @@
++//! What the page can do for the editor, as a small interface. The steps of the browser version
++//! (asking for a file, the file that arrives later, a download, the settings, the warning
++//! before leaving) are ordinary code written against it, compiled everywhere, and replayed on
++//! the desktop with a stand-in. Only `web_browser`, for the browser build, calls the real
++//! browser, and no rule lives there.
++
++use std::rc::Rc;
++
++use crate::preferences::PreferencesStore;
++
++/// The biggest file the editor reads from the browser, in bytes. A file above it is refused
++/// before it is read.
++pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
++
++/// What a file asked of the person is for.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum FileKind {
++    /// A drawing, `.asciitect`.
++    Project,
++}
++
++impl FileKind {
++    /// The extensions the chooser offers, as an HTML `accept` list.
++    pub fn accept(self) -> &'static str {
++        match self {
++            Self::Project => ".asciitect",
++        }
++    }
++}
++
++/// A file the person chose, read whole.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct PickedFile {
++    pub name: String,
++    pub bytes: Vec<u8>,
++}
++
++/// What came of a request for a file.
++#[derive(Debug, PartialEq, Eq)]
++pub enum Arrival {
++    File(PickedFile),
++    /// The file is above the limit given with the request: it was not read.
++    TooLarge {
++        name: String,
++        size: u64,
++    },
++    /// The browser could not read the file.
++    Unreadable {
++        name: String,
++        reason: String,
++    },
++}
++
++/// What the browser knows how to do. Every call returns at once: a file chosen arrives later,
++/// through `take_arrival`.
++pub trait Browser {
++    /// Opens the browser's chooser for files of `kind`. A file above `limit` bytes is not read:
++    /// it arrives as `Arrival::TooLarge`. A cancelled chooser sends nothing.
++    fn request_file(&self, kind: FileKind, limit: u64);
++
++    /// The next file that arrived since the last call, if any.
++    fn take_arrival(&self) -> Option<Arrival>;
++
++    /// Hands `bytes` to the person as a downloaded file called `name`. Whether the browser
++    /// writes it is not known to the page.
++    fn download(&self, name: &str, bytes: &[u8]);
++
++    /// The text of the settings kept in the page's memory; `None` when there is none or the
++    /// memory cannot be read.
++    fn read_preferences(&self) -> Option<String>;
++
++    /// Keeps the text of the settings in the page's memory. Returns false when the memory
++    /// refuses it.
++    fn write_preferences(&self, text: &str) -> bool;
++
++    /// Raises or lowers the browser's confirmation before the tab is closed, reloaded or left.
++    fn warn_before_leaving(&self, warn: bool);
++}
++
++/// The settings of the browser version: the page's memory, behind the same store as the
++/// desktop's file.
++pub struct BrowserStore(pub Rc<dyn Browser>);
++
++impl PreferencesStore for BrowserStore {
++    fn read(&self) -> Option<String> {
++        self.0.read_preferences()
++    }
++
++    fn write(&self, text: &str) -> bool {
++        self.0.write_preferences(text)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn each_kind_offers_its_own_extensions() {
++        assert_eq!(FileKind::Project.accept(), ".asciitect");
++    }
++
++    #[test]
++    fn the_limit_is_sixty_four_mebibytes() {
++        assert_eq!(MAX_FILE_BYTES, 67_108_864);
++    }
++}
+diff --git a/crates/asciitect_app/src/lib.rs b/crates/asciitect_app/src/lib.rs
+index f066d04..ec83e91 100644
+--- a/crates/asciitect_app/src/lib.rs
++++ b/crates/asciitect_app/src/lib.rs
+@@ -4,6 +4,7 @@
+ pub mod animation;
+ mod app;
+ mod bars;
++pub mod browser;
+ pub mod canvas;
+ mod canvas_overlay;
+ pub mod colors;
+diff --git a/crates/asciitect_app/tests/common/fake_browser.rs b/crates/asciitect_app/tests/common/fake_browser.rs
+new file mode 100644
+index 0000000..e0866dc
+--- /dev/null
++++ b/crates/asciitect_app/tests/common/fake_browser.rs
+@@ -0,0 +1,90 @@
++//! A stand-in for the browser: it keeps everything the editor asks of it, and hands files over
++//! when the test decides they arrive.
++
++use std::cell::{Cell, RefCell};
++use std::collections::VecDeque;
++use std::rc::Rc;
++
++use asciitect_app::browser::{Arrival, Browser, FileKind, PickedFile};
++
++#[derive(Default)]
++pub struct FakeBrowser {
++    /// Every request for a file, with the limit it carried.
++    pub requests: RefCell<Vec<(FileKind, u64)>>,
++    arrivals: RefCell<VecDeque<Arrival>>,
++    /// Every download, in order: the name and the bytes.
++    pub downloads: RefCell<Vec<(String, Vec<u8>)>>,
++    /// The settings text kept in the page's memory.
++    pub memory: RefCell<Option<String>>,
++    /// Every text the editor asked the memory to keep, whether or not it was kept.
++    pub writes: RefCell<Vec<String>>,
++    /// The memory refuses to be read and written, as in a private window.
++    pub memory_refused: Cell<bool>,
++    /// Every change of the warning before leaving.
++    pub leaving: RefCell<Vec<bool>>,
++}
++
++impl FakeBrowser {
++    pub fn new() -> Rc<Self> {
++        Rc::new(Self::default())
++    }
++
++    /// A file the person chose arrives.
++    pub fn deliver_file(&self, name: &str, bytes: impl Into<Vec<u8>>) {
++        self.arrivals
++            .borrow_mut()
++            .push_back(Arrival::File(PickedFile {
++                name: name.to_owned(),
++                bytes: bytes.into(),
++            }));
++    }
++
++    pub fn deliver(&self, arrival: Arrival) {
++        self.arrivals.borrow_mut().push_back(arrival);
++    }
++
++    /// The names of the downloads so far.
++    pub fn download_names(&self) -> Vec<String> {
++        self.downloads
++            .borrow()
++            .iter()
++            .map(|(name, _)| name.clone())
++            .collect()
++    }
++}
++
++impl Browser for FakeBrowser {
++    fn request_file(&self, kind: FileKind, limit: u64) {
++        self.requests.borrow_mut().push((kind, limit));
++    }
++
++    fn take_arrival(&self) -> Option<Arrival> {
++        self.arrivals.borrow_mut().pop_front()
++    }
++
++    fn download(&self, name: &str, bytes: &[u8]) {
++        self.downloads
++            .borrow_mut()
++            .push((name.to_owned(), bytes.to_vec()));
++    }
++
++    fn read_preferences(&self) -> Option<String> {
++        if self.memory_refused.get() {
++            return None;
++        }
++        self.memory.borrow().clone()
++    }
++
++    fn write_preferences(&self, text: &str) -> bool {
++        self.writes.borrow_mut().push(text.to_owned());
++        if self.memory_refused.get() {
++            return false;
++        }
++        *self.memory.borrow_mut() = Some(text.to_owned());
++        true
++    }
++
++    fn warn_before_leaving(&self, warn: bool) {
++        self.leaving.borrow_mut().push(warn);
++    }
++}
+diff --git a/crates/asciitect_app/tests/common/mod.rs b/crates/asciitect_app/tests/common/mod.rs
+index 7c367ed..18a48ba 100644
+--- a/crates/asciitect_app/tests/common/mod.rs
++++ b/crates/asciitect_app/tests/common/mod.rs
+@@ -2,6 +2,8 @@
+ // Each test file uses its own subset of these helpers.
+ #![allow(dead_code)]
+ 
++use std::rc::Rc;
++
+ use asciitect_app::App;
+ use asciitect_app::editor::Editor;
+ use asciitect_app::view;
+@@ -9,6 +11,8 @@ use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
+ use egui_kittest::Harness;
+ use egui_kittest::kittest::Queryable;
+ 
++pub mod fake_browser;
++
+ pub type Window = Harness<'static, App>;
+ 
+ /// The window at its usual size, showing a blank 16 x 8 document.
+@@ -18,6 +22,13 @@ pub fn window() -> Window {
+     window_of(app)
+ }
+ 
++/// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
++pub fn window_in_browser(browser: &Rc<fake_browser::FakeBrowser>) -> Window {
++    let mut app = App::new().with_browser(browser.clone());
++    app.editor = Editor::blank(16, 8).unwrap();
++    window_of(app)
++}
++
+ /// The window at its usual size, showing `app`.
+ pub fn window_of(app: App) -> Window {
+     window_sized(app, vec2(1240.0, 820.0))
+diff --git a/crates/asciitect_app/tests/web_session.rs b/crates/asciitect_app/tests/web_session.rs
+new file mode 100644
+index 0000000..191bd62
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_session.rs
+@@ -0,0 +1,169 @@
++//! The window in a page: its settings live in the browser's memory, and the browser is told
++//! when leaving the page would lose work. The browser is a stand-in that keeps what it is told.
++
++mod common;
++
++use asciitect_app::App;
++use asciitect_app::editor::Editor;
++use asciitect_app::preferences::{self, Preferences};
++use common::fake_browser::FakeBrowser;
++use common::*;
++use egui_kittest::kittest::Queryable;
++
++/// Enough frames for the settings to settle and be written: a second and a half at 60 Hz.
++fn wait_for_the_write(window: &mut Window) {
++    for _ in 0..90 {
++        window.step();
++    }
++}
++
++const STORED: &str = "asciitect-preferences 1\n\
++    window-size 1000 700\n\
++    window-position 10 20\n\
++    window-maximized 0\n\
++    grid 1\n\
++    transparency 1\n\
++    timeline-height 260\n\
++    last-dir C:/My drawings\n\
++    export-format txt\n\
++    export-scale 3\n";
++
++#[test]
++fn the_settings_kept_in_the_browser_are_applied_at_the_start() {
++    let browser = FakeBrowser::new();
++    *browser.memory.borrow_mut() = Some(STORED.to_owned());
++    let window = window_in_browser(&browser);
++    let state = window.state();
++    assert!(state.panels.surface.grid);
++    assert!(state.panels.surface.transparency);
++    assert!(
++        !state.panels.animation.onion,
++        "a missing key keeps its default"
++    );
++    assert_eq!(state.export_settings.scale, 3);
++    assert_eq!(
++        state.export_settings.format,
++        asciitect_app::dialogs::ExportFormat::Text
++    );
++}
++
++#[test]
++fn a_change_is_written_a_second_after_the_last_one_as_the_text_of_the_desktop_file() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    window.get_by_label("Grid").click();
++    window.run();
++    // The same change on the desktop, written to a file.
++    let dir = tempfile::tempdir().unwrap();
++    let file = dir.path().join("preferences.txt");
++    let mut app = App::new().with_preferences(Preferences::default(), Some(file.clone()));
++    app.editor = Editor::blank(16, 8).unwrap();
++    let mut desktop = window_of(app);
++    desktop.get_by_label("Grid").click();
++    desktop.run();
++    window.run_steps(30);
++    assert!(
++        browser.writes.borrow().is_empty(),
++        "written after half a second"
++    );
++    wait_for_the_write(&mut window);
++    wait_for_the_write(&mut desktop);
++    let writes = browser.writes.borrow();
++    assert_eq!(writes.len(), 1, "written once");
++    assert_eq!(writes[0], std::fs::read_to_string(&file).unwrap());
++    assert!(preferences::Preferences::from_text(&writes[0]).grid);
++}
++
++#[test]
++fn what_the_browser_does_not_keep_is_never_written() {
++    let browser = FakeBrowser::new();
++    *browser.memory.borrow_mut() = Some(STORED.to_owned());
++    let mut window = window_in_browser(&browser);
++    window.get_by_label("Grid").click();
++    window.run();
++    wait_for_the_write(&mut window);
++    let writes = browser.writes.borrow();
++    assert_eq!(writes.len(), 1);
++    for key in ["window-", "last-dir"] {
++        assert!(!writes[0].contains(key), "{key} in {}", writes[0]);
++    }
++    let kept = Preferences::from_text(&writes[0]);
++    assert!(
++        !kept.grid && kept.transparency && kept.export_scale == 3,
++        "{kept:?}"
++    );
++}
++
++#[test]
++fn a_memory_that_is_refused_or_unreadable_gives_the_defaults_and_no_message() {
++    for case in ["refused", "unreadable"] {
++        let browser = FakeBrowser::new();
++        if case == "refused" {
++            browser.memory_refused.set(true);
++        } else {
++            *browser.memory.borrow_mut() = Some("\u{0}\u{1} not preferences".to_owned());
++        }
++        let mut window = window_in_browser(&browser);
++        assert_eq!(
++            window.state().export_settings,
++            asciitect_app::dialogs::ExportSettings::default(),
++            "{case}"
++        );
++        assert!(!window.state().panels.surface.grid, "{case}");
++        window.get_by_label("Grid").click();
++        window.run();
++        wait_for_the_write(&mut window);
++        assert!(window.state().dialog.is_none(), "{case}: no window");
++        assert!(
++            window.query_by_label_contains("fail").is_none(),
++            "{case}: no message in the status bar"
++        );
++        assert!(
++            window.state().panels.surface.grid,
++            "{case}: the toggle works"
++        );
++    }
++}
++
++#[test]
++fn the_browser_is_told_to_warn_while_the_drawing_is_modified_and_not_after() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    window.run_steps(5);
++    assert!(browser.leaving.borrow().is_empty(), "nothing to say yet");
++    click(&mut window, 2, 2);
++    window.run_steps(5);
++    assert_eq!(
++        *browser.leaving.borrow(),
++        [true],
++        "told once, not every frame"
++    );
++    window.state_mut().editor.session.undo();
++    window.run_steps(5);
++    assert_eq!(*browser.leaving.borrow(), [true, false]);
++}
++
++#[test]
++fn a_floating_selection_makes_the_browser_warn_even_on_a_saved_drawing() {
++    let browser = FakeBrowser::new();
++    let mut drawn = Editor::blank(6, 4).unwrap();
++    drawn.session.pointer_down(0, 0);
++    drawn.session.pointer_up(0, 0);
++    let mut app = App::new().with_browser(browser.clone());
++    // A drawing as it is on disk, with one cell copied and pasted but not yet put down.
++    app.editor = Editor::new(drawn.session.doc().clone());
++    let session = &mut app.editor.session;
++    session.tool = asciitect_core::Tool::Select;
++    session.pointer_down(0, 0);
++    session.pointer_up(0, 0);
++    session.copy();
++    session.paste(2, 1);
++    assert!(session.has_floating_selection());
++    assert!(!app.editor.is_modified(), "the test needs a saved drawing");
++    let mut window = window_of(app);
++    window.run_steps(5);
++    assert_eq!(*browser.leaving.borrow(), [true]);
++    window.state_mut().editor.session.cancel_selection_gesture();
++    window.run_steps(5);
++    assert_eq!(*browser.leaving.borrow(), [true, false]);
++}

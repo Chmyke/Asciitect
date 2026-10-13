@@ -1,0 +1,375 @@
+diff --git a/crates/asciitect_app/src/app.rs b/crates/asciitect_app/src/app.rs
+index ec5e597..a15cf75 100644
+--- a/crates/asciitect_app/src/app.rs
++++ b/crates/asciitect_app/src/app.rs
+@@ -1,11 +1,13 @@
+ //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
+ 
++mod online;
++
+ use std::path::PathBuf;
+ use std::rc::Rc;
+ 
+ use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
+ 
+-use crate::browser::{Browser, BrowserStore};
++use crate::browser::{Browser, BrowserStore, FileKind};
+ use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
+ use crate::editor::Editor;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -44,6 +46,8 @@ pub struct App {
+     browser: Option<Rc<dyn Browser>>,
+     /// Whether the browser was last told to ask before the tab goes.
+     warned: bool,
++    /// What the file asked of the browser is for; the file arrives later.
++    awaiting: Option<FileKind>,
+ }
+ 
+ // Derivable only in the browser build, where the desktop-only fields are absent.
+@@ -66,6 +70,7 @@ impl Default for App {
+             export_settings: ExportSettings::default(),
+             browser: None,
+             warned: false,
++            awaiting: None,
+         }
+     }
+ }
+@@ -252,6 +257,7 @@ impl App {
+         if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
+             self.panels.animation.playback.stop();
+         }
++        self.receive();
+         self.window(ui.ctx());
+         self.backup(ui.ctx());
+         self.keyboard(ui.ctx());
+@@ -466,6 +472,19 @@ impl App {
+         }
+     }
+ 
++    /// Asks which project to open: the browser's chooser in a page, the system dialog on the
++    /// desktop.
++    fn open(&mut self) {
++        match self.browser {
++            Some(_) => self.ask_for_file(FileKind::Project),
++            #[cfg(not(target_arch = "wasm32"))]
++            None => self.open_with_picker(),
++            // A page without its browser interface cannot reach any file.
++            #[cfg(target_arch = "wasm32")]
++            None => {}
++        }
++    }
++
+     /// Shows another document; the backup of the previous one is out of date. The person's
+     /// animation choices carry over, the rest starts afresh.
+     fn replace_editor(&mut self, editor: Editor) {
+@@ -658,7 +677,7 @@ impl App {
+         }
+     }
+ 
+-    fn open(&mut self) {
++    fn open_with_picker(&mut self) {
+         if let Some(path) = self.picker.open_project() {
+             self.open_path(&path);
+         }
+@@ -745,8 +764,6 @@ impl App {
+ 
+     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
+ 
+-    fn open(&mut self) {}
+-
+     fn save(&mut self, _choose: bool) -> bool {
+         false
+     }
+diff --git a/crates/asciitect_app/src/app/online.rs b/crates/asciitect_app/src/app/online.rs
+new file mode 100644
+index 0000000..4a3ef34
+--- /dev/null
++++ b/crates/asciitect_app/src/app/online.rs
+@@ -0,0 +1,58 @@
++//! The steps of the browser version: asking the page for a file and acting on it when it
++//! arrives. The page is the `Browser` interface, so the desktop replays all of it with a
++//! stand-in.
++
++use std::path::PathBuf;
++
++use super::App;
++use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
++use crate::editor::Editor;
++
++impl App {
++    /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
++    /// cancelled chooser sends nothing.
++    pub(super) fn ask_for_file(&mut self, kind: FileKind) {
++        if let Some(browser) = &self.browser {
++            browser.request_file(kind, MAX_FILE_BYTES);
++            self.awaiting = Some(kind);
++        }
++    }
++
++    /// Acts on the file that arrived since the last frame, if the window asked for one.
++    pub(super) fn receive(&mut self) {
++        let Some(browser) = self.browser.clone() else {
++            return;
++        };
++        while let Some(arrival) = browser.take_arrival() {
++            // A file nobody asked for (or a second one) is not acted on.
++            let Some(kind) = self.awaiting.take() else {
++                continue;
++            };
++            match arrival {
++                Arrival::File(file) => match kind {
++                    FileKind::Project => self.open_picked(file),
++                },
++                Arrival::TooLarge { name, .. } => {
++                    self.fail(format!(
++                        "{name}: {} exceeds the {} MiB limit.",
++                        kind.noun(),
++                        MAX_FILE_BYTES / 1024 / 1024
++                    ));
++                }
++                Arrival::Unreadable { name, reason } => self.fail(format!("{name}: {reason}")),
++            }
++        }
++    }
++
++    /// Shows the project the person chose, or says why it cannot be read and changes nothing.
++    /// The drawing takes the name of the file and is not modified.
++    fn open_picked(&mut self, file: PickedFile) {
++        match Editor::from_bytes(&file.name, &file.bytes) {
++            Ok(mut editor) => {
++                editor.mark_saved(PathBuf::from(&file.name));
++                self.replace_editor(editor);
++            }
++            Err(message) => self.fail(message),
++        }
++    }
++}
+diff --git a/crates/asciitect_app/src/browser.rs b/crates/asciitect_app/src/browser.rs
+index 13993c7..ed7dd10 100644
+--- a/crates/asciitect_app/src/browser.rs
++++ b/crates/asciitect_app/src/browser.rs
+@@ -26,6 +26,13 @@ impl FileKind {
+             Self::Project => ".asciitect",
+         }
+     }
++
++    /// What the file is called in a message.
++    pub fn noun(self) -> &'static str {
++        match self {
++            Self::Project => "Project file",
++        }
++    }
+ }
+ 
+ /// A file the person chose, read whole.
+@@ -98,6 +105,7 @@ mod tests {
+     #[test]
+     fn each_kind_offers_its_own_extensions() {
+         assert_eq!(FileKind::Project.accept(), ".asciitect");
++        assert_eq!(FileKind::Project.noun(), "Project file");
+     }
+ 
+     #[test]
+diff --git a/crates/asciitect_app/tests/web_open.rs b/crates/asciitect_app/tests/web_open.rs
+new file mode 100644
+index 0000000..18b6c9d
+--- /dev/null
++++ b/crates/asciitect_app/tests/web_open.rs
+@@ -0,0 +1,197 @@
++//! Opening a drawing in a page: the browser's chooser, the file that arrives later, the same
++//! checks and messages as File > Open on the desktop.
++
++mod common;
++
++use asciitect_app::browser::{Arrival, FileKind, MAX_FILE_BYTES};
++use asciitect_app::dialogs::Dialog;
++use asciitect_app::editor::Editor;
++use asciitect_app::shortcuts::Action;
++use asciitect_io::write_project;
++use common::fake_browser::FakeBrowser;
++use common::*;
++use eframe::egui::accesskit::Role;
++use eframe::egui::{Key, Modifiers};
++use egui_kittest::kittest::Queryable;
++
++fn press(window: &mut Window, label: &str) {
++    window.get_by_role_and_label(Role::Button, label).click();
++    window.run();
++}
++
++fn ctrl(window: &mut Window, key: Key) {
++    window.key_press_modifiers(Modifiers::COMMAND, key);
++    window.run();
++}
++
++/// A drawing other than the blank one the window starts with, as the text of its file.
++fn castle() -> (asciitect_core::Document, String) {
++    let mut other = Editor::blank(4, 3).unwrap();
++    other.session.pointer_down(1, 1);
++    other.session.pointer_up(1, 1);
++    let doc = other.session.doc().clone();
++    let text = write_project(&doc);
++    (doc, text)
++}
++
++fn error_of(window: &Window) -> String {
++    match &window.state().dialog {
++        Some(Dialog::Error(message)) => message.clone(),
++        _ => panic!("an error dialog should be open"),
++    }
++}
++
++#[test]
++fn ctrl_o_asks_for_a_project_with_the_size_limit_and_changes_nothing_until_it_arrives() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    let before = window.state().editor.session.doc().clone();
++    ctrl(&mut window, Key::O);
++    assert_eq!(
++        *browser.requests.borrow(),
++        [(FileKind::Project, 64 * 1024 * 1024)]
++    );
++    assert_eq!(MAX_FILE_BYTES, 64 * 1024 * 1024);
++    window.run_steps(10);
++    assert_eq!(window.state().editor.session.doc(), &before);
++    assert!(
++        window.state().dialog.is_none(),
++        "a chooser nobody answers is not an error"
++    );
++    assert_eq!(window.state().editor.title(), "Untitled");
++}
++
++#[test]
++fn the_button_asks_too_and_the_chosen_project_is_shown_under_its_name() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    // The drawing is modified, so the confirmation comes first.
++    press(&mut window, "Open");
++    assert!(
++        browser.requests.borrow().is_empty(),
++        "asked after the answer"
++    );
++    press(&mut window, "Discard changes");
++    assert_eq!(browser.requests.borrow().len(), 1);
++    let (doc, text) = castle();
++    browser.deliver_file("castle.asciitect", text);
++    window.run();
++    let state = window.state();
++    assert_eq!(state.editor.session.doc(), &doc);
++    assert_eq!(state.editor.title(), "castle");
++    assert_eq!(state.window_title(), "castle — Asciitect");
++    assert!(!state.editor.is_modified());
++    window.get_by_label("4 × 3 cells");
++    assert_eq!(
++        *browser.leaving.borrow(),
++        [true, false],
++        "nothing left to lose"
++    );
++}
++
++#[test]
++fn a_modified_drawing_asks_before_the_chooser_and_cancelling_keeps_it() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    ctrl(&mut window, Key::O);
++    assert!(matches!(
++        window.state().dialog,
++        Some(Dialog::Unsaved { .. })
++    ));
++    assert!(browser.requests.borrow().is_empty());
++    press(&mut window, "Cancel");
++    assert!(window.state().dialog.is_none());
++    assert!(browser.requests.borrow().is_empty());
++    assert!(window.state().editor.is_modified());
++}
++
++#[test]
++fn a_file_nobody_asked_for_is_not_opened() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    let before = window.state().editor.session.doc().clone();
++    browser.deliver_file("castle.asciitect", castle().1);
++    window.run();
++    assert_eq!(window.state().editor.session.doc(), &before);
++    // It does not wait for the next request either.
++    ctrl(&mut window, Key::O);
++    window.run();
++    assert_eq!(window.state().editor.session.doc(), &before);
++}
++
++#[test]
++fn a_file_that_is_not_a_project_names_the_file_with_the_desktop_message_and_keeps_the_drawing() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    click(&mut window, 2, 2);
++    let before = window.state().editor.session.doc().clone();
++    let broken = "asciitect 1\ncanvas x 2\n";
++    // What File > Open of the desktop says about the same file.
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("broken.asciitect");
++    std::fs::write(&path, broken).unwrap();
++    let desktop = Editor::open(&path).err().unwrap();
++    let desktop_tail = desktop.strip_prefix(&path.display().to_string()).unwrap();
++    window.state_mut().perform(Action::Open);
++    window.run();
++    press(&mut window, "Discard changes");
++    browser.deliver_file("broken.asciitect", broken);
++    window.run();
++    assert_eq!(error_of(&window), format!("broken.asciitect{desktop_tail}"));
++    assert!(error_of(&window).contains("line 2"));
++    assert_eq!(
++        window.state().editor.session.doc(),
++        &before,
++        "nothing changed"
++    );
++    assert_eq!(window.state().editor.title(), "Untitled *");
++    press(&mut window, "OK");
++    assert!(window.state().dialog.is_none());
++}
++
++#[test]
++fn bytes_that_are_not_text_are_refused_by_name() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    ctrl(&mut window, Key::O);
++    browser.deliver_file("image.asciitect", vec![0x89, b'P', b'N', b'G', 0xff, 0x00]);
++    window.run();
++    let message = error_of(&window);
++    assert!(message.starts_with("image.asciitect: "), "{message}");
++}
++
++#[test]
++fn a_file_above_the_limit_is_refused_by_name_and_changes_nothing() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    let before = window.state().editor.session.doc().clone();
++    ctrl(&mut window, Key::O);
++    browser.deliver(Arrival::TooLarge {
++        name: "huge.asciitect".into(),
++        size: MAX_FILE_BYTES + 1,
++    });
++    window.run();
++    assert_eq!(
++        error_of(&window),
++        "huge.asciitect: Project file exceeds the 64 MiB limit."
++    );
++    assert_eq!(window.state().editor.session.doc(), &before);
++}
++
++#[test]
++fn a_file_the_browser_could_not_read_is_refused_by_name() {
++    let browser = FakeBrowser::new();
++    let mut window = window_in_browser(&browser);
++    ctrl(&mut window, Key::O);
++    browser.deliver(Arrival::Unreadable {
++        name: "moved.asciitect".into(),
++        reason: "the file could not be read".into(),
++    });
++    window.run();
++    assert_eq!(
++        error_of(&window),
++        "moved.asciitect: the file could not be read"
++    );
++}
