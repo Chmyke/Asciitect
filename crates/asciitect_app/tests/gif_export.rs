@@ -367,17 +367,13 @@ fn in_frames_the_progress_never_goes_back_and_its_total_is_the_same_all_along() 
         {
             break;
         }
-        if let Some(done) = shown_done(&window, total) {
-            assert!(done >= last, "{done} after {last}");
-            assert!(done < total);
-            last = done;
-            seen += 1;
-        } else {
-            assert!(
-                window.query_by_label("Preparing GIF…").is_some(),
-                "a total other than {total} on screen"
-            );
-        }
+        // The first settings start at once, so the count is there from the first frame, and it
+        // always has the same total.
+        let done = shown_done(&window, total).expect("a count out of the total on screen");
+        assert!(done >= last, "{done} after {last}");
+        assert!(done < total);
+        last = done;
+        seen += 1;
     }
     assert!(
         seen >= 2,
@@ -397,10 +393,16 @@ fn in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_sett
     if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
         *scale = 2;
     }
-    // The frame of the change drops the old work and waits for the value to hold for a frame;
-    // the next one makes the new work.
+    // The frame of the change drops the old work and waits for the value to hold for a frame:
+    // the count of the old work is gone, and the bare text says that a preparation is wanted.
     window.step();
-    assert!(window.query_by_label_contains("Preparing GIF…").is_none());
+    assert!(window.query_by_label("Preparing GIF…").is_some());
+    assert_eq!(
+        window.query_all_by_label_contains("Preparing GIF…").count(),
+        1,
+        "the bare text alone, not the old count"
+    );
+    // The next frame makes the new work.
     window.step();
     assert!(
         window.query_by_label("Preparing GIF… 0 / 6").is_some(),
@@ -505,11 +507,11 @@ fn a_worker_and_the_frames_prepare_the_same_bytes() {
             if gif.prepared_bytes().is_some() {
                 break;
             }
-            // While the worker runs the text is there, bare or with the total of the work.
+            // The first settings start the worker at once: while it runs, the count out of the
+            // total of the work is on screen (the bare text is for a wait, which there is none).
             assert!(
-                shown_done(&window, 18).is_some()
-                    || window.query_by_label("Preparing GIF…").is_some(),
-                "neither the bare text nor a count out of 18"
+                shown_done(&window, 18).is_some(),
+                "no count out of 18 while the worker runs"
             );
         }
         assert!(Instant::now() < deadline, "the worker did not finish");

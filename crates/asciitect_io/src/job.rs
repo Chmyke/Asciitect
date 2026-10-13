@@ -37,8 +37,9 @@ pub trait Job {
 
 /// Runs at least one step, then more while less than `budget` units were spent.
 /// `Pending` and `Done` both report the cost of the whole call, not of its last step. A step is
-/// expected to cost at least one unit: a zero-cost step does not spend the budget, so a call
-/// over such steps runs until the job ends or fails.
+/// expected to cost at least one unit. A zero-cost step spends nothing, so with a budget above 0
+/// a call over such steps runs until the job ends or fails; with a budget of 0, which is always
+/// spent, one step of any cost ends the call.
 pub fn advance<J: Job>(job: &mut J, budget: u64) -> Result<Step<J::Output>, J::Error> {
     let mut spent = 0u64;
     loop {
@@ -150,6 +151,59 @@ mod tests {
             Ok(Step::Pending { cost: 9 })
         ));
         assert_eq!(job.progress(), Progress { done: 2, total: 5 });
+    }
+
+    /// Steps that cost nothing: `left` of them, the last one handing the result over.
+    struct Free {
+        left: u32,
+        ran: u32,
+    }
+
+    impl Job for Free {
+        type Output = u32;
+        type Error = ();
+
+        fn step(&mut self) -> Result<Step<u32>, ()> {
+            if self.left == 0 {
+                return Err(());
+            }
+            self.left -= 1;
+            self.ran += 1;
+            if self.left == 0 {
+                Ok(Step::Done {
+                    cost: 0,
+                    output: self.ran,
+                })
+            } else {
+                Ok(Step::Pending { cost: 0 })
+            }
+        }
+
+        fn progress(&self) -> Progress {
+            Progress {
+                done: self.ran,
+                total: self.ran + self.left,
+            }
+        }
+    }
+
+    #[test]
+    fn zero_cost_steps_run_to_the_end_of_the_job_unless_the_budget_is_zero() {
+        // A budget of 0 is spent before any step: one step runs, free as it is.
+        let mut job = Free { left: 4, ran: 0 };
+        assert!(matches!(
+            advance(&mut job, 0),
+            Ok(Step::Pending { cost: 0 })
+        ));
+        assert_eq!(job.ran, 1);
+        // Any budget above 0 is never spent by free steps: the call runs to the job's end.
+        for budget in [1, u64::MAX] {
+            let mut job = Free { left: 4, ran: 0 };
+            let Ok(Step::Done { cost, output }) = advance(&mut job, budget) else {
+                panic!("the job must finish within one call, budget {budget}");
+            };
+            assert_eq!((cost, output), (0, 4), "budget {budget}");
+        }
     }
 
     #[test]

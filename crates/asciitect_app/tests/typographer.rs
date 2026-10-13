@@ -284,7 +284,13 @@ fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_
                 .is_some(),
             "{budget}"
         );
-        assert!(window.query_by_label("Apply font").is_some());
+        assert!(
+            !window
+                .get_by_label("Apply font")
+                .accesskit_node()
+                .is_disabled(),
+            "{budget}: the converted font can be applied"
+        );
     }
 }
 
@@ -379,7 +385,13 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
             .query_by_label("248 glyphs · 8 × 16 pixels")
             .is_some()
     );
-    assert!(window.query_by_label("Apply font").is_some());
+    assert!(
+        !window
+            .get_by_label("Apply font")
+            .accesskit_node()
+            .is_disabled(),
+        "the converted font can be applied"
+    );
 }
 
 #[test]

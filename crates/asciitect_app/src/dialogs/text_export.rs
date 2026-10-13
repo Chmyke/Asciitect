@@ -60,7 +60,8 @@ impl TextExportDialog {
         self.prepared.as_ref().ok().map(|ready| ready.text.clone())
     }
 
-    /// Files are written by the desktop app only (lot 5 brings them to the browser).
+    /// Files are written by the desktop app only: the browser build cannot yet (saving there
+    /// comes with the plan for file access).
     pub(super) fn can_save(&self) -> bool {
         self.prepared.is_ok() && cfg!(not(target_arch = "wasm32"))
     }

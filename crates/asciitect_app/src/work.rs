@@ -23,10 +23,13 @@ use std::{
 pub const FRAME_BUDGET: u64 = 650_000;
 
 /// How a job advances. What the job produces never depends on it, and neither does what a
-/// [`Runner`] answers once it has given its outcome (see [`Poll::Lost`]).
+/// [`Runner`] answers once it has given its outcome (see [`Poll::Lost`]). A job that panics
+/// gives `Lost` on a worker, and unwinds through [`Runner::poll`] between frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pilot {
-    /// On a worker thread, which runs the job to its end whatever the interface does (desktop only).
+    /// On a worker thread, which keeps stepping while the interface does something else, until
+    /// the job ends or the runner is cancelled or dropped (it then stops before its next step,
+    /// the step in flight finishing first). Desktop only.
     #[cfg(not(target_arch = "wasm32"))]
     Background,
     /// On the interface thread: each frame runs at least one step, then more while it has spent
@@ -62,7 +65,9 @@ pub enum Poll<T, E> {
     Done(T),
     Failed(E),
     /// There is no result to give. Either the worker ended without one (it panicked), or the
-    /// runner is asked again after it already gave its outcome, under any pilot.
+    /// runner is asked again after it already gave its outcome, under any pilot, or the runner
+    /// was cancelled (see [`Runner::cancel`]): whatever a cancelled job had time to produce is
+    /// discarded.
     Lost,
 }
 
@@ -70,7 +75,8 @@ pub enum Poll<T, E> {
 /// (`Done`, `Failed` or `Lost`): the runner is then finished, holds neither job nor worker and
 /// answers `Lost` to every later poll, so drop it. Dropping it earlier cancels the job: an
 /// in-frame job is dropped at once, a worker stops before its next step (the step in flight
-/// finishes first) and the drop does not wait for it.
+/// finishes first) and the drop does not wait for it. To cancel and still learn when the
+/// worker has let go, use [`Runner::cancel`] and keep polling.
 pub struct Runner<J: Job> {
     drive: Drive<J>,
 }
@@ -107,6 +113,9 @@ where
     /// Without blocking: lets an in-frame job run its share of this frame, or looks at what
     /// the worker has done. While work remains it asks for the next frame. The first `Done`,
     /// `Failed` or `Lost` finishes the runner; any later poll steps nothing and returns `Lost`.
+    /// After [`Runner::cancel`] the runner never gives `Done` or `Failed`: it answers `Running`
+    /// while the worker is still inside its step and `Lost` once the worker has ended, whatever
+    /// that step produced.
     pub fn poll(&mut self, ctx: &Context) -> Poll<J::Output, J::Error> {
         let outcome = match &mut self.drive {
             Drive::InFrame { job, budget } => match advance(job, *budget) {
@@ -119,6 +128,7 @@ where
             },
             #[cfg(not(target_arch = "wasm32"))]
             Drive::Background(worker) => match worker.result.try_recv() {
+                Ok(_) if worker.is_cancelled() => Poll::Lost,
                 Ok(Ok(output)) => Poll::Done(output),
                 Ok(Err(error)) => Poll::Failed(error),
                 Err(mpsc::TryRecvError::Empty) => {
@@ -132,6 +142,20 @@ where
         // Dropping the old drive frees the job, or tells a worker that is already done.
         self.drive = Drive::Finished(self.progress());
         outcome
+    }
+
+    /// Abandons the job without dropping the runner, so that the caller can tell when the
+    /// worker has let go of it. An in-frame job is dropped at once and the runner is finished.
+    /// A worker stops before its next step; the step in flight finishes first, and until it has
+    /// ended [`Runner::poll`] answers `Running`, then `Lost` (never the job's result).
+    /// Cancelling a finished runner changes nothing.
+    pub fn cancel(&mut self) {
+        match &mut self.drive {
+            Drive::InFrame { .. } => self.drive = Drive::Finished(self.progress()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Drive::Background(worker) => worker.cancel(),
+            Drive::Finished(_) => {}
+        }
     }
 
     /// How many steps the job has run out of how many it will run, as of its last step; once
@@ -199,9 +223,20 @@ impl<T: Send + 'static, E: Send + 'static> Background<T, E> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+impl<T, E> Background<T, E> {
+    fn cancel(&self) {
+        self.shared.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.shared.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl<T, E> Drop for Background<T, E> {
     fn drop(&mut self) {
-        self.shared.cancelled.store(true, Ordering::Relaxed);
+        self.cancel();
     }
 }
 
@@ -410,6 +445,22 @@ mod tests {
     }
 
     #[test]
+    fn cancelling_an_in_frame_runner_drops_the_job_at_once_and_it_answers_lost() {
+        let ctx = Context::default();
+        let (job, probe) = counting(5, 1);
+        let mut runner = Runner::start(job, Pilot::InFrame { budget: 1 }).unwrap();
+        assert_eq!(runner.poll(&ctx), Poll::Running);
+        assert!(probe.job_exists());
+        runner.cancel();
+        assert!(!probe.job_exists(), "cancelling drops the job");
+        assert_eq!(runner.progress(), Progress { done: 1, total: 5 });
+        assert_stays_finished(&mut runner, &ctx, || probe.ran());
+        // Cancelling a runner that is finished changes nothing.
+        runner.cancel();
+        assert_stays_finished(&mut runner, &ctx, || probe.ran());
+    }
+
+    #[test]
     fn a_finished_runner_lets_go_of_its_job_and_answers_lost_in_the_frames() {
         let ctx = Context::default();
         let (job, probe) = counting(3, 1);
@@ -604,6 +655,63 @@ mod worker_tests {
         }
         wait_for(|| rig.alive.upgrade().is_none().then_some(()));
         assert_eq!(rig.ran.load(Relaxed), 3);
+    }
+
+    #[test]
+    fn a_cancelled_worker_answers_running_inside_its_step_then_lost_whatever_the_step_made() {
+        let ctx = Context::default();
+        // One step: the step that is in flight when the runner is cancelled is the last one,
+        // and it makes the job's result.
+        let mut rig = rig(1, None);
+        wait_for(|| (rig.entered.load(Relaxed) == 1).then_some(()));
+        rig.runner.cancel();
+        for _ in 0..3 {
+            assert_eq!(rig.runner.poll(&ctx), Poll::Running, "inside its step");
+            assert!(rig.alive.upgrade().is_some());
+        }
+        rig.permits.send(()).unwrap();
+        let outcome = wait_for(|| match rig.runner.poll(&ctx) {
+            Poll::Running => None,
+            other => Some(other),
+        });
+        assert_eq!(
+            outcome,
+            Poll::Lost,
+            "the result of a cancelled job is not given"
+        );
+        assert_eq!(rig.ran.load(Relaxed), 1, "the step in flight finished");
+        assert!(rig.alive.upgrade().is_none(), "Lost: the worker let go");
+        assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
+    }
+
+    #[test]
+    fn a_worker_cancelled_after_it_made_its_result_gives_lost_not_the_result() {
+        let ctx = Context::default();
+        let mut rig = rig(1, None);
+        rig.permits.send(()).unwrap();
+        // The worker sent its result, then dropped the job: the result waits in the channel.
+        wait_for(|| rig.alive.upgrade().is_none().then_some(()));
+        rig.runner.cancel();
+        assert_eq!(rig.runner.poll(&ctx), Poll::Lost);
+        assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
+    }
+
+    #[test]
+    fn a_cancelled_worker_starts_no_other_step_however_many_permits_it_is_given() {
+        let ctx = Context::default();
+        let mut rig = rig(10, None);
+        wait_for(|| (rig.entered.load(Relaxed) == 1).then_some(()));
+        rig.runner.cancel();
+        for _ in 0..5 {
+            let _ = rig.permits.send(());
+        }
+        let outcome = wait_for(|| match rig.runner.poll(&ctx) {
+            Poll::Running => None,
+            other => Some(other),
+        });
+        assert_eq!(outcome, Poll::Lost);
+        assert_eq!(rig.ran.load(Relaxed), 1, "no step started after the cancel");
+        assert_eq!(rig.entered.load(Relaxed), 1);
     }
 
     #[test]
