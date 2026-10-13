@@ -1,4 +1,5 @@
 # Single authoritative verification command for Asciitect.
+# It builds the browser folder and tries it in a headless Edge (needs wasm-bindgen, Node 22+, Edge).
 # With -Installer, also builds the release program and its installer, and tests it for real.
 param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,8 @@ try {
     cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_app -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
     & (Join-Path $PSScriptRoot 'packaging/build-web.ps1')
+    # The folder is tried for real in a headless Edge.
+    & (Join-Path $PSScriptRoot 'packaging/test-web.ps1')
     if ($Installer) {
         cargo build --release --locked -p asciitect_app
         if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -1,0 +1,226 @@
+// Tries the folder built by packaging/build-web.ps1 in a headless Edge.
+// Usage: node bench.mjs <site-dir>. Exit code 0 when every check passes.
+//
+// The page is read only through what a person could see: its state, the tab title, the console,
+// the picture. Nothing in the program exists for this bench.
+// Never send Ctrl+C, Ctrl+X or Ctrl+V here: a headless Edge writes to the real clipboard.
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { extname, join, resolve } from 'node:path';
+import { Browser, sleep } from './cdp.mjs';
+
+const site = resolve(process.argv[2] ?? '.');
+if (!existsSync(join(site, 'asciitect_bg.wasm'))) {
+  console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1>');
+  process.exit(2);
+}
+// A hung browser must not hang verify.ps1.
+setTimeout(() => { console.error('FAIL the bench did not finish in 4 minutes'); process.exit(1); }, 240000).unref();
+
+export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can.';
+export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload';
+export const CTRL = 2;
+const VIEW = { x: 0, y: 0, width: 1280, height: 800 };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.txt': 'text/plain' };
+
+/**
+ * Serves `dir` on 127.0.0.1 under `prefix` only: a page that asks for an absolute path gets a 404,
+ * as it would in a sub-folder of a real site. `hidden` names files that answer 404.
+ */
+function serve(dir, { prefix = '', hidden = [] } = {}) {
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const inside = path.startsWith(prefix + '/') ? path.slice(prefix.length + 1) : null;
+    const file = inside === null ? null : join(dir, inside === '' ? 'index.html' : inside);
+    if (!file || !file.startsWith(dir) || hidden.includes(inside) || !existsSync(file) || !statSync(file).isFile()) {
+      res.writeHead(404); res.end('not found'); return;
+    }
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(readFileSync(file));
+  });
+  return new Promise((ok) => server.listen(0, '127.0.0.1', () => {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    ok({ origin, url: origin + prefix, close: () => server.close() });
+  }));
+}
+
+let failures = 0;
+export function check(name, ok, detail = '') {
+  if (!ok) failures++;
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? '  ' + detail : ''}`);
+}
+
+/** Console entries that are not silence: warnings, errors, exceptions (graphics errors come as warnings). */
+export const noisy = (b) => b.console.filter((m) => /warn|error|exception/.test(m.level)).map((m) => `${m.level}: ${m.text.slice(0, 160)}`);
+
+/** Waits for body[data-state] to be one of `wanted`; the error tells what the page was instead. */
+export async function waitState(b, wanted, timeout = 15000) {
+  const list = [].concat(wanted);
+  const t0 = Date.now();
+  let seen;
+  while (Date.now() - t0 < timeout) {
+    try { seen = await b.eval('document.body.dataset.state'); } catch { /* page not ready */ }
+    if (list.includes(seen)) return seen;
+    await sleep(100);
+  }
+  throw new Error(`the page is "${seen}" after ${timeout} ms, expected ${list.join(' or ')}`);
+}
+
+/** The text of every message panel the page shows. */
+export const panels = (b) => b.eval(`[...document.querySelectorAll('.panel')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.innerText.replace(/\\s+/g, ' ').trim())`);
+const canvasDisplay = (b) => b.eval(`getComputedStyle(document.getElementById('asciitect_canvas')).display`);
+
+/** Tabs other than the bench's own: a browser shortcut that was not taken back opens one. */
+export async function strays(b) {
+  const { targetInfos } = await b.send('Target.getTargets', {}, undefined);
+  return targetInfos.filter((t) => t.type === 'page' && t.targetId !== b.targetId && t.url !== 'about:blank').map((t) => t.url.slice(0, 60));
+}
+
+const picture = async (b) => createHash('sha1').update(await b.screenshot(null, { clip: { ...VIEW, scale: 0.5 } })).digest('hex');
+/** The picture once it stopped changing (egui repaints on demand and animates). */
+export async function settled(b) {
+  let last = await picture(b);
+  for (let i = 0; i < 25; i++) {
+    await sleep(120);
+    const now = await picture(b);
+    if (now === last) return now;
+    last = now;
+  }
+  return last;
+}
+
+export async function press(b, key, code, vk, modifiers = 0, text) {
+  const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+  await b.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}), ...base });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+}
+/** A letter key; with a modifier it carries no text, as on a real keyboard. */
+export const letter = (b, ch, modifiers = 0) => press(b, ch, 'Key' + ch.toUpperCase(), ch.toUpperCase().charCodeAt(0), modifiers, modifiers ? undefined : ch);
+
+/** A pencil stroke across the canvas. */
+export async function stroke(b) {
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 330, y: 250, button: 'none' });
+  await sleep(300);
+  await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 330, y: 250, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 12; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 330 + i * 15, y: 250 + i * 4, button: 'left', buttons: 1 });
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 510, y: 298, button: 'left', clickCount: 1 });
+  await sleep(500);
+}
+
+/** The folder as a site would hold it: in a sub-folder, never at the root. */
+export const main = await serve(site, { prefix: '/some/sub-folder' });
+const withoutProgram = await serve(site, { prefix: '/some/sub-folder', hidden: ['asciitect_bg.wasm'] });
+
+/** Records every change of body[data-state] with what is displayed then, from before the page runs. */
+const RECORDER = `(() => {
+  window.__states = [];
+  const snap = () => {
+    const d = (id) => { const e = document.getElementById(id); return e ? getComputedStyle(e).display : 'absent'; };
+    window.__states.push({ state: document.body && document.body.dataset.state, loading: d('loading'), canvas: d('asciitect_canvas') });
+  };
+  new MutationObserver(snap).observe(document, { attributes: true, subtree: true, attributeFilter: ['data-state'] });
+  document.addEventListener('DOMContentLoaded', snap);
+})()`;
+
+/**
+ * One Edge process per scenario: a stray tab or a dead page cannot spoil the next one.
+ * `run` receives the browser once the page is loaded; an exception fails the scenario.
+ */
+export async function scenario(name, { flags = [], inject = [], scriptsOff = false, server = main } = {}, run) {
+  console.log(`\n## ${name}`);
+  let b;
+  try {
+    b = await Browser.launch({ flags });
+    await b.openPage();
+    for (const source of inject) await b.send('Page.addScriptToEvaluateOnNewDocument', { source });
+    if (scriptsOff) await b.send('Emulation.setScriptExecutionDisabled', { value: true });
+    await b.goto(`${server.url}/index.html`);
+    await run(b);
+  } catch (error) {
+    check(`${name}: ran to the end`, false, String(error));
+    if (b) console.log('   console:', JSON.stringify(noisy(b)));
+  } finally {
+    if (b) await b.close();
+  }
+}
+
+await scenario('starts, draws, survives a reload and a resize', { inject: [RECORDER] }, async (b) => {
+  await waitState(b, 'running');
+  const states = await b.eval('window.__states');
+  const first = states[0], last = states.at(-1);
+  check('the loading text shows before the first frame', first.state === 'loading' && first.loading === 'flex', JSON.stringify(first));
+  check('the loading text is gone once running', last.state === 'running' && last.loading === 'none', JSON.stringify(last));
+  check('no message panel shows', (await panels(b)).length === 0, JSON.stringify(await panels(b)));
+  check('the tab title is the window title', (await b.eval('document.title')) === 'Untitled — Asciitect', await b.eval('document.title'));
+  check('the canvas shows and holds a WebGL 2 context', (await canvasDisplay(b)) === 'block' && (await b.eval(`document.getElementById('asciitect_canvas').getContext('webgl2') instanceof WebGL2RenderingContext`)));
+  check('the console is silent: no error, no warning', noisy(b).length === 0, JSON.stringify(noisy(b)));
+  const foreign = b.requests.filter((url) => !url.startsWith(main.url + '/') && !url.startsWith('data:'));
+  check('the page asked only for its own files', foreign.length === 0 && b.requests.some((url) => url.endsWith('/asciitect_bg.wasm')), JSON.stringify(foreign));
+  await stroke(b);
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  // A smaller window: the software goes on.
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
+  await sleep(800);
+  check('still running after a resize, console still silent', (await b.eval('document.body.dataset.state')) === 'running' && noisy(b).length === 0, JSON.stringify(noisy(b)));
+  await b.send('Emulation.clearDeviceMetricsOverride');
+  // F5: a clean new start, the drawing is gone (nothing guards it in this plan).
+  const loaded = b.waitFor('Page.loadEventFired', 15000);
+  await b.send('Page.reload');
+  await loaded;
+  await waitState(b, 'running');
+  check('a reload starts again', (await b.eval('document.title')) === 'Untitled — Asciitect', await b.eval('document.title'));
+  check('the console is still silent after the reload', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
+await scenario('a 150 % screen', { flags: ['--force-device-scale-factor=1.5'] }, async (b) => {
+  await waitState(b, 'running');
+  check('the screen really is at 150 %', (await b.eval('devicePixelRatio')) === 1.5, String(await b.eval('devicePixelRatio')));
+  await stroke(b);
+  check('a stroke lands on the canvas', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
+/** The page says it cannot run, instead of the software. */
+async function unsupported(b) {
+  check('the message replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([MESSAGE]), JSON.stringify(await panels(b)));
+  check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
+  check('nothing was thrown', !b.console.some((m) => m.level === 'exception'), JSON.stringify(noisy(b)));
+}
+
+// --disable-webgl2 removes WebGL 2 and leaves the older WebGL: this proves there is no fallback.
+await scenario('a browser without WebGL 2', { flags: ['--disable-webgl2'] }, async (b) => {
+  check('the older WebGL is there', await b.eval(`!!document.createElement('canvas').getContext('webgl')`));
+  await waitState(b, 'unsupported');
+  await unsupported(b);
+});
+
+await scenario('JavaScript switched off', { scriptsOff: true }, async (b) => {
+  await sleep(800);
+  await unsupported(b);
+});
+
+await scenario('the program file is missing', { server: withoutProgram }, async (b) => {
+  await waitState(b, 'unsupported');
+  await unsupported(b);
+});
+
+// No input makes the shipped program fail. Its glue does hand over the module's exports when
+// init() is called again: an impossible allocation (4 GiB) then aborts it. That is a trap, not a
+// panic; the panic hook itself is proved once, by hand (plan, task 6).
+await scenario('the program stops: the panel shows, Reload starts again', {}, async (b) => {
+  await waitState(b, 'running');
+  await b.eval(`import('./asciitect.js').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.__wbindgen_malloc(0xffffff00, 1); }, 0); return true; })`);
+  await waitState(b, 'stopped');
+  check('the stop panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
+  check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
+  const loaded = b.waitFor('Page.loadEventFired', 15000);
+  await b.eval(`document.getElementById('reload').click()`).catch(() => { /* the page went away under the call */ });
+  await loaded;
+  await waitState(b, 'running');
+  check('Reload starts the software again', (await panels(b)).length === 0);
+});
+
+main.close(); withoutProgram.close();
+console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
+process.exit(failures === 0 ? 0 : 1);
