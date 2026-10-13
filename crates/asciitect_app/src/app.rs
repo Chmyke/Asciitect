@@ -48,6 +48,8 @@ pub struct App {
     pub export_settings: ExportSettings,
 }
 
+// Derivable only in the browser build, where the desktop-only fields are absent.
+#[cfg_attr(target_arch = "wasm32", allow(clippy::derivable_impls))]
 impl Default for App {
     fn default() -> Self {
         Self {
@@ -261,6 +263,8 @@ impl App {
     fn window(&mut self, ctx: &egui::Context) {
         let title = format!("{} — Asciitect", self.editor.title());
         if title != self.window_title {
+            // The browser build sets the tab title itself: eframe's web backend only warns here.
+            #[cfg(not(target_arch = "wasm32"))]
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.window_title = title;
         }

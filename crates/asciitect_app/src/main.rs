@@ -49,6 +49,111 @@ fn main() -> eframe::Result {
     )
 }
 
-/// The browser build gets its entry point with the web release (lot 5).
+// ---- Browser build (lot 5 b) -------------------------------------------------------------
+// The page `index.html` owns the canvas and every message; this code only drives the canvas
+// and tells the page in which state it is (`<body data-state="...">`).
+
 #[cfg(target_arch = "wasm32")]
-fn main() {}
+fn main() {
+    web::start();
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use asciitect_app::{App, theme};
+    use eframe::wasm_bindgen::{JsCast as _, JsValue};
+    use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
+
+    const CANVAS_ID: &str = "asciitect_canvas";
+
+    pub fn start() {
+        // Before eframe installs its own hook (it chains to this one), so that even a panic
+        // during start-up replaces the canvas with the stop panel.
+        std::panic::set_hook(Box::new(chain_panic_hook(std::panic::take_hook())));
+        eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+        wasm_bindgen_futures::spawn_local(async {
+            if let Err(error) = run().await {
+                // No WebGL 2 (or no WebGL at all): there is no degraded rendering to fall back on.
+                log::warn!("Asciitect cannot start: {error:?}");
+                set_state("unsupported");
+            }
+        });
+    }
+
+    async fn run() -> Result<(), JsValue> {
+        let canvas = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id(CANVAS_ID))
+            .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
+            .ok_or_else(|| JsValue::from_str("the page has no canvas"))?;
+        let options = WebOptions {
+            webgl_context_option: WebGlContextOption::WebGl2,
+            ..Default::default()
+        };
+        WebRunner::new()
+            .start(
+                canvas,
+                options,
+                Box::new(|creation| {
+                    // The tab has no window theme to follow: without this, egui sends `SetTheme`
+                    // and eframe's web backend logs a warning.
+                    creation
+                        .egui_ctx
+                        .options_mut(|o| o.sync_window_theme = false);
+                    theme::apply(&creation.egui_ctx);
+                    Ok(Box::new(WebApp {
+                        app: App::new(),
+                        tab_title: String::new(),
+                        first_frame: true,
+                    }))
+                }),
+            )
+            .await
+    }
+
+    /// The desktop application, plus what only a page has: a tab title and a loading state.
+    struct WebApp {
+        app: App,
+        tab_title: String,
+        first_frame: bool,
+    }
+
+    impl eframe::App for WebApp {
+        fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+            eframe::App::ui(&mut self.app, ui, frame);
+            let title = self.app.window_title();
+            if title != self.tab_title {
+                if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+                    document.set_title(title);
+                }
+                self.tab_title = title.to_owned();
+            }
+            if std::mem::take(&mut self.first_frame) {
+                // The page drops its loading text.
+                set_state("running");
+            }
+        }
+    }
+
+    /// Tells the page which of its panels to show (the markup and style live in `index.html`).
+    fn set_state(state: &str) {
+        let body = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.body());
+        if let Some(body) = body {
+            let _ = body.set_attribute("data-state", state);
+        }
+    }
+
+    type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+    /// A hook that shows the stop panel, then lets the previous hook do its work.
+    fn chain_panic_hook(
+        previous: PanicHook,
+    ) -> impl Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static {
+        move |info| {
+            set_state("stopped");
+            previous(info);
+        }
+    }
+}

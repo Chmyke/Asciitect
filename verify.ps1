@@ -18,13 +18,11 @@ try {
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
     & (Join-Path $PSScriptRoot 'scripts/notices.ps1') -Check
-    # Everything but the command line must stay portable to the browser.
-    $targets = rustup target list --installed
-    if ($targets -notcontains 'wasm32-unknown-unknown') {
-        throw 'Missing Rust target: run rustup target add wasm32-unknown-unknown'
-    }
-    cargo build --locked --target wasm32-unknown-unknown -p asciitect_core -p asciitect_render -p asciitect_io -p asciitect_app
+    # The browser build: its own code is linted for its own target, then the folder that goes
+    # online is built (packaging/out/web).
+    cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_app -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    & (Join-Path $PSScriptRoot 'packaging/build-web.ps1')
     if ($Installer) {
         cargo build --release --locked -p asciitect_app
         if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -112,9 +112,13 @@ dependencies = [
  "asciitect_render",
  "eframe",
  "egui_kittest",
+ "log",
  "png",
  "rfd",
  "tempfile",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "winresource",
 ]
 

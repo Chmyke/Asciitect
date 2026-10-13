@@ -40,6 +40,8 @@ pub struct FontPanel {
     worker: Option<std::sync::mpsc::Receiver<Result<Font, String>>>,
 }
 
+// Derivable only in the browser build, where the desktop-only fields are absent.
+#[cfg_attr(target_arch = "wasm32", allow(clippy::derivable_impls))]
 impl Default for FontPanel {
     fn default() -> Self {
         Self {

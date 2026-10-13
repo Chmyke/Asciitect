@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Asciitect</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; color: #e6edf3;
+                 font: 16px/1.4 system-ui, sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .panel { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+             justify-content: center; gap: 16px; padding: 16px; text-align: center; }
+    button { font: inherit; color: inherit; background: #1c232c; border: 1px solid #3d4856;
+             border-radius: 6px; padding: 8px 20px; cursor: pointer; }
+    /* The program (main.rs) sets data-state; this is the only place that decides what shows. */
+    body[data-state="loading"] #loading { display: flex; }
+    body[data-state="unsupported"] #unsupported { display: flex; }
+    body[data-state="stopped"] #stopped { display: flex; }
+    body[data-state="unsupported"] canvas, body[data-state="stopped"] canvas { display: none; }
+  </style>
+  <noscript>
+    <style>
+      #loading { display: none !important; }
+      #unsupported { display: flex !important; }
+      canvas { display: none; }
+    </style>
+  </noscript>
+</head>
+<body data-state="loading">
+  <canvas id="asciitect_canvas"></canvas>
+  <div id="loading" class="panel">Loading Asciitect…</div>
+  <div id="unsupported" class="panel">This browser cannot run Asciitect. The desktop app can.</div>
+  <div id="stopped" class="panel">
+    <div>Asciitect stopped. Unsaved changes are lost.</div>
+    <button type="button" id="reload">Reload</button>
+  </div>
+  <script type="module">
+    import init from './asciitect.js';
+    document.getElementById('reload').addEventListener('click', () => location.reload());
+    // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
+    // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.
+    const stop = () => { document.body.dataset.state = 'stopped'; };
+    addEventListener('error', (event) => { if (event.error instanceof WebAssembly.RuntimeError) stop(); });
+    addEventListener('unhandledrejection', (event) => { if (event.reason instanceof WebAssembly.RuntimeError) stop(); });
+    try {
+      // Runs the program's main(): it starts the application and returns at once.
+      await init();
+    } catch (error) {
+      // The program could not even be loaded (no WebAssembly, file missing), unless it stopped by itself.
+      console.warn('Asciitect could not be loaded:', error);
+      if (document.body.dataset.state === 'loading') document.body.dataset.state = 'unsupported';
+    }
+  </script>
+</body>
+</html>

@@ -24,6 +24,14 @@ eframe = { version = "0.36.2", default-features = false, features = ["x11", "way
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.17.2"
 
+# The browser build (lot 5 b): talks to the page through the browser's own interfaces.
+# All four are already in Cargo.lock through eframe.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+log = "0.4"
+wasm-bindgen = "0.2.129"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "Navigator", "Window"] }
+
 [build-dependencies]
 winresource = "0.1"
 
