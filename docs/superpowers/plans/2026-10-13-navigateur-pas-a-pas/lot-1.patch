@@ -148,7 +148,7 @@ index 0000000..62f3d53
 +    }
 +}
 diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
-index 4bd8a3f..3ed34cb 100644
+index 4bd8a3f..b85adb3 100644
 --- a/crates/asciitect_io/src/lib.rs
 +++ b/crates/asciitect_io/src/lib.rs
 @@ -7,6 +7,7 @@ mod fontblock;
@@ -159,14 +159,7 @@ index 4bd8a3f..3ed34cb 100644
  mod project;
  mod text;
  
-@@ -15,12 +16,12 @@ pub use export::{ExportError, encode_png, export_png};
- pub use export_text::{TextExport, export_text};
- pub use fontfile::{read_font_file, write_font_file};
- pub use gif_export::{
--    GifError, GifExport, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
--    gif_dimensions,
-+    GifError, GifExport, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
- };
+@@ -21,6 +22,7 @@ pub use gif_export::{
  pub use import_font::{
      ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
  };

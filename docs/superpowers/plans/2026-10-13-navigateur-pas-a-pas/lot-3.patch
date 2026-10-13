@@ -465,15 +465,16 @@ index 6067f91..49cd4ad 100644
      fn rejects_invalid_bytes_and_options_without_panicking() {
          for data in [&[][..], b"not a font", &TEST_FONT[..24]] {
 diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
-index a7552fc..f8b7f53 100644
+index c0f77cc..24795fd 100644
 --- a/crates/asciitect_io/src/lib.rs
 +++ b/crates/asciitect_io/src/lib.rs
-@@ -19,7 +19,7 @@ pub use gif_export::{
-     GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
+@@ -20,7 +20,8 @@ pub use gif_export::{
+     gif_dimensions,
  };
  pub use import_font::{
 -    ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
-+    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
++    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,
++    MAX_PIXEL_HEIGHT, import_ttf,
  };
  pub use job::{Job, Progress, Step, advance};
  pub use project::{read_project, write_project};

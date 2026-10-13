@@ -344,18 +344,18 @@ index 93457f0..496a70e 100644
              return Err(io::Error::other(
                  "file too large; reduce the scale or animation length",
 diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
-index 3ed34cb..a7552fc 100644
+index b85adb3..c0f77cc 100644
 --- a/crates/asciitect_io/src/lib.rs
 +++ b/crates/asciitect_io/src/lib.rs
 @@ -16,7 +16,7 @@ pub use export::{ExportError, encode_png, export_png};
  pub use export_text::{TextExport, export_text};
  pub use fontfile::{read_font_file, write_font_file};
  pub use gif_export::{
--    GifError, GifExport, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
-+    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
+-    GifError, GifExport, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
++    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
+     gif_dimensions,
  };
  pub use import_font::{
-     ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
 diff --git a/crates/asciitect_io/tests/gif_job.rs b/crates/asciitect_io/tests/gif_job.rs
 new file mode 100644
 index 0000000..e5477c6

@@ -909,23 +909,19 @@ index 496a70e..f59c9b2 100644
      bytes: Vec<u8>,
  }
 diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
-index f8b7f53..ba084f6 100644
+index 24795fd..ba084f6 100644
 --- a/crates/asciitect_io/src/lib.rs
 +++ b/crates/asciitect_io/src/lib.rs
-@@ -16,10 +16,11 @@ pub use export::{ExportError, encode_png, export_png};
+@@ -16,8 +16,7 @@ pub use export::{ExportError, encode_png, export_png};
  pub use export_text::{TextExport, export_text};
  pub use fontfile::{read_font_file, write_font_file};
  pub use gif_export::{
--    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
+-    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
+-    gif_dimensions,
 +    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, gif_dimensions,
  };
  pub use import_font::{
--    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
-+    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,
-+    MAX_PIXEL_HEIGHT, import_ttf,
- };
- pub use job::{Job, Progress, Step, advance};
- pub use project::{read_project, write_project};
+     FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,
 diff --git a/crates/asciitect_io/tests/gif_export.rs b/crates/asciitect_io/tests/gif_export.rs
 index ffd2f49..1bdb610 100644
 --- a/crates/asciitect_io/tests/gif_export.rs
