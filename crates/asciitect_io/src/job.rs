@@ -1,0 +1,143 @@
+//! ROLE: Describe long work that advances in small deterministic steps.
+//! INVARIANTS: No clock and no thread: a step's cost is a count of work units, so the same
+//! input gives the same steps on every target; dropping a job is how it is cancelled.
+
+/// What one step of a job reports.
+#[derive(Debug)]
+pub enum Step<T> {
+    /// Work remains; `cost` is what this call spent.
+    Pending { cost: u64 },
+    /// The last step ran; the job has handed its result over.
+    Done { cost: u64, output: T },
+}
+
+/// How far a job is: the steps it has run out of the steps it will run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// Work done one indivisible piece at a time.
+pub trait Job {
+    type Output;
+    type Error;
+
+    /// Runs one piece. After `Done` or an error the job is finished and refuses more steps.
+    fn step(&mut self) -> Result<Step<Self::Output>, Self::Error>;
+
+    /// Steps run so far out of the steps to run. `done` grows by one per step that succeeds and
+    /// equals `total` once the last step has run, and `total` is known when the job is made,
+    /// except for a job that must run part of its work to learn its size: until then it reports
+    /// a lower bound, which only ever grows toward the exact value.
+    fn progress(&self) -> Progress;
+}
+
+/// Runs at least one step, then more while less than `budget` units were spent.
+/// `Pending` reports the total spent by this call.
+pub fn advance<J: Job>(job: &mut J, budget: u64) -> Result<Step<J::Output>, J::Error> {
+    let mut spent = 0u64;
+    loop {
+        match job.step()? {
+            Step::Done { cost, output } => {
+                return Ok(Step::Done {
+                    cost: spent.saturating_add(cost),
+                    output,
+                });
+            }
+            Step::Pending { cost } => {
+                spent = spent.saturating_add(cost);
+                if spent >= budget {
+                    return Ok(Step::Pending { cost: spent });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Counts down; each step costs its remaining value.
+    struct Countdown {
+        left: u64,
+        progress: Progress,
+    }
+
+    impl Countdown {
+        fn new(steps: u32) -> Self {
+            Self {
+                left: u64::from(steps),
+                progress: Progress {
+                    done: 0,
+                    total: steps,
+                },
+            }
+        }
+    }
+
+    impl Job for Countdown {
+        type Output = &'static str;
+        type Error = ();
+
+        fn step(&mut self) -> Result<Step<&'static str>, ()> {
+            let step = match self.left {
+                0 => return Err(()),
+                1 => {
+                    self.left = 0;
+                    Step::Done {
+                        cost: 1,
+                        output: "done",
+                    }
+                }
+                n => {
+                    self.left -= 1;
+                    Step::Pending { cost: n }
+                }
+            };
+            self.progress.done += 1;
+            Ok(step)
+        }
+
+        fn progress(&self) -> Progress {
+            self.progress
+        }
+    }
+
+    #[test]
+    fn a_budget_always_buys_one_step_and_then_stops_once_spent() {
+        let mut job = Countdown::new(5);
+        // 5 spent by the first step already exceeds a budget of 1 or 0.
+        assert!(matches!(
+            advance(&mut job, 0),
+            Ok(Step::Pending { cost: 5 })
+        ));
+        // 4 + 3 = 7 reaches 6 on the second step.
+        assert!(matches!(
+            advance(&mut job, 6),
+            Ok(Step::Pending { cost: 7 })
+        ));
+        // 2 then the last step, which hands the result over.
+        let Ok(Step::Done { cost, output }) = advance(&mut job, u64::MAX) else {
+            panic!("the job must finish");
+        };
+        assert_eq!((cost, output), (3, "done"));
+        assert_eq!(job.progress(), Progress { done: 5, total: 5 });
+        assert!(
+            advance(&mut job, 1).is_err(),
+            "a finished job refuses steps"
+        );
+    }
+
+    #[test]
+    fn progress_counts_the_steps_a_call_ran_and_the_call_that_ends_reaches_the_total() {
+        let mut job = Countdown::new(5);
+        assert_eq!(job.progress(), Progress { done: 0, total: 5 });
+        assert!(advance(&mut job, 6).is_ok());
+        // 5 + 4 reached the budget: two steps ran.
+        assert_eq!(job.progress(), Progress { done: 2, total: 5 });
+        assert!(advance(&mut job, 0).is_ok());
+        assert_eq!(job.progress(), Progress { done: 3, total: 5 });
+    }
+}

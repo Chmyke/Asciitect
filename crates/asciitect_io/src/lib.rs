@@ -7,6 +7,7 @@ mod fontblock;
 mod fontfile;
 mod gif_export;
 mod import_font;
+mod job;
 mod project;
 mod text;
 
@@ -21,6 +22,7 @@ pub use gif_export::{
 pub use import_font::{
     ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
 };
+pub use job::{Job, Progress, Step, advance};
 pub use project::{read_project, write_project};
 pub use text::FormatError;
 
