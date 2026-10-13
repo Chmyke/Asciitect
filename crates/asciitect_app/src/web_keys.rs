@@ -59,7 +59,8 @@ pub fn install() {
     listener.forget();
 }
 
-/// After a panic: the listener stays registered but does nothing.
+/// The page is dead (after a panic, or when it cannot start): the listener stays registered but
+/// does nothing, so the keys are left alone.
 pub fn stop() {
     STOPPED.store(true, Ordering::Relaxed);
 }

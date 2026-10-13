@@ -126,6 +126,22 @@ const RECORDER = `(() => {
   document.addEventListener('DOMContentLoaded', snap);
 })()`;
 
+/** Records every key press at the window, first in line, and whether its default action ended up prevented. */
+const KEY_RECORDER = `(() => {
+  window.__keys = [];
+  addEventListener('keydown', (e) => {
+    const rec = { key: e.key, ctrl: e.ctrlKey };
+    window.__keys.push(rec);
+    setTimeout(() => { rec.prevented = e.defaultPrevented; }, 0);
+  }, true);
+})()`;
+
+/** The last key press the recorder saw, once its verdict on the default action is in. */
+async function lastKey(b) {
+  await sleep(100);
+  return b.eval('window.__keys.at(-1) ?? null');
+}
+
 /**
  * One Edge process per scenario: a stray tab or a dead page cannot spoil the next one.
  * `run` receives the browser once the page is loaded; an exception fails the scenario.
@@ -226,20 +242,24 @@ await scenario('the program stops: the panel shows, Reload starts again', {}, as
 
 // The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
 // F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
-await scenario('the shortcuts stay in the page', {}, async (b) => {
+await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, async (b) => {
   await waitState(b, 'running');
   await sleep(500);
   const initial = await settled(b);
   await press(b, 'F1', 'F1', 112);
   check('F1 opens the help of Asciitect (the picture changes)', (await settled(b)) !== initial);
-  check('F1 opened no browser tab', (await strays(b)).length === 0, JSON.stringify(await strays(b)));
+  const f1 = await lastKey(b);
+  check('the page took F1 back from the browser (default action prevented)', f1?.key === 'F1' && f1.prevented === true, JSON.stringify(f1));
+  const f1Tabs = await strays(b);
+  check('F1 opened no browser tab', f1Tabs.length === 0, JSON.stringify(f1Tabs));
   await press(b, 'Escape', 'Escape', 27);
   let back = false;
   for (let i = 0; i < 10 && !back; i++) { await sleep(300); back = (await settled(b)) === initial; }
   check('Escape closes it (the first picture is back)', back);
   await letter(b, 'e', CTRL);
   check('Ctrl+E opens the export dialog (the picture changes)', (await settled(b)) !== initial);
-  check('Ctrl+E opened no browser tab', (await strays(b)).length === 0, JSON.stringify(await strays(b)));
+  const ctrlE = await lastKey(b);
+  check('the page took Ctrl+E back from the browser (default action prevented)', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === true, JSON.stringify(ctrlE));
   await press(b, 'Escape', 'Escape', 27);
   await settled(b);
   await stroke(b);

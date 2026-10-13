@@ -76,6 +76,7 @@ mod web {
             if let Err(error) = run().await {
                 // No WebGL 2 (or no WebGL at all): there is no degraded rendering to fall back on.
                 log::warn!("Asciitect cannot start: {error:?}");
+                web_keys::stop();
                 set_state("unsupported");
             }
         });
