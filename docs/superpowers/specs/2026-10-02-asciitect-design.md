@@ -649,10 +649,13 @@ pas.
 - **L'avancement s'affiche** pendant la préparation d'un GIF, sur le bureau comme en ligne :
   « Preparing GIF… 7 / 12 » (pas faits sur pas au total) au lieu d'un texte figé. Décision du
   2026-10-13.
-- Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant. Pour
+- Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant ; sur le
+  bureau, le calcul du nouveau réglage ne part que lorsque le fil abandonné a fini son pas
+  (jamais deux fils de préparation GIF vivants à la fois). Pour
   l'import TTF, le comportement d'aujourd'hui est gardé : l'import en cours se termine (un
-  quart de seconde au plus), l'aperçu est marqué périmé, puis un nouvel import part ; sinon
-  l'aperçu ne bougerait plus pendant qu'on fait glisser un curseur.
+  quart de seconde au plus), l'aperçu est marqué périmé, et le nouvel import part quand la
+  personne clique « Update preview » ; sinon l'aperçu ne bougerait plus pendant qu'on fait
+  glisser un curseur.
 - **Mesuré le 2026-10-13** (une seule machine, rapide ; `docs/maquettes/sonde-web/3/`) : un
   pas de GIF dure 34 ms dans le navigateur pour un dessin ordinaire (80 × 25 cases à
   l'échelle 4), 134 ms pour 160 × 50 cases, et dépasse 200 ms à partir d'environ 110 × 110

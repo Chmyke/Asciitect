@@ -538,10 +538,11 @@ de chaque tâche, puis de sa ronde de correction quand elle en a eu une :
 | 6, le panneau de police sur le pilote | `730bcb3` | `563028b` |
 
 Chaque tâche a été relue par un relecteur indépendant. Les tâches 2 et 3 ont été approuvées du
-premier coup ; les tâches 1, 4, 5 et 6 ont eu une ronde de correction. **Les deux dernières
-rondes (`5514beb` et `563028b`) sont relues par un relecteur en lecture seule pendant que cette
-section s'écrit : son verdict n'est pas connu ici, et je ne le devine pas.** Une relecture
-d'ensemble de la branche suivra cette tâche.
+premier coup ; les tâches 1, 4, 5 et 6 ont eu une ronde de correction. Les deux dernières rondes
+(`5514beb` et `563028b`) ont été relues à leur tour par un relecteur en lecture seule : tous les
+constats des tâches 5 et 6 sont traités. Une relecture d'ensemble de la branche a suivi (voir
+« Relecture d'ensemble » plus bas) ; elle a donné lieu à une dernière vague de corrections,
+décrite là (code et tests : `021f0c3`), qui n'est pas dans le tableau ci-dessus.
 
 **Ce qui a été posé.** Le contrat d'un travail repris (`Job`, `Step`, `Progress`, `advance`) et
 deux travaux qui l'implémentent (`GifJob`, `FontImportJob`), dans `asciitect_io` ; un pilote
@@ -552,38 +553,86 @@ et le panneau de police qui passent par lui. Sur le bureau, le travail tourne su
 image. `export_gif_cancellable` et `check_cancel` n'existent plus (`grep` sur `crates/` : aucune
 ligne).
 
+Le chemin du navigateur, c'est-à-dire un calcul qui avance entre deux affichages, est rejoué par
+les tests d'interface du bureau en forçant `Pilot::InFrame`. **Aucun test ne l'exécute dans un
+navigateur** : dans le navigateur, seuls clippy `wasm32` et le banc Edge (qui démarre la page
+sans atteindre l'onglet GIF) passent. Le scénario Edge qui atteint cet onglet vient avec le plan
+suivant.
+
 **Vérification.** *Étape 1.* `git status --short` : seulement `?? docs/maquettes/`. `git diff
---stat main -- crates` : **15 fichiers changés** sous `crates/` (3229 insertions, 441
-suppressions) ; les rondes de correction n'ont touché que des fichiers déjà dans la liste.
-*Étape 2.* `verify.ps1` sans option, lancé sur `563028b` : **PASS** observé. La fin de la
-sortie est `ALL CHECKS PASSED`, `Browser bench: passed`, puis `PASS`.
-- **587 tests réussis** (somme des 46 lignes `test result: ok. N passed`), aucun échec, aucun
+--stat main -- crates` : **16 fichiers changés** sous `crates/` (3706 insertions, 439
+suppressions) ; les rondes de correction n'ont touché que des fichiers déjà dans la liste, et
+la dernière vague (voir « Relecture d'ensemble ») y a ajouté `dialogs/text_export.rs`. *Étape 2.*
+`verify.ps1` sans option, relancé à la fin de la dernière vague, sur l'arbre qui devint le
+commit `021f0c3` : **PASS** observé. La fin de la sortie est `ALL CHECKS PASSED`, `Browser bench:
+passed`, puis `PASS`. (Un premier passage, sur `563028b`, avait donné le même verdict ; les
+chiffres ci-dessous sont ceux du dernier.)
+- **596 tests réussis** (somme des 46 lignes `test result: ok. N passed`), aucun échec, aucun
   test ignoré (0 ignoré partout). Le plan en attendait 575 : les rondes de correction ont
-  ajouté 12 tests (1 en tâche 1, 5 en tâche 4, 4 en tâche 5, 2 en tâche 6) ; l'arbre n'est donc
-  plus octet pour octet celui que les sondes avaient vérifié, et c'est ce `verify.ps1` qui le
-  couvre.
+  ajouté 12 tests (1 en tâche 1, 5 en tâche 4, 4 en tâche 5, 2 en tâche 6) et la dernière vague
+  9 (4 de `Runner::cancel`, dont un dans les images, 4 du dialogue GIF, 1 des pas à coût nul
+  dans `asciitect_io`) ; l'arbre n'est donc plus octet pour octet celui que les sondes avaient
+  vérifié, et c'est ce `verify.ps1` qui le couvre.
 - `Third-party notices are current: 165 crates` ; `No user profile path in` suivi de
   `asciitect_bg.wasm`, `asciitect.js` et `index.html` ; dossier web fabriqué
   (`Web folder: packaging/out/web (5.7 MiB program)`).
 - Banc d'Edge : les 8 scénarios habituels (démarrage, écran à 150 %, sans WebGL 2, JavaScript
   coupé, programme absent, script de liaison absent, arrêt, raccourcis), 43 lignes `PASS`, aucune
-  ligne `FAIL`.
-- `packaging/out/web/asciitect_bg.wasm` : **5 973 224 octets** (5 812 899 avant ce plan : +160 325
+  ligne `FAIL` (comptées de nouveau à la fin de la dernière vague : mêmes nombres).
+- `packaging/out/web/asciitect_bg.wasm` : **5 975 020 octets** (5 812 899 avant ce plan : +162 121
   octets, +2,8 %), sous la limite de 8 Mio de `packaging/build-web.ps1`.
 - Durée : non relevée (`verify.ps1` ne l'affiche pas et je ne l'ai pas chronométrée). Plusieurs
   minutes, banc compris.
-- Non lancés : `verify.ps1 -Installer` (ce plan ne touche ni l'installateur ni le paquet) ;
-  clippy natif et `wasm32` à part, hors de ce qu'affiche `verify.ps1` (ils ont tourné sans
-  avertissement à la fin de chaque tâche et de chaque ronde, d'après les rapports des
-  implémenteurs, pas dans cette étape).
+- Non lancé : `verify.ps1 -Installer` (ce plan ne touche ni l'installateur ni le paquet).
+  Les quatre contrôles communs ont tourné à part à la fin de la dernière vague, avant
+  `verify.ps1` : `cargo fmt --all -- --check` sans sortie, clippy natif et `wasm32` sans
+  avertissement, `cargo test --workspace --locked` 596 réussis.
 
 *Étape 3, le pilotage en coulisses est stable.* Trois passages de suite de
-`cargo test -p asciitect_app --locked --lib work::` puis de
-`cargo test -p asciitect_app --locked --test gif_export --test typographer` : les trois passages
-donnent chacun 10 réussis (`work::`), 14 réussis (`gif_export`, 2,8 à 2,9 s) et 12 réussis
-(`typographer`, 6,7 à 6,8 s), zéro échec. Ces tests utilisent de vrais fils de travail avec des
-bornes de temps (10 s, 20 s, 60 s) ; ils n'ont pas varié ici. Pas essayé : une machine
-chargée, ni les 18 tests tous cœurs occupés des sondes.
+`cargo test -p asciitect_app --locked --lib work::`, puis de
+`cargo test -p asciitect_app --locked --test gif_export --test typographer`, relevés à la fin de
+la dernière vague : les trois passages donnent chacun 14 réussis (`work::`, 10 avant la dernière
+vague), 14 réussis (`gif_export`, 2,8 à 2,9 s) et 12 réussis (`typographer`, 6,8 à 7,0 s), zéro
+échec. Ces tests utilisent de vrais fils de travail avec des bornes de temps (10 s, 20 s, 60 s) ;
+ils n'ont pas varié ici. Les tests du dialogue GIF qui tiennent un fil dans son pas
+(`dialogs::gif_export::`) ne dépendent pas de la vitesse de la machine : une barrière les
+décide, les bornes de temps ne servent qu'à échouer au lieu d'attendre sans fin. Pas essayé : une
+machine chargée, ni les tests tous cœurs occupés des sondes.
+
+**Relecture d'ensemble.** Faite le 2026-10-13 sur toute la branche. Verdict : **« prête après
+corrections »**, aucun défaut Critique. Un seul constat Important : sur le bureau, plusieurs fils
+de préparation GIF pouvaient s'empiler pendant un glissé lent d'un réglage. Chaque pause de plus
+d'une image lançait un nouveau fil, et chaque fil annulé finissait encore le pas qu'il avait en
+cours (des centaines de millisecondes sur un gros dessin) : le dialogue d'avant la branche, lui,
+n'avait jamais plus d'un fil vivant. **La borne de deux fils écrite plus haut par la tâche 5, dans
+son commentaire, dans ce compte rendu et dans la liste à regarder à l'œil, était fausse.** Corrigé
+à sa cause par la dernière vague :
+
+- `Runner::cancel` abandonne un travail sans lâcher l'exécuteur ; un fil annulé répond `Running`
+  tant qu'il est dans son pas, puis `Lost`, jamais son résultat (documenté sur `cancel`, `poll`
+  et `Lost`) ; sous `InFrame` le travail est lâché aussitôt. Lâcher un exécuteur annule toujours,
+  sans attendre.
+- Le dialogue GIF garde le calcul annulé à part (`retiring`), l'interroge à chaque image, ne
+  démarre aucun autre calcul tant qu'il n'a pas fini, et jette toujours son issue. Quitter la page
+  du GIF puis y revenir attend aussi le fil de la page quittée. Fermer le dialogue lâche tout.
+- En attendant, le dialogue montre « Preparing GIF… » sans chiffres au lieu de rien (l'étiquette
+  disparaissait pendant tout un glissé et le dialogue se recentrait au départ du calcul).
+- Les tests de cette correction ont été écrits avant et vus échouer sur l'ancien code (trois
+  tests du dialogue : deux fois « 2 workers alive », une fois le texte nu absent) ; le test des
+  images (`in_frames_a_cancelled_preparation_is_gone_at_once_and_nothing_waits_for_it`) passait
+  déjà : c'est une garde, le calcul annulé sous `InFrame` n'attendant rien. Les tests de
+  `Runner::cancel` ne compilaient pas avant la correction (la méthode n'existait pas).
+
+Petites corrections de la même vague : la doc de `Pilot::Background` ne dit plus « quoi que fasse
+l'interface » (lâcher ou annuler arrête le fil à son pas suivant) et dit qu'un travail qui panique
+donne `Lost` sur un fil et remonte à travers `poll` dans les images ; la doc d'`advance` est
+juste pour un budget de 0, avec son test ; le commentaire « (lot 5 brings them to the browser) »
+de `text_export.rs` est reformulé comme celui du dialogue GIF ; deux tests de `typographer.rs`
+finissaient sur une assertion toujours vraie (le texte « Apply font » est dessiné même bouton
+grisé) et vérifient maintenant que le bouton est actif ; les tests de fenêtre du GIF disent
+exactement quel texte est à l'écran (le texte nu pendant l'attente, plus d'alternative « nu ou
+chiffré » qui ne se produit jamais). Relecture des tâches 5 et 6, une fois leurs rondes faites :
+tous les constats sont traités.
 
 **Ce que chaque implémenteur a écrit qu'il ne signerait pas, et ce que les relectures en ont
 fait.**
@@ -592,8 +641,8 @@ fait.**
   pas testé : un `>` à la place de `>=` laissait deux tests verts, et le test « l'appel qui
   termine atteint le total » ne terminait jamais. Corrigé en ronde 1, avec une preuve que le
   nouveau test mord. La doc ne disait pas que `Done` rapporte le coût de l'appel entier ni qu'un
-  pas à coût nul ne dépense pas le budget : ajouté, mais la phrase sur les pas à coût nul est
-  fausse pour un budget de 0 (reporté).
+  pas à coût nul ne dépense pas le budget : ajouté, mais la phrase sur les pas à coût nul était
+  fausse pour un budget de 0 : corrigée, avec son test, par la dernière vague.
 - Tâche 2 : des branches inatteignables après l'écriture finale, des affirmations de mesure que
   le dépôt ne permet pas de refaire, deux tests plus faibles que leur nom. Approuvée ; tout est
   reporté. L'implémenteur a rejoué les sept valeurs figées contre l'ancien code : ce sont celles
@@ -612,7 +661,8 @@ fait.**
 - Tâche 5 : l'implémenteur a écrit « rien que je considère comme un défaut de comportement » ;
   **le relecteur en a trouvé un** : le dialogue ne sérialisait plus les fils, un réglage glissé
   pouvait laisser plusieurs calculs annulés vivants à la fois, chacun finissant un pas lourd, et
-  le commentaire de `poll` affirmait l'inverse. Corrigé en ronde 1 (voir l'arbitrage). Sa liste
+  le commentaire de `poll` affirmait l'inverse. Corrigé en ronde 1 (voir l'arbitrage) en bornant
+  à deux le nombre de fils : **cette borne était fausse** (voir « Relecture d'ensemble »). Sa liste
   contenait aussi la phrase « (lot 5 brings them to the browser) » et la phrase web qui
   n'apparaissait qu'avec l'aperçu : corrigées dans la même ronde. La constante « une demi-unité
   par pixel » de l'étape d'aperçu, citée sans mesure, reste (reporté).
@@ -629,9 +679,11 @@ fait.**
 |---|---|---|
 | Les tâches 1 à 4 sont confiées à un seul implémenteur, puis relues une par une sur leur propre intervalle de commits ; de même les tâches 5 et 6 | Même forme (poser un correctif vérifié, lancer les mêmes contrôles, commiter) ; les relectures, première vraie lecture de ce code, restent séparées | Des commits de correction posés par-dessus les tâches suivantes si une relecture trouve quelque chose (arrivé : les rondes des tâches 1 et 4 sont tombées après la tâche 6) |
 | Tâche 4 : un exécuteur fini répond pareil sous les deux pilotes (le poll terminal le laisse dans un état fini ; tout poll suivant rend un résultat fixe et documenté, `Lost`, sans rien avancer), plutôt qu'une simple documentation | Les appelants des tâches 5 et 6 ne doivent pas pouvoir montrer « worker lost » sur le bureau et un refus dans le navigateur pour la même erreur | Quelques lignes dans `work.rs` et leurs tests ; repli : le contrat documenté « lâcher l'exécuteur après un poll terminal » |
-| Tâche 5 : le travail ne démarre qu'une fois les réglages voulus restés les mêmes pendant une image entière (une image comptée, pas d'horloge), sous les deux pilotes ; on ne cherche pas la sérialisation stricte | Un glissé ne lance rien jusqu'à ce qu'il s'arrête, donc au plus un calcul annulé (celui d'avant le glissé) peut encore finir son pas quand le nouveau part ; l'exiger strictement demanderait que l'exécuteur rende son fil annulé, plus de mécanique que le gain | Une image (16 ms) avant le début du calcul ; le chevauchement résiduel de deux fils est consigné ci-dessous |
+| Tâche 5 : le travail ne démarre qu'une fois les réglages voulus restés les mêmes pendant une image entière (une image comptée, pas d'horloge), sous les deux pilotages | Un glissé ne lance rien jusqu'à ce qu'il s'arrête : un calcul pour la valeur où il s'arrête, pas un par valeur traversée | Une image (16 ms) avant le début du calcul |
+| Tâche 5, corrigé par la relecture d'ensemble : sur le bureau, le dialogue ne démarre jamais un calcul tant que le fil annulé n'a pas fini son pas (`Runner::cancel`, puis on l'interroge jusqu'à `Lost`) ; en attendant, le texte « Preparing GIF… » sans chiffres | L'arbitrage d'origine (tolérer un fil annulé encore vivant, « on ne cherche pas la sérialisation stricte ») reposait sur une borne de deux fils qui était fausse : une pause de plus d'une image à chaque valeur d'un glissé lent lançait un fil de plus, chacun finissant un pas lourd. Le dialogue d'avant la branche n'avait jamais plus d'un fil | Au plus un pas lourd (quelques centaines de millisecondes sur un gros dessin) d'attente avant le nouveau décompte ; pour revenir : lâcher l'exécuteur au lieu de l'annuler |
 | Tâche 5 : deux mineurs partent dans la même ronde : la phrase « File export is available in the desktop app. » s'affiche dès la première image de l'onglet GIF dans le navigateur ; le commentaire « (lot 5 brings them to the browser) » devient exact | La spec dit que la phrase reste ; aujourd'hui elle n'apparaît qu'avec l'aperçu | Rien |
 | Tâche 5 : les premiers réglages que montre le dialogue ou la page GIF démarrent tout de suite ; seuls les réglages qui en remplacent d'autres attendent une image | Différer le premier démarrage faisait échouer `export_saves_the_previewed_animation_bytes_and_exact_size` (il clique « Export » juste après l'aperçu, avant que le dialogue se recentre), et les anciens tests ne doivent pas changer. Un glissé démarre quand même un seul calcul, ce que le relecteur demandait | Rien pour la personne ; pour revenir : mettre `just_changed = true` dans `request`, corriger l'ancien test et quelques nombres d'images |
+| Tâche 7, ce compte rendu : il n'a pas de relecture de tâche à lui, il est jugé par la relecture d'ensemble de la branche | Il décrit la branche entière, et seule une lecture de la branche entière peut en vérifier les affirmations | Une affirmation fausse du compte rendu passe jusqu'à la fin de la branche (arrivé : la borne de deux fils, écrite à la tâche 5 puis reprise ici, était fausse ; la relecture d'ensemble l'a trouvée) |
 
 **Notes.**
 
@@ -646,26 +698,39 @@ fait.**
   apply these settings. », « Apply font » grisé), et le nouvel import part quand la personne
   clique « Update preview », pas de lui-même comme la phrase de la spec le laisse entendre.
 - Le `grep` du plan pour les fils (`thread::`, `mpsc`, hors `work.rs` et `recovery`) ne rend pas
-  rien comme le plan le disait : il rend trois lignes `std::thread::sleep`, toutes dans du code de
-  test (`dialogs/gif_export.rs` deux fois, `fonts.rs` une fois). Aucun `thread::spawn` ni `mpsc`
-  de production hors du pilote et de `recovery`. Les `cfg(target_arch = "wasm32")` de
-  `crates/asciitect_app/src` sont passés de 77 sur `main` à 67 (50 sans `work.rs`, qui en porte 17
-  tous liés aux fils) ; ceux qui restent tiennent aux fichiers, à la bibliothèque « Your fonts »
-  et au disque (plan 3), plus un module de tests.
+  rien comme le plan le disait : il rend six lignes `std::thread::sleep`, toutes dans du code de
+  test (`dialogs/gif_export.rs` cinq fois, `fonts.rs` une fois) ; ce sont des attentes bornées
+  d'un fil, et aucun test n'affirme la durée d'une attente. Aucun `thread::spawn` ni `mpsc` de production hors du pilote et de `recovery`. Les
+  lignes `target_arch` de `crates/asciitect_app/src` (`grep -rn target_arch`) sont passées de 77
+  sur `main` à 68 à la fin de la dernière vague (49 sans `work.rs`, qui en porte 19, tous liés
+  aux fils ; la tâche 7 avait écrit 67, 50 et 17) ; ceux qui restent tiennent aux fichiers, à la
+  bibliothèque « Your fonts » et au disque (plan 3), plus un module de tests.
 - Tâche 5 : deux tests existants ont changé leurs numéros d'images attendus à cause de l'image
   d'attente (`a_new_setting_restarts_from_that_setting_and_a_dragged_value_starts_nothing`,
   `in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_setting`) ; avant et
   après dans `tasks-5-6-report.md`. Les quatre anciens tests de `tests/gif_export.rs` passent
   sans modification ; les deux tests d'`asciitect_io` portant sur `export_gif_cancellable` ont été
   réécrits en tâche 5, comme le plan le prévoit.
+- Dernière vague : quatre tests existants ont changé parce que le texte nu existe désormais ou
+  parce qu'un calcul attend le fil annulé ; aucun nombre d'images attendu n'a changé (dans les
+  images, le calcul annulé est lâché aussitôt et rien n'attend) :
+  `in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_setting` (après le
+  changement, le texte nu est à l'écran, alors qu'il n'y avait plus aucun texte) ;
+  `a_value_dragged_for_a_worker_starts_nothing_until_it_stops` (le départ du nouveau fil n'est
+  plus affirmé à l'image qui suit l'arrêt de la valeur, mais une fois l'ancien fil fini) ;
+  `in_frames_the_progress_never_goes_back_and_its_total_is_the_same_all_along` et
+  `a_worker_and_the_frames_prepare_the_same_bytes` (l'alternative « texte nu ou chiffres » est
+  retirée : le compte est toujours à l'écran, les premiers réglages démarrant tout de suite). Les
+  quatre anciens tests de `tests/gif_export.rs` n'ont pas bougé.
+- `.gitattributes` a gagné la ligne `*.patch text eol=lf` (les fichiers de correctif gardent
+  leurs fins de ligne, sans quoi `git apply` les refuse). Les six fichiers `lot-N.patch` du
+  dossier du plan dupliquent désormais du code qui est dans l'arbre : à effacer ou à garder, c'est
+  à Mickaël de le dire au moment de fusionner.
 - Aucun octet n'a changé : les valeurs figées (sept GIF, quatre polices) viennent de l'ancien
   code, rejouées contre lui par l'implémenteur (tâches 2 et 3) et par le relecteur (tâche 2).
 
 **Reporté, sans urgence.**
 
-- Tâche 1 : la phrase de doc sur les pas à coût nul (« un appel sur de tels pas va jusqu'à la fin
-  ou l'échec du travail ») est fausse pour un budget de 0, où un pas à coût nul termine l'appel ;
-  aucun test ne couvre les pas à coût nul.
 - Tâche 2 : une branche de récupération inatteignable après l'écriture finale (« export lost its
   state ») et une branche `cost = 0` morte ; `export_gif` répète la boucle d'`export_gif_cancellable`
   (disparue à la tâche 5) et clone tout le document dans un `Arc` ; assertions lâches dans le test
@@ -679,10 +744,8 @@ fait.**
   octets dans un `Arc` avant que `FileTooLarge` puisse se produire ; un commentaire « environ
   8 ns, mesuré » sans source ; la ligne de doc d'`import_ttf` est collée à un paragraphe d'un
   autre sujet.
-- Tâche 4 : un travail qui panique remonte à travers `poll` sous `InFrame` mais donne `Lost` sous
-  `Background` (non documenté) ; un lancement de fil raté consomme le travail (dit dans la doc de
-  `start` depuis la ronde 1) ; la doc de `Pilot::Background` dit « quoi que fasse l'interface »
-  alors que lâcher annule ; une mesure de `FRAME_BUDGET` non reproductible ; chemins `std::sync`
+- Tâche 4 : un lancement de fil raté consomme le travail (dit dans la doc de `start` depuis la
+  ronde 1) ; une mesure de `FRAME_BUDGET` non reproductible ; chemins `std::sync`
   écrits en entier dans les tests. Depuis la ronde 1 : les tests « le fil répond `Lost` après son
   résultat » passaient aussi sur l'ancien code (garde de régression, la course est fermée par
   construction, non prouvée par un test) ; les deux tests de réaffichage reposent sur
@@ -692,9 +755,8 @@ fait.**
 - Tâche 5 : les tests de fermeture au niveau de la fenêtre n'affirment que « le dialogue a
   disparu et la fenêtre est au repos » (les tests unitaires avec un `Weak` portent la garantie) ;
   pas de test, au niveau du dialogue, des messages `Lost` et « impossible de démarrer » ; « une
-  demi-unité par pixel » pour l'étape d'aperçu est une constante non citée ; un commentaire de
-  test dit que le texte nu apparaît d'abord (il n'apparaît jamais) ; un test d'`asciitect_io` fixe
-  N = 2 en dur. Après la ronde 1 : le test de fermeture de la fenêtre a une première affirmation
+  demi-unité par pixel » pour l'étape d'aperçu est une constante non citée ; un test
+  d'`asciitect_io` fixe N = 2 en dur. Après la ronde 1 : le test de fermeture de la fenêtre a une première affirmation
   lâche (`work.is_some() || prepared_bytes().is_some()`), seule la boucle « dessin libéré en 20 s »
   peut échouer ; `dialogs.rs` lit `gif.bytes()` au clic séparément de `can_save()` : les deux lisent `ready`, mais
   rien ne les lie par un type (liste de l'implémenteur, non traité).
@@ -709,6 +771,12 @@ fait.**
   l'indication « Update the preview… » ne s'affiche pas pour une police refusée après une police
   importée avec les mêmes réglages (antérieur, aucun risque : « Apply font » reste grisé sans
   aperçu).
+- Ajoutés par la relecture d'ensemble : `gif_dimensions` n'a plus d'appelant dans l'application ;
+  le pilote par défaut du navigateur (`InFrame` avec `FRAME_BUDGET`) et la valeur par défaut
+  `cfg!` de « ce programme peut-il enregistrer des fichiers » ne sont contrôlés que par clippy
+  `wasm32` (aucun test ne peut les lancer). Le panneau des polices garde son comportement : ses
+  conversions durent un quart de seconde au plus et partent d'un clic, il n'utilise donc pas
+  `Runner::cancel`.
 
 **Points connus, tels quels.**
 
@@ -722,16 +790,16 @@ fait.**
 - le banc Edge n'atteint pas l'onglet GIF (plan 3) ; le chemin du navigateur n'est donc exercé
   que par les tests d'interface du bureau en pilotage `InFrame` et par clippy `wasm32` : aucune
   exécution de ce chemin dans un vrai navigateur dans ce plan ;
-- `gif_dimensions` n'a plus d'appelant dans l'application ;
 - un test existant, `export_saves_the_previewed_animation_bytes_and_exact_size`, dépend de
   l'instant où le dialogue se recentre (le bouton d'export bouge de 47 pixels une image après
   l'apparition du résultat) : antérieur, non corrigé ;
-- sur le bureau, deux fils de calcul peuvent encore vivre ensemble un court instant : celui qui
-  tournait avant un glissé de réglage, qui finit son pas en cours après avoir été annulé, et le
-  nouveau qui démarre quand le glissé s'arrête ; ce n'est pas la sérialisation stricte d'avant
-  (arbitrage de la tâche 5) ;
+- sur le bureau, le dialogue GIF n'a jamais plus d'un fil de préparation vivant, comme avant la
+  branche : un nouveau réglage annule le fil, et le calcul suivant attend que ce fil ait fini
+  son pas en cours (quelques centaines de millisecondes sur un gros dessin) ; pendant l'attente
+  le dialogue montre « Preparing GIF… » sans chiffres ;
 - les premiers réglages d'un dialogue qui apparaît démarrent sans image d'attente : un glissé
-  qui commence dès l'image suivante peut annuler ce premier calcul (arbitrage de la tâche 5) ;
+  qui commence dès l'image suivante annule ce premier calcul, et le suivant l'attend (arbitrage
+  de la tâche 5) ;
 - un fil annulé garde en mémoire son document et son encodeur jusqu'à la fin de son pas en cours ;
   un panic dans un fil ne laisse à l'interface que `Lost`, sans raison (le message va sur stderr).
 
@@ -741,16 +809,20 @@ l'interface pendant un calcul, et l'impression d'ensemble d'une vraie fenêtre. 
 nouvelle fabrication) :
 
 1. Exporter en GIF un dessin de plusieurs images. Bon résultat : le texte « Preparing GIF… »
-   compte ses pas (« Preparing GIF… 0 / N », puis 1, 2, … jusqu'à N), l'interface reste fluide
-   pendant qu'il compte (la souris, le déplacement de la fenêtre, un survol de bouton répondent
-   sans à-coup), puis l'aperçu apparaît, avec le nombre d'octets, et « Export » devient
-   cliquable.
-2. Changer l'échelle pendant le décompte. Bon résultat : le compteur repart de « 0 / N » avec
-   l'ancien calcul abandonné, jamais un aperçu pour l'ancien réglage ; l'aperçu final est celui
-   du nouveau réglage.
+   compte ses pas (« Preparing GIF… 0 / N », puis 1, 2, …), l'interface reste fluide pendant
+   qu'il compte (la souris, le déplacement de la fenêtre, un survol de bouton répondent sans
+   à-coup), puis l'aperçu apparaît, avec le nombre d'octets, et « Export » devient cliquable.
+   Le compteur n'atteint pas N : pour un total de N il montre de 0 à N − 1, puis l'aperçu le
+   remplace (le dernier pas est celui qui fabrique l'aperçu).
+2. Changer l'échelle pendant le décompte. Bon résultat : le décompte de l'ancien calcul
+   disparaît, « Preparing GIF… » reste sans chiffres le temps que l'ancien calcul finisse son pas,
+   puis le compteur repart de « 0 / N » ; jamais un aperçu pour l'ancien réglage ; l'aperçu final
+   est celui du nouveau réglage.
 3. Faire glisser la valeur « Scale » rapidement d'avant en arrière pendant une préparation de
-   GIF. Bon résultat : le compteur ne repart que lorsque la valeur s'arrête (pas un nouveau
-   décompte à chaque valeur traversée), l'interface reste fluide pendant tout le glissé, et
+   GIF. Bon résultat : tant que la valeur bouge, le dialogue montre « Preparing GIF… » sans
+   chiffres ; le décompte ne commence que lorsque la valeur s'arrête et que la préparation
+   précédente a fini son pas (jamais plusieurs préparations en même temps, pas un nouveau
+   décompte à chaque valeur traversée) ; l'interface reste fluide pendant tout le glissé, et
    l'aperçu final correspond à la valeur où le glissé s'est arrêté.
 4. Importer une police TTF et faire glisser un réglage (taille de cellule, par exemple) pendant
    la conversion. Bon résultat : « Converting font… » avec son indicateur d'attente reste à
