@@ -1,7 +1,7 @@
 // A dependency-free Chrome DevTools Protocol client for Node 22 or later (built-in WebSocket).
 // Launches a headless Edge with a throwaway profile, attaches to one page, and records what the
 // page writes to the console and which addresses it asks for.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,10 @@ const EDGE_CANDIDATES = [
   'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
 ];
 
+/** Browsers launched and not yet closed: the bench kills them all if it must stop in a hurry. */
+const alive = new Set();
+export const abortAll = () => [...alive].forEach((b) => b.abort());
+
 export class Browser {
   static async launch({ flags = [] } = {}) {
     const exe = EDGE_CANDIDATES.find(existsSync);
@@ -22,18 +26,22 @@ export class Browser {
       '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
       '--no-first-run', '--no-default-browser-check', '--window-size=1280,800', ...flags, 'about:blank',
     ];
-    const child = spawn(exe, args, { stdio: 'ignore' });
-    const portFile = join(profile, 'DevToolsActivePort');
-    for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-    if (!existsSync(portFile)) throw new Error('Edge did not open a debugging port');
-    const [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
-    const browser = new Browser(child, profile);
-    await browser.connect(`ws://127.0.0.1:${port}${path}`);
+    const browser = new Browser(spawn(exe, args, { stdio: 'ignore' }), profile);
+    try {
+      const portFile = join(profile, 'DevToolsActivePort');
+      for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
+      if (!existsSync(portFile)) throw new Error('Edge did not open a debugging port');
+      const [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+      await browser.connect(`ws://127.0.0.1:${port}${path}`);
+    } catch (error) {
+      browser.abort(); // no Edge process and no profile folder may outlive a failed launch
+      throw error;
+    }
     return browser;
   }
 
   constructor(child, profile) {
-    this.child = child; this.profile = profile;
+    this.child = child; this.profile = profile; alive.add(this);
     this.nextId = 1; this.pending = new Map(); this.handlers = [];
     /** Console entries of the page: { level, text }. Graphics errors come as warnings. */
     this.console = [];
@@ -132,5 +140,18 @@ export class Browser {
     try { this.child.kill(); } catch { /* ignore */ }
     await sleep(500);
     try { rmSync(this.profile, { recursive: true, force: true }); } catch { /* a locked profile is harmless */ }
+    alive.delete(this);
+  }
+
+  /** Stops at once, without waiting for the browser to answer: kills Edge with its helper processes and removes the profile. */
+  abort() {
+    alive.delete(this);
+    try { this.ws?.close(); } catch { /* ignore */ }
+    // On Windows, killing the launcher does not kill the processes it started: kill the whole tree.
+    if (this.child.pid) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore' });
+    // The killed processes need a moment to let go of the folder: try again for a few seconds.
+    for (let i = 0; i < 25; i++) {
+      try { rmSync(this.profile, { recursive: true, force: true }); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); }
+    }
   }
 }

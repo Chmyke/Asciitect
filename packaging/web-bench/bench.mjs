@@ -8,15 +8,16 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
-import { Browser, sleep } from './cdp.mjs';
+import { Browser, abortAll, sleep } from './cdp.mjs';
 
 const site = resolve(process.argv[2] ?? '.');
 if (!existsSync(join(site, 'asciitect_bg.wasm'))) {
   console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1>');
   process.exit(2);
 }
-// A hung browser must not hang verify.ps1.
-setTimeout(() => { console.error('FAIL the bench did not finish in 4 minutes'); process.exit(1); }, 240000).unref();
+// A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
+// not end the browser it started.
+setTimeout(() => { console.error('FAIL the bench did not finish in 4 minutes'); abortAll(); process.exit(1); }, 240000).unref();
 
 export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can.';
 export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload';
@@ -91,6 +92,8 @@ export async function settled(b) {
 }
 
 export async function press(b, key, code, vk, modifiers = 0, text) {
+  // A headless Edge writes to the real clipboard of the machine (a probe once overwrote the user's).
+  if ((modifiers & CTRL) && ['KeyC', 'KeyX', 'KeyV'].includes(code)) throw new Error('the bench never sends Ctrl+C, Ctrl+X or Ctrl+V');
   const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
   await b.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text } : {}), ...base });
   await b.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
@@ -152,13 +155,13 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   check('the loading text shows before the first frame', first.state === 'loading' && first.loading === 'flex', JSON.stringify(first));
   check('the loading text is gone once running', last.state === 'running' && last.loading === 'none', JSON.stringify(last));
   check('no message panel shows', (await panels(b)).length === 0, JSON.stringify(await panels(b)));
-  check('the tab title is the window title', (await b.eval('document.title')) === 'Untitled — Asciitect', await b.eval('document.title'));
+  check('the tab title is the window title', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
   check('the canvas shows and holds a WebGL 2 context', (await canvasDisplay(b)) === 'block' && (await b.eval(`document.getElementById('asciitect_canvas').getContext('webgl2') instanceof WebGL2RenderingContext`)));
   check('the console is silent: no error, no warning', noisy(b).length === 0, JSON.stringify(noisy(b)));
   const foreign = b.requests.filter((url) => !url.startsWith(main.url + '/') && !url.startsWith('data:'));
   check('the page asked only for its own files', foreign.length === 0 && b.requests.some((url) => url.endsWith('/asciitect_bg.wasm')), JSON.stringify(foreign));
   await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
   // A smaller window: the software goes on.
   await b.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(800);
@@ -169,7 +172,7 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   await b.send('Page.reload');
   await loaded;
   await waitState(b, 'running');
-  check('a reload starts again', (await b.eval('document.title')) === 'Untitled — Asciitect', await b.eval('document.title'));
+  check('a reload starts again', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
   check('the console is still silent after the reload', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
@@ -177,7 +180,7 @@ await scenario('a 150 % screen', { flags: ['--force-device-scale-factor=1.5'] },
   await waitState(b, 'running');
   check('the screen really is at 150 %', (await b.eval('devicePixelRatio')) === 1.5, String(await b.eval('devicePixelRatio')));
   await stroke(b);
-  check('a stroke lands on the canvas', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  check('a stroke lands on the canvas', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
