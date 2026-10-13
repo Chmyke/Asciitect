@@ -337,3 +337,151 @@ fn help(ui: &mut Ui) -> Option<Answer> {
     ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::work::Pilot;
+    use asciitect_core::{Cell, ColorId, Font, Palette, Rgb};
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::{NodeT, Queryable};
+
+    const SENTENCE: &str = "File export is available in the desktop app.";
+
+    fn animation() -> Document {
+        let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();
+        doc.add_frame(125);
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1)),
+            },
+        );
+        doc
+    }
+
+    /// More colors than a GIF image can hold exactly: the preparation fails in the middle.
+    fn too_many_colors() -> Document {
+        let mut doc = Document::new(257, 1, Font::new(1, 1).unwrap()).unwrap();
+        doc.palette = Palette::from_colors(
+            (0..257u16)
+                .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
+                .collect(),
+        );
+        for x in 0..257 {
+            doc.cel_mut(0, 0).unwrap().set(
+                x,
+                0,
+                Cell {
+                    ink: None,
+                    bg: Some(ColorId(x as u32)),
+                },
+            );
+        }
+        doc
+    }
+
+    /// The GIF page of the export dialog on a build that writes files or not, one unit a frame.
+    fn gif_page(doc: &Document, saves_files: bool) -> Harness<'static, Dialog> {
+        let mut dialog = Dialog::export_with(
+            doc,
+            0,
+            ExportSettings {
+                format: ExportFormat::Gif,
+                scale: 4,
+                looping: true,
+            },
+        );
+        if let Dialog::Export { gif, .. } = &mut dialog {
+            gif.set_pilot(Pilot::InFrame { budget: 1 });
+            gif.set_saves_files(saves_files);
+        }
+        Harness::builder()
+            .with_size(egui::vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui, dialog: &mut Dialog| {
+                    show(ui.ctx(), dialog);
+                },
+                dialog,
+            )
+    }
+
+    fn gif<'a>(page: &'a Harness<'static, Dialog>) -> &'a GifExportDialog {
+        match page.state() {
+            Dialog::Export { gif, .. } => gif,
+            _ => panic!("the export dialog is closed"),
+        }
+    }
+
+    fn export_is_greyed(page: &Harness<'static, Dialog>) -> bool {
+        page.get_by_label("Export").accesskit_node().is_disabled()
+    }
+
+    /// Frames until `done` holds, with the state of the page as it is then.
+    fn until(page: &mut Harness<'static, Dialog>, done: impl Fn(&GifExportDialog) -> bool) {
+        for _ in 0..60 {
+            if done(gif(page)) {
+                return;
+            }
+            page.step();
+        }
+        panic!("the dialog did not get there in 60 frames");
+    }
+
+    #[test]
+    fn where_files_cannot_be_saved_the_sentence_shows_from_the_first_frame_and_export_stays_greyed()
+    {
+        // Running: the sentence is there at the very first frame, while the work goes on.
+        let mut page = gif_page(&animation(), false);
+        assert!(page.query_by_label(SENTENCE).is_some(), "first frame");
+        for _ in 0..60 {
+            if page.query_by_label_contains("Preparing GIF…").is_some() {
+                break;
+            }
+            page.step();
+        }
+        assert!(page.query_by_label_contains("Preparing GIF…").is_some());
+        assert!(page.query_by_label(SENTENCE).is_some(), "while it runs");
+        assert!(export_is_greyed(&page));
+        // Ready: the preview is shown and the sentence stays, Export is still greyed.
+        until(&mut page, |gif| gif.prepared_bytes().is_some());
+        page.step();
+        assert!(page.query_by_label_contains(" bytes").is_some());
+        assert!(page.query_by_label(SENTENCE).is_some(), "when ready");
+        assert!(!gif(&page).can_save() && export_is_greyed(&page));
+        // Failed: the error and the sentence, Export greyed.
+        let mut page = gif_page(&too_many_colors(), false);
+        for _ in 0..60 {
+            if page.query_by_label_contains("too many colors").is_some() {
+                break;
+            }
+            page.step();
+        }
+        assert!(page.query_by_label_contains("too many colors").is_some());
+        assert!(page.query_by_label(SENTENCE).is_some(), "when it failed");
+        assert!(export_is_greyed(&page));
+    }
+
+    #[test]
+    fn where_files_can_be_saved_there_is_no_sentence_and_export_opens_when_ready() {
+        let mut page = gif_page(&animation(), true);
+        assert!(page.query_by_label(SENTENCE).is_none());
+        assert!(export_is_greyed(&page), "nothing to save before the end");
+        until(&mut page, |gif| gif.prepared_bytes().is_some());
+        page.step();
+        assert!(page.query_by_label(SENTENCE).is_none());
+        assert!(gif(&page).can_save() && !export_is_greyed(&page));
+        let mut page = gif_page(&too_many_colors(), true);
+        for _ in 0..60 {
+            if page.query_by_label_contains("too many colors").is_some() {
+                break;
+            }
+            page.step();
+        }
+        assert!(page.query_by_label_contains("too many colors").is_some());
+        assert!(page.query_by_label(SENTENCE).is_none());
+        assert!(export_is_greyed(&page));
+    }
+}

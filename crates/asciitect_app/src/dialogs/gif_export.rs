@@ -19,7 +19,15 @@ pub struct GifExportDialog {
     error: Option<String>,
     /// The preparation of `wanted`: dropped as soon as the settings or the dialog change.
     work: Option<Runner<Prepare>>,
+    /// The wanted settings replaced earlier ones in this frame: they have not yet held for a
+    /// whole frame.
+    just_changed: bool,
     pilot: Pilot,
+    /// Whether this build can write the file. Only the browser build cannot; tests set it.
+    saves_files: bool,
+    /// How many preparations were started, for the tests.
+    #[cfg(test)]
+    started: usize,
 }
 
 struct Prepared {
@@ -108,13 +116,23 @@ impl GifExportDialog {
             ready: None,
             error: None,
             work: None,
+            just_changed: false,
             pilot: Pilot::default(),
+            saves_files: cfg!(not(target_arch = "wasm32")),
+            #[cfg(test)]
+            started: 0,
         }
     }
 
     /// How the next preparations advance. The bytes never depend on it.
     pub fn set_pilot(&mut self, pilot: Pilot) {
         self.pilot = pilot;
+    }
+
+    /// Makes this dialog behave as a build that cannot (or can) write files.
+    #[cfg(test)]
+    pub(super) fn set_saves_files(&mut self, saves_files: bool) {
+        self.saves_files = saves_files;
     }
 
     pub fn prepared_bytes(&self) -> Option<&[u8]> {
@@ -125,9 +143,10 @@ impl GifExportDialog {
         self.ready.as_ref().map(|ready| ready.bytes.clone())
     }
 
-    /// Files are written by the desktop app only (lot 5 brings them to the browser).
+    /// The Export button is enabled once the preview is ready, in a build that writes files:
+    /// the browser build cannot yet (saving there comes with the plan for file access).
     pub(super) fn can_save(&self) -> bool {
-        self.ready.is_some() && cfg!(not(target_arch = "wasm32"))
+        self.ready.is_some() && self.saves_files
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, scale: u32) {
@@ -147,9 +166,6 @@ impl GifExportDialog {
                 if ready.timing_adjusted {
                     ui.label("Timing adjusted to GIF's 10 ms steps (minimum 10 ms).");
                 }
-                if cfg!(target_arch = "wasm32") {
-                    ui.label("File export is available in the desktop app.");
-                }
             }
         }
         if let Some(error) = &self.error {
@@ -158,12 +174,18 @@ impl GifExportDialog {
             let Progress { done, total } = work.progress();
             ui.label(format!("Preparing GIF… {done} / {total}"));
         }
+        if !self.saves_files {
+            ui.label("File export is available in the desktop app.");
+        }
     }
 
     fn request(&mut self, options: GifOptions) {
         if self.wanted == Some(options) {
             return;
         }
+        // Settings replacing others may be a value being dragged. The first ones, when the dialog
+        // appears or comes back to this page, are not: they start at once.
+        self.just_changed = self.wanted.is_some();
         self.wanted = Some(options);
         self.attempted = None;
         self.ready = None;
@@ -173,23 +195,36 @@ impl GifExportDialog {
 
     pub(super) fn deactivate(&mut self) {
         self.wanted = None;
+        self.just_changed = false;
         self.ready = None;
         self.attempted = None;
         self.work = None;
     }
 
-    /// Makes the work of the wanted settings when they first appear, and takes no step in that
-    /// frame, so a value dragged across many settings runs nothing; then looks at how it is doing.
+    /// Makes the work of the wanted settings once they have been the same for a whole frame,
+    /// and takes no step in that frame; then looks at how it is doing. A value being dragged
+    /// changes in every frame, so it starts nothing until it stops: one preparation then, instead
+    /// of one per value passed. At most the preparation that ran before the drag began can still
+    /// be finishing its last step (a worker looks at its flag between steps) when the new one
+    /// starts; this is not a strict one-at-a-time.
     fn poll(&mut self, ctx: &Context) {
         let Some(options) = self.wanted else {
             return;
         };
         if self.attempted != Some(options) {
+            if std::mem::take(&mut self.just_changed) {
+                ctx.request_repaint();
+                return;
+            }
             self.attempted = Some(options);
             match GifJob::new(self.doc.clone(), options) {
                 Ok(job) => match Runner::start(Prepare::new(job), self.pilot) {
                     Ok(work) => {
                         self.work = Some(work);
+                        #[cfg(test)]
+                        {
+                            self.started += 1;
+                        }
                         ctx.request_repaint();
                     }
                     Err(error) => self.error = Some(format!("Could not start GIF export: {error}")),
@@ -357,8 +392,10 @@ mod tests {
             dialog.request(settings(scale, true));
             dialog.poll(&ctx);
         }
-        // Five values in five frames: each frame only made its work, none took a step.
-        assert!(dialog.prepared_bytes().is_none());
+        // Five values in five frames: no frame made any work, let alone took a step.
+        assert!(dialog.prepared_bytes().is_none() && dialog.work.is_none());
+        // The value stops: the next frame makes the work, and takes no step.
+        dialog.poll(&ctx);
         assert_eq!(
             dialog.work.as_ref().map(|work| work.progress().done),
             Some(0)
@@ -431,6 +468,86 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+
+    /// The drag of a value: `scales` one per frame, the dialog asked each frame as `show` does.
+    fn drag(dialog: &mut GifExportDialog, ctx: &Context, scales: impl IntoIterator<Item = u32>) {
+        for scale in scales {
+            dialog.request(settings(scale, true));
+            dialog.poll(ctx);
+        }
+    }
+
+    #[test]
+    fn a_value_dragged_for_a_worker_starts_nothing_until_it_stops() {
+        let doc = animation();
+        let mut dialog = GifExportDialog::new(&doc);
+        assert_eq!(
+            dialog.pilot,
+            Pilot::Background,
+            "this test is about workers"
+        );
+        let ctx = Context::default();
+        // The first settings start a worker at once: nothing was being dragged.
+        drag(&mut dialog, &ctx, [1, 1]);
+        assert_eq!(dialog.started, 1);
+        // Then a drag: the value changes in each of five frames.
+        drag(&mut dialog, &ctx, 2..=6);
+        assert_eq!(dialog.started, 1, "no worker for a value that moved");
+        assert!(dialog.work.is_none() && dialog.prepared_bytes().is_none());
+        // The value stops: the next frame starts exactly one worker, for the last value.
+        drag(&mut dialog, &ctx, [6]);
+        assert_eq!(dialog.started, 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while dialog.prepared_bytes().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the worker did not finish"
+            );
+            dialog.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(dialog.started, 2);
+        let mut playback = GifPlayback::new(dialog.bytes().unwrap()).unwrap();
+        playback.advance().unwrap();
+        assert_eq!(
+            playback.image().width,
+            18,
+            "3 cells at the value it stopped on"
+        );
+    }
+
+    #[test]
+    fn a_value_dragged_in_frames_starts_nothing_until_it_stops() {
+        let doc = animation();
+        let mut dialog = in_frames(&doc, 1);
+        let ctx = Context::default();
+        drag(&mut dialog, &ctx, [1, 1]);
+        assert_eq!(dialog.started, 1);
+        assert_eq!(Arc::strong_count(&dialog.doc), 2, "a job holds the drawing");
+        drag(&mut dialog, &ctx, 2..=6);
+        assert_eq!(dialog.started, 1, "no job for a value that moved");
+        assert!(dialog.work.is_none() && dialog.prepared_bytes().is_none());
+        assert_eq!(
+            Arc::strong_count(&dialog.doc),
+            1,
+            "nothing holds the drawing"
+        );
+        drag(&mut dialog, &ctx, [6]);
+        assert_eq!(dialog.started, 2);
+        assert_eq!(
+            dialog.work.as_ref().map(|work| work.progress().done),
+            Some(0)
+        );
+        frames_until_ready(&mut dialog, 50);
+        assert_eq!(dialog.started, 2);
+        let mut playback = GifPlayback::new(dialog.bytes().unwrap()).unwrap();
+        playback.advance().unwrap();
+        assert_eq!(
+            playback.image().width,
+            18,
+            "3 cells at the value it stopped on"
+        );
     }
 
     #[test]

@@ -336,7 +336,7 @@ fn in_frames_the_progress_on_screen_climbs_one_step_a_frame_to_the_last_step() {
         {
             break;
         }
-        // One text at a time: the bare one, then the one with the numbers.
+        // One progress text at a time, always the one with the numbers.
         assert_eq!(
             window.query_all_by_label_contains("Preparing GIF…").count(),
             1
@@ -397,6 +397,10 @@ fn in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_sett
     if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
         *scale = 2;
     }
+    // The frame of the change drops the old work and waits for the value to hold for a frame;
+    // the next one makes the new work.
+    window.step();
+    assert!(window.query_by_label_contains("Preparing GIF…").is_none());
     window.step();
     assert!(
         window.query_by_label("Preparing GIF… 0 / 6").is_some(),
