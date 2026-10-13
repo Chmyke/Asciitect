@@ -1507,21 +1507,24 @@ git commit -m "docs: record the browser groundwork verdict"
 
 ## État
 
-2026-10-13 : les cinq tâches de code sont livrées sur la branche `lot5-navigateur` (`8c520a1`,
-`c09a01a`, `31a99cc`, `8d05101`, `6d4b39d`, `ac8f196`, `2c46591`), chacune relue par un
-relecteur indépendant ; les tâches 4 et 5 ont eu chacune une ronde de correction (`6d4b39d`,
+2026-10-13 : les cinq tâches de code sont livrées sur la branche `lot5-navigateur` (le dernier
+commit de chaque tâche et de chaque ronde de correction : `8c520a1`, `c09a01a`, `31a99cc`,
+`8d05101`, `6d4b39d`, `ac8f196`, `2c46591`), chacune relue par un relecteur indépendant ; les tâches 4 et 5 ont eu chacune une ronde de correction (`6d4b39d`,
 `2c46591`). La relecture d'ensemble de la branche n'est pas consignée dans le registre
 d'exécution : elle reste à faire ou à confirmer par le contrôleur.
 `verify.ps1` sans option → **PASS** observé sur `2c46591` : **531 tests réussis** (530 avant
-le plan), aucun échec, aucun ignoré, `Third-party notices are current: 165 crates`, clippy
-`wasm32-unknown-unknown` sans avertissement, dossier web fabriqué (trois lignes
-`No user profile path in …`), banc d'Edge : 7 scénarios, 38 lignes `PASS`, `ALL CHECKS PASSED`,
-`Browser bench: passed`. 59 secondes avec les caches chauds. `packaging/out/web/asciitect_bg.wasm` :
+le plan), aucun échec, aucun ignoré, `Third-party notices are current: 165 crates`, dossier web fabriqué
+(`Web folder: packaging/out/web (5.54 MiB program)`), banc d'Edge : 7 scénarios, 38 lignes
+`PASS`, `ALL CHECKS PASSED`, `Browser bench: passed`. 59 secondes. (Le clippy
+`wasm32-unknown-unknown` sans avertissement est montré par les rapports des tâches 3 et 5, pas
+relu dans cette sortie ; les contrôles « aucun chemin du profil » sont montrés plus bas, dans la
+sortie de `-Installer`.) `packaging/out/web/asciitect_bg.wasm` :
 5 812 207 octets (5,54 Mio, limite 8 Mio) ; le dossier contient `index.html`, `asciitect.js`,
 `asciitect_bg.wasm`, `LICENSE` et `THIRD-PARTY-NOTICES.txt`.
 `verify.ps1 -Installer` → **PASS** aussi, sur le même état : Asciitect n'était pas installé
 (ni `%LOCALAPPDATA%\Programs\Asciitect`, ni `HKCU:\Software\Classes\.asciitect`), la commande
-a donc tourné pour de vrai ; `No user profile path in asciitect.exe` est apparu **avant**
+a donc tourné pour de vrai ; les lignes `No user profile path in` suivies de `asciitect_bg.wasm`, `asciitect.js`,
+`index.html` puis `asciitect.exe` sont apparues **avant**
 `Installer: packaging/out/Asciitect-Setup-0.1.0.exe`, puis `Installer: install, reinstall,
 association, drawing opened by its file, uninstall: PASS`. 79 secondes. Installateur de
 4 736 191 octets, SHA-256 `AF9E9A8A4FD32D838BB9FECF9491C44201DAD646FB812A2B4A4112E61722B048`
@@ -1548,10 +1551,10 @@ crochet qui écrit le message dans la console est installé par `WebRunner::new(
 **après** cette ligne ; avant lui, le crochet que notre `start()` enchaîne est celui par
 défaut de `std`, muet sur cette cible. La panne est vue, le panneau est montré, mais le message
 de la panique n'est pas dans la console. Le dossier fabriqué dans cet état pèse 0,08 Mio
-(le compilateur a retiré tout le reste).
+(presque tout le programme a disparu ; le compilateur signale `unreachable statement`).
 *Preuve 1 bis, même panne mais plus loin.* La même ligne, mise en tête de la fermeture de
-création de l'application (après `WebRunner::new()`), derrière un `if true` pour que le reste
-compile sans avertissement. `4 CHECK(S) FAILED` (le scénario sans WebGL 2 passe, puisque le
+création de l'application (après `WebRunner::new()`), derrière un `if true`, pour que le reste du
+code reste atteignable. `4 CHECK(S) FAILED` (le scénario sans WebGL 2 passe, puisque le
 contexte graphique est déjà obtenu quand la panique arrive) et la console citée est :
 `error: panicked at crates\asciitect_app\src\main.rs:101:25:\nproof: the bench must notice a
 failure at start-up\n\nStack:\n\nError\n    at __wbg_new_9090cad7737fef55 (http:/`, suivie de
@@ -1610,7 +1613,7 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
   nouveaux ; `bench.mjs` : garde de `press()`, enregistreur de touches injecté par le banc
   (`Page.addScriptToEvaluateOnNewDocument`, rien n'est ajouté au programme), contrôles
   `prevented` de F1 et de Ctrl+E à la place du contrôle d'onglet de Ctrl+E.
-- Le banc compte donc sept scénarios et la contrainte « le banc ne lit la page que par ce
+- Le banc compte sept scénarios et la contrainte « le banc ne lit la page que par ce
   qu'une personne verrait » cède ici sur un seul point : ce que le navigateur a fait de la
   touche (`defaultPrevented`) est lu par un script du banc, parce que l'exigence de la spec
   (« Ctrl+E est repris au navigateur ») ne se voit autrement pas dans une fenêtre sans barre
@@ -1628,7 +1631,7 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
 | Tâche 5, le contrôle d'onglet de Ctrl+E est remplacé par la lecture de `defaultPrevented` via un enregistreur du banc | L'ancien contrôle ne pouvait pas échouer pour le défaut qu'il nomme ; la spec exige que le banc prouve la reprise de Ctrl+E | Une ronde de correction ; si l'enregistreur se révélait instable, repli : renommer le contrôle |
 | Tâche 5, deux mineurs dans la même ronde : `web_keys::stop()` sur le chemin `unsupported`, `strays(b)` lu une fois | Une page morte ne doit pas continuer à avaler les touches ; quelques lignes dans des fichiers déjà touchés | Rien |
 | Tâche 6, la preuve 1 est refaite avec la panique dans la fermeture de création (preuve 1 bis), en plus de l'emplacement écrit par le plan | À l'emplacement du plan, la console ne montre pas le message de la panique (le crochet d'eframe n'est pas encore installé) ; la preuve voulue demande ce message | Un build et un banc de plus ; le plan garde un texte inexact sur l'emplacement |
-| Tâche 6, `verify.ps1 -Installer` est lancé, car Asciitect n'était pas installé | Le propriétaire a accepté qu'il s'installe puis se désinstalle sur ce compte ; il fait enfin tourner la ligne ajoutée en tâche 1 | Une installation passagère, retirée par le test lui-même (constatée) |
+| Tâche 6, `verify.ps1 -Installer` est lancé, car Asciitect n'était pas installé | L'étape 3 de la tâche 6 demande de le lancer quand Asciitect n'est pas installé (constaté : il ne l'était pas) ; Mickaël a accepté le 2026-10-11, au lot 5 a, qu'il installe puis désinstalle le programme sur ce compte (voir « Limite d'usage à connaître » dans le compte rendu de `2026-10-11-installateur.md`) ; il fait enfin tourner la ligne ajoutée en tâche 1 | Une installation passagère, retirée par le test lui-même (constatée) |
 
 **Reporté, sans urgence.**
 
@@ -1686,8 +1689,22 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
   `'vswhere.exe' n'est pas reconnu` s'affiche en tête des lancements par `cmd /c` ; il n'a
   empêché aucun des résultats ci-dessus.
 
-**À regarder à l'œil par Mickaël** (seuls contrôles non automatisés) : servir le dossier par
-`python -m http.server 8765 --bind 127.0.0.1 --directory packaging\out\web`, ouvrir
-`http://127.0.0.1:8765/` dans Edge ou Chrome, et dans Firefox s'il l'a ; dessiner ; F1 ;
-redimensionner la fenêtre. Le panneau d'arrêt ne peut pas être provoqué à la main : sa
-capture est `docs/maquettes/sonde-web/2/captures/q2-p3-panic-frame.png`.
+**À regarder à l'œil par Mickaël.** Ce que la machine ne contrôle pas : Firefox, Safari, macOS
+et la perte du contexte graphique en cours d'usage (voir les points connus), et l'impression
+d'ensemble d'une vraie fenêtre. Pour le voir :
+
+1. Dans une fenêtre PowerShell, à la racine du dépôt, lancer le petit serveur :
+   `python -m http.server 8765 --bind 127.0.0.1 --directory packaging\out\web`. Il reste
+   ouvert tant que la fenêtre l'est ; pour l'arrêter, `Ctrl+C` dans cette fenêtre.
+2. Ouvrir `http://127.0.0.1:8765/` dans Edge ou Chrome, et dans Firefox s'il l'a. Bon résultat :
+   « Loading Asciitect… » pendant un court instant, puis le logiciel apparaît.
+3. Dessiner un trait de crayon. Bon résultat : le trait s'affiche, et le titre de l'onglet gagne
+   une étoile (`Untitled * — Asciitect`).
+4. Appuyer sur F1. Bon résultat : l'aide d'Asciitect s'ouvre dans la page, et aucun nouvel onglet
+   du navigateur ne s'ouvre ; Échap la ferme.
+5. Redimensionner la fenêtre. Bon résultat : la zone de dessin suit la taille de la fenêtre.
+
+Le panneau d'arrêt (« Asciitect stopped. Unsaved changes are lost. » et le bouton « Reload »)
+ne peut pas être provoqué à la main. Sa capture est le fichier
+`docs/maquettes/sonde-web/2/captures/q2-p3-panic-frame.png`, qui n'existe que sur cette machine :
+le dossier `docs/maquettes/` n'est pas dans le dépôt.
