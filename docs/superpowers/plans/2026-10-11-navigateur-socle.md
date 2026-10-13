@@ -1510,18 +1510,40 @@ git commit -m "docs: record the browser groundwork verdict"
 2026-10-13 : les cinq tâches de code sont livrées sur la branche `lot5-navigateur` (le dernier
 commit de chaque tâche et de chaque ronde de correction : `8c520a1`, `c09a01a`, `31a99cc`,
 `8d05101`, `6d4b39d`, `ac8f196`, `2c46591`), chacune relue par un relecteur indépendant ; les tâches 4 et 5 ont eu chacune une ronde de correction (`6d4b39d`,
-`2c46591`). La relecture d'ensemble de la branche n'est pas consignée dans le registre
-d'exécution : elle reste à faire ou à confirmer par le contrôleur.
-`verify.ps1` sans option → **PASS** observé sur `2c46591` : **531 tests réussis** (530 avant
-le plan), aucun échec, aucun ignoré, `Third-party notices are current: 165 crates`, dossier web fabriqué
-(`Web folder: packaging/out/web (5.54 MiB program)`), banc d'Edge : 7 scénarios, 38 lignes
-`PASS`, `ALL CHECKS PASSED`, `Browser bench: passed`. 59 secondes. (Le clippy
-`wasm32-unknown-unknown` sans avertissement est montré par les rapports des tâches 3 et 5, pas
-relu dans cette sortie ; les contrôles « aucun chemin du profil » sont montrés plus bas, dans la
-sortie de `-Installer`.) `packaging/out/web/asciitect_bg.wasm` :
-5 812 207 octets (5,54 Mio, limite 8 Mio) ; le dossier contient `index.html`, `asciitect.js`,
+`2c46591`), puis une vague de correction finale après la relecture d'ensemble (commit
+« fix(web): a dead page gives the keys back, a script that cannot load says so, no Edge left on
+interrupt »).
+
+**Relecture d'ensemble.** Faite le 2026-10-13 sur toute la branche ; verdict « prête après
+corrections », aucun défaut bloquant. La vague de correction finale a réglé :
+(A) une page dont le script `asciitect.js` ne peut pas se charger restait sur « Loading
+Asciitect… » pour toujours, parce que l'import statique empêchait le module de s'exécuter ; le
+script est maintenant chargé par un import dynamique dans le `try`, et la page dit « cannot run »
+comme pour un programme absent ; le banc a un huitième scénario pour ce cas ; (B) l'écouteur de
+touches suivait un drapeau interne que seuls le crochet de panique et le chemin `unsupported`
+posaient, de sorte qu'une page arrêtée par un piège (le cas de l'allocation impossible) gardait
+les touches ; l'écouteur lit désormais l'état de la page elle-même (`data-state`) et ne fait rien
+hors de `loading` et `running` ; le drapeau et `stop()` sont supprimés, et le banc vérifie la
+reprise de Ctrl+E dans deux cas de page morte ; (C) le banc ne laisse plus ni Edge ni dossier de
+profil quand il est interrompu, `abort()` ne lance `taskkill` que si le lanceur tourne encore, et
+les contrôles Ctrl+Z et Ctrl+Y attendent le titre au lieu de dormir 400 ms ; (D1) la spec dit
+que le premier plan déclare quatre dépendances web et que `js-sys` reste disponible pour les
+suivants. Pour (C) : la sortie du processus du banc par l'écouteur `exit` a été éprouvée (un
+Edge et son dossier existaient, plus rien après ; sans l'écouteur, le dossier restait) ; le
+chemin du signal `SIGINT` (Ctrl+C dans la console) n'a pas été exercé, il est vérifié par la
+lecture seule.
+`verify.ps1` sans option → **PASS** observé sur le contenu du commit de correction finale :
+**531 tests réussis** (530 avant le plan), aucun échec, aucun ignoré, `Third-party notices are
+current: 165 crates`, puis les lignes `No user profile path in asciitect_bg.wasm`, `No user
+profile path in asciitect.js` et `No user profile path in index.html`, dossier web fabriqué
+(`Web folder: packaging/out/web (5.54 MiB program)`), banc d'Edge : 8 scénarios, 43 lignes
+`PASS`, `ALL CHECKS PASSED`, `Browser bench: passed`, puis `PASS`. 59,8 secondes. (Le clippy
+natif et le clippy `wasm32-unknown-unknown` sans avertissement ont été lancés à part dans cette
+vague, avant la fabrication ; `verify.ps1` ne les montre pas.) `packaging/out/web/asciitect_bg.wasm` :
+5 812 899 octets (5,54 Mio, limite 8 Mio) ; le dossier contient `index.html`, `asciitect.js`,
 `asciitect_bg.wasm`, `LICENSE` et `THIRD-PARTY-NOTICES.txt`.
-`verify.ps1 -Installer` → **PASS** aussi, sur le même état : Asciitect n'était pas installé
+`verify.ps1 -Installer` → **PASS** aussi, sur `2c46591` (non relancé dans la vague finale,
+qui ne touche pas à l'installateur) : Asciitect n'était pas installé
 (ni `%LOCALAPPDATA%\Programs\Asciitect`, ni `HKCU:\Software\Classes\.asciitect`), la commande
 a donc tourné pour de vrai ; les lignes `No user profile path in` suivies de `asciitect_bg.wasm`, `asciitect.js`,
 `index.html` puis `asciitect.exe` sont apparues **avant**
@@ -1598,8 +1620,10 @@ recompilation d'`asciitect_app` a été vue dans la sortie) et le banc relancé 
   un contrôle qui témoigne de la branche Ctrl de l'écouteur : un enregistreur injecté par le
   banc lit `defaultPrevented` de la touche (`true` pour F1 et Ctrl+E). Un contrôle du même
   genre est ajouté pour F1. Une page qui ne peut pas démarrer (`unsupported`) rend maintenant
-  les touches au navigateur (`web_keys::stop()` sur ce chemin aussi). `strays(b)` n'est lu
-  qu'une fois par contrôle.
+  les touches au navigateur ; `strays(b)` n'est lu qu'une fois par contrôle. Dans le code
+  final, l'écouteur suit l'état de la page (`data-state`) au lieu d'un drapeau : toute façon
+  qu'a la page de mourir (panique, piège, démarrage impossible) rend les touches, et le banc en
+  contrôle deux (sans WebGL 2, et l'arrêt par un piège).
 
 **Corrections de pilotage du banc (tâche 4, étape 4).** Aucune : les quatre contrôles jamais
 essayés avant (relevé des requêtes, dossier servi sous un sous-chemin, écran à 150 %,
@@ -1613,7 +1637,8 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
   nouveaux ; `bench.mjs` : garde de `press()`, enregistreur de touches injecté par le banc
   (`Page.addScriptToEvaluateOnNewDocument`, rien n'est ajouté au programme), contrôles
   `prevented` de F1 et de Ctrl+E à la place du contrôle d'onglet de Ctrl+E.
-- Le banc compte sept scénarios et la contrainte « le banc ne lit la page que par ce
+- Le banc compte huit scénarios (le huitième : « the glue script is missing », un troisième
+  serveur qui cache `asciitect.js`) et la contrainte « le banc ne lit la page que par ce
   qu'une personne verrait » cède ici sur un seul point : ce que le navigateur a fait de la
   touche (`defaultPrevented`) est lu par un script du banc, parce que l'exigence de la spec
   (« Ctrl+E est repris au navigateur ») ne se voit autrement pas dans une fenêtre sans barre
@@ -1631,7 +1656,7 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
 | Tâche 5, le contrôle d'onglet de Ctrl+E est remplacé par la lecture de `defaultPrevented` via un enregistreur du banc | L'ancien contrôle ne pouvait pas échouer pour le défaut qu'il nomme ; la spec exige que le banc prouve la reprise de Ctrl+E | Une ronde de correction ; si l'enregistreur se révélait instable, repli : renommer le contrôle |
 | Tâche 5, deux mineurs dans la même ronde : `web_keys::stop()` sur le chemin `unsupported`, `strays(b)` lu une fois | Une page morte ne doit pas continuer à avaler les touches ; quelques lignes dans des fichiers déjà touchés | Rien |
 | Tâche 6, la preuve 1 est refaite avec la panique dans la fermeture de création (preuve 1 bis), en plus de l'emplacement écrit par le plan | À l'emplacement du plan, la console ne montre pas le message de la panique (le crochet d'eframe n'est pas encore installé) ; la preuve voulue demande ce message | Un build et un banc de plus ; le plan garde un texte inexact sur l'emplacement |
-| Tâche 6, `verify.ps1 -Installer` est lancé, car Asciitect n'était pas installé | L'étape 3 de la tâche 6 demande de le lancer quand Asciitect n'est pas installé (constaté : il ne l'était pas) ; Mickaël a accepté le 2026-10-11, au lot 5 a, qu'il installe puis désinstalle le programme sur ce compte (voir « Limite d'usage à connaître » dans le compte rendu de `2026-10-11-installateur.md`) ; il fait enfin tourner la ligne ajoutée en tâche 1 | Une installation passagère, retirée par le test lui-même (constatée) |
+| Tâche 6, `verify.ps1 -Installer` est lancé, car Asciitect n'était pas installé | L'étape 3 de la tâche 6 demande de le lancer quand Asciitect n'est pas installé (constaté : il ne l'était pas) ; Mickaël a accepté le 2026-10-11, au lot 5 a, qu'il installe puis désinstalle le programme sur ce compte ; cette acceptation n'est consignée que dans la mémoire de l'assistant pour ce projet (datée du 2026-10-11, lot 5 a), pas dans le dépôt ; il fait enfin tourner la ligne ajoutée en tâche 1 | Une installation passagère, retirée par le test lui-même (constatée) |
 
 **Reporté, sans urgence.**
 
@@ -1656,22 +1681,32 @@ redimensionnement) et la suite de clics de « Reload » ont passé du premier co
   préfixe et une séquence `%` mal formée lèverait dans le gestionnaire (hors de portée du
   trafic du banc) ; le contrôle WebGL 2 créerait un contexte sur un canevas qui n'en a pas ;
   `cdp.mjs` lit `DevToolsActivePort` dès son apparition et `waitFor` garde son gestionnaire
-  après un délai ; `abort()` lance `taskkill` sur le pid sans vérifier que l'enfant tourne
-  encore (garde : `child.exitCode === null`) ; la garde du presse-papiers ne regarde que `code`
+  après un délai ; la garde du presse-papiers ne regarde que `code`
   (ni Ctrl+Inser, ni Maj+Inser, ni Maj+Suppr ; un `Input.dispatchKeyEvent` brut la contourne) ;
   `close()` retire le profil par un seul `rmSync` après 500 ms, le processus lancé n'a pas
   d'écouteur `error`, `connect()` n'a pas de délai propre.
 - Tâche 5 : le test unitaire de `belongs_to_page` est une liste choisie à la main (une boucle sur
   toutes les actions liées protégerait de la dérive) ; `lastKey` du banc attend 100 ms fixes
   avant de lire `prevented` (une page occupée donnerait un faux échec, jamais un faux succès) ;
-  le commentaire de `static STOPPED` dans `web_keys.rs` dit encore « Set by the panic hook »
-  alors que `stop()` tourne aussi sur le chemin `unsupported` ; cet appel n'a pas de contrôle à
-  l'exécution (lecture et clippy seulement) ; rien ne lie `packaging/out/web` aux sources
+  rien ne lie `packaging/out/web` aux sources
   courantes : `test-web.ps1` lancé seul peut essayer un dossier périmé (`verify.ps1` refabrique
   toujours d'abord).
 - Tâche 6 : le message de la panique n'arrive pas dans la console quand elle survient avant
   `WebRunner::new()` (vu en preuve 1) ; en pratique le panneau est montré, mais la cause n'est
   pas lisible pour qui ouvre la console. À traiter si ce cas devient plausible.
+- Relecture d'ensemble (2026-10-13), laissé pour plus tard :
+  - vérifier les quatre outils (cible wasm, `wasm-bindgen`, Node, Edge) en tête de `verify.ps1`
+    au lieu d'après les tests ;
+  - un dossier qui a échoué au banc reste dans `packaging/out/web` (à trancher au 5 c, quand le
+    dossier devient déployable) ;
+  - le crochet de panique est prouvé une fois à la main, pas par le banc (l'écouteur
+    JavaScript montre aussi le panneau) ;
+  - pas de contournement de cache pour `asciitect.js` et `asciitect_bg.wasm` (5 c) ;
+  - le quatrième échec de la preuve 2 (Ctrl+Z sans l'écouteur) n'est pas expliqué ;
+  - `CARGO_ENCODED_RUSTFLAGS` écrase aussi les `rustflags` d'un fichier de configuration cargo ;
+  - la garde du presse-papiers ne couvre pas Ctrl+Inser, Maj+Inser et Maj+Suppr ;
+  - `close()` pourrait réutiliser la boucle d'essais d'`abort()` ;
+  - une boucle sur toutes les actions liées dans le test unitaire de `belongs_to_page`.
 
 **Points connus, tels quels.**
 
@@ -1705,6 +1740,8 @@ d'ensemble d'une vraie fenêtre. Pour le voir :
 5. Redimensionner la fenêtre. Bon résultat : la zone de dessin suit la taille de la fenêtre.
 
 Le panneau d'arrêt (« Asciitect stopped. Unsaved changes are lost. » et le bouton « Reload »)
-ne peut pas être provoqué à la main. Sa capture est le fichier
+ne peut pas être provoqué à la main sans la console du navigateur : le banc le provoque (une
+allocation impossible, scénario « the program stops »), mais Mickaël ne le peut pas sans y
+taper du code. Sa capture est le fichier
 `docs/maquettes/sonde-web/2/captures/q2-p3-panic-frame.png`, qui n'existe que sur cette machine :
 le dossier `docs/maquettes/` n'est pas dans le dépôt.

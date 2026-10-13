@@ -674,9 +674,11 @@ produits sont identiques, à l'octet près, à ceux d'aujourd'hui.
 - Outils : `wasm-bindgen` en ligne de commande, à la version exacte du `Cargo.lock` ; Node 22
   ou plus récent et Edge pour le banc. Un outil absent ou de mauvaise version arrête la
   commande avec la marche à suivre.
-- Dépendances : `wasm-bindgen`, `wasm-bindgen-futures`, `web-sys`, `js-sys` et `log` (le
-  journal dans la console du navigateur), déclarées pour la cible web seulement. Toutes sont
-  déjà dans `Cargo.lock` : aucun paquet nouveau. Le programme Windows n'en reçoit aucune.
+- Dépendances : le premier plan en déclare quatre, `wasm-bindgen`, `wasm-bindgen-futures`,
+  `web-sys` et `log` (le journal dans la console du navigateur), pour la cible web seulement.
+  `js-sys` est disponible (déjà dans `Cargo.lock`) pour les plans suivants, s'ils en ont
+  besoin. Toutes sont déjà dans `Cargo.lock` : aucun paquet nouveau. Le programme Windows
+  n'en reçoit aucune.
 
 **Hors de ce morceau.** La mise en ligne, l'adresse de l'essai, la page et son bouton
 « Essayer » (morceau 5 c) ; le téléphone ; la copie de secours et « Your fonts » en ligne.
