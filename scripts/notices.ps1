@@ -1,4 +1,4 @@
-# Builds packaging/THIRD-PARTY-NOTICES.txt from what the Windows program embeds.
+# Builds packaging/THIRD-PARTY-NOTICES.txt from what the Windows program and the browser build embed.
 # With -Check, writes nothing and fails when the committed file is out of date.
 param([switch]$Check)
 $ErrorActionPreference = 'Stop'
@@ -128,21 +128,26 @@ foreach ($case in $cases) {
 }
 Push-Location $root
 try {
-    $metadata = cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect dependency licenses' }
+    # One list for the two programs that are published: a crate built into either is credited.
     $packages = @{}
-    $nodes = @{}
-    foreach ($package in $metadata.packages) { $packages[$package.id] = $package }
-    foreach ($node in $metadata.resolve.nodes) { $nodes[$node.id] = $node }
-    $entry = $metadata.packages | Where-Object { $_.name -eq 'asciitect_app' }
-    $queue = New-Object 'System.Collections.Generic.Queue[string]'
-    $queue.Enqueue($entry.id)
     $visited = New-Object 'System.Collections.Generic.HashSet[string]'
-    while ($queue.Count -gt 0) {
-        $id = $queue.Dequeue()
-        if (-not $visited.Add($id)) { continue }
-        foreach ($dep in $nodes[$id].deps) {
-            if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0) { $queue.Enqueue($dep.pkg) }
+    foreach ($platform in 'x86_64-pc-windows-msvc', 'wasm32-unknown-unknown') {
+        $metadata = cargo metadata --locked --format-version 1 --filter-platform $platform | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect dependency licenses' }
+        $nodes = @{}
+        foreach ($package in $metadata.packages) { $packages[$package.id] = $package }
+        foreach ($node in $metadata.resolve.nodes) { $nodes[$node.id] = $node }
+        $app = $metadata.packages | Where-Object { $_.name -eq 'asciitect_app' }
+        $queue = New-Object 'System.Collections.Generic.Queue[string]'
+        $queue.Enqueue($app.id)
+        $reached = New-Object 'System.Collections.Generic.HashSet[string]'
+        while ($queue.Count -gt 0) {
+            $id = $queue.Dequeue()
+            if (-not $reached.Add($id)) { continue }
+            [void]$visited.Add($id)
+            foreach ($dep in $nodes[$id].deps) {
+                if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0) { $queue.Enqueue($dep.pkg) }
+            }
         }
     }
     $text = New-Object Text.StringBuilder
@@ -152,7 +157,7 @@ try {
     [void]$text.Append("  Marcel Sondaar. Public domain. https://github.com/dhepper/font8x8`n")
     [void]$text.Append("- Default palette: Resurrect 64 by Kerrie Lake. Free to use.`n")
     [void]$text.Append("  https://lospec.com/palette-list/resurrect-64`n`n")
-    [void]$text.Append("Rust crates built into the Windows program`n")
+    [void]$text.Append("Rust crates built into the Windows program or into the browser build`n")
     # Ordinal order, so the file does not depend on the culture of the machine.
     $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($p in @($visited | ForEach-Object { $packages[$_] } | Where-Object { $_.source })) {
