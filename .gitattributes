@@ -7,3 +7,4 @@
 packaging/THIRD-PARTY-NOTICES.txt text eol=lf
 *.png binary
 *.ico binary
+*.patch text eol=lf

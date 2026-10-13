@@ -1,0 +1,479 @@
+diff --git a/crates/asciitect_io/src/import_font.rs b/crates/asciitect_io/src/import_font.rs
+index 6067f91..49cd4ad 100644
+--- a/crates/asciitect_io/src/import_font.rs
++++ b/crates/asciitect_io/src/import_font.rs
+@@ -2,11 +2,14 @@
+ //! INVARIANTS: Imports are pure; Unicode order and character-based IDs are deterministic.
+ 
+ use std::fmt;
++use std::sync::Arc;
+ 
+ use ab_glyph_rasterizer::{Rasterizer, point};
+ use asciitect_core::{Font, GlyphId, MAX_CELL_SIZE};
+ use ttf_parser::Face;
+ 
++use crate::job::{Job, Progress, Step};
++
+ mod outline;
+ use outline::Outline;
+ 
+@@ -74,45 +77,229 @@ impl std::error::Error for ImportError {}
+ /// Imports every mapped non-control Unicode character, including spaces, in codepoint order.
+ /// A collection uses its first face. Characters retain their advance-centered placement and
+ /// share a baseline; the line's ascent/descent box is centered vertically within the cell.
++/// The whole font at once: a loop over [`FontImportJob`].
+ pub fn import_ttf(bytes: &[u8], options: ImportOptions) -> Result<Font, ImportError> {
+-    let cells = 1..=MAX_CELL_SIZE;
+-    if !cells.contains(&options.cell_w)
+-        || !cells.contains(&options.cell_h)
+-        || !options.pixel_height.is_finite()
+-        || options.pixel_height <= 0.0
+-        || options.pixel_height > MAX_PIXEL_HEIGHT
+-        || options.threshold == 0
+-    {
+-        return Err(ImportError::InvalidOptions);
++    let mut job = FontImportJob::new(Arc::from(bytes), options)?;
++    loop {
++        if let Step::Done { output, .. } = job.step()? {
++            return Ok(output);
++        }
+     }
+-    if bytes.len() > MAX_IMPORT_BYTES {
+-        return Err(ImportError::FileTooLarge);
++}
++
++/// Characters looked up per step: the walk covers every Unicode scalar, whatever the font holds.
++const CODEPOINTS_PER_STEP: u32 = 16 * 1024;
++/// Glyphs drawn per step.
++const GLYPHS_PER_STEP: usize = 64;
++
++// Cost model, in the units of the GIF export (about 8 ns each, measured on the desktop in release):
++/// A codepoint looked up in the character map.
++const LOOKUP_COST: u64 = 7;
++/// A glyph drawn, whatever its size: the outline is read and a raster is allocated.
++const GLYPH_COST: u64 = 150;
++
++/// An import that advances one piece at a time: first the characters the font maps, a range of
++/// codepoints per step, then a pack of glyphs per step. The font stays parsed only for the
++/// length of a step. Dropping the job cancels it. The number of lookup steps is fixed, but
++/// the number of drawing steps is only known once the lookup is over: until then the total
++/// counts one drawing step, the least there can be.
++pub struct FontImportJob {
++    bytes: Arc<[u8]>,
++    options: ImportOptions,
++    codepoints_per_step: u32,
++    glyphs_per_step: usize,
++    state: ImportState,
++    progress: Progress,
++}
++
++enum ImportState {
++    Lookup(Lookup),
++    Draw(Box<Draw>),
++    Finished,
++}
++
++struct Lookup {
++    next: u32,
++    characters: Vec<(char, ttf_parser::GlyphId)>,
++}
++
++struct Draw {
++    characters: Vec<(char, ttf_parser::GlyphId)>,
++    next: usize,
++    font: Font,
++    budget: Budget,
++    scale: f32,
++    baseline: f32,
++}
++
++impl FontImportJob {
++    /// Checks the options and the file now, so a doomed import never starts.
++    pub fn new(bytes: Arc<[u8]>, options: ImportOptions) -> Result<Self, ImportError> {
++        let cells = 1..=MAX_CELL_SIZE;
++        if !cells.contains(&options.cell_w)
++            || !cells.contains(&options.cell_h)
++            || !options.pixel_height.is_finite()
++            || options.pixel_height <= 0.0
++            || options.pixel_height > MAX_PIXEL_HEIGHT
++            || options.threshold == 0
++        {
++            return Err(ImportError::InvalidOptions);
++        }
++        if bytes.len() > MAX_IMPORT_BYTES {
++            return Err(ImportError::FileTooLarge);
++        }
++        let source = Face::parse(&bytes, 0).map_err(|_| ImportError::InvalidFont)?;
++        if source.tables().glyf.is_none() && source.tables().cff.is_none() {
++            return Err(ImportError::InvalidFont);
++        }
++        Ok(Self {
++            bytes,
++            options,
++            codepoints_per_step: CODEPOINTS_PER_STEP,
++            glyphs_per_step: GLYPHS_PER_STEP,
++            state: ImportState::Lookup(Lookup {
++                next: 0,
++                characters: Vec::new(),
++            }),
++            progress: Progress {
++                done: 0,
++                total: lookup_steps(CODEPOINTS_PER_STEP) + 1,
++            },
++        })
+     }
+-    let source = Face::parse(bytes, 0).map_err(|_| ImportError::InvalidFont)?;
+-    if source.tables().glyf.is_none() && source.tables().cff.is_none() {
+-        return Err(ImportError::InvalidFont);
++
++    /// Changes how much one step covers; the result never depends on it.
++    #[cfg(test)]
++    pub(crate) fn with_step_sizes(mut self, codepoints: u32, glyphs: usize) -> Self {
++        self.codepoints_per_step = codepoints.max(1);
++        self.glyphs_per_step = glyphs.max(1);
++        self.progress = Progress {
++            done: 0,
++            total: lookup_steps(self.codepoints_per_step) + 1,
++        };
++        self
++    }
++
++    fn step_state(&mut self) -> Result<Step<Font>, ImportError> {
++        let source = Face::parse(&self.bytes, 0).map_err(|_| ImportError::InvalidFont)?;
++        let options = self.options;
++        match &mut self.state {
++            ImportState::Lookup(lookup) => {
++                let cmap = source.tables().cmap.ok_or(ImportError::NoCharacters)?;
++                if cmap.subtables.len() > MAX_CMAP_TABLES {
++                    return Err(ImportError::ResourceLimit);
++                }
++                let first = lookup.next;
++                let end = first
++                    .saturating_add(self.codepoints_per_step)
++                    .min(char::MAX as u32 + 1);
++                // WHY: Walking Unicode scalars bounds work even when a malformed cmap advertises
++                // billions of codepoints; iterating a library's cmap callback cannot stop early.
++                for ch in (first..end)
++                    .filter_map(char::from_u32)
++                    .filter(|ch| !ch.is_control())
++                {
++                    if let Some(id) = source.glyph_index(ch).filter(|id| id.0 != 0) {
++                        if id.0 >= source.number_of_glyphs() {
++                            return Err(ImportError::InvalidFont);
++                        }
++                        lookup.characters.push((ch, id));
++                        check_output_budget(lookup.characters.len(), options)?;
++                    }
++                }
++                lookup.next = end;
++                let cost = u64::from(end - first) * LOOKUP_COST;
++                if end <= char::MAX as u32 {
++                    return Ok(Step::Pending { cost });
++                }
++                check_output_budget(lookup.characters.len(), options)?;
++                let scale = options.pixel_height / f32::from(source.units_per_em());
++                let ascent = f32::from(source.ascender()) * scale;
++                let descent = f32::from(source.descender()) * scale;
++                let baseline = (options.cell_h as f32 - (ascent - descent)) / 2.0 + ascent;
++                let font = Font::new(options.cell_w, options.cell_h)
++                    .map_err(|_| ImportError::InvalidOptions)?;
++                let packs = lookup.characters.len().div_ceil(self.glyphs_per_step);
++                self.progress.total = lookup_steps(self.codepoints_per_step)
++                    + u32::try_from(packs).unwrap_or(u32::MAX);
++                self.state = ImportState::Draw(Box::new(Draw {
++                    characters: std::mem::take(&mut lookup.characters),
++                    next: 0,
++                    font,
++                    budget: Budget {
++                        pixels: MAX_RASTER_PIXELS,
++                        commands: MAX_TOTAL_COMMANDS,
++                    },
++                    scale,
++                    baseline,
++                }));
++                Ok(Step::Pending { cost })
++            }
++            ImportState::Draw(draw) => {
++                let end = draw
++                    .next
++                    .saturating_add(self.glyphs_per_step)
++                    .min(draw.characters.len());
++                let mut cost = 0u64;
++                for index in draw.next..end {
++                    let (ch, id) = draw.characters[index];
++                    let before = (draw.budget.pixels, draw.budget.commands);
++                    let bits = rasterize(
++                        &source,
++                        id,
++                        draw.scale,
++                        draw.baseline,
++                        options,
++                        &mut draw.budget,
++                    )?;
++                    draw.font
++                        .insert(GlyphId(ch as u32), Some(ch), bits)
++                        .map_err(|_| ImportError::InvalidFont)?;
++                    let pixels = u64::from(options.cell_w * options.cell_h)
++                        + (before.0 - draw.budget.pixels) as u64;
++                    cost += GLYPH_COST + pixels / 4 + (before.1 - draw.budget.commands) as u64;
++                }
++                draw.next = end;
++                if end < draw.characters.len() {
++                    return Ok(Step::Pending { cost });
++                }
++                let ImportState::Draw(draw) =
++                    std::mem::replace(&mut self.state, ImportState::Finished)
++                else {
++                    return Err(ImportError::InvalidFont);
++                };
++                Ok(Step::Done {
++                    cost,
++                    output: draw.font,
++                })
++            }
++            ImportState::Finished => Err(ImportError::InvalidFont),
++        }
+     }
+-    convert(&source, options)
+ }
+ 
+-fn convert(source: &Face<'_>, options: ImportOptions) -> Result<Font, ImportError> {
+-    let characters = characters(source, options)?;
+-    let scale = options.pixel_height / f32::from(source.units_per_em());
+-    let ascent = f32::from(source.ascender()) * scale;
+-    let descent = f32::from(source.descender()) * scale;
+-    let baseline = (options.cell_h as f32 - (ascent - descent)) / 2.0 + ascent;
+-    let mut font =
+-        Font::new(options.cell_w, options.cell_h).map_err(|_| ImportError::InvalidOptions)?;
+-    let mut budget = Budget {
+-        pixels: MAX_RASTER_PIXELS,
+-        commands: MAX_TOTAL_COMMANDS,
+-    };
+-    for (ch, id) in characters {
+-        let bits = rasterize(source, id, scale, baseline, options, &mut budget)?;
+-        font.insert(GlyphId(ch as u32), Some(ch), bits)
+-            .map_err(|_| ImportError::InvalidFont)?;
++impl Job for FontImportJob {
++    type Output = Font;
++    type Error = ImportError;
++
++    /// A range of codepoints looked up, or a pack of glyphs drawn. A failure ends the job.
++    fn step(&mut self) -> Result<Step<Font>, ImportError> {
++        let step = self.step_state();
++        match &step {
++            Ok(_) => self.progress.done += 1,
++            Err(_) => self.state = ImportState::Finished,
++        }
++        step
++    }
++
++    fn progress(&self) -> Progress {
++        self.progress
+     }
+-    Ok(font)
++}
++
++/// How many steps walk every Unicode scalar at `per_step` codepoints each.
++fn lookup_steps(per_step: u32) -> u32 {
++    (char::MAX as u32 + 1).div_ceil(per_step)
+ }
+ 
+ fn check_output_budget(count: usize, options: ImportOptions) -> Result<(), ImportError> {
+@@ -129,33 +316,6 @@ fn check_output_budget(count: usize, options: ImportOptions) -> Result<(), Impor
+     Ok(())
+ }
+ 
+-fn characters(
+-    source: &Face<'_>,
+-    options: ImportOptions,
+-) -> Result<Vec<(char, ttf_parser::GlyphId)>, ImportError> {
+-    let cmap = source.tables().cmap.ok_or(ImportError::NoCharacters)?;
+-    if cmap.subtables.len() > MAX_CMAP_TABLES {
+-        return Err(ImportError::ResourceLimit);
+-    }
+-    let mut characters = Vec::new();
+-    // WHY: Walking Unicode scalars bounds work even when a malformed cmap advertises
+-    // billions of codepoints; iterating a library's cmap callback cannot stop early.
+-    for ch in (0..=char::MAX as u32)
+-        .filter_map(char::from_u32)
+-        .filter(|ch| !ch.is_control())
+-    {
+-        if let Some(id) = source.glyph_index(ch).filter(|id| id.0 != 0) {
+-            if id.0 >= source.number_of_glyphs() {
+-                return Err(ImportError::InvalidFont);
+-            }
+-            characters.push((ch, id));
+-            check_output_budget(characters.len(), options)?;
+-        }
+-    }
+-    check_output_budget(characters.len(), options)?;
+-    Ok(characters)
+-}
+-
+ struct Budget {
+     pixels: usize,
+     commands: usize,
+@@ -329,6 +489,150 @@ mod tests {
+         assert!(space.bits().iter().all(|&ink| !ink));
+     }
+ 
++    /// FNV-1a, 64 bits: pins a file's text without a hashing dependency.
++    fn fnv1a(text: &str) -> u64 {
++        text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
++            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
++        })
++    }
++
++    #[test]
++    fn the_font_file_is_the_one_the_one_shot_import_used_to_write() {
++        // Read off the implementation that preceded FontImportJob.
++        for (cell_w, cell_h, pixel_height, threshold, hash) in [
++            (8, 16, 14.0, 128, 0x090a85fffc19e432),
++            (16, 24, 20.0, 128, 0xba33f4ebb10159e8),
++            (1, 1, 20.0, 1, 0x4cea9d50c1774a16),
++            (64, 64, 256.0, 255, 0x3d472e2a9c8cb596),
++        ] {
++            let font = import_ttf(
++                TEST_FONT,
++                ImportOptions {
++                    cell_w,
++                    cell_h,
++                    pixel_height,
++                    threshold,
++                },
++            )
++            .unwrap();
++            assert_eq!(font.glyphs().len(), 248);
++            assert_eq!(fnv1a(&write_font_file(&font)), hash, "{cell_w}x{cell_h}");
++        }
++    }
++
++    /// Runs a job to its end; returns the font and every step's cost.
++    fn run(job: &mut FontImportJob) -> (Font, Vec<u64>) {
++        let mut costs = Vec::new();
++        loop {
++            match job.step().unwrap() {
++                Step::Pending { cost } => costs.push(cost),
++                Step::Done { cost, output } => {
++                    costs.push(cost);
++                    return (output, costs);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn the_size_of_a_step_never_changes_the_font_and_the_total_cost_is_a_count() {
++        let whole = import_ttf(TEST_FONT, options()).unwrap();
++        let mut totals = Vec::new();
++        for (codepoints, glyphs) in [(1 << 20, usize::MAX), (4096, 1), (0x20000, 7), (65, 1000)] {
++            let mut job = FontImportJob::new(Arc::from(TEST_FONT), options())
++                .unwrap()
++                .with_step_sizes(codepoints, glyphs);
++            let (font, costs) = run(&mut job);
++            assert_eq!(font, whole, "{codepoints} codepoints, {glyphs} glyphs");
++            totals.push(costs.iter().sum::<u64>());
++        }
++        assert!(
++            totals.windows(2).all(|pair| pair[0] == pair[1]),
++            "pricing must not depend on how the work is cut: {totals:?}"
++        );
++        assert!(totals[0] > 0);
++    }
++
++    #[test]
++    fn progress_counts_every_step_and_learns_the_drawing_steps_when_the_lookup_ends() {
++        let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
++        let lookups = lookup_steps(CODEPOINTS_PER_STEP);
++        assert_eq!(lookups, 68);
++        // Until the lookup is over the total is a lower bound: the walk, and one drawing step.
++        assert_eq!(
++            job.progress(),
++            Progress {
++                done: 0,
++                total: lookups + 1
++            }
++        );
++        let mut seen = Vec::new();
++        loop {
++            let before = job.progress();
++            let finished = matches!(job.step().unwrap(), Step::Done { .. });
++            let after = job.progress();
++            assert_eq!(after.done, before.done + 1);
++            assert!(after.total >= before.total, "the total never shrinks");
++            seen.push(after);
++            if finished {
++                break;
++            }
++            assert!(
++                after.done < after.total,
++                "only the last step reaches the total"
++            );
++        }
++        let packs = 248usize.div_ceil(GLYPHS_PER_STEP) as u32;
++        let last = *seen.last().unwrap();
++        assert_eq!(last.total, lookups + packs);
++        assert_eq!(last.done, last.total);
++        // The total changes once, on the step that ends the lookup.
++        let changes = seen
++            .windows(2)
++            .filter(|pair| pair[0].total != pair[1].total)
++            .count();
++        assert_eq!(changes, 1);
++        assert_eq!(seen[lookups as usize - 1].total, lookups + packs);
++        assert_eq!(seen[lookups as usize - 2].total, lookups + 1);
++    }
++
++    #[test]
++    fn a_finished_or_failed_job_refuses_steps_and_a_dropped_one_leaves_nothing() {
++        let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
++        run(&mut job);
++        assert!(job.step().is_err());
++        let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
++        assert!(matches!(job.step().unwrap(), Step::Pending { .. }));
++        drop(job);
++        let broken = with_cmap_range(65, 65, u16::MAX as u32);
++        let mut job = FontImportJob::new(Arc::from(broken), options()).unwrap();
++        let error = loop {
++            match job.step() {
++                Ok(Step::Pending { .. }) => {}
++                Ok(Step::Done { .. }) => panic!("a glyph outside the font cannot import"),
++                Err(error) => break error,
++            }
++        };
++        assert_eq!(error, ImportError::InvalidFont);
++        assert!(job.step().is_err());
++    }
++
++    #[test]
++    fn a_doomed_import_is_refused_before_the_first_step() {
++        let bad = ImportOptions {
++            threshold: 0,
++            ..options()
++        };
++        assert!(matches!(
++            FontImportJob::new(Arc::from(TEST_FONT), bad),
++            Err(ImportError::InvalidOptions)
++        ));
++        assert!(matches!(
++            FontImportJob::new(Arc::from(&b"not a font"[..]), options()),
++            Err(ImportError::InvalidFont)
++        ));
++    }
++
+     #[test]
+     fn rejects_invalid_bytes_and_options_without_panicking() {
+         for data in [&[][..], b"not a font", &TEST_FONT[..24]] {
+diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
+index a7552fc..f8b7f53 100644
+--- a/crates/asciitect_io/src/lib.rs
++++ b/crates/asciitect_io/src/lib.rs
+@@ -19,7 +19,7 @@ pub use gif_export::{
+     GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
+ };
+ pub use import_font::{
+-    ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
++    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
+ };
+ pub use job::{Job, Progress, Step, advance};
+ pub use project::{read_project, write_project};

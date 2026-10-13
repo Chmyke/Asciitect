@@ -1,0 +1,1034 @@
+diff --git a/crates/asciitect_app/src/dialogs.rs b/crates/asciitect_app/src/dialogs.rs
+index c40bc3a..8df7901 100644
+--- a/crates/asciitect_app/src/dialogs.rs
++++ b/crates/asciitect_app/src/dialogs.rs
+@@ -255,7 +255,7 @@ fn export(
+             ui.weak(format!("{width} × {height} pixels"));
+             if *format == ExportFormat::Gif {
+                 gif.show(ui, *scale);
+-                gif.prepared_bytes().is_some()
++                gif.can_save()
+             } else {
+                 preview.show(ui, *scale);
+                 let fits = width * height <= asciitect_render::MAX_PIXELS;
+diff --git a/crates/asciitect_app/src/dialogs/gif_export.rs b/crates/asciitect_app/src/dialogs/gif_export.rs
+index cd1f232..78ca825 100644
+--- a/crates/asciitect_app/src/dialogs/gif_export.rs
++++ b/crates/asciitect_app/src/dialogs/gif_export.rs
+@@ -1,20 +1,14 @@
+-//! ROLE: Own a GIF export snapshot and serialize background preparation requests.
+-//! INVARIANTS: Only current settings can publish bytes; closing cancels pending work.
++//! ROLE: Own a GIF export snapshot and prepare it while the interface stays alive.
++//! INVARIANTS: Only current settings can publish bytes; closing or changing them drops the work.
+ 
+ use std::sync::Arc;
+-#[cfg(not(target_arch = "wasm32"))]
+-use std::sync::{
+-    atomic::{AtomicBool, Ordering},
+-    mpsc::{self, Receiver},
+-};
+ 
+ use asciitect_core::Document;
+-use asciitect_io::{GifOptions, gif_dimensions};
+-#[cfg(not(target_arch = "wasm32"))]
+-use asciitect_io::{GifPlayback, export_gif_cancellable};
++use asciitect_io::{GifExport, GifJob, GifOptions, GifPlayback, Job, Progress, Step};
+ use eframe::egui::{Context, Ui};
+ 
+ use super::gif_preview::GifPreview;
++use crate::work::{Pilot, Poll, Runner};
+ 
+ pub struct GifExportDialog {
+     pub looping: bool,
+@@ -23,8 +17,9 @@ pub struct GifExportDialog {
+     attempted: Option<GifOptions>,
+     ready: Option<Prepared>,
+     error: Option<String>,
+-    #[cfg(not(target_arch = "wasm32"))]
+-    worker: Option<Worker>,
++    /// The preparation of `wanted`: dropped as soon as the settings or the dialog change.
++    work: Option<Runner<Prepare>>,
++    pilot: Pilot,
+ }
+ 
+ struct Prepared {
+@@ -33,11 +28,74 @@ struct Prepared {
+     timing_adjusted: bool,
+ }
+ 
+-#[cfg(not(target_arch = "wasm32"))]
+-struct Worker {
+-    options: GifOptions,
+-    cancel: Arc<AtomicBool>,
+-    receiver: Receiver<Result<Prepared, String>>,
++/// The export, then the first image of its preview: one step more than the export.
++struct Prepare {
++    stage: Stage,
++    progress: Progress,
++}
++
++enum Stage {
++    Encode(GifJob),
++    Open(GifExport),
++    Finished,
++}
++
++impl Prepare {
++    fn new(job: GifJob) -> Self {
++        let total = job.progress().total + 1;
++        Self {
++            stage: Stage::Encode(job),
++            progress: Progress { done: 0, total },
++        }
++    }
++
++    fn step_stage(&mut self) -> Result<Step<Prepared>, String> {
++        match std::mem::replace(&mut self.stage, Stage::Finished) {
++            Stage::Encode(mut job) => match job.step().map_err(|error| error.to_string())? {
++                Step::Pending { cost } => {
++                    self.stage = Stage::Encode(job);
++                    Ok(Step::Pending { cost })
++                }
++                Step::Done { cost, output } => {
++                    self.stage = Stage::Open(output);
++                    Ok(Step::Pending { cost })
++                }
++            },
++            Stage::Open(encoded) => {
++                let bytes: Arc<[u8]> = Arc::from(encoded.bytes);
++                let mut playback =
++                    GifPlayback::new(bytes.clone()).map_err(|error| error.to_string())?;
++                playback.advance().map_err(|error| error.to_string())?;
++                // Decoding the first image costs about half a unit per pixel.
++                let image = playback.image();
++                let cost = u64::from(image.width) * u64::from(image.height) / 2;
++                Ok(Step::Done {
++                    cost,
++                    output: Prepared {
++                        bytes,
++                        preview: GifPreview::new(playback),
++                        timing_adjusted: encoded.timing_adjusted,
++                    },
++                })
++            }
++            Stage::Finished => Err("GIF preparation already finished".into()),
++        }
++    }
++}
++
++impl Job for Prepare {
++    type Output = Prepared;
++    type Error = String;
++
++    fn step(&mut self) -> Result<Step<Prepared>, String> {
++        let step = self.step_stage()?;
++        self.progress.done += 1;
++        Ok(step)
++    }
++
++    fn progress(&self) -> Progress {
++        self.progress
++    }
+ }
+ 
+ impl GifExportDialog {
+@@ -49,11 +107,16 @@ impl GifExportDialog {
+             attempted: None,
+             ready: None,
+             error: None,
+-            #[cfg(not(target_arch = "wasm32"))]
+-            worker: None,
++            work: None,
++            pilot: Pilot::default(),
+         }
+     }
+ 
++    /// How the next preparations advance. The bytes never depend on it.
++    pub fn set_pilot(&mut self, pilot: Pilot) {
++        self.pilot = pilot;
++    }
++
+     pub fn prepared_bytes(&self) -> Option<&[u8]> {
+         self.ready.as_ref().map(|ready| ready.bytes.as_ref())
+     }
+@@ -62,6 +125,11 @@ impl GifExportDialog {
+         self.ready.as_ref().map(|ready| ready.bytes.clone())
+     }
+ 
++    /// Files are written by the desktop app only (lot 5 brings them to the browser).
++    pub(super) fn can_save(&self) -> bool {
++        self.ready.is_some() && cfg!(not(target_arch = "wasm32"))
++    }
++
+     pub(super) fn show(&mut self, ui: &mut Ui, scale: u32) {
+         ui.checkbox(&mut self.looping, "Loop");
+         self.request(GifOptions {
+@@ -79,14 +147,16 @@ impl GifExportDialog {
+                 if ready.timing_adjusted {
+                     ui.label("Timing adjusted to GIF's 10 ms steps (minimum 10 ms).");
+                 }
++                if cfg!(target_arch = "wasm32") {
++                    ui.label("File export is available in the desktop app.");
++                }
+             }
+         }
+         if let Some(error) = &self.error {
+             ui.label(error);
+-        } else if self.ready.is_none() {
+-            ui.label("Preparing GIF…");
+-            ui.ctx()
+-                .request_repaint_after(std::time::Duration::from_millis(40));
++        } else if let Some(work) = &self.work {
++            let Progress { done, total } = work.progress();
++            ui.label(format!("Preparing GIF… {done} / {total}"));
+         }
+     }
+ 
+@@ -98,113 +168,100 @@ impl GifExportDialog {
+         self.attempted = None;
+         self.ready = None;
+         self.error = None;
+-        #[cfg(not(target_arch = "wasm32"))]
+-        if let Some(worker) = &self.worker {
+-            worker.cancel.store(true, Ordering::Relaxed);
+-        }
++        self.work = None;
+     }
+ 
+     pub(super) fn deactivate(&mut self) {
+         self.wanted = None;
+         self.ready = None;
+         self.attempted = None;
+-        #[cfg(not(target_arch = "wasm32"))]
+-        if let Some(worker) = &self.worker {
+-            worker.cancel.store(true, Ordering::Relaxed);
+-        }
++        self.work = None;
+     }
+ 
+-    #[cfg(not(target_arch = "wasm32"))]
+-    fn poll(&mut self, _ctx: &Context) {
+-        if let Some(worker) = &self.worker {
+-            match worker.receiver.try_recv() {
+-                Ok(result) => {
+-                    if self.wanted == Some(worker.options) && !worker.cancel.load(Ordering::Relaxed)
+-                    {
+-                        match result {
+-                            Ok(ready) => self.ready = Some(ready),
+-                            Err(error) => self.error = Some(error),
+-                        }
+-                    }
+-                    self.worker = None;
+-                }
+-                Err(mpsc::TryRecvError::Empty) => return,
+-                Err(mpsc::TryRecvError::Disconnected) => {
+-                    self.worker = None;
+-                    self.error = Some("GIF preparation could not finish.".into());
+-                }
+-            }
+-        }
++    /// Makes the work of the wanted settings when they first appear, and takes no step in that
++    /// frame, so a value dragged across many settings runs nothing; then looks at how it is doing.
++    fn poll(&mut self, ctx: &Context) {
+         let Some(options) = self.wanted else {
+             return;
+         };
+-        if self.attempted == Some(options) {
++        if self.attempted != Some(options) {
++            self.attempted = Some(options);
++            match GifJob::new(self.doc.clone(), options) {
++                Ok(job) => match Runner::start(Prepare::new(job), self.pilot) {
++                    Ok(work) => {
++                        self.work = Some(work);
++                        ctx.request_repaint();
++                    }
++                    Err(error) => self.error = Some(format!("Could not start GIF export: {error}")),
++                },
++                Err(error) => self.error = Some(error.to_string()),
++            }
+             return;
+         }
+-        self.attempted = Some(options);
+-        if let Err(error) = gif_dimensions(&self.doc, options.scale) {
+-            self.error = Some(error.to_string());
++        let Some(work) = &mut self.work else {
+             return;
+-        }
+-        let doc = self.doc.clone();
+-        let cancel = Arc::new(AtomicBool::new(false));
+-        let cancelled = cancel.clone();
+-        let (sender, receiver) = mpsc::channel();
+-        match std::thread::Builder::new()
+-            .name("gif-export".into())
+-            .spawn(move || {
+-                let result = prepare(&doc, options, &cancelled);
+-                let _ = sender.send(result);
+-            }) {
+-            Ok(_) => {
+-                self.worker = Some(Worker {
+-                    options,
+-                    cancel,
+-                    receiver,
+-                })
++        };
++        match work.poll(ctx) {
++            Poll::Running => {}
++            Poll::Done(ready) => {
++                self.ready = Some(ready);
++                self.work = None;
++            }
++            Poll::Failed(error) => {
++                self.error = Some(error);
++                self.work = None;
++            }
++            Poll::Lost => {
++                self.error = Some("GIF preparation could not finish.".into());
++                self.work = None;
+             }
+-            Err(error) => self.error = Some(format!("Could not start GIF export: {error}")),
+         }
+     }
++}
+ 
+-    #[cfg(target_arch = "wasm32")]
+-    fn poll(&mut self, _ctx: &Context) {
+-        if let Some(options) = self.wanted {
+-            self.attempted = Some(options);
+-            self.error = Some(match gif_dimensions(&self.doc, options.scale) {
+-                Err(error) => error.to_string(),
+-                Ok(_) => "File export is available in the desktop app.".into(),
+-            });
++#[cfg(all(test, not(target_arch = "wasm32")))]
++mod tests {
++    use super::*;
++    use crate::work::FRAME_BUDGET;
++
++    fn animation() -> Document {
++        let mut doc = Document::new(3, 1, asciitect_core::Font::new(1, 1).unwrap()).unwrap();
++        doc.add_frame(125);
++        for (frame, x, color) in [(0, 0, 1), (1, 2, 2)] {
++            doc.cel_mut(0, frame).unwrap().set(
++                x,
++                0,
++                asciitect_core::Cell {
++                    ink: None,
++                    bg: Some(asciitect_core::ColorId(color)),
++                },
++            );
+         }
++        doc
+     }
+-}
+ 
+-#[cfg(not(target_arch = "wasm32"))]
+-fn prepare(doc: &Document, options: GifOptions, cancel: &AtomicBool) -> Result<Prepared, String> {
+-    let encoded = export_gif_cancellable(doc, options, || cancel.load(Ordering::Relaxed))
+-        .map_err(|error| error.to_string())?;
+-    let bytes: Arc<[u8]> = Arc::from(encoded.bytes);
+-    let mut playback = GifPlayback::new(bytes.clone()).map_err(|error| error.to_string())?;
+-    playback.advance().map_err(|error| error.to_string())?;
+-    Ok(Prepared {
+-        bytes,
+-        preview: GifPreview::new(playback),
+-        timing_adjusted: encoded.timing_adjusted,
+-    })
+-}
++    /// A dialog that runs its work in the frames, `budget` units at a time.
++    fn in_frames(doc: &Document, budget: u64) -> GifExportDialog {
++        let mut dialog = GifExportDialog::new(doc);
++        dialog.set_pilot(Pilot::InFrame { budget });
++        dialog
++    }
+ 
+-impl Drop for GifExportDialog {
+-    fn drop(&mut self) {
+-        #[cfg(not(target_arch = "wasm32"))]
+-        if let Some(worker) = &self.worker {
+-            worker.cancel.store(true, Ordering::Relaxed);
++    /// Frames until the dialog holds bytes; the budget is the only pace.
++    fn frames_until_ready(dialog: &mut GifExportDialog, limit: usize) -> usize {
++        let ctx = Context::default();
++        for frame in 1..=limit {
++            dialog.poll(&ctx);
++            if dialog.prepared_bytes().is_some() {
++                return frame;
++            }
+         }
++        panic!("GIF preparation did not finish in {limit} frames");
+     }
+-}
+ 
+-#[cfg(all(test, not(target_arch = "wasm32")))]
+-mod tests {
+-    use super::*;
++    fn settings(scale: u32, looping: bool) -> GifOptions {
++        GifOptions { scale, looping }
++    }
+ 
+     #[test]
+     fn changing_settings_and_returning_to_the_original_cannot_publish_stale_work() {
+@@ -241,4 +298,148 @@ mod tests {
+         });
+         assert!(dialog.prepared_bytes().is_none());
+     }
++
++    #[test]
++    fn in_frames_changing_settings_and_returning_to_the_original_cannot_publish_stale_work() {
++        let doc = Document::new(2, 1, asciitect_core::Font::new(1, 1).unwrap()).unwrap();
++        let mut dialog = in_frames(&doc, 1);
++        let original = settings(1, true);
++        let ctx = Context::default();
++        dialog.request(original);
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        assert!(dialog.work.is_some());
++        dialog.request(settings(2, false));
++        assert!(dialog.prepared_bytes().is_none());
++        assert!(dialog.work.is_none(), "the old work is dropped at once");
++        dialog.request(original);
++        frames_until_ready(&mut dialog, 50);
++        let bytes = dialog
++            .bytes()
++            .expect("latest settings must finish even after returning to the original");
++        let mut playback = GifPlayback::new(bytes).unwrap();
++        playback.advance().unwrap();
++        assert_eq!(playback.image().width, 2);
++        assert!(playback.looping());
++        dialog.request(settings(3, false));
++        assert!(dialog.prepared_bytes().is_none());
++    }
++
++    #[test]
++    fn the_budget_sets_the_number_of_frames_never_the_bytes() {
++        let doc = animation();
++        let mut results = Vec::new();
++        for budget in [1, FRAME_BUDGET, u64::MAX] {
++            let mut dialog = in_frames(&doc, budget);
++            dialog.request(settings(4, true));
++            let frames = frames_until_ready(&mut dialog, 100);
++            results.push((frames, dialog.prepared_bytes().unwrap().to_vec()));
++        }
++        assert_eq!(results[0].1, results[1].1);
++        assert_eq!(results[1].1, results[2].1);
++        // One frame to make the work, then one step per frame (2 scans, 2 encodings, the last
++        // write, the preview) at a budget of 1; all of it in the next frame at a budget that
++        // covers it.
++        assert_eq!(results[0].0, 1 + 6);
++        assert_eq!(results[1].0, 2);
++        assert_eq!(results[2].0, 2);
++        let direct = asciitect_io::export_gif(&doc, settings(4, true)).unwrap();
++        assert_eq!(results[0].1, direct.bytes);
++    }
++
++    #[test]
++    fn a_new_setting_restarts_from_that_setting_and_a_dragged_value_starts_nothing() {
++        let doc = animation();
++        let mut dialog = in_frames(&doc, 1);
++        let ctx = Context::default();
++        for scale in 1..=5 {
++            dialog.request(settings(scale, true));
++            dialog.poll(&ctx);
++        }
++        // Five values in five frames: each frame only made its work, none took a step.
++        assert!(dialog.prepared_bytes().is_none());
++        assert_eq!(
++            dialog.work.as_ref().map(|work| work.progress().done),
++            Some(0)
++        );
++        frames_until_ready(&mut dialog, 50);
++        let mut playback = GifPlayback::new(dialog.bytes().unwrap()).unwrap();
++        playback.advance().unwrap();
++        assert_eq!(playback.image().width, 15, "3 cells at scale 5");
++        // A change in the middle of the work leaves nothing of the old one.
++        dialog.request(settings(2, true));
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        assert!(dialog.work.is_some());
++        dialog.request(settings(3, true));
++        assert!(dialog.work.is_none() && dialog.prepared_bytes().is_none());
++        frames_until_ready(&mut dialog, 50);
++        let mut playback = GifPlayback::new(dialog.bytes().unwrap()).unwrap();
++        playback.advance().unwrap();
++        assert_eq!(playback.image().width, 9);
++    }
++
++    #[test]
++    fn closing_in_the_middle_leaves_nothing_running_or_holding_the_drawing() {
++        let doc = animation();
++        let mut dialog = in_frames(&doc, 1);
++        let ctx = Context::default();
++        let holder = Arc::downgrade(&dialog.doc);
++        dialog.request(settings(1, true));
++        for _ in 0..3 {
++            dialog.poll(&ctx);
++        }
++        assert!(dialog.work.is_some());
++        dialog.deactivate();
++        assert!(dialog.work.is_none() && dialog.prepared_bytes().is_none());
++        assert_eq!(Arc::strong_count(&dialog.doc), 1);
++        dialog.poll(&ctx);
++        assert!(dialog.work.is_none(), "a deactivated dialog starts nothing");
++        dialog.request(settings(1, true));
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        assert!(dialog.work.is_some());
++        drop(dialog);
++        assert!(
++            holder.upgrade().is_none(),
++            "no thread keeps the drawing alive"
++        );
++    }
++
++    #[test]
++    fn closing_while_a_worker_runs_publishes_nothing_and_the_worker_lets_go_of_the_drawing() {
++        let doc = animation();
++        let mut dialog = GifExportDialog::new(&doc);
++        let ctx = Context::default();
++        let holder = Arc::downgrade(&dialog.doc);
++        dialog.request(settings(1, true));
++        dialog.poll(&ctx);
++        dialog.poll(&ctx);
++        assert!(dialog.work.is_some() || dialog.prepared_bytes().is_some());
++        dialog.deactivate();
++        assert!(dialog.work.is_none() && dialog.prepared_bytes().is_none());
++        dialog.poll(&ctx);
++        assert!(dialog.prepared_bytes().is_none() && dialog.work.is_none());
++        drop(dialog);
++        let start = std::time::Instant::now();
++        while holder.upgrade().is_some() {
++            assert!(
++                start.elapsed() < std::time::Duration::from_secs(20),
++                "the worker kept the drawing"
++            );
++            std::thread::sleep(std::time::Duration::from_millis(1));
++        }
++    }
++
++    #[test]
++    fn a_size_the_format_cannot_hold_is_reported_without_starting_anything() {
++        let doc = Document::new(1024, 1, asciitect_core::Font::new(64, 1).unwrap()).unwrap();
++        let mut dialog = GifExportDialog::new(&doc);
++        dialog.request(settings(1, true));
++        dialog.poll(&Context::default());
++        assert!(dialog.work.is_none());
++        assert!(dialog.error.as_deref().is_some_and(|e| e.contains("large")));
++    }
+ }
+diff --git a/crates/asciitect_app/src/dialogs/gif_preview.rs b/crates/asciitect_app/src/dialogs/gif_preview.rs
+index eb01ef8..de1da97 100644
+--- a/crates/asciitect_app/src/dialogs/gif_preview.rs
++++ b/crates/asciitect_app/src/dialogs/gif_preview.rs
+@@ -15,7 +15,6 @@ pub(super) struct GifPreview {
+ }
+ 
+ impl GifPreview {
+-    #[cfg(not(target_arch = "wasm32"))]
+     pub fn new(playback: GifPlayback) -> Self {
+         Self {
+             playback,
+diff --git a/crates/asciitect_app/tests/gif_export.rs b/crates/asciitect_app/tests/gif_export.rs
+index c19aa30..350f42c 100644
+--- a/crates/asciitect_app/tests/gif_export.rs
++++ b/crates/asciitect_app/tests/gif_export.rs
+@@ -201,3 +201,333 @@ fn gif_controls_fit_the_smallest_window_and_new_settings_replace_the_bytes() {
+     window.run_steps(2);
+     assert!(window.query_by_label("PNG preview").is_some());
+ }
++
++// ---- The same dialog with the work advanced between two displays, as in the browser. ----
++//
++// The tests above run the default pilot of the platform: on the desktop, a worker thread. The
++// ones below force `Pilot::InFrame` so that the path the browser takes is replayed here, and
++// their frame counts do not depend on the speed of the machine.
++
++use asciitect_app::work::{FRAME_BUDGET, Pilot};
++
++/// Interface frames after which a preparation of the tests' small drawings must be over, at
++/// any budget: a budget of one unit takes one frame per step, and a drawing has fewer than ten.
++const READY_FRAMES: usize = 30;
++
++/// Runs interface frames until the dialog holds the bytes and returns how many it took: the
++/// budget is the only thing that decides.
++fn frames_until_ready(window: &mut Window, limit: usize) -> usize {
++    for frame in 1..=limit {
++        window.step();
++        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
++            && gif.prepared_bytes().is_some()
++        {
++            return frame;
++        }
++    }
++    panic!("GIF preparation did not finish in {limit} frames");
++}
++
++/// The window on the GIF page of the export dialog, working `budget` units per frame.
++fn in_frames_window(doc: Document, budget: u64) -> Window {
++    let mut app = App::new();
++    app.editor = Editor::new(doc);
++    let mut window = window_of(app);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    if let Some(Dialog::Export { gif, .. }) = &mut window.state_mut().dialog {
++        gif.set_pilot(Pilot::InFrame { budget });
++    }
++    window.get_by_label("GIF").click();
++    window
++}
++
++/// The bytes the dialog holds.
++fn prepared(window: &Window) -> Vec<u8> {
++    let Some(Dialog::Export { gif, .. }) = &window.state().dialog else {
++        panic!("the export dialog is closed");
++    };
++    gif.prepared_bytes().expect("bytes are ready").to_vec()
++}
++
++/// The `done` of the "Preparing GIF… done / total" text on screen, if it shows that total.
++fn shown_done(window: &Window, total: u32) -> Option<u32> {
++    (0..=total).find(|done| {
++        window
++            .query_by_label(&format!("Preparing GIF… {done} / {total}"))
++            .is_some()
++    })
++}
++
++/// A drawing that takes several frames at the normal budget: 8 images of 320 x 160 pixels at
++/// the dialog's scale of 4, each written image costing about 1 000 000 units.
++fn large_animation() -> Document {
++    let mut doc = Document::new(40, 20, Font::new(8, 8).unwrap()).unwrap();
++    for frame in 1..8 {
++        doc.add_frame(100 + 10 * frame);
++    }
++    for frame in 0..8 {
++        doc.cel_mut(0, frame as usize).unwrap().set(
++            frame,
++            frame,
++            Cell {
++                ink: None,
++                bg: Some(ColorId(1 + frame as u32 % 3)),
++            },
++        );
++    }
++    doc
++}
++
++#[test]
++fn in_frames_the_pace_of_the_work_sets_the_number_of_frames_and_never_the_bytes() {
++    let mut frames = Vec::new();
++    let mut files = Vec::new();
++    for budget in [1, FRAME_BUDGET, u64::MAX] {
++        let mut window = in_frames_window(animation(), budget);
++        frames.push(frames_until_ready(&mut window, READY_FRAMES));
++        files.push(prepared(&window));
++    }
++    assert_eq!(files[0], files[1]);
++    assert_eq!(files[1], files[2]);
++    let direct = asciitect_io::export_gif(
++        &animation(),
++        asciitect_io::GifOptions {
++            scale: 4,
++            looping: true,
++        },
++    )
++    .unwrap();
++    assert_eq!(files[0], direct.bytes);
++    // At one unit a frame the work takes one frame per step (2 scans, 2 encodings, the last
++    // write and the preview); a normal or an unlimited budget does them all in one frame.
++    assert_eq!(frames[0], frames[1] + 5, "{frames:?}");
++    assert_eq!(frames[1], frames[2], "{frames:?}");
++}
++
++#[test]
++fn in_frames_a_larger_drawing_takes_a_number_of_frames_that_only_the_budget_decides() {
++    let mut runs = Vec::new();
++    for budget in [1, FRAME_BUDGET, FRAME_BUDGET, 10 * FRAME_BUDGET, u64::MAX] {
++        let mut window = in_frames_window(large_animation(), budget);
++        let frames = frames_until_ready(&mut window, 100);
++        runs.push((budget, frames, prepared(&window)));
++    }
++    // The same budget gives the same number of frames, and every budget the same file.
++    assert_eq!(runs[1].1, runs[2].1, "same budget, same frames");
++    assert!(runs.iter().all(|run| run.2 == runs[0].2));
++    // More budget never takes more frames, and these budgets are not all alike.
++    assert!(runs[0].1 > runs[1].1 && runs[1].1 > runs[3].1 && runs[3].1 >= runs[4].1);
++    assert_eq!(
++        runs[4].1, 2,
++        "a budget nothing can exceed: the settings, then everything"
++    );
++}
++
++#[test]
++fn in_frames_the_progress_on_screen_climbs_one_step_a_frame_to_the_last_step() {
++    // 2 images: 2 scans, 2 encodings, the last write, and the preview: 6 steps in all.
++    let mut window = in_frames_window(animation(), 1);
++    let mut shown = Vec::new();
++    for _ in 0..READY_FRAMES {
++        window.step();
++        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
++            && gif.prepared_bytes().is_some()
++        {
++            break;
++        }
++        // One text at a time: the bare one, then the one with the numbers.
++        assert_eq!(
++            window.query_all_by_label_contains("Preparing GIF…").count(),
++            1
++        );
++        shown.push(shown_done(&window, 6));
++    }
++    // The frame that makes the work shows 0; each next frame runs one step more.
++    assert_eq!(
++        shown,
++        [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)],
++        "the last step hands the preview over, so the text gives way to it"
++    );
++    assert!(window.query_by_label_contains("Preparing GIF…").is_none());
++    assert!(window.query_by_label("Export").is_some());
++}
++
++#[test]
++fn in_frames_the_progress_never_goes_back_and_its_total_is_the_same_all_along() {
++    let mut window = in_frames_window(large_animation(), FRAME_BUDGET);
++    // 8 images: 8 scans, 8 encodings, the last write, the preview.
++    let total = 2 * 8 + 1 + 1;
++    let mut last = 0;
++    let mut seen = 0;
++    for _ in 0..100 {
++        window.step();
++        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
++            && gif.prepared_bytes().is_some()
++        {
++            break;
++        }
++        if let Some(done) = shown_done(&window, total) {
++            assert!(done >= last, "{done} after {last}");
++            assert!(done < total);
++            last = done;
++            seen += 1;
++        } else {
++            assert!(
++                window.query_by_label("Preparing GIF…").is_some(),
++                "a total other than {total} on screen"
++            );
++        }
++    }
++    assert!(
++        seen >= 2,
++        "a drawing this large is not prepared in one frame"
++    );
++    assert!(
++        last >= total - 3,
++        "the last numbers shown were close to the end: {last}"
++    );
++}
++
++#[test]
++fn in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_setting() {
++    let mut window = in_frames_window(animation(), 1);
++    window.run_steps(3);
++    assert!(window.query_by_label_contains("Preparing GIF…").is_some());
++    if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
++        *scale = 2;
++    }
++    window.step();
++    assert!(
++        window.query_by_label("Preparing GIF… 0 / 6").is_some(),
++        "nothing of the old setting may be shown as ready, and the count starts over"
++    );
++    frames_until_ready(&mut window, READY_FRAMES);
++    let mut playback = GifPlayback::new(Arc::from(prepared(&window))).unwrap();
++    playback.advance().unwrap();
++    assert_eq!(playback.image().width, 6, "3 cells at the new scale of 2");
++}
++
++#[test]
++fn in_frames_closing_the_dialog_in_the_middle_of_the_work_leaves_nothing_to_finish() {
++    let mut window = in_frames_window(animation(), 1);
++    window.run_steps(3);
++    assert!(window.query_by_label_contains("Preparing GIF…").is_some());
++    window.get_by_label("Cancel").click();
++    // `run` fails if the window still asks for frames after 60 of them.
++    window.run();
++    assert!(window.state().dialog.is_none());
++    window.run_steps(5);
++    assert!(window.state().dialog.is_none());
++}
++
++#[test]
++fn in_frames_export_saves_exactly_the_bytes_that_were_previewed() {
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("animation.gif");
++    let mut app = App::new();
++    app.editor = Editor::new(animation());
++    app.picker = Box::new(Destination(path.clone()));
++    let mut window = window_of(app);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    if let Some(Dialog::Export { gif, .. }) = &mut window.state_mut().dialog {
++        gif.set_pilot(Pilot::InFrame { budget: 1 });
++    }
++    window.get_by_label("GIF").click();
++    window.run_steps(2);
++    assert!(
++        window.get_by_label("Export").accesskit_node().is_disabled(),
++        "nothing to save before the end"
++    );
++    frames_until_ready(&mut window, READY_FRAMES);
++    window.step();
++    let previewed = prepared(&window);
++    window.get_by_label("Export").click();
++    window.step();
++    assert_eq!(std::fs::read(&path).unwrap(), previewed);
++}
++
++#[test]
++fn in_frames_unrepresentable_colors_show_an_error_and_disable_export() {
++    use asciitect_core::{Palette, Rgb};
++    let mut doc = Document::new(257, 1, Font::new(1, 1).unwrap()).unwrap();
++    doc.palette = Palette::from_colors(
++        (0..257u16)
++            .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
++            .collect(),
++    );
++    for x in 0..257 {
++        doc.cel_mut(0, 0).unwrap().set(
++            x,
++            0,
++            Cell {
++                ink: None,
++                bg: Some(ColorId(x as u32)),
++            },
++        );
++    }
++    let mut window = in_frames_window(doc, 1);
++    let message = "GIF: too many colors for exact export: at most 256 colors per image";
++    let mut frames = 0;
++    while window.query_by_label(message).is_none() {
++        frames += 1;
++        assert!(frames <= READY_FRAMES, "missing color error");
++        window.step();
++    }
++    assert!(window.get_by_label("Export").accesskit_node().is_disabled());
++    // The failure ends the work: the window goes idle.
++    window.run();
++}
++
++#[test]
++fn a_worker_and_the_frames_prepare_the_same_bytes() {
++    let mut window = in_frames_window(large_animation(), 1);
++    let expected = {
++        frames_until_ready(&mut window, 100);
++        prepared(&window)
++    };
++    let mut app = App::new();
++    app.editor = Editor::new(large_animation());
++    let mut window = window_of(app);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    window.get_by_label("GIF").click();
++    // The worker does not wait for frames: whatever the interface draws, it ends.
++    let deadline = Instant::now() + Duration::from_secs(60);
++    loop {
++        window.step();
++        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog {
++            if gif.prepared_bytes().is_some() {
++                break;
++            }
++            // While the worker runs the text is there, bare or with the total of the work.
++            assert!(
++                shown_done(&window, 18).is_some()
++                    || window.query_by_label("Preparing GIF…").is_some(),
++                "neither the bare text nor a count out of 18"
++            );
++        }
++        assert!(Instant::now() < deadline, "the worker did not finish");
++        std::thread::sleep(Duration::from_millis(2));
++    }
++    assert_eq!(prepared(&window), expected);
++}
++
++#[test]
++fn closing_the_dialog_while_a_worker_runs_leaves_the_window_idle() {
++    let mut app = App::new();
++    app.editor = Editor::new(large_animation());
++    let mut window = window_of(app);
++    window.state_mut().perform(Action::Export);
++    window.run();
++    window.get_by_label("GIF").click();
++    window.run_steps(3);
++    window.get_by_label("Cancel").click();
++    // `run` fails if the window still asks for frames after 60 of them.
++    window.run();
++    assert!(window.state().dialog.is_none());
++    std::thread::sleep(Duration::from_millis(50));
++    window.run_steps(3);
++    assert!(window.state().dialog.is_none());
++}
+diff --git a/crates/asciitect_io/src/gif_export.rs b/crates/asciitect_io/src/gif_export.rs
+index 496a70e..f59c9b2 100644
+--- a/crates/asciitect_io/src/gif_export.rs
++++ b/crates/asciitect_io/src/gif_export.rs
+@@ -57,22 +57,6 @@ pub fn export_gif(doc: &Document, options: GifOptions) -> Result<GifExport, GifE
+     }
+ }
+ 
+-/// Like [`export_gif`], asking `cancelled` before every step and once before the result.
+-pub fn export_gif_cancellable(
+-    doc: &Document,
+-    options: GifOptions,
+-    cancelled: impl Fn() -> bool,
+-) -> Result<GifExport, GifError> {
+-    let mut job = GifJob::new(Arc::new(doc.clone()), options)?;
+-    loop {
+-        check_cancel(&cancelled)?;
+-        if let Step::Done { output, .. } = job.step()? {
+-            check_cancel(&cancelled)?;
+-            return Ok(output);
+-        }
+-    }
+-}
+-
+ /// An export that advances one piece at a time: a scan of each image for its colors, then an
+ /// encoding of each image, then the last write: 2 N + 1 steps for N images, known from the start.
+ /// Dropping the job cancels it.
+@@ -299,14 +283,6 @@ fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
+     render_frame(doc, index, 1).ok_or_else(|| codec("could not render frame"))
+ }
+ 
+-fn check_cancel(cancelled: &impl Fn() -> bool) -> Result<(), GifError> {
+-    if cancelled() {
+-        Err(codec("export cancelled"))
+-    } else {
+-        Ok(())
+-    }
+-}
+-
+ struct BoundedWriter {
+     bytes: Vec<u8>,
+ }
+diff --git a/crates/asciitect_io/src/lib.rs b/crates/asciitect_io/src/lib.rs
+index f8b7f53..ba084f6 100644
+--- a/crates/asciitect_io/src/lib.rs
++++ b/crates/asciitect_io/src/lib.rs
+@@ -16,10 +16,11 @@ pub use export::{ExportError, encode_png, export_png};
+ pub use export_text::{TextExport, export_text};
+ pub use fontfile::{read_font_file, write_font_file};
+ pub use gif_export::{
+-    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable, gif_dimensions,
++    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, gif_dimensions,
+ };
+ pub use import_font::{
+-    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS, MAX_PIXEL_HEIGHT, import_ttf,
++    FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,
++    MAX_PIXEL_HEIGHT, import_ttf,
+ };
+ pub use job::{Job, Progress, Step, advance};
+ pub use project::{read_project, write_project};
+diff --git a/crates/asciitect_io/tests/gif_export.rs b/crates/asciitect_io/tests/gif_export.rs
+index ffd2f49..1bdb610 100644
+--- a/crates/asciitect_io/tests/gif_export.rs
++++ b/crates/asciitect_io/tests/gif_export.rs
+@@ -1,7 +1,7 @@
+ use std::sync::Arc;
+ 
+ use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
+-use asciitect_io::{GifOptions, GifPlayback, export_gif};
++use asciitect_io::{GifJob, GifOptions, GifPlayback, Job, Step, export_gif};
+ use asciitect_render::render_frame;
+ 
+ fn drawing() -> Document {
+@@ -230,47 +230,57 @@ fn sparse_opaque_changes_are_encoded_as_smaller_rectangles() {
+ }
+ 
+ #[test]
+-fn cancelled_work_and_oversized_images_fail_before_encoding() {
+-    let error = asciitect_io::export_gif_cancellable(
+-        &drawing(),
+-        GifOptions {
+-            scale: 1,
+-            looping: true,
+-        },
+-        || true,
+-    )
+-    .unwrap_err();
+-    assert!(error.to_string().contains("cancelled"));
++fn an_abandoned_export_holds_nothing_and_oversized_images_fail_before_encoding() {
++    // Cancelling is dropping the job: before its first step it has done nothing.
++    let doc = Arc::new(drawing());
++    let options = GifOptions {
++        scale: 1,
++        looping: true,
++    };
++    let job = GifJob::new(doc.clone(), options).unwrap();
++    drop(job);
++    assert_eq!(Arc::strong_count(&doc), 1);
+     let doc = Document::new(1024, 1, Font::new(64, 1).unwrap()).unwrap();
++    let options = GifOptions {
++        scale: 1,
++        looping: false,
++    };
+     assert!(
+-        export_gif(
+-            &doc,
+-            GifOptions {
+-                scale: 1,
+-                looping: false
+-            }
+-        )
+-        .unwrap_err()
+-        .to_string()
+-        .contains("large")
++        GifJob::new(Arc::new(doc.clone()), options)
++            .err()
++            .is_some_and(|error| error.to_string().contains("large"))
++    );
++    assert!(
++        export_gif(&doc, options)
++            .unwrap_err()
++            .to_string()
++            .contains("large")
+     );
+ }
+ 
+ #[test]
+-fn cancelling_after_encoding_starts_returns_an_error_without_panicking() {
+-    let checks = std::cell::Cell::new(0);
+-    let result = asciitect_io::export_gif_cancellable(
+-        &drawing(),
+-        GifOptions {
+-            scale: 1,
+-            looping: true,
+-        },
+-        || {
+-            checks.set(checks.get() + 1);
+-            checks.get() > 5
+-        },
+-    );
+-    assert!(result.unwrap_err().to_string().contains("cancelled"));
++fn abandoning_an_export_once_encoding_has_started_neither_panics_nor_holds_the_drawing() {
++    let doc = Arc::new(drawing());
++    let options = GifOptions {
++        scale: 1,
++        looping: true,
++    };
++    let mut job = GifJob::new(doc.clone(), options).unwrap();
++    // The scan of the two images, then the first encoding step: the encoder exists and has
++    // written its header.
++    while job.progress().done <= 2 {
++        assert!(matches!(job.step().unwrap(), Step::Pending { .. }));
++    }
++    drop(job);
++    assert_eq!(Arc::strong_count(&doc), 1);
++    // Nothing of the abandoned work leaks into the next export of the same drawing.
++    let mut again = GifJob::new(doc.clone(), options).unwrap();
++    let bytes = loop {
++        if let Step::Done { output, .. } = again.step().unwrap() {
++            break output.bytes;
++        }
++    };
++    assert_eq!(bytes, export_gif(&doc, options).unwrap().bytes);
+ }
+ 
+ #[test]

@@ -633,11 +633,35 @@ moins d'une seconde avant de fermer l'onglet est perdu.
 
 **Calculs longs.** Le navigateur n'offre pas de travail en arrière-plan à une page simple.
 L'export GIF et l'import TTF deviennent des calculs pas à pas (une image de l'animation, un
-paquet de glyphes), avancés par l'interface entre deux affichages dans une durée bornée.
-Changer un réglage ou fermer le dialogue arrête le calcul au pas suivant. Le bureau passe au
-même mécanisme, qui remplace ses deux fils de travail (GIF, import) : ce qui est testé sur le
-bureau est ce qui tourne en ligne. Le fil de la copie de secours ne change pas. Les fichiers
-produits sont identiques, à l'octet près, à ceux d'aujourd'hui.
+paquet de glyphes) : un seul calcul, deux façons de le faire avancer. Les fichiers produits
+sont identiques, à l'octet près, à ceux d'aujourd'hui. Le fil de la copie de secours ne change
+pas.
+
+- **Dans le navigateur**, l'interface fait avancer le calcul entre deux affichages, par
+  quantités de travail bornées et comptées (pas d'horloge).
+- **Sur le bureau, le calcul reste en coulisses**, dans un fil de travail, comme aujourd'hui.
+  Décision de Mickaël du 2026-10-13, au vu des mesures : découpé dans la boucle d'affichage,
+  le bureau saccadait pendant les gros exports (image d'interface la plus longue de 95 à
+  587 ms, contre 1 ms avec le fil), pour un temps total inchangé. Le premier texte de cette
+  spec disait l'inverse.
+- La façon de faire du navigateur est compilée partout : les tests d'interface du bureau la
+  rejouent, avec la quantité de travail par affichage qu'ils choisissent.
+- **L'avancement s'affiche** pendant la préparation d'un GIF, sur le bureau comme en ligne :
+  « Preparing GIF… 7 / 12 » (pas faits sur pas au total) au lieu d'un texte figé. Décision du
+  2026-10-13.
+- Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant. Pour
+  l'import TTF, le comportement d'aujourd'hui est gardé : l'import en cours se termine (un
+  quart de seconde au plus), l'aperçu est marqué périmé, puis un nouvel import part ; sinon
+  l'aperçu ne bougerait plus pendant qu'on fait glisser un curseur.
+- **Mesuré le 2026-10-13** (une seule machine, rapide ; `docs/maquettes/sonde-web/3/`) : un
+  pas de GIF dure 34 ms dans le navigateur pour un dessin ordinaire (80 × 25 cases à
+  l'échelle 4), 134 ms pour 160 × 50 cases, et dépasse 200 ms à partir d'environ 110 × 110
+  cases à l'échelle 4 (jusqu'à 842 ms pour le plus gros GIF accepté). **Accepté par Mickaël** :
+  la page saccade alors quelques secondes, l'avancement montre qu'elle travaille. Tous les
+  pas de l'import TTF restent sous 2 ms.
+- Tant que l'enregistrement n'existe pas en ligne, le dialogue GIF du navigateur prépare son
+  aperçu, garde le bouton d'export grisé et la phrase « File export is available in the
+  desktop app. ».
 
 **Architecture.**
 
@@ -696,9 +720,9 @@ référence au banc (voir plus bas).
 
 **Risques connus.**
 
-- Un pas du GIF est une image entière : à grande échelle, l'interface peut saccader pendant
-  l'export en ligne. À mesurer en écrivant le plan ; au-delà de 200 ms par pas, la question
-  revient à Mickaël avant de continuer.
+- Un pas du GIF est une image entière : à grande échelle, la page saccade pendant l'export
+  en ligne. Mesuré et accepté le 2026-10-13 (voir « Calculs longs »). Non mesuré : une
+  machine lente, Firefox, Safari.
 - Le sélecteur de fichier s'ouvre une image après le clic. Edge l'accepte (observé) ; Safari
   est plus strict et n'a pas été essayé.
 - Comment le banc désigne un bouton sans coordonnées fragiles, et comment il prive Edge de
