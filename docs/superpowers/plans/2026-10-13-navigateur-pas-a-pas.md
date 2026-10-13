@@ -53,7 +53,7 @@ la tâche demande : la relecture de la tâche décide.
   bouton d'export grisé, tant que l'enregistrement n'existe pas (plan 3).
 - Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant. Pour
   l'import TTF, le comportement d'aujourd'hui est gardé : l'import en cours se termine,
-  l'aperçu est marqué périmé, un nouvel import part.
+  l'aperçu est marqué périmé, un nouvel import part quand la personne clique « Update preview ».
 - Les `cfg(target_arch = "wasm32")` qui tiennent aux fichiers (sélecteur, disque, bibliothèque
   « Your fonts ») ne sont pas touchés : c'est le plan 3. Le fil de la copie de secours
   (`recovery`) non plus.
@@ -128,8 +128,8 @@ que ce test existe et qu'il peut échouer.
 1. Changer un réglage du GIF puis revenir au réglage d'origine pendant le calcul : le résultat
    affiché est celui du réglage courant, jamais celui d'un calcul abandonné (tâche 5,
    `in_frames_changing_settings_and_returning_to_the_original_cannot_publish_stale_work`).
-2. Fermer le dialogue en plein calcul : rien ne continue de tourner et le dessin n'est plus
-   retenu, dans les deux pilotages (tâche 4,
+2. Fermer le dialogue en plein calcul : rien ne continue au-delà du pas en cours, et le dessin
+   n'est plus retenu une fois ce pas fini, dans les deux pilotages (tâche 4,
    `dropping_the_runner_stops_the_worker_at_its_next_step_and_frees_the_job` ; tâche 5,
    `in_frames_closing_the_dialog_in_the_middle_of_the_work_leaves_nothing_to_finish`).
 3. Un fil de travail qui panique : le dialogue reçoit un échec, pas une attente sans fin
@@ -604,17 +604,23 @@ corrections »**, aucun défaut Critique. Un seul constat Important : sur le bur
 de préparation GIF pouvaient s'empiler pendant un glissé lent d'un réglage. Chaque pause de plus
 d'une image lançait un nouveau fil, et chaque fil annulé finissait encore le pas qu'il avait en
 cours (des centaines de millisecondes sur un gros dessin) : le dialogue d'avant la branche, lui,
-n'avait jamais plus d'un fil vivant. **La borne de deux fils écrite plus haut par la tâche 5, dans
+n'avait jamais plus d'un fil vivant dans un dialogue ouvert. **La borne de deux fils écrite plus haut par la tâche 5, dans
 son commentaire, dans ce compte rendu et dans la liste à regarder à l'œil, était fausse.** Corrigé
 à sa cause par la dernière vague :
 
 - `Runner::cancel` abandonne un travail sans lâcher l'exécuteur ; un fil annulé répond `Running`
   tant qu'il est dans son pas, puis `Lost`, jamais son résultat (documenté sur `cancel`, `poll`
   et `Lost`) ; sous `InFrame` le travail est lâché aussitôt. Lâcher un exécuteur annule toujours,
-  sans attendre.
+  sans attendre. Le fil lâche son travail (et le dessin qu'il tient) avant d'envoyer sa réponse,
+  résultat, échec ou fin d'un fil annulé ou paniqué (commit `b1be787`) : pour l'interface,
+  « le fil a répondu » veut dire « son travail est libéré » ; sans cela, la réponse pouvait
+  arriver quelques instructions avant la libération, et un test, ou un nouveau fil, voir
+  l'ancien travail encore vivant.
 - Le dialogue GIF garde le calcul annulé à part (`retiring`), l'interroge à chaque image, ne
   démarre aucun autre calcul tant qu'il n'a pas fini, et jette toujours son issue. Quitter la page
-  du GIF puis y revenir attend aussi le fil de la page quittée. Fermer le dialogue lâche tout.
+  du GIF puis y revenir attend aussi le fil de la page quittée. Fermer le dialogue lâche tout sans
+  attendre (comme avant la branche) : rouvrir aussitôt un dialogue, dont la première préparation
+  part tout de suite, peut recouvrir pour la durée d'un pas le fil qu'on vient d'abandonner.
 - En attendant, le dialogue montre « Preparing GIF… » sans chiffres au lieu de rien (l'étiquette
   disparaissait pendant tout un glissé et le dialogue se recentrait au départ du calcul).
 - Les tests de cette correction ont été écrits avant et vus échouer sur l'ancien code (trois
@@ -680,7 +686,7 @@ fait.**
 | Les tâches 1 à 4 sont confiées à un seul implémenteur, puis relues une par une sur leur propre intervalle de commits ; de même les tâches 5 et 6 | Même forme (poser un correctif vérifié, lancer les mêmes contrôles, commiter) ; les relectures, première vraie lecture de ce code, restent séparées | Des commits de correction posés par-dessus les tâches suivantes si une relecture trouve quelque chose (arrivé : les rondes des tâches 1 et 4 sont tombées après la tâche 6) |
 | Tâche 4 : un exécuteur fini répond pareil sous les deux pilotes (le poll terminal le laisse dans un état fini ; tout poll suivant rend un résultat fixe et documenté, `Lost`, sans rien avancer), plutôt qu'une simple documentation | Les appelants des tâches 5 et 6 ne doivent pas pouvoir montrer « worker lost » sur le bureau et un refus dans le navigateur pour la même erreur | Quelques lignes dans `work.rs` et leurs tests ; repli : le contrat documenté « lâcher l'exécuteur après un poll terminal » |
 | Tâche 5 : le travail ne démarre qu'une fois les réglages voulus restés les mêmes pendant une image entière (une image comptée, pas d'horloge), sous les deux pilotages | Un glissé ne lance rien jusqu'à ce qu'il s'arrête : un calcul pour la valeur où il s'arrête, pas un par valeur traversée | Une image (16 ms) avant le début du calcul |
-| Tâche 5, corrigé par la relecture d'ensemble : sur le bureau, le dialogue ne démarre jamais un calcul tant que le fil annulé n'a pas fini son pas (`Runner::cancel`, puis on l'interroge jusqu'à `Lost`) ; en attendant, le texte « Preparing GIF… » sans chiffres | L'arbitrage d'origine (tolérer un fil annulé encore vivant, « on ne cherche pas la sérialisation stricte ») reposait sur une borne de deux fils qui était fausse : une pause de plus d'une image à chaque valeur d'un glissé lent lançait un fil de plus, chacun finissant un pas lourd. Le dialogue d'avant la branche n'avait jamais plus d'un fil | Au plus un pas lourd (quelques centaines de millisecondes sur un gros dessin) d'attente avant le nouveau décompte ; pour revenir : lâcher l'exécuteur au lieu de l'annuler |
+| Tâche 5, corrigé par la relecture d'ensemble : sur le bureau, un même dialogue ouvert ne démarre jamais un calcul tant que le fil annulé n'a pas fini son pas (`Runner::cancel`, puis on l'interroge jusqu'à `Lost`) ; en attendant, le texte « Preparing GIF… » sans chiffres | L'arbitrage d'origine (tolérer un fil annulé encore vivant, « on ne cherche pas la sérialisation stricte ») reposait sur une borne de deux fils qui était fausse : une pause de plus d'une image à chaque valeur d'un glissé lent lançait un fil de plus, chacun finissant un pas lourd. Le dialogue d'avant la branche n'avait jamais plus d'un fil | Au plus un pas lourd (quelques centaines de millisecondes sur un gros dessin) d'attente avant le nouveau décompte ; pour revenir : lâcher l'exécuteur au lieu de l'annuler |
 | Tâche 5 : deux mineurs partent dans la même ronde : la phrase « File export is available in the desktop app. » s'affiche dès la première image de l'onglet GIF dans le navigateur ; le commentaire « (lot 5 brings them to the browser) » devient exact | La spec dit que la phrase reste ; aujourd'hui elle n'apparaît qu'avec l'aperçu | Rien |
 | Tâche 5 : les premiers réglages que montre le dialogue ou la page GIF démarrent tout de suite ; seuls les réglages qui en remplacent d'autres attendent une image | Différer le premier démarrage faisait échouer `export_saves_the_previewed_animation_bytes_and_exact_size` (il clique « Export » juste après l'aperçu, avant que le dialogue se recentre), et les anciens tests ne doivent pas changer. Un glissé démarre quand même un seul calcul, ce que le relecteur demandait | Rien pour la personne ; pour revenir : mettre `just_changed = true` dans `request`, corriger l'ancien test et quelques nombres d'images |
 | Tâche 7, ce compte rendu : il n'a pas de relecture de tâche à lui, il est jugé par la relecture d'ensemble de la branche | Il décrit la branche entière, et seule une lecture de la branche entière peut en vérifier les affirmations | Une affirmation fausse du compte rendu passe jusqu'à la fin de la branche (arrivé : la borne de deux fils, écrite à la tâche 5 puis reprise ici, était fausse ; la relecture d'ensemble l'a trouvée) |
@@ -774,7 +780,14 @@ fait.**
 - Ajoutés par la relecture d'ensemble : `gif_dimensions` n'a plus d'appelant dans l'application ;
   le pilote par défaut du navigateur (`InFrame` avec `FRAME_BUDGET`) et la valeur par défaut
   `cfg!` de « ce programme peut-il enregistrer des fichiers » ne sont contrôlés que par clippy
-  `wasm32` (aucun test ne peut les lancer). Le panneau des polices garde son comportement : ses
+  `wasm32` (aucun test ne peut les lancer). Trois points restants de la relecture de la dernière
+  vague : une préparation annulée sur une page quittée garde son résultat terminé en mémoire
+  jusqu'à ce que la page soit montrée de nouveau ou que le dialogue soit fermé ; un pas qui ne
+  reviendrait jamais laisserait « Preparing GIF… » à l'écran jusqu'à la fermeture du dialogue
+  (pas de délai maximal ; les pas sont du calcul pur) ; le test dans les images de la dernière
+  vague est une garde contre une régression (il passait déjà sur l'ancien code) et non un test
+  vu échouer d'abord, parce que, entre deux images, une valeur au repos lance légitimement une
+  préparation. Le panneau des polices garde son comportement : ses
   conversions durent un quart de seconde au plus et partent d'un clic, il n'utilise donc pas
   `Runner::cancel`.
 
@@ -793,8 +806,8 @@ fait.**
 - un test existant, `export_saves_the_previewed_animation_bytes_and_exact_size`, dépend de
   l'instant où le dialogue se recentre (le bouton d'export bouge de 47 pixels une image après
   l'apparition du résultat) : antérieur, non corrigé ;
-- sur le bureau, le dialogue GIF n'a jamais plus d'un fil de préparation vivant, comme avant la
-  branche : un nouveau réglage annule le fil, et le calcul suivant attend que ce fil ait fini
+- sur le bureau, un même dialogue GIF ouvert n'a jamais plus d'un fil de préparation vivant,
+  comme avant la branche : un nouveau réglage annule le fil, et le calcul suivant attend que ce fil ait fini
   son pas en cours (quelques centaines de millisecondes sur un gros dessin) ; pendant l'attente
   le dialogue montre « Preparing GIF… » sans chiffres ;
 - les premiers réglages d'un dialogue qui apparaît démarrent sans image d'attente : un glissé
@@ -812,7 +825,8 @@ nouvelle fabrication) :
    compte ses pas (« Preparing GIF… 0 / N », puis 1, 2, …), l'interface reste fluide pendant
    qu'il compte (la souris, le déplacement de la fenêtre, un survol de bouton répondent sans
    à-coup), puis l'aperçu apparaît, avec le nombre d'octets, et « Export » devient cliquable.
-   Le compteur n'atteint pas N : pour un total de N il montre de 0 à N − 1, puis l'aperçu le
+   Sur le bureau, le dernier chiffre (N / N) peut s'afficher pendant une image avant que
+   l'aperçu le remplace ; dans le navigateur le compteur s'arrête à N − 1, puis l'aperçu le
    remplace (le dernier pas est celui qui fabrique l'aperçu).
 2. Changer l'échelle pendant le décompte. Bon résultat : le décompte de l'ancien calcul
    disparaît, « Preparing GIF… » reste sans chiffres le temps que l'ancien calcul finisse son pas,
@@ -821,7 +835,7 @@ nouvelle fabrication) :
 3. Faire glisser la valeur « Scale » rapidement d'avant en arrière pendant une préparation de
    GIF. Bon résultat : tant que la valeur bouge, le dialogue montre « Preparing GIF… » sans
    chiffres ; le décompte ne commence que lorsque la valeur s'arrête et que la préparation
-   précédente a fini son pas (jamais plusieurs préparations en même temps, pas un nouveau
+   précédente a fini son pas (jamais plusieurs préparations en même temps dans ce dialogue, pas un nouveau
    décompte à chaque valeur traversée) ; l'interface reste fluide pendant tout le glissé, et
    l'aperçu final correspond à la valeur où le glissé s'est arrêté.
 4. Importer une police TTF et faire glisser un réglage (taille de cellule, par exemple) pendant

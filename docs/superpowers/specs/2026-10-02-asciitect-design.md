@@ -649,9 +649,11 @@ pas.
 - **L'avancement s'affiche** pendant la préparation d'un GIF, sur le bureau comme en ligne :
   « Preparing GIF… 7 / 12 » (pas faits sur pas au total) au lieu d'un texte figé. Décision du
   2026-10-13.
-- Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant ; sur le
-  bureau, le calcul du nouveau réglage ne part que lorsque le fil abandonné a fini son pas
-  (jamais deux fils de préparation GIF vivants à la fois). Pour
+- Changer un réglage du GIF ou fermer le dialogue abandonne le calcul au pas suivant. Sur le
+  bureau, dans un même dialogue ouvert, le calcul du nouveau réglage ne part que lorsque le fil
+  abandonné a fini son pas : il n'y a jamais plus d'une préparation GIF vivante. Fermer le
+  dialogue n'attend pas le fil (comme avant la branche) : le rouvrir aussitôt peut recouvrir, le
+  temps d'un pas, le fil qu'on abandonne. Pour
   l'import TTF, le comportement d'aujourd'hui est gardé : l'import en cours se termine (un
   quart de seconde au plus), l'aperçu est marqué périmé, et le nouvel import part quand la
   personne clique « Update preview » ; sinon l'aperçu ne bougerait plus pendant qu'on fait
