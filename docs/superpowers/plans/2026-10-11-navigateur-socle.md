@@ -1504,3 +1504,190 @@ capture est `docs/maquettes/sonde-web/2/captures/q2-p3-panic-frame.png`.
 git add docs/superpowers/plans/2026-10-11-navigateur-socle.md
 git commit -m "docs: record the browser groundwork verdict"
 ```
+
+## État
+
+2026-10-13 : les cinq tâches de code sont livrées sur la branche `lot5-navigateur` (`8c520a1`,
+`c09a01a`, `31a99cc`, `8d05101`, `6d4b39d`, `ac8f196`, `2c46591`), chacune relue par un
+relecteur indépendant ; les tâches 4 et 5 ont eu chacune une ronde de correction (`6d4b39d`,
+`2c46591`). La relecture d'ensemble de la branche n'est pas consignée dans le registre
+d'exécution : elle reste à faire ou à confirmer par le contrôleur.
+`verify.ps1` sans option → **PASS** observé sur `2c46591` : **531 tests réussis** (530 avant
+le plan), aucun échec, aucun ignoré, `Third-party notices are current: 165 crates`, clippy
+`wasm32-unknown-unknown` sans avertissement, dossier web fabriqué (trois lignes
+`No user profile path in …`), banc d'Edge : 7 scénarios, 38 lignes `PASS`, `ALL CHECKS PASSED`,
+`Browser bench: passed`. 59 secondes avec les caches chauds. `packaging/out/web/asciitect_bg.wasm` :
+5 812 207 octets (5,54 Mio, limite 8 Mio) ; le dossier contient `index.html`, `asciitect.js`,
+`asciitect_bg.wasm`, `LICENSE` et `THIRD-PARTY-NOTICES.txt`.
+`verify.ps1 -Installer` → **PASS** aussi, sur le même état : Asciitect n'était pas installé
+(ni `%LOCALAPPDATA%\Programs\Asciitect`, ni `HKCU:\Software\Classes\.asciitect`), la commande
+a donc tourné pour de vrai ; `No user profile path in asciitect.exe` est apparu **avant**
+`Installer: packaging/out/Asciitect-Setup-0.1.0.exe`, puis `Installer: install, reinstall,
+association, drawing opened by its file, uninstall: PASS`. 79 secondes. Installateur de
+4 736 191 octets, SHA-256 `AF9E9A8A4FD32D838BB9FECF9491C44201DAD646FB812A2B4A4112E61722B048`
+(il change à chaque fabrication). Après le test, ni dossier d'installation ni association.
+Cela donne enfin son essai de bout en bout à la ligne ajoutée à `packaging/build-installer.ps1`
+par la tâche 1, qui n'avait tourné qu'en lecture jusque-là.
+
+**Les deux preuves que le banc mord** (modifications faites puis annulées par
+`git checkout -- crates/asciitect_app/src/main.rs`, sans commit ; l'arbre est revenu à
+`?? docs/maquettes/` seulement).
+
+*Preuve 1, une panne au démarrage.* La ligne
+`panic!("proof: the bench must notice a failure at start-up");` en tête de `async fn run()`,
+comme le plan l'écrit. Le banc échoue : `5 CHECK(S) FAILED`, `The browser bench failed.`. Les
+cinq scénarios qui attendent `running` ou `unsupported` donnent
+`the page is "stopped" after 15000 ms, expected running` (ou `expected unsupported` pour le
+scénario sans WebGL 2), donc le crochet de panique a bien montré le panneau d'arrêt. Les
+deux scénarios sans démarrage du programme (JavaScript coupé, programme absent) restent `PASS`.
+**Écart avec ce que le plan annonçait :** la console citée ne contient alors ni `panicked at`
+ni `proof:`, seulement
+`exception: RuntimeError: unreachable at …rust_panic (…/asciitect_bg.wasm`. Cause relevée dans
+le code d'eframe 0.36.2 (`src/web/web_runner.rs` ligne 43, `src/web/panic_handler.rs`) : le
+crochet qui écrit le message dans la console est installé par `WebRunner::new()`, appelé
+**après** cette ligne ; avant lui, le crochet que notre `start()` enchaîne est celui par
+défaut de `std`, muet sur cette cible. La panne est vue, le panneau est montré, mais le message
+de la panique n'est pas dans la console. Le dossier fabriqué dans cet état pèse 0,08 Mio
+(le compilateur a retiré tout le reste).
+*Preuve 1 bis, même panne mais plus loin.* La même ligne, mise en tête de la fermeture de
+création de l'application (après `WebRunner::new()`), derrière un `if true` pour que le reste
+compile sans avertissement. `4 CHECK(S) FAILED` (le scénario sans WebGL 2 passe, puisque le
+contexte graphique est déjà obtenu quand la panique arrive) et la console citée est :
+`error: panicked at crates\asciitect_app\src\main.rs:101:25:\nproof: the bench must notice a
+failure at start-up\n\nStack:\n\nError\n    at __wbg_new_9090cad7737fef55 (http:/`, suivie de
+`exception: RuntimeError: unreachable …`. C'est la version qui montre ce que le plan voulait
+montrer. Le texte de l'étape 1 du plan reste inexact sur l'emplacement ; la preuve est refaite
+au bon endroit ici plutôt que de réécrire le plan.
+
+*Preuve 2, l'écouteur de touches retiré.* La ligne `web_keys::install();` supprimée de
+`start()`. Le banc échoue : `4 CHECK(S) FAILED`, `The browser bench failed.`, avec
+
+```
+FAIL the page took F1 back from the browser (default action prevented)  {"key":"F1","ctrl":false,"prevented":false}
+FAIL F1 opened no browser tab  ["https://support.microsoft.com/fr-fr/edge/?ocid=EdgeUI-F1"]
+FAIL the page took Ctrl+E back from the browser (default action prevented)  {"key":"e","ctrl":true,"prevented":false}
+FAIL Ctrl+Z undoes it (no star)  Untitled * — Asciitect
+```
+
+Les trois premières sont les preuves attendues (depuis la tâche 5, le banc voit aussi
+`prevented: false` pour F1 et pour Ctrl+E, ce que le plan d'origine ne prévoyait pas). La
+quatrième est le même effet qu'en tâche 5, où il fut attribué à l'onglet d'aide ouvert par F1 qui
+prend le focus (cause non vérifiée ici). Après annulation, `git checkout` laisse au fichier une date ancienne : cargo ne
+recompile pas de lui-même, donc le fichier a été touché, le dossier refabriqué (la
+recompilation d'`asciitect_app` a été vue dans la sortie) et le banc relancé jusqu'à
+`ALL CHECKS PASSED` avant la vérification finale.
+
+**Ce que les relectures ont changé.**
+
+- Tâche 4 : le plan laissait Edge et son dossier de profil derrière lui quand le lancement
+  échoue après le démarrage du processus, et à l'expiration des 4 minutes ; `verify.ps1` aurait
+  empilé des Edge cachés à chaque échec. `Browser.abort()` tue l'arbre de processus
+  (`taskkill /T /F`, tuer le seul lanceur ne suffit pas sous Windows) et retire le profil par
+  une boucle d'essais (le `rmSync` avec reprises intégrées répondait EPERM juste après
+  l'arrêt) ; un ensemble de navigateurs vivants et `abortAll()` couvrent le délai de 4 minutes.
+  Éprouvé : lancement raté et délai abrégé à 8 s, zéro processus et zéro dossier après.
+  `press()` refuse Ctrl+C, Ctrl+X, Ctrl+V (et avec Maj) : la contrainte globale, née d'un vrai
+  incident de presse-papiers, devient un contrôle avant que la tâche 5 n'ajoute des touches.
+  Les quatre contrôles de titre d'onglet retrouvent la séquence d'échappement du plan (la
+  première version avait écrit le tiret long en clair, une dérive non annoncée).
+- Tâche 5 : le contrôle « Ctrl+E n'a pas ouvert d'onglet » ne pouvait pas échouer pour le
+  défaut qu'il nomme (Ctrl+E mène à la barre d'adresse, pas à un onglet). Il est remplacé par
+  un contrôle qui témoigne de la branche Ctrl de l'écouteur : un enregistreur injecté par le
+  banc lit `defaultPrevented` de la touche (`true` pour F1 et Ctrl+E). Un contrôle du même
+  genre est ajouté pour F1. Une page qui ne peut pas démarrer (`unsupported`) rend maintenant
+  les touches au navigateur (`web_keys::stop()` sur ce chemin aussi). `strays(b)` n'est lu
+  qu'une fois par contrôle.
+
+**Corrections de pilotage du banc (tâche 4, étape 4).** Aucune : les quatre contrôles jamais
+essayés avant (relevé des requêtes, dossier servi sous un sous-chemin, écran à 150 %,
+redimensionnement) et la suite de clics de « Reload » ont passé du premier coup.
+
+**Ce que le banc fait de différent du texte du plan.**
+
+- Scénario « le fichier du programme manque » : appelle `unsupported(b)` au lieu de répéter
+  deux de ses lignes (arbitrage ci-dessous) ; il passe.
+- `cdp.mjs` : `Browser.abort()`, `abortAll()` et l'ensemble des navigateurs vivants sont
+  nouveaux ; `bench.mjs` : garde de `press()`, enregistreur de touches injecté par le banc
+  (`Page.addScriptToEvaluateOnNewDocument`, rien n'est ajouté au programme), contrôles
+  `prevented` de F1 et de Ctrl+E à la place du contrôle d'onglet de Ctrl+E.
+- Le banc compte donc sept scénarios et la contrainte « le banc ne lit la page que par ce
+  qu'une personne verrait » cède ici sur un seul point : ce que le navigateur a fait de la
+  touche (`defaultPrevented`) est lu par un script du banc, parce que l'exigence de la spec
+  (« Ctrl+E est repris au navigateur ») ne se voit autrement pas dans une fenêtre sans barre
+  d'adresse.
+- La sortie du banc, vue dans une console `cmd`, montre `â€”` pour le tiret long : seul
+  l'affichage de la page de code ; la comparaison porte sur le vrai caractère.
+
+**Arbitrages pris en route.**
+
+| Arbitrage | Raison | Coût si c'est faux |
+|---|---|---|
+| Tâche 4, le scénario « le fichier du programme manque » appelle `unsupported(b)` au lieu de répéter ses deux lignes | Supprime une duplication textuelle écrite par le plan ; un 404 est consigné en `log:error`, pas en exception, donc le troisième contrôle tient | Rien : le banc a tranché à l'étape 4, le scénario passe |
+| Tâche 4, la fuite d'Edge et de son profil (lancement raté, délai de 4 minutes) est corrigée tout de suite, bien que le plan l'ait écrite ainsi | Une vérification qui échoue ne doit pas empiler des Edge cachés ; la spec ne dit rien contre le nettoyage | Une ronde de correction |
+| Tâche 4, deux mineurs partent dans la même ronde : garde du presse-papiers dans `press()`, séquences d'échappement des titres | Même fichier, quelques lignes, ne rajoute pas de ronde ; la garde protège avant que la tâche 5 n'ajoute des touches | Rien |
+| Tâche 5, le contrôle d'onglet de Ctrl+E est remplacé par la lecture de `defaultPrevented` via un enregistreur du banc | L'ancien contrôle ne pouvait pas échouer pour le défaut qu'il nomme ; la spec exige que le banc prouve la reprise de Ctrl+E | Une ronde de correction ; si l'enregistreur se révélait instable, repli : renommer le contrôle |
+| Tâche 5, deux mineurs dans la même ronde : `web_keys::stop()` sur le chemin `unsupported`, `strays(b)` lu une fois | Une page morte ne doit pas continuer à avaler les touches ; quelques lignes dans des fichiers déjà touchés | Rien |
+| Tâche 6, la preuve 1 est refaite avec la panique dans la fermeture de création (preuve 1 bis), en plus de l'emplacement écrit par le plan | À l'emplacement du plan, la console ne montre pas le message de la panique (le crochet d'eframe n'est pas encore installé) ; la preuve voulue demande ce message | Un build et un banc de plus ; le plan garde un texte inexact sur l'emplacement |
+| Tâche 6, `verify.ps1 -Installer` est lancé, car Asciitect n'était pas installé | Le propriétaire a accepté qu'il s'installe puis se désinstalle sur ce compte ; il fait enfin tourner la ligne ajoutée en tâche 1 | Une installation passagère, retirée par le test lui-même (constatée) |
+
+**Reporté, sans urgence.**
+
+- Tâche 1 : `toolchain.ps1` fixe `CARGO_ENCODED_RUSTFLAGS`, donc un `RUSTFLAGS` exporté dans la
+  session est ignoré en silence par cargo (aucun `rustflags` dans le dépôt aujourd'hui) ;
+  `check-no-profile-path.ps1` résout un `-Path` relatif depuis le dossier du processus et non
+  `$PWD` (les deux appelants réels sont sûrs) ; le contrôle est un préfixe simple (un nom plus
+  long qui commence par les mêmes lettres compterait, les noms courts 8.3 ne sont pas couverts),
+  il ne peut qu'échouer trop tôt, jamais passer à tort.
+- Tâche 2 : `notices.ps1` teste `$LASTEXITCODE` après un tube vers `ConvertFrom-Json` (forme
+  antérieure : un échec de cargo donnerait un message moins clair) ; les crates de construction
+  (`wasm-bindgen-macro*`, `syn`, `quote`) sont créditées comme « embarquées », en cohérence avec
+  le côté Windows mais un peu large.
+- Tâche 3 : `index.html` montre « cannot run » pour tout échec de `init()`, y compris une
+  coupure réseau pendant le chargement du programme, où « Reload » serait la bonne réponse
+  (le texte est fixé par la spec) ; les gestionnaires JavaScript de `stop()` posent `stopped`
+  sans condition sur toute `WebAssembly.RuntimeError`, ce qui peut écraser `unsupported`
+  (inoffensif aujourd'hui) ; aucune règle `eol=lf` pour `packaging/web/index.html` (la page
+  tolère CRLF).
+- Tâche 4 : « nothing was thrown » imprime la console bruyante même en `PASS` (avertissements
+  attendus sous une ligne verte) ; `serve()` accepte par `startsWith` un dossier frère de même
+  préfixe et une séquence `%` mal formée lèverait dans le gestionnaire (hors de portée du
+  trafic du banc) ; le contrôle WebGL 2 créerait un contexte sur un canevas qui n'en a pas ;
+  `cdp.mjs` lit `DevToolsActivePort` dès son apparition et `waitFor` garde son gestionnaire
+  après un délai ; `abort()` lance `taskkill` sur le pid sans vérifier que l'enfant tourne
+  encore (garde : `child.exitCode === null`) ; la garde du presse-papiers ne regarde que `code`
+  (ni Ctrl+Inser, ni Maj+Inser, ni Maj+Suppr ; un `Input.dispatchKeyEvent` brut la contourne) ;
+  `close()` retire le profil par un seul `rmSync` après 500 ms, le processus lancé n'a pas
+  d'écouteur `error`, `connect()` n'a pas de délai propre.
+- Tâche 5 : le test unitaire de `belongs_to_page` est une liste choisie à la main (une boucle sur
+  toutes les actions liées protégerait de la dérive) ; `lastKey` du banc attend 100 ms fixes
+  avant de lire `prevented` (une page occupée donnerait un faux échec, jamais un faux succès) ;
+  le commentaire de `static STOPPED` dans `web_keys.rs` dit encore « Set by the panic hook »
+  alors que `stop()` tourne aussi sur le chemin `unsupported` ; cet appel n'a pas de contrôle à
+  l'exécution (lecture et clippy seulement) ; rien ne lie `packaging/out/web` aux sources
+  courantes : `test-web.ps1` lancé seul peut essayer un dossier périmé (`verify.ps1` refabrique
+  toujours d'abord).
+- Tâche 6 : le message de la panique n'arrive pas dans la console quand elle survient avant
+  `WebRunner::new()` (vu en preuve 1) ; en pratique le panneau est montré, mais la cause n'est
+  pas lisible pour qui ouvre la console. À traiter si ce cas devient plausible.
+
+**Points connus, tels quels.**
+
+- le dialogue d'aide et l'infobulle de « Nouveau » annoncent encore Ctrl+N et Ctrl+Maj+S dans
+  le navigateur (plan 3) ;
+- la barre n'a que « Nouveau » dans le navigateur (plan 3) ;
+- `verify.ps1` cherche `target/` dans le dépôt et ignore `CARGO_TARGET_DIR` (antérieur) ;
+- chaque reliage de `asciitect.exe` change son empreinte : aucune compilation `--release`
+  ne doit s'intercaler entre `verify.ps1 -Installer` et `build-installer.ps1` (antérieur) ;
+- le banc ne pilote qu'Edge ; Firefox, Safari et macOS ne sont pas essayés ;
+- la perte du contexte graphique en cours d'usage (`webglcontextlost`) n'est ni traitée ni
+  essayée ;
+- `scripts/toolchain.ps1` ne trouve pas `vswhere` dans certaines sessions : une compilation C
+  échoue alors (vu en installant `wasm-bindgen-cli`) ; `verify.ps1` n'est pas touché. Le message
+  `'vswhere.exe' n'est pas reconnu` s'affiche en tête des lancements par `cmd /c` ; il n'a
+  empêché aucun des résultats ci-dessus.
+
+**À regarder à l'œil par Mickaël** (seuls contrôles non automatisés) : servir le dossier par
+`python -m http.server 8765 --bind 127.0.0.1 --directory packaging\out\web`, ouvrir
+`http://127.0.0.1:8765/` dans Edge ou Chrome, et dans Firefox s'il l'a ; dessiner ; F1 ;
+redimensionner la fenêtre. Le panneau d'arrêt ne peut pas être provoqué à la main : sa
+capture est `docs/maquettes/sonde-web/2/captures/q2-p3-panic-frame.png`.
