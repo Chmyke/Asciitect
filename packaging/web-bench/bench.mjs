@@ -18,6 +18,10 @@ if (!existsSync(join(site, 'asciitect_bg.wasm'))) {
 // A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
 // not end the browser it started.
 setTimeout(() => { console.error('FAIL the bench did not finish in 4 minutes'); abortAll(); process.exit(1); }, 240000).unref();
+// The same when the bench is interrupted (Ctrl+C on verify.ps1) or ends for any other reason.
+// abort() is synchronous, so it can run inside an exit handler.
+process.on('exit', abortAll);
+process.on('SIGINT', () => { abortAll(); process.exit(1); });
 
 export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can.';
 export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload';
@@ -79,6 +83,17 @@ export async function strays(b) {
 }
 
 const picture = async (b) => createHash('sha1').update(await b.screenshot(null, { clip: { ...VIEW, scale: 0.5 } })).digest('hex');
+/** The tab title once it is `wanted`, polled for about 3 seconds; the last title read otherwise. */
+async function titleBecomes(b, wanted) {
+  let title;
+  for (let i = 0; i < 30; i++) {
+    title = await b.eval('document.title');
+    if (title === wanted) break;
+    await sleep(100);
+  }
+  return title;
+}
+
 /** The picture once it stopped changing (egui repaints on demand and animates). */
 export async function settled(b) {
   let last = await picture(b);
@@ -114,6 +129,7 @@ export async function stroke(b) {
 /** The folder as a site would hold it: in a sub-folder, never at the root. */
 export const main = await serve(site, { prefix: '/some/sub-folder' });
 const withoutProgram = await serve(site, { prefix: '/some/sub-folder', hidden: ['asciitect_bg.wasm'] });
+const withoutGlue = await serve(site, { prefix: '/some/sub-folder', hidden: ['asciitect.js'] });
 
 /** Records every change of body[data-state] with what is displayed then, from before the page runs. */
 const RECORDER = `(() => {
@@ -208,10 +224,13 @@ async function unsupported(b) {
 }
 
 // --disable-webgl2 removes WebGL 2 and leaves the older WebGL: this proves there is no fallback.
-await scenario('a browser without WebGL 2', { flags: ['--disable-webgl2'] }, async (b) => {
+await scenario('a browser without WebGL 2', { flags: ['--disable-webgl2'], inject: [KEY_RECORDER] }, async (b) => {
   check('the older WebGL is there', await b.eval(`!!document.createElement('canvas').getContext('webgl')`));
   await waitState(b, 'unsupported');
   await unsupported(b);
+  await letter(b, 'e', CTRL);
+  const ctrlE = await lastKey(b);
+  check('a page that cannot run gives Ctrl+E back to the browser', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === false, JSON.stringify(ctrlE));
 });
 
 await scenario('JavaScript switched off', { scriptsOff: true }, async (b) => {
@@ -224,15 +243,23 @@ await scenario('the program file is missing', { server: withoutProgram }, async 
   await unsupported(b);
 });
 
+await scenario('the glue script is missing', { server: withoutGlue }, async (b) => {
+  await waitState(b, 'unsupported');
+  await unsupported(b);
+});
+
 // No input makes the shipped program fail. Its glue does hand over the module's exports when
 // init() is called again: an impossible allocation (4 GiB) then aborts it. That is a trap, not a
 // panic; the panic hook itself is proved once, by hand (plan, task 6).
-await scenario('the program stops: the panel shows, Reload starts again', {}, async (b) => {
+await scenario('the program stops: the panel shows, Reload starts again', { inject: [KEY_RECORDER] }, async (b) => {
   await waitState(b, 'running');
   await b.eval(`import('./asciitect.js').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.__wbindgen_malloc(0xffffff00, 1); }, 0); return true; })`);
   await waitState(b, 'stopped');
   check('the stop panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
   check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
+  await letter(b, 'e', CTRL);
+  const ctrlE = await lastKey(b);
+  check('a stopped page gives Ctrl+E back to the browser', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === false, JSON.stringify(ctrlE));
   const loaded = b.waitFor('Page.loadEventFired', 15000);
   await b.eval(`document.getElementById('reload').click()`).catch(() => { /* the page went away under the call */ });
   await loaded;
@@ -264,10 +291,12 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   await settled(b);
   await stroke(b);
   check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
-  await letter(b, 'z', CTRL); await sleep(400);
-  check('Ctrl+Z undoes it (no star)', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
-  await letter(b, 'y', CTRL); await sleep(400);
-  check('Ctrl+Y redoes it (star)', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  await letter(b, 'z', CTRL);
+  const undone = await titleBecomes(b, 'Untitled \u2014 Asciitect');
+  check('Ctrl+Z undoes it (no star)', undone === 'Untitled \u2014 Asciitect', undone);
+  await letter(b, 'y', CTRL);
+  const redone = await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+  check('Ctrl+Y redoes it (star)', redone === 'Untitled * \u2014 Asciitect', redone);
   // Plain letters still choose a tool: each of the eight gives its own picture.
   const seen = new Set();
   for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
@@ -275,6 +304,6 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
-main.close(); withoutProgram.close();
+main.close(); withoutProgram.close(); withoutGlue.close();
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);

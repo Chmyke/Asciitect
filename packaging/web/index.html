@@ -36,7 +36,6 @@
     <button type="button" id="reload">Reload</button>
   </div>
   <script type="module">
-    import init from './asciitect.js';
     document.getElementById('reload').addEventListener('click', () => location.reload());
     // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
     // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.
@@ -44,10 +43,13 @@
     addEventListener('error', (event) => { if (event.error instanceof WebAssembly.RuntimeError) stop(); });
     addEventListener('unhandledrejection', (event) => { if (event.reason instanceof WebAssembly.RuntimeError) stop(); });
     try {
+      // Imported here, not at the top: a script that cannot be loaded must end in the catch below,
+      // not leave the page on "Loading Asciitect..." because the module never ran.
+      const { default: init } = await import('./asciitect.js');
       // Runs the program's main(): it starts the application and returns at once.
       await init();
     } catch (error) {
-      // The program could not even be loaded (no WebAssembly, file missing), unless it stopped by itself.
+      // The program could not even be loaded (script or program file missing, no WebAssembly), unless it stopped by itself.
       console.warn('Asciitect could not be loaded:', error);
       if (document.body.dataset.state === 'loading') document.body.dataset.state = 'unsupported';
     }

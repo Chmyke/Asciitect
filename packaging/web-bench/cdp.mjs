@@ -148,7 +148,8 @@ export class Browser {
     alive.delete(this);
     try { this.ws?.close(); } catch { /* ignore */ }
     // On Windows, killing the launcher does not kill the processes it started: kill the whole tree.
-    if (this.child.pid) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore' });
+    // Only while the launcher is still running: once it is gone its process id may belong to another program.
+    if (this.child.pid && this.child.exitCode === null && this.child.signalCode === null) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore' });
     // The killed processes need a moment to let go of the folder: try again for a few seconds.
     for (let i = 0; i < 25; i++) {
       try { rmSync(this.profile, { recursive: true, force: true }); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200); }

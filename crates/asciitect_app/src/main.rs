@@ -76,7 +76,6 @@ mod web {
             if let Err(error) = run().await {
                 // No WebGL 2 (or no WebGL at all): there is no degraded rendering to fall back on.
                 log::warn!("Asciitect cannot start: {error:?}");
-                web_keys::stop();
                 set_state("unsupported");
             }
         });
@@ -154,7 +153,6 @@ mod web {
         previous: PanicHook,
     ) -> impl Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static {
         move |info| {
-            web_keys::stop();
             set_state("stopped");
             previous(info);
         }
