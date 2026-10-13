@@ -12,6 +12,8 @@ if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $verifie
     (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne ([IO.File]::ReadAllText($verified)).Trim()) {
     throw 'This release program was not approved: run verify.ps1 -Installer.'
 }
+# Nothing in the installer may tell where its author keeps things.
+& (Join-Path $root 'scripts/check-no-profile-path.ps1') -Path $exe
 # Per-user install first, then the two all-users folders, then PATH.
 $compiler = $null
 foreach ($folder in (Join-Path $env:LOCALAPPDATA 'Programs'), ${env:ProgramFiles(x86)}, $env:ProgramFiles) {

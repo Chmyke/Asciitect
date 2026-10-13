@@ -13,3 +13,10 @@ if (-not (Get-Command link.exe -ErrorAction SilentlyContinue)) {
         $env:LIB = (Join-Path $installed.FullName 'lib/x64') + ';' + $env:LIB
     }
 }
+# No file we ship may tell where its author keeps things: every build started from a shell that
+# loaded this file maps the profile folder to "~" (check-no-profile-path.ps1 proves it worked).
+# cargo keys its cache on this setting, so every build of verify.ps1 must get the same one: it is
+# set here, once, for the whole shell. A cargo command typed in another shell rebuilds everything.
+$remap = "--remap-path-prefix=$env:USERPROFILE=~"
+$flags = @($env:CARGO_ENCODED_RUSTFLAGS -split [char]0x1f | Where-Object { $_ })
+if ($flags -notcontains $remap) { $env:CARGO_ENCODED_RUSTFLAGS = ($flags + $remap) -join [char]0x1f }
