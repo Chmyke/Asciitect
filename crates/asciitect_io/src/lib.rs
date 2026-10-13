@@ -16,8 +16,7 @@ pub use export::{ExportError, encode_png, export_png};
 pub use export_text::{TextExport, export_text};
 pub use fontfile::{read_font_file, write_font_file};
 pub use gif_export::{
-    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, export_gif_cancellable,
-    gif_dimensions,
+    GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, gif_dimensions,
 };
 pub use import_font::{
     FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,

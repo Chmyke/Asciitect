@@ -255,7 +255,7 @@ fn export(
             ui.weak(format!("{width} × {height} pixels"));
             if *format == ExportFormat::Gif {
                 gif.show(ui, *scale);
-                gif.prepared_bytes().is_some()
+                gif.can_save()
             } else {
                 preview.show(ui, *scale);
                 let fits = width * height <= asciitect_render::MAX_PIXELS;

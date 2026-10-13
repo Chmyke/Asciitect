@@ -201,3 +201,333 @@ fn gif_controls_fit_the_smallest_window_and_new_settings_replace_the_bytes() {
     window.run_steps(2);
     assert!(window.query_by_label("PNG preview").is_some());
 }
+
+// ---- The same dialog with the work advanced between two displays, as in the browser. ----
+//
+// The tests above run the default pilot of the platform: on the desktop, a worker thread. The
+// ones below force `Pilot::InFrame` so that the path the browser takes is replayed here, and
+// their frame counts do not depend on the speed of the machine.
+
+use asciitect_app::work::{FRAME_BUDGET, Pilot};
+
+/// Interface frames after which a preparation of the tests' small drawings must be over, at
+/// any budget: a budget of one unit takes one frame per step, and a drawing has fewer than ten.
+const READY_FRAMES: usize = 30;
+
+/// Runs interface frames until the dialog holds the bytes and returns how many it took: the
+/// budget is the only thing that decides.
+fn frames_until_ready(window: &mut Window, limit: usize) -> usize {
+    for frame in 1..=limit {
+        window.step();
+        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
+            && gif.prepared_bytes().is_some()
+        {
+            return frame;
+        }
+    }
+    panic!("GIF preparation did not finish in {limit} frames");
+}
+
+/// The window on the GIF page of the export dialog, working `budget` units per frame.
+fn in_frames_window(doc: Document, budget: u64) -> Window {
+    let mut app = App::new();
+    app.editor = Editor::new(doc);
+    let mut window = window_of(app);
+    window.state_mut().perform(Action::Export);
+    window.run();
+    if let Some(Dialog::Export { gif, .. }) = &mut window.state_mut().dialog {
+        gif.set_pilot(Pilot::InFrame { budget });
+    }
+    window.get_by_label("GIF").click();
+    window
+}
+
+/// The bytes the dialog holds.
+fn prepared(window: &Window) -> Vec<u8> {
+    let Some(Dialog::Export { gif, .. }) = &window.state().dialog else {
+        panic!("the export dialog is closed");
+    };
+    gif.prepared_bytes().expect("bytes are ready").to_vec()
+}
+
+/// The `done` of the "Preparing GIF… done / total" text on screen, if it shows that total.
+fn shown_done(window: &Window, total: u32) -> Option<u32> {
+    (0..=total).find(|done| {
+        window
+            .query_by_label(&format!("Preparing GIF… {done} / {total}"))
+            .is_some()
+    })
+}
+
+/// A drawing that takes several frames at the normal budget: 8 images of 320 x 160 pixels at
+/// the dialog's scale of 4, each written image costing about 1 000 000 units.
+fn large_animation() -> Document {
+    let mut doc = Document::new(40, 20, Font::new(8, 8).unwrap()).unwrap();
+    for frame in 1..8 {
+        doc.add_frame(100 + 10 * frame);
+    }
+    for frame in 0..8 {
+        doc.cel_mut(0, frame as usize).unwrap().set(
+            frame,
+            frame,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1 + frame as u32 % 3)),
+            },
+        );
+    }
+    doc
+}
+
+#[test]
+fn in_frames_the_pace_of_the_work_sets_the_number_of_frames_and_never_the_bytes() {
+    let mut frames = Vec::new();
+    let mut files = Vec::new();
+    for budget in [1, FRAME_BUDGET, u64::MAX] {
+        let mut window = in_frames_window(animation(), budget);
+        frames.push(frames_until_ready(&mut window, READY_FRAMES));
+        files.push(prepared(&window));
+    }
+    assert_eq!(files[0], files[1]);
+    assert_eq!(files[1], files[2]);
+    let direct = asciitect_io::export_gif(
+        &animation(),
+        asciitect_io::GifOptions {
+            scale: 4,
+            looping: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(files[0], direct.bytes);
+    // At one unit a frame the work takes one frame per step (2 scans, 2 encodings, the last
+    // write and the preview); a normal or an unlimited budget does them all in one frame.
+    assert_eq!(frames[0], frames[1] + 5, "{frames:?}");
+    assert_eq!(frames[1], frames[2], "{frames:?}");
+}
+
+#[test]
+fn in_frames_a_larger_drawing_takes_a_number_of_frames_that_only_the_budget_decides() {
+    let mut runs = Vec::new();
+    for budget in [1, FRAME_BUDGET, FRAME_BUDGET, 10 * FRAME_BUDGET, u64::MAX] {
+        let mut window = in_frames_window(large_animation(), budget);
+        let frames = frames_until_ready(&mut window, 100);
+        runs.push((budget, frames, prepared(&window)));
+    }
+    // The same budget gives the same number of frames, and every budget the same file.
+    assert_eq!(runs[1].1, runs[2].1, "same budget, same frames");
+    assert!(runs.iter().all(|run| run.2 == runs[0].2));
+    // More budget never takes more frames, and these budgets are not all alike.
+    assert!(runs[0].1 > runs[1].1 && runs[1].1 > runs[3].1 && runs[3].1 >= runs[4].1);
+    assert_eq!(
+        runs[4].1, 2,
+        "a budget nothing can exceed: the settings, then everything"
+    );
+}
+
+#[test]
+fn in_frames_the_progress_on_screen_climbs_one_step_a_frame_to_the_last_step() {
+    // 2 images: 2 scans, 2 encodings, the last write, and the preview: 6 steps in all.
+    let mut window = in_frames_window(animation(), 1);
+    let mut shown = Vec::new();
+    for _ in 0..READY_FRAMES {
+        window.step();
+        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
+            && gif.prepared_bytes().is_some()
+        {
+            break;
+        }
+        // One text at a time: the bare one, then the one with the numbers.
+        assert_eq!(
+            window.query_all_by_label_contains("Preparing GIF…").count(),
+            1
+        );
+        shown.push(shown_done(&window, 6));
+    }
+    // The frame that makes the work shows 0; each next frame runs one step more.
+    assert_eq!(
+        shown,
+        [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)],
+        "the last step hands the preview over, so the text gives way to it"
+    );
+    assert!(window.query_by_label_contains("Preparing GIF…").is_none());
+    assert!(window.query_by_label("Export").is_some());
+}
+
+#[test]
+fn in_frames_the_progress_never_goes_back_and_its_total_is_the_same_all_along() {
+    let mut window = in_frames_window(large_animation(), FRAME_BUDGET);
+    // 8 images: 8 scans, 8 encodings, the last write, the preview.
+    let total = 2 * 8 + 1 + 1;
+    let mut last = 0;
+    let mut seen = 0;
+    for _ in 0..100 {
+        window.step();
+        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
+            && gif.prepared_bytes().is_some()
+        {
+            break;
+        }
+        if let Some(done) = shown_done(&window, total) {
+            assert!(done >= last, "{done} after {last}");
+            assert!(done < total);
+            last = done;
+            seen += 1;
+        } else {
+            assert!(
+                window.query_by_label("Preparing GIF…").is_some(),
+                "a total other than {total} on screen"
+            );
+        }
+    }
+    assert!(
+        seen >= 2,
+        "a drawing this large is not prepared in one frame"
+    );
+    assert!(
+        last >= total - 3,
+        "the last numbers shown were close to the end: {last}"
+    );
+}
+
+#[test]
+fn in_frames_a_setting_changed_in_the_middle_of_the_work_restarts_from_that_setting() {
+    let mut window = in_frames_window(animation(), 1);
+    window.run_steps(3);
+    assert!(window.query_by_label_contains("Preparing GIF…").is_some());
+    if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
+        *scale = 2;
+    }
+    window.step();
+    assert!(
+        window.query_by_label("Preparing GIF… 0 / 6").is_some(),
+        "nothing of the old setting may be shown as ready, and the count starts over"
+    );
+    frames_until_ready(&mut window, READY_FRAMES);
+    let mut playback = GifPlayback::new(Arc::from(prepared(&window))).unwrap();
+    playback.advance().unwrap();
+    assert_eq!(playback.image().width, 6, "3 cells at the new scale of 2");
+}
+
+#[test]
+fn in_frames_closing_the_dialog_in_the_middle_of_the_work_leaves_nothing_to_finish() {
+    let mut window = in_frames_window(animation(), 1);
+    window.run_steps(3);
+    assert!(window.query_by_label_contains("Preparing GIF…").is_some());
+    window.get_by_label("Cancel").click();
+    // `run` fails if the window still asks for frames after 60 of them.
+    window.run();
+    assert!(window.state().dialog.is_none());
+    window.run_steps(5);
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn in_frames_export_saves_exactly_the_bytes_that_were_previewed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("animation.gif");
+    let mut app = App::new();
+    app.editor = Editor::new(animation());
+    app.picker = Box::new(Destination(path.clone()));
+    let mut window = window_of(app);
+    window.state_mut().perform(Action::Export);
+    window.run();
+    if let Some(Dialog::Export { gif, .. }) = &mut window.state_mut().dialog {
+        gif.set_pilot(Pilot::InFrame { budget: 1 });
+    }
+    window.get_by_label("GIF").click();
+    window.run_steps(2);
+    assert!(
+        window.get_by_label("Export").accesskit_node().is_disabled(),
+        "nothing to save before the end"
+    );
+    frames_until_ready(&mut window, READY_FRAMES);
+    window.step();
+    let previewed = prepared(&window);
+    window.get_by_label("Export").click();
+    window.step();
+    assert_eq!(std::fs::read(&path).unwrap(), previewed);
+}
+
+#[test]
+fn in_frames_unrepresentable_colors_show_an_error_and_disable_export() {
+    use asciitect_core::{Palette, Rgb};
+    let mut doc = Document::new(257, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(
+        (0..257u16)
+            .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
+            .collect(),
+    );
+    for x in 0..257 {
+        doc.cel_mut(0, 0).unwrap().set(
+            x,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(x as u32)),
+            },
+        );
+    }
+    let mut window = in_frames_window(doc, 1);
+    let message = "GIF: too many colors for exact export: at most 256 colors per image";
+    let mut frames = 0;
+    while window.query_by_label(message).is_none() {
+        frames += 1;
+        assert!(frames <= READY_FRAMES, "missing color error");
+        window.step();
+    }
+    assert!(window.get_by_label("Export").accesskit_node().is_disabled());
+    // The failure ends the work: the window goes idle.
+    window.run();
+}
+
+#[test]
+fn a_worker_and_the_frames_prepare_the_same_bytes() {
+    let mut window = in_frames_window(large_animation(), 1);
+    let expected = {
+        frames_until_ready(&mut window, 100);
+        prepared(&window)
+    };
+    let mut app = App::new();
+    app.editor = Editor::new(large_animation());
+    let mut window = window_of(app);
+    window.state_mut().perform(Action::Export);
+    window.run();
+    window.get_by_label("GIF").click();
+    // The worker does not wait for frames: whatever the interface draws, it ends.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        window.step();
+        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog {
+            if gif.prepared_bytes().is_some() {
+                break;
+            }
+            // While the worker runs the text is there, bare or with the total of the work.
+            assert!(
+                shown_done(&window, 18).is_some()
+                    || window.query_by_label("Preparing GIF…").is_some(),
+                "neither the bare text nor a count out of 18"
+            );
+        }
+        assert!(Instant::now() < deadline, "the worker did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(prepared(&window), expected);
+}
+
+#[test]
+fn closing_the_dialog_while_a_worker_runs_leaves_the_window_idle() {
+    let mut app = App::new();
+    app.editor = Editor::new(large_animation());
+    let mut window = window_of(app);
+    window.state_mut().perform(Action::Export);
+    window.run();
+    window.get_by_label("GIF").click();
+    window.run_steps(3);
+    window.get_by_label("Cancel").click();
+    // `run` fails if the window still asks for frames after 60 of them.
+    window.run();
+    assert!(window.state().dialog.is_none());
+    std::thread::sleep(Duration::from_millis(50));
+    window.run_steps(3);
+    assert!(window.state().dialog.is_none());
+}

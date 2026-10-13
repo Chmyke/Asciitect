@@ -15,7 +15,6 @@ pub(super) struct GifPreview {
 }
 
 impl GifPreview {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(playback: GifPlayback) -> Self {
         Self {
             playback,

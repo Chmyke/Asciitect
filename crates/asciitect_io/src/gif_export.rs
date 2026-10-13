@@ -57,22 +57,6 @@ pub fn export_gif(doc: &Document, options: GifOptions) -> Result<GifExport, GifE
     }
 }
 
-/// Like [`export_gif`], asking `cancelled` before every step and once before the result.
-pub fn export_gif_cancellable(
-    doc: &Document,
-    options: GifOptions,
-    cancelled: impl Fn() -> bool,
-) -> Result<GifExport, GifError> {
-    let mut job = GifJob::new(Arc::new(doc.clone()), options)?;
-    loop {
-        check_cancel(&cancelled)?;
-        if let Step::Done { output, .. } = job.step()? {
-            check_cancel(&cancelled)?;
-            return Ok(output);
-        }
-    }
-}
-
 /// An export that advances one piece at a time: a scan of each image for its colors, then an
 /// encoding of each image, then the last write: 2 N + 1 steps for N images, known from the start.
 /// Dropping the job cancels it.
@@ -297,14 +281,6 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
 
 fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
     render_frame(doc, index, 1).ok_or_else(|| codec("could not render frame"))
-}
-
-fn check_cancel(cancelled: &impl Fn() -> bool) -> Result<(), GifError> {
-    if cancelled() {
-        Err(codec("export cancelled"))
-    } else {
-        Ok(())
-    }
 }
 
 struct BoundedWriter {

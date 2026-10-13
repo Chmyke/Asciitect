@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
-use asciitect_io::{GifOptions, GifPlayback, export_gif};
+use asciitect_io::{GifJob, GifOptions, GifPlayback, Job, Step, export_gif};
 use asciitect_render::render_frame;
 
 fn drawing() -> Document {
@@ -230,47 +230,57 @@ fn sparse_opaque_changes_are_encoded_as_smaller_rectangles() {
 }
 
 #[test]
-fn cancelled_work_and_oversized_images_fail_before_encoding() {
-    let error = asciitect_io::export_gif_cancellable(
-        &drawing(),
-        GifOptions {
-            scale: 1,
-            looping: true,
-        },
-        || true,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("cancelled"));
+fn an_abandoned_export_holds_nothing_and_oversized_images_fail_before_encoding() {
+    // Cancelling is dropping the job: before its first step it has done nothing.
+    let doc = Arc::new(drawing());
+    let options = GifOptions {
+        scale: 1,
+        looping: true,
+    };
+    let job = GifJob::new(doc.clone(), options).unwrap();
+    drop(job);
+    assert_eq!(Arc::strong_count(&doc), 1);
     let doc = Document::new(1024, 1, Font::new(64, 1).unwrap()).unwrap();
+    let options = GifOptions {
+        scale: 1,
+        looping: false,
+    };
     assert!(
-        export_gif(
-            &doc,
-            GifOptions {
-                scale: 1,
-                looping: false
-            }
-        )
-        .unwrap_err()
-        .to_string()
-        .contains("large")
+        GifJob::new(Arc::new(doc.clone()), options)
+            .err()
+            .is_some_and(|error| error.to_string().contains("large"))
+    );
+    assert!(
+        export_gif(&doc, options)
+            .unwrap_err()
+            .to_string()
+            .contains("large")
     );
 }
 
 #[test]
-fn cancelling_after_encoding_starts_returns_an_error_without_panicking() {
-    let checks = std::cell::Cell::new(0);
-    let result = asciitect_io::export_gif_cancellable(
-        &drawing(),
-        GifOptions {
-            scale: 1,
-            looping: true,
-        },
-        || {
-            checks.set(checks.get() + 1);
-            checks.get() > 5
-        },
-    );
-    assert!(result.unwrap_err().to_string().contains("cancelled"));
+fn abandoning_an_export_once_encoding_has_started_neither_panics_nor_holds_the_drawing() {
+    let doc = Arc::new(drawing());
+    let options = GifOptions {
+        scale: 1,
+        looping: true,
+    };
+    let mut job = GifJob::new(doc.clone(), options).unwrap();
+    // The scan of the two images, then the first encoding step: the encoder exists and has
+    // written its header.
+    while job.progress().done <= 2 {
+        assert!(matches!(job.step().unwrap(), Step::Pending { .. }));
+    }
+    drop(job);
+    assert_eq!(Arc::strong_count(&doc), 1);
+    // Nothing of the abandoned work leaks into the next export of the same drawing.
+    let mut again = GifJob::new(doc.clone(), options).unwrap();
+    let bytes = loop {
+        if let Step::Done { output, .. } = again.step().unwrap() {
+            break output.bytes;
+        }
+    };
+    assert_eq!(bytes, export_gif(&doc, options).unwrap().bytes);
 }
 
 #[test]
