@@ -2,7 +2,7 @@ mod common;
 
 use common::*;
 use eframe::egui::{Key, Modifiers, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
 fn editing_a_glyph_updates_its_bitmap_and_undo_restores_the_whole_stroke() {
@@ -201,4 +201,168 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     let restored =
         asciitect_io::read_font_file(&std::fs::read_to_string(exported).unwrap()).unwrap();
     assert_eq!(restored, window.state().editor.session.doc().font);
+}
+
+/// The test font of the import tests, as the importer receives it.
+fn abel() -> std::sync::Arc<[u8]> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../asciitect_io/assets/Abel-Regular.ttf");
+    std::sync::Arc::from(std::fs::read(path).unwrap())
+}
+
+use asciitect_app::work::{FRAME_BUDGET, Pilot};
+
+#[test]
+fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_pace_decides() {
+    // A budget nothing can exceed converts within the first frame; a normal one in about a dozen.
+    for (budget, frames, seen_working) in [(u64::MAX, 1, false), (FRAME_BUDGET, 20, true)] {
+        let mut window = window();
+        window.get_by_label("Fonts…").click();
+        window.run();
+        window
+            .state_mut()
+            .panels
+            .fonts
+            .set_pilot(Pilot::InFrame { budget });
+        window
+            .state_mut()
+            .panels
+            .fonts
+            .import("Abel".into(), abel());
+        window.step();
+        assert_eq!(
+            window.query_by_label("Converting font…").is_some(),
+            seen_working,
+            "{budget}"
+        );
+        window.run_steps(frames);
+        assert!(
+            window.query_by_label("Converting font…").is_none(),
+            "{budget}"
+        );
+        assert!(
+            window
+                .query_by_label("248 glyphs · 8 × 16 pixels")
+                .is_some(),
+            "{budget}"
+        );
+        assert!(window.query_by_label("Apply font").is_some());
+    }
+}
+
+#[test]
+fn in_frames_the_frame_count_of_a_conversion_only_depends_on_the_budget_and_never_the_font() {
+    let mut runs = Vec::new();
+    for budget in [1, FRAME_BUDGET, FRAME_BUDGET, u64::MAX] {
+        let mut window = window();
+        window.get_by_label("Fonts…").click();
+        window.run();
+        window
+            .state_mut()
+            .panels
+            .fonts
+            .set_pilot(Pilot::InFrame { budget });
+        window
+            .state_mut()
+            .panels
+            .fonts
+            .import("Abel".into(), abel());
+        let mut frames = 1;
+        window.step();
+        while window
+            .query_by_label("Apply font")
+            .is_none_or(|apply| apply.accesskit_node().is_disabled())
+        {
+            frames += 1;
+            assert!(frames < 2000, "the conversion did not finish");
+            window.step();
+        }
+        runs.push((
+            frames,
+            window
+                .query_by_label("248 glyphs · 8 × 16 pixels")
+                .is_some(),
+        ));
+    }
+    assert!(runs.iter().all(|run| run.1), "{runs:?}");
+    assert_eq!(runs[1].0, runs[2].0, "the same budget, the same frames");
+    assert!(runs[0].0 > runs[1].0 && runs[1].0 > runs[3].0, "{runs:?}");
+}
+
+#[test]
+fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .import("Abel".into(), abel());
+    window.run_steps(3);
+    assert!(window.query_by_label("Converting font…").is_some());
+    window.get_by_label("Cancel").click();
+    // `run` fails if the window still asks for frames after 60 of them.
+    window.run();
+    assert!(window.query_by_label("Apply font").is_none());
+    window.get_by_label("Fonts…").click();
+    window.run();
+    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_label("Apply font").is_some());
+}
+
+#[test]
+fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .import("Abel".into(), abel());
+    window.step();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while window.query_by_label("Converting font…").is_some() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the conversion did not finish"
+        );
+        window.step();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        window
+            .query_by_label("248 glyphs · 8 × 16 pixels")
+            .is_some()
+    );
+    assert!(window.query_by_label("Apply font").is_some());
+}
+
+#[test]
+fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .import("Abel".into(), abel());
+    window.step();
+    window.get_by_label("Cancel").click();
+    // `run` fails if the window still asks for frames after 60 of them.
+    window.run();
+    assert!(window.query_by_label("Apply font").is_none());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    window.run_steps(3);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_label("Apply font").is_some());
 }

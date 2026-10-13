@@ -1,14 +1,15 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
+use std::sync::Arc;
+
 use asciitect_core::Font;
-#[cfg(not(target_arch = "wasm32"))]
-use asciitect_io::ImportOptions;
-use asciitect_io::builtin_fonts;
+use asciitect_io::{FontImportJob, ImportOptions, builtin_fonts};
 use eframe::egui::{self, Ui, vec2};
 
 use crate::{
     editor::Editor,
     glyphs::{self, GlyphSheet},
+    work::{Pilot, Poll, Runner},
 };
 
 pub enum Request {
@@ -23,25 +24,21 @@ pub struct FontPanel {
     label: String,
     builtins: Vec<(&'static str, Font)>,
     sheet: GlyphSheet,
-    #[cfg(not(target_arch = "wasm32"))]
     options: ImportOptions,
     message: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     name: String,
-    #[cfg(not(target_arch = "wasm32"))]
     rendered_options: Option<ImportOptions>,
-    #[cfg(not(target_arch = "wasm32"))]
     pending_options: Option<ImportOptions>,
     #[cfg(not(target_arch = "wasm32"))]
     library: Vec<(String, std::path::PathBuf)>,
-    #[cfg(not(target_arch = "wasm32"))]
-    bytes: Option<std::sync::Arc<Vec<u8>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    worker: Option<std::sync::mpsc::Receiver<Result<Font, String>>>,
+    /// The outline font being converted, as it arrived.
+    bytes: Option<Arc<[u8]>>,
+    /// The conversion in progress: dropped when the panel closes or another font is picked.
+    job: Option<Runner<FontImportJob>>,
+    pilot: Pilot,
 }
 
-// Derivable only in the browser build, where the desktop-only fields are absent.
-#[cfg_attr(target_arch = "wasm32", allow(clippy::derivable_impls))]
 impl Default for FontPanel {
     fn default() -> Self {
         Self {
@@ -50,7 +47,6 @@ impl Default for FontPanel {
             label: String::new(),
             builtins: Vec::new(),
             sheet: GlyphSheet::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             options: ImportOptions {
                 cell_w: 8,
                 cell_h: 16,
@@ -60,16 +56,13 @@ impl Default for FontPanel {
             message: None,
             #[cfg(not(target_arch = "wasm32"))]
             name: "My font".into(),
-            #[cfg(not(target_arch = "wasm32"))]
             rendered_options: None,
-            #[cfg(not(target_arch = "wasm32"))]
             pending_options: None,
             #[cfg(not(target_arch = "wasm32"))]
             library: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             bytes: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            worker: None,
+            job: None,
+            pilot: Pilot::default(),
         }
     }
 }
@@ -81,19 +74,29 @@ impl FontPanel {
         self.label = "Document font".into();
         self.builtins = builtin_fonts();
         self.message = None;
+        self.bytes = None;
+        self.job = None;
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.bytes = None;
-            self.worker = None;
-            self.refresh_library();
-        }
+        self.refresh_library();
+    }
+
+    /// How the next conversions advance. The font never depends on it.
+    pub fn set_pilot(&mut self, pilot: Pilot) {
+        self.pilot = pilot;
+    }
+
+    /// Starts converting an outline font that arrived as `bytes`; `label` names its preview.
+    pub fn import(&mut self, label: String, bytes: Arc<[u8]>) {
+        self.bytes = Some(bytes);
+        self.preview = None;
+        self.label = label;
+        self.start_import();
     }
 
     pub fn show(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<Request> {
         if !self.is_open {
             return None;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         self.poll(ctx);
         #[allow(unused_mut)]
         let mut request = None;
@@ -109,13 +112,16 @@ impl FontPanel {
                             self.preview = Some(font.clone());
                             self.label = (*label).into();
                             self.message = None;
-                            #[cfg(not(target_arch = "wasm32"))]
-                            { self.bytes = None; self.worker = None; }
+                            self.bytes = None;
+                            self.job = None;
                         }
                     }
                 });
                 #[cfg(not(target_arch = "wasm32"))]
-                self.local_controls(ui, editor, &mut request);
+                self.file_controls(ui, &mut request);
+                self.import_controls(ui);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.save_controls(ui, editor, &mut request);
                 ui.separator();
                 ui.strong(&self.label);
                 if let Some(font) = &self.preview {
@@ -139,92 +145,64 @@ impl FontPanel {
         });
         if close || response.should_close() {
             self.is_open = false;
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                self.worker = None;
-            }
+            self.job = None;
         }
         request
     }
 
     fn busy(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.worker.is_some()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
-        }
+        self.job.is_some()
     }
 
     fn settings_changed(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.bytes.is_some() && self.rendered_options != Some(self.options)
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
+        self.bytes.is_some() && self.rendered_options != Some(self.options)
+    }
+
+    fn start_import(&mut self) {
+        let Some(bytes) = self.bytes.clone() else {
+            return;
+        };
+        self.message = None;
+        self.preview = None;
+        self.pending_options = Some(self.options);
+        self.job = None;
+        match FontImportJob::new(bytes, self.options) {
+            Ok(job) => match Runner::start(job, self.pilot) {
+                Ok(runner) => self.job = Some(runner),
+                Err(error) => self.error(format!("Could not start font conversion: {error}")),
+            },
+            Err(error) => self.error(error.to_string()),
         }
     }
 
-    pub fn error(&mut self, message: String) {
-        self.message = Some(message);
-    }
-}
-
-fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
-    for line in [
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-        "abcdefghijklmnopqrstuvwxyz",
-        "0123456789 !?@#$%&+-=()[]",
-    ] {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 1.0;
-            for ch in line.chars() {
-                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 32.0), egui::Sense::hover());
-                if let Some(id) = font.by_char(ch) {
-                    glyphs::paint_glyph(ui, sheet, font, id, rect, crate::theme::TEXT);
-                }
+    /// Looks at the conversion, if one is running, and lets it advance if it runs in the frames.
+    fn poll(&mut self, ctx: &egui::Context) {
+        let Some(job) = &mut self.job else {
+            return;
+        };
+        match job.poll(ctx) {
+            Poll::Running => {}
+            Poll::Done(font) => {
+                self.job = None;
+                self.preview = Some(font);
+                self.rendered_options = self.pending_options.take();
+                self.message = None;
             }
-        });
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl FontPanel {
-    fn local_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
-        if !self.library.is_empty() {
-            ui.label("Your fonts");
-            let mut chosen = None;
-            egui::ScrollArea::vertical()
-                .id_salt("font_library")
-                .max_height(90.0)
-                .show(ui, |ui| {
-                    for (name, path) in &self.library {
-                        if ui.selectable_label(self.label == *name, name).clicked() {
-                            chosen = Some(path.clone());
-                        }
-                    }
-                });
-            if let Some(path) = chosen
-                && let Err(error) = self.load(&path, false)
-            {
-                self.error(error);
+            Poll::Failed(error) => {
+                self.job = None;
+                self.preview = None;
+                self.error(error.to_string());
+            }
+            Poll::Lost => {
+                self.job = None;
+                self.preview = None;
+                self.error("Font conversion could not finish.".into());
             }
         }
-        ui.horizontal(|ui| {
-            if ui.button("Open .asciifont…").clicked() {
-                *request = Some(Request::Open);
-            }
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
-                .clicked()
-            {
-                *request = Some(Request::Import);
-            }
-        });
+    }
+
+    /// The settings of a conversion, its progress, and the way to apply them.
+    fn import_controls(&mut self, ui: &mut Ui) {
         if self.bytes.is_some() {
             ui.horizontal(|ui| {
                 ui.label("Cell");
@@ -264,6 +242,68 @@ impl FontPanel {
                 ui.label("Converting font…");
             });
         }
+    }
+
+    pub fn error(&mut self, message: String) {
+        self.message = Some(message);
+    }
+}
+
+fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
+    for line in [
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "abcdefghijklmnopqrstuvwxyz",
+        "0123456789 !?@#$%&+-=()[]",
+    ] {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            for ch in line.chars() {
+                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 32.0), egui::Sense::hover());
+                if let Some(id) = font.by_char(ch) {
+                    glyphs::paint_glyph(ui, sheet, font, id, rect, crate::theme::TEXT);
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FontPanel {
+    /// The fonts kept on this computer, and the buttons that open a font file.
+    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+        if !self.library.is_empty() {
+            ui.label("Your fonts");
+            let mut chosen = None;
+            egui::ScrollArea::vertical()
+                .id_salt("font_library")
+                .max_height(90.0)
+                .show(ui, |ui| {
+                    for (name, path) in &self.library {
+                        if ui.selectable_label(self.label == *name, name).clicked() {
+                            chosen = Some(path.clone());
+                        }
+                    }
+                });
+            if let Some(path) = chosen
+                && let Err(error) = self.load(&path, false)
+            {
+                self.error(error);
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Open .asciifont…").clicked() {
+                *request = Some(Request::Open);
+            }
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
+                .clicked()
+            {
+                *request = Some(Request::Import);
+            }
+        });
+    }
+
+    fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
         ui.collapsing("Save document font", |ui| {
             ui.horizontal(|ui| {
                 ui.label("Name");
@@ -332,19 +372,17 @@ impl FontPanel {
         let bytes =
             read_bounded(path, limit).map_err(|error| format!("{}: {error}", path.display()))?;
         if outline {
-            self.bytes = Some(std::sync::Arc::new(bytes));
-            self.preview = None;
-            self.label = path
+            let label = path
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            self.start_import();
+            self.import(label, Arc::from(bytes));
         } else {
             let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
             let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
             self.bytes = None;
-            self.worker = None;
+            self.job = None;
             self.preview = Some(font);
             self.label = path
                 .file_stem()
@@ -354,57 +392,6 @@ impl FontPanel {
             self.message = None;
         }
         Ok(())
-    }
-
-    fn start_import(&mut self) {
-        let Some(bytes) = self.bytes.clone() else {
-            return;
-        };
-        let options = self.options;
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.message = None;
-        self.preview = None;
-        self.pending_options = Some(options);
-        match std::thread::Builder::new()
-            .name("font-import".into())
-            .spawn(move || {
-                let result =
-                    asciitect_io::import_ttf(&bytes, options).map_err(|error| error.to_string());
-                let _ = tx.send(result);
-            }) {
-            Ok(_) => self.worker = Some(rx),
-            Err(error) => self.error(format!("Could not start font conversion: {error}")),
-        }
-    }
-
-    fn poll(&mut self, ctx: &egui::Context) {
-        let Some(worker) = &self.worker else {
-            return;
-        };
-        match worker.try_recv() {
-            Ok(result) => {
-                self.worker = None;
-                match result {
-                    Ok(font) => {
-                        self.preview = Some(font);
-                        self.rendered_options = self.pending_options.take();
-                        self.message = None;
-                    }
-                    Err(error) => {
-                        self.preview = None;
-                        self.error(error);
-                    }
-                }
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(80))
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.worker = None;
-                self.preview = None;
-                self.error("Font conversion could not finish.".into());
-            }
-        }
     }
 }
 
@@ -510,6 +497,24 @@ mod tests {
         assert!(read_bounded(&path, 2).is_err());
     }
 
+    fn abel() -> Arc<[u8]> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../asciitect_io/assets/Abel-Regular.ttf");
+        Arc::from(std::fs::read(path).unwrap())
+    }
+
+    /// Interface frames until the conversion is over; the pace is the only thing that decides.
+    fn frames_until_idle(panel: &mut FontPanel, limit: usize) -> usize {
+        let ctx = egui::Context::default();
+        for frame in 1..=limit {
+            panel.poll(&ctx);
+            if !panel.busy() {
+                return frame;
+            }
+        }
+        panic!("the conversion did not finish in {limit} frames");
+    }
+
     #[test]
     fn an_import_finishes_in_the_background_and_changed_settings_need_a_new_preview() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -532,5 +537,94 @@ mod tests {
         assert!(panel.settings_changed(), "Apply must not use old settings");
         panel.options.cell_w = 8;
         assert!(!panel.settings_changed());
+    }
+
+    #[test]
+    fn in_frames_an_import_advances_between_displays_and_changed_settings_need_a_new_preview() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../asciitect_io/assets/Abel-Regular.ttf");
+        let mut panel = FontPanel::default();
+        panel.set_pilot(Pilot::InFrame {
+            budget: crate::work::FRAME_BUDGET,
+        });
+        panel.load(&path, true).unwrap();
+        assert!(panel.busy());
+        assert!(panel.preview.is_none());
+        panel.options.cell_w = 9;
+        frames_until_idle(&mut panel, 1000);
+        let font = panel.preview.as_ref().expect("valid fixture imports");
+        assert_eq!(font.cell_w(), 8);
+        assert!(font.by_char('A').is_some());
+        assert!(panel.settings_changed(), "Apply must not use old settings");
+        panel.options.cell_w = 8;
+        assert!(!panel.settings_changed());
+    }
+
+    #[test]
+    fn the_pace_in_frames_sets_the_number_of_frames_never_the_font() {
+        let options = FontPanel::default().options;
+        let direct = asciitect_io::import_ttf(&abel(), options).unwrap();
+        let mut frames = Vec::new();
+        for budget in [1, crate::work::FRAME_BUDGET, u64::MAX] {
+            let mut panel = FontPanel::default();
+            panel.set_pilot(Pilot::InFrame { budget });
+            panel.import("Abel".into(), abel());
+            frames.push(frames_until_idle(&mut panel, 1000));
+            assert_eq!(panel.preview.as_ref(), Some(&direct), "budget {budget}");
+            assert_eq!(panel.rendered_options, Some(options));
+            assert!(!panel.settings_changed());
+        }
+        assert!(frames[0] > frames[1] && frames[1] > frames[2], "{frames:?}");
+        assert_eq!(
+            frames[2], 1,
+            "a budget nothing can exceed finishes in one frame"
+        );
+    }
+
+    #[test]
+    fn leaving_or_choosing_another_font_drops_the_conversion() {
+        let ctx = egui::Context::default();
+        let mut panel = FontPanel::default();
+        panel.set_pilot(Pilot::InFrame { budget: 1 });
+        panel.import("Abel".into(), abel());
+        for _ in 0..3 {
+            panel.poll(&ctx);
+        }
+        assert!(panel.busy());
+        panel.open(&asciitect_io::default_font());
+        assert!(!panel.busy(), "opening the panel starts from nothing");
+        panel.import("Abel".into(), abel());
+        panel.poll(&ctx);
+        assert!(panel.busy());
+        panel.job = None;
+        panel.poll(&ctx);
+        assert!(
+            panel.preview.is_none(),
+            "a dropped conversion publishes nothing"
+        );
+    }
+
+    #[test]
+    fn a_font_the_importer_refuses_is_reported_and_starts_nothing() {
+        let mut panel = FontPanel {
+            preview: Some(asciitect_io::default_font()),
+            ..Default::default()
+        };
+        panel.import("junk".into(), Arc::from(&b"not a font"[..]));
+        assert!(!panel.busy());
+        assert!(panel.preview.is_none());
+        assert_eq!(
+            panel.message.as_deref(),
+            Some("This file is not a valid supported outline font.")
+        );
+        let mut panel = FontPanel {
+            options: ImportOptions {
+                threshold: 0,
+                ..FontPanel::default().options
+            },
+            ..Default::default()
+        };
+        panel.import("Abel".into(), abel());
+        assert!(!panel.busy() && panel.message.is_some());
     }
 }
