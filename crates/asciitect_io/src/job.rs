@@ -29,12 +29,16 @@ pub trait Job {
     /// Steps run so far out of the steps to run. `done` grows by one per step that succeeds and
     /// equals `total` once the last step has run, and `total` is known when the job is made,
     /// except for a job that must run part of its work to learn its size: until then it reports
-    /// a lower bound, which only ever grows toward the exact value.
+    /// a lower bound, which only ever grows toward the exact value. `Step::Done`, not
+    /// `done == total`, tells that the job has finished: with a lower-bound total the two can be
+    /// equal while the job is still pending.
     fn progress(&self) -> Progress;
 }
 
 /// Runs at least one step, then more while less than `budget` units were spent.
-/// `Pending` reports the total spent by this call.
+/// `Pending` and `Done` both report the cost of the whole call, not of its last step. A step is
+/// expected to cost at least one unit: a zero-cost step does not spend the budget, so a call
+/// over such steps runs until the job ends or fails.
 pub fn advance<J: Job>(job: &mut J, budget: u64) -> Result<Step<J::Output>, J::Error> {
     let mut spent = 0u64;
     loop {
@@ -126,8 +130,26 @@ mod tests {
         assert_eq!(job.progress(), Progress { done: 5, total: 5 });
         assert!(
             advance(&mut job, 1).is_err(),
-            "a finished job refuses steps"
+            "advance hands back the error of a job that is finished"
         );
+    }
+
+    #[test]
+    fn a_step_that_spends_exactly_the_budget_ends_the_call() {
+        // The first step costs 5: a budget of 5 is spent, so the call stops there...
+        let mut job = Countdown::new(5);
+        assert!(matches!(
+            advance(&mut job, 5),
+            Ok(Step::Pending { cost: 5 })
+        ));
+        assert_eq!(job.progress(), Progress { done: 1, total: 5 });
+        // ...and a budget of 6 is not: the second step (cost 4) runs too.
+        let mut job = Countdown::new(5);
+        assert!(matches!(
+            advance(&mut job, 6),
+            Ok(Step::Pending { cost: 9 })
+        ));
+        assert_eq!(job.progress(), Progress { done: 2, total: 5 });
     }
 
     #[test]
@@ -139,5 +161,11 @@ mod tests {
         assert_eq!(job.progress(), Progress { done: 2, total: 5 });
         assert!(advance(&mut job, 0).is_ok());
         assert_eq!(job.progress(), Progress { done: 3, total: 5 });
+        // The call that ends the job counts its steps too (2, then the last one).
+        assert!(matches!(
+            advance(&mut job, u64::MAX),
+            Ok(Step::Done { cost: 3, .. })
+        ));
+        assert_eq!(job.progress(), Progress { done: 5, total: 5 });
     }
 }
