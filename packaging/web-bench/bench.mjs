@@ -224,6 +224,37 @@ await scenario('the program stops: the panel shows, Reload starts again', {}, as
   check('Reload starts the software again', (await panels(b)).length === 0);
 });
 
+// The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
+// F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
+await scenario('the shortcuts stay in the page', {}, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  const initial = await settled(b);
+  await press(b, 'F1', 'F1', 112);
+  check('F1 opens the help of Asciitect (the picture changes)', (await settled(b)) !== initial);
+  check('F1 opened no browser tab', (await strays(b)).length === 0, JSON.stringify(await strays(b)));
+  await press(b, 'Escape', 'Escape', 27);
+  let back = false;
+  for (let i = 0; i < 10 && !back; i++) { await sleep(300); back = (await settled(b)) === initial; }
+  check('Escape closes it (the first picture is back)', back);
+  await letter(b, 'e', CTRL);
+  check('Ctrl+E opens the export dialog (the picture changes)', (await settled(b)) !== initial);
+  check('Ctrl+E opened no browser tab', (await strays(b)).length === 0, JSON.stringify(await strays(b)));
+  await press(b, 'Escape', 'Escape', 27);
+  await settled(b);
+  await stroke(b);
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  await letter(b, 'z', CTRL); await sleep(400);
+  check('Ctrl+Z undoes it (no star)', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+  await letter(b, 'y', CTRL); await sleep(400);
+  check('Ctrl+Y redoes it (star)', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  // Plain letters still choose a tool: each of the eight gives its own picture.
+  const seen = new Set();
+  for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
+  check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
 main.close(); withoutProgram.close();
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);

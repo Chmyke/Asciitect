@@ -206,6 +206,20 @@ pub fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
         .find(|action| action.binding() == Some(pressed))
 }
 
+/// Whether the browser must be kept from acting on this key press: the table owns the key and
+/// the browser has no business with it (F1 opens its help, Ctrl+E searches from the address bar).
+///
+/// Copy, cut and paste stay with the browser: it turns them into the clipboard events that
+/// carry the text. A plain character key stays with it too: stopping its default action would
+/// also stop the text the browser derives from it, which a text field needs. `names_a_character`
+/// tells those keys (`"e"`) from the named ones (`"F1"`, `"Delete"`).
+pub fn belongs_to_page(key: Key, modifiers: Modifiers, names_a_character: bool) -> bool {
+    match resolve(key, modifiers) {
+        None | Some(Action::Cut | Action::Copy | Action::Paste) => false,
+        Some(_) => modifiers.command || !names_a_character,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +280,33 @@ mod tests {
         };
         assert_eq!(describe(save_as), "Ctrl+Shift+S");
         assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
+    }
+
+    #[test]
+    fn the_page_keeps_its_shortcuts_from_the_browser() {
+        // F1 and Ctrl+E are the browser's own (help site, address-bar search).
+        assert!(belongs_to_page(Key::F1, Modifiers::NONE, false));
+        assert!(belongs_to_page(Key::E, Modifiers::COMMAND, true));
+        assert!(belongs_to_page(Key::Z, Modifiers::COMMAND, true));
+        assert!(belongs_to_page(
+            Key::S,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            true
+        ));
+        // Named keys of the table without a modifier.
+        assert!(belongs_to_page(Key::Delete, Modifiers::NONE, false));
+        assert!(belongs_to_page(Key::Escape, Modifiers::NONE, false));
+        // Clipboard keys stay with the browser so that copy, cut and paste events are born.
+        for key in [Key::C, Key::X, Key::V] {
+            assert!(!belongs_to_page(key, Modifiers::COMMAND, true), "{key:?}");
+        }
+        // Plain characters stay with the browser: a text field needs the text they produce.
+        for key in [Key::B, Key::E, Key::L, Key::X, Key::Equals, Key::Minus] {
+            assert!(!belongs_to_page(key, Modifiers::NONE, true), "{key:?}");
+        }
+        // Keys outside the table are never taken.
+        assert!(!belongs_to_page(Key::Q, Modifiers::COMMAND, true));
+        assert!(!belongs_to_page(Key::F5, Modifiers::NONE, false));
+        assert!(!belongs_to_page(Key::F1, Modifiers::ALT, false));
     }
 }

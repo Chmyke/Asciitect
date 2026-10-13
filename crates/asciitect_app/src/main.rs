@@ -60,7 +60,7 @@ fn main() {
 
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use asciitect_app::{App, theme};
+    use asciitect_app::{App, theme, web_keys};
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
 
@@ -71,6 +71,7 @@ mod web {
         // during start-up replaces the canvas with the stop panel.
         std::panic::set_hook(Box::new(chain_panic_hook(std::panic::take_hook())));
         eframe::WebLogger::init(log::LevelFilter::Warn).ok();
+        web_keys::install();
         wasm_bindgen_futures::spawn_local(async {
             if let Err(error) = run().await {
                 // No WebGL 2 (or no WebGL at all): there is no degraded rendering to fall back on.
@@ -152,6 +153,7 @@ mod web {
         previous: PanicHook,
     ) -> impl Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static {
         move |info| {
+            web_keys::stop();
             set_state("stopped");
             previous(info);
         }
