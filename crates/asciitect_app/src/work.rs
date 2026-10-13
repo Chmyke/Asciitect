@@ -241,6 +241,15 @@ impl<T, E> Drop for Background<T, E> {
 }
 
 /// The worker: steps until the job ends or is cancelled, publishing its progress after each step.
+///
+/// Guarantee for the interface: the worker has let go of its job (and of everything the job
+/// owned, such as the drawing) before it says anything. A result or a failure is sent only after
+/// the job is dropped; a cancelled run, or a panic, sends nothing and ends by dropping the job
+/// before `sender` (which the thread owns) is dropped, so the interface sees the channel close
+/// only after the job is gone. Hence, for the interface, an answer from the worker (`Done`,
+/// `Failed`, or `Lost` from a cancelled or panicked worker) means its job is freed, and the next
+/// job may be started at once without the two overlapping. The runner's own `Drop` stays
+/// non-blocking: it only raises the cancel flag.
 #[cfg(not(target_arch = "wasm32"))]
 fn run<J: Job>(mut job: J, shared: &Shared, sender: &mpsc::Sender<Result<J::Output, J::Error>>) {
     while !shared.cancelled.load(Ordering::Relaxed) {
@@ -251,10 +260,12 @@ fn run<J: Job>(mut job: J, shared: &Shared, sender: &mpsc::Sender<Result<J::Outp
         match step {
             Ok(Step::Pending { .. }) => {}
             Ok(Step::Done { output, .. }) => {
+                drop(job);
                 let _ = sender.send(Ok(output));
                 return;
             }
             Err(error) => {
+                drop(job);
                 let _ = sender.send(Err(error));
                 return;
             }
@@ -612,6 +623,10 @@ mod worker_tests {
         });
         assert_eq!(output, 5);
         assert_eq!(rig.runner.progress(), Progress { done: 5, total: 5 });
+        assert!(
+            rig.alive.upgrade().is_none(),
+            "the result: the job is freed"
+        );
     }
 
     #[test]
@@ -685,14 +700,19 @@ mod worker_tests {
     }
 
     #[test]
-    fn a_worker_cancelled_after_it_made_its_result_gives_lost_not_the_result() {
+    fn a_worker_cancelled_once_it_has_made_its_result_gives_lost_not_the_result() {
         let ctx = Context::default();
         let mut rig = rig(1, None);
         rig.permits.send(()).unwrap();
-        // The worker sent its result, then dropped the job: the result waits in the channel.
+        // The worker frees its job, then sends its result: when the job is gone the result is
+        // either in the channel or about to be, and the cancel comes after the step either way.
         wait_for(|| rig.alive.upgrade().is_none().then_some(()));
         rig.runner.cancel();
-        assert_eq!(rig.runner.poll(&ctx), Poll::Lost);
+        let outcome = wait_for(|| match rig.runner.poll(&ctx) {
+            Poll::Running => None,
+            other => Some(other),
+        });
+        assert_eq!(outcome, Poll::Lost);
         assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
     }
 
@@ -726,12 +746,16 @@ mod worker_tests {
             other => panic!("{other:?}"),
         });
         assert_eq!(output, 2);
+        // The worker frees its job before it answers: no waiting for it here.
+        assert!(
+            rig.alive.upgrade().is_none(),
+            "the result: the job is freed"
+        );
         assert_eq!(rig.runner.progress(), Progress { done: 2, total: 2 });
         for _ in 0..5 {
             let _ = rig.permits.send(());
         }
         assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
-        wait_for(|| rig.alive.upgrade().is_none().then_some(()));
         assert_eq!(rig.ran.load(Relaxed), 2);
     }
 
@@ -742,12 +766,14 @@ mod worker_tests {
         let (permits, receiver) = mpsc::channel::<()>();
         drop(permits);
         let entered = Arc::new(AtomicU32::new(0));
+        let alive = Arc::new(());
+        let weak = Arc::downgrade(&alive);
         let job = Gated {
             progress: Progress { done: 0, total: 2 },
             permits: receiver,
             entered: entered.clone(),
             ran: Arc::new(AtomicU32::new(0)),
-            _alive: Arc::new(()),
+            _alive: alive,
             panics_at: None,
         };
         let mut runner = Runner::start(job, Pilot::Background).unwrap();
@@ -756,6 +782,7 @@ mod worker_tests {
             other => Some(other),
         });
         assert_eq!(outcome, Poll::Failed("no permit".into()));
+        assert!(weak.upgrade().is_none(), "the failure: the job is freed");
         // The failure is given once: after it the runner is finished.
         assert_stays_finished(&mut runner, &ctx, || entered.load(Relaxed));
 
@@ -766,6 +793,7 @@ mod worker_tests {
             other => Some(other),
         });
         assert_eq!(outcome, Poll::Lost);
+        assert!(rig.alive.upgrade().is_none(), "the panic: the job is freed");
         assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
     }
 }

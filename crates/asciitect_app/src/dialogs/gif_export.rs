@@ -708,6 +708,8 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        // The worker frees its job before it answers: the answer is the end of the last one.
+        assert_eq!(alive(gate), 0, "a preparation outlived its answer");
     }
 
     fn width_of(dialog: &GifExportDialog) -> u32 {
