@@ -22,7 +22,8 @@ use std::{
 /// least one step, and a step can be much larger than this: one image of a very large animation.
 pub const FRAME_BUDGET: u64 = 650_000;
 
-/// How a job advances. The result never depends on it.
+/// How a job advances. What the job produces never depends on it, and neither does what a
+/// [`Runner`] answers once it has given its outcome (see [`Poll::Lost`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pilot {
     /// On a worker thread, which runs the job to its end whatever the interface does (desktop only).
@@ -52,20 +53,24 @@ fn platform_pilot() -> Pilot {
     }
 }
 
-/// Where a job stands when the interface asks.
+/// Where a job stands when the interface asks. `Done`, `Failed` and `Lost` are outcomes: a
+/// runner gives one of them once, then is finished.
 #[derive(Debug, PartialEq)]
 pub enum Poll<T, E> {
     /// More work remains; ask again on the next frame (a repaint is already requested).
     Running,
     Done(T),
     Failed(E),
-    /// The worker ended without a result: it panicked. An in-frame job cannot be lost.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    /// There is no result to give. Either the worker ended without one (it panicked), or the
+    /// runner is asked again after it already gave its outcome, under any pilot.
     Lost,
 }
 
-/// A job being run. Ask it once per frame with [`Runner::poll`]; drop it to cancel the job
-/// (a worker stops before its next step).
+/// A job being run. Ask it once per frame with [`Runner::poll`] until it gives an outcome
+/// (`Done`, `Failed` or `Lost`): the runner is then finished, holds neither job nor worker and
+/// answers `Lost` to every later poll, so drop it. Dropping it earlier cancels the job: an
+/// in-frame job is dropped at once, a worker stops before its next step (the step in flight
+/// finishes first) and the drop does not wait for it.
 pub struct Runner<J: Job> {
     drive: Drive<J>,
 }
@@ -77,6 +82,8 @@ enum Drive<J: Job> {
     },
     #[cfg(not(target_arch = "wasm32"))]
     Background(Background<J::Output, J::Error>),
+    /// The outcome was given: nothing is left to run, only the last progress.
+    Finished(Progress),
 }
 
 impl<J> Runner<J>
@@ -85,7 +92,9 @@ where
     J::Output: Send + 'static,
     J::Error: Send + 'static,
 {
-    /// Starts running `job`. Only a worker thread can fail to start.
+    /// Starts running `job`. Only a worker thread can fail to start, and then the job is
+    /// consumed: it is dropped with the error, and a caller that wants to fall back on
+    /// `Pilot::InFrame` has to make the job again.
     pub fn start(job: J, pilot: Pilot) -> std::io::Result<Self> {
         let drive = match pilot {
             Pilot::InFrame { budget } => Drive::InFrame { job, budget },
@@ -96,13 +105,14 @@ where
     }
 
     /// Without blocking: lets an in-frame job run its share of this frame, or looks at what
-    /// the worker has done. While work remains it asks for the next frame.
+    /// the worker has done. While work remains it asks for the next frame. The first `Done`,
+    /// `Failed` or `Lost` finishes the runner; any later poll steps nothing and returns `Lost`.
     pub fn poll(&mut self, ctx: &Context) -> Poll<J::Output, J::Error> {
-        match &mut self.drive {
+        let outcome = match &mut self.drive {
             Drive::InFrame { job, budget } => match advance(job, *budget) {
                 Ok(Step::Pending { .. }) => {
                     ctx.request_repaint();
-                    Poll::Running
+                    return Poll::Running;
                 }
                 Ok(Step::Done { output, .. }) => Poll::Done(output),
                 Err(error) => Poll::Failed(error),
@@ -113,19 +123,25 @@ where
                 Ok(Err(error)) => Poll::Failed(error),
                 Err(mpsc::TryRecvError::Empty) => {
                     ctx.request_repaint_after(LOOK_EVERY);
-                    Poll::Running
+                    return Poll::Running;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => Poll::Lost,
             },
-        }
+            Drive::Finished(_) => return Poll::Lost,
+        };
+        // Dropping the old drive frees the job, or tells a worker that is already done.
+        self.drive = Drive::Finished(self.progress());
+        outcome
     }
 
-    /// How many steps the job has run out of how many it will run, as of its last step.
+    /// How many steps the job has run out of how many it will run, as of its last step; once
+    /// the runner is finished, the progress it had then.
     pub fn progress(&self) -> Progress {
         match &self.drive {
             Drive::InFrame { job, .. } => job.progress(),
             #[cfg(not(target_arch = "wasm32"))]
             Drive::Background(worker) => unpack(worker.shared.progress.load(Ordering::Relaxed)),
+            Drive::Finished(progress) => *progress,
         }
     }
 }
@@ -213,13 +229,39 @@ fn run<J: Job>(mut job: J, shared: &Shared, sender: &mpsc::Sender<Result<J::Outp
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    };
+
+    use eframe::egui::RawInput;
+
     use super::*;
 
-    /// A job of `steps` steps that costs `cost` each and counts the steps it runs.
+    /// A job of `steps` steps that costs `cost` each and counts the steps it is asked to run.
     struct Counting {
         progress: Progress,
         cost: u64,
-        ran: std::sync::Arc<std::sync::atomic::AtomicU32>,
+        ran: Arc<AtomicU32>,
+        /// A second owner of the token held by [`Probe`]: gone when the job is dropped.
+        _alive: Arc<()>,
+    }
+
+    /// What a test keeps of a [`Counting`] job once the runner owns it.
+    struct Probe {
+        ran: Arc<AtomicU32>,
+        alive: Arc<()>,
+    }
+
+    impl Probe {
+        fn ran(&self) -> u32 {
+            self.ran.load(Relaxed)
+        }
+
+        /// Whether the job still exists (it holds the other owner of the token).
+        fn job_exists(&self) -> bool {
+            Arc::strong_count(&self.alive) > 1
+        }
     }
 
     impl Job for Counting {
@@ -227,7 +269,6 @@ mod tests {
         type Error = String;
 
         fn step(&mut self) -> Result<Step<u32>, String> {
-            use std::sync::atomic::Ordering::Relaxed;
             let ran = self.ran.fetch_add(1, Relaxed) + 1;
             if self.progress.done == self.progress.total {
                 return Err("finished".into());
@@ -248,8 +289,9 @@ mod tests {
         }
     }
 
-    fn counting(steps: u32, cost: u64) -> (Counting, std::sync::Arc<std::sync::atomic::AtomicU32>) {
-        let ran = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    fn counting(steps: u32, cost: u64) -> (Counting, Probe) {
+        let ran = Arc::new(AtomicU32::new(0));
+        let alive = Arc::new(());
         let job = Counting {
             progress: Progress {
                 done: 0,
@@ -257,24 +299,59 @@ mod tests {
             },
             cost,
             ran: ran.clone(),
+            _alive: alive.clone(),
         };
-        (job, ran)
+        (job, Probe { ran, alive })
+    }
+
+    /// Empty passes until egui has no repaint left to do. A request is answered by a second
+    /// repaint "to let things settle", and the first passes of a fresh context ask for a few of
+    /// their own (fonts), so the number of passes is not fixed.
+    pub(super) fn settle(ctx: &Context) {
+        for _ in 0..10 {
+            ctx.run_ui(RawInput::default(), |_| {})
+                .drop_without_applying_deltas();
+            if !ctx.has_requested_repaint() {
+                return;
+            }
+        }
+        panic!("egui keeps asking for repaints: {:?}", ctx.repaint_causes());
+    }
+
+    /// A runner that already gave its outcome answers `Lost` however often it is asked, steps
+    /// nothing (`steps_taken` does not move) and keeps the progress it had.
+    pub(super) fn assert_stays_finished<J>(
+        runner: &mut Runner<J>,
+        ctx: &Context,
+        steps_taken: impl Fn() -> u32,
+    ) where
+        J: Job + Send + 'static,
+        J::Output: Send + 'static,
+        J::Error: Send + 'static,
+    {
+        let progress = runner.progress();
+        let steps = steps_taken();
+        for _ in 0..2 {
+            assert!(matches!(runner.poll(ctx), Poll::Lost));
+            assert_eq!(steps_taken(), steps, "a finished runner steps nothing");
+            assert_eq!(runner.progress(), progress);
+        }
     }
 
     #[test]
     fn a_frame_runs_one_step_then_more_while_the_budget_is_not_spent() {
         let ctx = Context::default();
         for (budget, per_frame) in [(0, 1), (10, 1), (11, 2), (25, 3), (u64::MAX, 6)] {
-            let (job, ran) = counting(6, 10);
+            let (job, probe) = counting(6, 10);
             let mut runner = Runner::start(job, Pilot::InFrame { budget }).unwrap();
             assert_eq!(runner.progress(), Progress { done: 0, total: 6 });
             let mut frames = 0;
             let output = loop {
                 frames += 1;
-                let before = ran.load(std::sync::atomic::Ordering::Relaxed);
+                let before = probe.ran();
                 match runner.poll(&ctx) {
                     Poll::Running => {
-                        let after = ran.load(std::sync::atomic::Ordering::Relaxed);
+                        let after = probe.ran();
                         assert_eq!(after - before, per_frame, "budget {budget}");
                         assert_eq!(runner.progress().done, after, "budget {budget}");
                     }
@@ -289,20 +366,67 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_asks_for_another_one_while_work_remains_and_stops_asking_once_finished() {
+        let ctx = Context::default();
+        let (job, _probe) = counting(3, 1);
+        let mut runner = Runner::start(job, Pilot::InFrame { budget: 1 }).unwrap();
+        for step in 1..=3 {
+            settle(&ctx);
+            assert!(!ctx.has_requested_repaint(), "step {step}: none left over");
+            let outcome = runner.poll(&ctx);
+            if step < 3 {
+                assert_eq!(outcome, Poll::Running, "step {step}");
+                assert!(ctx.has_requested_repaint(), "step {step}: work remains");
+            } else {
+                assert_eq!(outcome, Poll::Done(3));
+                assert!(!ctx.has_requested_repaint(), "result given: no more frames");
+            }
+        }
+        settle(&ctx);
+        assert!(matches!(runner.poll(&ctx), Poll::Lost));
+        assert!(!ctx.has_requested_repaint());
+    }
+
+    #[test]
     fn an_in_frame_failure_is_reported_once_and_dropping_the_runner_drops_the_job() {
         let ctx = Context::default();
-        let (mut job, ran) = counting(3, 1);
+        let (mut job, probe) = counting(3, 1);
         job.progress.done = 3;
         let mut runner = Runner::start(job, Pilot::InFrame { budget: 1 }).unwrap();
+        assert!(probe.job_exists());
         assert_eq!(runner.poll(&ctx), Poll::Failed("finished".into()));
-        let (job, ran_again) = counting(3, 1);
-        let mut runner_again = Runner::start(job, Pilot::InFrame { budget: 1 }).unwrap();
-        assert_eq!(runner_again.poll(&ctx), Poll::Running);
-        drop(runner_again);
+        // The failure is not reported a second time, and the job is not asked again.
+        assert!(matches!(runner.poll(&ctx), Poll::Lost));
+        assert_eq!(probe.ran(), 1);
+
+        let (job, probe) = counting(3, 1);
+        let mut runner = Runner::start(job, Pilot::InFrame { budget: 1 }).unwrap();
+        assert_eq!(runner.poll(&ctx), Poll::Running);
+        assert!(probe.job_exists());
         drop(runner);
+        assert!(!probe.job_exists(), "dropping the runner drops the job");
         // Nothing runs on its own: only polls run steps.
-        assert_eq!(ran.load(std::sync::atomic::Ordering::Relaxed), 1);
-        assert_eq!(ran_again.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(probe.ran(), 1);
+    }
+
+    #[test]
+    fn a_finished_runner_lets_go_of_its_job_and_answers_lost_in_the_frames() {
+        let ctx = Context::default();
+        let (job, probe) = counting(3, 1);
+        let mut runner = Runner::start(job, Pilot::InFrame { budget: u64::MAX }).unwrap();
+        assert_eq!(runner.poll(&ctx), Poll::Done(3));
+        assert!(!probe.job_exists(), "the result is given: the job is gone");
+        assert_eq!(runner.progress(), Progress { done: 3, total: 3 });
+        assert_stays_finished(&mut runner, &ctx, || probe.ran());
+
+        // A job that refuses its first step: the failure is given once, then the same silence.
+        let (mut job, probe) = counting(3, 1);
+        job.progress.done = 3;
+        let mut runner = Runner::start(job, Pilot::InFrame { budget: u64::MAX }).unwrap();
+        assert_eq!(runner.poll(&ctx), Poll::Failed("finished".into()));
+        assert!(!probe.job_exists(), "the failure is given: the job is gone");
+        assert_eq!(runner.progress(), Progress { done: 3, total: 3 });
+        assert_stays_finished(&mut runner, &ctx, || probe.ran());
     }
 }
 
@@ -311,6 +435,7 @@ mod worker_tests {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use std::time::{Duration, Instant};
 
+    use super::tests::{assert_stays_finished, settle};
     use super::*;
 
     /// How long a test waits for a thread before it calls it a failure: far above any machine.
@@ -402,6 +527,13 @@ mod worker_tests {
     }
 
     #[test]
+    fn the_default_pilot_is_a_worker_on_the_desktop() {
+        // The web build's default, `InFrame { budget: FRAME_BUDGET }`, cannot be run here: the
+        // `wasm32` target has no test runner in this repository (it is only compiled by clippy).
+        assert_eq!(Pilot::default(), Pilot::Background);
+    }
+
+    #[test]
     fn a_worker_publishes_each_step_and_never_runs_ahead_of_what_it_was_allowed() {
         let ctx = Context::default();
         let mut rig = rig(5, None);
@@ -432,6 +564,33 @@ mod worker_tests {
     }
 
     #[test]
+    fn a_worker_asks_for_a_look_while_it_runs_and_stops_asking_once_it_has_given_its_result() {
+        let ctx = Context::default();
+        let mut rig = rig(2, None);
+        settle(&ctx);
+        assert!(!ctx.has_requested_repaint(), "none left over");
+        assert_eq!(rig.runner.poll(&ctx), Poll::Running);
+        assert!(
+            ctx.has_requested_repaint(),
+            "the worker is waiting for a permit"
+        );
+        rig.permits.send(()).unwrap();
+        rig.permits.send(()).unwrap();
+        wait_for(|| {
+            settle(&ctx);
+            match rig.runner.poll(&ctx) {
+                Poll::Running => {
+                    assert!(ctx.has_requested_repaint(), "work remains");
+                    None
+                }
+                Poll::Done(_) => Some(()),
+                other => panic!("{other:?}"),
+            }
+        });
+        assert!(!ctx.has_requested_repaint(), "result given: no more looks");
+    }
+
+    #[test]
     fn dropping_the_runner_stops_the_worker_at_its_next_step_and_frees_the_job() {
         let rig = rig(10, None);
         rig.permits.send(()).unwrap();
@@ -448,15 +607,37 @@ mod worker_tests {
     }
 
     #[test]
+    fn a_finished_worker_runner_answers_lost_and_steps_nothing() {
+        let ctx = Context::default();
+        let mut rig = rig(2, None);
+        rig.permits.send(()).unwrap();
+        rig.permits.send(()).unwrap();
+        let output = wait_for(|| match rig.runner.poll(&ctx) {
+            Poll::Running => None,
+            Poll::Done(output) => Some(output),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(output, 2);
+        assert_eq!(rig.runner.progress(), Progress { done: 2, total: 2 });
+        for _ in 0..5 {
+            let _ = rig.permits.send(());
+        }
+        assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
+        wait_for(|| rig.alive.upgrade().is_none().then_some(()));
+        assert_eq!(rig.ran.load(Relaxed), 2);
+    }
+
+    #[test]
     fn a_worker_reports_its_failure_and_a_panic_is_not_mistaken_for_a_result() {
         let ctx = Context::default();
         // A job that runs out of permits: its step fails.
         let (permits, receiver) = mpsc::channel::<()>();
         drop(permits);
+        let entered = Arc::new(AtomicU32::new(0));
         let job = Gated {
             progress: Progress { done: 0, total: 2 },
             permits: receiver,
-            entered: Arc::new(AtomicU32::new(0)),
+            entered: entered.clone(),
             ran: Arc::new(AtomicU32::new(0)),
             _alive: Arc::new(()),
             panics_at: None,
@@ -467,6 +648,9 @@ mod worker_tests {
             other => Some(other),
         });
         assert_eq!(outcome, Poll::Failed("no permit".into()));
+        // The failure is given once: after it the runner is finished.
+        assert_stays_finished(&mut runner, &ctx, || entered.load(Relaxed));
+
         let mut rig = rig(3, Some(1));
         rig.permits.send(()).unwrap();
         let outcome = wait_for(|| match rig.runner.poll(&ctx) {
@@ -474,5 +658,6 @@ mod worker_tests {
             other => Some(other),
         });
         assert_eq!(outcome, Poll::Lost);
+        assert_stays_finished(&mut rig.runner, &ctx, || rig.entered.load(Relaxed));
     }
 }
