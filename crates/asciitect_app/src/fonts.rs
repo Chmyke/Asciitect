@@ -86,6 +86,8 @@ impl FontPanel {
     }
 
     /// Starts converting an outline font that arrived as `bytes`; `label` names its preview.
+    /// The panel must be open: a closed panel does not look at its conversion, and the next
+    /// `open` discards it.
     pub fn import(&mut self, label: String, bytes: Arc<[u8]>) {
         self.bytes = Some(bytes);
         self.preview = None;
@@ -581,8 +583,36 @@ mod tests {
         );
     }
 
+    /// One interface frame of the panel, with `events` as the input of that frame.
+    fn frame(
+        ctx: &egui::Context,
+        panel: &mut FontPanel,
+        editor: &mut Editor,
+        events: Vec<egui::Event>,
+    ) {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            panel.show(ui.ctx(), editor);
+        });
+        // Nothing paints these frames: the texture changes are not needed.
+        output.textures_delta.clear();
+    }
+
+    fn escape() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     #[test]
-    fn leaving_or_choosing_another_font_drops_the_conversion() {
+    fn opening_the_panel_again_drops_the_conversion_and_nothing_lands_later() {
         let ctx = egui::Context::default();
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
@@ -591,17 +621,42 @@ mod tests {
             panel.poll(&ctx);
         }
         assert!(panel.busy());
-        panel.open(&asciitect_io::default_font());
+        let opened = asciitect_io::default_font();
+        panel.open(&opened);
         assert!(!panel.busy(), "opening the panel starts from nothing");
+        // Frames enough for the conversion to have ended had it been kept.
+        for _ in 0..2000 {
+            panel.poll(&ctx);
+        }
+        assert!(!panel.busy());
+        assert_eq!(panel.preview.as_ref(), Some(&opened));
+        assert_eq!(panel.label, "Document font");
+    }
+
+    #[test]
+    fn closing_the_panel_in_the_middle_drops_the_conversion_and_nothing_lands_later() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(16, 8).unwrap();
+        let mut panel = FontPanel::default();
+        panel.set_pilot(Pilot::InFrame { budget: 1 });
+        panel.open(&editor.session.doc().font);
         panel.import("Abel".into(), abel());
-        panel.poll(&ctx);
-        assert!(panel.busy());
-        panel.job = None;
-        panel.poll(&ctx);
-        assert!(
-            panel.preview.is_none(),
-            "a dropped conversion publishes nothing"
-        );
+        for _ in 0..4 {
+            frame(&ctx, &mut panel, &mut editor, Vec::new());
+        }
+        assert!(panel.is_open && panel.busy(), "the conversion is under way");
+        frame(&ctx, &mut panel, &mut editor, vec![escape()]);
+        assert!(!panel.is_open, "Escape closes the panel");
+        assert!(!panel.busy(), "closing drops the conversion");
+        // Frames enough for the conversion to have ended had it been kept, with the panel
+        // closed and, last, looked at again as the next frames would.
+        for _ in 0..2000 {
+            frame(&ctx, &mut panel, &mut editor, Vec::new());
+            panel.poll(&ctx);
+        }
+        assert!(!panel.busy());
+        assert!(panel.preview.is_none(), "no preview landed after closing");
+        assert_eq!(panel.rendered_options, None);
     }
 
     #[test]

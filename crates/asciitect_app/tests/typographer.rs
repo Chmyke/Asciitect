@@ -212,6 +212,44 @@ fn abel() -> std::sync::Arc<[u8]> {
 
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 
+/// The line under the font's name: how many glyphs, in cells of what size.
+fn describe(font: &asciitect_core::Font) -> String {
+    format!(
+        "{} glyphs · {} × {} pixels",
+        font.glyphs().len(),
+        font.cell_w(),
+        font.cell_h()
+    )
+}
+
+/// The font panel shows the font of the document, and it can be applied: not the converted one.
+fn assert_shows_the_document_font(window: &Window) {
+    let font = window.state().editor.session.doc().font.clone();
+    assert!(window.query_by_label(&describe(&font)).is_some());
+    assert!(
+        window
+            .query_by_label("248 glyphs · 8 × 16 pixels")
+            .is_none()
+    );
+    assert!(
+        !window
+            .get_by_label("Apply font")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+/// The font panel open on a window working `budget` units a frame, converting Abel.
+fn converting(budget: u64) -> Window {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    let fonts = &mut window.state_mut().panels.fonts;
+    fonts.set_pilot(Pilot::InFrame { budget });
+    fonts.import("Abel".into(), abel());
+    window
+}
+
 #[test]
 fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_pace_decides() {
     // A budget nothing can exceed converts within the first frame; a normal one in about a dozen.
@@ -313,7 +351,7 @@ fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
     window.get_by_label("Fonts…").click();
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
-    assert!(window.query_by_label("Apply font").is_some());
+    assert_shows_the_document_font(&window);
 }
 
 #[test]
@@ -364,5 +402,50 @@ fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
     window.get_by_label("Fonts…").click();
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
-    assert!(window.query_by_label("Apply font").is_some());
+    assert_shows_the_document_font(&window);
+}
+
+#[test]
+fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_conversion() {
+    // How many frames the conversion takes at this pace, left alone.
+    let mut alone = converting(1);
+    alone.step();
+    let mut needed = 1;
+    while alone
+        .query_by_label("Apply font")
+        .is_none_or(|apply| apply.accesskit_node().is_disabled())
+    {
+        assert!(needed < 2000, "the conversion did not finish");
+        alone.step();
+        needed += 1;
+    }
+    assert!(
+        needed > 20,
+        "a conversion at one unit a frame takes many frames: {needed}"
+    );
+    // The same, with a built-in font chosen in the middle.
+    let mut window = converting(1);
+    window.run_steps(3);
+    assert!(window.query_by_label("Converting font…").is_some());
+    let builtin = asciitect_io::builtin_fonts().remove(0);
+    assert_ne!(describe(&builtin.1), "248 glyphs · 8 × 16 pixels");
+    window.get_by_label(builtin.0).click();
+    // Far more frames than the conversion needed, had it been kept.
+    window.run_steps(needed + 20);
+    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(
+        window.query_by_label(&describe(&builtin.1)).is_some(),
+        "the built-in font is still the one shown"
+    );
+    assert!(
+        window
+            .query_by_label("248 glyphs · 8 × 16 pixels")
+            .is_none()
+    );
+    assert!(
+        !window
+            .get_by_label("Apply font")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
