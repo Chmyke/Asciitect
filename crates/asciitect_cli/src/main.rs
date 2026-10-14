@@ -2,13 +2,14 @@
 //! the text of a frame, convert an outline font. Every export goes through the same functions
 //! as the application, so a file made here is the file the application makes.
 
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
 use asciitect_core::Document;
 use asciitect_io::{
-    GifOptions, ImportOptions, export_gif, export_png, export_text, import_ttf, read_project,
-    save_atomic, save_bytes_atomic, write_font_file,
+    GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
+    read_project, save_atomic, save_bytes_atomic, write_font_file,
 };
 
 const USAGE: &str = "usage:
@@ -17,7 +18,13 @@ const USAGE: &str = "usage:
   asciitect-cli export-gif <file.asciitect> <out.gif> [--scale N] [--loop on|off]
   asciitect-cli export-text <file.asciitect> <out.txt> [--frame N]
   asciitect-cli import-font <font.ttf|font.otf> <out.asciifont> [--cell-w N] [--cell-h N] [--size PX] [--threshold N]
-defaults: export-gif --scale 4 --loop on; import-font --cell-w 8 --cell-h 16 --size 14 --threshold 128";
+  asciitect-cli --help
+defaults: render --frame 0 --scale 4; export-gif --scale 4 --loop on; export-text --frame 0;
+  import-font --cell-w 8 --cell-h 16 --size 14 --threshold 128
+no command writes over an .asciitect file.";
+
+/// The scale the PNG export of the application opens with.
+const PNG_SCALE: u32 = 4;
 
 fn main() -> ExitCode {
     // `std::env::args` panics on an argument that is not Unicode.
@@ -30,7 +37,9 @@ fn main() -> ExitCode {
         .collect();
     match args.and_then(|args| run(&args)) {
         Ok(message) => {
-            println!("{message}");
+            // The file is written: a standard output that cannot take the report (full, or
+            // closed) does not undo it.
+            let _ = writeln!(std::io::stdout(), "{message}");
             ExitCode::SUCCESS
         }
         Err(message) => {
@@ -47,6 +56,7 @@ fn run(args: &[String]) -> Result<String, String> {
         [command, file, out, options @ ..] if command == "export-gif" => gif(file, out, options),
         [command, file, out, options @ ..] if command == "export-text" => text(file, out, options),
         [command, file, out, options @ ..] if command == "import-font" => font(file, out, options),
+        [flag] if flag == "--help" || flag == "-h" => Ok(USAGE.to_owned()),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -69,8 +79,15 @@ fn check(file: &str) -> Result<String, String> {
     ))
 }
 
-/// Writing must never replace the file it reads; `what` names it in the message.
+/// Writing must never replace a project, as in the application, nor the file it reads; `what`
+/// names that file in the message.
 fn refuse_to_overwrite_input(file: &str, out: &str, what: &str) -> Result<(), String> {
+    let is_project = Path::new(out)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("asciitect"));
+    if is_project {
+        return Err(format!("{out}: refusing to overwrite a project"));
+    }
     let same = match (std::fs::canonicalize(file), std::fs::canonicalize(out)) {
         (Ok(input), Ok(output)) => input == output,
         // `out` does not exist yet (or cannot be resolved): it cannot be the input.
@@ -83,25 +100,45 @@ fn refuse_to_overwrite_input(file: &str, out: &str, what: &str) -> Result<(), St
 }
 
 /// Reads the `--name value` pairs that follow the file names. `apply` takes one pair and says
-/// whether it knows the name; an unknown name prints the usage.
+/// whether it knows the name; an unknown name prints the usage, with or without a value.
 fn each_option(
     options: &[String],
     mut apply: impl FnMut(&str, &str) -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut options = options.iter();
     while let Some(option) = options.next() {
-        let value = options
-            .next()
-            .ok_or_else(|| format!("{option} needs a value"))?;
-        if !apply(option, value)? {
-            return Err(USAGE.to_owned());
+        match options.next() {
+            Some(value) => {
+                if !apply(option, value)? {
+                    return Err(USAGE.to_owned());
+                }
+            }
+            // Asked with an empty value only to learn whether the name is known.
+            None => match apply(option, "") {
+                Ok(false) => return Err(USAGE.to_owned()),
+                _ => return Err(format!("{option} needs a value")),
+            },
         }
     }
     Ok(())
 }
 
-/// The value of `option` as a number.
-fn number<T: std::str::FromStr>(option: &str, value: &str) -> Result<T, String> {
+/// The value of `option` as a whole number: digits that do not fit the setting are out of
+/// range, not "not a number".
+fn number<T: TryFrom<i128>>(option: &str, value: &str) -> Result<T, String> {
+    let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("{option}: `{value}` is not a number"));
+    }
+    value
+        .parse::<i128>()
+        .ok()
+        .and_then(|wide| T::try_from(wide).ok())
+        .ok_or_else(|| format!("{option}: `{value}` is out of range"))
+}
+
+/// The value of `option` as a decimal number.
+fn decimal(option: &str, value: &str) -> Result<f32, String> {
     value
         .parse()
         .map_err(|_| format!("{option}: `{value}` is not a number"))
@@ -120,7 +157,7 @@ fn write(out: &str, bytes: &[u8]) -> Result<String, String> {
 
 fn render(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let mut frame = 0usize;
-    let mut scale = 1u32;
+    let mut scale = PNG_SCALE;
     each_option(options, |option, value| {
         match option {
             "--frame" => frame = number(option, value)?,
@@ -182,7 +219,7 @@ fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
         match option {
             "--cell-w" => settings.cell_w = number(option, value)?,
             "--cell-h" => settings.cell_h = number(option, value)?,
-            "--size" => settings.pixel_height = number(option, value)?,
+            "--size" => settings.pixel_height = decimal(option, value)?,
             "--threshold" => settings.threshold = number(option, value)?,
             _ => return Ok(false),
         }
@@ -190,7 +227,11 @@ fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     })?;
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     refuse_to_overwrite_input(file, out, "font")?;
-    let font = import_ttf(&bytes, settings).map_err(|e| format!("{file}: {e}"))?;
+    let font = import_ttf(&bytes, settings).map_err(|e| match e {
+        // The settings are at fault, not the font.
+        ImportError::InvalidOptions => format!("import settings: {e}"),
+        _ => format!("{file}: {e}"),
+    })?;
     // The font file goes through the writer of the application's font export.
     written(out, save_atomic(Path::new(out), &write_font_file(&font)))
 }

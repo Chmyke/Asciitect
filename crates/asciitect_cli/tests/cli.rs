@@ -3,8 +3,8 @@ use std::process::{Command, Output};
 
 use asciitect_core::{Cell, ColorId, Document, Ink};
 use asciitect_io::{
-    GifOptions, ImportOptions, default_font, export_gif, export_text, import_ttf, write_font_file,
-    write_project,
+    GifOptions, ImportOptions, default_font, export_gif, export_png, export_text, import_ttf,
+    write_font_file, write_project,
 };
 
 fn cli(args: &[&str]) -> Output {
@@ -92,6 +92,14 @@ fn render_failures_write_nothing() {
         (vec!["--scale", "big"], "is not a number"),
         (vec!["--scale"], "needs a value"),
         (vec!["--bogus", "1"], "usage:"),
+        (vec!["--bogus"], "usage:"),
+        (vec!["--frame", "-1"], "out of range"),
+        (vec!["--scale", "4294967296"], "out of range"),
+        (
+            vec!["--scale", "99999999999999999999999999999999999999999"],
+            "out of range",
+        ),
+        (vec!["--scale", "-"], "is not a number"),
     ] {
         let mut args = vec!["render", file.as_str(), out];
         args.extend(options);
@@ -104,6 +112,52 @@ fn render_failures_write_nothing() {
         );
         assert!(!Path::new(out).exists(), "{args:?}");
     }
+}
+
+#[test]
+fn render_uses_the_scale_of_the_png_export_dialog_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.png");
+    let output = cli(&["render", &project(dir.path()), out.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let doc = Document::new(4, 2, default_font()).unwrap();
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        export_png(&doc, 0, 4).unwrap()
+    );
+    let help = cli(&["--help"]);
+    assert!(
+        String::from_utf8_lossy(&help.stdout).contains("render --frame 0 --scale 4"),
+        "the usage says so"
+    );
+}
+
+#[test]
+fn help_prints_the_usage_and_succeeds() {
+    for flag in ["--help", "-h"] {
+        let output = cli(&[flag]);
+        assert!(output.status.success(), "{flag}: {}", stderr(&output));
+        assert!(String::from_utf8_lossy(&output.stdout).starts_with("usage:"));
+        assert!(stderr(&output).is_empty(), "{flag}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_standard_output_does_not_turn_a_written_file_into_a_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.png");
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_asciitect-cli"))
+        .args(["render", &project(dir.path()), out.to_str().unwrap()])
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(out.exists());
 }
 
 #[test]
@@ -333,6 +387,7 @@ fn the_new_commands_fail_without_writing_anything() {
             "Use cells from 1 to",
         ),
         (vec!["import-font", &ttf, out, "--bogus", "1"], "usage:"),
+        (vec!["import-font", &ttf, out, "--size"], "needs a value"),
     ] {
         let output = cli(&args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");
@@ -372,6 +427,61 @@ fn the_new_commands_refuse_to_overwrite_their_input() {
         std::fs::read(copy).unwrap(),
         abel().1,
         "the font is untouched"
+    );
+}
+
+#[test]
+fn a_bad_import_setting_is_not_blamed_on_the_font() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ttf, _) = abel();
+    let out = dir.path().join("out.asciifont");
+    let output = cli(&[
+        "import-font",
+        ttf.to_str().unwrap(),
+        out.to_str().unwrap(),
+        "--cell-h",
+        "65",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let error = stderr(&output);
+    assert!(
+        error.starts_with("error: import settings: Use cells"),
+        "{error}"
+    );
+    assert!(!error.contains("Abel"), "{error}");
+}
+
+#[test]
+fn no_command_writes_over_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, file) = animation(dir.path());
+    let (ttf, _) = abel();
+    let ttf = ttf.to_str().unwrap().to_owned();
+    let other = dir.path().join("other.asciitect");
+    let kept = "asciitect 1\nnot really\n";
+    std::fs::write(&other, kept).unwrap();
+    for name in ["other.asciitect", "OTHER.ASCIITECT", "new.AsciiTect"] {
+        let target = dir.path().join(name);
+        let target = target.to_str().unwrap();
+        for args in [
+            vec!["render", &file, target],
+            vec!["export-gif", &file, target],
+            vec!["export-text", &file, target],
+            vec!["import-font", &ttf, target],
+        ] {
+            let output = cli(&args);
+            assert_eq!(output.status.code(), Some(1), "{args:?}");
+            assert!(
+                stderr(&output).contains(&format!("{target}: refusing to overwrite a project")),
+                "{args:?} gave {}",
+                stderr(&output)
+            );
+        }
+    }
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), kept);
+    assert!(
+        !dir.path().join("new.AsciiTect").exists(),
+        "nothing is created"
     );
 }
 
