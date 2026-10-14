@@ -208,7 +208,8 @@ impl App {
         &self.window_title
     }
 
-    /// Keeps the window title current and asks before closing with unsaved changes.
+    /// Keeps the window title current and asks before closing with unsaved changes, in place of
+    /// any dialog that is open.
     fn window(&mut self, ctx: &egui::Context) {
         let title = format!("{} — Asciitect", self.editor.title());
         if title != self.window_title {
@@ -222,7 +223,15 @@ impl App {
         } else if ctx.input(|i| i.viewport().close_requested()) {
             if self.has_unsaved_work() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-                if self.dialog.is_none() {
+                let asking = matches!(
+                    self.dialog,
+                    Some(Dialog::Unsaved {
+                        then: Pending::Close,
+                        ..
+                    })
+                );
+                if !asking {
+                    // The person asked to leave: a dialog in the way gives up its place.
                     self.dialog = Some(self.unsaved(Pending::Close));
                 }
             } else {

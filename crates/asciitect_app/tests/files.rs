@@ -321,6 +321,42 @@ fn sent(window: &Window, command: &ViewportCommand) -> bool {
 }
 
 #[test]
+fn closing_while_a_dialog_is_open_closes_it_and_asks_about_the_changes() {
+    for (key, open) in [
+        (
+            Key::F1,
+            (|d: &Dialog| matches!(d, Dialog::Help)) as fn(&Dialog) -> bool,
+        ),
+        (Key::N, |d: &Dialog| matches!(d, Dialog::Unsaved { .. })),
+    ] {
+        let mut window = window();
+        click(&mut window, 2, 2);
+        let modifiers = if key == Key::N {
+            Modifiers::COMMAND
+        } else {
+            Modifiers::NONE
+        };
+        window.key_press_modifiers(modifiers, key);
+        window.run();
+        assert!(dialog_is(&window, open), "{key:?} opens its dialog");
+        assert!(close_button(&mut window), "the request is refused");
+        assert!(dialog_is(&window, |d| matches!(
+            d,
+            Dialog::Unsaved {
+                then: asciitect_app::dialogs::Pending::Close,
+                ..
+            }
+        )));
+        window
+            .get_by_role_and_label(Role::Button, "Discard changes")
+            .click();
+        window.step();
+        window.step();
+        assert!(sent(&window, &ViewportCommand::Close), "{key:?}");
+    }
+}
+
+#[test]
 fn closing_with_unsaved_changes_asks_first() {
     let mut window = window();
     click(&mut window, 2, 2);
