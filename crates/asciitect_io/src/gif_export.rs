@@ -45,7 +45,8 @@ impl Default for GifOptions {
 pub struct GifExport {
     /// The GIF file.
     pub bytes: Vec<u8>,
-    /// Whether a frame duration had to be rounded to a multiple of 10 ms, the GIF delay unit.
+    /// Whether the duration of an image (identical frames in a row merged) had to be rounded to
+    /// a multiple of 10 ms, the GIF delay unit.
     pub timing_adjusted: bool,
 }
 
@@ -108,7 +109,8 @@ struct Encode {
     next: usize,
     previous: Option<Image>,
     pending: Option<Image>,
-    delay: u64,
+    /// The milliseconds of the pending image and of the identical ones merged into it.
+    delay_ms: u64,
     timing_adjusted: bool,
 }
 
@@ -184,7 +186,7 @@ impl GifJob {
                         next: 0,
                         previous: None,
                         pending: None,
-                        delay: 0,
+                        delay_ms: 0,
                         timing_adjusted: false,
                     }));
                 }
@@ -217,8 +219,6 @@ impl GifJob {
                 let source = &self.doc.frames()[encode.next];
                 let image = render(&self.doc, encode.next)?;
                 let mut cost = image_pixels(&image);
-                let ticks = ((u64::from(source.duration_ms) + 5) / 10).max(1);
-                encode.timing_adjusted |= ticks * 10 != u64::from(source.duration_ms);
                 if encode.pending.as_ref().is_some_and(|p| p != &image) {
                     let current = encode
                         .pending
@@ -226,11 +226,11 @@ impl GifJob {
                         .ok_or_else(|| codec("missing frame"))?;
                     encode.write(&current, scale)?;
                     encode.previous = Some(current);
-                    encode.delay = 0;
+                    encode.delay_ms = 0;
                     cost += write_cost;
                 }
                 encode.pending = Some(image);
-                encode.delay += ticks;
+                encode.delay_ms += u64::from(source.duration_ms);
                 encode.next += 1;
                 Ok(Step::Pending { cost })
             }
@@ -259,12 +259,16 @@ impl Job for GifJob {
 }
 
 impl Encode {
+    /// Writes `current` for the milliseconds gathered so far, rounded once to the nearest
+    /// 10 ms and at least 10 ms: identical frames merged keep their total duration.
     fn write(&mut self, current: &Image, scale: u32) -> Result<(), GifError> {
+        let ticks = ((self.delay_ms + 5) / 10).max(1);
+        self.timing_adjusted |= ticks * 10 != self.delay_ms;
         frames::write(
             &mut self.encoder,
             current,
             self.previous.as_ref(),
-            self.delay,
+            ticks,
             frames::Encoding {
                 scale,
                 colors: self.colors.as_ref(),

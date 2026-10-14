@@ -12,14 +12,16 @@ use support::{animated, fnv1a, gif_cases};
 type Pinned = (&'static str, Result<(usize, u64), &'static str>);
 
 /// Length and FNV-1a of the files the one-shot export produced before the job existed
-/// (read off the old implementation).
+/// (read off the old implementation). Two were pinned again when identical frames merged began
+/// to add their milliseconds before rounding (decision P1 of the health report): only the
+/// delay fields of their images differ from the old files.
 const PINNED: [Pinned; 7] = [
-    ("ordinary", Ok((1_132_899, 0x1491e3164e30dc11))),
+    ("ordinary", Ok((1_132_899, 0x7ef54f777c39c25c))),
     ("transparent", Ok((28_914, 0x7d3ccc26813c0f13))),
     ("local-palettes", Ok((31_586, 0xa915cf3b81956b81))),
     ("single-image", Ok((646, 0xc77f117508c05735))),
     ("one-cell", Ok((252, 0x29f88c7dce72477f))),
-    ("repeats-and-delays", Ok((50_398, 0x66354504450fd30e))),
+    ("repeats-and-delays", Ok((50_398, 0x790e9676926df4d1))),
     (
         "too-many-colors",
         Err("GIF: too many colors for exact export: at most 256 colors per image"),

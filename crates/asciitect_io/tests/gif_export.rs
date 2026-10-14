@@ -279,6 +279,41 @@ fn identical_images_merge_and_long_delays_survive_block_splitting() {
     assert_eq!(durations, [655_350, 44_750]);
 }
 
+fn first_lasts(doc: &mut Document, ms: u32) {
+    let edit = asciitect_core::TimelineEdit::Duration { index: 0, ms };
+    asciitect_core::apply(doc, &asciitect_core::Op::Timeline(edit)).unwrap();
+}
+
+#[test]
+fn identical_frames_merged_keep_their_total_duration_rounded_once() {
+    let options = GifOptions {
+        scale: 1,
+        looping: false,
+    };
+    let delays = |doc: &Document| {
+        let result = export_gif(doc, options).unwrap();
+        let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+        let mut delays = Vec::new();
+        while playback.advance().unwrap() {
+            delays.push(playback.delay_ms());
+        }
+        (delays, result.timing_adjusted)
+    };
+    // A hundred frames of 1 ms are one image of 100 ms, exactly.
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    first_lasts(&mut doc, 1);
+    for _ in 1..100 {
+        doc.add_frame(1);
+    }
+    assert_eq!(delays(&doc), (vec![100], false));
+    // Three of 15 ms are 45 ms, rounded once to 50 ms (not three times to 60 ms).
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    first_lasts(&mut doc, 15);
+    doc.add_frame(15);
+    doc.add_frame(15);
+    assert_eq!(delays(&doc), (vec![50], true));
+}
+
 #[test]
 fn sparse_opaque_changes_are_encoded_as_smaller_rectangles() {
     let mut doc = Document::new(128, 32, Font::new(1, 1).unwrap()).unwrap();
