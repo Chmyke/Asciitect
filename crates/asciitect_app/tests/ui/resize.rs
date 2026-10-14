@@ -1,6 +1,6 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::canvas::TOO_LARGE;
+use asciitect_app::canvas::CANNOT_DISPLAY;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, size_label};
@@ -103,7 +103,7 @@ fn a_canvas_wider_than_one_texture_is_shown_reduced_and_can_be_shrunk() {
     let mut app = App::new();
     app.editor = Editor::blank(257, 1).unwrap();
     let mut window = window_of(app);
-    assert!(window.query_by_label(TOO_LARGE).is_none());
+    assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
     assert!(window.query_by_label("Canvas").is_some());
     ask(&mut window, 100, 1);
     press(&mut window, APPLY);
@@ -336,7 +336,7 @@ fn a_drawing_that_overflows_even_at_a_quarter_still_shows_and_zooms() {
     let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     press(&mut window, Action::ZoomFit.label());
     assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
-    assert!(window.query_by_label(TOO_LARGE).is_none());
+    assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
     press(&mut window, Action::ZoomIn.label());
     assert_eq!(window.state().editor.view.zoom, 0.5);
 }

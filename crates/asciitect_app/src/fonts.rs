@@ -38,7 +38,8 @@ pub struct FontPanel {
     bytes: Option<Arc<[u8]>>,
     /// The conversion in progress: dropped when the panel closes or another font is picked.
     job: Option<Runner<FontImportJob>>,
-    /// The `.asciifont` being read, likewise, and the name its preview will have.
+    /// The `.asciifont` being read, dropped as the conversion is, and the name its preview will
+    /// have.
     reading: Option<(Runner<FontFileJob>, String)>,
     pilot: Pilot,
     /// Lives in a page: font files come through the browser, and there is no library of fonts
@@ -131,6 +132,7 @@ impl FontPanel {
                             self.message = None;
                             self.bytes = None;
                             self.job = None;
+                            self.reading = None;
                         }
                     }
                 });
@@ -167,6 +169,7 @@ impl FontPanel {
         if close || response.should_close() {
             self.is_open = false;
             self.job = None;
+            self.reading = None;
         }
         request
     }
@@ -324,6 +327,8 @@ impl FontPanel {
         if outline {
             self.import(label, Arc::from(bytes));
         } else {
+            // Another font is picked: a reading still going on is given up.
+            self.reading = None;
             let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
             // The first slice is read at once: a small font (most of them) shows now, and a file
             // that is no font says so now. A large one goes on a slice at a time, as a
@@ -917,5 +922,34 @@ mod tests {
         panel.arrived("Abel".into(), abel().to_vec(), true);
         assert!(panel.busy());
         assert_eq!(panel.label, "Abel");
+    }
+
+    #[test]
+    fn picking_another_font_gives_up_a_reading_still_going_on() {
+        let mut font = Font::new(16, 16).unwrap();
+        for n in 0..6000u32 {
+            font.push(char::from_u32(0x4E00 + n), vec![n % 2 == 0; 256])
+                .unwrap();
+        }
+        let large = asciitect_io::write_font_file(&font).into_bytes();
+        let mut panel = FontPanel {
+            is_open: true,
+            pilot: Pilot::InFrame { budget: 1 },
+            ..Default::default()
+        };
+        panel.accept("large".into(), large.clone(), false).unwrap();
+        assert!(
+            panel.reading.is_some(),
+            "a large font is read a slice at a time"
+        );
+        assert!(
+            panel
+                .accept("junk".into(), b"not a font".to_vec(), false)
+                .is_err()
+        );
+        assert!(panel.reading.is_none(), "the earlier reading is given up");
+        panel.accept("large".into(), large, false).unwrap();
+        panel.import("Abel".into(), abel());
+        assert!(panel.reading.is_none(), "a conversion replaces it");
     }
 }

@@ -582,3 +582,56 @@ fn a_large_project_opens_a_slice_a_frame_and_can_be_cancelled() {
     assert_eq!(window.state().editor.path.as_deref(), Some(path.as_path()));
     assert!(!window.state().editor.is_modified());
 }
+
+#[test]
+fn closing_while_a_large_project_opens_waits_for_it_then_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, doc) = large_project(dir.path());
+    let mut window = window();
+    window.state_mut().pilot = asciitect_app::work::Pilot::InFrame { budget: 1 };
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    window.step();
+    window
+        .get_by_role_and_label(Role::Button, "Discard changes")
+        .click();
+    window.step();
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Working(_))));
+    let input = window.input_mut();
+    input
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    window.step();
+    window
+        .input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .clear();
+    assert!(
+        dialog_is(&window, |d| matches!(d, Dialog::Working(_))),
+        "the opening goes on"
+    );
+    for _ in 0..100 {
+        window.step();
+        if sent(&window, &ViewportCommand::Close) {
+            break;
+        }
+    }
+    assert!(
+        sent(&window, &ViewportCommand::Close),
+        "nothing left to ask about"
+    );
+    assert_eq!(window.state().editor.session.doc(), &doc);
+}

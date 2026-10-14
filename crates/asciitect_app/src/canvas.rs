@@ -13,8 +13,9 @@ use crate::frame::{Display, Update, display, update_for};
 use crate::view::{self, View};
 use crate::{resize, theme};
 
-/// Shown instead of a canvas whose image would not fit on the graphics card.
-pub const TOO_LARGE: &str = "This canvas is too large to display. It can still be saved.";
+/// Shown instead of a canvas that cannot be drawn: one of its cels does not match it, which no
+/// file read gives (a canvas too large for one texture is shown reduced).
+pub const CANNOT_DISPLAY: &str = "This canvas cannot be displayed. It can still be saved.";
 
 /// Crisp pixels when the image is enlarged, averaged pixels when it is reduced below 1:1.
 pub const CANVAS_TEXTURE: TextureOptions = TextureOptions {
@@ -130,7 +131,7 @@ fn color_image(image: &Image) -> egui::ColorImage {
 pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
-        ui.centered_and_justified(|ui| ui.label(TOO_LARGE));
+        ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
         return;
     };
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());

@@ -265,7 +265,7 @@ fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
     assert!(w.query_by_label("Animation preview").is_some());
     assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
     let notes = w
-        .query_all_by_label(asciitect_app::canvas::TOO_LARGE)
+        .query_all_by_label(asciitect_app::canvas::CANNOT_DISPLAY)
         .count();
     assert_eq!(notes, 0);
 }

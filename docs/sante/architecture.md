@@ -98,7 +98,8 @@ bibliothèque de l'utilisateur), `dialogs*` (un dialogue ne fait que recueillir 
 fenêtre comme pour l'écouteur de la page), `preferences.rs`, `recovery*`, `theme.rs`,
 `icons.rs`, `icon.rs`. Un long calcul que la fenêtre attend (PNG, ouverture d'un gros projet)
 s'affiche dans `Dialog::Working` (`dialogs/working.rs`), avec son avancement et Annuler. Au-delà
-de 32 Mpx, le canevas, la pelure et l'aperçu montrent l'image réduite (`frame::display`).
+de 32 Mpx, ou d'un côté plus long que la plus grande texture, le canevas, la pelure et
+l'aperçu montrent l'image réduite (`frame::display`).
 
 **Bureau et navigateur.** Un seul code. Ce que la page fait pour l'éditeur passe par
 l'interface `Browser` (`browser.rs`). Le vrai navigateur est `web_browser.rs` (compilé pour
@@ -110,7 +111,8 @@ messages.
 **Les calculs longs.** `work.rs` fait avancer un `Job` de deux façons : sur un fil de travail
 (bureau) ou par petits morceaux dans l'image (navigateur, et tests du bureau qui rejouent son
 rythme). Le résultat ne dépend jamais de la façon. L'export GIF et PNG, l'import TTF, la
-lecture d'un projet ou d'un `.asciifont` passent par là ;
+lecture d'un projet ouvert depuis la fenêtre ou d'un `.asciifont` passent par là (le projet
+reçu au lancement et une copie de secours se lisent d'un bloc) ;
 la sauvegarde de secours a son propre fil (`recovery/worker.rs`), qui n'écrit que si sa
 génération est encore vivante.
 

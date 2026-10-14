@@ -183,6 +183,18 @@ impl App {
                 self.answer(answer);
                 if self.dialog.is_none() {
                     self.dialog = self.queued.take();
+                    // A close asked during work: with nothing left to lose, it needs no question.
+                    let closing = matches!(
+                        self.dialog,
+                        Some(Dialog::Unsaved {
+                            then: Pending::Close,
+                            ..
+                        })
+                    );
+                    if closing && !self.has_unsaved_work() {
+                        self.dialog = None;
+                        self.proceed(Pending::Close);
+                    }
                 }
             }
         }
@@ -234,7 +246,10 @@ impl App {
                         ..
                     })
                 );
-                if !asking {
+                if matches!(self.dialog, Some(Dialog::Working(_))) {
+                    // Work in progress finishes, or is cancelled, before the question.
+                    self.queued = Some(self.unsaved(Pending::Close));
+                } else if !asking {
                     // The person asked to leave: a dialog in the way gives up its place.
                     self.dialog = Some(self.unsaved(Pending::Close));
                 }

@@ -106,7 +106,7 @@ impl Preview {
                     );
                 });
         } else {
-            ui.label(crate::canvas::TOO_LARGE);
+            ui.label(crate::canvas::CANNOT_DISPLAY);
         }
     }
 }
