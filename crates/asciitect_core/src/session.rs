@@ -397,10 +397,10 @@ impl Session {
         }
     }
 
-    /// Whether `undo` has something to revert, a floating selection included; a palette color
-    /// being adjusted is not counted.
+    /// Whether `undo` has something to revert: a floating selection, a palette color being
+    /// adjusted away from its original, or a recorded edit.
     pub fn can_undo(&self) -> bool {
-        self.has_floating_selection() || self.history.can_undo()
+        self.has_floating_selection() || self.palette_edit_changed() || self.history.can_undo()
     }
 
     /// Whether `redo` has something to reapply.

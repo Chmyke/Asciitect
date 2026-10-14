@@ -158,6 +158,14 @@ impl Session {
         self.palette_edit.as_ref().map(|edit| edit.id)
     }
 
+    /// Whether the entry being adjusted shows another color than it had: finishing the edit
+    /// would record a step.
+    pub(crate) fn palette_edit_changed(&self) -> bool {
+        self.palette_edit
+            .as_ref()
+            .is_some_and(|edit| self.doc.palette.get(edit.id) != Some(edit.original))
+    }
+
     /// Shows the entry being adjusted in another color, without recording an edit.
     pub fn preview_palette_edit(&mut self, rgb: Rgb) {
         let Some(edit) = &self.palette_edit else {
@@ -426,6 +434,24 @@ mod tests {
         assert_eq!(s.doc().palette.get(id), Some(original));
         assert!(s.can_undo(), "the painted cell is still there to undo");
         s.undo();
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn undo_is_offered_while_a_palette_color_is_adjusted_away_from_its_original() {
+        let mut s = session();
+        let id = s.brush.fg;
+        let original = s.doc().palette.get(id).unwrap();
+        assert!(!s.can_undo());
+        assert!(s.begin_palette_edit(id));
+        assert!(!s.can_undo(), "nothing changed yet");
+        s.preview_palette_edit(RED);
+        assert!(s.can_undo());
+        s.preview_palette_edit(original);
+        assert!(!s.can_undo(), "back to the original: nothing to undo");
+        s.preview_palette_edit(TEAL);
+        s.undo();
+        assert_eq!(s.doc().palette.get(id), Some(original));
         assert!(!s.can_undo());
     }
 
