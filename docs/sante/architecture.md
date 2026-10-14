@@ -10,7 +10,7 @@ s'emboîtent. Les points faibles connus sont à la fin, avec un renvoi au rappor
 ```
 asciitect_core      document, opérations, annuler/rétablir, session d'édition      (aucune dépendance)
 asciitect_render    une frame → des pixels, au pixel près                           (core)
-asciitect_io        fichiers .asciitect / .asciifont, import TTF, PNG, GIF, texte   (core, render, png, gif, ttf-parser)
+asciitect_io        fichiers .asciitect / .asciifont, import TTF, PNG, GIF, texte   (core, render, png, gif, ttf-parser, ab_glyph_rasterizer)
 asciitect_app       la fenêtre egui, bureau et navigateur                           (les trois, eframe)
 asciitect_cli       les mêmes exports sans fenêtre                                 (core, io)
 ```
