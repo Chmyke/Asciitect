@@ -3,6 +3,8 @@ use asciitect_core::{
     Palette, Rgb, Tag,
 };
 
+use std::fmt::Write as _;
+
 use crate::fontblock::{read_font, write_font};
 use crate::text::{FormatError, Lines, header};
 
@@ -67,12 +69,17 @@ fn write_cell(out: &mut String, cell: Cell) {
         out.push('.');
         return;
     }
+    // Written in place: a canvas holds millions of cells, and a String apiece adds up.
     match cell.ink {
-        Some(ink) => out.push_str(&format!("{}:{}:", ink.glyph.0, ink.fg.0)),
+        Some(ink) => {
+            let _ = write!(out, "{}:{}:", ink.glyph.0, ink.fg.0);
+        }
         None => out.push_str("-:-:"),
     }
     match cell.bg {
-        Some(bg) => out.push_str(&bg.0.to_string()),
+        Some(bg) => {
+            let _ = write!(out, "{}", bg.0);
+        }
         None => out.push('-'),
     }
 }

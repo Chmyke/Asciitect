@@ -44,25 +44,31 @@ pub(super) fn write(
         colors: Some(colors),
         transparent,
     };
-    let mut full = frame(image, (0, 0, image.width, image.height), &settings)?;
-    if global.is_none() {
-        full.palette = Some(colors.bytes.clone());
-    }
-    full.make_lzw_pre_encoded();
+    let encoded = |rect| -> Result<gif::Frame<'static>, GifError> {
+        let mut encoded = frame(image, rect, &settings)?;
+        if global.is_none() {
+            encoded.palette = Some(colors.bytes.clone());
+        }
+        encoded.make_lzw_pre_encoded();
+        Ok(encoded)
+    };
+    let whole = (0, 0, image.width, image.height);
     let region = bounds(
         image,
         if transparent { None } else { previous },
         transparent,
     );
-    let mut cropped = frame(image, region, &settings)?;
-    if global.is_none() {
-        cropped.palette = Some(colors.bytes.clone());
-    }
-    cropped.make_lzw_pre_encoded();
-    let mut chosen = if cropped.buffer.len() < full.buffer.len() {
-        cropped
-    } else {
+    let full = encoded(whole)?;
+    // PERF: A crop covering the whole image would encode the same bytes again, and lose.
+    let mut chosen = if region == whole {
         full
+    } else {
+        let cropped = encoded(region)?;
+        if cropped.buffer.len() < full.buffer.len() {
+            cropped
+        } else {
+            full
+        }
     };
     while delay > 0 {
         chosen.delay = delay.min(u64::from(u16::MAX)) as u16;
