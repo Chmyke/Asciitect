@@ -1,6 +1,6 @@
 use asciitect_core::{
-    Cell, ColorId, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer, MAX_CANVAS,
-    Palette, Rgb, Tag,
+    Cell, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer,
+    MAX_CANVAS, Palette, Rgb, Tag,
 };
 
 use std::fmt::Write as _;
@@ -109,7 +109,11 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
     let font = read_font(&mut lines)?;
 
     let mut layers = Vec::new();
-    for _ in 0..count(&mut lines, "layers")? {
+    let layer_count = count(&mut lines, "layers")?;
+    if layer_count == 0 {
+        return Err(lines.error(DocError::NoLayer.to_string()));
+    }
+    for _ in 0..layer_count {
         const EXPECTED: &str = "expected `layer <visible|hidden> <unlocked|locked> <name>`";
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
@@ -131,7 +135,11 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
     }
 
     let mut frames = Vec::new();
-    for _ in 0..count(&mut lines, "frames")? {
+    let frame_count = count(&mut lines, "frames")?;
+    if frame_count == 0 {
+        return Err(lines.error(DocError::NoFrame.to_string()));
+    }
+    for _ in 0..frame_count {
         let fields = lines.fields("frame", 1)?;
         frames.push(Frame {
             duration_ms: lines.number(fields[0])?,
@@ -147,6 +155,9 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
         }
         let from = lines.number(parts.next().unwrap_or(""))?;
         let to = lines.number(parts.next().unwrap_or(""))?;
+        if from > to || to >= frames.len() {
+            return Err(lines.error(DocError::BadTag(tags.len()).to_string()));
+        }
         tags.push(Tag {
             name: one_line(parts.next().unwrap_or("")),
             from,
@@ -418,16 +429,26 @@ mod tests {
             (TINY.replace("35:1:-", "35:1"), Some(16), "bad cell"),
             (TINY.replace("35:1:-", "-:1:-"), Some(16), "bad cell"),
             (format!("{TINY}junk\n"), Some(17), "unexpected content"),
+            // A rule of the document is reported on the line that breaks it.
             (
-                TINY.replace("tags 0", "tags 1\ntag 0 5 idle"),
-                None,
+                TINY.replace("tags 0", "tags 2\ntag 0 0 idle\ntag 0 5 run"),
+                Some(16),
+                "tag 1 does not fit",
+            ),
+            (
+                TINY.replace("tags 0", "tags 1\ntag 1 0 idle"),
+                Some(15),
                 "tag 0 does not fit",
             ),
-            // Without layers no cel is expected, so the leftover `cel 0 0` line is extra content.
             (
                 TINY.replace("layers 1\nlayer visible unlocked Layer 1\n", "layers 0\n"),
-                None,
-                "unexpected content",
+                Some(10),
+                "needs at least one layer",
+            ),
+            (
+                TINY.replace("frames 1\nframe 100\n", "frames 0\n"),
+                Some(12),
+                "needs at least one frame",
             ),
         ];
         for (text, line, needle) in cases {
