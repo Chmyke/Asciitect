@@ -1,16 +1,14 @@
 //! Saving in a page: the small "Save drawing" window asks for a name at every save, and the
 //! drawing is downloaded as `<name>.asciitect`.
 
-mod common;
-
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::browser::FileKind;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::Tool;
 use asciitect_io::{read_project, write_project};
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::{NodeT, Queryable};

@@ -2,16 +2,14 @@
 //! saves it, opens it again and exports it as PNG. This test does exactly that,
 //! through the window only.
 
-mod common;
-
 use std::path::PathBuf;
 
+use crate::common::*;
 use asciitect_app::colors::{NO_BACKGROUND, swatch_name};
 use asciitect_app::files::Picker;
 use asciitect_core::ColorId;
 use asciitect_io::DEFAULT_FONT_CREDIT;
 use asciitect_render::render_frame;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;

@@ -1,13 +1,11 @@
-mod common;
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::common::*;
 use asciitect_app::{App, dialogs::Dialog, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::{Cell, ColorId, Document, Font};
 use asciitect_io::GifPlayback;
-use common::*;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 struct Destination(PathBuf);

@@ -1,10 +1,10 @@
 //! Fonts in a page: bitmap fonts and outline fonts come through the browser's chooser, the
 //! document's font leaves as a download, and there is no library of fonts kept on the computer.
 
-mod common;
-
 use std::rc::Rc;
 
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::browser::{Arrival, FileKind, MAX_FILE_BYTES};
 use asciitect_app::dialogs::Dialog;
@@ -12,8 +12,6 @@ use asciitect_app::editor::Editor;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Font, GlyphId};
 use asciitect_io::{ImportOptions, MAX_IMPORT_BYTES, import_ttf, read_font_file, write_font_file};
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 

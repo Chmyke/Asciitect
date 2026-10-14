@@ -1,11 +1,9 @@
 //! The shortcuts a page announces: no Ctrl+N for New, no Save as, "Cmd" on a Mac.
 
-mod common;
-
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::shortcuts::Action;
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use eframe::egui::{Key, Modifiers};

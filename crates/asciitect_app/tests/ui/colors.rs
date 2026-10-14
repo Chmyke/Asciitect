@@ -1,5 +1,4 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::{
     ADD_COLOR, BRUSH_PREVIEW, EDIT_CANCEL, EDIT_DONE, NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH,
@@ -11,7 +10,6 @@ use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::{HUE_STRIP, Hsv, SQUARE_HEIGHT, STRIP_HEIGHT, SV_SQUARE};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, Rgb, Tool, Well};
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;

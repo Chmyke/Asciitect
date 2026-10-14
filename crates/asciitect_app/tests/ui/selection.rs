@@ -1,8 +1,6 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::{App, dialogs::Dialog, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::Tool;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, ViewportEvent, ViewportId};
 use egui_kittest::kittest::Queryable;

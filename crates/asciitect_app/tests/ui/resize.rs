@@ -1,5 +1,4 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
@@ -8,7 +7,6 @@ use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Anchor;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -91,7 +89,7 @@ fn cutting_content_says_so_until_the_next_edit() {
     assert!(window.query_by_label_contains("Cropped").is_some());
     click(&mut window, 1, 1);
     assert!(window.query_by_label_contains("Cropped").is_none());
-    let mut window = common::window();
+    let mut window = crate::common::window();
     ask(&mut window, 20, 10);
     press(&mut window, APPLY);
     assert!(

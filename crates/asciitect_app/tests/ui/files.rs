@@ -1,12 +1,10 @@
-mod common;
-
 use std::path::{Path, PathBuf};
 
+use crate::common::*;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_io::{read_project, write_project};
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::{NodeT, Queryable};

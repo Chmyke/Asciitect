@@ -1,10 +1,8 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Tool;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, OutputCommand};
 use egui_kittest::kittest::Queryable;

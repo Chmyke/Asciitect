@@ -1,12 +1,10 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::ColorId;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::vec2;
 use egui_kittest::kittest::Queryable;

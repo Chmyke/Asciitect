@@ -1,14 +1,12 @@
 //! Launching with a project: what a double-click on a drawing does.
-mod common;
-
 use std::path::Path;
 
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::preferences::{self, Preferences};
 use asciitect_io::{Recovery, write_project};
-use common::*;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 

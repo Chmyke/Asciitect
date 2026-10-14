@@ -2,12 +2,10 @@
 //! runs again in a child process whose environment names a folder of the test's own.
 #![cfg(not(target_arch = "wasm32"))]
 
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use common::*;
+use crate::common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable;
@@ -22,9 +20,11 @@ fn in_child(name: &str, data: Option<&Path>) -> bool {
     if std::env::var_os(CHILD).is_some() {
         return true;
     }
+    // Tests of this file are named after it in the program of the window's tests.
+    let test = format!("font_library::{name}");
     let mut child = Command::new(std::env::current_exe().unwrap());
     child
-        .args([name, "--exact", "--test-threads=1"])
+        .args([test.as_str(), "--exact", "--test-threads=1"])
         .env(CHILD, "1");
     for var in ["XDG_DATA_HOME", "HOME", "APPDATA"] {
         match data {

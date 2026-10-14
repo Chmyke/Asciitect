@@ -1,12 +1,10 @@
-mod common;
-
 use std::path::PathBuf;
 
+use crate::common::*;
 use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::{App, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::{Cell, ColorId, Document, Ink};
 use asciitect_io::default_font;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2};
 use egui_kittest::kittest::Queryable;

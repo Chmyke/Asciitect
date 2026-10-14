@@ -1,6 +1,4 @@
-mod common;
-
-use common::*;
+use crate::common::*;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 

@@ -1,6 +1,4 @@
-mod common;
-
-use common::*;
+use crate::common::*;
 use eframe::egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 

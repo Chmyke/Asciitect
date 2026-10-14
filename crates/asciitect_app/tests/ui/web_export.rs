@@ -1,8 +1,8 @@
 //! Exporting in a page: PNG, GIF and text leave as downloads under the name of the drawing, with
 //! the bytes of the export functions, without asking for a name.
 
-mod common;
-
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
@@ -10,8 +10,6 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::work::Pilot;
 use asciitect_core::{Cell, ColorId, Document, Ink};
 use asciitect_io::{GifOptions, default_font, export_gif, export_png, export_text};
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 

@@ -1,14 +1,12 @@
 //! The window in a page: its settings live in the browser's memory, and the browser is told
 //! when leaving the page would lose work. The browser is a stand-in that keeps what it is told.
 
-mod common;
-
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::browser::{Arrival, Browser, FileKind, MAX_FILE_BYTES};
 use asciitect_app::editor::Editor;
 use asciitect_app::preferences::{self, Preferences};
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::kittest::{NodeT, Queryable};
 

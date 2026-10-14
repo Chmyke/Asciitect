@@ -1,10 +1,8 @@
-mod common;
-
+use crate::common::*;
 use asciitect_app::canvas::TOO_LARGE;
 use asciitect_app::editor::Editor;
 use asciitect_app::view::{self, MAX_ZOOM, MIN_ZOOM};
 use asciitect_core::{Document, Font, Tool};
-use common::*;
 use eframe::egui::{
     self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2, vec2,
 };

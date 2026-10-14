@@ -1,15 +1,13 @@
 //! Opening a drawing in a page: the browser's chooser, the file that arrives later, the same
 //! checks and messages as File > Open on the desktop.
 
-mod common;
-
+use crate::common::fake_browser::FakeBrowser;
+use crate::common::*;
 use asciitect_app::browser::{Arrival, Browser, FileKind, MAX_FILE_BYTES};
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_io::write_project;
-use common::fake_browser::FakeBrowser;
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;

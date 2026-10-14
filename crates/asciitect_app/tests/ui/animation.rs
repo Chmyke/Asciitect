@@ -1,6 +1,5 @@
-mod common;
+use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
-use common::*;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::kittest::Queryable;

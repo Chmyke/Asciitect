@@ -1,6 +1,4 @@
-mod common;
-
-use common::*;
+use crate::common::*;
 use eframe::egui::{Event, Key};
 
 #[test]
