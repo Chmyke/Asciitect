@@ -52,8 +52,9 @@ impl FileKind {
         }
     }
 
-    /// The refusal of a file bigger than `limit()`, as the desktop words it; a message about a
-    /// named file puts the name and ": " before it.
+    /// The refusal of a file bigger than `limit()`; a message about a named file puts the name
+    /// and ": " before it. For a font these are the desktop's own limits and words; a project
+    /// has no size limit on the desktop, its 64 MiB is the page's own.
     pub fn too_large(self) -> String {
         format!(
             "{} exceeds the {} MiB limit.",
@@ -75,22 +76,29 @@ pub fn exceeds(size: f64, limit: u64) -> bool {
 /// A file the person chose, read whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickedFile {
+    /// The file's name as the browser gives it, without a folder.
     pub name: String,
+    /// The whole content of the file.
     pub bytes: Vec<u8>,
 }
 
 /// What came of a request for a file.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Arrival {
+    /// The file was read whole.
     File(PickedFile),
     /// The file is above the limit given with the request: it was not read.
     TooLarge {
+        /// The file's name as the browser gives it.
         name: String,
+        /// The size the browser reported, in bytes.
         size: u64,
     },
     /// The browser could not read the file.
     Unreadable {
+        /// The file's name as the browser gives it.
         name: String,
+        /// What went wrong, in words that follow the name.
         reason: String,
     },
 }

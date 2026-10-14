@@ -245,6 +245,7 @@ pub struct FileStore(PathBuf);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FileStore {
+    /// A store that reads and writes the preferences file at `path`.
     pub fn new(path: PathBuf) -> Self {
         Self(path)
     }

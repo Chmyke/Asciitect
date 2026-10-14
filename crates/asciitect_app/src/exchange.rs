@@ -8,10 +8,15 @@ use asciitect_io::{export_png, read_project, write_project};
 
 use crate::editor::Editor;
 
+/// The extension of a drawing file, without the dot.
 pub const PROJECT_EXTENSION: &str = "asciitect";
+/// The extension of a PNG export, without the dot.
 pub const PNG_EXTENSION: &str = "png";
+/// The extension of a text export, without the dot.
 pub const TEXT_EXTENSION: &str = "txt";
+/// The extension of a GIF export, without the dot.
 pub const GIF_EXTENSION: &str = "gif";
+/// The extension of a bitmap font file, without the dot.
 pub const FONT_EXTENSION: &str = "asciifont";
 
 /// The message of a file that cannot be read as text, as the desktop's own file read words it.

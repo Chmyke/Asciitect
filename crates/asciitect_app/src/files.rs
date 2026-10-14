@@ -1,5 +1,6 @@
-//! Opening, saving and exporting the document. Desktop only: the browser build
-//! gets file access with the web release (lot 5).
+//! Opening, saving and exporting the document through the system's file dialogs and the disk.
+//! Desktop only: it is not compiled for the browser, which hands files over and takes them as
+//! downloads through `browser::Browser` (see `exchange` for what both worlds share).
 
 use std::path::{Path, PathBuf};
 

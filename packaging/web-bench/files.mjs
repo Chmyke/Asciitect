@@ -94,6 +94,23 @@ const CLICKS = {
  * reading is still seen) and the FileReader methods. Each read is noted with the name and size of what it
  * read. It watches the browser's own entry points; nothing in the program exists for it.
  */
+/**
+ * Whether the PAGE cancels a leave: a synthetic, cancelable `beforeunload` is dispatched on `window` and
+ * the page's own listener either calls `preventDefault()` on it or not. The browser's real confirmation
+ * (which the scenarios also check) can come from the listener's `returnValue` alone; this one is only
+ * the page's doing. Reads `defaultPrevented` until it is `want` or a few seconds have passed (the page
+ * learns that the drawing changed on its next frame).
+ */
+async function pageCancelsLeave(b, want) {
+  let seen;
+  for (let i = 0; i < 30; i++) {
+    seen = await b.eval(`(() => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()`);
+    if (seen === want) break;
+    await sleep(100);
+  }
+  return seen;
+}
+
 const READS = `(() => {
   window.__reads = [];
   const note = (kind, blob) => window.__reads.push({ kind, name: blob && blob.name ? blob.name : '', size: blob && typeof blob.size === 'number' ? blob.size : -1 });
@@ -404,6 +421,8 @@ export async function fileScenarios(kit) {
     await sleep(500);
     await stroke(b);
     check('a stroke puts the star in the tab title', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    const cancels = await pageCancelsLeave(b, true);
+    check('the page itself cancels a leave when the drawing is unsaved (a synthetic beforeunload is defaultPrevented)', cancels === true, String(cancels));
     page.dialogs.length = 0;
     const refused = b.send('Page.navigate', { url: 'about:blank' }).catch(() => {});
     for (let i = 0; i < 30 && !page.dialogs.length; i++) await sleep(100);
@@ -424,6 +443,8 @@ export async function fileScenarios(kit) {
       check('asciitect-cli check accepts the downloaded file', r.status === 0, `status ${r.status}: ${r.output}`);
     }
     check('the title is the new name without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
+    const lets = await pageCancelsLeave(b, false);
+    check('the page itself lets a leave go once the drawing is saved (a synthetic beforeunload is not defaultPrevented)', lets === false, String(lets));
     const left = await page.leave();
     check('leaving the saved drawing asks nothing', left.asked.length === 0 && left.left, JSON.stringify(left));
     silent(b);

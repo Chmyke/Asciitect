@@ -117,7 +117,7 @@ fn a_file_nobody_asked_for_is_not_opened() {
     assert_eq!(window.state().editor.session.doc(), &before);
     assert!(
         browser.take_arrival().is_none(),
-        "the app took the file nobody asked for, it did not leave it waiting"
+        "the app left the file nobody asked for in the browser's queue"
     );
     // It does not wait for the next request either.
     ctrl(&mut window, Key::O);

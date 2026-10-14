@@ -11,7 +11,7 @@ use crate::browser::{Browser, BrowserStore, FileKind};
 use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::exchange::GIF_EXTENSION;
+use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::files::{self, NativePicker, Picker};
 use crate::layout::{self, Panels, TimelineHeight};
@@ -124,7 +124,7 @@ impl App {
                 let Some(path) = self.picker.save_font(&self.editor.name()) else {
                     return;
                 };
-                let path = files::with_extension(path, "asciifont");
+                let path = files::with_extension(path, FONT_EXTENSION);
                 let project = self
                     .editor
                     .path
