@@ -1,4 +1,7 @@
-//! The one table of keyboard shortcuts. Key dispatch and tooltips both read it.
+//! The one table of keyboard shortcuts. Key dispatch, tooltips and, in a page, the key listener
+//! that takes keys back from the browser all read it.
+
+use std::cell::Cell;
 
 use asciitect_core::Tool;
 use eframe::egui::{Context, Id, Key, Modifiers};
@@ -120,7 +123,13 @@ impl Action {
         }
     }
 
+    /// The key of the action in the table in force (see `rebind`).
     pub fn binding(self) -> Option<Binding> {
+        BINDINGS.with(|table| table.get()[self as usize])
+    }
+
+    /// The key the action comes with.
+    pub const fn default_binding(self) -> Option<Binding> {
         match self {
             Self::New => ctrl(Key::N),
             Self::Open => ctrl(Key::O),
@@ -278,6 +287,48 @@ impl Keyboard {
     }
 }
 
+/// The keys the actions come with, in `Action::ALL` order.
+const DEFAULT_BINDINGS: [Option<Binding>; Action::ALL.len()] = {
+    let mut table = [None; Action::ALL.len()];
+    let mut index = 0;
+    while index < table.len() {
+        table[index] = Action::ALL[index].default_binding();
+        index += 1;
+    }
+    table
+};
+
+thread_local! {
+    /// The keys in force, in `Action::ALL` order: the defaults until one is changed. The window
+    /// and the page's key listener (`web_keys.rs`) run on one thread and read this one table,
+    /// so a changed key is both acted on and taken back from the browser. Each thread has its
+    /// own, which keeps tests apart.
+    static BINDINGS: Cell<[Option<Binding>; Action::ALL.len()]> =
+        const { Cell::new(DEFAULT_BINDINGS) };
+}
+
+/// Gives `action` the key `binding`, or none. A key another action has is refused, and that
+/// action is returned.
+pub fn rebind(action: Action, binding: Option<Binding>) -> Result<(), Action> {
+    let taken = Action::ALL
+        .into_iter()
+        .find(|other| *other != action && binding.is_some() && other.binding() == binding);
+    if let Some(other) = taken {
+        return Err(other);
+    }
+    BINDINGS.with(|table| {
+        let mut keys = table.get();
+        keys[action as usize] = binding;
+        table.set(keys);
+    });
+    Ok(())
+}
+
+/// Gives every action back the key it comes with.
+pub fn reset_bindings() {
+    BINDINGS.with(|table| table.set(DEFAULT_BINDINGS));
+}
+
 /// How a binding is written in tooltips on the desktop, e.g. "Ctrl+Shift+S".
 pub fn describe(binding: Binding) -> String {
     Keyboard::DESKTOP.describe(binding)
@@ -306,6 +357,31 @@ pub fn belongs_to_page(key: Key, modifiers: Modifiers, names_a_character: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_table_is_in_the_order_of_the_actions() {
+        for (index, action) in Action::ALL.iter().enumerate() {
+            assert_eq!(*action as usize, index, "{action:?}");
+            assert_eq!(action.binding(), action.default_binding());
+        }
+    }
+
+    #[test]
+    fn a_changed_key_is_acted_on_shown_and_taken_back_from_the_browser() {
+        let f2 = plain(Key::F2);
+        assert_eq!(rebind(Action::Help, f2), Ok(()));
+        assert_eq!(resolve(Key::F2, Modifiers::NONE), Some(Action::Help));
+        assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
+        assert_eq!(Action::Help.tip(), "Shortcuts and credits · F2");
+        assert!(belongs_to_page(Key::F2, Modifiers::NONE, false));
+        assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
+        // A key another action has is refused; none at all is allowed.
+        assert_eq!(rebind(Action::Help, ctrl(Key::S)), Err(Action::Save));
+        assert_eq!(rebind(Action::Help, None), Ok(()));
+        assert_eq!(Action::Help.tip(), "Shortcuts and credits");
+        reset_bindings();
+        assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
+    }
 
     #[test]
     fn no_two_actions_share_a_key() {
