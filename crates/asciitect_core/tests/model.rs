@@ -354,18 +354,35 @@ fn to_the_end(
     Err("the history never ends".to_owned())
 }
 
-fn run(seed: u64, steps: usize) -> Result<(), String> {
+/// The generator and the session of `seed`, before any action.
+fn begin(seed: u64) -> (Rng, Session) {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let start = drawing(&mut rng);
-    let mut s = Session::new(start.clone());
+    let mut s = Session::new(start);
     s.take_dirty();
+    (rng, s)
+}
+
+fn run(seed: u64, steps: usize) -> Result<(), String> {
+    let (mut rng, mut s) = begin(seed);
+    let start = s.doc().clone();
     let start_state = s.state_id();
     let mut done = Vec::new();
     let mut seen = vec![first_colors(&start, 0)];
+    // The window calls a drawing saved by its state id: one id is always one document.
+    let mut states = vec![(start_state, s.committed_snapshot())];
     for _ in 0..steps {
         let (before, frame) = (s.doc().clone(), s.frame());
         let action = act(&mut rng, &mut s);
         done.push(action);
+        let (state, committed) = (s.state_id(), s.committed_snapshot());
+        match states.iter().find(|(id, _)| *id == state) {
+            Some((_, known)) if *known != committed => {
+                return Err(format!("one state id names two documents, after {done:?}"));
+            }
+            Some(_) => {}
+            None => states.push((state, committed)),
+        }
         let doc = s.doc();
         doc.validate()
             .map_err(|e| format!("invalid document ({e:?}) after {done:?}"))?;
@@ -435,6 +452,57 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Actions that make one undo step of their own, whatever gesture is open.
+const ONE_STEP: &[&str] = &[
+    "set_palette_color",
+    "resize_canvas",
+    "frame",
+    "layer",
+    "update_layer",
+    "add glyph",
+    "use_font",
+];
+
+/// Replays `seed` action by action; whenever a one-step action changed the drawing, a single
+/// undo must give back the drawing as it was just before that action.
+fn one_step_actions_undo_alone(seed: u64, steps: usize) -> Result<(), String> {
+    for prefix in 0..steps {
+        let (mut rng, mut s) = begin(seed);
+        let mut done = Vec::new();
+        for _ in 0..prefix {
+            done.push(act(&mut rng, &mut s));
+        }
+        // A floating paste is dropped by the undo itself, and a color being adjusted is kept
+        // as its own step first: neither is the action's own step.
+        if s.has_floating_selection() || s.palette_edit().is_some() {
+            continue;
+        }
+        let (before, state) = (s.committed_snapshot(), s.state_id());
+        let action = act(&mut rng, &mut s);
+        if !ONE_STEP.contains(&action) || s.state_id() == state {
+            continue;
+        }
+        // Undo during a selection drag only drops the drag, by design: drop it first.
+        s.cancel_selection_gesture();
+        s.undo();
+        if first_colors(&s.committed_snapshot(), before.palette.len()) != before {
+            return Err(format!(
+                "one undo did not take back {action:?} alone, after {done:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_one_step_action_is_undone_alone_whatever_gesture_is_open() {
+    for seed in 1..=400 {
+        if let Err(problem) = one_step_actions_undo_alone(seed, 60) {
+            panic!("seed {seed}: {problem}");
+        }
+    }
 }
 
 #[test]

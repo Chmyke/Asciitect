@@ -295,11 +295,11 @@ impl Session {
         match self.tool {
             Tool::Pencil => {
                 self.history.begin_group();
-                self.paint_brush(&[point]);
+                self.stroke_brush(&[point]);
             }
             Tool::Eraser => {
                 self.history.begin_group();
-                self.paint(&[point], Cell::EMPTY);
+                self.stroke(&[point], Cell::EMPTY);
             }
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
@@ -333,8 +333,8 @@ impl Session {
         };
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
-            Tool::Pencil => self.paint_brush(&line_cells(previous, point)),
-            Tool::Eraser => self.paint(&line_cells(previous, point), Cell::EMPTY),
+            Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
+            Tool::Eraser => self.stroke(&line_cells(previous, point), Cell::EMPTY),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
@@ -495,11 +495,29 @@ impl Session {
         self.doc.layers()[self.layer].locked
     }
 
+    /// Applies an edit that does not belong to the gesture in progress. An open pencil or eraser
+    /// stroke is cut around it, so that undo takes it back alone: the stroke goes on in a new
+    /// step.
     fn commit(&mut self, op: Op) {
         if !matches!(op, Op::Timeline(crate::TimelineEdit::Duration { .. })) {
             self.finish_duration_edit();
         }
         self.finish_glyph_stroke();
+        let stroke = self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| matches!(drag.tool, Tool::Pencil | Tool::Eraser));
+        if stroke {
+            self.history.end_group();
+        }
+        self.record(op);
+        if stroke {
+            self.history.begin_group();
+        }
+    }
+
+    /// Applies an edit into the undo group that is open, if any.
+    fn record(&mut self, op: Op) {
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             self.changed(dirty, previous);
@@ -516,12 +534,24 @@ impl Session {
     /// Writes cells on the current layer and frame as one edit.
     /// Out-of-canvas positions are dropped; a later change to the same cell wins.
     fn write(&mut self, changes: impl IntoIterator<Item = (i32, i32, Cell)>) {
-        if self.locked() {
-            return;
+        if let Some(op) = self.cell_edit(changes) {
+            self.commit(op);
         }
-        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
-            return;
-        };
+    }
+
+    /// `write`, for the pencil or eraser stroke in progress: the cells join its step.
+    fn stroke(&mut self, points: &[(i32, i32)], cell: Cell) {
+        if let Some(op) = self.cell_edit(points.iter().map(|&(x, y)| (x, y, cell))) {
+            self.record(op);
+        }
+    }
+
+    /// The edit that writes `changes` on the current layer and frame, if it changes a cell.
+    fn cell_edit(&self, changes: impl IntoIterator<Item = (i32, i32, Cell)>) -> Option<Op> {
+        if self.locked() {
+            return None;
+        }
+        let grid = self.doc.cel(self.layer, self.frame)?;
         let mut merged: BTreeMap<(u32, u32), Cell> = BTreeMap::new();
         for (x, y, cell) in changes {
             if grid.in_bounds(x, y) {
@@ -533,14 +563,11 @@ impl Session {
             .filter(|&((y, x), cell)| grid.get(x as i32, y as i32) != Some(cell))
             .map(|((y, x), cell)| CellChange { x, y, cell })
             .collect();
-        if changes.is_empty() {
-            return;
-        }
-        self.commit(Op::SetCells {
+        (!changes.is_empty()).then_some(Op::SetCells {
             layer: self.layer,
             frame: self.frame,
             changes,
-        });
+        })
     }
 
     fn paint(&mut self, points: &[(i32, i32)], cell: Cell) {
@@ -550,14 +577,26 @@ impl Session {
     /// Paints with the brush. Its free colors join the palette only when a point is on the
     /// canvas: a stroke that misses it changes nothing.
     fn paint_brush(&mut self, points: &[(i32, i32)]) {
+        if let Some(cell) = self.brush_on(points) {
+            self.paint(points, cell);
+        }
+    }
+
+    /// `paint_brush`, for the pencil stroke in progress.
+    fn stroke_brush(&mut self, points: &[(i32, i32)]) {
+        if let Some(cell) = self.brush_on(points) {
+            self.stroke(points, cell);
+        }
+    }
+
+    /// The cell the brush paints at `points`, once its free colors have palette entries; `None`
+    /// when no point is on the canvas.
+    fn brush_on(&mut self, points: &[(i32, i32)]) -> Option<Cell> {
         let on_canvas = self
             .doc
             .cel(self.layer, self.frame)
             .is_some_and(|grid| points.iter().any(|&(x, y)| grid.in_bounds(x, y)));
-        if on_canvas {
-            let cell = self.brush_cell();
-            self.paint(points, cell);
-        }
+        on_canvas.then(|| self.brush_cell())
     }
 
     fn can_fill(&self, point: (i32, i32)) -> bool {
