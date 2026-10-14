@@ -414,10 +414,9 @@ impl FontPanel {
             match entry {
                 Ok(entry) => {
                     let path = entry.path();
-                    if path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("asciifont"))
-                        && path.is_file()
+                    if path.extension().is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case(crate::exchange::FONT_EXTENSION)
+                    }) && path.is_file()
                     {
                         let name = path
                             .file_stem()

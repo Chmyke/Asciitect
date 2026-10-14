@@ -243,7 +243,7 @@ impl Autosave {
             || path.parent() != self.file.parent()
             || path
                 .extension()
-                .is_none_or(|extension| extension != "asciitect")
+                .is_none_or(|extension| extension != crate::exchange::PROJECT_EXTENSION)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use asciitect_io::{save_atomic, save_bytes_atomic};
 
 use crate::editor::Editor;
+use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 pub use crate::exchange::{PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION};
 
 /// Where files are chosen. The desktop asks with system dialogs; tests answer directly.
@@ -75,8 +76,8 @@ impl Picker for NativePicker {
     fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
         self.noted(
             self.dialog()
-                .set_file_name(format!("{suggested_name}.gif"))
-                .add_filter("GIF animation", &["gif"])
+                .set_file_name(format!("{suggested_name}.{GIF_EXTENSION}"))
+                .add_filter("GIF animation", &[GIF_EXTENSION])
                 .save_file(),
         )
     }
@@ -84,7 +85,7 @@ impl Picker for NativePicker {
     fn open_font(&self) -> Option<PathBuf> {
         self.noted(
             self.dialog()
-                .add_filter("Asciitect font", &["asciifont"])
+                .add_filter("Asciitect font", &[FONT_EXTENSION])
                 .pick_file(),
         )
     }
@@ -100,8 +101,8 @@ impl Picker for NativePicker {
     fn save_font(&self, suggested_name: &str) -> Option<PathBuf> {
         self.noted(
             self.dialog()
-                .set_file_name(format!("{suggested_name}.asciifont"))
-                .add_filter("Asciitect font", &["asciifont"])
+                .set_file_name(format!("{suggested_name}.{FONT_EXTENSION}"))
+                .add_filter("Asciitect font", &[FONT_EXTENSION])
                 .save_file(),
         )
     }
