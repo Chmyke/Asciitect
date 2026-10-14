@@ -1,6 +1,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
@@ -12,8 +13,15 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::Queryable;
 
-/// Frames of a bit more than one backup interval (10 s) at the harness's 60 frames a second.
-const PAST_INTERVAL: usize = 660;
+/// Seconds of a frame in the windows that back up: the backup clock needs no screen-rate
+/// frames, and long ones pass its interval in a few.
+const FRAME: f32 = 0.5;
+
+/// Frames of a bit more than one backup interval (10 s).
+const PAST_INTERVAL: usize = 22;
+
+/// Real time a backup written on its thread may take to land.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Answers the save dialog with a path chosen by the test.
 struct SaveTo(PathBuf);
@@ -36,7 +44,19 @@ impl Picker for SaveTo {
 fn backed_up_window(dir: &Path) -> Window {
     let mut app = App::new().with_recovery(dir.to_owned());
     app.editor = Editor::blank(16, 8).unwrap();
-    window_of(app)
+    window_with_frames(app, eframe::egui::vec2(1240.0, 820.0), FRAME)
+}
+
+/// Runs frames past one backup interval, then on until `done` holds: the backup is written on
+/// a thread, which the frames do not wait for.
+fn past_the_interval_until(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
+    window.run_steps(PAST_INTERVAL);
+    let deadline = Instant::now() + PATIENCE;
+    while !done(window) {
+        assert!(Instant::now() < deadline, "still waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+        window.step();
+    }
 }
 
 /// Leaves a backup in `dir` as a run that crashed would, and returns its document.
@@ -120,8 +140,7 @@ fn another_live_window_keeps_ownership_of_its_backup() {
     let dir = tempfile::tempdir().unwrap();
     let mut owner = backed_up_window(dir.path());
     click(&mut owner, 2, 2);
-    owner.run_steps(PAST_INTERVAL);
-    assert_eq!(files(dir.path()).len(), 1);
+    past_the_interval_until(&mut owner, "the backup", |_| files(dir.path()).len() == 1);
     let second = window_of(App::new().with_recovery(dir.path().to_owned()));
     assert!(second.state().dialog.is_none());
     drop(owner);
@@ -146,7 +165,7 @@ fn a_drawing_is_backed_up_while_the_window_runs() {
     let dir = tempfile::tempdir().unwrap();
     let mut window = backed_up_window(dir.path());
     click(&mut window, 2, 2);
-    window.run_steps(PAST_INTERVAL);
+    past_the_interval_until(&mut window, "the backup", |_| files(dir.path()).len() == 1);
     let backups = Recovery::new(dir.path()).list();
     assert_eq!(backups.len(), 1);
     let text = std::fs::read_to_string(&backups[0]).unwrap();
@@ -162,12 +181,12 @@ fn saving_removes_the_backup() {
     let saved = tempfile::tempdir().unwrap();
     let mut window = backed_up_window(dir.path());
     click(&mut window, 2, 2);
-    window.run_steps(PAST_INTERVAL);
-    assert_eq!(files(dir.path()).len(), 1);
+    past_the_interval_until(&mut window, "the backup", |_| files(dir.path()).len() == 1);
     window.state_mut().picker = Box::new(SaveTo(saved.path().join("art")));
     press(&mut window, "Save");
-    window.run_steps(PAST_INTERVAL);
-    assert!(files(dir.path()).is_empty());
+    past_the_interval_until(&mut window, "the backup to go", |_| {
+        files(dir.path()).is_empty()
+    });
     assert!(saved.path().join("art.asciitect").exists());
 }
 
@@ -176,8 +195,7 @@ fn closing_without_saving_removes_the_backup() {
     let dir = tempfile::tempdir().unwrap();
     let mut window = backed_up_window(dir.path());
     click(&mut window, 2, 2);
-    window.run_steps(PAST_INTERVAL);
-    assert_eq!(files(dir.path()).len(), 1);
+    past_the_interval_until(&mut window, "the backup", |_| files(dir.path()).len() == 1);
     window
         .input_mut()
         .viewports
@@ -215,8 +233,11 @@ fn a_failed_backup_stays_in_the_status_bar() {
     std::fs::write(&not_a_folder, "x").unwrap();
     let mut window = backed_up_window(&not_a_folder);
     click(&mut window, 2, 2);
-    window.run_steps(PAST_INTERVAL);
-    window.get_by_label_contains("Automatic backup failed");
+    past_the_interval_until(&mut window, "the failure", |window| {
+        window
+            .query_by_label_contains("Automatic backup failed")
+            .is_some()
+    });
     window.run_steps(30);
     window.get_by_label_contains("Automatic backup failed");
     assert_eq!(painted(&window), 1, "the drawing goes on");
@@ -228,8 +249,7 @@ fn closing_right_after_saving_leaves_no_backup() {
     let saved = tempfile::tempdir().unwrap();
     let mut window = backed_up_window(dir.path());
     click(&mut window, 2, 2);
-    window.run_steps(PAST_INTERVAL);
-    assert_eq!(files(dir.path()).len(), 1);
+    past_the_interval_until(&mut window, "the backup", |_| files(dir.path()).len() == 1);
     window.state_mut().picker = Box::new(SaveTo(saved.path().join("art")));
     press(&mut window, "Save");
     // No time for the next backup check: the close request itself must tidy up.

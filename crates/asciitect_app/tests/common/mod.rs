@@ -34,12 +34,17 @@ pub fn window_of(app: App) -> Window {
     window_sized(app, vec2(1240.0, 820.0))
 }
 
-/// The window at `size`, showing `app`.
+/// The window at `size`, showing `app`, at the frames of a real screen, so two quick clicks
+/// make a double-click.
 pub fn window_sized(app: App, size: Vec2) -> Window {
+    window_with_frames(app, size, 1.0 / 60.0)
+}
+
+/// The window at `size`, showing `app`, with frames of `seconds` each.
+pub fn window_with_frames(app: App, size: Vec2, seconds: f32) -> Window {
     let mut window = Harness::builder()
         .with_size(size)
-        // Frames of a real screen, so two quick clicks make a double-click.
-        .with_step_dt(1.0 / 60.0)
+        .with_step_dt(seconds)
         // Animations, like smooth wheel scrolling, take a few frames to settle.
         .with_max_steps(60)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
