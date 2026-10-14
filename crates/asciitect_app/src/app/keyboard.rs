@@ -26,11 +26,7 @@ impl App {
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some()
-            || self.panels.fonts.is_open
-            || self.panels.glyph_editor.new_open
-            || ctx.egui_wants_keyboard_input()
-        {
+        if self.modal_open() || ctx.egui_wants_keyboard_input() {
             return;
         }
         let events = ctx.input(|i| i.events.clone());

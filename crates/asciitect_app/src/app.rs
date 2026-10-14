@@ -141,8 +141,14 @@ impl App {
         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
     }
 
+    /// Whether a window over the editor takes the person's attention: a dialog, the font panel
+    /// or the new-glyph window. Playback stops and shortcuts wait while one is open.
+    fn modal_open(&self) -> bool {
+        self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open
+    }
+
     pub fn show(&mut self, ui: &mut Ui) {
-        if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
+        if self.modal_open() {
             self.panels.animation.playback.stop();
         }
         Keyboard::publish(ui.ctx(), self.browser.is_some());
