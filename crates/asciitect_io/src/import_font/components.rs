@@ -50,10 +50,11 @@ impl<'a> Components<'a> {
     }
 
     /// The walk from the glyph `data` at `depth`, with the stops of ttf-parser's `outline_impl`
-    /// and `CompositeGlyphIter`: it gives up at its depth limit and on a glyph too short to
-    /// read, and drops a component it cannot read whole with everything after it. A simple
-    /// glyph it cannot parse is counted in full, an overestimate. `known` keeps the walks
-    /// already priced, by glyph and depth.
+    /// and `CompositeGlyphIter`: it gives up at its depth limit, on a glyph too short to read
+    /// and on a simple glyph whose contour ends it cannot read, and drops a component it cannot
+    /// read whole with everything after it. A simple glyph whose points it fails to parse
+    /// after that is counted in full, an overestimate. `known` keeps the walks already priced,
+    /// by glyph and depth.
     fn walk(
         &self,
         data: &[u8],
@@ -72,18 +73,22 @@ impl<'a> Components<'a> {
             return abort;
         }
         let contours = i16::from_be_bytes([high, low]);
-        if contours >= 0 {
-            // The points of a simple glyph: the end of its last contour, plus one.
-            let last = 10 + 2 * usize::from(contours.unsigned_abs()).saturating_sub(1);
-            let points = match data.get(last..last + 2) {
-                Some(&[high, low]) if contours > 0 => {
-                    usize::from(u16::from_be_bytes([high, low])) + 1
-                }
-                _ => 0,
-            };
+        if contours == 0 {
             return Walk {
-                cost: 1 + points,
+                cost: 1,
                 aborted: false,
+            };
+        }
+        if contours > 0 {
+            // The points of a simple glyph: the end of its last contour, plus one. The parser
+            // gives up when it cannot read the contour ends or the count overflows.
+            let last = 10 + 2 * (contours as usize - 1);
+            return match data.get(last..last + 2) {
+                Some(&[high, low]) if u16::from_be_bytes([high, low]) < u16::MAX => Walk {
+                    cost: 2 + usize::from(u16::from_be_bytes([high, low])),
+                    aborted: false,
+                },
+                _ => abort,
             };
         }
         let Some(mut rest) = data.get(10..) else {
@@ -374,6 +379,22 @@ mod tests {
         let bits = |ch| font.get(font.by_char(ch).unwrap()).unwrap().bits();
         assert!(bits('A').iter().any(|&on| on));
         assert_eq!(bits('B'), bits('A'));
+    }
+
+    #[test]
+    fn a_tower_over_a_broken_simple_glyph_imports_blank_as_before() {
+        // The parser gives up on the whole outline at the first leaf: one whose contour ends
+        // are cut off, or whose point count overflows.
+        let mut overflowing = Vec::new();
+        word(&mut overflowing, 1);
+        overflowing.extend_from_slice(&[0; 8]);
+        word(&mut overflowing, u16::MAX);
+        for leaf in [vec![0, 1], overflowing] {
+            let bytes = font(&tower(leaf, 4, 10), &[('A', 11)]);
+            let font = import_ttf(&bytes, options()).unwrap();
+            let glyph = font.get(font.by_char('A').unwrap()).unwrap();
+            assert!(glyph.bits().iter().all(|&on| !on));
+        }
     }
 
     #[test]
