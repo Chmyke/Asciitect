@@ -567,8 +567,10 @@ taille de fenêtre mémorisée, l'ouverture par double-clic, les raccourcis Ctrl
   l'erreur nomme le fichier, un fichier illisible ne change rien au dessin en cours.
 - Le dessin prend le nom du fichier et n'est pas marqué modifié. Annuler le sélecteur ne fait
   rien.
-- Un fichier de plus de 64 Mio est refusé avant d'être lu (la limite des polices du bureau,
-  appliquée ici à tout fichier choisi).
+- Un fichier trop gros est refusé avant d'être lu, aux limites du bureau : 64 Mio pour un
+  projet ou un `.asciifont`, 16 Mio pour une police TTF/OTF à importer (précisé le
+  2026-10-14 : appliquer 64 Mio à une TTF faisait lire le fichier en entier puis le refuser
+  avec un autre message).
 
 **Enregistrer.**
 
