@@ -329,3 +329,55 @@ fn recovering_claims_this_runs_backup_when_the_launch_could_not() {
     let other = Autosave::named(folder.clone(), "session-other".to_owned());
     assert!(other.leftovers().is_empty(), "this run owns its backup now");
 }
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_launch_that_leaves_no_backup_leaves_no_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let autosave = Autosave::named(dir.path().to_owned(), "session-done".to_owned());
+    assert_eq!(
+        names(dir.path()),
+        ["session-done.lock"],
+        "claimed while it runs"
+    );
+    drop(autosave);
+    assert!(names(dir.path()).is_empty());
+    // With unsaved work on disk the lock stays with its backup, for the next launch.
+    let mut autosave = Autosave::named(dir.path().to_owned(), "session-kept".to_owned());
+    check(&mut autosave, INTERVAL, &edited());
+    drop(autosave);
+    assert_eq!(
+        names(dir.path()),
+        ["session-kept.asciitect", "session-kept.lock"]
+    );
+}
+
+#[test]
+fn a_recovered_or_discarded_backup_takes_its_lock_away() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["session-old", "session-other"] {
+        let mut earlier = Autosave::named(dir.path().to_owned(), name.to_owned());
+        check(&mut earlier, INTERVAL, &edited());
+        // Closed with its work unsaved, as after a crash: the backup and its lock stay.
+        drop(earlier);
+    }
+    let mut autosave = Autosave::named(dir.path().to_owned(), "session-new".to_owned());
+    autosave
+        .recover(&dir.path().join("session-old.asciitect"))
+        .unwrap();
+    autosave
+        .discard(&[dir.path().join("session-other.asciitect")])
+        .unwrap();
+    assert_eq!(
+        names(dir.path()),
+        ["session-new.asciitect", "session-new.lock"]
+    );
+}

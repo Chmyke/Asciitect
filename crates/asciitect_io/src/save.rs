@@ -1,5 +1,6 @@
 //! ROLE: Atomically replace project files and manage recovery file ownership.
-//! INVARIANTS: A writer owns its temporary; a live backup owner holds its sidecar lock.
+//! INVARIANTS: A writer owns its temporary; a live backup owner holds its sidecar lock; a
+//! sidecar goes only while held and with no backup of its name.
 
 use std::fs;
 use std::io::{self, Write};
@@ -89,7 +90,8 @@ impl Recovery {
     pub fn claim(&self, name: &str) -> io::Result<fs::File> {
         let lock = self.path(name)?.with_extension("lock");
         fs::create_dir_all(&self.dir)?;
-        // PITFALL: keep the sidecar inode stable; unlinking it could create two owners.
+        // PITFALL: keep the sidecar inode stable while its backup exists; unlinking it could
+        // create two owners. Only `forget` removes it, once there is nothing to own.
         let file = fs::File::options()
             .read(true)
             .write(true)
@@ -98,6 +100,20 @@ impl Recovery {
             .open(lock)?;
         file.try_lock().map_err(io::Error::from)?;
         Ok(file)
+    }
+
+    /// Removes the lock of `name` once its backup is gone, so that finished sessions leave
+    /// nothing behind. Call it only while holding the claim of `name`: whoever opens the lock
+    /// afterwards finds no backup to own. A lock already gone is not an error.
+    pub fn forget(&self, name: &str) -> io::Result<()> {
+        let backup = self.path(name)?;
+        if backup.exists() {
+            return Ok(());
+        }
+        match fs::remove_file(backup.with_extension("lock")) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
     /// Backups left by a previous run, sorted by name.
@@ -253,6 +269,26 @@ mod tests {
         let listed = recovery.list();
         assert_eq!(listed.len(), 1);
         assert!(listed[0].ends_with("a.asciitect"), "{listed:?}");
+    }
+
+    #[test]
+    fn a_held_lock_is_forgotten_once_its_backup_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = Recovery::new(dir.path());
+        let claim = recovery.claim("session-1").unwrap();
+        recovery.store("session-1", "x").unwrap();
+        recovery.forget("session-1").unwrap();
+        assert_eq!(
+            entries(dir.path()),
+            vec!["session-1.asciitect", "session-1.lock"],
+            "a backup keeps its lock"
+        );
+        recovery.clear("session-1").unwrap();
+        recovery.forget("session-1").unwrap();
+        recovery.forget("session-1").unwrap();
+        assert!(entries(dir.path()).is_empty());
+        drop(claim);
+        assert!(recovery.forget("../escape").is_err());
     }
 
     #[test]

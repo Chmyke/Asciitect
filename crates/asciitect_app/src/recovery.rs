@@ -219,6 +219,7 @@ impl Autosave {
             self.stored = None;
             return Err(about(&error));
         }
+        self.forget_backup(path);
         Ok(editor)
     }
 
@@ -226,9 +227,11 @@ impl Autosave {
     pub fn discard(&self, paths: &[PathBuf]) -> io::Result<()> {
         let mut result = Ok(());
         for path in paths {
-            let removed = self
-                .claim_backup(path)
-                .and_then(|_claim| std::fs::remove_file(path));
+            let removed = self.claim_backup(path).and_then(|_claim| {
+                std::fs::remove_file(path)?;
+                self.forget_backup(path);
+                Ok(())
+            });
             match removed {
                 Err(error) if error.kind() != io::ErrorKind::NotFound && result.is_ok() => {
                     result = Err(error);
@@ -237,6 +240,14 @@ impl Autosave {
             }
         }
         result
+    }
+
+    /// Removes the lock of an earlier backup that is gone, while its claim is held. A lock that
+    /// stays is only a leftover file, so a failure is not reported.
+    fn forget_backup(&self, path: &Path) {
+        if let Some(name) = path.file_stem().and_then(|name| name.to_str()) {
+            let _ = self.recovery.forget(name);
+        }
     }
 
     fn claim_backup(&self, path: &Path) -> io::Result<File> {
@@ -260,8 +271,13 @@ impl Autosave {
 }
 
 impl Drop for Autosave {
+    /// No write can land after `invalidate`: a launch that leaves no backup takes its lock
+    /// away too, while it still holds it.
     fn drop(&mut self) {
         self.invalidate();
+        if self.owner.is_some() {
+            let _ = self.recovery.forget(&self.name);
+        }
     }
 }
 
