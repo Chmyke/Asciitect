@@ -322,3 +322,33 @@ fn moving_a_dense_megapixel_selection_queries_only_the_requested_cells() {
     assert_eq!(session.state_id(), state);
     assert_eq!(session.doc().cel(0, 0).unwrap().get(0, 0), Some(cell));
 }
+
+#[test]
+fn the_paste_preview_ignores_hidden_layers() {
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(7), Some('A'), vec![true]).unwrap();
+    let mut doc = Document::new(3, 1, font).unwrap();
+    doc.add_layer("top");
+    let ink = Cell {
+        ink: Some(Ink {
+            glyph: GlyphId(7),
+            fg: ColorId(9),
+        }),
+        bg: None,
+    };
+    doc.cel_mut(1, 0).unwrap().set(0, 0, ink);
+    let hidden = Cell {
+        ink: None,
+        bg: Some(ColorId(3)),
+    };
+    doc.cel_mut(0, 0).unwrap().set(1, 0, hidden);
+    doc.layer_mut(0).unwrap().visible = false;
+    let mut s = Session::new(doc);
+    s.set_layer(1);
+    s.tool = Tool::Select;
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    s.copy();
+    s.paste(1, 0);
+    assert_eq!(s.selection_preview_at(1, 0), Some(ink));
+}

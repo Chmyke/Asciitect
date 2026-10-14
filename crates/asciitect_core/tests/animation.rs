@@ -176,3 +176,36 @@ fn existing_tags_stay_valid_and_undo_restores_them_exactly() {
     s.undo();
     assert_eq!(s.doc(), &before);
 }
+
+/// Three frames, a tag on `from..=to`.
+fn tagged(from: usize, to: usize) -> Session {
+    let mut d = session().into_document();
+    d.add_frame(100);
+    d.add_frame(100);
+    d.tags.push(Tag {
+        name: "walk".into(),
+        from,
+        to,
+    });
+    Session::new(d)
+}
+
+fn span(s: &Session) -> (usize, usize) {
+    (s.doc().tags[0].from, s.doc().tags[0].to)
+}
+
+#[test]
+fn inserting_a_frame_before_a_tag_shifts_it() {
+    let mut s = tagged(1, 2);
+    s.insert_frame(false);
+    assert_eq!(s.frame(), 1, "the new frame follows the first one");
+    assert_eq!(span(&s), (2, 3));
+}
+
+#[test]
+fn moving_a_frame_takes_its_tag_along() {
+    let mut s = tagged(2, 2);
+    // The first frame goes last: the tagged one becomes the second.
+    s.move_frame(2);
+    assert_eq!(span(&s), (1, 1));
+}

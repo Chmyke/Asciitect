@@ -217,6 +217,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_new_branch_never_reuses_a_state_id() {
+        // The window calls a drawing saved when its state id is the saved one: an edit made
+        // after an undo must not look like the state that was saved.
+        let mut doc = doc();
+        let mut history = History::new();
+        history.apply(&mut doc, &put(0)).unwrap();
+        let saved = history.state_id();
+        history.undo(&mut doc);
+        history.apply(&mut doc, &put(1)).unwrap();
+        assert_ne!(history.state_id(), saved);
+        history.undo(&mut doc);
+        history.redo(&mut doc);
+        assert_ne!(history.state_id(), saved);
+    }
+
     fn doc() -> Document {
         let mut font = Font::new(1, 1).unwrap();
         font.insert(GlyphId(1), Some('a'), vec![true]).unwrap();

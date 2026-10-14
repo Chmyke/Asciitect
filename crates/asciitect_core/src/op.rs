@@ -495,6 +495,20 @@ mod tests {
                 OpError::UnknownColor(ColorId(99)),
             ),
             (
+                set(vec![CellChange {
+                    x: 0,
+                    y: 0,
+                    cell: Cell {
+                        ink: Some(Ink {
+                            glyph: GlyphId(1),
+                            fg: ColorId(99),
+                        }),
+                        bg: None,
+                    },
+                }]),
+                OpError::UnknownColor(ColorId(99)),
+            ),
+            (
                 Op::SetCells {
                     layer: 4,
                     frame: 0,

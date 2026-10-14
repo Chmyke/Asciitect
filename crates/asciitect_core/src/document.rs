@@ -518,6 +518,17 @@ mod tests {
             },
         );
         assert_eq!(doc.validate(), Err(DocError::UnknownColor(ColorId(99))));
+        let mut stray = ink(1).unwrap();
+        stray.fg = ColorId(999);
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: Some(stray),
+                bg: None,
+            },
+        );
+        assert_eq!(doc.validate(), Err(DocError::UnknownColor(ColorId(999))));
         doc.cel_mut(0, 0).unwrap().set(0, 0, Cell::EMPTY);
         doc.tags.push(Tag {
             name: "idle".into(),
@@ -525,6 +536,11 @@ mod tests {
             to: 3,
         });
         assert_eq!(doc.validate(), Err(DocError::BadTag(0)));
+        // One frame past the last one is already too far.
+        doc.tags[0].to = 1;
+        assert_eq!(doc.validate(), Err(DocError::BadTag(0)));
+        doc.tags[0].to = 0;
+        assert_eq!(doc.validate(), Ok(()));
     }
 
     #[test]
