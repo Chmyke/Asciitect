@@ -315,7 +315,11 @@ impl Document {
         let visible: Vec<&[Cell]> = (0..self.layers.len())
             .rev()
             .filter(|&layer| self.layers[layer].visible)
-            .map(|layer| self.cel(layer, frame).map(Grid::cells))
+            .map(|layer| {
+                self.cel(layer, frame)
+                    .filter(|grid| (grid.cols(), grid.rows()) == (self.cols, self.rows))
+                    .map(Grid::cells)
+            })
             .collect::<Option<_>>()?;
         let cols = self.cols as usize;
         let mut cells = Vec::with_capacity(rect.w as usize * rect.h as usize);
@@ -694,6 +698,15 @@ mod tests {
             Some(merged),
             "top glyph over the lower background"
         );
+    }
+
+    #[test]
+    fn a_cel_of_another_size_flattens_to_nothing_rather_than_panicking() {
+        // Only reachable by writing a grid through `cel_mut`; `validate` refuses such a document.
+        let mut doc = Document::new(3, 2, font()).unwrap();
+        *doc.cel_mut(0, 0).unwrap() = Grid::new(1, 1);
+        assert!(doc.validate().is_err());
+        assert_eq!(doc.flatten(0), None);
     }
 
     #[test]
