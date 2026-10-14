@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use asciitect_core::Font;
-use asciitect_io::{FontImportJob, ImportOptions, builtin_fonts};
+use asciitect_io::{FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts};
 use eframe::egui::{self, Ui, vec2};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +38,8 @@ pub struct FontPanel {
     bytes: Option<Arc<[u8]>>,
     /// The conversion in progress: dropped when the panel closes or another font is picked.
     job: Option<Runner<FontImportJob>>,
+    /// The `.asciifont` being read, likewise, and the name its preview will have.
+    reading: Option<(Runner<FontFileJob>, String)>,
     pilot: Pilot,
     /// Lives in a page: font files come through the browser, and there is no library of fonts
     /// kept on the computer.
@@ -65,6 +67,7 @@ impl Default for FontPanel {
             library: Vec::new(),
             bytes: None,
             job: None,
+            reading: None,
             pilot: Pilot::default(),
             browser: false,
         }
@@ -80,6 +83,7 @@ impl FontPanel {
         self.message = None;
         self.bytes = None;
         self.job = None;
+        self.reading = None;
         #[cfg(not(target_arch = "wasm32"))]
         if !self.browser {
             self.refresh_library();
@@ -168,7 +172,7 @@ impl FontPanel {
     }
 
     fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.reading.is_some()
     }
 
     fn settings_changed(&self) -> bool {
@@ -183,6 +187,7 @@ impl FontPanel {
         self.preview = None;
         self.pending_options = Some(self.options);
         self.job = None;
+        self.reading = None;
         match FontImportJob::new(bytes, self.options) {
             Ok(job) => match Runner::start(job, self.pilot) {
                 Ok(runner) => self.job = Some(runner),
@@ -192,8 +197,28 @@ impl FontPanel {
         }
     }
 
-    /// Looks at the conversion, if one is running, and lets it advance if it runs in the frames.
+    /// Looks at the conversion or the reading, if one is running, and lets it advance if it runs
+    /// in the frames.
     fn poll(&mut self, ctx: &egui::Context) {
+        if let Some((reading, label)) = &mut self.reading {
+            match reading.poll(ctx) {
+                Poll::Running => {}
+                Poll::Done(font) => {
+                    self.label = std::mem::take(label);
+                    self.reading = None;
+                    self.preview = Some(font);
+                    self.message = None;
+                }
+                Poll::Failed(error) => {
+                    self.reading = None;
+                    self.error(error.to_string());
+                }
+                Poll::Lost => {
+                    self.reading = None;
+                    self.error("The font file could not be read to the end.".into());
+                }
+            }
+        }
         let Some(job) = &mut self.job else {
             return;
         };
@@ -253,10 +278,16 @@ impl FontPanel {
             }
             ui.weak("All supported printable characters are imported. Pixels outside the cell are clipped.");
         }
-        if self.busy() {
+        if self.job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label("Converting font…");
+            });
+        }
+        if self.reading.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Reading font…");
             });
         }
     }
@@ -294,11 +325,24 @@ impl FontPanel {
             self.import(label, Arc::from(bytes));
         } else {
             let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-            let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
+            // The first slice is read at once: a small font (most of them) shows now, and a file
+            // that is no font says so now. A large one goes on a slice at a time, as a
+            // conversion does, and shows once it is read.
+            let mut job = FontFileJob::new(Arc::from(text));
+            match job.step().map_err(|error| error.to_string())? {
+                Step::Done { output, .. } => {
+                    self.reading = None;
+                    self.preview = Some(output);
+                    self.label = label;
+                }
+                Step::Pending { .. } => {
+                    let runner = Runner::start(job, self.pilot)
+                        .map_err(|error| format!("Could not start reading the font: {error}"))?;
+                    self.reading = Some((runner, label));
+                }
+            }
             self.bytes = None;
             self.job = None;
-            self.preview = Some(font);
-            self.label = label;
             self.message = None;
         }
         Ok(())

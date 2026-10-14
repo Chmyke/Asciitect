@@ -204,6 +204,11 @@ pub enum Answer {
     },
     /// The work waited for failed, with its message.
     Failed(String),
+    /// A project was read: the window shows it, as saved at `path`.
+    Opened {
+        doc: Box<Document>,
+        path: PathBuf,
+    },
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.

@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use super::{App, Output};
 use crate::browser::{Arrival, FileKind, PickedFile};
 use crate::dialogs::{Dialog, Pending};
-use crate::editor::Editor;
 use crate::exchange::{
     FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
 };
@@ -139,12 +138,9 @@ impl App {
     /// Shows the project the person chose, or says why it cannot be read and changes nothing.
     /// The drawing takes the name of the file and is not modified.
     fn open_picked(&mut self, file: PickedFile) {
-        match Editor::from_bytes(&file.name, &file.bytes) {
-            Ok(mut editor) => {
-                editor.mark_saved(PathBuf::from(&file.name));
-                self.replace_editor(editor);
-            }
-            Err(message) => self.fail(message),
+        match std::str::from_utf8(&file.bytes) {
+            Ok(text) => self.start_open(file.name.clone(), text, PathBuf::from(&file.name)),
+            Err(_) => self.fail(format!("{}: {}", file.name, crate::exchange::NOT_UTF8)),
         }
     }
 }

@@ -358,6 +358,11 @@ impl App {
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
             Answer::PngReady { bytes, to } => self.deliver(&bytes, to),
             Answer::Failed(message) => self.fail(message),
+            Answer::Opened { doc, path } => {
+                let mut editor = Editor::new(*doc);
+                editor.mark_saved(path);
+                self.replace_editor(editor);
+            }
         }
     }
 
@@ -409,8 +414,40 @@ impl App {
             Err(error) => return self.fail(error.to_string()),
         };
         match crate::work::Runner::start(job, self.pilot) {
-            Ok(runner) => self.dialog = Some(Dialog::Working(Box::new(Work::Png { runner, to }))),
+            Ok(runner) => {
+                let work = Work::Png {
+                    runner: Box::new(runner),
+                    to,
+                };
+                self.dialog = Some(Dialog::Working(Box::new(work)));
+            }
             Err(error) => self.fail(format!("Could not start the export: {error}")),
+        }
+    }
+
+    /// Starts reading the project `text`, step by step: the "Opening project" dialog shows how
+    /// far it is; the drawing, once read, takes `path`. `name` starts the error messages.
+    /// The first slice is read at once: a small project (most of them) opens now, without the
+    /// dialog, and a file that is no project says so now.
+    fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
+        use asciitect_io::Job;
+        let mut job = asciitect_io::ProjectJob::new(std::sync::Arc::from(text));
+        match job.step() {
+            Ok(asciitect_io::Step::Done { output, .. }) => {
+                return self.answer(Answer::Opened {
+                    doc: Box::new(output),
+                    path,
+                });
+            }
+            Ok(asciitect_io::Step::Pending { .. }) => {}
+            Err(error) => return self.fail(format!("{name}: {error}")),
+        }
+        match crate::work::Runner::start(job, self.pilot) {
+            Ok(runner) => {
+                let work = Work::Open { runner, name, path };
+                self.dialog = Some(Dialog::Working(Box::new(work)));
+            }
+            Err(error) => self.fail(format!("Could not start reading {name}: {error}")),
         }
     }
 

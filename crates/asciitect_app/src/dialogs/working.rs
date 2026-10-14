@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use asciitect_io::PngJob;
+use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
@@ -23,8 +23,15 @@ pub enum Destination {
 /// What is being waited for.
 pub enum Work {
     Png {
-        runner: Runner<PngJob>,
+        /// Boxed: the encoder it holds is far larger than a reader.
+        runner: Box<Runner<PngJob>>,
         to: Destination,
+    },
+    /// A project being read; `name` starts its error messages, and the drawing takes `path`.
+    Open {
+        runner: Runner<ProjectJob>,
+        name: String,
+        path: std::path::PathBuf,
     },
 }
 
@@ -32,27 +39,42 @@ impl Work {
     fn title(&self) -> &'static str {
         match self {
             Self::Png { .. } => "Exporting PNG",
+            Self::Open { .. } => "Opening project",
+        }
+    }
+
+    fn progress(&self) -> asciitect_io::Progress {
+        match self {
+            Self::Png { runner, .. } => runner.progress(),
+            Self::Open { runner, .. } => runner.progress(),
         }
     }
 }
 
 pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
     ui.heading(work.title());
+    let progress = work.progress();
+    let fraction = progress.done as f32 / progress.total.max(1) as f32;
+    ui.add(egui::ProgressBar::new(fraction).show_percentage());
     let answer = match work {
-        Work::Png { runner, to } => {
-            let progress = runner.progress();
-            let fraction = progress.done as f32 / progress.total.max(1) as f32;
-            ui.add(egui::ProgressBar::new(fraction).show_percentage());
-            match runner.poll(ui.ctx()) {
-                Poll::Running => None,
-                Poll::Done(bytes) => Some(Answer::PngReady {
-                    bytes: Arc::from(bytes),
-                    to: to.clone(),
-                }),
-                Poll::Failed(error) => Some(Answer::Failed(error.to_string())),
-                Poll::Lost => Some(Answer::Cancel),
-            }
-        }
+        Work::Png { runner, to } => match runner.poll(ui.ctx()) {
+            Poll::Running => None,
+            Poll::Done(bytes) => Some(Answer::PngReady {
+                bytes: Arc::from(bytes),
+                to: to.clone(),
+            }),
+            Poll::Failed(error) => Some(Answer::Failed(error.to_string())),
+            Poll::Lost => Some(Answer::Cancel),
+        },
+        Work::Open { runner, name, path } => match runner.poll(ui.ctx()) {
+            Poll::Running => None,
+            Poll::Done(doc) => Some(Answer::Opened {
+                doc: Box::new(doc),
+                path: path.clone(),
+            }),
+            Poll::Failed(error) => Some(Answer::Failed(format!("{name}: {error}"))),
+            Poll::Lost => Some(Answer::Cancel),
+        },
     };
     if answer.is_some() {
         return answer;

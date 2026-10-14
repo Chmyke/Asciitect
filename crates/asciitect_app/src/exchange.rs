@@ -20,7 +20,7 @@ pub const GIF_EXTENSION: &str = "gif";
 pub const FONT_EXTENSION: &str = "asciifont";
 
 /// The message of a file that cannot be read as text, as the desktop's own file read words it.
-const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+pub(crate) const NOT_UTF8: &str = "stream did not contain valid UTF-8";
 
 /// The characters a file name cannot hold on Windows, the strictest system.
 const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];

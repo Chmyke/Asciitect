@@ -81,7 +81,7 @@ impl App {
     /// Opens the project handed over at launch, as File → Open does; the dialogs then open
     /// in its folder. A file that cannot be read leaves the blank document and says why.
     pub fn with_document(mut self, path: &std::path::Path) -> Self {
-        if self.open_path(path)
+        if self.open_now(path)
             && let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
         {
             self.picker.remember_directory(dir);
@@ -136,8 +136,17 @@ impl App {
         }
     }
 
-    /// Shows the project at `path`, or says why it cannot be read. Returns whether it opened.
-    pub(super) fn open_path(&mut self, path: &std::path::Path) -> bool {
+    /// Reads the project at `path` step by step, then shows it; or says why it cannot be read.
+    pub(super) fn open_path(&mut self, path: &std::path::Path) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => self.start_open(path.display().to_string(), &text, path.to_owned()),
+            Err(error) => self.fail(format!("{}: {error}", path.display())),
+        }
+    }
+
+    /// Shows the project at `path` at once, or says why it cannot be read: at launch, before
+    /// the window shows. Returns whether it opened.
+    fn open_now(&mut self, path: &std::path::Path) -> bool {
         match Editor::open(path) {
             Ok(editor) => {
                 self.replace_editor(editor);

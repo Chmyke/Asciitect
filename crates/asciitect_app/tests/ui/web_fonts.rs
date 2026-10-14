@@ -232,3 +232,28 @@ fn a_new_drawing_keeps_the_page_panel_without_a_library() {
     window.get_by_label("Export .asciifont…");
     assert!(window.query_by_label("Save document font").is_none());
 }
+
+#[test]
+fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
+    let (mut window, browser) = with_panel();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(asciitect_app::work::Pilot::InFrame { budget: 1 });
+    let mut font = asciitect_core::Font::new(16, 16).unwrap();
+    for n in 0..6000u32 {
+        let bits = (0..256).map(|bit| (bit * 7 + n) % 5 == 0).collect();
+        font.push(char::from_u32(0x4E00 + n), bits).unwrap();
+    }
+    press(&mut window, "Open .asciifont…");
+    browser.deliver_file("large.asciifont", write_font_file(&font));
+    window.step();
+    window.step();
+    window.get_by_label("Reading font…");
+    for _ in 0..100 {
+        window.step();
+    }
+    window.get_by_label("large");
+    window.get_by_label("6000 glyphs · 16 × 16 pixels");
+}

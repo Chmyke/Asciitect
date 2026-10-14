@@ -522,3 +522,63 @@ fn a_file_opened_from_outside_asks_about_the_changes_then_opens() {
     assert_eq!(window.state().editor.path.as_deref(), Some(path.as_path()));
     assert!(!window.state().editor.is_modified());
 }
+
+/// A drawing of about 6 MB, read in a dozen slices.
+fn large_project(dir: &Path) -> (PathBuf, asciitect_core::Document) {
+    let mut doc = asciitect_core::Document::new(1000, 800, asciitect_io::default_font()).unwrap();
+    let hash = doc.font.by_char('#').unwrap();
+    for y in 0..800 {
+        for x in 0..1000 {
+            let ink = Some(asciitect_core::Ink {
+                glyph: hash,
+                fg: asciitect_core::ColorId(x as u32 % 7),
+            });
+            doc.cel_mut(0, 0)
+                .unwrap()
+                .set(x, y, asciitect_core::Cell { ink, bg: None });
+        }
+    }
+    let path = dir.join("large.asciitect");
+    std::fs::write(&path, write_project(&doc)).unwrap();
+    (path, doc)
+}
+
+#[test]
+fn a_large_project_opens_a_slice_a_frame_and_can_be_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, doc) = large_project(dir.path());
+    let mut window = window();
+    window.state_mut().pilot = asciitect_app::work::Pilot::InFrame { budget: 1 };
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path.clone()),
+            ..Answers::default()
+        },
+    );
+    window.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    window.step();
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Working(_))));
+    window.step();
+    window.get_by_label("Opening project");
+    window.get_by_role_and_label(Role::Button, "Cancel").click();
+    window.step();
+    window.step();
+    assert!(window.state().dialog.is_none());
+    assert_eq!(
+        window.state().editor.session.doc().cols(),
+        16,
+        "the blank drawing stays"
+    );
+    ctrl(&mut window, Key::O);
+    for _ in 0..100 {
+        if window.state().dialog.is_none() {
+            break;
+        }
+        window.step();
+    }
+    assert!(window.state().dialog.is_none());
+    assert_eq!(window.state().editor.session.doc(), &doc);
+    assert_eq!(window.state().editor.path.as_deref(), Some(path.as_path()));
+    assert!(!window.state().editor.is_modified());
+}
