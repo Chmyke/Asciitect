@@ -1115,6 +1115,28 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_selection_on_a_locked_layer_leaves_its_outline_in_place() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        let mut doc = s.into_document();
+        doc.layer_mut(0).unwrap().locked = true;
+        let mut s = Session::new(doc);
+        select(&mut s, (0, 0), (1, 1));
+        let resting = s.selection_outline();
+        assert!(resting.is_some());
+        s.pointer_down(0, 0);
+        s.pointer_drag(2, 1);
+        assert_eq!(
+            s.selection_outline(),
+            resting,
+            "the outline does not follow"
+        );
+        s.pointer_up(2, 1);
+        assert_eq!(s.selection_outline(), resting);
+        assert_eq!(glyph_at(&s, 0, 0), Some(35));
+    }
+
+    #[test]
     fn a_locked_layer_ignores_selection_edits() {
         let mut s = session();
         put(&mut s, 0, 0, 35);

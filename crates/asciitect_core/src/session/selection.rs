@@ -300,9 +300,15 @@ impl Session {
         match &self.drag {
             Some(drag) if drag.tool == Tool::Select && drag.moving => {
                 let rect = self.selection?;
+                // On a locked layer the cells cannot move: the outline stays on them.
+                let (dx, dy) = if self.locked() {
+                    (0, 0)
+                } else {
+                    (drag.last.0 - drag.start.0, drag.last.1 - drag.start.1)
+                };
                 Some(Outline {
-                    x: rect.x as i32 + (drag.last.0 - drag.start.0),
-                    y: rect.y as i32 + (drag.last.1 - drag.start.1),
+                    x: rect.x as i32 + dx,
+                    y: rect.y as i32 + dy,
                     w: rect.w,
                     h: rect.h,
                 })
