@@ -4,7 +4,7 @@ mod playback;
 mod preview;
 use crate::editor::Editor;
 use eframe::egui::{self, Ui};
-pub use onion::onion_image;
+pub use onion::{onion_image, onion_region};
 pub use playback::Playback;
 
 pub struct AnimationPanel {
@@ -58,7 +58,7 @@ impl AnimationPanel {
         }
     }
 
-    pub fn show_preview(&mut self, ui: &mut Ui, editor: &Editor) {
+    pub fn show_preview(&mut self, ui: &mut Ui, editor: &mut Editor) {
         self.preview.show(ui, editor);
     }
 

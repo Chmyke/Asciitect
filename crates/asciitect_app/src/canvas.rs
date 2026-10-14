@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::Dirty;
+use asciitect_core::{Dirty, ViewId};
 use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
@@ -24,12 +24,16 @@ pub const CANVAS_TEXTURE: TextureOptions = TextureOptions {
     mipmap_mode: Some(TextureFilter::Linear),
 };
 
+/// The onion skin's own account of the session's changes.
+const ONION_VIEW: ViewId = ViewId(1);
+
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
 pub struct Surface {
     pub onion: bool,
-    onion_key: Option<(u64, usize)>,
     onion_texture: Option<TextureHandle>,
+    /// Image size in pixels when the onion texture was last filled.
+    onion_size: Option<(u32, u32)>,
     texture: Option<TextureHandle>,
     /// Image size in pixels when the texture was last filled.
     size: Option<(u32, u32)>,
@@ -44,6 +48,7 @@ impl Surface {
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
+        let onion_changes = editor.session.take_changes(ONION_VIEW);
         let doc = editor.session.doc();
         let Some(size) = frame_size(doc, max_side) else {
             self.texture = None;
@@ -57,20 +62,29 @@ impl Surface {
             dirty
         };
         self.size = Some(size);
-        if self.onion {
-            let key = (editor.session.revision(), editor.session.frame());
-            if self.onion_key != Some(key) || !matches!(dirty, Dirty::None) {
-                self.onion_key = Some(key);
-                self.onion_texture = crate::animation::onion_image(doc, editor.session.frame())
-                    .map(|image| {
-                        ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE)
-                    });
-            }
-        } else {
-            self.onion_key = None;
+        let frame = editor.session.frame();
+        if !self.onion {
             self.onion_texture = None;
+        } else if self.onion_texture.is_none()
+            || self.onion_size != Some(size)
+            || onion_changes == Dirty::All
+        {
+            self.onion_size = Some(size);
+            self.onion_texture = crate::animation::onion_image(doc, frame)
+                .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
+        } else if let Some(texture) = &mut self.onion_texture {
+            // Only the cells that changed: the overlay of a region depends on that region alone.
+            for rect in onion_changes.regions(doc.cols(), doc.rows()) {
+                if let Some(image) = crate::animation::onion_region(doc, frame, rect) {
+                    let at = [
+                        (rect.x * doc.font.cell_w()) as usize,
+                        (rect.y * doc.font.cell_h()) as usize,
+                    ];
+                    texture.set_partial(at, color_image(&image), CANVAS_TEXTURE);
+                }
+            }
         }
-        match update_for(doc, editor.session.frame(), dirty) {
+        match update_for(doc, frame, dirty) {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), CANVAS_TEXTURE),
                 None => {

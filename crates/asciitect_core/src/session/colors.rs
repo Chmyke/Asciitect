@@ -172,7 +172,7 @@ impl Session {
             return;
         };
         if self.doc.palette.set(edit.id, rgb) != Some(rgb) {
-            self.dirty = Dirty::All;
+            self.mark(Dirty::All);
         }
     }
 
@@ -191,7 +191,7 @@ impl Session {
     pub fn cancel_palette_edit(&mut self) {
         if let Some(edit) = self.palette_edit.take() {
             self.doc.palette.set(edit.id, edit.original);
-            self.dirty = Dirty::All;
+            self.mark(Dirty::All);
         }
     }
 }

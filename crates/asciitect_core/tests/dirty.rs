@@ -126,3 +126,33 @@ fn rectangles_that_cover_no_canvas_cell_add_no_tile() {
         assert_eq!(dirty.regions(1024, 1024).collect::<Vec<_>>(), only_origin);
     }
 }
+
+#[test]
+fn each_view_reads_what_changed_since_it_last_looked() {
+    use asciitect_core::{Document, Font, GlyphId, Session, ViewId};
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut s = Session::new(Document::new(8, 4, font).unwrap());
+    let onion = ViewId(1);
+    assert_eq!(
+        s.take_changes(onion),
+        Dirty::All,
+        "a view starts by seeing everything"
+    );
+    assert_eq!(s.take_dirty(), Dirty::All);
+    s.pointer_down(1, 1);
+    s.pointer_up(1, 1);
+    assert_eq!(s.take_dirty(), cell(1, 1));
+    assert_eq!(s.take_dirty(), Dirty::None, "the canvas has seen it");
+    s.pointer_down(5, 2);
+    s.pointer_up(5, 2);
+    // The onion skin did not look in between: it gets both edits, whatever the canvas read.
+    assert_eq!(s.take_changes(onion), cell(1, 1).union(cell(5, 2)));
+    assert_eq!(s.take_changes(onion), Dirty::None);
+    assert_eq!(s.take_dirty(), cell(5, 2));
+    assert_eq!(
+        s.take_changes(ViewId(7)),
+        Dirty::All,
+        "a later view starts from everything"
+    );
+}

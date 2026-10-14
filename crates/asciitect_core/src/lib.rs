@@ -20,5 +20,5 @@ pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
-pub use session::{Brush, Outline, Session, StateId, TextCursor, Tool, Well};
+pub use session::{Brush, Outline, Session, StateId, TextCursor, Tool, ViewId, Well};
 pub use shape::{flood_cells, line_cells, rect_cells};

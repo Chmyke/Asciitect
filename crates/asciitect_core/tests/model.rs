@@ -397,33 +397,43 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
         }
         seen.push(state);
         let dirty = s.take_dirty();
-        let (old, new) = (look(&before, frame), look(s.doc(), s.frame()));
         let same_place =
             (before.cols(), before.rows(), frame) == (s.doc().cols(), s.doc().rows(), s.frame());
-        match (old, new) {
-            (Some(old), Some(new)) if same_place => {
-                let cols = s.doc().cols();
-                for (index, _) in old
-                    .iter()
-                    .zip(&new)
-                    .enumerate()
-                    .filter(|(_, (a, b))| a != b)
-                {
-                    let (x, y) = (index as u32 % cols, index as u32 / cols);
-                    let covered = dirty
-                        .regions(cols, s.doc().rows())
-                        .any(|r| (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y));
-                    if !covered {
-                        return Err(format!("cell {x},{y} changed unreported after {done:?}"));
+        // The onion skin shows the frames on either side: their changes must be reported too.
+        let shown = [
+            frame.checked_sub(1).map(|f| (f, f)),
+            Some((frame, s.frame())),
+            Some((frame + 1, frame + 1)),
+        ];
+        for (shown, now) in shown.into_iter().flatten() {
+            let (old, new) = (look(&before, shown), look(s.doc(), now));
+            match (old, new) {
+                (Some(old), Some(new)) if same_place => {
+                    let cols = s.doc().cols();
+                    for (index, _) in old
+                        .iter()
+                        .zip(&new)
+                        .enumerate()
+                        .filter(|(_, (a, b))| a != b)
+                    {
+                        let (x, y) = (index as u32 % cols, index as u32 / cols);
+                        let covered = dirty.regions(cols, s.doc().rows()).any(|r| {
+                            (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y)
+                        });
+                        if !covered {
+                            return Err(format!(
+                                "cell {x},{y} of frame {shown} changed unreported after {done:?}"
+                            ));
+                        }
                     }
                 }
+                (old, new) if old != new && dirty != Dirty::All => {
+                    return Err(format!(
+                        "frame {shown} changed without Dirty::All after {done:?}"
+                    ));
+                }
+                _ => {}
             }
-            (old, new) if old != new && dirty != Dirty::All => {
-                return Err(format!(
-                    "the view changed without Dirty::All after {done:?}"
-                ));
-            }
-            _ => {}
         }
     }
     s.finish_palette_edit();

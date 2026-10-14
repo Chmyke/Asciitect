@@ -140,6 +140,16 @@ fn rect_contains(rect: CellRect, point: (i32, i32)) -> bool {
     x >= left && x < left + i64::from(rect.w) && y >= top && y < top + i64::from(rect.h)
 }
 
+/// A view of the drawing that reads, at its own pace, what changed since it last looked: the
+/// canvas, the onion skin, the preview. The interface numbers them; `ViewId::CANVAS` is the
+/// one `take_dirty` reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewId(pub usize);
+
+impl ViewId {
+    pub const CANVAS: ViewId = ViewId(0);
+}
+
 /// A document state within one session. Undo restores the historical component;
 /// additions outside history keep their epoch, so they cannot masquerade as saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,8 +182,8 @@ pub struct Session {
     text_cursor: Option<TextCursor>,
     revision: u64,
     external_epoch: u64,
-    /// What changed since the interface last asked.
-    dirty: Dirty,
+    /// What each view has not seen yet, by `ViewId` number.
+    unseen: Vec<Dirty>,
 }
 
 fn clamp(x: i32, y: i32) -> (i32, i32) {
@@ -219,7 +229,7 @@ impl Session {
             text_cursor: None,
             revision: 0,
             external_epoch: 0,
-            dirty: Dirty::All,
+            unseen: vec![Dirty::All],
         }
     }
 
@@ -283,7 +293,7 @@ impl Session {
         if valid && frame != self.frame {
             self.finish_cel_edit();
             self.frame = frame;
-            self.dirty = Dirty::All;
+            self.mark(Dirty::All);
         }
         valid
     }
@@ -479,15 +489,30 @@ impl Session {
         }
     }
 
-    /// The part of the canvas changed since the last call: what the interface must redraw.
+    /// The part of the canvas changed since the canvas last asked: what it must redraw.
     pub fn take_dirty(&mut self) -> Dirty {
-        std::mem::replace(&mut self.dirty, Dirty::None)
+        self.take_changes(ViewId::CANVAS)
     }
 
-    /// Whether any pixels need refreshing, including transient palette previews.
-    /// Additional views inspect this before the canvas consumes `take_dirty`.
+    /// The part of the drawing changed since `view` last asked; everything, the first time.
+    /// Each view keeps its own account, so none depends on when another one reads.
+    pub fn take_changes(&mut self, view: ViewId) -> Dirty {
+        if view.0 >= self.unseen.len() {
+            self.unseen.resize(view.0 + 1, Dirty::All);
+        }
+        std::mem::replace(&mut self.unseen[view.0], Dirty::None)
+    }
+
+    /// Whether the canvas has pixels to refresh, including transient palette previews.
     pub fn needs_redraw(&self) -> bool {
-        self.dirty != Dirty::None
+        self.unseen[ViewId::CANVAS.0] != Dirty::None
+    }
+
+    /// Tells every view that `dirty` changed.
+    fn mark(&mut self, dirty: Dirty) {
+        for unseen in &mut self.unseen {
+            *unseen = unseen.union(dirty);
+        }
     }
 
     /// Returns the palette entry for a color, adding it if needed.
@@ -604,7 +629,7 @@ impl Session {
         if self.history.state_id() != previous {
             self.revision += 1;
         }
-        self.dirty = self.dirty.union(dirty);
+        self.mark(dirty);
     }
 
     /// Writes cells on the current layer and frame as one edit.

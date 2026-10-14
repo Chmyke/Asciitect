@@ -216,7 +216,7 @@ impl Session {
         if old != (self.layer, self.frame) {
             self.selection = None;
             self.text_cursor = None;
-            self.dirty = Dirty::All;
+            self.mark(Dirty::All);
         }
     }
 }

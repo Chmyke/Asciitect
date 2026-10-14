@@ -1,33 +1,71 @@
 //! Pixel-exact preview, independent of the canvas zoom and editing overlays.
 use crate::editor::Editor;
+use crate::frame::{Update, update_for};
+use asciitect_core::{Dirty, ViewId};
+use asciitect_render::Image;
 use eframe::egui::{self, TextureHandle, TextureOptions, Ui};
+
+/// The preview's own account of the session's changes.
+const PREVIEW_VIEW: ViewId = ViewId(2);
 
 #[derive(Default)]
 pub struct Preview {
-    key: Option<(u64, usize)>,
     texture: Option<TextureHandle>,
+    /// Image size in pixels when the texture was last filled.
+    size: Option<(u32, u32)>,
 }
+
+fn color_image(image: &Image) -> egui::ColorImage {
+    egui::ColorImage::from_rgba_unmultiplied(
+        [image.width as usize, image.height as usize],
+        &image.rgba,
+    )
+}
+
 impl Preview {
-    pub fn show(&mut self, ui: &mut Ui, editor: &Editor) {
+    /// Shows the current frame at 1:1. Only what changed since the last frame is drawn again;
+    /// a new frame, size or palette color draws it all.
+    pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
+        let changes = editor.session.take_changes(PREVIEW_VIEW);
         let session = &editor.session;
-        let key = (session.revision(), session.frame());
-        if self.key != Some(key) || session.needs_redraw() {
-            self.key = Some(key);
-            let max = ui.input(|i| i.max_texture_side) as u32;
-            self.texture = crate::frame::frame_size(session.doc(), max)
-                .and_then(|_| {
-                    asciitect_render::render_frame(session.doc(), session.frame(), 1).ok()
-                })
+        let max = ui.input(|i| i.max_texture_side) as u32;
+        let size = crate::frame::frame_size(session.doc(), max);
+        if size.is_none() {
+            self.texture = None;
+        } else if self.texture.is_none() || self.size != size || changes == Dirty::All {
+            self.size = size;
+            self.texture = asciitect_render::render_frame(session.doc(), session.frame(), 1)
+                .ok()
                 .map(|image| {
                     ui.ctx().load_texture(
                         "animation-preview",
-                        egui::ColorImage::from_rgba_unmultiplied(
-                            [image.width as usize, image.height as usize],
-                            &image.rgba,
-                        ),
+                        color_image(&image),
                         TextureOptions::NEAREST,
                     )
                 });
+        } else if let Some(texture) = &mut self.texture {
+            match update_for(session.doc(), session.frame(), changes) {
+                Some(Update::Patch { x, y, image }) => {
+                    texture.set_partial(
+                        [x as usize, y as usize],
+                        color_image(&image),
+                        TextureOptions::NEAREST,
+                    );
+                }
+                Some(Update::Patches(patches)) => {
+                    for patch in patches {
+                        texture.set_partial(
+                            [patch.x as usize, patch.y as usize],
+                            color_image(&patch.image),
+                            TextureOptions::NEAREST,
+                        );
+                    }
+                }
+                Some(Update::Full(image)) => {
+                    texture.set(color_image(&image), TextureOptions::NEAREST);
+                }
+                Some(Update::Nothing) | None => {}
+            }
         }
         ui.strong("Preview");
         ui.weak("1:1 pixels · scroll to inspect");
@@ -80,23 +118,23 @@ mod tests {
         editor.session.pointer_down(0, 0);
         editor.session.pointer_up(0, 0);
         let mut preview = Preview::default();
-        let draw = |p: &mut Preview, e: &Editor| {
+        let draw = |p: &mut Preview, e: &mut Editor| {
             ctx.run_ui(egui::RawInput::default(), |ui| p.show(ui, e))
                 .drop_without_applying_deltas();
         };
-        draw(&mut preview, &editor);
+        draw(&mut preview, &mut editor);
         editor.session.take_dirty();
         let original = preview.texture.as_ref().unwrap().id();
         let revision = editor.session.revision();
         editor.session.begin_palette_edit(editor.session.brush.fg);
         editor.session.preview_palette_edit(Rgb::new(255, 0, 0));
         assert_eq!(editor.session.revision(), revision);
-        draw(&mut preview, &editor);
+        draw(&mut preview, &mut editor);
         let red = preview.texture.as_ref().unwrap().id();
         assert_ne!(original, red, "live color must upload a new preview");
         editor.session.take_dirty();
         editor.session.cancel_palette_edit();
-        draw(&mut preview, &editor);
+        draw(&mut preview, &mut editor);
         assert_ne!(
             red,
             preview.texture.as_ref().unwrap().id(),

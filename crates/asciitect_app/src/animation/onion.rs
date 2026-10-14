@@ -1,9 +1,23 @@
 //! Onion skin is a disposable overlay, never part of the document or export.
-use asciitect_core::Document;
-use asciitect_render::{Image, render_frame};
+use asciitect_core::{CellRect, Document};
+use asciitect_render::{Image, render_region};
 
+/// The overlay of the whole frame.
 pub fn onion_image(doc: &Document, frame: usize) -> Option<Image> {
-    let current = render_frame(doc, frame, 1).ok()?;
+    let whole = CellRect {
+        x: 0,
+        y: 0,
+        w: doc.cols(),
+        h: doc.rows(),
+    };
+    onion_region(doc, frame, whole)
+}
+
+/// The overlay of `rect`: a tint where the frame before (blue) or after (orange) shows a pixel
+/// the current frame does not. It depends on those three frames only, so a change inside
+/// `rect` of any of them is mended by this region alone.
+pub fn onion_region(doc: &Document, frame: usize, rect: CellRect) -> Option<Image> {
+    let current = render_region(doc, frame, rect, 1).ok()?;
     let mut overlay = Image {
         width: current.width,
         height: current.height,
@@ -18,7 +32,7 @@ pub fn onion_image(doc: &Document, frame: usize) -> Option<Image> {
     ];
     for (index, tint) in neighbors {
         if let Some(index) = index {
-            let neighbor = render_frame(doc, index, 1).ok()?;
+            let neighbor = render_region(doc, index, rect, 1).ok()?;
             for ((out, before), now) in overlay
                 .rgba
                 .as_chunks_mut::<4>()
