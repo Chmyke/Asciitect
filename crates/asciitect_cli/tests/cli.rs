@@ -332,6 +332,7 @@ fn the_new_commands_fail_without_writing_anything() {
             vec!["import-font", &ttf, out, "--cell-w", "0"],
             "Use cells from 1 to",
         ),
+        (vec!["import-font", &ttf, out, "--bogus", "1"], "usage:"),
     ] {
         let output = cli(&args);
         assert_eq!(output.status.code(), Some(1), "{args:?}");

@@ -207,6 +207,8 @@ mod tests {
                 panic!("the job must finish within one call, budget {budget}");
             };
             assert_eq!((cost, output), (0, 4), "budget {budget}");
+            assert_eq!(job.progress(), Progress { done: 4, total: 4 });
+            assert!(advance(&mut job, budget).is_err(), "the job is over");
         }
     }
 

@@ -450,21 +450,44 @@ mod tests {
     }
 
     fn with_cmap_range(first: u32, last: u32, glyph: u32) -> Vec<u8> {
-        let mut cmap = vec![0, 0, 0, 1, 0, 0, 0, 6, 0, 0, 0, 12, 0, 13, 0, 0];
+        with_cmap_tables(1, first, last, glyph)
+    }
+
+    /// The test font with a character map of `tables` encoding records, the first one Unicode
+    /// and the others Macintosh Roman, all pointing at the same subtable that maps `first` to
+    /// `last` to `glyph`.
+    fn with_cmap_tables(tables: u16, first: u32, last: u32, glyph: u32) -> Vec<u8> {
+        let subtable = 4 + 8 * u32::from(tables);
+        let mut cmap = [0, tables]
+            .iter()
+            .flat_map(|w| w.to_be_bytes())
+            .collect::<Vec<_>>();
+        for index in 0..tables {
+            let (platform, encoding) = if index == 0 { (0u16, 6u16) } else { (1, 0) };
+            cmap.extend_from_slice(&platform.to_be_bytes());
+            cmap.extend_from_slice(&encoding.to_be_bytes());
+            cmap.extend_from_slice(&subtable.to_be_bytes());
+        }
+        cmap.extend_from_slice(&[0, 13, 0, 0]);
         for word in [28, 0, 1, first, last, glyph] {
             cmap.extend_from_slice(&word.to_be_bytes());
         }
         let mut bytes = TEST_FONT.to_vec();
-        let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
-        let record = (12..12 + tables * 16)
-            .step_by(16)
-            .find(|&offset| &bytes[offset..offset + 4] == b"cmap")
-            .unwrap();
+        let record = table_record(&bytes, b"cmap");
         let offset = bytes.len() as u32;
         bytes[record + 8..record + 12].copy_from_slice(&offset.to_be_bytes());
         bytes[record + 12..record + 16].copy_from_slice(&(cmap.len() as u32).to_be_bytes());
         bytes.extend(cmap);
         bytes
+    }
+
+    /// Where the table directory of `bytes` describes `tag`.
+    fn table_record(bytes: &[u8], tag: &[u8; 4]) -> usize {
+        let tables = u16::from_be_bytes([bytes[4], bytes[5]]) as usize;
+        (12..12 + tables * 16)
+            .step_by(16)
+            .find(|&offset| &bytes[offset..offset + 4] == tag)
+            .unwrap()
     }
 
     #[test]
@@ -668,7 +691,8 @@ mod tests {
         let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
         assert!(matches!(job.step().unwrap(), Step::Pending { .. }));
         drop(job);
-        let broken = with_cmap_range(65, 65, u16::MAX as u32);
+        // The broken character is found by the fifth lookup step, after four that succeed.
+        let broken = with_cmap_range(0x10000, 0x10000, u16::MAX as u32);
         let mut job = FontImportJob::new(Arc::from(broken), options()).unwrap();
         let error = loop {
             match job.step() {
@@ -678,6 +702,7 @@ mod tests {
             }
         };
         assert_eq!(error, ImportError::InvalidFont);
+        assert_eq!(job.progress().done, 4, "the failed step is not counted");
         assert!(job.step().is_err());
     }
 
@@ -788,5 +813,78 @@ mod tests {
         )
         .unwrap();
         assert!(clipped.glyphs().iter().all(|glyph| glyph.bits().len() == 1));
+    }
+
+    #[test]
+    fn each_import_error_tells_the_user_what_was_wrong() {
+        for (error, message) in [
+            (
+                ImportError::InvalidOptions,
+                "Use cells from 1 to 64 pixels, a finite pixel height above 0 and at most 256, \
+                 and a threshold from 1 to 255.",
+            ),
+            (
+                ImportError::FileTooLarge,
+                "Font file exceeds the 16 MiB import limit.",
+            ),
+            (
+                ImportError::InvalidFont,
+                "This file is not a valid supported outline font.",
+            ),
+            (
+                ImportError::NoCharacters,
+                "This font has no supported non-control Unicode characters.",
+            ),
+            (
+                ImportError::TooManyGlyphs,
+                "Font exceeds the 65536 character import limit.",
+            ),
+            (
+                ImportError::ResourceLimit,
+                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster \
+                 side, 8192 outline commands per glyph, 4 Mi commands in total, or 64 character \
+                 maps). Try smaller cells or a smaller pixel height.",
+            ),
+        ] {
+            assert_eq!(error.to_string(), message);
+        }
+        // The resource message names the limits in force.
+        assert_eq!(
+            (
+                MAX_OUTPUT_PIXELS >> 20,
+                MAX_RASTER_PIXELS >> 20,
+                MAX_RASTER_SIDE,
+                MAX_OUTLINE_COMMANDS,
+                MAX_TOTAL_COMMANDS >> 20,
+                MAX_CMAP_TABLES,
+            ),
+            (64, 64, 1024, 8192, 4, 64)
+        );
+    }
+
+    #[test]
+    fn a_font_without_outlines_the_importer_can_draw_is_refused_before_the_first_step() {
+        // Like a bitmap-only font: the file is a font, but has neither `glyf` nor `CFF `.
+        let mut bytes = TEST_FONT.to_vec();
+        let record = table_record(&bytes, b"glyf");
+        bytes[record..record + 4].copy_from_slice(b"EBDT");
+        assert!(Face::parse(&bytes, 0).is_ok());
+        assert!(matches!(
+            FontImportJob::new(Arc::from(bytes), options()),
+            Err(ImportError::InvalidFont)
+        ));
+    }
+
+    #[test]
+    fn more_than_64_character_maps_are_refused_before_any_character_is_looked_up() {
+        let first_step = |tables| {
+            let bytes = with_cmap_tables(tables, 65, 90, 1);
+            FontImportJob::new(Arc::from(bytes), options())
+                .unwrap()
+                .with_step_sizes(1, 1)
+                .step()
+        };
+        assert!(matches!(first_step(64), Ok(Step::Pending { .. })));
+        assert!(matches!(first_step(65), Err(ImportError::ResourceLimit)));
     }
 }

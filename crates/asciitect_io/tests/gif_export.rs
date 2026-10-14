@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
-use asciitect_io::{GifJob, GifOptions, GifPlayback, Job, Step, export_gif};
+use asciitect_io::{
+    GifError, GifJob, GifOptions, GifPlayback, Job, Step, export_gif, gif_dimensions,
+};
 use asciitect_render::render_frame;
 
 fn drawing() -> Document {
@@ -69,6 +71,11 @@ fn one_shot_playback_stops_on_the_last_image() {
     assert!(playback.advance().unwrap());
     assert!(playback.advance().unwrap());
     assert!(!playback.advance().unwrap());
+    assert_eq!(playback.image(), &render_frame(&doc, 1, 1).unwrap());
+    assert!(
+        !playback.advance().unwrap(),
+        "an ended playback stays ended"
+    );
     assert_eq!(playback.image(), &render_frame(&doc, 1, 1).unwrap());
 }
 
@@ -408,4 +415,109 @@ fn zero_duration_is_explicitly_adjusted_and_binary_saves_preserve_bytes() {
     assert_eq!(playback.delay_ms(), 100);
     assert!(playback.advance().unwrap());
     assert_eq!(playback.delay_ms(), 10);
+}
+
+/// 256 colors, one per cell of a row of `cols`; the cells past them stay transparent.
+fn two_hundred_and_fifty_six_colors(cols: u32) -> Document {
+    let mut doc = Document::new(cols, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors((0..256u16).map(|n| Rgb::new(n as u8, 0, 7)).collect());
+    for x in 0..256 {
+        let bg = Some(ColorId(x as u32));
+        doc.cel_mut(0, 0).unwrap().set(x, 0, Cell { ink: None, bg });
+    }
+    doc
+}
+
+#[test]
+fn a_full_global_table_that_also_needs_transparency_gives_way_to_one_table_per_image() {
+    // The animation holds 256 colors, which fit one table but not with the entry
+    // transparency reserves; the second image has a hole where the first color was.
+    let mut doc = two_hundred_and_fifty_six_colors(256);
+    doc.add_frame(100);
+    for x in 1..256 {
+        let bg = Some(ColorId(x as u32));
+        doc.cel_mut(0, 1).unwrap().set(x, 0, Cell { ink: None, bg });
+    }
+    let options = GifOptions {
+        scale: 1,
+        looping: true,
+    };
+    let result = export_gif(&doc, options).unwrap();
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    for frame in [0, 1, 0] {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, frame, 1).unwrap());
+    }
+}
+
+#[test]
+fn an_image_of_256_colors_and_a_transparent_pixel_is_refused_with_the_limit_explained() {
+    let doc = two_hundred_and_fifty_six_colors(257);
+    let options = GifOptions {
+        scale: 1,
+        looping: false,
+    };
+    assert_eq!(
+        export_gif(&doc, options).unwrap_err(),
+        GifError(
+            "GIF: too many colors for exact export: at most 255 opaque colors per image with \
+             transparency"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn the_dimensions_shown_before_an_export_are_its_pixels_or_the_error_it_would_give() {
+    let doc = Document::new(4, 2, Font::new(3, 5).unwrap()).unwrap();
+    assert_eq!(gif_dimensions(&doc, 1), Ok((12, 10)));
+    assert_eq!(gif_dimensions(&doc, 2), Ok((24, 20)));
+    let too_large = Document::new(1024, 1, Font::new(64, 1).unwrap()).unwrap();
+    for (doc, scale) in [(&doc, 0), (&doc, 65), (&too_large, 1)] {
+        let options = GifOptions {
+            scale,
+            looping: true,
+        };
+        let refused = GifJob::new(Arc::new(doc.clone()), options).err().unwrap();
+        assert_eq!(gif_dimensions(doc, scale), Err(refused), "scale {scale}");
+    }
+}
+
+#[test]
+fn an_export_that_would_outgrow_the_bytes_it_may_hold_fails_with_a_message() {
+    // Two equal images make one of their summed duration, written as blocks of at most
+    // 65 535 ticks of 10 ms that each repeat the image: 6 554 copies of 32 768 pixels of
+    // noise outgrow the 256 MiB an export may hold.
+    let mut doc = Document::new(256, 128, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors((0..256u16).map(|n| Rgb::new(n as u8, 0, 7)).collect());
+    doc.add_frame(u32::MAX);
+    let mut noise = 1u32;
+    for y in 0..128 {
+        for x in 0..256 {
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let bg = Some(ColorId(noise >> 24));
+            for frame in 0..2 {
+                doc.cel_mut(0, frame)
+                    .unwrap()
+                    .set(x, y, Cell { ink: None, bg });
+            }
+        }
+    }
+    let options = GifOptions {
+        scale: 1,
+        looping: false,
+    };
+    assert_eq!(
+        export_gif(&doc, options).unwrap_err(),
+        GifError("GIF: file too large; reduce the scale or animation length".to_owned())
+    );
+}
+
+#[test]
+fn a_playback_of_more_bytes_than_an_export_may_hold_is_refused_before_decoding() {
+    let limit = asciitect_render::MAX_PIXELS as usize * 4;
+    let error = GifPlayback::new(Arc::from(vec![0; limit + 1]))
+        .err()
+        .unwrap();
+    assert_eq!(error, GifError("GIF: file too large".to_owned()));
 }

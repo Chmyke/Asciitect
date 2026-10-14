@@ -98,4 +98,28 @@ mod tests {
         let huge = Document::new(1024, 1024, default_font()).unwrap();
         assert_eq!(export_png(&huge, 0, 2).unwrap_err(), ExportError::TooLarge);
     }
+
+    #[test]
+    fn each_export_error_tells_the_user_what_to_change() {
+        assert_eq!(ExportError::NoSuchFrame.to_string(), "no such frame");
+        assert_eq!(ExportError::BadScale.to_string(), "scale must be 1 to 64");
+        assert_eq!(
+            ExportError::TooLarge.to_string(),
+            "the image would be too large; lower the scale"
+        );
+    }
+
+    #[test]
+    fn pixels_that_do_not_fill_the_image_fail_with_the_message_of_the_encoder() {
+        let image = Image {
+            width: 2,
+            height: 1,
+            rgba: vec![0; 4],
+        };
+        let error = encode_png(&image).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "PNG encoding failed: wrong data size, expected 8 got 4"
+        );
+    }
 }

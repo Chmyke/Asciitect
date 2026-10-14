@@ -151,6 +151,21 @@ mod tests {
     }
 
     #[test]
+    fn an_area_large_enough_for_an_oversized_frame_still_gets_no_full_size_preview() {
+        // 129 by 128 cells of 64 pixels: 8256 by 8192 pixels, just over `MAX_PIXELS`.
+        let doc = Document::new(129, 128, Font::new(64, 64).unwrap()).unwrap();
+        assert_eq!(
+            8256 * 8192 - MAX_PIXELS,
+            64 * 8192,
+            "one column of cells too many"
+        );
+        assert!(render_thumbnail(&doc, 0, (8256, 8192)).is_none());
+        assert!(render_thumbnail(&doc, 0, (u32::MAX, u32::MAX)).is_none());
+        let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
+        assert_eq!((preview.width, preview.height), (201, 200));
+    }
+
+    #[test]
     fn an_empty_preview_area_is_refused() {
         let doc = drawing();
         assert!(render_thumbnail(&doc, 0, (0, 200)).is_none());
