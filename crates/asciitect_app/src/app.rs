@@ -58,8 +58,8 @@ pub struct App {
     browser: Option<Rc<dyn Browser>>,
     /// Whether the browser was last told to ask before the tab goes.
     warned: bool,
-    /// What kind of file the window is waiting for from the browser; `None` when it asked for
-    /// none.
+    /// The kind of file last asked of the browser and not answered yet. The first answer takes
+    /// it (a later one is dropped); a cancelled chooser leaves it set until the next request.
     awaiting: Option<FileKind>,
 }
 

@@ -46,7 +46,7 @@ pub struct FontPanel {
 
 // On the desktop the name of the font to keep starts as "My font", so the impl cannot be derived;
 // in a page, where that field does not exist, it could be.
-#[allow(clippy::derivable_impls)]
+#[cfg_attr(target_arch = "wasm32", allow(clippy::derivable_impls))]
 impl Default for FontPanel {
     fn default() -> Self {
         Self {
@@ -112,7 +112,6 @@ impl FontPanel {
             return None;
         }
         self.poll(ctx);
-        #[allow(unused_mut)]
         let mut request = None;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("fonts")).show(ctx, |ui| {
@@ -226,13 +225,13 @@ impl FontPanel {
                 ui.label("Cell");
                 ui.add(
                     egui::DragValue::new(&mut self.options.cell_w)
-                        .range(1..=64)
+                        .range(1..=asciitect_core::MAX_CELL_SIZE)
                         .suffix(" px"),
                 );
                 ui.label("×");
                 ui.add(
                     egui::DragValue::new(&mut self.options.cell_h)
-                        .range(1..=64)
+                        .range(1..=asciitect_core::MAX_CELL_SIZE)
                         .suffix(" px"),
                 );
                 ui.label("Type size");

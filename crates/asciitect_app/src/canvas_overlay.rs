@@ -219,7 +219,7 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
     }
 }
 
-/// Same top-to-bottom composition as Document::flatten_rect, with the brush in place
+/// Same top-to-bottom composition as Document::flatten_cell, with the brush in place
 /// of the active cell. Free brush colors can preview without entering the palette.
 fn brush_composite(session: &Session, x: i32, y: i32) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
     let doc = session.doc();

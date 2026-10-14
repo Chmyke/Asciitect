@@ -1,4 +1,5 @@
-//! Where the panels go around the canvas. Deciding what a click does stays in `app`.
+//! Where the panels go around the canvas. What the top bar and the tools ask for goes back to
+//! `app` as an `Action`; the other panels act on the session themselves.
 
 use eframe::egui::{self, Ui};
 
@@ -60,8 +61,8 @@ pub fn show(
     notice: Option<&str>,
 ) -> Option<Action> {
     let mut asked = None;
-    // A click that closes the size panel is the panel's: the canvas under it ignores it.
     panels.animation.tick(ui.ctx(), editor);
+    // A click that closes the size panel is the panel's: the canvas under it ignores it.
     let canvas_editable = !panels.resize.open && !panels.animation.playback.is_playing();
     egui::Panel::top("top_bar").show(ui, |ui| {
         asked = asked.or(bars::top(ui, editor, &mut panels.resize));

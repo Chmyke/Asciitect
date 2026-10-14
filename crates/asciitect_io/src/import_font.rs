@@ -88,10 +88,11 @@ impl fmt::Display for ImportError {
 
 impl std::error::Error for ImportError {}
 
+/// Converts a whole outline font at once: a loop over [`FontImportJob`].
+///
 /// Imports every mapped non-control Unicode character, including spaces, in codepoint order.
 /// A collection uses its first face. Characters retain their advance-centered placement and
 /// share a baseline; the line's ascent/descent box is centered vertically within the cell.
-/// The whole font at once: a loop over [`FontImportJob`].
 pub fn import_ttf(bytes: &[u8], options: ImportOptions) -> Result<Font, ImportError> {
     let mut job = FontImportJob::new(Arc::from(bytes), options)?;
     loop {
@@ -106,10 +107,12 @@ const CODEPOINTS_PER_STEP: u32 = 16 * 1024;
 /// Glyphs drawn per step.
 const GLYPHS_PER_STEP: usize = 64;
 
-// Cost model, in the units of the GIF export (about 8 ns each, measured on the desktop in release):
+// Cost model, in the units of the GIF export (see `WRITE_PER_DRAWN_PIXEL`: a million of them
+// take about 7 to 10 ms on the desktop in release):
 /// A codepoint looked up in the character map.
 const LOOKUP_COST: u64 = 7;
-/// A glyph drawn, whatever its size: the outline is read and a raster is allocated.
+/// The fixed part of a glyph drawn: the outline is read and a raster is allocated. Each glyph
+/// also counts a quarter unit per pixel and one per outline command.
 const GLYPH_COST: u64 = 150;
 
 /// An import that advances one piece at a time: first the characters the font maps, a range of

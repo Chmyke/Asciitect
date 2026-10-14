@@ -18,7 +18,7 @@ use std::{
 
 /// Work units one interface frame may spend on a job driven in the frame (see
 /// `asciitect_io::Step`). About 8 ms in the browser build on the machine it was measured on
-/// (1 unit is 10 to 13 ms per million there, 7 to 10 on the desktop). A frame always runs at
+/// (a million units take 10 to 13 ms there, 7 to 10 on the desktop). A frame always runs at
 /// least one step, and a step can be much larger than this: one image of a very large animation.
 pub const FRAME_BUDGET: u64 = 650_000;
 

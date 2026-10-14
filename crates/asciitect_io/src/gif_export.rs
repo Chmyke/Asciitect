@@ -108,7 +108,7 @@ struct Encode {
 
 /// Cost of a step is counted in pixels: one per drawn pixel rendered or scanned, and for a
 /// write this many per drawn pixel plus one per pixel of the file. Measured on the desktop
-/// (release), one unit is about 7 to 10 ms per million, from a 2 Mpx animation to a 16 Mpx one.
+/// (release), a million units take about 7 to 10 ms, from a 2 Mpx animation to a 16 Mpx one.
 const WRITE_PER_DRAWN_PIXEL: u64 = 3;
 
 impl GifJob {
