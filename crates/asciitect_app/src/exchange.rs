@@ -20,22 +20,45 @@ const NOT_UTF8: &str = "stream did not contain valid UTF-8";
 /// The characters a file name cannot hold on Windows, the strictest system.
 const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
-/// Why `name` cannot be the name of a downloaded file, in words for the person; `None` when it
-/// can. A name of spaces only is empty.
+/// Why `name`, as typed, cannot be the name of a downloaded drawing, in words for the person;
+/// `None` when it can. It is judged as `project_stem` reads it: a name of spaces only, or of
+/// the extension only, is empty.
 pub fn file_name_problem(name: &str) -> Option<&'static str> {
-    if name.trim().is_empty() {
+    let stem = project_stem(name);
+    if stem.is_empty() {
         Some("Enter a name.")
-    } else if name.contains(FORBIDDEN) {
+    } else if stem.contains(FORBIDDEN) {
         Some("A name cannot contain any of these: \\ / : * ? \" < > |")
     } else {
         None
     }
 }
 
+/// What a person typed as the name of a drawing, without the spaces around it and without one
+/// trailing `.asciitect` (in any letter case), which the download adds itself.
+pub fn project_stem(name: &str) -> &str {
+    let name = name.trim();
+    let suffix = PROJECT_EXTENSION.len() + 1;
+    let stem = match name
+        .len()
+        .checked_sub(suffix)
+        .and_then(|at| name.split_at_checked(at))
+    {
+        Some((stem, tail))
+            if tail.starts_with('.') && tail[1..].eq_ignore_ascii_case(PROJECT_EXTENSION) =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    stem.trim()
+}
+
 /// `name` followed by `.extension`: the name a download gets.
 pub fn file_name(name: &str, extension: &str) -> String {
     format!("{name}.{extension}")
 }
+
 impl Editor {
     /// Reads a project from its text; `name` is the file it came from and starts any error
     /// message. The editor has no file yet: the caller decides what to call it.
@@ -142,6 +165,37 @@ mod tests {
         ] {
             assert_eq!(file_name_problem(fine), None, "{fine}");
         }
+    }
+
+    #[test]
+    fn a_typed_project_extension_is_dropped_with_the_spaces_around_the_name() {
+        for (typed, stem) in [
+            ("x", "x"),
+            ("x.asciitect", "x"),
+            ("X.ASCIITECT", "X"),
+            ("x.AsciiTect", "x"),
+            (" x.asciitect ", "x"),
+            ("x .asciitect", "x"),
+            ("  a b  ", "a b"),
+            (".asciitect", ""),
+            (" .asciitect ", ""),
+            ("x.asciitect.asciitect", "x.asciitect"),
+            ("x.asciitectx", "x.asciitectx"),
+            ("xasciitect", "xasciitect"),
+            ("my.art", "my.art"),
+            ("é.asciitect", "é"),
+            ("ééééééééééé", "ééééééééééé"),
+        ] {
+            assert_eq!(project_stem(typed), stem, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_judged_without_its_project_extension() {
+        assert_eq!(file_name_problem(".asciitect"), Some("Enter a name."));
+        assert_eq!(file_name_problem(" .ASCIITECT "), Some("Enter a name."));
+        assert_eq!(file_name_problem("x.asciitect"), None);
+        assert!(file_name_problem("a/b.asciitect").is_some());
     }
 
     #[test]

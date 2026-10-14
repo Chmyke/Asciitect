@@ -8,7 +8,7 @@ use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, DragValue, Id, Ui};
 
 use crate::editor::NEW_SIZE;
-use crate::exchange::file_name_problem;
+use crate::exchange::{file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
 
 mod export_preview;
@@ -173,7 +173,8 @@ pub enum Answer {
         text: std::sync::Arc<str>,
     },
     Save(Pending),
-    /// Downloads the drawing under this name (no extension), then goes on with `then`.
+    /// Downloads the drawing under this name, then goes on with `then`. The name is already
+    /// what `exchange::project_stem` gives: no space around it, no `.asciitect` at its end.
     Download {
         name: String,
         then: Option<Pending>,
@@ -366,7 +367,7 @@ fn save_drawing(
         edit.request_focus();
     }
     let download = |name: &str| Answer::Download {
-        name: name.trim().to_owned(),
+        name: project_stem(name).to_owned(),
         then,
     };
     ui.horizontal(|ui| {

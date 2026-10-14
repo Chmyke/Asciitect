@@ -104,6 +104,36 @@ fn enter_downloads_one_file_with_the_text_of_the_project_and_the_drawing_takes_i
 }
 
 #[test]
+fn a_typed_project_extension_is_not_doubled() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    type_text(&mut window, "x.asciitect");
+    enter(&mut window);
+    assert_eq!(browser.download_names(), ["x.asciitect"]);
+    assert_eq!(window.state().editor.title(), "x");
+    ctrl(&mut window, Key::S);
+    assert_eq!(
+        name_in_window(&window),
+        "x",
+        "the next window starts from the stem"
+    );
+}
+
+#[test]
+fn spaces_around_a_name_are_dropped() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    type_text(&mut window, "  a b  ");
+    enter(&mut window);
+    assert_eq!(browser.download_names(), ["a b.asciitect"]);
+    assert_eq!(window.state().editor.title(), "a b");
+}
+
+#[test]
 fn the_window_opens_at_every_save_with_the_name_the_drawing_has_by_then() {
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);
@@ -152,6 +182,15 @@ fn a_name_that_is_empty_or_forbidden_cannot_be_confirmed_and_says_why() {
     // Enter and the greyed button do nothing with such a name.
     set_name(&mut window, "a/b");
     enter(&mut window);
+    // The field kept the focus: what is typed next still goes into it.
+    type_text(&mut window, "z");
+    assert_ne!(
+        name_in_window(&window),
+        "a/b",
+        "the field took the character"
+    );
+    assert!(name_in_window(&window).contains('z'));
+    set_name(&mut window, "a/b");
     window
         .get_by_role_and_label(Role::Button, "Download")
         .click();
