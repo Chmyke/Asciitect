@@ -177,8 +177,10 @@ impl PngJob {
             w: self.doc.cols(),
             h: self.band.min(rows - self.next_row),
         };
+        // Frame, scale and size were checked when the job was made: only a cel that does not
+        // match the canvas (a document built by hand) is left to fail.
         let image = render_region(&self.doc, self.frame, band, self.scale)
-            .map_err(|_| ExportError::NoSuchFrame)?;
+            .map_err(|error| ExportError::Encode(format!("the frame cannot be drawn: {error}")))?;
         stream
             .write_all(&image.rgba)
             .map_err(|error| ExportError::Encode(error.to_string()))?;

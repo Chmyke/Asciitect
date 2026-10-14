@@ -185,6 +185,9 @@ impl App {
             return;
         };
         let path = files::with_extension(path, files::PNG_EXTENSION);
+        if let Err(message) = self.editor.may_export_to(&path) {
+            return self.fail(message);
+        }
         self.start_png(scale, crate::dialogs::Destination::File(path));
     }
 

@@ -237,7 +237,12 @@ impl App {
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if ctx.input(|i| i.viewport().close_requested()) {
-            if self.has_unsaved_work() {
+            if matches!(self.dialog, Some(Dialog::Working(_))) {
+                // Work in progress finishes, or is cancelled, before the window goes: then the
+                // question about changes, or none when nothing is left to lose (see `show`).
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.queued = Some(self.unsaved(Pending::Close));
+            } else if self.has_unsaved_work() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 let asking = matches!(
                     self.dialog,
@@ -246,10 +251,7 @@ impl App {
                         ..
                     })
                 );
-                if matches!(self.dialog, Some(Dialog::Working(_))) {
-                    // Work in progress finishes, or is cancelled, before the question.
-                    self.queued = Some(self.unsaved(Pending::Close));
-                } else if !asking {
+                if !asking {
                     // The person asked to leave: a dialog in the way gives up its place.
                     self.dialog = Some(self.unsaved(Pending::Close));
                 }

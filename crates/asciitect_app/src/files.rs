@@ -159,6 +159,13 @@ fn about(path: &Path, error: impl std::fmt::Display) -> String {
 impl Editor {
     /// Writes an export through a temporary file. Never writes over a project.
     fn write_export(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.may_export_to(path)?;
+        save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
+    }
+
+    /// Refuses an export at `path` that would write over a project, this one or another: said
+    /// before a long export starts, and checked again when it is written.
+    pub fn may_export_to(&self, path: &Path) -> Result<(), String> {
         let is_project = asciitect_io::is_project_path(path);
         let is_current = self.path.as_ref().is_some_and(|project| {
             matches!((path.canonicalize(), project.canonicalize()), (Ok(a), Ok(b)) if a == b)
@@ -166,7 +173,7 @@ impl Editor {
         if is_project || is_current {
             return Err(about(path, "refusing to overwrite a project"));
         }
-        save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
+        Ok(())
     }
 
     /// Saves the bytes used by the GIF preview without re-encoding the document.

@@ -635,3 +635,86 @@ fn closing_while_a_large_project_opens_waits_for_it_then_closes() {
     );
     assert_eq!(window.state().editor.session.doc(), &doc);
 }
+
+#[test]
+fn closing_during_the_png_export_of_a_saved_drawing_waits_for_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let png = dir.path().join("art.png");
+    let mut app = asciitect_app::App::new();
+    app.editor = Editor::blank(100, 80).unwrap();
+    let mut window = window_of(app);
+    window.state_mut().editor.save(&saved).unwrap();
+    window.state_mut().pilot = asciitect_app::work::Pilot::InFrame { budget: 1 };
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(png.clone()),
+            ..Answers::default()
+        },
+    );
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::Export);
+    window.run();
+    window.get_by_role_and_label(Role::Button, "Export").click();
+    window.step();
+    window.step();
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Working(_))));
+    window
+        .input_mut()
+        .viewports
+        .entry(ViewportId::ROOT)
+        .or_default()
+        .events
+        .push(ViewportEvent::Close);
+    window.step();
+    assert!(
+        sent(&window, &ViewportCommand::CancelClose),
+        "the export goes on"
+    );
+    window
+        .input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .events
+        .clear();
+    for _ in 0..200 {
+        window.step();
+        if sent(&window, &ViewportCommand::Close) {
+            break;
+        }
+    }
+    assert!(
+        sent(&window, &ViewportCommand::Close),
+        "then the window closes"
+    );
+    assert!(png.exists(), "with the file written");
+}
+
+#[test]
+fn a_png_export_over_a_project_is_refused_before_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other.asciitect");
+    std::fs::write(&other, "asciitect 1\n").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(other.clone()),
+            ..Answers::default()
+        },
+    );
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::Export);
+    window.run();
+    window.get_by_role_and_label(Role::Button, "Export").click();
+    window.step();
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => assert!(message.contains("refusing"), "{message}"),
+        _ => panic!("refused at once, before any export"),
+    }
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "asciitect 1\n");
+}

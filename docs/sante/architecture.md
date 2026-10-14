@@ -48,7 +48,7 @@ d'une suite de durées, qui continue dans une nouvelle étape. Un collage de tex
 sélection est un seul `one_step`. Les cases d'un trait passent par `record`.
 
 **Ce qui ne sert qu'aux tests** (`add_layer`, `layer_mut`, `into_document`, `history_bytes`,
-`vga_16`, `Anchor::TOP_LEFT`) n'existe qu'avec l'option `testing`, que seules les dépendances
+`vga_16`, `Anchor::TOP_LEFT`, `History::with_limit`) n'existe qu'avec l'option `testing`, que seules les dépendances
 de test activent.
 
 ## 3. Le rendu (`asciitect_render`)
