@@ -4,11 +4,9 @@ pub const BG: Color32 = Color32::from_rgb(13, 17, 23);
 pub const CARD: Color32 = Color32::from_rgb(22, 27, 34);
 pub const CARD2: Color32 = Color32::from_rgb(28, 35, 44);
 pub const LINE: Color32 = Color32::from_rgb(40, 48, 57);
-pub const SLIDER_TRACK: Color32 = Color32::from_rgb(61, 72, 86);
 pub const TEXT: Color32 = Color32::from_rgb(230, 237, 243);
 pub const DIM: Color32 = Color32::from_rgb(139, 152, 165);
 pub const BLUE: Color32 = Color32::from_rgb(88, 166, 255);
-pub const GREEN: Color32 = Color32::from_rgb(63, 185, 80);
 pub const RED: Color32 = Color32::from_rgb(248, 81, 73);
 pub const AMBER: Color32 = Color32::from_rgb(210, 153, 34);
 pub fn apply(ctx: &egui::Context) {
