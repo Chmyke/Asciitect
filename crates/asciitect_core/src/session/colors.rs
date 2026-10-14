@@ -405,6 +405,28 @@ mod tests {
     }
 
     #[test]
+    fn setting_a_color_during_a_palette_edit_finishes_the_edit_first() {
+        let mut s = session();
+        let id = s.brush.fg;
+        let original = s.doc().palette.get(id).unwrap();
+        assert!(s.begin_palette_edit(id));
+        s.preview_palette_edit(RED);
+        s.set_palette_color(id, TEAL);
+        assert_eq!(s.palette_edit(), None);
+        assert_eq!(s.doc().palette.get(id), Some(TEAL));
+        s.finish_palette_edit();
+        s.undo();
+        assert_eq!(s.doc().palette.get(id), Some(RED));
+        s.undo();
+        assert_eq!(
+            s.doc().palette.get(id),
+            Some(original),
+            "the kept edit goes back to the color before it"
+        );
+        assert!(!s.can_undo());
+    }
+
+    #[test]
     fn a_committed_snapshot_excludes_the_palette_preview_without_changing_the_session() {
         let mut s = session();
         click(&mut s, 1, 1);

@@ -443,8 +443,10 @@ impl Session {
         id
     }
 
-    /// Recolors every cell that refers to `id`.
+    /// Recolors every cell that refers to `id`. A palette edit in progress is kept first, so
+    /// undo never goes back to a color that was only previewed.
     pub fn set_palette_color(&mut self, id: ColorId, rgb: Rgb) {
+        self.finish_palette_edit();
         self.commit(Op::SetPaletteColor { id, rgb });
     }
 
