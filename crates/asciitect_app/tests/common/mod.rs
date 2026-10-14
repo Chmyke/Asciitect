@@ -2,6 +2,8 @@
 // Each test file uses its own subset of these helpers.
 #![allow(dead_code)]
 
+use std::rc::Rc;
+
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
 use asciitect_app::view;
@@ -9,11 +11,20 @@ use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+pub mod fake_browser;
+
 pub type Window = Harness<'static, App>;
 
 /// The window at its usual size, showing a blank 16 x 8 document.
 pub fn window() -> Window {
     let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    window_of(app)
+}
+
+/// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
+pub fn window_in_browser(browser: &Rc<fake_browser::FakeBrowser>) -> Window {
+    let mut app = App::new().with_browser(browser.clone());
     app.editor = Editor::blank(16, 8).unwrap();
     window_of(app)
 }

@@ -1,9 +1,11 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
+use crate::browser::{Browser, BrowserStore};
 use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +40,10 @@ pub struct App {
     keeper: Keeper,
     /// What the export dialog opens with.
     pub export_settings: ExportSettings,
+    /// The page this window lives in; `None` on the desktop.
+    browser: Option<Rc<dyn Browser>>,
+    /// Whether the browser was last told to ask before the tab goes.
+    warned: bool,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -58,6 +64,8 @@ impl Default for App {
             window_title: String::new(),
             keeper: Keeper::new(Preferences::default(), None),
             export_settings: ExportSettings::default(),
+            browser: None,
+            warned: false,
         }
     }
 }
@@ -158,6 +166,22 @@ impl App {
         self
     }
 
+    /// Lives in `browser`'s page: its memory holds the settings (the window and the last folder
+    /// are not kept there), and it is told when leaving the page would lose work.
+    pub fn with_browser(mut self, browser: Rc<dyn Browser>) -> Self {
+        let stored = browser
+            .read_preferences()
+            .map(|text| Preferences::from_text(&text))
+            .unwrap_or_default();
+        let prefs = Preferences {
+            window: None,
+            last_dir: None,
+            ..stored
+        };
+        self.browser = Some(Rc::clone(&browser));
+        self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
+    }
+
     /// The settings as they are now, the window included.
     fn current_preferences(&self, ctx: &egui::Context) -> Preferences {
         // The system reports the window in points scaled by the interface zoom; the next launch
@@ -176,15 +200,21 @@ impl App {
                     .map(|rect| [rect.min.x * zoom, rect.min.y * zoom]),
             )
         });
-        let window = preferences::observe(
-            self.keeper.seen().window,
-            minimized,
-            maximized,
-            size,
-            position,
-        );
+        // A page has no window of its own and no folder to remember.
+        let in_page = self.browser.is_some();
+        let window = if in_page {
+            None
+        } else {
+            preferences::observe(
+                self.keeper.seen().window,
+                minimized,
+                maximized,
+                size,
+                position,
+            )
+        };
         #[cfg(not(target_arch = "wasm32"))]
-        let last_dir = self.picker.directory();
+        let last_dir = self.picker.directory().filter(|_| !in_page);
         #[cfg(target_arch = "wasm32")]
         let last_dir = None;
         Preferences {
@@ -252,6 +282,24 @@ impl App {
             }
         }
         self.remember(ui.ctx());
+        self.watch_leaving();
+    }
+
+    /// Whether closing the window or leaving the page would lose work: unsaved changes, or a
+    /// selection still floating above the drawing.
+    fn has_unsaved_work(&self) -> bool {
+        self.editor.is_modified() || self.editor.session.has_floating_selection()
+    }
+
+    /// Tells the browser whether it must ask before the page goes, when that changed.
+    fn watch_leaving(&mut self) {
+        let warn = self.has_unsaved_work();
+        if let Some(browser) = &self.browser
+            && warn != self.warned
+        {
+            browser.warn_before_leaving(warn);
+            self.warned = warn;
+        }
     }
 
     /// The title last given to the window.
@@ -271,7 +319,7 @@ impl App {
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if ctx.input(|i| i.viewport().close_requested()) {
-            if self.editor.is_modified() || self.editor.session.has_floating_selection() {
+            if self.has_unsaved_work() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 if self.dialog.is_none() {
                     self.dialog = Some(self.unsaved(Pending::Close));
@@ -399,7 +447,7 @@ impl App {
 
     /// Asks about unsaved changes before replacing the document or closing.
     fn request(&mut self, then: Pending) {
-        if self.editor.is_modified() || self.editor.session.has_floating_selection() {
+        if self.has_unsaved_work() {
             self.dialog = Some(self.unsaved(then));
         } else {
             self.proceed(then);
