@@ -3,7 +3,7 @@
 
 mod common;
 
-use asciitect_app::browser::{Arrival, FileKind, MAX_FILE_BYTES};
+use asciitect_app::browser::{Arrival, Browser, FileKind, MAX_FILE_BYTES};
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
@@ -115,6 +115,10 @@ fn a_file_nobody_asked_for_is_not_opened() {
     browser.deliver_file("castle.asciitect", castle().1);
     window.run();
     assert_eq!(window.state().editor.session.doc(), &before);
+    assert!(
+        browser.take_arrival().is_none(),
+        "the app took the file nobody asked for, it did not leave it waiting"
+    );
     // It does not wait for the next request either.
     ctrl(&mut window, Key::O);
     window.run();
