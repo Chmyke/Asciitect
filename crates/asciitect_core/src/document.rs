@@ -108,6 +108,24 @@ pub struct Document {
     pub tags: Vec<Tag>,
 }
 
+/// One cell of a frame, from what its visible layers hold there, top layer first: the first
+/// glyph met is kept, and the first background stops the descent, hiding what is below it.
+/// `None` when a layer that had to be read holds nothing there.
+fn stack(layers: impl Iterator<Item = Option<Cell>>) -> Option<Cell> {
+    let mut cell = Cell::EMPTY;
+    for below in layers {
+        let below = below?;
+        if cell.ink.is_none() {
+            cell.ink = below.ink;
+        }
+        if below.bg.is_some() {
+            cell.bg = below.bg;
+            break;
+        }
+    }
+    Some(cell)
+}
+
 impl Document {
     /// A blank document: one layer, one 100 ms frame, the default palette.
     pub fn new(cols: u32, rows: u32, font: Font) -> Result<Self, DocError> {
@@ -271,24 +289,15 @@ impl Document {
         {
             return None;
         }
-        let mut cell = Cell::EMPTY;
-        for layer in (0..self.layers.len()).rev() {
-            if !self.layers[layer].visible {
-                continue;
-            }
-            let below = match replace {
-                Some((replaced, cell)) if replaced == layer => cell,
-                _ => self.cel(layer, frame)?.get(x, y)?,
-            };
-            if cell.ink.is_none() {
-                cell.ink = below.ink;
-            }
-            if below.bg.is_some() {
-                cell.bg = below.bg;
-                break;
-            }
-        }
-        Some(cell)
+        stack(
+            (0..self.layers.len())
+                .rev()
+                .filter(|&layer| self.layers[layer].visible)
+                .map(|layer| match replace {
+                    Some((replaced, cell)) if replaced == layer => Some(cell),
+                    _ => self.cel(layer, frame)?.get(x, y),
+                }),
+        )
     }
 
     /// `flatten` for one rectangle of the canvas. `None` when the frame does not
@@ -301,14 +310,22 @@ impl Document {
         if frame >= self.frames.len() || !inside {
             return None;
         }
-        let mut out = Grid::new(rect.w, rect.h);
-        for y in 0..rect.h as i32 {
-            for x in 0..rect.w as i32 {
-                let (source_x, source_y) = (rect.x as i32 + x, rect.y as i32 + y);
-                out.set(x, y, self.flatten_cell(frame, source_x, source_y)?);
+        // The visible layers' cells, top layer first; read row by row rather than through
+        // `flatten_cell`, which looks each layer up again for every cell.
+        let visible: Vec<&[Cell]> = (0..self.layers.len())
+            .rev()
+            .filter(|&layer| self.layers[layer].visible)
+            .map(|layer| self.cel(layer, frame).map(Grid::cells))
+            .collect::<Option<_>>()?;
+        let cols = self.cols as usize;
+        let mut cells = Vec::with_capacity(rect.w as usize * rect.h as usize);
+        for y in rect.y as usize..(rect.y + rect.h) as usize {
+            let row = y * cols + rect.x as usize..y * cols + (rect.x + rect.w) as usize;
+            for index in row {
+                cells.push(stack(visible.iter().map(|layer| Some(layer[index])))?);
             }
         }
-        Some(out)
+        Some(Grid::from_cells(rect.w, rect.h, cells))
     }
 
     /// Checks every structural invariant and every glyph and color reference.

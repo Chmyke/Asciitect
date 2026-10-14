@@ -63,6 +63,12 @@ impl Grid {
         }
     }
 
+    /// A grid holding `cells`, row by row; the caller guarantees `cols * rows` of them.
+    pub(crate) fn from_cells(cols: u32, rows: u32, cells: Vec<Cell>) -> Self {
+        debug_assert_eq!(cells.len(), cols as usize * rows as usize);
+        Self { cols, rows, cells }
+    }
+
     /// Width, in cells.
     pub fn cols(&self) -> u32 {
         self.cols
