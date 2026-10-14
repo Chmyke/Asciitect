@@ -1,0 +1,100 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Planche retenue</title><link rel="stylesheet" href="kit.css">
+<style>
+.page{background-image:linear-gradient(#ffffff07 1px,transparent 1px),linear-gradient(90deg,#ffffff07 1px,transparent 1px);background-size:16px 16px}
+.nav nav{font:11px Consolas,monospace;letter-spacing:1.5px;color:var(--muted)}
+.bannerbox{background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:22px 0;display:grid;place-items:center}
+.b-hero{display:grid;grid-template-columns:292px 1fr;gap:60px;margin-top:28px;align-items:start}
+.editor{padding:20px 24px 22px;background:var(--panel);border:1px solid var(--accent);border-radius:10px}
+.editor .mono{display:block;margin-bottom:12px}
+.pick{display:flex;gap:6px;margin-top:14px}
+.pick i{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:5px;background:var(--bg)}
+.pick i.on{border-color:var(--accent)}
+.hint{font:11px Consolas,monospace;letter-spacing:1.2px;color:var(--accent);margin:0 0 22px}
+.before{display:flex;align-items:center;gap:18px;margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
+.gcells{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);margin-top:50px}
+.gcell{background:var(--bg);padding:26px 26px 18px}
+.gcell .top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px}
+.gcell h3{font-size:19px;margin-bottom:6px}
+.gcell p{font-size:13.5px;color:var(--muted);line-height:1.65;margin-bottom:0}
+.strip{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--deep);margin-top:50px}
+.fr{border-right:1px solid var(--line)}.fr:last-child{border:0}
+.fr .h{display:flex;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.fr.cur .h{background:#14263b;box-shadow:inset 0 -2px var(--accent)}
+.fr .a{display:grid;place-items:center;padding:26px 0}
+.box{border:1px dashed #3d4651;padding:64px 70px;display:flex;justify-content:space-between;align-items:center;gap:40px;background:var(--bg);position:relative}
+.box:before{content:"+----[ DOWNLOAD ]";position:absolute;left:22px;top:-9px;background:var(--bg);padding:0 8px;font:11px Consolas,monospace;letter-spacing:1.5px;color:var(--muted)}
+.status{display:flex;justify-content:space-between;border-top:1px solid var(--line);background:var(--panel);padding:10px 100px;font:11px Consolas,monospace;letter-spacing:1px;color:var(--muted);margin-top:90px}
+.sec{padding-top:110px}
+.h-row{display:flex;justify-content:space-between;align-items:center;gap:40px;margin:20px 0 20px}
+</style></head><body><div class="page">
+<div class="tag"><b>PLANCHE RETENUE</b> &middot; v3 : le titre ASCII, puis le VRAI logiciel (image tir&eacute;e du tournage)</div>
+<header class="nav wrap"><span class="brand"><i><canvas data-raw="A" data-s="3" data-fg="#0d1117"></canvas></i>Asciitect<span class="beta">PREVIEW</span></span><nav><span>[ LIVE GLYPHS ]</span><span>[ GALLERY ]</span><span>[ ANIMATION ]</span></nav><span class="button small light">Download <span>&#8600;</span></span></header>
+
+<section class="wrap" style="padding-top:22px">
+  <div class="bannerbox" style="padding:16px 0"><canvas data-art="banner" data-text="ASCIITECT" data-s="2" data-font="diamond" data-pad="0"></canvas></div>
+  <div class="h-row">
+    <div><h1 style="font-size:38px;letter-spacing:-1.6px">Draw with characters. <span class="accent">Then redraw the characters.</span></h1><p class="muted" style="font-size:15px;margin:8px 0 0">A free ASCII art and animation editor: layers, frames, a timeline, any color you want, and a font you can edit while you draw.</p></div>
+    <div style="text-align:right"><span class="button primary">Download for Windows <span>&#8600;</span></span><p class="text-link" style="margin:10px 0 0">or open it in your browser &#8594;</p></div>
+  </div>
+  <div class="card" style="padding:16px 31px 0"><img src="tournage-f30.png" alt="" style="width:100%;display:block;border:1px solid var(--line);border-radius:6px"><div class="card-bottom"><span>Pick a tool, choose a glyph, change the color, draw. This is the editor itself, recorded as it runs.</span><span class="mono" style="color:var(--accent)">&#9654; GIF &middot; LOOPS</span></div></div>
+  <div class="qualities" style="padding-bottom:0"><span>Built for Windows</span><span>Runs in your browser too</span><span>Projects are plain text</span><span>Free, no account</span></div>
+</section>
+
+<section class="band" style="margin-top:110px"><div class="wrap">
+  <div class="section-heading"><p class="eyebrow">01 &mdash; LIVE GLYPHS</p><h2>Change one glyph.<br><span class="muted">Every cell follows.</span></h2><p>In most ASCII editors the font is a given. Here it is part of the drawing: open a character, flip a few pixels, and everything that uses it updates as you click.</p></div>
+  <div class="shots">
+    <figure><div class="shot"><canvas data-art="dungeon" data-w="36" data-h="17" data-s="2"></canvas><div class="inset"><canvas data-glyph="#" data-s="11"></canvas><span># &middot; STOCK</span></div></div><figcaption><strong>Before.</strong> The walls are drawn with the stock number sign.</figcaption></figure>
+    <figure><div class="shot"><canvas data-art="dungeon" data-w="36" data-h="17" data-s="2" data-font="brick"></canvas><div class="inset"><canvas data-glyph="#" data-s="11" data-font="brick" data-hot="2,5"></canvas><span># &middot; EDITED</span></div></div><figcaption><strong>After.</strong> One glyph reshaped into bricks. Not a single cell was redrawn by hand.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="wrap sec">
+  <div class="section-heading"><p class="eyebrow">02 &mdash; GALLERY</p><h2>Made in Asciitect.<br><span class="muted">Frame by frame.</span></h2><p>Every piece opens in the editor, with its layers, its palette and its font.</p></div>
+  <div class="strip">
+    <div class="fr"><div class="h"><span class="mono">01 &middot; CAMPFIRE</span><span class="mono">8 FRAMES</span></div><div class="a"><canvas data-art="camp" data-w="46" data-h="28" data-s="1"></canvas></div></div>
+    <div class="fr cur"><div class="h"><span class="mono accent">02 &middot; CRYPT</span><span class="mono accent">&#9654; PLAYING</span></div><div class="a"><canvas data-art="dungeon" data-w="46" data-h="28" data-s="1" data-font="brick"></canvas></div></div>
+    <div class="fr"><div class="h"><span class="mono">03 &middot; ROOFTOPS</span><span class="mono">12 FRAMES</span></div><div class="a"><canvas data-art="skyline" data-w="46" data-h="28" data-s="1"></canvas></div></div>
+  </div>
+</section>
+
+<section class="wrap sec">
+  <p class="eyebrow">03 &mdash; ANIMATION</p>
+  <h2>Layers and frames.<br><span class="accent">Like a sprite editor.</span></h2>
+  <p class="muted" style="max-width:560px;font-size:17px;line-height:1.7;margin:22px 0 0">Build a pose, duplicate it, nudge it. The preview plays the real pixels while you work.</p>
+  <div class="live-visual">
+    <div class="live-label muted">PLAYBACK &middot; 4 FRAMES &middot; 120 MS EACH &middot; LOOP</div>
+    <div class="frames">
+      <div><canvas data-art="slime" data-f="0" data-s="2"></canvas><span class="mono">FRAME 1</span></div>
+      <div><canvas data-art="slime" data-f="1" data-s="2"></canvas><span class="mono">FRAME 2</span></div>
+      <div class="cur"><canvas data-art="slime" data-f="2" data-s="2"></canvas><span class="mono accent">FRAME 3</span></div>
+      <div><canvas data-art="slime" data-f="3" data-s="2"></canvas><span class="mono">FRAME 4</span></div>
+    </div>
+    <div class="tl-standalone" data-timeline></div>
+  </div>
+  <ul class="feature-list three" style="margin-top:44px">
+    <li><strong>Layers that stack by cell</strong><span>The glyph on top replaces the one below. Hide, lock, reorder.</span></li>
+    <li><strong>A duration per frame</strong><span>Hold a pose longer without duplicating it.</span></li>
+    <li><strong>Onion skin</strong><span>See what changed from the neighboring frames while you draw.</span></li>
+  </ul>
+</section>
+
+<section class="wrap sec">
+  <p class="eyebrow">04 &mdash; GLYPH SHEET</p>
+  <h2>Eight characters.<br><span class="muted">That is the feature list.</span></h2>
+  <div class="gcells">
+    <div class="gcell"><div class="top"><canvas data-raw="D" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+0044</span></div><h3>Draw</h3><p>Pencil, line, rectangle, fill, select, type. Previewed with the real glyph.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="#" data-s="8" data-fg="#58a6ff" data-font="diamond"></canvas><span class="mono">U+0023</span></div><h3>Live glyphs</h3><p>Edit a character and every cell using it updates as you click.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="F" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+0046</span></div><h3>Frames</h3><p>A timeline with a duration per frame, loop playback and onion skin.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="L" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+004C</span></div><h3>Layers</h3><p>Stacked by cell. Hide, lock, rename and reorder them.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="%" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+0025</span></div><h3>Free color</h3><p>Any color, one palette per drawing. Edit an entry, the drawing recolors.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="T" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+0054</span></div><h3>Your own fonts</h3><p>Start from the built-in library or import a TTF, converted to pixels.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="G" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+0047</span></div><h3>Lossless GIF</h3><p>Animated preview and exact file size before you save. PNG too.</p></div>
+    <div class="gcell"><div class="top"><canvas data-raw="{" data-s="8" data-fg="#58a6ff"></canvas><span class="mono">U+007B</span></div><h3>Readable files</h3><p>A project is one text file, font included. It diffs and versions.</p></div>
+  </div>
+</section>
+
+<section class="wrap sec">
+  <div class="box"><h2 style="font-size:46px">Free. No account.<br><span class="accent">Start drawing.</span></h2><div style="text-align:right"><span class="button primary">Download for Windows <span>&#8600;</span></span><p class="mono" style="margin:14px 0 0">VERSION 0.1.0 &middot; 6 MB &middot; OR OPEN IT IN YOUR BROWSER &#8594;</p></div></div>
+</section>
+<div class="status"><span>ASCIITECT 0.1 &middot; 74 &times; 10 CELLS &middot; U+0023</span><span>PRIVACY &middot; FEEDBACK &middot; MICKAELMANCINI.COM</span><span>LN 1, COL 1 &middot; 100%</span></div>
+</div><script src="font.js"></script><script src="kit.js"></script><script>K.init()</script></body></html>
