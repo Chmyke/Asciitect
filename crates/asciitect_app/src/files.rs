@@ -159,9 +159,7 @@ fn about(path: &Path, error: impl std::fmt::Display) -> String {
 impl Editor {
     /// Writes an export through a temporary file. Never writes over a project.
     fn write_export(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
-        let is_project = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION));
+        let is_project = asciitect_io::is_project_path(path);
         let is_current = self.path.as_ref().is_some_and(|project| {
             matches!((path.canonicalize(), project.canonicalize()), (Ok(a), Ok(b)) if a == b)
         });

@@ -40,9 +40,7 @@ impl App {
                     .path
                     .as_ref()
                     .and_then(|p| p.canonicalize().ok());
-                if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(crate::exchange::PROJECT_EXTENSION))
+                if asciitect_io::is_project_path(&path)
                     || project.is_some_and(|p| path.canonicalize().ok().as_ref() == Some(&p))
                 {
                     self.panels

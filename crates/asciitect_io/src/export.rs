@@ -1,7 +1,7 @@
 use std::fmt;
 
 use asciitect_core::Document;
-use asciitect_render::{Image, MAX_SCALE, RenderError, render_frame};
+use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
 
 /// Why a PNG or text export failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,8 +10,9 @@ pub enum ExportError {
     NoSuchFrame,
     /// The scale is outside 1 to `asciitect_render::MAX_SCALE`.
     BadScale,
-    /// The image would exceed `asciitect_render::MAX_PIXELS` at `scale`.
-    TooLarge { scale: u32 },
+    /// The image would exceed `asciitect_render::MAX_PIXELS`; `even_at_scale_one` when no
+    /// scale would do, and only a smaller canvas or font can help.
+    TooLarge { even_at_scale_one: bool },
     /// The PNG encoder failed, with its message.
     Encode(String),
 }
@@ -21,11 +22,15 @@ impl fmt::Display for ExportError {
         match self {
             Self::NoSuchFrame => write!(f, "no such frame"),
             Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
-            Self::TooLarge { scale: 1 } => write!(
+            Self::TooLarge {
+                even_at_scale_one: true,
+            } => write!(
                 f,
                 "the image would be too large even at scale 1; use a smaller canvas or font"
             ),
-            Self::TooLarge { .. } => write!(f, "the image would be too large; lower the scale"),
+            Self::TooLarge {
+                even_at_scale_one: false,
+            } => write!(f, "the image would be too large; lower the scale"),
             Self::Encode(message) => write!(f, "PNG encoding failed: {message}"),
         }
     }
@@ -58,7 +63,13 @@ pub fn export_png(doc: &Document, frame: usize, scale: u32) -> Result<Vec<u8>, E
         RenderError::NoSuchFrame => ExportError::NoSuchFrame,
         RenderError::BadScale => ExportError::BadScale,
         RenderError::OutsideCanvas | RenderError::Empty | RenderError::TooLarge => {
-            ExportError::TooLarge { scale }
+            let pixels = u64::from(doc.cols())
+                * u64::from(doc.font.cell_w())
+                * u64::from(doc.rows())
+                * u64::from(doc.font.cell_h());
+            ExportError::TooLarge {
+                even_at_scale_one: pixels > MAX_PIXELS,
+            }
         }
     })?;
     encode_png(&image)
@@ -108,12 +119,23 @@ mod tests {
         let huge = Document::new(1024, 1024, default_font()).unwrap();
         assert_eq!(
             export_png(&huge, 0, 2).unwrap_err(),
-            ExportError::TooLarge { scale: 2 }
+            ExportError::TooLarge {
+                even_at_scale_one: false
+            }
         );
         let huger = Document::new(1024, 1024, asciitect_core::Font::new(64, 64).unwrap()).unwrap();
         assert_eq!(
             export_png(&huger, 0, 1).unwrap_err(),
-            ExportError::TooLarge { scale: 1 }
+            ExportError::TooLarge {
+                even_at_scale_one: true
+            }
+        );
+        assert_eq!(
+            export_png(&huger, 0, 2).unwrap_err(),
+            ExportError::TooLarge {
+                even_at_scale_one: true
+            },
+            "a larger scale gets the same advice"
         );
     }
 
@@ -122,11 +144,17 @@ mod tests {
         assert_eq!(ExportError::NoSuchFrame.to_string(), "no such frame");
         assert_eq!(ExportError::BadScale.to_string(), "scale must be 1 to 64");
         assert_eq!(
-            ExportError::TooLarge { scale: 2 }.to_string(),
+            ExportError::TooLarge {
+                even_at_scale_one: false
+            }
+            .to_string(),
             "the image would be too large; lower the scale"
         );
         assert_eq!(
-            ExportError::TooLarge { scale: 1 }.to_string(),
+            ExportError::TooLarge {
+                even_at_scale_one: true
+            }
+            .to_string(),
             "the image would be too large even at scale 1; use a smaller canvas or font"
         );
     }

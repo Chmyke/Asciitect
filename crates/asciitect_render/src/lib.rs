@@ -27,11 +27,13 @@ pub struct Image {
 /// Why an image could not be rendered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderError {
-    /// The frame does not exist, or one of its layers has no cel of the canvas size.
+    /// The frame does not exist; for a whole frame, also when one of its layers has no cel of
+    /// the canvas size.
     NoSuchFrame,
     /// The scale is outside 1 to `MAX_SCALE`.
     BadScale,
-    /// The rectangle is empty or reaches outside the canvas.
+    /// The rectangle is empty or reaches outside the canvas, or a layer of the frame has no
+    /// cel of the canvas size.
     OutsideCanvas,
     /// The image would have no pixels: a grid without cells, or bounds of zero.
     Empty,

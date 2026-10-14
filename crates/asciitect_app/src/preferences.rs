@@ -349,9 +349,16 @@ pub fn load(path: &Path) -> Preferences {
         .unwrap_or_default()
 }
 
-/// Stores `prefs` at `path` through a temporary file, creating the folder if needed.
+/// Stores `prefs` at `path` through a temporary file, creating the folder if needed; refuses
+/// to write over the settings of a newer version.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn store(path: &Path, prefs: &Preferences) -> std::io::Result<()> {
+    let stored = FileStore::new(path.to_owned()).read();
+    if stored.is_some_and(|text| from_a_newer_version(&text)) {
+        return Err(std::io::Error::other(
+            "the settings were written by a newer version",
+        ));
+    }
     write_text(path, &prefs.to_text())
 }
 
@@ -561,6 +568,10 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(leftovers, ["preferences.txt"], "no temporary file remains");
+        let newer = "asciitect-preferences 2\ngrid 1\n";
+        std::fs::write(&path, newer).unwrap();
+        assert!(store(&path, &remembered()).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

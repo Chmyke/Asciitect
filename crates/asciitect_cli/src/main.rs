@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use asciitect_core::Document;
 use asciitect_io::{
     GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
-    read_project, save_atomic, save_bytes_atomic, write_font_file,
+    is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file,
 };
 
 const USAGE: &str = "usage:
@@ -82,10 +82,7 @@ fn check(file: &str) -> Result<String, String> {
 /// Writing must never replace a project, as in the application, nor the file it reads; `what`
 /// names that file in the message.
 fn refuse_to_overwrite_input(file: &str, out: &str, what: &str) -> Result<(), String> {
-    let is_project = Path::new(out)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("asciitect"));
-    if is_project {
+    if is_project_path(Path::new(out)) {
         return Err(format!("{out}: refusing to overwrite a project"));
     }
     let same = match (std::fs::canonicalize(file), std::fs::canonicalize(out)) {

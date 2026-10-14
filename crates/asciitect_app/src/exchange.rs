@@ -9,7 +9,7 @@ use asciitect_io::{export_png, read_project, write_project};
 use crate::editor::Editor;
 
 /// The extension of a drawing file, without the dot.
-pub const PROJECT_EXTENSION: &str = "asciitect";
+pub const PROJECT_EXTENSION: &str = asciitect_io::PROJECT_EXTENSION;
 /// The extension of a PNG export, without the dot.
 pub const PNG_EXTENSION: &str = "png";
 /// The extension of a text export, without the dot.

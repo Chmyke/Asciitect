@@ -4,9 +4,26 @@ use asciitect_core::{
 };
 
 use std::fmt::Write as _;
+use std::path::Path;
 
 use crate::fontblock::{read_font, write_font};
 use crate::text::{FormatError, Lines, header};
+
+/// The extension of a project file.
+pub const PROJECT_EXTENSION: &str = "asciitect";
+
+/// Whether writing at `path` would write a project file: its extension is `.asciitect` in any
+/// letter case, once the dots and spaces Windows drops from the end of a name are dropped.
+/// An export never writes there.
+pub fn is_project_path(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let name = name.trim_end_matches(['.', ' ']);
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
+}
 
 /// Serializes a document as a `.asciitect` file: readable text, LF line endings.
 pub fn write_project(doc: &Document) -> String {
@@ -353,6 +370,30 @@ mod tests {
     fn accepts_windows_line_endings_and_a_bom() {
         let windows = format!("\u{feff}{}", TINY.replace('\n', "\r\n"));
         assert_eq!(read_project(&windows), Ok(tiny()));
+    }
+
+    #[test]
+    fn a_project_path_is_known_by_its_extension_as_windows_reads_it() {
+        for name in [
+            "a.asciitect",
+            "A.ASCIITECT",
+            "dir/a.AsciiTect",
+            "a.asciitect.",
+            "a.asciitect ",
+            "a.asciitect. .",
+        ] {
+            assert!(is_project_path(Path::new(name)), "{name:?}");
+        }
+        for name in [
+            "a.txt",
+            "asciitect",
+            "a.asciitect.txt",
+            ".asciitect",
+            "a.asciitec",
+            "",
+        ] {
+            assert!(!is_project_path(Path::new(name)), "{name:?}");
+        }
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub use import_font::{
     MAX_PIXEL_HEIGHT, import_ttf,
 };
 pub use job::{Job, Progress, Step, advance};
-pub use project::{read_project, write_project};
+pub use project::{PROJECT_EXTENSION, is_project_path, read_project, write_project};
 pub use text::FormatError;
 
 #[cfg(not(target_arch = "wasm32"))]

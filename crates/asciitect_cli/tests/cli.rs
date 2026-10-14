@@ -460,7 +460,14 @@ fn no_command_writes_over_a_project() {
     let other = dir.path().join("other.asciitect");
     let kept = "asciitect 1\nnot really\n";
     std::fs::write(&other, kept).unwrap();
-    for name in ["other.asciitect", "OTHER.ASCIITECT", "new.AsciiTect"] {
+    // Windows drops the dots and spaces that end a name: those write `.asciitect` too.
+    for name in [
+        "other.asciitect",
+        "OTHER.ASCIITECT",
+        "new.AsciiTect",
+        "other.asciitect.",
+        "other.asciitect ",
+    ] {
         let target = dir.path().join(name);
         let target = target.to_str().unwrap();
         for args in [
