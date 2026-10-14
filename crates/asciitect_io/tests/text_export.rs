@@ -81,6 +81,27 @@ fn a_control_character_is_written_as_a_question_mark_and_counted() {
 }
 
 #[test]
+fn an_invisible_character_of_the_default_font_is_written_as_a_question_mark() {
+    // The soft hyphen ships in the default font; a byte order mark in the first cell would
+    // make the file start with one.
+    let mut font = asciitect_io::default_font();
+    assert!(font.by_char('\u{00AD}').is_some());
+    font.push(
+        Some('\u{FEFF}'),
+        vec![false; font.cell_w() as usize * font.cell_h() as usize],
+    )
+    .unwrap();
+    let mut doc = Document::new(3, 1, font).unwrap();
+    let (mark, hyphen, a) = (ink(&doc, '\u{FEFF}'), ink(&doc, '\u{00AD}'), ink(&doc, 'A'));
+    put(&mut doc, 0, 0, 0, 0, mark);
+    put(&mut doc, 0, 0, 1, 0, hyphen);
+    put(&mut doc, 0, 0, 2, 0, a);
+    let export = export_text(&doc, 0).unwrap();
+    assert_eq!(export.text, "??A\n");
+    assert_eq!(export.without_character, 2);
+}
+
+#[test]
 fn the_top_glyph_wins_and_a_background_hides_what_is_below() {
     let (font, _) = font();
     let mut doc = Document::new(3, 1, font).unwrap();
