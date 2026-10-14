@@ -551,6 +551,21 @@ mod tests {
     }
 
     #[test]
+    fn a_name_whose_every_version_is_taken_asks_for_another_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Full.asciifont"), "").unwrap();
+        for index in 2..=10000 {
+            std::fs::write(dir.path().join(format!("Full {index}.asciifont")), "").unwrap();
+        }
+        let font = asciitect_io::default_font();
+        assert_eq!(
+            save_library_font(dir.path(), "Full", &font),
+            Err("Choose a different name for this font.".into())
+        );
+        assert!(save_library_font(dir.path(), "Other", &font).is_ok());
+    }
+
+    #[test]
     fn invalid_files_do_not_replace_a_font_preview() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bad.asciifont");

@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
@@ -459,5 +459,229 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
             .get_by_label("Apply font")
             .accesskit_node()
             .is_disabled()
+    );
+}
+
+/// Answers the font panel's file dialogs: `None` is a cancelled dialog.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct FontPicker {
+    open: Option<std::path::PathBuf>,
+    import: Option<std::path::PathBuf>,
+    save: Option<std::path::PathBuf>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl asciitect_app::files::Picker for FontPicker {
+    fn open_project(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn save_project(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn save_png(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn open_font(&self) -> Option<std::path::PathBuf> {
+        self.open.clone()
+    }
+    fn import_font(&self) -> Option<std::path::PathBuf> {
+        self.import.clone()
+    }
+    fn save_font(&self, _: &str) -> Option<std::path::PathBuf> {
+        self.save.clone()
+    }
+}
+
+/// The font panel open on a window whose file dialogs answer with `picker`; conversions finish
+/// within a frame.
+#[cfg(not(target_arch = "wasm32"))]
+fn font_panel(picker: FontPicker) -> Window {
+    let mut window = window();
+    window.state_mut().picker = Box::new(picker);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    window
+}
+
+/// Asks the font panel to export the document's font.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_font(window: &mut Window) {
+    window.get_by_label("Save document font").click();
+    window.run();
+    window.get_by_label("Export .asciifont…").click();
+    window.run();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_outline_font_chosen_on_the_disk_is_converted_in_the_panel() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../asciitect_io/assets/Abel-Regular.ttf");
+    let mut window = font_panel(FontPicker {
+        import: Some(path),
+        ..FontPicker::default()
+    });
+    window.get_by_label("Import TTF / OTF…").click();
+    window.run();
+    window.get_by_label("Abel-Regular");
+    window.get_by_label("248 glyphs · 8 × 16 pixels");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_font_file_that_cannot_be_read_is_named_in_the_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = font_panel(FontPicker {
+        open: Some(dir.path().join("gone.asciifont")),
+        ..FontPicker::default()
+    });
+    let document = describe(&window.state().editor.session.doc().font);
+    window.get_by_label("Open .asciifont…").click();
+    window.run();
+    window.get_by_label_contains("gone.asciifont: ");
+    assert!(
+        window.query_by_label(&document).is_some(),
+        "the preview stays"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn changed_conversion_settings_apply_once_the_preview_is_updated() {
+    let mut window = font_panel(FontPicker::default());
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .import("Abel".into(), abel());
+    window.run();
+    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    window.get_by_value("8 px").focus();
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut window, [Event::Text("9".into())]);
+    window.key_press(Key::Enter);
+    window.run();
+    window.get_by_label("Update the preview to apply these settings.");
+    assert!(
+        window
+            .get_by_label("Apply font")
+            .accesskit_node()
+            .is_disabled(),
+        "the preview is of the old settings"
+    );
+    window.get_by_label("Update preview").click();
+    window.run();
+    window.get_by_label("248 glyphs · 9 × 16 pixels");
+    assert!(
+        window
+            .query_by_label("Update the preview to apply these settings.")
+            .is_none()
+    );
+    assert!(
+        !window
+            .get_by_label("Apply font")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_font_is_never_exported_over_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let named_as_project = dir.path().join("art.asciitect");
+    let mut window = font_panel(FontPicker {
+        save: Some(named_as_project.clone()),
+        ..FontPicker::default()
+    });
+    export_font(&mut window);
+    window.get_by_label("Refusing to overwrite a project with a font.");
+    assert!(!named_as_project.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_font_is_never_exported_over_the_open_project_under_another_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("art.asciitect");
+    let mut window = window();
+    window.state_mut().editor.save(&project).unwrap();
+    let saved = std::fs::read_to_string(&project).unwrap();
+    // Another name for the same file.
+    let link = dir.path().join("art.asciifont");
+    std::os::unix::fs::symlink(&project, &link).unwrap();
+    window.state_mut().picker = Box::new(FontPicker {
+        save: Some(link),
+        ..FontPicker::default()
+    });
+    window.get_by_label("Fonts…").click();
+    window.run();
+    export_font(&mut window);
+    window.get_by_label("Refusing to overwrite a project with a font.");
+    assert_eq!(std::fs::read_to_string(&project).unwrap(), saved);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_font_export_that_cannot_be_written_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("missing").join("mine.asciifont");
+    let mut window = font_panel(FontPicker {
+        save: Some(target.clone()),
+        ..FontPicker::default()
+    });
+    export_font(&mut window);
+    window.get_by_label_contains(&format!("{}: ", target.display()));
+    assert!(!target.exists());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_cancelled_font_export_writes_nothing_and_says_nothing() {
+    let mut window = font_panel(FontPicker::default());
+    export_font(&mut window);
+    assert!(window.query_by_label_contains("asciifont: ").is_none());
+    assert!(
+        window
+            .query_by_label("Refusing to overwrite a project with a font.")
+            .is_none()
+    );
+    window.get_by_label("Apply font");
+}
+
+#[test]
+fn a_new_glyph_cannot_take_a_character_the_font_has_and_cancel_adds_nothing() {
+    let mut window = window();
+    let count = window.state().editor.session.doc().font.glyphs().len();
+    window.get_by_label("New glyph").click();
+    window.run();
+    window
+        .get_by(|node| {
+            node.role() == eframe::egui::accesskit::Role::TextInput
+                && node.value().as_deref() == Some("")
+        })
+        .click();
+    window.run();
+    send(&mut window, [Event::Text("A".into())]);
+    window.get_by_label("Use one unassigned, printable character.");
+    assert!(
+        window
+            .get_by_label("Create glyph")
+            .accesskit_node()
+            .is_disabled()
+    );
+    window.get_by_label("Cancel").click();
+    window.run();
+    assert!(window.query_by_label("Create glyph").is_none(), "closed");
+    assert_eq!(
+        window.state().editor.session.doc().font.glyphs().len(),
+        count
     );
 }

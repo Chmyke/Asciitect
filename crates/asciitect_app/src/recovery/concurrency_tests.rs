@@ -178,3 +178,46 @@ fn saving_before_the_next_interval_cancels_in_flight_work() {
     check(&mut autosave, 2.0 * INTERVAL, &editor);
     assert!(!autosave.file.exists());
 }
+
+#[test]
+fn a_check_while_the_same_revision_is_being_written_schedules_nothing_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::new(dir.path().to_owned());
+    let editor = edited();
+    let gate = autosave.gate.clone();
+    let held_commit = gate.lock().unwrap();
+    autosave.tick(INTERVAL, &editor);
+    let worker_id = autosave.worker.as_ref().unwrap().handle.thread().id();
+    autosave.tick(2.0 * INTERVAL, &editor);
+    assert!(autosave.pending.is_none(), "nothing waits behind the write");
+    assert_eq!(
+        autosave.worker.as_ref().unwrap().handle.thread().id(),
+        worker_id
+    );
+    drop(held_commit);
+    settle(&mut autosave, 2.0 * INTERVAL, &editor);
+    let saved = read_project(&std::fs::read_to_string(&autosave.file).unwrap()).unwrap();
+    assert_eq!(&saved, editor.session.doc());
+}
+
+#[test]
+fn a_write_that_failed_for_a_document_since_saved_is_no_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::named(dir.path().to_owned(), "session-busy".to_owned());
+    // A folder where the backup goes: the write fails.
+    std::fs::create_dir(&autosave.file).unwrap();
+    let mut editor = edited();
+    autosave.tick(INTERVAL, &editor);
+    let deadline = Instant::now() + PATIENCE;
+    while !autosave.worker.as_ref().unwrap().handle.is_finished() {
+        assert!(Instant::now() < deadline, "backup worker did not finish");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    editor.mark_saved(dir.path().join("art.asciitect"));
+    autosave.tick(INTERVAL + 0.01, &editor);
+    assert!(autosave.worker.is_none());
+    assert!(
+        autosave.problem().is_none(),
+        "the failure was about a document since saved"
+    );
+}

@@ -144,6 +144,22 @@ mod tests {
     use asciitect_core::{Cell, ColorId, Document, Font, Ink};
 
     #[test]
+    fn a_frame_the_drawing_lacks_shows_why_instead_of_a_text() {
+        use egui_kittest::kittest::Queryable;
+        let doc = Document::new(2, 1, Font::new(1, 1).unwrap()).unwrap();
+        let dialog = super::TextExportDialog::new(&doc, 3);
+        assert!(!dialog.is_ready() && dialog.prepared_text().is_none());
+        let mut page = egui_kittest::Harness::builder().build_ui_state(
+            |ui, dialog: &mut super::TextExportDialog| dialog.show(ui),
+            dialog,
+        );
+        page.run();
+        let message = asciitect_io::export_text(&doc, 3).unwrap_err().to_string();
+        page.get_by_label(&message);
+        assert!(page.query_by_label_contains(" bytes").is_none());
+    }
+
+    #[test]
     fn lines_are_located_by_their_line_feed_alone() {
         let text = "a\r\n\nbc\n";
         let found: Vec<&str> = line_ranges(text).into_iter().map(|r| &text[r]).collect();

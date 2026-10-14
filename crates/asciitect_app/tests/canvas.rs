@@ -6,7 +6,7 @@ use asciitect_app::view::{self, MAX_ZOOM, MIN_ZOOM};
 use asciitect_core::{Document, Font, Tool};
 use common::*;
 use eframe::egui::{
-    Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2, vec2,
+    self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2, vec2,
 };
 use egui_kittest::kittest::Queryable;
 
@@ -277,4 +277,80 @@ fn space_does_not_pan_while_typing_text() {
     let pan = window.state().editor.view.pan;
     space_drag(&mut window, 8, 4);
     assert_eq!(window.state().editor.view.pan, pan);
+}
+
+/// The textures as the screen holds them, kept from every change the window sends.
+#[derive(Clone, Default)]
+struct Screen(
+    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<egui::TextureId, egui::ColorImage>>>,
+);
+
+impl egui_kittest::TestRenderer for Screen {
+    fn handle_delta(&mut self, delta: &mut egui::TexturesDelta) {
+        let mut textures = self.0.borrow_mut();
+        for (id, changes) in delta.set.drain() {
+            for change in changes {
+                let egui::ImageData::Color(image) = change.image;
+                match change.pos {
+                    None => {
+                        textures.insert(id, (*image).clone());
+                    }
+                    Some([left, top]) => {
+                        let texture = textures.get_mut(&id).expect("a patch of a known texture");
+                        for y in 0..image.height() {
+                            for x in 0..image.width() {
+                                texture[(left + x, top + y)] = image[(x, y)];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for id in delta.free.drain() {
+            textures.remove(&id);
+        }
+    }
+}
+
+impl Screen {
+    /// Whether the screen holds a texture with exactly the pixels of the frame on the canvas.
+    fn shows_the_frame(&self, window: &Window) -> bool {
+        let doc = window.state().editor.session.doc();
+        let frame = asciitect_render::render_frame(doc, 0, 1).unwrap();
+        let expected = egui::ColorImage::from_rgba_unmultiplied(
+            [frame.width as usize, frame.height as usize],
+            &frame.rgba,
+        );
+        self.0.borrow().values().any(|texture| *texture == expected)
+    }
+}
+
+#[test]
+fn a_glyph_edit_redraws_on_screen_every_far_apart_cell_that_uses_it() {
+    let screen = Screen::default();
+    let mut app = asciitect_app::App::new();
+    // Wider than a tile of 32 cells each way: the two uses are far apart.
+    app.editor = Editor::blank(70, 40).unwrap();
+    let mut window = egui_kittest::Harness::builder()
+        .with_size(vec2(1240.0, 820.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(60)
+        .renderer(screen.clone())
+        .build_ui_state(|ui, app: &mut asciitect_app::App| app.show(ui), app);
+    window.run();
+    click(&mut window, 0, 0);
+    click(&mut window, 69, 39);
+    assert!(screen.shows_the_frame(&window), "both cells drawn");
+    let before = window.state().editor.session.doc().font.clone();
+    let rect = window.get_by_label("Glyph pixels").rect();
+    let step = rect.width() / 8.0;
+    drag_points(
+        &mut window,
+        &[
+            rect.min + vec2(step * 0.5, step * 0.5),
+            rect.min + vec2(step * 7.5, step * 0.5),
+        ],
+    );
+    assert_ne!(window.state().editor.session.doc().font, before);
+    assert!(screen.shows_the_frame(&window), "both cells redrawn");
 }

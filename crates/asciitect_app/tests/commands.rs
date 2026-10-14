@@ -219,3 +219,47 @@ fn the_status_bar_shows_the_size_and_the_cell_under_the_pointer() {
     send(&mut window, [Event::PointerMoved(pos)]);
     window.get_by_label("3, 2");
 }
+
+#[test]
+fn the_zoom_out_button_zooms_out_one_step() {
+    let mut window = window();
+    let fitted = window.state().editor.view.zoom;
+    press(&mut window, "Zoom out");
+    let zoom = window.state().editor.view.zoom;
+    assert_eq!(zoom, asciitect_app::view::zoom_out(fitted));
+    assert!(zoom < fitted);
+}
+
+#[test]
+fn with_the_pointer_off_the_canvas_a_paste_lands_on_the_selection() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    key(&mut window, Key::M);
+    drag(&mut window, &[(2, 2), (3, 3)]);
+    send(&mut window, [Event::Copy]);
+    // Over the menu bar, far from any cell.
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(eframe::egui::pos2(4.0, 4.0)),
+            Event::Paste("x".into()),
+        ],
+    );
+    assert_eq!(window.state().editor.hover, None);
+    // One cell up and left of the selection, then placed.
+    key(&mut window, Key::ArrowLeft);
+    key(&mut window, Key::ArrowUp);
+    key(&mut window, Key::Enter);
+    assert_eq!(char_at(&window, 1, 1), Some('#'));
+    assert_eq!(char_at(&window, 2, 2), Some('#'));
+    assert_eq!(painted(&window), 2);
+}
+
+#[test]
+fn the_bar_over_the_canvas_names_the_chosen_tool() {
+    let mut window = window();
+    for (shortcut, name) in [(Key::I, "Picker"), (Key::M, "Selection")] {
+        key(&mut window, shortcut);
+        window.get_by_label(name);
+    }
+}

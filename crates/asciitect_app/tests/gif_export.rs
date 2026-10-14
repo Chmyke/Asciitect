@@ -541,3 +541,61 @@ fn closing_the_dialog_while_a_worker_runs_leaves_the_window_idle() {
     window.run_steps(3);
     assert!(window.state().dialog.is_none());
 }
+
+/// Answers every file dialog as cancelled.
+struct Nowhere;
+impl Picker for Nowhere {
+    fn open_project(&self) -> Option<PathBuf> {
+        None
+    }
+    fn save_project(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+    fn save_png(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// The export dialog on the GIF of `animation()`, prepared, its file dialog answered by `picker`.
+fn prepared_gif(picker: impl Picker + 'static) -> Window {
+    let mut app = App::new();
+    app.editor = Editor::new(animation());
+    app.picker = Box::new(picker);
+    let mut window = window_of(app);
+    window.state_mut().perform(Action::Export);
+    window.run();
+    window.get_by_label("GIF").click();
+    window.step();
+    window.step();
+    assert!(matches!(
+        &window.state().dialog,
+        Some(Dialog::Export {
+            format: asciitect_app::dialogs::ExportFormat::Gif,
+            ..
+        })
+    ));
+    wait_ready(&mut window);
+    window
+}
+
+#[test]
+fn a_cancelled_gif_export_closes_the_dialog_without_a_word() {
+    let mut window = prepared_gif(Nowhere);
+    window.get_by_label("Export").click();
+    window.step();
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_gif_export_that_cannot_be_written_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing").join("animation.gif");
+    let mut window = prepared_gif(Destination(path.clone()));
+    window.get_by_label("Export").click();
+    window.run();
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => assert!(message.contains("animation.gif"), "{message}"),
+        _ => panic!("expected an error dialog"),
+    }
+    assert!(!path.exists());
+}

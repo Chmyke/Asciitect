@@ -245,6 +245,114 @@ mod tests {
         );
     }
 
+    /// Three frames of one pixel, red, green then blue, each shown for 100 ms.
+    fn three_colors() -> asciitect_core::Document {
+        use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
+        let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+        doc.palette = Palette::from_colors(vec![
+            Rgb::new(255, 0, 0),
+            Rgb::new(0, 255, 0),
+            Rgb::new(0, 0, 255),
+        ]);
+        doc.add_frame(100);
+        doc.add_frame(100);
+        for frame in 0..3 {
+            let cell = Cell {
+                ink: None,
+                bg: Some(ColorId(frame as u32)),
+            };
+            doc.cel_mut(0, frame).unwrap().set(0, 0, cell);
+        }
+        doc
+    }
+
+    /// The preview of `doc` in a page of its own, on its first frame as the dialog shows it.
+    fn preview_page(
+        doc: &asciitect_core::Document,
+        looping: bool,
+    ) -> egui_kittest::Harness<'static, GifPreview> {
+        let options = asciitect_io::GifOptions { scale: 1, looping };
+        let encoded = asciitect_io::export_gif(doc, options).unwrap();
+        let mut playback = GifPlayback::new(std::sync::Arc::from(encoded.bytes)).unwrap();
+        playback.advance().unwrap();
+        let mut page = egui_kittest::Harness::builder()
+            .with_size(vec2(400.0, 300.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, preview: &mut GifPreview| preview.show(ui).unwrap(),
+                GifPreview::new(playback),
+            );
+        page.step();
+        page
+    }
+
+    fn shows(
+        page: &egui_kittest::Harness<'static, GifPreview>,
+        doc: &asciitect_core::Document,
+        frame: usize,
+    ) -> bool {
+        page.state().playback.image() == &asciitect_render::render_frame(doc, frame, 1).unwrap()
+    }
+
+    // The preview shows each frame for 6 steps of the page (100 ms at 60 frames a second).
+
+    #[test]
+    fn a_gif_that_does_not_loop_stops_on_its_last_frame_and_play_starts_it_over() {
+        use egui_kittest::kittest::Queryable;
+        let doc = three_colors();
+        let mut page = preview_page(&doc, false);
+        // Half a second: past the three frames.
+        page.run_steps(30);
+        assert!(shows(&page, &doc, 2));
+        page.get_by_label("Play").click();
+        page.step();
+        assert!(shows(&page, &doc, 0), "back to the first frame");
+        page.step();
+        page.get_by_label("Pause");
+        page.run_steps(9);
+        assert!(shows(&page, &doc, 1), "and playing again");
+    }
+
+    #[test]
+    fn pause_holds_the_frame_and_play_goes_on_where_it_stopped() {
+        use egui_kittest::kittest::Queryable;
+        let doc = three_colors();
+        let mut page = preview_page(&doc, true);
+        page.get_by_label("Pause").click();
+        page.step();
+        let held = (0..3).find(|&frame| shows(&page, &doc, frame)).unwrap();
+        // Two seconds: playing, it would have gone round the animation many times.
+        page.run_steps(120);
+        assert!(shows(&page, &doc, held), "held on its frame");
+        page.get_by_label("Play").click();
+        page.step();
+        let mut steps = 0;
+        while shows(&page, &doc, held) {
+            assert!(steps < 60, "it does not play again");
+            page.step();
+            steps += 1;
+        }
+        assert!(
+            shows(&page, &doc, (held + 1) % 3),
+            "the next frame, none skipped to catch up with the pause"
+        );
+        assert!(steps <= 6, "no more than the frame's time: {steps} steps");
+    }
+
+    #[test]
+    fn restart_goes_back_to_the_first_frame() {
+        use egui_kittest::kittest::Queryable;
+        let doc = three_colors();
+        let mut page = preview_page(&doc, true);
+        page.run_steps(5);
+        assert!(shows(&page, &doc, 1));
+        page.get_by_label("Restart").click();
+        page.step();
+        assert!(shows(&page, &doc, 0));
+        page.step();
+        page.get_by_label("Pause");
+    }
+
     #[test]
     fn a_native_preview_uploads_only_the_visible_pixels_of_a_wide_gif() {
         let mut image = asciitect_render::Image {

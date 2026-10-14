@@ -148,3 +148,15 @@ fn saving_and_exporting_confirm_the_floating_cells() {
         "the exported pixels include the confirmed placement"
     );
 }
+
+#[test]
+fn the_apply_button_places_a_floating_paste() {
+    let mut window = floating_window();
+    window
+        .get_by_role_and_label(Role::Button, "Apply · Enter")
+        .click();
+    window.run();
+    assert!(!window.state().editor.session.has_floating_selection());
+    assert_eq!(char_at(&window, 2, 1), Some('#'));
+    assert_eq!(painted(&window), 2);
+}

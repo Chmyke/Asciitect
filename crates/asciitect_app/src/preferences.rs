@@ -565,6 +565,19 @@ mod tests {
         assert_eq!(file.parent(), recovery.parent());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn this_users_file_sits_next_to_this_users_recovery_folder() {
+        let folder_of = |path: PathBuf| path.parent().map(Path::to_path_buf);
+        assert_eq!(
+            file().and_then(folder_of),
+            crate::recovery::recovery_dir().and_then(folder_of)
+        );
+        if let Some(file) = file() {
+            assert_eq!(file.file_name().unwrap(), "preferences.txt");
+        }
+    }
+
     /// A store in memory: every write it was asked for, and whether it takes them.
     struct Memory {
         asked: std::rc::Rc<std::cell::RefCell<Vec<String>>>,

@@ -54,3 +54,21 @@ fn home_end_and_vertical_arrows_navigate_existing_text() {
     send(&mut window, [Event::Text("Z".into())]);
     assert_eq!(char_at(&window, 2, 2), Some('Z'));
 }
+
+#[test]
+fn backspace_erases_the_letter_before_the_cursor_and_the_right_arrow_steps_over_one() {
+    let mut window = window();
+    window.key_press(Key::T);
+    window.run();
+    click(&mut window, 2, 1);
+    send(&mut window, [Event::Text("AB".into())]);
+    window.key_press(Key::Backspace);
+    window.run();
+    assert_eq!(char_at(&window, 3, 1), None, "B is gone");
+    window.key_press(Key::ArrowLeft);
+    window.key_press(Key::ArrowRight);
+    window.run();
+    send(&mut window, [Event::Text("C".into())]);
+    assert_eq!(char_at(&window, 2, 1), Some('A'));
+    assert_eq!(char_at(&window, 3, 1), Some('C'));
+}

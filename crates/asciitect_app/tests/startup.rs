@@ -221,3 +221,18 @@ fn the_installer_sample_is_a_project_this_version_opens() {
         panic!("{message}");
     }
 }
+
+#[test]
+fn the_window_eframe_runs_draws_the_editor() {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = egui_kittest::Harness::builder()
+        .with_size(eframe::egui::vec2(1240.0, 820.0))
+        .build_ui_state(
+            |ui, app: &mut App| eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest()),
+            app,
+        );
+    window.run();
+    window.get_by_label("Canvas");
+    window.get_by_label("16 × 8 cells");
+}

@@ -302,6 +302,52 @@ mod tests {
         assert_eq!(brush_composite(&session, 0, 0), (None, Some(free)));
     }
 
+    /// A drawing of two layers: on the lower one, cell (0, 0) has background color 2.
+    fn over_a_colored_cell() -> Session {
+        let mut doc = Document::new(2, 1, default_font()).unwrap();
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(2)),
+            },
+        );
+        let top = doc.add_layer("Top");
+        let mut session = Session::new(doc);
+        session.set_layer(top);
+        session.clear_background();
+        session
+    }
+
+    #[test]
+    fn a_hidden_layer_does_not_show_under_the_brush() {
+        let mut session = over_a_colored_cell();
+        let below = session.doc().palette.get(ColorId(2));
+        assert_eq!(
+            brush_composite(&session, 0, 0).1,
+            below,
+            "visible, it shows"
+        );
+        session.set_layer(0);
+        let mut lower = session.doc().layers()[0].clone();
+        lower.visible = false;
+        session.update_layer(lower);
+        session.set_layer(1);
+        assert_eq!(brush_composite(&session, 0, 0).1, None);
+    }
+
+    #[test]
+    fn the_eraser_shows_what_lies_under_the_cell_it_clears() {
+        let mut session = over_a_colored_cell();
+        session.set_free_color(Well::Background, Rgb::new(1, 9, 7));
+        session.tool = Tool::Eraser;
+        assert_eq!(
+            brush_composite(&session, 0, 0),
+            (None, session.doc().palette.get(ColorId(2)))
+        );
+    }
+
     #[test]
     fn on_the_desktop_every_hint_reads_as_it_always_did() {
         let desktop = Keyboard::DESKTOP;

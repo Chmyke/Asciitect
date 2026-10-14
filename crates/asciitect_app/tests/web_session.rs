@@ -246,3 +246,16 @@ fn a_new_request_drops_an_arrival_nobody_took() {
     }
     assert_eq!(browser.take_arrival(), None);
 }
+
+#[test]
+fn the_settings_store_of_a_page_reads_what_the_page_keeps_and_nothing_when_refused() {
+    use asciitect_app::browser::BrowserStore;
+    use asciitect_app::preferences::PreferencesStore;
+    let browser = FakeBrowser::new();
+    let store = BrowserStore(browser.clone());
+    assert_eq!(store.read(), None, "nothing kept yet");
+    assert!(store.write(STORED));
+    assert_eq!(store.read().as_deref(), Some(STORED));
+    browser.memory_refused.set(true);
+    assert_eq!(store.read(), None);
+}

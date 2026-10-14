@@ -31,3 +31,12 @@ fn nonloop_stops_on_last_frame_and_zero_delays_are_bounded() {
     p.stop();
     assert!(p.advance(10.0, &frames, true).is_none());
 }
+
+#[test]
+fn an_animation_without_frames_stops_playing_and_shows_nothing() {
+    let frames = [Frame { duration_ms: 100 }];
+    let mut p = Playback::default();
+    p.start(0.0, 0, &frames);
+    assert!(p.advance(0.05, &[], true).is_none());
+    assert!(!p.is_playing());
+}

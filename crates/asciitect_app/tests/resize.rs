@@ -356,3 +356,25 @@ fn the_handles_are_inert_while_the_size_panel_is_open() {
     window.run();
     assert_eq!(handles_shown(&window), 8, "they are back once it closes");
 }
+
+#[test]
+fn each_handle_shows_the_resize_cursor_of_its_direction() {
+    use eframe::egui::CursorIcon;
+    let mut window = roomy();
+    for (handle, cursor) in [
+        (Handle::Left, CursorIcon::ResizeHorizontal),
+        (Handle::Bottom, CursorIcon::ResizeVertical),
+        (Handle::TopLeft, CursorIcon::ResizeNwSe),
+        (Handle::BottomRight, CursorIcon::ResizeNwSe),
+        (Handle::TopRight, CursorIcon::ResizeNeSw),
+        (Handle::BottomLeft, CursorIcon::ResizeNeSw),
+    ] {
+        let at = handle_center(&window, handle);
+        send(&mut window, [Event::PointerMoved(at)]);
+        assert_eq!(
+            window.output().platform_output.cursor_icon,
+            cursor,
+            "{handle:?}"
+        );
+    }
+}

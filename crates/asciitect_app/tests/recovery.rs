@@ -250,3 +250,25 @@ fn closing_right_after_saving_leaves_no_backup() {
     );
     assert!(files(dir.path()).is_empty());
 }
+
+#[test]
+fn a_backup_that_cannot_be_discarded_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    crashed_run(dir.path(), "session-stuck");
+    let mut window = window_of(App::new().with_recovery(dir.path().to_owned()));
+    // Something took the backup's place since it was offered.
+    let stuck = dir.path().join("session-stuck.asciitect");
+    std::fs::remove_file(&stuck).unwrap();
+    std::fs::create_dir(&stuck).unwrap();
+    press(&mut window, "Discard backups");
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => {
+            assert!(
+                message.starts_with("Could not remove a backup: "),
+                "{message}"
+            );
+        }
+        _ => panic!("expected an error dialog"),
+    }
+    assert!(stuck.exists());
+}

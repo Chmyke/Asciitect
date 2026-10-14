@@ -276,3 +276,56 @@ fn the_data_folder_follows_the_system_conventions() {
     assert_eq!(data_dir(vars), Some(expected));
     assert_eq!(data_dir(|_| None), None);
 }
+
+#[test]
+fn only_a_backup_of_this_folder_can_be_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut autosave = Autosave::named(dir.path().to_owned(), "session-here".to_owned());
+    let stranger = elsewhere.path().join("session-stranger.asciitect");
+    std::fs::write(&stranger, write_project_of(&edited())).unwrap();
+    let Err(error) = autosave.recover(&stranger) else {
+        panic!("a stranger's file was recovered");
+    };
+    assert!(error.contains("not an earlier backup"), "{error}");
+    assert!(stranger.exists(), "a file of another folder is left alone");
+}
+
+fn write_project_of(editor: &Editor) -> String {
+    asciitect_io::write_project(editor.session.doc())
+}
+
+#[test]
+fn a_folder_that_could_not_be_claimed_is_no_problem_while_nothing_needs_a_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("not-a-folder");
+    std::fs::write(&blocked, "x").unwrap();
+    let mut autosave = Autosave::named(blocked, "session-blocked".to_owned());
+    assert!(autosave.problem().is_some(), "the claim failed");
+    check(&mut autosave, INTERVAL, &Editor::blank(4, 3).unwrap());
+    assert!(autosave.problem().is_none());
+}
+
+#[test]
+fn recovering_claims_this_runs_backup_when_the_launch_could_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("recovery");
+    std::fs::write(&folder, "in the way at launch").unwrap();
+    let mut autosave = Autosave::named(folder.clone(), "session-next".to_owned());
+    assert!(autosave.problem().is_some(), "the claim failed");
+    std::fs::remove_file(&folder).unwrap();
+    let editor = edited();
+    Recovery::new(&folder)
+        .store("session-crashed", &write_project_of(&editor))
+        .unwrap();
+    let recovered = autosave
+        .recover(&folder.join("session-crashed.asciitect"))
+        .unwrap();
+    assert_eq!(recovered.session.doc(), editor.session.doc());
+    assert_eq!(
+        backups(&folder),
+        vec![folder.join("session-next.asciitect")]
+    );
+    let other = Autosave::named(folder.clone(), "session-other".to_owned());
+    assert!(other.leftovers().is_empty(), "this run owns its backup now");
+}

@@ -416,6 +416,17 @@ mod tests {
     }
 
     #[test]
+    fn a_preparation_asked_for_a_step_after_its_result_refuses() {
+        let job = GifJob::new(std::sync::Arc::new(animation()), settings(1, true)).unwrap();
+        let mut prepare = Prepare::new(job);
+        while !matches!(prepare.step(), Ok(Step::Done { .. })) {}
+        assert_eq!(
+            prepare.step().err().as_deref(),
+            Some("GIF preparation already finished")
+        );
+    }
+
+    #[test]
     fn changing_settings_and_returning_to_the_original_cannot_publish_stale_work() {
         let doc = Document::new(2, 1, asciitect_core::Font::new(1, 1).unwrap()).unwrap();
         let mut dialog = GifExportDialog::new(&doc);

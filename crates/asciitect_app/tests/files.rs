@@ -195,12 +195,44 @@ fn a_cancelled_save_does_not_go_on() {
     click(&mut window, 2, 2);
     press(&mut window, "New");
     answer_with(&mut window, Answers::default());
-    press(&mut window, "Save");
+    press(&mut window, "Save changes");
     assert!(
         window.state().dialog.is_none(),
         "nothing was saved, nothing replaced"
     );
     assert_eq!(painted(&window), 1);
+    assert!(window.state().editor.is_modified());
+}
+
+#[test]
+fn a_cancelled_png_export_closes_the_dialog_without_a_word() {
+    let mut window = window();
+    answer_with(&mut window, Answers::default());
+    click(&mut window, 2, 2);
+    press(&mut window, "Export…");
+    press(&mut window, "Export");
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_png_export_that_cannot_be_written_names_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("missing").join("frame.png");
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(png.clone()),
+            ..Answers::default()
+        },
+    );
+    press(&mut window, "Export…");
+    press(&mut window, "Export");
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => assert!(message.contains("frame.png"), "{message}"),
+        _ => panic!("expected an error dialog"),
+    }
+    assert!(!png.exists());
 }
 
 #[test]
@@ -414,4 +446,18 @@ fn opening_over_unsaved_changes_asks_then_opens_the_chosen_file() {
     let editor = &window.state().editor;
     assert_eq!(editor.session.doc(), other.session.doc());
     assert_eq!(editor.path.as_deref(), Some(path.as_path()));
+}
+
+#[test]
+fn cancelling_the_new_document_dialog_keeps_the_drawing() {
+    let mut window = window();
+    press(&mut window, "New");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::NewDocument { .. }
+    )));
+    press(&mut window, "Cancel");
+    assert!(window.state().dialog.is_none());
+    let doc = window.state().editor.session.doc();
+    assert_eq!((doc.cols(), doc.rows()), (16, 8));
 }

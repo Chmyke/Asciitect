@@ -323,3 +323,16 @@ fn saving_puts_a_floating_selection_down_first() {
     let cells = saved.cel(0, 0).unwrap().cells();
     assert_eq!(cells.iter().filter(|cell| !cell.is_empty()).count(), 2);
 }
+
+#[test]
+fn the_download_button_downloads_the_drawing_under_the_typed_name() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    type_text(&mut window, "castle");
+    press(&mut window, "Download");
+    assert_eq!(browser.download_names(), ["castle.asciitect"]);
+    assert!(window.state().dialog.is_none());
+    assert!(!window.state().editor.is_modified());
+}
