@@ -136,6 +136,11 @@ fn an_argument_that_is_not_unicode_is_an_error_not_a_crash() {
         "{}",
         stderr(&output)
     );
+    assert!(
+        stderr(&output).contains("not valid Unicode"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
