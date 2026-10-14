@@ -268,8 +268,7 @@ impl Session {
         match self.tool {
             Tool::Pencil => {
                 self.history.begin_group();
-                let cell = self.brush_cell();
-                self.paint(&[point], cell);
+                self.paint_brush(&[point]);
             }
             Tool::Eraser => {
                 self.history.begin_group();
@@ -306,10 +305,7 @@ impl Session {
         };
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
-            Tool::Pencil => {
-                let cell = self.brush_cell();
-                self.paint(&line_cells(previous, point), cell);
-            }
+            Tool::Pencil => self.paint_brush(&line_cells(previous, point)),
             Tool::Eraser => self.paint(&line_cells(previous, point), Cell::EMPTY),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
@@ -342,14 +338,8 @@ impl Session {
         };
         match drag.tool {
             Tool::Pencil | Tool::Eraser => self.history.end_group(),
-            Tool::Line => {
-                let cell = self.brush_cell();
-                self.paint(&line_cells(drag.start, point), cell);
-            }
-            Tool::Rect => {
-                let cell = self.brush_cell();
-                self.paint(&rect_cells(drag.start, point), cell);
-            }
+            Tool::Line => self.paint_brush(&line_cells(drag.start, point)),
+            Tool::Rect => self.paint_brush(&rect_cells(drag.start, point)),
             Tool::Select => {
                 if drag.moving {
                     self.offset_floating(point.0 - drag.last.0, point.1 - drag.last.1);
@@ -518,6 +508,19 @@ impl Session {
 
     fn paint(&mut self, points: &[(i32, i32)], cell: Cell) {
         self.write(points.iter().map(|&(x, y)| (x, y, cell)));
+    }
+
+    /// Paints with the brush. Its free colors join the palette only when a point is on the
+    /// canvas: a stroke that misses it changes nothing.
+    fn paint_brush(&mut self, points: &[(i32, i32)]) {
+        let on_canvas = self
+            .doc
+            .cel(self.layer, self.frame)
+            .is_some_and(|grid| points.iter().any(|&(x, y)| grid.in_bounds(x, y)));
+        if on_canvas {
+            let cell = self.brush_cell();
+            self.paint(points, cell);
+        }
     }
 
     fn can_fill(&self, point: (i32, i32)) -> bool {

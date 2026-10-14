@@ -271,6 +271,29 @@ mod tests {
     }
 
     #[test]
+    fn a_stroke_that_misses_the_canvas_takes_no_free_color_into_the_palette() {
+        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill] {
+            let mut s = session();
+            let before = colors(&s);
+            let (revision, state) = (s.revision(), s.state_id());
+            s.tool = tool;
+            s.set_free_color(Well::Glyph, RED);
+            s.set_free_color(Well::Background, TEAL);
+            s.pointer_down(-5, -5);
+            s.pointer_drag(-6, -1);
+            s.pointer_up(-3, -9);
+            assert_eq!(colors(&s), before, "{tool:?}");
+            assert_eq!((s.revision(), s.state_id()), (revision, state), "{tool:?}");
+            assert_eq!(s.brush_rgb(Well::Glyph), Some(RED), "{tool:?}");
+            // A stroke on the canvas still takes them.
+            s.pointer_down(1, 1);
+            s.pointer_drag(3, 1);
+            s.pointer_up(3, 1);
+            assert_eq!(colors(&s), before + 2, "{tool:?}");
+        }
+    }
+
+    #[test]
     fn a_free_glyph_color_waits_while_no_glyph_is_painted() {
         let mut s = session();
         let before = colors(&s);
