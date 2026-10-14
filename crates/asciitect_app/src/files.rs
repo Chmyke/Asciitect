@@ -3,13 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use asciitect_io::{export_png, read_project, save_atomic, save_bytes_atomic, write_project};
+use asciitect_io::{save_atomic, save_bytes_atomic};
 
 use crate::editor::Editor;
-
-pub const PROJECT_EXTENSION: &str = "asciitect";
-pub const PNG_EXTENSION: &str = "png";
-pub const TEXT_EXTENSION: &str = "txt";
+pub use crate::exchange::{PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION};
 
 /// Where files are chosen. The desktop asks with system dialogs; tests answer directly.
 pub trait Picker {
@@ -180,16 +177,14 @@ impl Editor {
     /// Reads a project. A file that cannot be read leaves nothing changed.
     pub fn open(path: &Path) -> Result<Editor, String> {
         let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;
-        let doc = read_project(&text).map_err(|e| about(path, e))?;
-        let mut editor = Editor::new(doc);
+        let mut editor = Editor::from_text(&path.display().to_string(), &text)?;
         editor.mark_saved(path.to_owned());
         Ok(editor)
     }
 
     /// Writes the project; the previous file stays whole if writing fails.
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
-        self.session.finish_glyph_stroke();
-        let text = write_project(self.session.doc());
+        let text = self.project_text();
         save_atomic(path, &text).map_err(|e| about(path, e))?;
         self.mark_saved(path.to_owned());
         Ok(())
@@ -202,8 +197,7 @@ impl Editor {
 
     /// Writes the current frame as a PNG.
     pub fn export_png(&self, path: &Path, scale: u32) -> Result<(), String> {
-        let doc = self.session.doc();
-        let png = export_png(doc, self.session.frame(), scale).map_err(|e| e.to_string())?;
+        let png = self.png_bytes(scale)?;
         self.write_export(path, &png)
     }
 }
@@ -211,6 +205,7 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use asciitect_io::export_png;
 
     #[test]
     fn a_saved_project_opens_as_the_same_document() {

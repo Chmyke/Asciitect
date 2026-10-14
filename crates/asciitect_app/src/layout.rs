@@ -25,13 +25,16 @@ pub const MIN_CANVAS_WIDTH: f32 = 320.0;
 /// The smallest window: the side panels and a usable canvas.
 pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
 
+/// Height the timeline starts with, in points.
+pub const DEFAULT_TIMELINE_HEIGHT: f32 = 210.0;
+
 /// The timeline's height in points, as the person last left it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimelineHeight(pub f32);
 
 impl Default for TimelineHeight {
     fn default() -> Self {
-        Self(crate::preferences::DEFAULT_TIMELINE_HEIGHT)
+        Self(DEFAULT_TIMELINE_HEIGHT)
     }
 }
 

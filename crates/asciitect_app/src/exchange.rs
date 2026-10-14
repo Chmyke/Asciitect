@@ -1,0 +1,100 @@
+//! The document as bytes and text, with no disk. The desktop's files and the browser's
+//! downloads both go through these functions, so both write the same bytes and word their
+//! errors the same way.
+
+use asciitect_io::{export_png, read_project, write_project};
+
+use crate::editor::Editor;
+
+pub const PROJECT_EXTENSION: &str = "asciitect";
+pub const PNG_EXTENSION: &str = "png";
+pub const TEXT_EXTENSION: &str = "txt";
+
+/// The message of a file that cannot be read as text, as the desktop's own file read words it.
+const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+
+impl Editor {
+    /// Reads a project from its text; `name` is the file it came from and starts any error
+    /// message. The editor has no file yet: the caller decides what to call it.
+    pub fn from_text(name: &str, text: &str) -> Result<Editor, String> {
+        let doc = read_project(text).map_err(|error| format!("{name}: {error}"))?;
+        Ok(Editor::new(doc))
+    }
+
+    /// Reads a project from the bytes of a file, as `from_text` does.
+    pub fn from_bytes(name: &str, bytes: &[u8]) -> Result<Editor, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| format!("{name}: {NOT_UTF8}"))?;
+        Self::from_text(name, text)
+    }
+
+    /// The text of the project file, with a glyph stroke in progress finished first.
+    pub fn project_text(&mut self) -> String {
+        self.session.finish_glyph_stroke();
+        write_project(self.session.doc())
+    }
+
+    /// The current frame as the bytes of a PNG file.
+    pub fn png_bytes(&self, scale: u32) -> Result<Vec<u8>, String> {
+        export_png(self.session.doc(), self.session.frame(), scale).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn drawn() -> Editor {
+        let mut editor = Editor::blank(6, 3).unwrap();
+        editor.session.pointer_down(2, 1);
+        editor.session.pointer_up(2, 1);
+        editor
+    }
+
+    #[test]
+    fn a_project_text_reads_back_as_the_same_document_with_nothing_to_save() {
+        let mut editor = drawn();
+        let text = editor.project_text();
+        assert_eq!(text, write_project(editor.session.doc()));
+        let read = Editor::from_text("art.asciitect", &text).unwrap();
+        assert_eq!(read.session.doc(), editor.session.doc());
+        assert!(!read.is_modified());
+        assert_eq!(read.path, None, "the caller names the editor");
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_project_gives_a_message_with_the_name_and_the_line() {
+        let error = Editor::from_text("notes.asciitect", "hello\n")
+            .err()
+            .unwrap();
+        assert!(error.starts_with("notes.asciitect: "), "{error}");
+        assert!(error.contains("line 1"), "{error}");
+    }
+
+    #[test]
+    fn bytes_that_are_not_text_give_the_message_of_the_desktop_file_read() {
+        let bytes = [0x61, 0xff, 0xfe];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bin.asciitect");
+        std::fs::write(&path, bytes).unwrap();
+        let desktop = Editor::open(&path).err().unwrap();
+        let here = Editor::from_bytes("bin.asciitect", &bytes).err().unwrap();
+        assert_eq!(desktop, format!("{}: {NOT_UTF8}", path.display()));
+        assert_eq!(here, "bin.asciitect: stream did not contain valid UTF-8");
+        let text = write_project(drawn().session.doc());
+        assert_eq!(
+            Editor::from_bytes("art", text.as_bytes())
+                .unwrap()
+                .session
+                .doc(),
+            drawn().session.doc()
+        );
+    }
+
+    #[test]
+    fn png_bytes_are_those_of_the_png_export() {
+        let editor = drawn();
+        let expected = export_png(editor.session.doc(), 0, 3).unwrap();
+        assert_eq!(editor.png_bytes(3).unwrap(), expected);
+        assert!(editor.png_bytes(0).is_err(), "the scale limits still apply");
+    }
+}

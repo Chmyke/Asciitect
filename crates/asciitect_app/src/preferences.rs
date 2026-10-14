@@ -4,17 +4,20 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use crate::dialogs::ExportFormat;
+use crate::dialogs::{ExportFormat, ExportSettings};
+pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
+
+/// Seconds without a change before the settings are stored: a window being dragged is not
+/// stored sixty times a second.
+pub const SETTLE_SECONDS: f64 = 1.0;
 
 /// First line of the file. A newer version is read as if the file were absent.
 const HEADER: &str = "asciitect-preferences 1";
 
 /// Window size of a first launch, in points.
 pub const DEFAULT_WINDOW_SIZE: [f32; 2] = [1240.0, 820.0];
-
-/// Height the timeline starts with, in points.
-pub const DEFAULT_TIMELINE_HEIGHT: f32 = 210.0;
 
 /// Where the window was last seen, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +47,7 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
+        let export = ExportSettings::default();
         Self {
             window: None,
             grid: false,
@@ -53,9 +57,9 @@ impl Default for Preferences {
             animation_tab: false,
             timeline_height: DEFAULT_TIMELINE_HEIGHT,
             last_dir: None,
-            export_format: ExportFormat::Png,
-            export_scale: 4,
-            export_loop: true,
+            export_format: export.format,
+            export_scale: export.scale,
+            export_loop: export.looping,
         }
     }
 }
@@ -226,6 +230,83 @@ fn format_of(value: &str) -> Option<ExportFormat> {
     }
 }
 
+/// Where the text of the settings is kept between launches: a file on the desktop, the page's
+/// memory in the browser.
+pub trait PreferencesStore {
+    /// The stored text, when something readable is stored.
+    fn read(&self) -> Option<String>;
+    /// Keeps `text`. Returns false when it could not be kept.
+    fn write(&self, text: &str) -> bool;
+}
+
+/// The preferences file of the desktop.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct FileStore(PathBuf);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FileStore {
+    pub fn new(path: PathBuf) -> Self {
+        Self(path)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreferencesStore for FileStore {
+    fn read(&self) -> Option<String> {
+        std::fs::read_to_string(&self.0).ok()
+    }
+
+    fn write(&self, text: &str) -> bool {
+        write_text(&self.0, text).is_ok()
+    }
+}
+
+/// The settings as the window last showed them, and the wait before they are stored once they
+/// stop changing. It owns no disk: the store behind it is a file or the browser's memory.
+pub struct Keeper {
+    seen: Preferences,
+    /// When the settings last changed, if they are not stored yet, in seconds of the interface
+    /// clock.
+    changed_at: Option<f64>,
+    store: Option<Box<dyn PreferencesStore>>,
+}
+
+impl Keeper {
+    /// Starts from `seen`, which is taken as already stored.
+    pub fn new(seen: Preferences, store: Option<Box<dyn PreferencesStore>>) -> Self {
+        Self {
+            seen,
+            changed_at: None,
+            store,
+        }
+    }
+
+    /// The settings last applied or stored, to compare the next ones with.
+    pub fn seen(&self) -> &Preferences {
+        &self.seen
+    }
+
+    /// Looks at the settings `current` at time `now`. They are stored a second after they last
+    /// changed, and at once when `closing`. A store that fails is tried again at the next
+    /// change: nobody is interrupted for a convenience. Returns how long to wait before looking
+    /// again while a change is waiting to be stored.
+    pub fn note(&mut self, now: f64, current: Preferences, closing: bool) -> Option<Duration> {
+        if current != self.seen {
+            self.seen = current;
+            self.changed_at = Some(now);
+        }
+        let changed_at = self.changed_at?;
+        if now - changed_at < SETTLE_SECONDS && !closing {
+            return Some(Duration::from_secs_f64(SETTLE_SECONDS));
+        }
+        self.changed_at = None;
+        if let Some(store) = &self.store {
+            store.write(&self.seen.to_text());
+        }
+        None
+    }
+}
+
 /// The preferences file of this user, next to the recovery folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn file() -> Option<PathBuf> {
@@ -241,7 +322,8 @@ fn file_in(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
 /// The settings stored at `path`; the defaults when there is no readable file.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load(path: &Path) -> Preferences {
-    std::fs::read_to_string(path)
+    FileStore::new(path.to_owned())
+        .read()
         .map(|text| Preferences::from_text(&text))
         .unwrap_or_default()
 }
@@ -249,10 +331,16 @@ pub fn load(path: &Path) -> Preferences {
 /// Stores `prefs` at `path` through a temporary file, creating the folder if needed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn store(path: &Path, prefs: &Preferences) -> std::io::Result<()> {
+    write_text(path, &prefs.to_text())
+}
+
+/// Writes `text` at `path` through a temporary file, creating the folder if needed.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    asciitect_io::save_atomic(path, &prefs.to_text())
+    asciitect_io::save_atomic(path, text)
 }
 
 #[cfg(test)]
@@ -457,5 +545,137 @@ mod tests {
         .unwrap()
         .join("recovery");
         assert_eq!(file.parent(), recovery.parent());
+    }
+
+    /// A store in memory: every write it was asked for, and whether it takes them.
+    struct Memory {
+        asked: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+        refuses: bool,
+    }
+
+    impl PreferencesStore for Memory {
+        fn read(&self) -> Option<String> {
+            None
+        }
+
+        fn write(&self, text: &str) -> bool {
+            self.asked.borrow_mut().push(text.to_owned());
+            !self.refuses
+        }
+    }
+
+    fn keeper_with_memory(refuses: bool) -> (Keeper, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+        let asked = std::rc::Rc::default();
+        let store = Memory {
+            asked: std::rc::Rc::clone(&asked),
+            refuses,
+        };
+        (
+            Keeper::new(Preferences::default(), Some(Box::new(store))),
+            asked,
+        )
+    }
+
+    fn with_grid(grid: bool) -> Preferences {
+        Preferences {
+            grid,
+            ..Preferences::default()
+        }
+    }
+
+    #[test]
+    fn settings_that_do_not_change_are_never_stored() {
+        let (mut keeper, asked) = keeper_with_memory(false);
+        for now in [0.0, 1.0, 50.0] {
+            assert_eq!(keeper.note(now, Preferences::default(), false), None);
+        }
+        assert!(asked.borrow().is_empty());
+        assert_eq!(keeper.seen(), &Preferences::default());
+    }
+
+    #[test]
+    fn a_change_is_stored_a_second_after_the_last_change_and_not_before() {
+        let (mut keeper, asked) = keeper_with_memory(false);
+        let wait = Some(Duration::from_secs_f64(SETTLE_SECONDS));
+        assert_eq!(keeper.note(10.0, with_grid(true), false), wait);
+        // Another change restarts the wait: it counts from this one, not from the first.
+        let moved = Preferences {
+            timeline_height: 300.0,
+            ..with_grid(true)
+        };
+        assert_eq!(keeper.note(10.9, moved.clone(), false), wait);
+        assert_eq!(keeper.note(11.5, moved.clone(), false), wait);
+        assert!(asked.borrow().is_empty(), "0.6 s after the last change");
+        assert_eq!(keeper.note(11.9, moved.clone(), false), None);
+        assert_eq!(*asked.borrow(), [moved.to_text()]);
+        // Stored once: nothing more is written while the settings stay as they are.
+        assert_eq!(keeper.note(30.0, moved, false), None);
+        assert_eq!(asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn closing_stores_a_waiting_change_at_once() {
+        let (mut keeper, asked) = keeper_with_memory(false);
+        assert_eq!(keeper.note(5.0, with_grid(true), true), None);
+        assert_eq!(*asked.borrow(), [with_grid(true).to_text()]);
+    }
+
+    #[test]
+    fn a_refused_write_is_tried_again_at_the_next_change_and_not_before() {
+        let (mut keeper, asked) = keeper_with_memory(true);
+        keeper.note(0.0, with_grid(true), false);
+        assert_eq!(keeper.note(2.0, with_grid(true), false), None);
+        assert_eq!(asked.borrow().len(), 1, "tried once");
+        assert_eq!(keeper.note(9.0, with_grid(true), false), None);
+        assert_eq!(asked.borrow().len(), 1, "not tried again with nothing new");
+        keeper.note(10.0, with_grid(false), false);
+        keeper.note(12.0, with_grid(false), false);
+        assert_eq!(asked.borrow().len(), 2, "tried again after a new change");
+    }
+
+    #[test]
+    fn without_a_store_a_change_waits_its_second_and_then_is_forgotten() {
+        let mut keeper = Keeper::new(Preferences::default(), None);
+        assert!(keeper.note(0.0, with_grid(true), false).is_some());
+        assert_eq!(keeper.note(2.0, with_grid(true), false), None);
+        assert_eq!(keeper.note(3.0, with_grid(true), false), None);
+        assert_eq!(keeper.seen(), &with_grid(true));
+    }
+
+    #[test]
+    fn the_default_export_settings_are_those_of_the_export_dialog() {
+        let defaults = Preferences::default();
+        let dialog = ExportSettings::default();
+        assert_eq!(defaults.export_format, dialog.format);
+        assert_eq!(defaults.export_scale, dialog.scale);
+        assert_eq!(defaults.export_loop, dialog.looping);
+        assert_eq!(
+            defaults.to_text(),
+            "asciitect-preferences 1\n\
+             grid 0\n\
+             transparency 0\n\
+             onion 0\n\
+             looping 1\n\
+             animation-tab 0\n\
+             timeline-height 210\n\
+             export-format png\n\
+             export-scale 4\n\
+             export-loop 1\n",
+            "the file text of the defaults has not moved"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_file_store_creates_its_folder_and_says_when_it_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("deeper").join("preferences.txt");
+        let store = FileStore::new(path.clone());
+        assert_eq!(store.read(), None);
+        assert!(store.write("text\n"));
+        assert_eq!(store.read().as_deref(), Some("text\n"));
+        let under_a_file = FileStore::new(path.join("nothing.txt"));
+        assert!(!under_a_file.write("text\n"));
+        assert_eq!(under_a_file.read(), None);
     }
 }

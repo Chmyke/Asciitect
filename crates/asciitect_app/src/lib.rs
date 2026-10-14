@@ -9,6 +9,7 @@ mod canvas_overlay;
 pub mod colors;
 pub mod dialogs;
 pub mod editor;
+pub mod exchange;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 pub mod fonts;
