@@ -199,9 +199,14 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   await sleep(800);
   check('still running after a resize, console still silent', (await b.eval('document.body.dataset.state')) === 'running' && noisy(b).length === 0, JSON.stringify(noisy(b)));
   await b.send('Emulation.clearDeviceMetricsOverride');
-  // F5: a clean new start, the drawing is gone (nothing guards it in this plan).
+  // F5: a clean new start, the drawing is gone. The drawing has a star, so the browser asks its own
+  // confirmation first; `Page.reload` does not answer before that dialog is handled.
+  const asked = b.waitFor('Page.javascriptDialogOpening', 15000);
   const loaded = b.waitFor('Page.loadEventFired', 15000);
-  await b.send('Page.reload');
+  const reloading = b.send('Page.reload');
+  await asked;
+  await b.send('Page.handleJavaScriptDialog', { accept: true });
+  await reloading;
   await loaded;
   await waitState(b, 'running');
   check('a reload starts again', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));

@@ -51,7 +51,8 @@ fn main() -> eframe::Result {
 
 // ---- Browser build (lot 5 b) -------------------------------------------------------------
 // The page `index.html` owns the canvas and every message; this code only drives the canvas
-// and tells the page in which state it is (`<body data-state="...">`).
+// and tells the page in which state it is (`<body data-state="...">`). The files, the settings
+// and the warning before leaving go through `web_browser`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -60,6 +61,9 @@ fn main() {
 
 #[cfg(target_arch = "wasm32")]
 mod web {
+    use std::rc::Rc;
+
+    use asciitect_app::web_browser::WebBrowser;
     use asciitect_app::{App, theme, web_keys};
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
@@ -102,8 +106,11 @@ mod web {
                         .egui_ctx
                         .options_mut(|o| o.sync_window_theme = false);
                     theme::apply(&creation.egui_ctx);
+                    // The chooser, the downloads, the settings and the warning before leaving.
+                    let browser = WebBrowser::new(creation.egui_ctx.clone())
+                        .map_err(|error| format!("{error:?}"))?;
                     Ok(Box::new(WebApp {
-                        app: App::new(),
+                        app: App::new().with_browser(Rc::new(browser)),
                         tab_title: String::new(),
                         first_frame: true,
                     }))

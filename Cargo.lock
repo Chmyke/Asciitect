@@ -112,6 +112,7 @@ dependencies = [
  "asciitect_render",
  "eframe",
  "egui_kittest",
+ "js-sys",
  "log",
  "png",
  "rfd",

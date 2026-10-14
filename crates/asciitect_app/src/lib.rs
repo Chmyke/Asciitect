@@ -31,6 +31,8 @@ pub mod theme;
 mod tools;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
+pub mod web_browser;
+#[cfg(target_arch = "wasm32")]
 pub mod web_keys;
 pub mod work;
 
