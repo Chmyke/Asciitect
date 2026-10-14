@@ -92,6 +92,10 @@ impl TimelineEdit {
                 } else {
                     doc.frames.len().saturating_sub(1)
                 };
+                // Removing the only frame: refused as a missing cel, before tags are checked.
+                if count == 0 {
+                    return Err(OpError::NoSuchCel);
+                }
                 check_tags(&tags, count)?;
                 if let Some(frame) = value {
                     if index > doc.frames.len() {
@@ -107,7 +111,7 @@ impl TimelineEdit {
                         tags: std::mem::replace(&mut doc.tags, tags),
                     }
                 } else {
-                    if index >= doc.frames.len() || count == 0 || !cels.is_empty() {
+                    if index >= doc.frames.len() || !cels.is_empty() {
                         return Err(OpError::NoSuchCel);
                     }
                     let frame = doc.frames.remove(index);

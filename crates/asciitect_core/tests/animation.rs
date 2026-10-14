@@ -361,6 +361,9 @@ fn the_only_frame_and_the_only_layer_cannot_be_removed() {
         apply(&mut doc, &Op::Timeline(only_layer)).unwrap_err(),
         OpError::NoSuchCel
     );
-    assert!(apply(&mut doc, &Op::Timeline(remove_frame(0, vec![]))).is_err());
+    assert_eq!(
+        apply(&mut doc, &Op::Timeline(remove_frame(0, vec![]))).unwrap_err(),
+        OpError::NoSuchCel
+    );
     assert_eq!(doc, original);
 }
