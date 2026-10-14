@@ -1,8 +1,11 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use asciitect_core::Document;
-use asciitect_io::{default_font, write_project};
+use asciitect_core::{Cell, ColorId, Document, Ink};
+use asciitect_io::{
+    GifOptions, ImportOptions, default_font, export_gif, export_text, import_ttf, write_font_file,
+    write_project,
+};
 
 fn cli(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_asciitect-cli"))
@@ -130,4 +133,241 @@ fn render_refuses_to_overwrite_its_input() {
     );
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.starts_with("asciitect 1"), "the project is untouched");
+}
+
+/// "Hi" on the first row of the first frame and "ok" on the first row of a second one.
+fn animation(dir: &Path) -> (Document, String) {
+    let mut doc = Document::new(6, 3, default_font()).unwrap();
+    doc.add_frame(125);
+    for (frame, word) in [(0, "Hi"), (1, "ok")] {
+        for (x, ch) in word.chars().enumerate() {
+            let cell = Cell {
+                ink: Some(Ink {
+                    glyph: doc.font.by_char(ch).unwrap(),
+                    fg: ColorId(0),
+                }),
+                bg: None,
+            };
+            doc.cel_mut(0, frame).unwrap().set(x as i32, 0, cell);
+        }
+    }
+    let path = dir.join("anim.asciitect");
+    std::fs::write(&path, write_project(&doc)).unwrap();
+    (doc, path.to_str().unwrap().to_owned())
+}
+
+fn abel() -> (std::path::PathBuf, Vec<u8>) {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../asciitect_io/assets/Abel-Regular.ttf");
+    let bytes = std::fs::read(&path).unwrap();
+    (path, bytes)
+}
+
+#[test]
+fn export_gif_writes_the_bytes_of_the_export_function_with_the_settings_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, file) = animation(dir.path());
+    let out = dir.path().join("out.gif");
+    let out_arg = out.to_str().unwrap();
+    // The defaults are the export dialog's: scale 4, looping.
+    let output = cli(&["export-gif", &file, out_arg]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let by_default = export_gif(
+        &doc,
+        GifOptions {
+            scale: 4,
+            looping: true,
+        },
+    )
+    .unwrap()
+    .bytes;
+    assert_eq!(std::fs::read(&out).unwrap(), by_default);
+    // Other settings give other bytes, still those of the function.
+    let output = cli(&[
+        "export-gif",
+        &file,
+        out_arg,
+        "--scale",
+        "2",
+        "--loop",
+        "off",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let once = export_gif(
+        &doc,
+        GifOptions {
+            scale: 2,
+            looping: false,
+        },
+    )
+    .unwrap()
+    .bytes;
+    assert_eq!(std::fs::read(&out).unwrap(), once);
+    assert_ne!(once, by_default);
+}
+
+#[test]
+fn export_text_writes_the_text_of_the_frame_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, file) = animation(dir.path());
+    let out = dir.path().join("out.txt");
+    let out_arg = out.to_str().unwrap();
+    for (options, frame) in [(vec![], 0), (vec!["--frame", "1"], 1)] {
+        let mut args = vec!["export-text", file.as_str(), out_arg];
+        args.extend(options);
+        let output = cli(&args);
+        assert!(output.status.success(), "{}", stderr(&output));
+        let expected = export_text(&doc, frame).unwrap().text;
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), expected);
+    }
+    assert_ne!(
+        export_text(&doc, 0).unwrap().text,
+        export_text(&doc, 1).unwrap().text,
+        "the two frames differ"
+    );
+}
+
+#[test]
+fn import_font_writes_the_font_file_the_font_panel_would_convert() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, bytes) = abel();
+    let ttf = path.to_str().unwrap();
+    let out = dir.path().join("abel.asciifont");
+    let out_arg = out.to_str().unwrap();
+    let output = cli(&["import-font", ttf, out_arg]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let panel = ImportOptions {
+        cell_w: 8,
+        cell_h: 16,
+        pixel_height: 14.0,
+        threshold: 128,
+    };
+    let by_default = write_font_file(&import_ttf(&bytes, panel).unwrap());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), by_default);
+    let output = cli(&[
+        "import-font",
+        ttf,
+        out_arg,
+        "--cell-w",
+        "9",
+        "--cell-h",
+        "18",
+        "--size",
+        "12",
+        "--threshold",
+        "100",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let custom = ImportOptions {
+        cell_w: 9,
+        cell_h: 18,
+        pixel_height: 12.0,
+        threshold: 100,
+    };
+    let converted = write_font_file(&import_ttf(&bytes, custom).unwrap());
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), converted);
+    assert_ne!(converted, by_default);
+}
+
+#[test]
+fn the_new_commands_fail_without_writing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, file) = animation(dir.path());
+    let (ttf, _) = abel();
+    let ttf = ttf.to_str().unwrap().to_owned();
+    let out = dir.path().join("out.bin");
+    let out = out.to_str().unwrap();
+    let junk = dir.path().join("junk.ttf");
+    std::fs::write(&junk, "not a font").unwrap();
+    let junk = junk.to_str().unwrap().to_owned();
+    for (args, needle) in [
+        (
+            vec!["export-gif", &file, out, "--scale", "big"],
+            "is not a number",
+        ),
+        (
+            vec!["export-gif", &file, out, "--loop", "maybe"],
+            "is not on or off",
+        ),
+        (vec!["export-gif", &file, out, "--scale"], "needs a value"),
+        (vec!["export-gif", &file, out, "--bogus", "1"], "usage:"),
+        (vec!["export-gif", &file, out, "--scale", "0"], "scale"),
+        (
+            vec!["export-text", &file, out, "--frame", "9"],
+            "no such frame",
+        ),
+        (vec!["export-text", &file, out, "--scale", "2"], "usage:"),
+        (
+            vec!["import-font", &ttf, out, "--threshold", "0"],
+            "threshold",
+        ),
+        (
+            vec!["import-font", &ttf, out, "--size", "tall"],
+            "is not a number",
+        ),
+        (
+            vec!["import-font", &junk, out],
+            "not a valid supported outline font",
+        ),
+        (
+            vec!["import-font", &ttf, out, "--cell-w", "0"],
+            "cells from 1",
+        ),
+    ] {
+        let output = cli(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr(&output).contains(needle),
+            "{args:?} gave {}",
+            stderr(&output)
+        );
+        assert!(!Path::new(out).exists(), "{args:?}");
+    }
+}
+
+#[test]
+fn the_new_commands_refuse_to_overwrite_their_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, file) = animation(dir.path());
+    for command in ["export-gif", "export-text"] {
+        let output = cli(&[command, &file, &file]);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert!(
+            stderr(&output).contains("refusing to overwrite"),
+            "{command}"
+        );
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text.starts_with("asciitect 1"),
+            "{command}: the project is untouched"
+        );
+    }
+    let copy = dir.path().join("copy.ttf");
+    std::fs::copy(abel().0, &copy).unwrap();
+    let copy = copy.to_str().unwrap();
+    let output = cli(&["import-font", copy, copy]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("refusing to overwrite"));
+    assert_eq!(
+        std::fs::read(copy).unwrap(),
+        abel().1,
+        "the font is untouched"
+    );
+}
+
+#[test]
+fn the_usage_lists_every_command() {
+    let output = cli(&[]);
+    for command in [
+        "check",
+        "render",
+        "export-gif",
+        "export-text",
+        "import-font",
+    ] {
+        assert!(
+            stderr(&output).contains(&format!("asciitect-cli {command} ")),
+            "{command}"
+        );
+    }
 }
