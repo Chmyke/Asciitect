@@ -253,8 +253,10 @@ impl FileStore {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl PreferencesStore for FileStore {
+    /// A byte that is not UTF-8 spoils the line it is on, not the whole file.
     fn read(&self) -> Option<String> {
-        std::fs::read_to_string(&self.0).ok()
+        let bytes = std::fs::read(&self.0).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn write(&self, text: &str) -> bool {

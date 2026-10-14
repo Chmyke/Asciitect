@@ -380,3 +380,16 @@ fn the_dialog_folder_goes_to_the_picker_and_back_to_the_file() {
     wait_for_the_write(&mut window);
     assert_eq!(preferences::load(&file).last_dir, Some(chosen_dir));
 }
+
+#[test]
+fn a_damaged_byte_keeps_the_other_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    std::fs::write(
+        &file,
+        b"asciitect-preferences 1\ngrid 1\nlast-dir /drawings/\xff\nonion 1\n",
+    )
+    .unwrap();
+    let stored = preferences::load(&file);
+    assert!(stored.grid && stored.onion, "{stored:?}");
+}
