@@ -60,10 +60,11 @@ impl Session {
         self.insert_glyph(None, bits)
     }
 
-    /// Whether a new glyph may stand for `ch`: a printable character no other glyph of the
-    /// font stands for.
+    /// Whether a new glyph may stand for `ch`: a character that stands alone in a line of text
+    /// (not a control, invisible or combining one) and that no other glyph of the font stands
+    /// for.
     pub fn check_new_glyph_char(&self, ch: char) -> Result<(), FontError> {
-        if ch.is_control() {
+        if !crate::plain_text::stands_alone(ch) {
             return Err(FontError::UnusableCharacter(ch));
         }
         if self.doc.font.by_char(ch).is_some() {
@@ -402,6 +403,10 @@ mod tests {
         );
         assert_eq!(s.doc().font, before);
         assert_eq!(s.revision(), revision, "nothing recorded");
+        assert_eq!(
+            s.add_glyph(Some('\u{00AD}')),
+            Err(FontError::UnusableCharacter('\u{00AD}'))
+        );
         assert_eq!(s.check_new_glyph_char('é'), Ok(()));
         assert!(
             s.add_glyph(None).is_ok(),

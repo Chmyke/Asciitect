@@ -51,7 +51,7 @@ pub enum FontError {
     IdExhausted,
     /// The font already holds `MAX_GLYPHS` glyphs.
     TooManyGlyphs,
-    /// A new glyph cannot stand for a control character.
+    /// A new glyph cannot stand for a control, invisible or combining character.
     UnusableCharacter(char),
     /// Another glyph of the font already stands for this character.
     CharacterTaken(char),

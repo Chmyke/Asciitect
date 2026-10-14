@@ -456,6 +456,22 @@ mod tests {
     }
 
     #[test]
+    fn redo_is_not_offered_while_a_palette_color_is_adjusted() {
+        let mut s = session();
+        let id = s.brush.fg;
+        click(&mut s, 1, 1);
+        s.undo();
+        assert!(s.can_redo());
+        assert!(s.begin_palette_edit(id));
+        assert!(
+            s.can_redo(),
+            "nothing adjusted yet: redo still brings the cell back"
+        );
+        s.preview_palette_edit(RED);
+        assert!(!s.can_redo(), "redo would keep the color and lose the cell");
+    }
+
+    #[test]
     fn setting_a_color_during_a_palette_edit_finishes_the_edit_first() {
         let mut s = session();
         let id = s.brush.fg;

@@ -416,9 +416,10 @@ impl Session {
         self.has_floating_selection() || self.palette_edit_changed() || self.history.can_undo()
     }
 
-    /// Whether `redo` has something to reapply.
+    /// Whether `redo` has something to reapply. A palette color adjusted away from its
+    /// original would be kept as a step first, which leaves nothing to redo.
     pub fn can_redo(&self) -> bool {
-        self.history.can_redo()
+        !self.palette_edit_changed() && self.history.can_redo()
     }
 
     /// Reverts the last edit; while pasted cells float or a selection is being dragged, only
