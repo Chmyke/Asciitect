@@ -6,6 +6,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $site 'asciitect_bg.wasm'))) { throw
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js 22 or later is required for the browser bench: install it from https://nodejs.org' }
 $major = [int]([regex]::Match((node --version | Out-String), '\d+').Value)
 if ($major -lt 22) { throw "Node.js $major is installed, the browser bench needs 22 or later." }
-node (Join-Path $PSScriptRoot 'web-bench/bench.mjs') $site
+# The bench compares what the page downloads with what asciitect-cli writes on the desktop: it uses the
+# program cargo built for the tests of this folder (verify.ps1 runs them just before).
+$cli = Join-Path $PSScriptRoot '../target/debug/asciitect-cli.exe'
+if (-not (Test-Path -LiteralPath $cli)) { throw 'No asciitect-cli.exe: run cargo build -p asciitect_cli (verify.ps1 builds it with the tests).' }
+node (Join-Path $PSScriptRoot 'web-bench/bench.mjs') $site $cli
 if ($LASTEXITCODE -ne 0) { throw 'The browser bench failed.' }
 Write-Output 'Browser bench: passed'

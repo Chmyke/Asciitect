@@ -1,23 +1,30 @@
 // Tries the folder built by packaging/build-web.ps1 in a headless Edge.
-// Usage: node bench.mjs <site-dir>. Exit code 0 when every check passes.
+// Usage: node bench.mjs <site-dir> <asciitect-cli.exe> [--only <part of a scenario name>].
+// Exit code 0 when every check passes. The program the bench compares the page's files with is the
+// asciitect-cli.exe that cargo built for the tests (target/debug), which test-web.ps1 hands over.
 //
 // The page is read only through what a person could see: its state, the tab title, the console,
-// the picture. Nothing in the program exists for this bench.
+// the picture; and what the browser itself reports (files downloaded, file chooser, confirmation
+// before leaving). Nothing in the program exists for this bench.
 // Never send Ctrl+C, Ctrl+X or Ctrl+V here: a headless Edge writes to the real clipboard.
+// The scenarios about files, and how they name the buttons they press, are in files.mjs.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { Browser, abortAll, sleep } from './cdp.mjs';
+import { fileScenarios } from './files.mjs';
 
 const site = resolve(process.argv[2] ?? '.');
-if (!existsSync(join(site, 'asciitect_bg.wasm'))) {
-  console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1>');
+const cli = process.argv[3] ? resolve(process.argv[3]) : '';
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : '';
+if (!existsSync(join(site, 'asciitect_bg.wasm')) || !existsSync(cli)) {
+  console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1> <asciitect-cli.exe built by cargo>');
   process.exit(2);
 }
 // A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
 // not end the browser it started.
-setTimeout(() => { console.error('FAIL the bench did not finish in 4 minutes'); abortAll(); process.exit(1); }, 240000).unref();
+setTimeout(() => { console.error('FAIL the bench did not finish in 8 minutes'); abortAll(); process.exit(1); }, 480000).unref();
 // The same when the bench is interrupted (Ctrl+C on verify.ps1) or ends for any other reason.
 // abort() is synchronous, so it can run inside an exit handler.
 process.on('exit', abortAll);
@@ -84,7 +91,7 @@ export async function strays(b) {
 
 const picture = async (b) => createHash('sha1').update(await b.screenshot(null, { clip: { ...VIEW, scale: 0.5 } })).digest('hex');
 /** The tab title once it is `wanted`, polled for about 3 seconds; the last title read otherwise. */
-async function titleBecomes(b, wanted) {
+export async function titleBecomes(b, wanted) {
   let title;
   for (let i = 0; i < 30; i++) {
     title = await b.eval('document.title');
@@ -163,7 +170,9 @@ async function lastKey(b) {
  * `run` receives the browser once the page is loaded; an exception fails the scenario.
  */
 export async function scenario(name, { flags = [], inject = [], scriptsOff = false, server = main } = {}, run) {
+  if (only && !name.includes(only)) return;
   console.log(`\n## ${name}`);
+  const began = Date.now();
   let b;
   try {
     b = await Browser.launch({ flags });
@@ -177,6 +186,7 @@ export async function scenario(name, { flags = [], inject = [], scriptsOff = fal
     if (b) console.log('   console:', JSON.stringify(noisy(b)));
   } finally {
     if (b) await b.close();
+    console.log(`   (${((Date.now() - began) / 1000).toFixed(1)} s)`);
   }
 }
 
@@ -201,11 +211,12 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   await b.send('Emulation.clearDeviceMetricsOverride');
   // F5: a clean new start, the drawing is gone. The drawing has a star, so the browser asks its own
   // confirmation first; `Page.reload` does not answer before that dialog is handled.
-  const asked = b.waitFor('Page.javascriptDialogOpening', 15000);
+  const asked = b.waitFor('Page.javascriptDialogOpening', 15000).then((dialog) => dialog.type, () => 'none');
   const loaded = b.waitFor('Page.loadEventFired', 15000);
   const reloading = b.send('Page.reload');
-  await asked;
-  await b.send('Page.handleJavaScriptDialog', { accept: true });
+  const kind = await asked;
+  check('reloading a drawing with a star shows the confirmation of the browser', kind === 'beforeunload', kind);
+  if (kind !== 'none') await b.send('Page.handleJavaScriptDialog', { accept: true });
   await reloading;
   await loaded;
   await waitState(b, 'running');
@@ -308,6 +319,8 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
+
+await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 
 main.close(); withoutProgram.close(); withoutGlue.close();
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
