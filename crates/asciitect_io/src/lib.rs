@@ -32,4 +32,4 @@ pub use text::FormatError;
 mod save;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use save::{Recovery, save_atomic, save_bytes_atomic};
+pub use save::{Recovery, save_atomic, save_bytes_atomic, tidy_folder};

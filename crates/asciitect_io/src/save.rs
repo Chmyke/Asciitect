@@ -14,7 +14,11 @@ pub fn save_atomic(path: &Path, text: &str) -> io::Result<()> {
 
 /// Writes exactly the prepared binary bytes, preserving the old file on failure.
 pub fn save_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    PreparedSave::write(path, bytes)?.commit()
+    let prepared = PreparedSave::write(path, bytes)?;
+    let folder = prepared.folder();
+    prepared.commit()?;
+    tidy_folder(&folder);
+    Ok(())
 }
 
 /// Start of the name of a temporary file, so that one left by a crash can be recognised.
@@ -66,14 +70,16 @@ impl PreparedSave {
         Err(io::Error::other("could not allocate a temporary file"))
     }
 
-    /// Replaces the target with the written file, makes the folder keep the change, and
-    /// removes temporary files that crashed writers left there.
+    /// Replaces the target with the written file, in one step. `tidy_folder` on `folder`
+    /// afterwards makes the change survive a power cut; it is slower, so a caller holding a
+    /// lock calls it once the lock is released.
     pub fn commit(self) -> io::Result<()> {
-        fs::rename(&self.temporary, &self.target)?;
-        let dir = folder_of(&self.target);
-        sync_folder(&dir);
-        remove_orphans(&dir);
-        Ok(())
+        fs::rename(&self.temporary, &self.target)
+    }
+
+    /// The folder the file is written in.
+    pub fn folder(&self) -> PathBuf {
+        folder_of(&self.target)
     }
 }
 
@@ -115,6 +121,14 @@ fn keep_permissions(file: &fs::File, target: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn keep_permissions(_file: &fs::File, _target: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// After a save in `dir`: makes the rename survive a power cut, and removes this program's
+/// temporary files that writers which stopped left there. Best effort: a failure changes
+/// nothing that was saved.
+pub fn tidy_folder(dir: &Path) {
+    sync_folder(dir);
+    remove_orphans(dir);
 }
 
 /// Makes the rename itself survive a power cut. Best effort: Windows offers no way to open a
@@ -167,7 +181,9 @@ impl Recovery {
     /// Writes the backup `name` atomically, creating the folder if needed; a name that is empty
     /// or not only ASCII letters, digits, `-` and `_` is an `InvalidInput` error.
     pub fn store(&self, name: &str, text: &str) -> io::Result<()> {
-        self.prepare(name, text)?.commit()
+        self.prepare(name, text)?.commit()?;
+        tidy_folder(&self.dir);
+        Ok(())
     }
 
     /// Prepares a backup outside the caller's commit/cancellation critical section.

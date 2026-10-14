@@ -508,3 +508,21 @@ fn the_usage_lists_every_command() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn an_export_through_a_link_to_a_project_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = project(dir.path());
+    let other = dir.path().join("other.asciitect");
+    std::fs::write(&other, "asciitect 1\nkept\n").unwrap();
+    let link = dir.path().join("out.png");
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    let output = cli(&["render", &file, link.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("refusing to overwrite a project"));
+    assert_eq!(
+        std::fs::read_to_string(&other).unwrap(),
+        "asciitect 1\nkept\n"
+    );
+}

@@ -13,9 +13,15 @@ use crate::text::{FormatError, LineIndex, Lines, header};
 pub const PROJECT_EXTENSION: &str = "asciitect";
 
 /// Whether writing at `path` would write a project file: its extension is `.asciitect` in any
-/// letter case, once the dots and spaces Windows drops from the end of a name are dropped.
-/// An export never writes there.
+/// letter case, once the dots and spaces Windows drops from the end of a name are dropped;
+/// and the same for the file a link at `path` leads to, or the long name of a short one, since
+/// a save writes there. An export never writes there.
 pub fn is_project_path(path: &Path) -> bool {
+    named_like_a_project(path)
+        || std::fs::canonicalize(path).is_ok_and(|end| named_like_a_project(&end))
+}
+
+fn named_like_a_project(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
     };
@@ -532,6 +538,18 @@ mod tests {
         ] {
             assert!(!is_project_path(Path::new(name)), "{name:?}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_project_is_a_project_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("other.asciitect");
+        std::fs::write(&project, "asciitect 1\n").unwrap();
+        let link = dir.path().join("out.png");
+        std::os::unix::fs::symlink(&project, &link).unwrap();
+        assert!(is_project_path(&link));
+        assert!(!is_project_path(&dir.path().join("plain.png")));
     }
 
     #[test]

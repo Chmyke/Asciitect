@@ -37,7 +37,13 @@ impl Worker {
                 let text = write_project(&snapshot.document);
                 let (recovery, name) = destination;
                 let prepared = recovery.prepare(&name, &text)?;
-                publish(&gate, generation, || prepared.commit())
+                let folder = prepared.folder();
+                let published = publish(&gate, generation, || prepared.commit())?;
+                // The slow part of a save, once the gate is free again.
+                if published {
+                    asciitect_io::tidy_folder(&folder);
+                }
+                Ok(published)
             })?;
         Ok(Self {
             revision,
