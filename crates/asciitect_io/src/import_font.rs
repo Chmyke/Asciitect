@@ -281,11 +281,14 @@ impl FontImportJob {
                     .saturating_add(self.glyphs_per_step)
                     .min(draw.characters.len());
                 let mut cost = 0u64;
+                // Found once per step: the table directory can hold 65 535 records.
+                let components = Components::new(&source);
                 for index in draw.next..end {
                     let (ch, id) = draw.characters[index];
                     let before = (draw.budget.pixels, draw.budget.commands);
                     let bits = rasterize(
                         &source,
+                        components.as_ref(),
                         id,
                         draw.scale,
                         draw.baseline,
@@ -364,6 +367,7 @@ struct Budget {
 
 fn rasterize(
     source: &Face<'_>,
+    components: Option<&Components<'_>>,
     id: ttf_parser::GlyphId,
     scale: f32,
     baseline: f32,
@@ -372,7 +376,7 @@ fn rasterize(
 ) -> Result<Vec<bool>, ImportError> {
     let mut bits = vec![false; (options.cell_w * options.cell_h) as usize];
     // The parser's walk is priced before it is made.
-    if let Some(components) = Components::new(source) {
+    if let Some(components) = components {
         let walk = components.cost(id, MAX_GLYPH_WALK);
         if walk > MAX_GLYPH_WALK {
             return Err(ImportError::ResourceLimit);
