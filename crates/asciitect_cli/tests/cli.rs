@@ -120,6 +120,24 @@ fn bad_usage_prints_the_usage() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_unicode_is_an_error_not_a_crash() {
+    use std::os::unix::ffi::OsStringExt;
+    let name = std::ffi::OsString::from_vec(b"art\xff.asciitect".to_vec());
+    let output = Command::new(env!("CARGO_BIN_EXE_asciitect-cli"))
+        .arg("check")
+        .arg(name)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).starts_with("error: "),
+        "{}",
+        stderr(&output)
+    );
+}
+
 #[test]
 fn render_refuses_to_overwrite_its_input() {
     let dir = tempfile::tempdir().unwrap();

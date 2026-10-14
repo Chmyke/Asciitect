@@ -20,8 +20,15 @@ const USAGE: &str = "usage:
 defaults: export-gif --scale 4 --loop on; import-font --cell-w 8 --cell-h 16 --size 14 --threshold 128";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    // `std::env::args` panics on an argument that is not Unicode.
+    let args: Result<Vec<String>, _> = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("{}: not valid Unicode", arg.to_string_lossy()))
+        })
+        .collect();
+    match args.and_then(|args| run(&args)) {
         Ok(message) => {
             println!("{message}");
             ExitCode::SUCCESS
