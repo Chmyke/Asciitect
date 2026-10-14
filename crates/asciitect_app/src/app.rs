@@ -1,11 +1,13 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
+mod online;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
 
-use crate::browser::{Browser, BrowserStore};
+use crate::browser::{Browser, BrowserStore, FileKind};
 use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,6 +46,8 @@ pub struct App {
     browser: Option<Rc<dyn Browser>>,
     /// Whether the browser was last told to ask before the tab goes.
     warned: bool,
+    /// What the file asked of the browser is for; the file arrives later.
+    awaiting: Option<FileKind>,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -66,6 +70,7 @@ impl Default for App {
             export_settings: ExportSettings::default(),
             browser: None,
             warned: false,
+            awaiting: None,
         }
     }
 }
@@ -252,6 +257,7 @@ impl App {
         if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
             self.panels.animation.playback.stop();
         }
+        self.receive();
         self.window(ui.ctx());
         self.backup(ui.ctx());
         self.keyboard(ui.ctx());
@@ -466,6 +472,19 @@ impl App {
         }
     }
 
+    /// Asks which project to open: the browser's chooser in a page, the system dialog on the
+    /// desktop.
+    fn open(&mut self) {
+        match self.browser {
+            Some(_) => self.ask_for_file(FileKind::Project),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.open_with_picker(),
+            // A page without its browser interface cannot reach any file.
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
     /// Shows another document; the backup of the previous one is out of date. The person's
     /// animation choices carry over, the rest starts afresh.
     fn replace_editor(&mut self, editor: Editor) {
@@ -658,7 +677,7 @@ impl App {
         }
     }
 
-    fn open(&mut self) {
+    fn open_with_picker(&mut self) {
         if let Some(path) = self.picker.open_project() {
             self.open_path(&path);
         }
@@ -744,8 +763,6 @@ impl App {
     fn recover(&mut self, _path: &std::path::Path) {}
 
     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
-
-    fn open(&mut self) {}
 
     fn save(&mut self, _choose: bool) -> bool {
         false

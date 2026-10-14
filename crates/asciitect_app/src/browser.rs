@@ -26,6 +26,13 @@ impl FileKind {
             Self::Project => ".asciitect",
         }
     }
+
+    /// What the file is called in a message.
+    pub fn noun(self) -> &'static str {
+        match self {
+            Self::Project => "Project file",
+        }
+    }
 }
 
 /// A file the person chose, read whole.
@@ -98,6 +105,7 @@ mod tests {
     #[test]
     fn each_kind_offers_its_own_extensions() {
         assert_eq!(FileKind::Project.accept(), ".asciitect");
+        assert_eq!(FileKind::Project.noun(), "Project file");
     }
 
     #[test]
