@@ -1,0 +1,110 @@
+//! What the keys do in the window, beyond the shortcut table.
+
+use eframe::egui::{self, Event, Key};
+
+use super::App;
+use crate::shortcuts::{Action, Keyboard};
+
+impl App {
+    /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
+    /// only receives a paste when that holds text.
+    pub(super) fn copy_out(&mut self, ctx: &egui::Context, action: Action) {
+        self.perform(action);
+        if let Some(text) = self.editor.session.clipboard_text() {
+            ctx.copy_text(text);
+        }
+    }
+
+    /// Something transient is open that Escape calls off, and calling it off is all Escape
+    /// does then: a swatch being edited, the size panel, a handle being dragged. They see the
+    /// key later in the frame.
+    pub(super) fn escape_is_taken(&self) -> bool {
+        self.editor.session.palette_edit().is_some()
+            || self.panels.resize.open
+            || self.editor.handle_drag.is_some()
+    }
+
+    /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
+    pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some()
+            || self.panels.fonts.is_open
+            || self.panels.glyph_editor.new_open
+            || ctx.egui_wants_keyboard_input()
+        {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for event in events {
+            let typing = self.editor.session.accepts_text();
+            match event {
+                Event::Copy => self.copy_out(ctx, Action::Copy),
+                Event::Cut => self.copy_out(ctx, Action::Cut),
+                Event::Paste(text) => {
+                    if typing {
+                        self.editor.session.paste_text(&text);
+                    } else {
+                        self.perform(Action::Paste);
+                    }
+                }
+                Event::Text(text) if typing => {
+                    for ch in text.chars() {
+                        self.editor.session.type_char(ch);
+                    }
+                }
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    if key == Key::Escape && self.escape_is_taken() {
+                        continue;
+                    }
+                    if key == Key::Escape && self.editor.session.cancel_pointer_gesture() {
+                        continue;
+                    }
+                    if !modifiers.command
+                        && self.editor.session.has_floating_selection()
+                        && key == Key::Enter
+                    {
+                        self.editor.session.commit_floating();
+                    } else if typing && !modifiers.command {
+                        let session = &mut self.editor.session;
+                        match key {
+                            Key::Enter => session.text_newline(),
+                            Key::Backspace => session.text_backspace(),
+                            Key::Escape => session.end_text(),
+                            Key::ArrowLeft => session.move_text_cursor(-1, 0),
+                            Key::ArrowRight => session.move_text_cursor(1, 0),
+                            Key::ArrowUp => session.move_text_cursor(0, -1),
+                            Key::ArrowDown => session.move_text_cursor(0, 1),
+                            Key::Home => session.text_home(),
+                            Key::End => session.text_end(),
+                            _ => {}
+                        }
+                    } else if !modifiers.command
+                        && self.editor.session.tool == asciitect_core::Tool::Select
+                        && matches!(
+                            key,
+                            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                        )
+                    {
+                        let (dx, dy) = match key {
+                            Key::ArrowLeft => (-1, 0),
+                            Key::ArrowRight => (1, 0),
+                            Key::ArrowUp => (0, -1),
+                            Key::ArrowDown => (0, 1),
+                            _ => (0, 0),
+                        };
+                        self.editor.session.move_selection(dx, dy);
+                    } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
+                        && !(action == Action::Deselect && self.escape_is_taken())
+                    {
+                        self.perform(action);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

@@ -1,21 +1,23 @@
 //! The editor window: panels around the canvas, and what buttons, keys and dialogs do.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop;
+mod keyboard;
 mod online;
+mod settings;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use eframe::egui::{self, Event, Key, Ui, ViewportCommand};
+use eframe::egui::{self, Ui, ViewportCommand};
 
 use crate::browser::{Browser, BrowserStore, FileKind};
 use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::files::{self, NativePicker, Picker};
-use crate::layout::{self, Panels, TimelineHeight};
-use crate::preferences::{self, Keeper, Preferences};
+use crate::files::{NativePicker, Picker};
+use crate::layout::{self, Panels};
+use crate::preferences::{Keeper, Preferences};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
 use crate::shortcuts::{Action, Keyboard};
@@ -102,54 +104,6 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
-        use crate::fonts::Request;
-        match request {
-            Request::Open | Request::Import => {
-                let outline = matches!(request, Request::Import);
-                let path = if outline {
-                    self.picker.import_font()
-                } else {
-                    self.picker.open_font()
-                };
-                if let Some(path) = path
-                    && let Err(error) = self.panels.fonts.load(&path, outline)
-                {
-                    self.panels.fonts.error(error);
-                }
-            }
-            Request::Export => {
-                self.editor.session.finish_glyph_stroke();
-                let Some(path) = self.picker.save_font(&self.editor.name()) else {
-                    return;
-                };
-                let path = files::with_extension(path, FONT_EXTENSION);
-                let project = self
-                    .editor
-                    .path
-                    .as_ref()
-                    .and_then(|p| p.canonicalize().ok());
-                if path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(crate::exchange::PROJECT_EXTENSION))
-                    || project.is_some_and(|p| path.canonicalize().ok().as_ref() == Some(&p))
-                {
-                    self.panels
-                        .fonts
-                        .error("Refusing to overwrite a project with a font.".into());
-                    return;
-                }
-                let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
-                if let Err(error) = asciitect_io::save_atomic(&path, &text) {
-                    self.panels
-                        .fonts
-                        .error(format!("{}: {error}", path.display()));
-                }
-            }
-        }
-    }
-
     pub fn new() -> Self {
         Self::default()
     }
@@ -158,7 +112,8 @@ impl App {
     pub fn with_preferences(self, prefs: Preferences, file: Option<PathBuf>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let store = file.map(|file| {
-            Box::new(preferences::FileStore::new(file)) as Box<dyn preferences::PreferencesStore>
+            Box::new(crate::preferences::FileStore::new(file))
+                as Box<dyn crate::preferences::PreferencesStore>
         });
         // The browser keeps its settings in the page's memory, not in a file.
         #[cfg(target_arch = "wasm32")]
@@ -167,31 +122,6 @@ impl App {
             None
         };
         self.remembering(prefs, store)
-    }
-
-    /// Starts from `prefs`, and keeps `store` current with the person's settings.
-    fn remembering(
-        mut self,
-        prefs: Preferences,
-        store: Option<Box<dyn preferences::PreferencesStore>>,
-    ) -> Self {
-        self.panels.surface.grid = prefs.grid;
-        self.panels.surface.transparency = prefs.transparency;
-        self.panels.animation.onion = prefs.onion;
-        self.panels.animation.looping = prefs.looping;
-        self.panels.animation.active_tab = prefs.animation_tab;
-        self.panels.timeline_height = TimelineHeight(prefs.timeline_height);
-        self.export_settings = ExportSettings {
-            format: prefs.export_format,
-            scale: prefs.export_scale,
-            looping: prefs.export_loop,
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(dir) = &prefs.last_dir {
-            self.picker.remember_directory(dir);
-        }
-        self.keeper = Keeper::new(prefs, store);
-        self
     }
 
     /// Lives in `browser`'s page: its memory holds the settings (the window and the last folder
@@ -209,72 +139,6 @@ impl App {
         self.browser = Some(Rc::clone(&browser));
         self.panels.fonts.set_browser(true);
         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
-    }
-
-    /// The settings as they are now, the window included.
-    fn current_preferences(&self, ctx: &egui::Context) -> Preferences {
-        // The system reports the window in points scaled by the interface zoom; the next launch
-        // asks for it in points at the native scale.
-        let zoom = ctx.zoom_factor();
-        let (minimized, maximized, size, position) = ctx.input(|i| {
-            let viewport = i.viewport();
-            (
-                viewport.minimized.unwrap_or(false),
-                viewport.maximized.unwrap_or(false),
-                viewport
-                    .inner_rect
-                    .map(|rect| [rect.width() * zoom, rect.height() * zoom]),
-                viewport
-                    .outer_rect
-                    .map(|rect| [rect.min.x * zoom, rect.min.y * zoom]),
-            )
-        });
-        // A page has no window of its own and no folder to remember.
-        let in_page = self.browser.is_some();
-        let window = if in_page {
-            None
-        } else {
-            preferences::observe(
-                self.keeper.seen().window,
-                minimized,
-                maximized,
-                size,
-                position,
-            )
-        };
-        #[cfg(not(target_arch = "wasm32"))]
-        let last_dir = self.picker.directory().filter(|_| !in_page);
-        #[cfg(target_arch = "wasm32")]
-        let last_dir = None;
-        Preferences {
-            window,
-            grid: self.panels.surface.grid,
-            transparency: self.panels.surface.transparency,
-            onion: self.panels.animation.onion,
-            looping: self.panels.animation.looping,
-            animation_tab: self.panels.animation.active_tab,
-            // A collapsed window squeezes the panel: its height is not the person's choice.
-            timeline_height: if minimized {
-                self.keeper.seen().timeline_height
-            } else {
-                self.panels.timeline_height.0
-            },
-            last_dir,
-            export_format: self.export_settings.format,
-            export_scale: self.export_settings.scale,
-            export_loop: self.export_settings.looping,
-        }
-    }
-
-    /// Writes the settings a second after they last changed, and at once when the window
-    /// closes.
-    fn remember(&mut self, ctx: &egui::Context) {
-        let now = ctx.input(|i| i.time);
-        let current = self.current_preferences(ctx);
-        let closing = self.quit || ctx.input(|i| i.viewport().close_requested());
-        if let Some(wait) = self.keeper.note(now, current, closing) {
-            ctx.request_repaint_after(wait);
-        }
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -572,247 +436,6 @@ impl App {
         match self.dialog {
             Some(_) => self.queued = Some(error),
             None => self.dialog = Some(error),
-        }
-    }
-
-    /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
-    /// only receives a paste when that holds text.
-    fn copy_out(&mut self, ctx: &egui::Context, action: Action) {
-        self.perform(action);
-        if let Some(text) = self.editor.session.clipboard_text() {
-            ctx.copy_text(text);
-        }
-    }
-
-    /// Something transient is open that Escape calls off, and calling it off is all Escape
-    /// does then: a swatch being edited, the size panel, a handle being dragged. They see the
-    /// key later in the frame.
-    fn escape_is_taken(&self) -> bool {
-        self.editor.session.palette_edit().is_some()
-            || self.panels.resize.open
-            || self.editor.handle_drag.is_some()
-    }
-
-    /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
-    fn keyboard(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_some()
-            || self.panels.fonts.is_open
-            || self.panels.glyph_editor.new_open
-            || ctx.egui_wants_keyboard_input()
-        {
-            return;
-        }
-        let events = ctx.input(|i| i.events.clone());
-        for event in events {
-            let typing = self.editor.session.accepts_text();
-            match event {
-                Event::Copy => self.copy_out(ctx, Action::Copy),
-                Event::Cut => self.copy_out(ctx, Action::Cut),
-                Event::Paste(text) => {
-                    if typing {
-                        self.editor.session.paste_text(&text);
-                    } else {
-                        self.perform(Action::Paste);
-                    }
-                }
-                Event::Text(text) if typing => {
-                    for ch in text.chars() {
-                        self.editor.session.type_char(ch);
-                    }
-                }
-                Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => {
-                    if key == Key::Escape && self.escape_is_taken() {
-                        continue;
-                    }
-                    if key == Key::Escape && self.editor.session.cancel_pointer_gesture() {
-                        continue;
-                    }
-                    if !modifiers.command
-                        && self.editor.session.has_floating_selection()
-                        && key == Key::Enter
-                    {
-                        self.editor.session.commit_floating();
-                    } else if typing && !modifiers.command {
-                        let session = &mut self.editor.session;
-                        match key {
-                            Key::Enter => session.text_newline(),
-                            Key::Backspace => session.text_backspace(),
-                            Key::Escape => session.end_text(),
-                            Key::ArrowLeft => session.move_text_cursor(-1, 0),
-                            Key::ArrowRight => session.move_text_cursor(1, 0),
-                            Key::ArrowUp => session.move_text_cursor(0, -1),
-                            Key::ArrowDown => session.move_text_cursor(0, 1),
-                            Key::Home => session.text_home(),
-                            Key::End => session.text_end(),
-                            _ => {}
-                        }
-                    } else if !modifiers.command
-                        && self.editor.session.tool == asciitect_core::Tool::Select
-                        && matches!(
-                            key,
-                            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
-                        )
-                    {
-                        let (dx, dy) = match key {
-                            Key::ArrowLeft => (-1, 0),
-                            Key::ArrowRight => (1, 0),
-                            Key::ArrowUp => (0, -1),
-                            Key::ArrowDown => (0, 1),
-                            _ => (0, 0),
-                        };
-                        self.editor.session.move_selection(dx, dy);
-                    } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
-                        && !(action == Action::Deselect && self.escape_is_taken())
-                    {
-                        self.perform(action);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl App {
-    /// Backs up unsaved work in `dir`, and offers the backups an earlier run left there.
-    pub fn with_recovery(mut self, dir: PathBuf) -> Self {
-        let autosave = Autosave::new(dir);
-        let leftovers = autosave.leftovers();
-        if !leftovers.is_empty() {
-            // Unsaved work is offered first; a launch error waits behind it.
-            let waiting = self.dialog.replace(Dialog::Recover(leftovers));
-            self.queued = waiting.or(self.queued.take());
-        }
-        self.autosave = Some(autosave);
-        self
-    }
-
-    /// Opens the project handed over at launch, as File → Open does; the dialogs then open
-    /// in its folder. A file that cannot be read leaves the blank document and says why.
-    pub fn with_document(mut self, path: &std::path::Path) -> Self {
-        if self.open_path(path)
-            && let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
-        {
-            self.picker.remember_directory(dir);
-        }
-        self
-    }
-
-    fn backup(&mut self, ctx: &egui::Context) {
-        // Once the window is closing, its backup has been dealt with and must not come back.
-        if self.quit {
-            return;
-        }
-        let Some(autosave) = &mut self.autosave else {
-            return;
-        };
-        let wait = autosave.tick(ctx.input(|i| i.time), &self.editor);
-        self.notice = autosave
-            .problem()
-            .map(|problem| format!("Automatic backup failed: {problem}"));
-        // Wake up for the next backup even if nothing else happens.
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
-    }
-
-    fn forget_backup(&mut self) {
-        if let Some(autosave) = &mut self.autosave {
-            // Closing anyway: a backup that cannot be removed is offered next time.
-            let _ = autosave.clear();
-        }
-    }
-
-    fn recover(&mut self, path: &std::path::Path) {
-        let Some(autosave) = &mut self.autosave else {
-            return;
-        };
-        match autosave.recover(path) {
-            Ok(editor) => self.replace_editor(editor),
-            Err(message) => self.fail(message),
-        }
-    }
-
-    fn discard_backups(&mut self, paths: &[PathBuf]) {
-        if let Some(autosave) = &self.autosave
-            && let Err(error) = autosave.discard(paths)
-        {
-            self.fail(format!("Could not remove a backup: {error}"));
-        }
-    }
-
-    fn open_with_picker(&mut self) {
-        if let Some(path) = self.picker.open_project() {
-            self.open_path(&path);
-        }
-    }
-
-    /// Shows the project at `path`, or says why it cannot be read. Returns whether it opened.
-    fn open_path(&mut self, path: &std::path::Path) -> bool {
-        match Editor::open(path) {
-            Ok(editor) => {
-                self.replace_editor(editor);
-                true
-            }
-            Err(message) => {
-                self.fail(message);
-                false
-            }
-        }
-    }
-
-    /// Saves to the document's file, asking for one when `choose` or when it has none.
-    /// Returns whether the document is now saved.
-    fn save_with_picker(&mut self, choose: bool) -> bool {
-        self.editor.settle();
-        let path = match &self.editor.path {
-            Some(path) if !choose => path.clone(),
-            _ => match self.picker.save_project(&self.editor.name()) {
-                Some(path) => files::with_extension(path, files::PROJECT_EXTENSION),
-                None => return false,
-            },
-        };
-        match self.editor.save(&path) {
-            Ok(()) => true,
-            Err(message) => {
-                self.fail(message);
-                false
-            }
-        }
-    }
-
-    fn export_png_to_disk(&mut self, scale: u32) {
-        self.editor.settle();
-        let Some(path) = self.picker.save_png(&self.editor.name()) else {
-            return;
-        };
-        let path = files::with_extension(path, files::PNG_EXTENSION);
-        if let Err(message) = self.editor.export_png(&path, scale) {
-            self.fail(message);
-        }
-    }
-
-    fn export_gif_to_disk(&mut self, bytes: &[u8]) {
-        let Some(path) = self.picker.save_gif(&self.editor.name()) else {
-            return;
-        };
-        let path = files::with_extension(path, GIF_EXTENSION);
-        if let Err(message) = self.editor.export_gif_bytes(&path, bytes) {
-            self.fail(message);
-        }
-    }
-
-    fn export_text_to_disk(&mut self, text: &str) {
-        let Some(path) = self.picker.save_text(&self.editor.name()) else {
-            return;
-        };
-        let path = files::with_extension(path, files::TEXT_EXTENSION);
-        if let Err(message) = self.editor.export_text(&path, text) {
-            self.fail(message);
         }
     }
 }
