@@ -56,7 +56,8 @@ pub fn write_project(doc: &Document) -> String {
     out
 }
 
-/// Names live on one line of the file.
+/// Names live on one line of the file. The reader applies it too, so a stray `\r` that
+/// survived the line split reads as the space it will be saved as.
 fn one_line(name: &str) -> String {
     name.replace(['\n', '\r'], " ")
 }
@@ -114,7 +115,7 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
             _ => return Err(lines.error(EXPECTED)),
         };
         layers.push(Layer {
-            name: parts.next().unwrap_or("").to_owned(),
+            name: one_line(parts.next().unwrap_or("")),
             visible,
             locked,
         });
@@ -138,7 +139,7 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
         let from = lines.number(parts.next().unwrap_or(""))?;
         let to = lines.number(parts.next().unwrap_or(""))?;
         tags.push(Tag {
-            name: parts.next().unwrap_or("").to_owned(),
+            name: one_line(parts.next().unwrap_or("")),
             from,
             to,
         });
@@ -312,6 +313,19 @@ mod tests {
             from: 1,
             to: 1,
         });
+        assert_eq!(read_project(&write_project(&doc)), Ok(doc));
+    }
+
+    #[test]
+    fn a_name_with_a_stray_carriage_return_reads_as_it_will_be_saved() {
+        // Only `\n` ends a line and only one `\r` before it is dropped; any other `\r` stays
+        // in the name, which the writer turns into a space.
+        let text = TINY
+            .replace("Layer 1", "a\rb")
+            .replace("tags 0", "tags 1\ntag 0 0 c\rd\r");
+        let doc = read_project(&text.replace('\n', "\r\n")).unwrap();
+        assert_eq!(doc.layers()[0].name, "a b");
+        assert_eq!(doc.tags[0].name, "c d ");
         assert_eq!(read_project(&write_project(&doc)), Ok(doc));
     }
 
