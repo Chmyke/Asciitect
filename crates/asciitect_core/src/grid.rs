@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::{ColorId, GlyphId};
 
 /// Largest canvas, in cells per side.
@@ -46,11 +48,14 @@ pub struct CellRect {
 
 /// A rectangle of cells. Coordinates are signed so callers can pass
 /// positions outside the canvas and get `None` back.
+///
+/// Copies share their cells until one of them writes: copying a document (for a backup, an
+/// export) copies no cell, and the first write to a shared grid copies that grid only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grid {
     cols: u32,
     rows: u32,
-    cells: Vec<Cell>,
+    cells: Arc<Vec<Cell>>,
 }
 
 impl Grid {
@@ -59,14 +64,18 @@ impl Grid {
         Self {
             cols,
             rows,
-            cells: vec![Cell::EMPTY; cols as usize * rows as usize],
+            cells: Arc::new(vec![Cell::EMPTY; cols as usize * rows as usize]),
         }
     }
 
     /// A grid holding `cells`, row by row; the caller guarantees `cols * rows` of them.
     pub(crate) fn from_cells(cols: u32, rows: u32, cells: Vec<Cell>) -> Self {
         debug_assert_eq!(cells.len(), cols as usize * rows as usize);
-        Self { cols, rows, cells }
+        Self {
+            cols,
+            rows,
+            cells: Arc::new(cells),
+        }
     }
 
     /// Width, in cells.
@@ -100,7 +109,10 @@ impl Grid {
             return None;
         }
         let index = self.index(x, y);
-        Some(std::mem::replace(&mut self.cells[index], cell))
+        Some(std::mem::replace(
+            &mut Arc::make_mut(&mut self.cells)[index],
+            cell,
+        ))
     }
 
     /// A grid of another size holding these cells moved by (`dx`, `dy`).
@@ -118,6 +130,12 @@ impl Grid {
         out
     }
 
+    /// Whether the two grids share their cells: neither has written since one was copied from
+    /// the other.
+    pub fn shares_cells_with(&self, other: &Grid) -> bool {
+        Arc::ptr_eq(&self.cells, &other.cells)
+    }
+
     fn index(&self, x: i32, y: i32) -> usize {
         y as usize * self.cols as usize + x as usize
     }
@@ -127,6 +145,22 @@ impl Grid {
 mod tests {
     use super::*;
     use crate::{ColorId, GlyphId};
+
+    #[test]
+    fn a_copy_shares_its_cells_until_one_of_them_writes() {
+        let mut grid = Grid::new(3, 2);
+        let copy = grid.clone();
+        assert!(grid.shares_cells_with(&copy));
+        let cell = Cell {
+            ink: None,
+            bg: Some(ColorId(1)),
+        };
+        grid.set(1, 1, cell);
+        assert!(!grid.shares_cells_with(&copy));
+        assert_eq!(grid.get(1, 1), Some(cell));
+        assert_eq!(copy.get(1, 1), Some(Cell::EMPTY), "the copy is unchanged");
+        assert_eq!(grid.set(1, 0, cell), Some(Cell::EMPTY));
+    }
 
     #[test]
     fn get_and_set_respect_bounds() {

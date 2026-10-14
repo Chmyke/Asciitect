@@ -2,24 +2,74 @@
 //! OWNER: The editing session owns its history and retained operation buffers.
 //! INVARIANTS: A state id is never reused for a new edit; a gesture replays as one group.
 
+use std::collections::VecDeque;
+
 use crate::op::apply_owned;
 use crate::{Dirty, Document, Op, OpError};
 
+/// Most memory the steps to undo and redo may hold, in bytes. Past it the oldest steps are
+/// forgotten; the last one is always kept, whatever its size.
+pub const MAX_HISTORY_BYTES: usize = 512 * 1024 * 1024;
+
 /// Linear undo/redo. Edits made between `begin_group` and `end_group`
 /// (one pencil stroke, for instance) undo as a single step.
-#[derive(Default)]
 pub struct History {
-    undo: Vec<Group>,
-    redo: Vec<Group>,
+    /// Oldest first.
+    undo: VecDeque<Group>,
+    redo: VecDeque<Group>,
     open: Option<Group>,
     state: u64,
     next_state: u64,
+    /// What the groups of `undo` and `redo` hold, in bytes.
+    kept: usize,
+    limit: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            undo: VecDeque::new(),
+            redo: VecDeque::new(),
+            open: None,
+            state: 0,
+            next_state: 0,
+            kept: 0,
+            limit: MAX_HISTORY_BYTES,
+        }
+    }
 }
 
 /// The operations restore the state from before this group was recorded.
 struct Group {
     operations: Vec<Op>,
     state: u64,
+    /// What the operations hold, in bytes; counted when the group is closed.
+    bytes: usize,
+}
+
+impl Group {
+    fn new(operations: Vec<Op>, state: u64) -> Self {
+        Self {
+            operations,
+            state,
+            bytes: 0,
+        }
+    }
+
+    /// The group, done recording: its weight is counted once, here.
+    fn closed(mut self) -> Self {
+        self.bytes = self.payload();
+        self
+    }
+
+    fn payload(&self) -> usize {
+        self.operations.capacity() * std::mem::size_of::<Op>()
+            + self
+                .operations
+                .iter()
+                .map(Op::retained_bytes)
+                .sum::<usize>()
+    }
 }
 
 /// Where a step of the history writes, for the editor to show it: the cells of a layer in a
@@ -52,6 +102,15 @@ impl History {
         Self::default()
     }
 
+    /// An empty history that keeps at most `limit` bytes of steps.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+
     /// Identifies this exact historical state, including edits inside an open group.
     pub fn state_id(&self) -> u64 {
         self.state
@@ -59,31 +118,15 @@ impl History {
 
     /// Estimated retained heap bytes, excluding allocator overhead.
     pub fn retained_bytes(&self) -> usize {
-        let payload = |group: &Group| {
-            group.operations.capacity() * std::mem::size_of::<Op>()
-                + group
-                    .operations
-                    .iter()
-                    .map(Op::retained_bytes)
-                    .sum::<usize>()
-        };
         (self.undo.capacity() + self.redo.capacity()) * std::mem::size_of::<Group>()
-            + self
-                .undo
-                .iter()
-                .chain(&self.redo)
-                .chain(self.open.iter())
-                .map(payload)
-                .sum::<usize>()
+            + self.kept
+            + self.open.as_ref().map_or(0, Group::payload)
     }
 
     /// Opens a group so the next edits undo as one step; does nothing if one is already open.
     pub fn begin_group(&mut self) {
         if self.open.is_none() {
-            self.open = Some(Group {
-                operations: Vec::new(),
-                state: self.state,
-            });
+            self.open = Some(Group::new(Vec::new(), self.state));
         }
     }
 
@@ -92,7 +135,20 @@ impl History {
         if let Some(group) = self.open.take()
             && !group.operations.is_empty()
         {
-            self.undo.push(group);
+            self.push_undo(group);
+        }
+    }
+
+    /// Adds a closed step to undo, then forgets the oldest steps while the history holds more
+    /// than its limit, keeping the newest.
+    fn push_undo(&mut self, group: Group) {
+        let group = group.closed();
+        self.kept += group.bytes;
+        self.undo.push_back(group);
+        while self.kept > self.limit && self.undo.len() > 1 {
+            if let Some(oldest) = self.undo.pop_front() {
+                self.kept -= oldest.bytes;
+            }
         }
     }
 
@@ -107,13 +163,10 @@ impl History {
         if !applied.changed {
             return Ok(Dirty::None);
         }
-        self.redo.clear();
+        self.kept -= self.redo.drain(..).map(|group| group.bytes).sum::<usize>();
         match &mut self.open {
             Some(group) => group.operations.push(applied.inverse),
-            None => self.undo.push(Group {
-                operations: vec![applied.inverse],
-                state: self.state,
-            }),
+            None => self.push_undo(Group::new(vec![applied.inverse], self.state)),
         }
         self.next_state += 1;
         self.state = self.next_state;
@@ -136,39 +189,48 @@ impl History {
 
     /// Where `undo` would write, ignoring the open group.
     pub(crate) fn undo_spot(&self) -> Option<Spot> {
-        self.undo.last().and_then(Group::spot)
+        self.undo.back().and_then(Group::spot)
     }
 
     /// Where `redo` would write.
     pub(crate) fn redo_spot(&self) -> Option<Spot> {
-        self.redo.last().and_then(Group::spot)
+        self.redo.back().and_then(Group::spot)
     }
 
     /// Closes the open group, then reverts the last group; returns what to redraw, `Dirty::None`
     /// when there is nothing to undo.
     pub fn undo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
-        Self::replay(&mut self.undo, &mut self.redo, doc, &mut self.state)
+        let Some(group) = self.undo.pop_back() else {
+            return Dirty::None;
+        };
+        self.kept -= group.bytes;
+        let (reverse, dirty) = self.replay(group, doc);
+        if let Some(reverse) = reverse {
+            self.kept += reverse.bytes;
+            self.redo.push_back(reverse);
+        }
+        dirty
     }
 
     /// Closes the open group, then reapplies the last undone group; returns what to redraw,
     /// `Dirty::None` when there is nothing to redo.
     pub fn redo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
-        Self::replay(&mut self.redo, &mut self.undo, doc, &mut self.state)
-    }
-
-    /// Pops a group from `from`, applies it last-edit-first, and pushes the
-    /// group that reverses it onto `to`.
-    fn replay(
-        from: &mut Vec<Group>,
-        to: &mut Vec<Group>,
-        doc: &mut Document,
-        state: &mut u64,
-    ) -> Dirty {
-        let Some(group) = from.pop() else {
+        let Some(group) = self.redo.pop_back() else {
             return Dirty::None;
         };
+        self.kept -= group.bytes;
+        let (reverse, dirty) = self.replay(group, doc);
+        if let Some(reverse) = reverse {
+            self.push_undo(reverse);
+        }
+        dirty
+    }
+
+    /// Applies `group` last-edit-first; returns the closed group that reverses it, if any of
+    /// it applied, and what to redraw.
+    fn replay(&mut self, group: Group, doc: &mut Document) -> (Option<Group>, Dirty) {
         let mut dirty = Dirty::None;
         let mut reverse = Vec::with_capacity(group.operations.len());
         for op in group.operations.into_iter().rev() {
@@ -184,14 +246,12 @@ impl History {
                 }
             }
         }
-        if !reverse.is_empty() {
-            to.push(Group {
-                operations: reverse,
-                state: *state,
-            });
-            *state = group.state;
+        if reverse.is_empty() {
+            return (None, dirty);
         }
-        dirty
+        let reversed = Group::new(reverse, self.state).closed();
+        self.state = group.state;
+        (Some(reversed), dirty)
     }
 }
 
@@ -265,6 +325,69 @@ mod tests {
         history.undo(&mut doc);
         history.redo(&mut doc);
         assert_ne!(history.state_id(), saved);
+    }
+
+    #[test]
+    fn past_its_limit_the_history_forgets_its_oldest_steps_and_keeps_the_newest() {
+        let mut doc = doc();
+        let mut probe = History::new();
+        probe.apply(&mut doc, &put(0)).unwrap();
+        let step = probe.kept;
+        assert!(step > 0);
+        let mut doc = self::doc();
+        let mut history = History::with_limit(2 * step);
+        for x in 0..3 {
+            history.apply(&mut doc, &put(x)).unwrap();
+            assert!(history.kept <= 2 * step);
+        }
+        assert_eq!(history.undo.len(), 2, "the first step is forgotten");
+        history.undo(&mut doc);
+        history.undo(&mut doc);
+        assert!(!history.can_undo());
+        assert!(
+            doc.cel(0, 0).unwrap().get(0, 0).unwrap().ink.is_some(),
+            "kept"
+        );
+        assert!(doc.cel(0, 0).unwrap().get(1, 0).unwrap().ink.is_none());
+        // Redo brings both back, within the limit.
+        history.redo(&mut doc);
+        history.redo(&mut doc);
+        assert!(doc.cel(0, 0).unwrap().get(2, 0).unwrap().ink.is_some());
+        assert_eq!(history.kept, 2 * step);
+        // A step larger than the limit is still kept, alone.
+        let mut history = History::with_limit(1);
+        history.apply(&mut doc, &put(0)).unwrap();
+        history.apply(&mut doc, &put(1)).unwrap();
+        assert_eq!(history.undo.len(), 1);
+        assert!(history.can_undo());
+    }
+
+    #[test]
+    fn the_count_of_kept_bytes_follows_every_move_of_a_step() {
+        let mut doc = doc();
+        let mut history = History::new();
+        let counted = |history: &History| {
+            history
+                .undo
+                .iter()
+                .chain(&history.redo)
+                .map(Group::payload)
+                .sum::<usize>()
+        };
+        history.apply(&mut doc, &put(0)).unwrap();
+        history.begin_group();
+        history.apply(&mut doc, &put(1)).unwrap();
+        history.apply(&mut doc, &put(2)).unwrap();
+        history.end_group();
+        assert_eq!(history.kept, counted(&history));
+        history.undo(&mut doc);
+        assert_eq!(history.kept, counted(&history));
+        history.redo(&mut doc);
+        history.undo(&mut doc);
+        history.undo(&mut doc);
+        assert_eq!(history.kept, counted(&history));
+        history.apply(&mut doc, &put(0)).unwrap();
+        assert_eq!(history.kept, counted(&history), "redo was dropped");
     }
 
     fn doc() -> Document {
