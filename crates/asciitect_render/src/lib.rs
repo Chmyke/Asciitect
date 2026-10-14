@@ -4,7 +4,9 @@ use std::fmt;
 
 use asciitect_core::{CellRect, Document, Font, Grid, Palette, Rgb};
 
+mod reduced;
 mod thumbnail;
+pub use reduced::render_reduced;
 pub use thumbnail::render_thumbnail;
 
 /// Largest image the renderer will allocate, in pixels.

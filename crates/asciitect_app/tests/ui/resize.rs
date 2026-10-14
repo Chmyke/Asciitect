@@ -99,11 +99,12 @@ fn cutting_content_says_so_until_the_next_edit() {
 }
 
 #[test]
-fn a_canvas_too_large_to_display_can_still_be_shrunk() {
+fn a_canvas_wider_than_one_texture_is_shown_reduced_and_can_be_shrunk() {
     let mut app = App::new();
     app.editor = Editor::blank(257, 1).unwrap();
     let mut window = window_of(app);
-    assert!(window.query_by_label(TOO_LARGE).is_some());
+    assert!(window.query_by_label(TOO_LARGE).is_none());
+    assert!(window.query_by_label("Canvas").is_some());
     ask(&mut window, 100, 1);
     press(&mut window, APPLY);
     assert_eq!(size(&window), (100, 1));

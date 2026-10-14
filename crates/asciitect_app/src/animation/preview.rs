@@ -1,6 +1,6 @@
 //! Pixel-exact preview, independent of the canvas zoom and editing overlays.
 use crate::editor::Editor;
-use crate::frame::{Update, update_for};
+use crate::frame::{Display, Update, display, update_for};
 use asciitect_core::{Dirty, ViewId};
 use asciitect_render::Image;
 use eframe::egui::{self, TextureHandle, TextureOptions, Ui};
@@ -11,8 +11,8 @@ const PREVIEW_VIEW: ViewId = ViewId(2);
 #[derive(Default)]
 pub struct Preview {
     texture: Option<TextureHandle>,
-    /// Image size in pixels when the texture was last filled.
-    size: Option<(u32, u32)>,
+    /// How the frame was shown when the texture was last filled.
+    shown: Option<Display>,
 }
 
 fn color_image(image: &Image) -> egui::ColorImage {
@@ -23,19 +23,21 @@ fn color_image(image: &Image) -> egui::ColorImage {
 }
 
 impl Preview {
-    /// Shows the current frame at 1:1. Only what changed since the last frame is drawn again;
-    /// a new frame, size or palette color draws it all.
+    /// Shows the current frame at 1:1, or reduced like the canvas when it is too large. Only
+    /// what changed since the last frame is drawn again; a new frame, size or palette color
+    /// draws it all.
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
         let changes = editor.session.take_changes(PREVIEW_VIEW);
         let session = &editor.session;
         let max = ui.input(|i| i.max_texture_side) as u32;
-        let size = crate::frame::frame_size(session.doc(), max);
-        if size.is_none() {
-            self.texture = None;
-        } else if self.texture.is_none() || self.size != size || changes == Dirty::All {
-            self.size = size;
-            self.texture = asciitect_render::render_frame(session.doc(), session.frame(), 1)
-                .ok()
+        let shown = display(session.doc(), max);
+        if self.texture.is_none() || self.shown != Some(shown) || changes == Dirty::All {
+            self.shown = Some(shown);
+            self.texture = update_for(session.doc(), session.frame(), Dirty::All, shown.step)
+                .and_then(|update| match update {
+                    Update::Full(image) => Some(image),
+                    _ => None,
+                })
                 .map(|image| {
                     ui.ctx().load_texture(
                         "animation-preview",
@@ -44,7 +46,7 @@ impl Preview {
                     )
                 });
         } else if let Some(texture) = &mut self.texture {
-            match update_for(session.doc(), session.frame(), changes) {
+            match update_for(session.doc(), session.frame(), changes, shown.step) {
                 Some(Update::Patch { x, y, image }) => {
                     texture.set_partial(
                         [x as usize, y as usize],
@@ -68,7 +70,10 @@ impl Preview {
             }
         }
         ui.strong("Preview");
-        ui.weak("1:1 pixels · scroll to inspect");
+        match shown.step {
+            1 => ui.weak("1:1 pixels · scroll to inspect"),
+            step => ui.weak(format!("1:{step} pixels · scroll to inspect")),
+        };
         if let Some(texture) = &self.texture {
             egui::ScrollArea::both()
                 .id_salt("animation-preview-scroll")

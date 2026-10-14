@@ -221,14 +221,22 @@ fn the_middle_button_pans() {
 }
 
 #[test]
-fn a_canvas_too_large_to_display_says_so() {
+fn a_canvas_too_large_for_one_texture_is_shown_reduced_and_can_be_drawn_on() {
     let mut window = window();
-    let doc = Document::new(1024, 1024, Font::new(16, 16).unwrap()).unwrap();
+    let mut font = Font::new(16, 16).unwrap();
+    font.insert(asciitect_core::GlyphId(35), Some('#'), vec![true; 256])
+        .unwrap();
+    // 16 384 pixels a side: more than any texture holds.
+    let doc = Document::new(1024, 1024, font).unwrap();
     window.state_mut().editor = Editor::new(doc);
     window.run();
-    window.get_by_label(TOO_LARGE);
-    drag_points(&mut window, &[pos2(600.0, 400.0), pos2(650.0, 420.0)]);
-    assert_eq!(painted(&window), 0);
+    assert!(window.query_by_label(TOO_LARGE).is_none());
+    let canvas = window.get_by_label("Canvas").rect();
+    drag_points(
+        &mut window,
+        &[canvas.center(), canvas.center() + vec2(40.0, 20.0)],
+    );
+    assert!(painted(&window) > 0);
 }
 
 fn space(pressed: bool) -> Event {

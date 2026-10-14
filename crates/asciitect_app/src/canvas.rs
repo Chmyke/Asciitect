@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::editor::Editor;
-use crate::frame::{Update, frame_size, update_for};
+use crate::frame::{Display, Update, display, update_for};
 use crate::view::{self, View};
 use crate::{resize, theme};
 
@@ -32,59 +32,57 @@ const ONION_VIEW: ViewId = ViewId(1);
 pub struct Surface {
     pub onion: bool,
     onion_texture: Option<TextureHandle>,
-    /// Image size in pixels when the onion texture was last filled.
-    onion_size: Option<(u32, u32)>,
+    /// How the frame was shown when the onion texture was last filled.
+    onion_display: Option<Display>,
     texture: Option<TextureHandle>,
-    /// Image size in pixels when the texture was last filled.
-    size: Option<(u32, u32)>,
+    /// How the frame was shown when the texture was last filled.
+    shown: Option<Display>,
     pub grid: bool,
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
 }
 
 impl Surface {
-    /// Uploads what changed since the last call. Returns the image size in pixels,
-    /// or `None` when the frame is too large to display.
+    /// Uploads what changed since the last call. Returns the image size in pixels at scale 1;
+    /// the texture may hold it reduced (see `frame::display`).
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
         let onion_changes = editor.session.take_changes(ONION_VIEW);
         let doc = editor.session.doc();
-        let Some(size) = frame_size(doc, max_side) else {
-            self.texture = None;
-            self.size = None;
-            return None;
-        };
-        // A first texture, or a canvas of another size, needs the whole image.
-        let dirty = if self.texture.is_none() || self.size != Some(size) {
+        let shown = display(doc, max_side);
+        // A first texture, or a canvas shown at another size, needs the whole image.
+        let dirty = if self.texture.is_none() || self.shown != Some(shown) {
             Dirty::All
         } else {
             dirty
         };
-        self.size = Some(size);
+        self.shown = Some(shown);
         let frame = editor.session.frame();
         if !self.onion {
             self.onion_texture = None;
         } else if self.onion_texture.is_none()
-            || self.onion_size != Some(size)
+            || self.onion_display != Some(shown)
             || onion_changes == Dirty::All
         {
-            self.onion_size = Some(size);
-            self.onion_texture = crate::animation::onion_image(doc, frame)
+            self.onion_display = Some(shown);
+            self.onion_texture = crate::animation::onion_image(doc, frame, shown.step)
                 .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
             for rect in onion_changes.regions(doc.cols(), doc.rows()) {
-                if let Some(image) = crate::animation::onion_region(doc, frame, rect) {
-                    let at = [
-                        (rect.x * doc.font.cell_w()) as usize,
-                        (rect.y * doc.font.cell_h()) as usize,
-                    ];
-                    texture.set_partial(at, color_image(&image), CANVAS_TEXTURE);
+                if let Some((x, y, image)) =
+                    crate::animation::onion_region(doc, frame, rect, shown.step)
+                {
+                    texture.set_partial(
+                        [x as usize, y as usize],
+                        color_image(&image),
+                        CANVAS_TEXTURE,
+                    );
                 }
             }
         }
-        match update_for(doc, frame, dirty) {
+        match update_for(doc, frame, dirty, shown.step) {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), CANVAS_TEXTURE),
                 None => {
@@ -110,9 +108,15 @@ impl Surface {
                     }
                 }
             }
-            Some(Update::Nothing) | None => {}
+            Some(Update::Nothing) => {}
+            // The document cannot be drawn (a broken cel): nothing is shown.
+            None => {
+                self.texture = None;
+                self.shown = None;
+                return None;
+            }
         }
-        Some(size)
+        Some(shown.size)
     }
 }
 
@@ -498,12 +502,21 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_too_large_for_the_graphics_card_is_not_uploaded() {
+    fn a_frame_too_large_for_the_graphics_card_is_uploaded_reduced() {
         let ctx = egui::Context::default();
-        // 2048 x 2048 is the largest texture egui assumes before a window reports its own.
+        // 2048 x 2048 is the largest texture egui assumes before a window reports its own;
+        // 257 cells of 8 pixels are 2056.
         let mut editor = Editor::blank(257, 1).unwrap();
         let mut surface = Surface::default();
-        assert_eq!(surface.sync(&ctx, &mut editor), None);
-        assert_eq!(uploads(&ctx), vec![]);
+        assert_eq!(
+            surface.sync(&ctx, &mut editor),
+            Some((2056, 8)),
+            "laid out whole"
+        );
+        assert_eq!(
+            uploads(&ctx),
+            vec![(None, [1028, 4])],
+            "uploaded at half size"
+        );
     }
 }

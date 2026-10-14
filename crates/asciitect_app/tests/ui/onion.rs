@@ -21,7 +21,7 @@ fn ghosts_only_show_changed_neighbor_pixels_without_touching_the_document() {
     doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
     doc.cel_mut(0, 2).unwrap().set(2, 0, cell);
     let before = doc.clone();
-    let ghost = onion_image(&doc, 1).unwrap();
+    let ghost = onion_image(&doc, 1, 1).unwrap();
     assert_eq!(ghost.rgba[7], 0);
     assert!(ghost.rgba[3] > 0);
     assert!(ghost.rgba[11] > 0);
@@ -60,14 +60,14 @@ fn an_onion_region_is_the_same_pixels_as_that_part_of_the_whole_overlay() {
         }
     }
     for frame in 0..3 {
-        let whole = onion_image(&doc, frame).unwrap();
+        let whole = onion_image(&doc, frame, 1).unwrap();
         let rect = CellRect {
             x: 1,
             y: 2,
             w: 3,
             h: 2,
         };
-        let part = onion_region(&doc, frame, rect).unwrap();
+        let (_, _, part) = onion_region(&doc, frame, rect, 1).unwrap();
         assert_eq!((part.width, part.height), (6, 6));
         for row in 0..6usize {
             let from = ((6 + row) * whole.width as usize + 2) * 4;

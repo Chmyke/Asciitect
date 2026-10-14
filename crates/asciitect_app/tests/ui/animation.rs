@@ -255,17 +255,17 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
 }
 
 #[test]
-fn a_frame_wider_than_the_largest_texture_says_so_in_the_animation_panel() {
+fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
     // 600 cells of 8 pixels: 4800 pixels wide, more than this screen's textures hold.
     let mut app = App::new();
     app.editor = asciitect_app::editor::Editor::blank(600, 10).unwrap();
     let mut w = window_of(app);
     w.input_mut().max_texture_side = Some(4096);
     press(&mut w, "Animation");
-    assert!(w.query_by_label("Animation preview").is_none());
-    // Once on the canvas, once in the preview.
+    assert!(w.query_by_label("Animation preview").is_some());
+    assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
     let notes = w
         .query_all_by_label(asciitect_app::canvas::TOO_LARGE)
         .count();
-    assert_eq!(notes, 2);
+    assert_eq!(notes, 0);
 }

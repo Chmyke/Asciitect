@@ -1,7 +1,8 @@
 //! What to send to the screen after an edit: the whole frame, or only what changed.
 
+use asciitect_core::CellRect;
 use asciitect_core::{Dirty, Document};
-use asciitect_render::{Image, MAX_PIXELS, render_frame, render_region};
+use asciitect_render::{Image, render_frame, render_reduced, render_region};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Update {
@@ -25,19 +26,53 @@ pub struct Patch {
     pub image: Image,
 }
 
-/// Size of a frame in pixels at scale 1, or `None` when it cannot be shown: more
-/// pixels than the renderer allows, or a side longer than the largest texture.
-pub fn frame_size(doc: &Document, max_side: u32) -> Option<(u32, u32)> {
-    let width = u64::from(doc.cols()) * u64::from(doc.font.cell_w());
-    let height = u64::from(doc.rows()) * u64::from(doc.font.cell_h());
-    let fits = width <= u64::from(max_side)
-        && height <= u64::from(max_side)
-        && width * height <= MAX_PIXELS;
-    fits.then_some((width as u32, height as u32))
+/// Most pixels a texture of the drawing holds (128 MiB): past it the canvas, the onion skin and
+/// the preview show the drawing reduced, so that a large canvas does not exhaust the graphics
+/// memory of a page.
+pub const DISPLAY_PIXELS: u64 = 1 << 25;
+
+/// How a frame is shown: its size in pixels at scale 1, which the canvas lays out, and the
+/// reduction of its texture, one texture pixel per `step` by `step` of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Display {
+    pub size: (u32, u32),
+    pub step: u32,
 }
 
-/// The pixels to refresh for `dirty`, or `None` when the frame cannot be rendered.
-pub fn update_for(doc: &Document, frame: usize, dirty: Dirty) -> Option<Update> {
+impl Display {
+    /// The texture's size in pixels.
+    pub fn texture(self) -> (u32, u32) {
+        (
+            self.size.0.div_ceil(self.step),
+            self.size.1.div_ceil(self.step),
+        )
+    }
+}
+
+/// How `doc` is shown: whole when it fits `DISPLAY_PIXELS` and a texture side of `max_side`,
+/// reduced by the smallest step that makes it fit otherwise.
+pub fn display(doc: &Document, max_side: u32) -> Display {
+    let size = (
+        doc.cols() * doc.font.cell_w(),
+        doc.rows() * doc.font.cell_h(),
+    );
+    let max_side = max_side.max(1);
+    let mut display = Display { size, step: 1 };
+    loop {
+        let (w, h) = display.texture();
+        if w <= max_side && h <= max_side && u64::from(w) * u64::from(h) <= DISPLAY_PIXELS {
+            return display;
+        }
+        display.step += 1;
+    }
+}
+
+/// The pixels to refresh for `dirty` in a texture reduced by `step`, or `None` when the frame
+/// cannot be rendered.
+pub fn update_for(doc: &Document, frame: usize, dirty: Dirty, step: u32) -> Option<Update> {
+    if step > 1 {
+        return reduced_update(doc, frame, dirty, step);
+    }
     match dirty {
         Dirty::None => Some(Update::Nothing),
         Dirty::All => render_frame(doc, frame, 1).ok().map(Update::Full),
@@ -55,6 +90,32 @@ pub fn update_for(doc: &Document, frame: usize, dirty: Dirty) -> Option<Update> 
                         y: rect.y * doc.font.cell_h(),
                         image: render_region(doc, frame, rect, 1).ok()?,
                     })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(Update::Patches(patches))
+        }
+    }
+}
+
+/// `update_for` of a reduced texture: the blocks that touch what changed.
+fn reduced_update(doc: &Document, frame: usize, dirty: Dirty, step: u32) -> Option<Update> {
+    let whole = CellRect {
+        x: 0,
+        y: 0,
+        w: doc.cols(),
+        h: doc.rows(),
+    };
+    match dirty {
+        Dirty::None => Some(Update::Nothing),
+        Dirty::All => render_reduced(doc, frame, whole, step)
+            .ok()
+            .map(|(_, _, image)| Update::Full(image)),
+        Dirty::Cells(_) | Dirty::Tiles(_) => {
+            let patches = dirty
+                .regions(doc.cols(), doc.rows())
+                .map(|rect| {
+                    let (x, y, image) = render_reduced(doc, frame, rect, step).ok()?;
+                    Some(Patch { x, y, image })
                 })
                 .collect::<Option<Vec<_>>>()?;
             Some(Update::Patches(patches))
@@ -96,7 +157,7 @@ mod tests {
     /// Sends the session's pending changes to `screen` and checks it against a full render.
     fn refresh(session: &mut Session, screen: &mut Image) {
         let dirty = session.take_dirty();
-        let update = update_for(session.doc(), session.frame(), dirty).unwrap();
+        let update = update_for(session.doc(), session.frame(), dirty, 1).unwrap();
         apply(screen, update);
         assert_eq!(*screen, render_frame(session.doc(), 0, 1).unwrap());
     }
@@ -139,7 +200,7 @@ mod tests {
         s.take_dirty();
         stroke(&mut s, (2, 1), (2, 1));
         let dirty = s.take_dirty();
-        let update = update_for(s.doc(), 0, dirty).unwrap();
+        let update = update_for(s.doc(), 0, dirty, 1).unwrap();
         let Update::Patch { x, y, image } = update else {
             panic!("expected a patch, got {update:?}");
         };
@@ -147,22 +208,51 @@ mod tests {
     }
 
     #[test]
-    fn frames_too_large_to_show_are_refused() {
-        let small = Document::new(6, 4, default_font()).unwrap();
-        assert_eq!(frame_size(&small, 8192), Some((48, 32)));
+    fn a_frame_too_large_for_one_texture_is_shown_reduced() {
+        let shown = |cols, rows, cell, max| {
+            let doc = Document::new(cols, rows, Font::new(cell, cell).unwrap()).unwrap();
+            display(&doc, max)
+        };
+        let small = shown(6, 4, 8, 8192);
+        assert_eq!((small.size, small.step), ((48, 32), 1));
+        assert_eq!(shown(6, 4, 8, 40).step, 2, "wider than the largest texture");
+        assert_eq!(shown(6, 4, 8, 40).texture(), (24, 16));
+        // 8192 x 4096 pixels is DISPLAY_PIXELS exactly; one more row of cells is not.
+        assert_eq!(shown(1024, 512, 8, 8192).step, 1);
+        assert_eq!(shown(1024, 513, 8, 8192).step, 2);
+        // The largest canvas of the largest cells: 65 536 pixels a side.
+        let largest = shown(1024, 1024, 64, 16384);
+        assert_eq!(largest.size, (65536, 65536));
+        assert_eq!(largest.step, 12);
+        let (w, h) = largest.texture();
+        assert!(u64::from(w) * u64::from(h) <= DISPLAY_PIXELS);
         assert_eq!(
-            frame_size(&small, 40),
-            None,
-            "wider than the largest texture"
+            shown(3, 2, 4, 0).texture(),
+            (1, 1),
+            "always something to show"
         );
-        let largest = Document::new(1024, 1024, default_font()).unwrap();
-        assert_eq!(frame_size(&largest, 8192), Some((8192, 8192)));
-        let coarse = Document::new(1024, 1024, Font::new(16, 16).unwrap()).unwrap();
-        assert_eq!(
-            frame_size(&coarse, u32::MAX),
-            None,
-            "more pixels than allowed"
-        );
+    }
+
+    #[test]
+    fn a_reduced_texture_mended_by_patches_is_the_reduced_frame() {
+        let mut session = Session::new(Document::new(41, 23, default_font()).unwrap());
+        let whole = CellRect {
+            x: 0,
+            y: 0,
+            w: 41,
+            h: 23,
+        };
+        let reduced = |s: &Session| render_reduced(s.doc(), 0, whole, 3).unwrap().2;
+        let mut screen = reduced(&session);
+        session.take_dirty();
+        session.tool = Tool::Line;
+        stroke(&mut session, (0, 0), (40, 22));
+        stroke(&mut session, (5, 20), (6, 20));
+        let dirty = session.take_dirty();
+        let update = update_for(session.doc(), 0, dirty, 3).unwrap();
+        assert!(matches!(update, Update::Patches(_)));
+        apply(&mut screen, update);
+        assert_eq!(screen, reduced(&session));
     }
 
     fn updated_pixels(update: &Update) -> u64 {
@@ -189,7 +279,7 @@ mod tests {
         session.tool = Tool::Line;
         stroke(&mut session, (0, 0), (1023, 1023));
         let dirty = session.take_dirty();
-        let update = update_for(session.doc(), 0, dirty).unwrap();
+        let update = update_for(session.doc(), 0, dirty, 1).unwrap();
         assert!(
             updated_pixels(&update) < 1024 * 1024 / 4,
             "sparse edit must remain sparse"
@@ -211,7 +301,7 @@ mod tests {
         stroke(&mut session, (0, 0), (0, 0));
         stroke(&mut session, (72, 58), (72, 58));
         let dirty = session.take_dirty();
-        let update = update_for(session.doc(), 0, dirty).unwrap();
+        let update = update_for(session.doc(), 0, dirty, 1).unwrap();
         assert!(updated_pixels(&update) < 73 * 59 * 64 / 2);
         apply(&mut screen, update);
         assert_eq!(screen, render_frame(session.doc(), 0, 1).unwrap());
