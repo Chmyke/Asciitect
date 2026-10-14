@@ -12,6 +12,7 @@ pub const PROJECT_EXTENSION: &str = "asciitect";
 pub const PNG_EXTENSION: &str = "png";
 pub const TEXT_EXTENSION: &str = "txt";
 pub const GIF_EXTENSION: &str = "gif";
+pub const FONT_EXTENSION: &str = "asciifont";
 
 /// The message of a file that cannot be read as text, as the desktop's own file read words it.
 const NOT_UTF8: &str = "stream did not contain valid UTF-8";

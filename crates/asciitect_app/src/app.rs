@@ -86,8 +86,21 @@ impl Default for App {
 }
 
 impl App {
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Does what the font panel asked for: in a page, through the browser's chooser and a
+    /// download; on the desktop, through the system's dialogs.
     fn font_request(&mut self, request: crate::fonts::Request) {
+        match self.browser {
+            Some(_) => self.font_request_online(request),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.font_request_with_picker(request),
+            // A page without its browser interface cannot reach any file.
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
         use crate::fonts::Request;
         match request {
             Request::Open | Request::Import => {
@@ -133,9 +146,6 @@ impl App {
             }
         }
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn font_request(&mut self, _request: crate::fonts::Request) {}
 
     pub fn new() -> Self {
         Self::default()
@@ -194,6 +204,7 @@ impl App {
             ..stored
         };
         self.browser = Some(Rc::clone(&browser));
+        self.panels.fonts.set_browser(true);
         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
     }
 
@@ -546,6 +557,7 @@ impl App {
         self.editor = editor;
         self.panels.animation = self.panels.animation.for_new_document();
         self.panels.fonts = crate::fonts::FontPanel::default();
+        self.panels.fonts.set_browser(self.browser.is_some());
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {

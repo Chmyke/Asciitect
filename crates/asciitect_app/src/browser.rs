@@ -17,6 +17,10 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum FileKind {
     /// A drawing, `.asciitect`.
     Project,
+    /// A bitmap font, `.asciifont`.
+    Font,
+    /// An outline font to convert, `.ttf` or `.otf`.
+    OutlineFont,
 }
 
 impl FileKind {
@@ -24,6 +28,8 @@ impl FileKind {
     pub fn accept(self) -> &'static str {
         match self {
             Self::Project => ".asciitect",
+            Self::Font => ".asciifont",
+            Self::OutlineFont => ".ttf,.otf",
         }
     }
 
@@ -31,6 +37,7 @@ impl FileKind {
     pub fn noun(self) -> &'static str {
         match self {
             Self::Project => "Project file",
+            Self::Font | Self::OutlineFont => "Font file",
         }
     }
 }
@@ -105,7 +112,11 @@ mod tests {
     #[test]
     fn each_kind_offers_its_own_extensions() {
         assert_eq!(FileKind::Project.accept(), ".asciitect");
+        assert_eq!(FileKind::Font.accept(), ".asciifont");
+        assert_eq!(FileKind::OutlineFont.accept(), ".ttf,.otf");
         assert_eq!(FileKind::Project.noun(), "Project file");
+        assert_eq!(FileKind::Font.noun(), "Font file");
+        assert_eq!(FileKind::OutlineFont.noun(), "Font file");
     }
 
     #[test]

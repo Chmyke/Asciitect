@@ -8,7 +8,10 @@ use super::{App, Output};
 use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
 use crate::dialogs::{Dialog, Pending};
 use crate::editor::Editor;
-use crate::exchange::{GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name};
+use crate::exchange::{
+    FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
+};
+use crate::fonts::Request;
 
 impl App {
     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
@@ -33,15 +36,19 @@ impl App {
             match arrival {
                 Arrival::File(file) => match kind {
                     FileKind::Project => self.open_picked(file),
+                    FileKind::Font | FileKind::OutlineFont => self.font_picked(kind, file),
                 },
-                Arrival::TooLarge { name, .. } => {
-                    self.fail(format!(
+                Arrival::TooLarge { name, .. } => self.refuse(
+                    kind,
+                    format!(
                         "{name}: {} exceeds the {} MiB limit.",
                         kind.noun(),
                         MAX_FILE_BYTES / 1024 / 1024
-                    ));
+                    ),
+                ),
+                Arrival::Unreadable { name, reason } => {
+                    self.refuse(kind, format!("{name}: {reason}"));
                 }
-                Arrival::Unreadable { name, reason } => self.fail(format!("{name}: {reason}")),
             }
         }
     }
@@ -89,6 +96,53 @@ impl App {
             Output::Gif(bytes) => browser.download(&file_name(&name, GIF_EXTENSION), &bytes),
             Output::Text(text) => {
                 browser.download(&file_name(&name, TEXT_EXTENSION), text.as_bytes());
+            }
+        }
+    }
+
+    /// Says why a file of `kind` was not taken: in the font panel for a font, in a dialog
+    /// otherwise.
+    fn refuse(&mut self, kind: FileKind, message: String) {
+        match kind {
+            FileKind::Project => self.fail(message),
+            FileKind::Font | FileKind::OutlineFont => {
+                if self.panels.fonts.is_open {
+                    self.panels.fonts.error(message);
+                }
+            }
+        }
+    }
+
+    /// Previews the font file the person chose in the font panel. A panel that was closed
+    /// meanwhile ignores it.
+    fn font_picked(&mut self, kind: FileKind, file: PickedFile) {
+        if !self.panels.fonts.is_open {
+            return;
+        }
+        let label = std::path::Path::new(&file.name)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let outline = kind == FileKind::OutlineFont;
+        if let Err(message) = self.panels.fonts.accept(label, file.bytes, outline) {
+            self.panels.fonts.error(message);
+        }
+    }
+
+    /// What the font panel asked for, in a page: the browser's chooser for the two ways to open
+    /// a font, a download for the document's font.
+    pub(super) fn font_request_online(&mut self, request: Request) {
+        match request {
+            Request::Open => self.ask_for_file(FileKind::Font),
+            Request::Import => self.ask_for_file(FileKind::OutlineFont),
+            Request::Export => {
+                self.editor.session.finish_glyph_stroke();
+                let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
+                if let Some(browser) = &self.browser {
+                    let name = file_name(&self.editor.name(), FONT_EXTENSION);
+                    browser.download(&name, text.as_bytes());
+                }
             }
         }
     }

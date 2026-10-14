@@ -37,6 +37,9 @@ pub struct FontPanel {
     /// The conversion in progress: dropped when the panel closes or another font is picked.
     job: Option<Runner<FontImportJob>>,
     pilot: Pilot,
+    /// Lives in a page: font files come through the browser, and there is no library of fonts
+    /// kept on the computer.
+    browser: bool,
 }
 
 impl Default for FontPanel {
@@ -63,6 +66,7 @@ impl Default for FontPanel {
             bytes: None,
             job: None,
             pilot: Pilot::default(),
+            browser: false,
         }
     }
 }
@@ -77,7 +81,15 @@ impl FontPanel {
         self.bytes = None;
         self.job = None;
         #[cfg(not(target_arch = "wasm32"))]
-        self.refresh_library();
+        if !self.browser {
+            self.refresh_library();
+        }
+    }
+
+    /// Makes the panel that of a page: font files come through the browser, and the fonts kept
+    /// on the computer are not offered.
+    pub fn set_browser(&mut self, browser: bool) {
+        self.browser = browser;
     }
 
     /// How the next conversions advance. The font never depends on it.
@@ -119,11 +131,15 @@ impl FontPanel {
                         }
                     }
                 });
-                #[cfg(not(target_arch = "wasm32"))]
                 self.file_controls(ui, &mut request);
                 self.import_controls(ui);
                 #[cfg(not(target_arch = "wasm32"))]
-                self.save_controls(ui, editor, &mut request);
+                if !self.browser {
+                    self.save_controls(ui, editor, &mut request);
+                }
+                if self.browser {
+                    self.export_controls(ui, &mut request);
+                }
                 ui.separator();
                 ui.strong(&self.label);
                 if let Some(font) = &self.preview {
@@ -249,6 +265,49 @@ impl FontPanel {
     pub fn error(&mut self, message: String) {
         self.message = Some(message);
     }
+
+    /// Shows a font file that was read whole: the font itself for an `.asciifont`, the start of a
+    /// conversion with the panel's settings for an outline font. `label` names the preview. A
+    /// file that is not a font leaves the preview as it was. The panel must be open.
+    pub fn accept(&mut self, label: String, bytes: Vec<u8>, outline: bool) -> Result<(), String> {
+        if outline {
+            self.import(label, Arc::from(bytes));
+        } else {
+            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+            let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
+            self.bytes = None;
+            self.job = None;
+            self.preview = Some(font);
+            self.label = label;
+            self.message = None;
+        }
+        Ok(())
+    }
+
+    /// The buttons that open a font file, and the fonts kept on this computer when there are
+    /// any.
+    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.library_controls(ui);
+        ui.horizontal(|ui| {
+            if ui.button("Open .asciifont…").clicked() {
+                *request = Some(Request::Open);
+            }
+            if ui
+                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
+                .clicked()
+            {
+                *request = Some(Request::Import);
+            }
+        });
+    }
+
+    /// The only way out of a page for the document's font: a download.
+    fn export_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+        if ui.button("Export .asciifont…").clicked() {
+            *request = Some(Request::Export);
+        }
+    }
 }
 
 fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
@@ -271,9 +330,9 @@ fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl FontPanel {
-    /// The fonts kept on this computer, and the buttons that open a font file.
-    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
-        if !self.library.is_empty() {
+    /// The fonts kept on this computer.
+    fn library_controls(&mut self, ui: &mut Ui) {
+        if !self.browser && !self.library.is_empty() {
             ui.label("Your fonts");
             let mut chosen = None;
             egui::ScrollArea::vertical()
@@ -292,17 +351,6 @@ impl FontPanel {
                 self.error(error);
             }
         }
-        ui.horizontal(|ui| {
-            if ui.button("Open .asciifont…").clicked() {
-                *request = Some(Request::Open);
-            }
-            if ui
-                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
-                .clicked()
-            {
-                *request = Some(Request::Import);
-            }
-        });
     }
 
     fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
@@ -373,27 +421,12 @@ impl FontPanel {
         };
         let bytes =
             read_bounded(path, limit).map_err(|error| format!("{}: {error}", path.display()))?;
-        if outline {
-            let label = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            self.import(label, Arc::from(bytes));
-        } else {
-            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-            let font = asciitect_io::read_font_file(text).map_err(|error| error.to_string())?;
-            self.bytes = None;
-            self.job = None;
-            self.preview = Some(font);
-            self.label = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            self.message = None;
-        }
-        Ok(())
+        let label = path
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.accept(label, bytes, outline)
     }
 }
 
@@ -681,5 +714,76 @@ mod tests {
         };
         panel.import("Abel".into(), abel());
         assert!(!panel.busy() && panel.message.is_some());
+    }
+
+    /// Whether the panel shows the list of fonts kept on the computer, with one font listed.
+    fn shows_your_fonts(browser: bool) -> bool {
+        use egui_kittest::kittest::Queryable;
+        let mut panel = FontPanel {
+            is_open: true,
+            preview: Some(asciitect_io::default_font()),
+            ..Default::default()
+        };
+        panel.set_browser(browser);
+        panel
+            .library
+            .push(("Mine".into(), std::path::PathBuf::from("Mine.asciifont")));
+        let editor = Editor::blank(8, 4).unwrap();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui, (panel, editor): &mut (FontPanel, Editor)| {
+                    panel.show(ui.ctx(), editor);
+                },
+                (panel, editor),
+            );
+        harness.run();
+        harness.query_by_label("Your fonts").is_some()
+    }
+
+    #[test]
+    fn a_page_offers_no_list_of_fonts_kept_on_the_computer_even_when_one_is_known() {
+        assert!(shows_your_fonts(false), "the desktop panel lists them");
+        assert!(!shows_your_fonts(true), "the page's panel does not");
+    }
+
+    #[test]
+    fn an_outline_font_that_arrives_is_converted_with_the_settings_of_the_panel() {
+        let mut panel = FontPanel::default();
+        panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+        panel.options.cell_w = 9;
+        panel.options.threshold = 100;
+        panel.accept("Abel".into(), abel().to_vec(), true).unwrap();
+        assert!(panel.busy());
+        frames_until_idle(&mut panel, 1000);
+        let expected = asciitect_io::import_ttf(&abel(), panel.options).unwrap();
+        assert_eq!(panel.preview.as_ref(), Some(&expected));
+        assert_eq!(panel.label, "Abel");
+        assert!(!panel.settings_changed());
+        let by_default = asciitect_io::import_ttf(&abel(), FontPanel::default().options).unwrap();
+        assert_ne!(
+            expected, by_default,
+            "the test settings are not the defaults"
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_not_a_font_give_the_message_the_desktop_gives_and_keep_the_preview() {
+        let font = asciitect_io::default_font();
+        let mut panel = FontPanel {
+            preview: Some(font.clone()),
+            ..Default::default()
+        };
+        for junk in [&b"not a font"[..], &[0xff, 0xfe, 0x00][..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("junk.asciifont");
+            std::fs::write(&path, junk).unwrap();
+            let from_disk = panel.load(&path, false).unwrap_err();
+            let from_bytes = panel
+                .accept("junk".into(), junk.to_vec(), false)
+                .unwrap_err();
+            assert_eq!(from_bytes, from_disk);
+            assert_eq!(panel.preview, Some(font.clone()));
+        }
     }
 }

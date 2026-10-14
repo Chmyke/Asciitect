@@ -1,0 +1,234 @@
+//! Fonts in a page: bitmap fonts and outline fonts come through the browser's chooser, the
+//! document's font leaves as a download, and there is no library of fonts kept on the computer.
+
+mod common;
+
+use std::rc::Rc;
+
+use asciitect_app::App;
+use asciitect_app::browser::{Arrival, FileKind, MAX_FILE_BYTES};
+use asciitect_app::dialogs::Dialog;
+use asciitect_app::editor::Editor;
+use asciitect_app::work::{FRAME_BUDGET, Pilot};
+use asciitect_core::{Font, GlyphId};
+use asciitect_io::{ImportOptions, import_ttf, read_font_file, write_font_file};
+use common::fake_browser::FakeBrowser;
+use common::*;
+use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+fn abel() -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../asciitect_io/assets/Abel-Regular.ttf");
+    std::fs::read(path).unwrap()
+}
+
+/// A small bitmap font with a glyph the default font does not have.
+fn tiny() -> Font {
+    let mut font = Font::new(2, 2).unwrap();
+    font.insert(GlyphId(900), Some('#'), vec![true, false, false, true])
+        .unwrap();
+    font
+}
+
+/// A page with its font panel open.
+fn with_panel() -> (Window, Rc<FakeBrowser>) {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    // The conversions advance by frames, as they do in a page.
+    window.state_mut().panels.fonts.set_pilot(Pilot::InFrame {
+        budget: FRAME_BUDGET,
+    });
+    (window, browser)
+}
+
+fn press(window: &mut Window, label: &str) {
+    window.get_by_role_and_label(Role::Button, label).click();
+    window.run();
+}
+
+fn apply_is_greyed(window: &Window) -> bool {
+    window
+        .get_by_role_and_label(Role::Button, "Apply font")
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn the_panel_in_a_page_has_the_three_font_buttons_and_no_library() {
+    let (window, _browser) = with_panel();
+    window.get_by_label("Built-in library");
+    window.get_by_label("Open .asciifont…");
+    window.get_by_label("Import TTF / OTF…");
+    // The export button is right there, not behind the library's "Save document font".
+    window.get_by_label("Export .asciifont…");
+    for gone in ["Your fonts", "Save document font", "Add to library"] {
+        assert!(window.query_by_label(gone).is_none(), "{gone}");
+    }
+}
+
+#[test]
+fn open_asciifont_asks_the_browser_and_previews_the_font_that_arrives() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Open .asciifont…");
+    assert_eq!(
+        *browser.requests.borrow(),
+        [(FileKind::Font, MAX_FILE_BYTES)]
+    );
+    let before = window.state().editor.session.doc().clone();
+    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
+    window.run();
+    window.get_by_label("tiny");
+    window.get_by_label("1 glyphs · 2 × 2 pixels");
+    assert_eq!(
+        window.state().editor.session.doc(),
+        &before,
+        "only a preview"
+    );
+    press(&mut window, "Apply font");
+    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
+    assert_eq!(char_at(&window, 0, 0), None);
+    assert!(
+        window
+            .state()
+            .editor
+            .session
+            .doc()
+            .font
+            .by_char('#')
+            .is_some()
+    );
+}
+
+#[test]
+fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Open .asciifont…");
+    browser.deliver_file("junk.asciifont", &b"not a font"[..]);
+    window.run();
+    let desktop = read_font_file("not a font").unwrap_err().to_string();
+    window.get_by_label(&desktop);
+    window.get_by_label("Document font");
+    assert!(
+        !apply_is_greyed(&window),
+        "the document font is still previewed"
+    );
+    assert!(
+        !matches!(window.state().dialog, Some(Dialog::Error(_))),
+        "the message is the panel's"
+    );
+}
+
+#[test]
+fn import_ttf_converts_the_font_that_arrives_and_applies_it() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Import TTF / OTF…");
+    assert_eq!(
+        *browser.requests.borrow(),
+        [(FileKind::OutlineFont, MAX_FILE_BYTES)]
+    );
+    browser.deliver_file("Abel-Regular.ttf", abel());
+    window.run();
+    // Converted between frames; the font is the importer's, byte for byte, with the panel's
+    // settings.
+    for _ in 0..2000 {
+        if window.query_by_label("Converting font…").is_none() {
+            break;
+        }
+        window.step();
+    }
+    window.run();
+    assert!(window.query_by_label("Converting font…").is_none());
+    window.get_by_label("Abel-Regular");
+    let settings = ImportOptions {
+        cell_w: 8,
+        cell_h: 16,
+        pixel_height: 14.0,
+        threshold: 128,
+    };
+    let expected = import_ttf(&abel(), settings).unwrap();
+    assert!(!apply_is_greyed(&window));
+    press(&mut window, "Apply font");
+    // The characters the importer made are now the document's, pixel for pixel.
+    let font = &window.state().editor.session.doc().font;
+    assert_eq!((font.cell_w(), font.cell_h()), (8, 16));
+    for ch in "ABCabc09#@".chars() {
+        let imported = expected.get(expected.by_char(ch).unwrap()).unwrap();
+        let applied = font.get(font.by_char(ch).unwrap()).unwrap();
+        assert!(applied.bits() == imported.bits(), "{ch}");
+    }
+}
+
+#[test]
+fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() {
+    let browser = FakeBrowser::new();
+    let mut app = App::new().with_browser(browser.clone());
+    app.editor = Editor::blank(16, 8).unwrap();
+    app.editor.mark_saved_as("castle");
+    let mut window = window_of(app);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    press(&mut window, "Export .asciifont…");
+    let font = window.state().editor.session.doc().font.clone();
+    let downloads = browser.downloads.borrow();
+    assert_eq!(downloads.len(), 1);
+    assert_eq!(downloads[0].0, "castle.asciifont");
+    assert_eq!(downloads[0].1, write_font_file(&font).into_bytes());
+    assert_eq!(
+        read_font_file(std::str::from_utf8(&downloads[0].1).unwrap()).unwrap(),
+        font
+    );
+}
+
+#[test]
+fn a_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Import TTF / OTF…");
+    browser.deliver(Arrival::TooLarge {
+        name: "huge.ttf".into(),
+        size: MAX_FILE_BYTES + 1,
+    });
+    window.run();
+    window.get_by_label("huge.ttf: Font file exceeds the 64 MiB limit.");
+    press(&mut window, "Open .asciifont…");
+    browser.deliver(Arrival::Unreadable {
+        name: "gone.asciifont".into(),
+        reason: "the file could not be read".into(),
+    });
+    window.run();
+    window.get_by_label("gone.asciifont: the file could not be read");
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_font_that_arrives_after_the_panel_closed_is_ignored() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Cancel");
+    assert!(!window.state().panels.fonts.is_open);
+    let before = window.state().editor.session.doc().clone();
+    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
+    window.run();
+    assert_eq!(window.state().editor.session.doc(), &before);
+    assert!(window.state().dialog.is_none());
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window.get_by_label("Document font");
+}
+
+#[test]
+fn a_new_drawing_keeps_the_page_panel_without_a_library() {
+    let (mut window, _browser) = with_panel();
+    press(&mut window, "Cancel");
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::New);
+    window.run();
+    press(&mut window, "Create");
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window.get_by_label("Export .asciifont…");
+    assert!(window.query_by_label("Save document font").is_none());
+}
