@@ -28,6 +28,7 @@ impl Anchor {
         v: Align::Center,
     };
     /// Keeps the top-left corner in place, so the canvas grows or shrinks on the right and bottom.
+    #[cfg(any(test, feature = "testing"))]
     pub const TOP_LEFT: Anchor = Anchor {
         h: Align::Start,
         v: Align::Start,

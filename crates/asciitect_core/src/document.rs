@@ -181,6 +181,7 @@ impl Document {
     }
 
     /// The layer at index `layer`, writable, or `None` if there is none.
+    #[cfg(any(test, feature = "testing"))]
     pub fn layer_mut(&mut self, layer: usize) -> Option<&mut Layer> {
         self.layers.get_mut(layer)
     }
@@ -226,6 +227,7 @@ impl Document {
     }
 
     /// Adds an empty layer on top and returns its index.
+    #[cfg(any(test, feature = "testing"))]
     pub fn add_layer(&mut self, name: &str) -> usize {
         let old = self.layers.len();
         let mut cels = Vec::with_capacity(self.cels.len() + self.frames.len());

@@ -51,11 +51,6 @@ impl TextExportDialog {
         }
     }
 
-    /// The text Export saves, when it could be prepared.
-    pub fn prepared_text(&self) -> Option<&str> {
-        self.prepared.as_ref().ok().map(|ready| ready.text.as_ref())
-    }
-
     pub(super) fn text(&self) -> Option<Arc<str>> {
         self.prepared.as_ref().ok().map(|ready| ready.text.clone())
     }
@@ -148,7 +143,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let doc = Document::new(2, 1, Font::new(1, 1).unwrap()).unwrap();
         let dialog = super::TextExportDialog::new(&doc, 3);
-        assert!(!dialog.is_ready() && dialog.prepared_text().is_none());
+        assert!(!dialog.is_ready() && dialog.text().is_none());
         let mut page = egui_kittest::Harness::builder().build_ui_state(
             |ui, dialog: &mut super::TextExportDialog| dialog.show(ui),
             dialog,
@@ -190,10 +185,10 @@ mod tests {
         let Dialog::Export { text, .. } = Dialog::export_frame(&doc, 1) else {
             panic!("export dialog missing");
         };
-        assert_eq!(text.prepared_text(), Some("B\n"));
+        assert_eq!(text.text().as_deref(), Some("B\n"));
         let Dialog::Export { text, .. } = Dialog::export(&doc) else {
             panic!("export dialog missing");
         };
-        assert_eq!(text.prepared_text(), Some("A\n"));
+        assert_eq!(text.text().as_deref(), Some("A\n"));
     }
 }

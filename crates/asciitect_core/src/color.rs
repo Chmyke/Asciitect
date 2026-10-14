@@ -42,6 +42,7 @@ pub struct Palette {
     colors: Vec<Rgb>,
 }
 
+#[cfg(any(test, feature = "testing"))]
 const VGA_16: [(u8, u8, u8); 16] = [
     (0x00, 0x00, 0x00),
     (0x00, 0x00, 0xaa),
@@ -88,6 +89,7 @@ impl Palette {
     }
 
     /// The classic 16 text-mode colors, black first and white last.
+    #[cfg(any(test, feature = "testing"))]
     pub fn vga_16() -> Self {
         Self::from_colors(VGA_16.iter().map(|&(r, g, b)| Rgb::new(r, g, b)).collect())
     }

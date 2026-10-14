@@ -37,6 +37,7 @@ web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPrope
 winresource = "0.1"
 
 [dev-dependencies]
+asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 egui_kittest = "0.36.2"
 png = "0.18.1"
 tempfile = "3"

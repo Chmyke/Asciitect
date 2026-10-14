@@ -229,6 +229,7 @@ impl Session {
     }
 
     /// Ends the session and returns the document, keeping a palette color being adjusted.
+    #[cfg(any(test, feature = "testing"))]
     pub fn into_document(mut self) -> Document {
         self.finish_glyph_stroke();
         self.finish_palette_edit();
@@ -249,6 +250,7 @@ impl Session {
     }
 
     /// Estimated heap bytes retained by undo, redo and the current gesture.
+    #[cfg(any(test, feature = "testing"))]
     pub fn history_bytes(&self) -> usize {
         self.history.retained_bytes()
     }

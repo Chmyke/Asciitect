@@ -7,3 +7,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+
+[features]
+# What only tests use: building blocks that skip the session and its history. Turned on by
+# the dev-dependencies below and in the other crates, never by a program.
+testing = []
+
+[dev-dependencies]
+asciitect_core = { path = ".", features = ["testing"] }

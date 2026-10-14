@@ -78,7 +78,8 @@ impl Autosave {
     }
 
     /// `name` uses letters, digits, `-` and `_` only.
-    pub fn named(dir: PathBuf, name: String) -> Self {
+    #[cfg(test)]
+    pub(crate) fn named(dir: PathBuf, name: String) -> Self {
         let claim = Recovery::new(&dir).claim(&name);
         Self::with_claim(dir, name, claim)
     }

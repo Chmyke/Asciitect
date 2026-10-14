@@ -65,13 +65,6 @@ fn choose(window: &mut Window, format: &str) {
     window.run_steps(3);
 }
 
-fn prepared(window: &Window) -> String {
-    let Some(Dialog::Export { text, .. }) = &window.state().dialog else {
-        panic!("export dialog missing");
-    };
-    text.prepared_text().unwrap().to_owned()
-}
-
 #[test]
 fn the_text_format_previews_and_saves_the_same_text() {
     let dir = tempfile::tempdir().unwrap();
@@ -92,11 +85,9 @@ fn the_text_format_previews_and_saves_the_same_text() {
     window.get_by_label_contains("Characters only");
     window.get_by_label("8 bytes");
     assert_eq!(window.query_all_by_label_contains("written as").count(), 0);
-    let shown = prepared(&window);
-    assert_eq!(shown, "Hi!\n\nok\n");
     choose(&mut window, "Export");
     assert!(window.state().dialog.is_none());
-    assert_eq!(std::fs::read(&path).unwrap(), shown.as_bytes());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hi!\n\nok\n");
 }
 
 #[test]
@@ -216,11 +207,17 @@ fn only_the_visible_lines_of_a_tall_drawing_are_built() {
     for y in 0..400 {
         write(&mut doc, 0, y, &format!("r{y:03}"));
     }
-    let mut window = window_exporting(doc, None);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tall.txt");
+    let mut window = window_exporting(doc, Some(path.clone()));
     choose(&mut window, "TXT");
     assert_eq!(window.query_all_by_label("r000").count(), 1);
     assert_eq!(window.query_all_by_label("r399").count(), 0);
-    assert!(prepared(&window).ends_with("r399\n"));
+    choose(&mut window, "Export");
+    assert!(
+        std::fs::read_to_string(&path).unwrap().ends_with("r399\n"),
+        "the file has every line"
+    );
 }
 
 /// Where the first row labelled `label` is drawn.

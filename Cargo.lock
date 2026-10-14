@@ -135,6 +135,9 @@ dependencies = [
 [[package]]
 name = "asciitect_core"
 version = "0.1.0"
+dependencies = [
+ "asciitect_core",
+]
 
 [[package]]
 name = "asciitect_io"
