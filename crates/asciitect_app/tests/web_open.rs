@@ -238,13 +238,10 @@ fn a_file_the_browser_could_not_read_is_refused_by_name() {
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);
     ctrl(&mut window, Key::O);
-    browser.deliver(Arrival::Unreadable {
-        name: "moved.asciitect".into(),
-        reason: "the file could not be read".into(),
-    });
+    browser.deliver(Arrival::unreadable("moved.asciitect".into()));
     window.run();
     assert_eq!(
         error_of(&window),
-        "moved.asciitect: the file could not be read"
+        "moved.asciitect: the browser could not read the file"
     );
 }

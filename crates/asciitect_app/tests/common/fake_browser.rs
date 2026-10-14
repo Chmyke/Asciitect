@@ -2,16 +2,16 @@
 //! when the test decides they arrive.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::Rc;
 
-use asciitect_app::browser::{Arrival, Browser, FileKind, PickedFile};
+use asciitect_app::browser::{Arrival, Browser, FileKind, PickedFile, Requests};
 
 #[derive(Default)]
 pub struct FakeBrowser {
     /// Every request for a file, with the limit it carried.
     pub requests: RefCell<Vec<(FileKind, u64)>>,
-    arrivals: RefCell<VecDeque<Arrival>>,
+    /// The mailbox of the real browser layer too: one implementation of the contract.
+    mailbox: RefCell<Requests>,
     /// Every download, in order: the name and the bytes.
     pub downloads: RefCell<Vec<(String, Vec<u8>)>>,
     /// The settings text kept in the page's memory.
@@ -31,16 +31,17 @@ impl FakeBrowser {
 
     /// A file the person chose arrives.
     pub fn deliver_file(&self, name: &str, bytes: impl Into<Vec<u8>>) {
-        self.arrivals
-            .borrow_mut()
-            .push_back(Arrival::File(PickedFile {
-                name: name.to_owned(),
-                bytes: bytes.into(),
-            }));
+        self.deliver(Arrival::File(PickedFile {
+            name: name.to_owned(),
+            bytes: bytes.into(),
+        }));
     }
 
+    /// An answer to the latest request arrives.
     pub fn deliver(&self, arrival: Arrival) {
-        self.arrivals.borrow_mut().push_back(arrival);
+        let mut mailbox = self.mailbox.borrow_mut();
+        let ticket = mailbox.latest();
+        mailbox.deliver(ticket, arrival);
     }
 
     /// The names of the downloads so far.
@@ -57,11 +58,11 @@ impl Browser for FakeBrowser {
     fn request_file(&self, kind: FileKind, limit: u64) {
         self.requests.borrow_mut().push((kind, limit));
         // The contract of the interface: an answer to an earlier request is dropped.
-        self.arrivals.borrow_mut().clear();
+        self.mailbox.borrow_mut().begin();
     }
 
     fn take_arrival(&self) -> Option<Arrival> {
-        self.arrivals.borrow_mut().pop_front()
+        self.mailbox.borrow_mut().take()
     }
 
     fn download(&self, name: &str, bytes: &[u8]) {

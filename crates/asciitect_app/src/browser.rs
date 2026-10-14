@@ -4,6 +4,7 @@
 //! the desktop with a stand-in. Only the browser build's own layer calls the real browser, and
 //! no rule lives there.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::preferences::PreferencesStore;
@@ -62,6 +63,15 @@ impl FileKind {
     }
 }
 
+/// Whether a file of `size` bytes, as the browser reports it (a floating-point number), is above
+/// `limit` and must be refused before it is read. A size that is not a size (not a number,
+/// negative or infinite) counts as above: a file nobody can measure is not read. Below 2^53 a
+/// `f64` holds every byte count exactly, so a file of exactly `limit` bytes is accepted and one
+/// byte more is refused.
+pub fn exceeds(size: f64, limit: u64) -> bool {
+    !(size.is_finite() && size >= 0.0 && size <= limit as f64)
+}
+
 /// A file the person chose, read whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickedFile {
@@ -83,6 +93,62 @@ pub enum Arrival {
         name: String,
         reason: String,
     },
+}
+
+impl Arrival {
+    /// The arrival of a file the browser could not read, with the words the person sees after
+    /// the file's name.
+    pub fn unreadable(name: String) -> Self {
+        Self::Unreadable {
+            name,
+            reason: "the browser could not read the file".to_owned(),
+        }
+    }
+}
+
+/// Which request for a file an answer belongs to. Only the latest request's answers are kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticket(u64);
+
+/// The mailbox between the requests for a file and their answers, shared by every `Browser`.
+/// It holds the contract that a new request makes the answers to earlier ones worthless: they
+/// are discarded when the new request begins, and an answer that arrives late for an earlier
+/// request is dropped. A ticket is the identity of a request, not a single use: every delivery
+/// for the latest ticket is kept, in order, until it is taken.
+#[derive(Debug, Default)]
+pub struct Requests {
+    latest: u64,
+    waiting: VecDeque<Arrival>,
+}
+
+impl Requests {
+    /// Starts a request: discards every arrival not taken yet, and returns the ticket that the
+    /// answers to this request must carry. Earlier tickets are worthless from now on.
+    pub fn begin(&mut self) -> Ticket {
+        self.latest += 1;
+        self.waiting.clear();
+        Ticket(self.latest)
+    }
+
+    /// The ticket of the latest request; the first one before any request is made.
+    pub fn latest(&self) -> Ticket {
+        Ticket(self.latest)
+    }
+
+    /// Keeps `arrival` for `take`, unless `ticket` is not the latest one: then it answers a request
+    /// that has been replaced, and it is dropped. Says whether it was kept.
+    pub fn deliver(&mut self, ticket: Ticket, arrival: Arrival) -> bool {
+        if ticket != self.latest() {
+            return false;
+        }
+        self.waiting.push_back(arrival);
+        true
+    }
+
+    /// The oldest arrival kept and not taken yet, removing it.
+    pub fn take(&mut self) -> Option<Arrival> {
+        self.waiting.pop_front()
+    }
 }
 
 /// What the browser knows how to do. Every call returns at once: a file chosen arrives later,
@@ -163,6 +229,114 @@ mod tests {
             FileKind::Project.too_large(),
             "Project file exceeds the 64 MiB limit."
         );
+    }
+
+    #[test]
+    fn a_size_is_refused_only_above_the_limit_and_when_it_is_not_a_size() {
+        let limit = MAX_FILE_BYTES;
+        assert!(!exceeds(0.0, limit));
+        assert!(!exceeds((limit - 1) as f64, limit));
+        assert!(!exceeds(limit as f64, limit), "exactly the limit is taken");
+        assert!(exceeds((limit + 1) as f64, limit), "one byte more is not");
+        assert!(exceeds(-1.0, limit));
+        assert!(exceeds(f64::NAN, limit));
+        assert!(exceeds(f64::INFINITY, limit));
+        assert!(exceeds(f64::NEG_INFINITY, limit));
+        assert!(!exceeds(0.0, 0) && exceeds(1.0, 0));
+    }
+
+    #[test]
+    fn an_unreadable_file_is_named_with_the_words_the_person_sees() {
+        assert_eq!(
+            Arrival::unreadable("gone.asciitect".to_owned()),
+            Arrival::Unreadable {
+                name: "gone.asciitect".to_owned(),
+                reason: "the browser could not read the file".to_owned(),
+            }
+        );
+    }
+
+    fn file(name: &str) -> Arrival {
+        Arrival::File(PickedFile {
+            name: name.to_owned(),
+            bytes: Vec::new(),
+        })
+    }
+
+    fn name_of(arrival: Option<Arrival>) -> Option<String> {
+        match arrival {
+            Some(Arrival::File(file)) => Some(file.name),
+            Some(other) => panic!("{other:?}"),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn an_answer_is_kept_until_it_is_taken_once() {
+        let mut requests = Requests::default();
+        let ticket = requests.begin();
+        assert!(requests.deliver(ticket, file("a")));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("a"));
+        assert_eq!(requests.take(), None);
+    }
+
+    #[test]
+    fn a_new_request_discards_the_arrivals_of_the_earlier_one() {
+        let mut requests = Requests::default();
+        let first = requests.begin();
+        assert!(requests.deliver(first, file("slow")));
+        let second = requests.begin();
+        assert_eq!(requests.take(), None, "the slow answer is gone");
+        assert!(requests.deliver(second, file("fresh")));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("fresh"));
+    }
+
+    #[test]
+    fn a_late_answer_to_a_replaced_request_is_dropped_and_the_new_one_is_kept() {
+        let mut requests = Requests::default();
+        let first = requests.begin();
+        let second = requests.begin();
+        assert!(requests.deliver(second, file("B")));
+        assert!(
+            !requests.deliver(first, file("A")),
+            "A answers a replaced request"
+        );
+        assert_eq!(name_of(requests.take()).as_deref(), Some("B"));
+        assert_eq!(requests.take(), None, "A never shows up");
+    }
+
+    #[test]
+    fn a_late_answer_arriving_before_the_new_answer_is_dropped_too() {
+        let mut requests = Requests::default();
+        let first = requests.begin();
+        let second = requests.begin();
+        assert!(!requests.deliver(first, file("A")));
+        assert!(requests.deliver(second, file("B")));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("B"));
+        assert_eq!(requests.take(), None);
+    }
+
+    #[test]
+    fn a_ticket_is_the_identity_of_a_request_so_all_its_deliveries_are_kept_in_order() {
+        let mut requests = Requests::default();
+        let ticket = requests.begin();
+        assert!(requests.deliver(ticket, file("one")));
+        assert!(requests.deliver(ticket, file("two")));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("one"));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("two"));
+        assert_eq!(requests.take(), None);
+    }
+
+    #[test]
+    fn before_any_request_the_latest_ticket_is_the_one_answers_are_kept_for() {
+        let mut requests = Requests::default();
+        let ticket = requests.latest();
+        assert!(requests.deliver(ticket, file("early")));
+        assert_eq!(name_of(requests.take()).as_deref(), Some("early"));
+        let first = requests.begin();
+        assert_ne!(first, ticket);
+        assert_eq!(requests.latest(), first);
+        assert!(!requests.deliver(ticket, file("older")));
     }
 
     #[test]
