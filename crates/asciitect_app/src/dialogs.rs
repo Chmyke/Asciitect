@@ -23,10 +23,13 @@ pub use text_export::TextExportDialog;
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
 /// What to do once unsaved changes are saved or discarded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pending {
     New,
     Open,
+    /// Opens this project file, without asking which: a file opened from outside the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    OpenPath(PathBuf),
     Close,
 }
 
@@ -218,8 +221,10 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                     saves_files: *saves_files,
                 },
             ),
-            Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
-            Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
+            Dialog::Unsaved { name, then } => unsaved(ui, name, then.clone()),
+            Dialog::SaveDrawing { name, then, fresh } => {
+                save_drawing(ui, name, then.clone(), fresh)
+            }
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui, Keyboard::of(ctx)),

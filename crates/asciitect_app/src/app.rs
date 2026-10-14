@@ -341,7 +341,7 @@ impl App {
             Answer::ExportGif { bytes } => self.export(Output::Gif(bytes)),
             Answer::ExportText { text } => self.export(Output::Text(text)),
             Answer::Save(then) => {
-                if self.begin_save(false, Some(then)) {
+                if self.begin_save(false, Some(then.clone())) {
                     self.proceed(then);
                 }
             }
@@ -369,6 +369,10 @@ impl App {
         match then {
             Pending::New => self.dialog = Some(Dialog::new_document()),
             Pending::Open => self.open(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pending::OpenPath(path) => {
+                self.open_path(&path);
+            }
             Pending::Close => {
                 self.quit = true;
                 self.forget_backup();

@@ -497,3 +497,30 @@ fn cancelling_the_new_document_dialog_keeps_the_drawing() {
     let doc = window.state().editor.session.doc();
     assert_eq!((doc.cols(), doc.rows()), (16, 8));
 }
+
+#[test]
+fn a_file_opened_from_outside_asks_about_the_changes_then_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("other.asciitect");
+    let other = Editor::blank(5, 3).unwrap();
+    std::fs::write(&path, write_project(other.session.doc())).unwrap();
+    let mut window = window();
+    window.state_mut().open_file(path.clone());
+    window.run();
+    assert_eq!(
+        window.state().editor.session.doc().cols(),
+        5,
+        "nothing to ask"
+    );
+    click(&mut window, 2, 2);
+    window.state_mut().open_file(path.clone());
+    window.run();
+    assert!(dialog_is(&window, |d| matches!(d, Dialog::Unsaved { .. })));
+    window
+        .get_by_role_and_label(Role::Button, "Discard changes")
+        .click();
+    window.run();
+    assert!(window.state().dialog.is_none());
+    assert_eq!(window.state().editor.path.as_deref(), Some(path.as_path()));
+    assert!(!window.state().editor.is_modified());
+}

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use super::App;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, Pending};
 use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 use crate::files;
@@ -56,6 +56,13 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Opens the project at `path` in this window, asking first about unsaved changes. It is the
+    /// way in for a file opened from outside the window: one double-clicked while the window is
+    /// open, or a recent file. Nothing calls it yet.
+    pub fn open_file(&mut self, path: PathBuf) {
+        self.request(Pending::OpenPath(path));
     }
 
     /// Backs up unsaved work in `dir`, and offers the backups an earlier run left there.
