@@ -162,24 +162,31 @@ const POINTS_PER_STEP: f32 = 50.0;
 
 /// Zoom steps asked by the wheel events of a frame. Wheels that click count one step per
 /// unit; smooth ones add up in `rest`, which keeps what is left after whole steps.
-/// Events without vertical travel, like a sideways swipe, ask for nothing.
+/// Events without vertical travel, like a sideways swipe, ask for nothing; so do travels that
+/// are not finite, which would otherwise leave `rest` broken for good.
 fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
-    let mut steps = 0;
+    let mut steps: i64 = 0;
     for event in events {
         let Event::MouseWheel { unit, delta, .. } = event else {
             continue;
         };
-        if delta.y == 0.0 {
+        if delta.y == 0.0 || !delta.y.is_finite() {
             continue;
         }
         match unit {
             // Rounded toward zero.
-            MouseWheelUnit::Line | MouseWheelUnit::Page => steps += delta.y as i64,
+            MouseWheelUnit::Line | MouseWheelUnit::Page => {
+                steps = steps.saturating_add(delta.y as i64);
+            }
             MouseWheelUnit::Point => {
                 *rest += delta.y;
                 let whole = (*rest / POINTS_PER_STEP).trunc();
                 *rest -= whole * POINTS_PER_STEP;
-                steps += whole as i64;
+                // A travel near the largest float overflows the subtraction above.
+                if !rest.is_finite() {
+                    *rest = 0.0;
+                }
+                steps = steps.saturating_add(whole as i64);
             }
         }
     }
@@ -398,6 +405,46 @@ mod tests {
         editor = Editor::blank(3, 2).unwrap();
         assert_eq!(surface.sync(&ctx, &mut editor), Some((24, 16)));
         assert_eq!(uploads(&ctx), vec![(None, [24, 16])]);
+    }
+
+    fn wheel(unit: MouseWheelUnit, y: f32) -> Event {
+        Event::MouseWheel {
+            unit,
+            delta: Vec2::new(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn huge_wheel_travel_saturates_instead_of_overflowing() {
+        let mut rest = 0.0;
+        let huge = [
+            wheel(MouseWheelUnit::Line, f32::MAX),
+            wheel(MouseWheelUnit::Line, f32::MAX),
+        ];
+        assert_eq!(wheel_steps(&huge, &mut rest), i64::MAX);
+        let back = [
+            wheel(MouseWheelUnit::Page, f32::MIN),
+            wheel(MouseWheelUnit::Page, f32::MIN),
+        ];
+        assert_eq!(wheel_steps(&back, &mut rest), i64::MIN);
+    }
+
+    #[test]
+    fn a_wheel_event_without_a_finite_travel_leaves_smooth_scrolling_working() {
+        let mut rest = 0.0;
+        let broken = [
+            wheel(MouseWheelUnit::Point, f32::NAN),
+            wheel(MouseWheelUnit::Point, f32::INFINITY),
+            wheel(MouseWheelUnit::Line, f32::NAN),
+        ];
+        assert_eq!(wheel_steps(&broken, &mut rest), 0);
+        let huge = [wheel(MouseWheelUnit::Point, f32::MAX)];
+        assert!(wheel_steps(&huge, &mut rest) > 0);
+        let two_steps = [wheel(MouseWheelUnit::Point, 2.0 * POINTS_PER_STEP)];
+        assert_eq!(wheel_steps(&two_steps, &mut rest), 2);
+        assert_eq!(rest, 0.0);
     }
 
     #[test]
