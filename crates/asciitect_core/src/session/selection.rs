@@ -386,7 +386,10 @@ impl Session {
             return;
         };
         self.cancel_selection_gesture();
-        self.end_gesture();
+        // A run of durations goes on around the paste; a stroke ends.
+        if !matches!(self.gesture, Some(Gesture::Durations)) {
+            self.end_gesture();
+        }
         self.end_text();
         self.tool = Tool::Select;
         self.floating = Some(Floating {

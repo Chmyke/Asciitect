@@ -454,8 +454,13 @@ impl Session {
     }
 
     /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
-    /// only discards that instead.
+    /// only discards that instead. While a palette color is adjusted away from its original,
+    /// does nothing: keeping the color would be a new step, which leaves nothing to redo
+    /// (see `can_redo`).
     pub fn redo(&mut self) {
+        if self.palette_edit_changed() {
+            return;
+        }
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {

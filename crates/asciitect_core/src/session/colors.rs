@@ -469,6 +469,17 @@ mod tests {
         );
         s.preview_palette_edit(RED);
         assert!(!s.can_redo(), "redo would keep the color and lose the cell");
+        // The shortcut does not lose it either.
+        s.redo();
+        assert_eq!(
+            s.palette_edit(),
+            Some(id),
+            "the color is still being adjusted"
+        );
+        s.cancel_palette_edit();
+        assert!(s.can_redo());
+        s.redo();
+        assert!(!s.can_redo(), "the cell came back");
     }
 
     #[test]

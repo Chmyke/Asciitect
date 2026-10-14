@@ -50,10 +50,8 @@ fn a_glyph_added_during_a_run_of_durations_is_undone_alone_and_the_run_goes_on()
     let added = s.add_glyph(Some('Z')).unwrap();
     s.set_frame_duration(160);
     s.set_frame_duration(180);
-    s.paste_text("");
-    s.set_frame_duration(200);
     s.finish_duration_edit();
-    assert_eq!(duration(&s), 200);
+    assert_eq!(duration(&s), 180);
     // The durations after the glyph, then the glyph, then the durations before it.
     s.undo();
     assert_eq!(duration(&s), 140);
@@ -64,6 +62,35 @@ fn a_glyph_added_during_a_run_of_durations_is_undone_alone_and_the_run_goes_on()
     s.undo();
     assert_eq!(duration(&s), 100);
     assert!(!s.can_undo());
+}
+
+#[test]
+fn a_selection_pasted_during_a_run_of_durations_leaves_the_run_whole() {
+    let mut s = session();
+    let duration = |s: &Session| s.doc().frames()[0].duration_ms;
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    s.set_tool(Tool::Select);
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    s.copy();
+    s.begin_duration_edit();
+    s.set_frame_duration(120);
+    s.paste(3, 0);
+    s.set_frame_duration(140);
+    assert!(
+        s.has_floating_selection(),
+        "a duration keeps the paste floating"
+    );
+    s.set_frame_duration(160);
+    s.finish_duration_edit();
+    // The floating paste first, then the whole run of durations.
+    s.undo();
+    assert!(!s.has_floating_selection());
+    assert_eq!(duration(&s), 160);
+    s.undo();
+    assert_eq!(duration(&s), 100, "120 to 160 are one step");
+    assert_eq!(painted(&s), 1);
 }
 
 #[test]
