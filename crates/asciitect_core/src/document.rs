@@ -251,6 +251,18 @@ impl Document {
 
     /// Merges one cell without allocating a grid, using the same layer order as `flatten`.
     pub fn flatten_cell(&self, frame: usize, x: i32, y: i32) -> Option<Cell> {
+        self.compose_cell(frame, x, y, None)
+    }
+
+    /// `flatten_cell`, with `replace` standing for what the layer it names holds at that cell:
+    /// how a preview shows cells that are not written yet.
+    pub(crate) fn compose_cell(
+        &self,
+        frame: usize,
+        x: i32,
+        y: i32,
+        replace: Option<(usize, Cell)>,
+    ) -> Option<Cell> {
         if frame >= self.frames.len()
             || x < 0
             || y < 0
@@ -264,7 +276,10 @@ impl Document {
             if !self.layers[layer].visible {
                 continue;
             }
-            let below = self.cel(layer, frame)?.get(x, y)?;
+            let below = match replace {
+                Some((replaced, cell)) if replaced == layer => cell,
+                _ => self.cel(layer, frame)?.get(x, y)?,
+            };
             if cell.ink.is_none() {
                 cell.ink = below.ink;
             }

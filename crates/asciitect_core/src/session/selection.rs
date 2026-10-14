@@ -34,23 +34,9 @@ impl Clip {
                     .font
                     .get(ink.glyph)
                     .ok_or(FontError::UnknownGlyph(ink.glyph))?;
-                let bits = if self.font.cell_w() == target.cell_w()
-                    && self.font.cell_h() == target.cell_h()
-                {
-                    source.bits().to_vec()
-                } else {
-                    let mut bits = Vec::with_capacity((target.cell_w() * target.cell_h()) as usize);
-                    for y in 0..target.cell_h() {
-                        for x in 0..target.cell_w() {
-                            bits.push(self.font.pixel(
-                                ink.glyph,
-                                x * self.font.cell_w() / target.cell_w(),
-                                y * self.font.cell_h() / target.cell_h(),
-                            ));
-                        }
-                    }
-                    bits
-                };
+                let bits = self
+                    .font
+                    .resampled_bits(ink.glyph, target.cell_w(), target.cell_h());
                 let key = (source.ch(), bits);
                 let same_id = target
                     .get(ink.glyph)
@@ -119,25 +105,8 @@ impl Session {
         if replacement == before {
             return None;
         }
-        let mut result = Cell::EMPTY;
-        for layer in (0..self.doc.layers().len()).rev() {
-            if !self.doc.layers()[layer].visible {
-                continue;
-            }
-            let below = if layer == self.layer {
-                replacement
-            } else {
-                self.doc.cel(layer, self.frame)?.get(x, y)?
-            };
-            if result.ink.is_none() {
-                result.ink = below.ink;
-            }
-            if below.bg.is_some() {
-                result.bg = below.bg;
-                break;
-            }
-        }
-        Some(result)
+        self.doc
+            .compose_cell(self.frame, x, y, Some((self.layer, replacement)))
     }
 
     /// Switches the active tool, cancelling an unfinished selection gesture when the tool changes,

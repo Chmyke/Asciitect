@@ -94,17 +94,7 @@ impl Session {
                     .bits()
                     .to_vec()
             } else {
-                let mut bits = Vec::with_capacity((font.cell_w() * font.cell_h()) as usize);
-                for y in 0..font.cell_h() {
-                    for x in 0..font.cell_w() {
-                        bits.push(old.pixel(
-                            glyph.id(),
-                            x * old.cell_w() / font.cell_w(),
-                            y * old.cell_h() / font.cell_h(),
-                        ));
-                    }
-                }
-                bits
+                old.resampled_bits(glyph.id(), font.cell_w(), font.cell_h())
             };
             if glyph.ch().is_none()
                 && let Some(id) = custom.get_mut(bits.as_slice()).and_then(Vec::pop)

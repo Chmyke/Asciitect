@@ -218,6 +218,23 @@ impl Font {
         self.get(id)
             .is_some_and(|g| g.bits[(y * self.cell_w() + x) as usize])
     }
+
+    /// The pixels of glyph `id` in a cell of `cell_w` by `cell_h`, each taken from the nearest
+    /// pixel of this font's cell: its own pixels when the size is the same.
+    pub(crate) fn resampled_bits(&self, id: GlyphId, cell_w: u32, cell_h: u32) -> Vec<bool> {
+        if (cell_w, cell_h) == (self.cell_w(), self.cell_h())
+            && let Some(glyph) = self.get(id)
+        {
+            return glyph.bits().to_vec();
+        }
+        let mut bits = Vec::with_capacity((cell_w * cell_h) as usize);
+        for y in 0..cell_h {
+            for x in 0..cell_w {
+                bits.push(self.pixel(id, x * self.cell_w() / cell_w, y * self.cell_h() / cell_h));
+            }
+        }
+        bits
+    }
 }
 
 #[cfg(test)]
