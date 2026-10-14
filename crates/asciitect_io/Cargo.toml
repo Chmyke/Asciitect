@@ -13,7 +13,9 @@ ab_glyph_rasterizer = "0.1.10"
 png = "0.18.1"
 gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 # Exact: import_font/components.rs prices the composite-glyph walk of this very version.
-ttf-parser = "=0.25.1"
+# Only `std`: the import never selects a variation, so a variable font gives its default
+# outlines without the `gvar` walk, whose cost grows as the square of a glyph's points.
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 font8x8 = "0.3.1"
