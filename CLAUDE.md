@@ -1,26 +1,23 @@
 # Asciitect — mémoire pour les sessions Claude
 
-## À faire en priorité : un rapport de santé attend la réponse de Mickaël
+## À faire en priorité : vérifier sur le PC Windows ce que le cloud n'a pas pu voir
 
-Une session cloud (14 octobre 2026) a fait un check-up complet du code. Elle a fusionné ses
-corrections dans `main` et laissé un rapport avec des questions auxquelles seul Mickaël peut
-répondre :
+Les 31 questions du rapport de santé (`docs/sante/2026-10-cloud.md`) sont tranchées et
+appliquées. Le détail, décision par décision, est dans la **partie 9**.
 
-- `docs/sante/2026-10-cloud.md` : le rapport. Les questions à trancher sont dans la
-  **partie 8.7** (17 questions numérotées, options A/B/C et recommandations ☆) et dans la
-  **partie 5** (propositions P1 à P16, chacune avec son pour et son contre).
-- `docs/sante/architecture.md` : l'architecture telle qu'elle est, module par module.
+Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
 
 **Au début de la prochaine session avec Mickaël :**
 
-1. Rappelle-lui que ce rapport existe et qu'il attend ses réponses.
-2. Propose de passer les questions une à une avec lui : partie 8.7 d'abord, puis la partie 5.
-   Note chaque décision dans le rapport, sous la question.
-3. Rappelle-lui la liste « À vérifier sur ton PC Windows » : parties 6 et 8.6. Le premier point
-   est de lancer `verify.ps1` sur `main`.
-4. Une fois toutes les questions tranchées, supprime cette section du présent fichier (ou tout
-   le fichier s'il ne reste rien d'autre).
+1. Rappelle-lui la liste « À vérifier sur ton PC Windows ». Elle est répartie en trois
+   endroits : la partie 9.5 d'abord, puis les parties 6 et 8.6.
+2. Le premier point est de lancer `verify.ps1` sur `main`, puis `verify.ps1 -Installer`. P7
+   efface maintenant le verrou d'une session finie, et le test de l'installateur cherche ce
+   verrou pendant que le programme tourne.
+3. Passe les points un à un avec lui. Note chaque résultat dans le rapport, sous le point.
+4. Corrige ce qui échoue, test d'abord.
+5. Quand tout est vérifié, supprime cette section (ou tout ce fichier s'il ne reste rien
+   d'autre).
 
-Rien de ce que demandent ces questions n'a été fait : elles touchent ce que voit l'utilisateur,
-un format de fichier, l'API publique d'une crate ou une dépendance, donc des décisions de
-Mickaël.
+Une question peut revenir : **P11**, les GIF de 10 ms. Le scénario Edge est dans 9.5, point 7.
+Si Edge ralentit bien ces GIF, il faudra lui redemander s'il veut encoder au moins 20 ms.
