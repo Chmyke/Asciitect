@@ -349,10 +349,10 @@ impl App {
             Action::New => self.request(Pending::New),
             Action::Open => self.request(Pending::Open),
             Action::Save => {
-                self.save(false);
+                self.begin_save(false, None);
             }
             Action::SaveAs => {
-                self.save(true);
+                self.begin_save(true, None);
             }
             Action::Export => {
                 self.editor.session.finish_glyph_stroke();
@@ -438,10 +438,11 @@ impl App {
             Answer::ExportGif { bytes } => self.export_gif(&bytes),
             Answer::ExportText { text } => self.export_text(&text),
             Answer::Save(then) => {
-                if self.save(false) {
+                if self.begin_save(false, Some(then)) {
                     self.proceed(then);
                 }
             }
+            Answer::Download { name, then } => self.download_project(&name, then),
             Answer::Discard(then) => {
                 self.editor.session.cancel_selection_gesture();
                 self.proceed(then);
@@ -482,6 +483,26 @@ impl App {
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
+        }
+    }
+
+    /// Starts saving the drawing: in a page, by opening the window that asks for a name, which
+    /// carries `then` to go on once the drawing is downloaded; on the desktop, by writing the
+    /// file (asking for one when `choose` or when it has none). Returns whether the drawing is
+    /// saved by now, which is never the case in a page.
+    fn begin_save(&mut self, choose: bool, then: Option<Pending>) -> bool {
+        match self.browser {
+            Some(_) => {
+                self.ask_for_name(then);
+                false
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.save_with_picker(choose),
+            #[cfg(target_arch = "wasm32")]
+            None => {
+                let _ = choose;
+                false
+            }
         }
     }
 
@@ -699,7 +720,7 @@ impl App {
 
     /// Saves to the document's file, asking for one when `choose` or when it has none.
     /// Returns whether the document is now saved.
-    fn save(&mut self, choose: bool) -> bool {
+    fn save_with_picker(&mut self, choose: bool) -> bool {
         self.editor.session.finish_glyph_stroke();
         self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
@@ -763,10 +784,6 @@ impl App {
     fn recover(&mut self, _path: &std::path::Path) {}
 
     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
-
-    fn save(&mut self, _choose: bool) -> bool {
-        false
-    }
 
     fn export(&mut self, _scale: u32) {}
     fn export_gif(&mut self, _bytes: &[u8]) {}

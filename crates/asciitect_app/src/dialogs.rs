@@ -8,6 +8,7 @@ use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, DragValue, Id, Ui};
 
 use crate::editor::NEW_SIZE;
+use crate::exchange::file_name_problem;
 use crate::shortcuts::{Action, describe};
 
 mod export_preview;
@@ -73,6 +74,14 @@ pub enum Dialog {
         name: String,
         then: Pending,
     },
+    /// The browser version asks what to call the downloaded drawing. `then` is what goes on
+    /// once it is downloaded.
+    SaveDrawing {
+        name: String,
+        then: Option<Pending>,
+        /// Not shown yet: the first frame selects the name and gives the field the focus.
+        fresh: bool,
+    },
     Error(String),
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
@@ -113,6 +122,15 @@ impl Dialog {
         }
     }
 
+    /// The window that asks for the name of the downloaded drawing, with `name` selected.
+    pub fn save_drawing(name: String, then: Option<Pending>) -> Self {
+        Self::SaveDrawing {
+            name,
+            then,
+            fresh: true,
+        }
+    }
+
     /// The export dialog's current choices; `None` for any other dialog.
     pub fn export_settings(&self) -> Option<ExportSettings> {
         match self {
@@ -146,6 +164,11 @@ pub enum Answer {
         text: std::sync::Arc<str>,
     },
     Save(Pending),
+    /// Downloads the drawing under this name (no extension), then goes on with `then`.
+    Download {
+        name: String,
+        then: Option<Pending>,
+    },
     Discard(Pending),
     /// Opens this backup.
     Recover(PathBuf),
@@ -167,6 +190,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 text,
             } => export(ui, format, scale, *frame_px, preview, gif, text),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
+            Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui),
@@ -293,6 +317,64 @@ fn unsaved(ui: &mut Ui, name: &str, then: Pending) -> Option<Answer> {
         "Discard changes" => Some(Answer::Discard(then)),
         _ => Some(Answer::Cancel),
     }
+}
+
+/// The small window of the browser version: a name, selected, and the way to download.
+fn save_drawing(
+    ui: &mut Ui,
+    name: &mut String,
+    then: Option<Pending>,
+    fresh: &mut bool,
+) -> Option<Answer> {
+    ui.heading("Save drawing");
+    let edit = ui
+        .horizontal(|ui| {
+            let label = ui.label("Name");
+            egui::TextEdit::singleline(name)
+                .show(ui)
+                .response
+                .response
+                .labelled_by(label.id)
+        })
+        .inner;
+    if std::mem::take(fresh) {
+        let id = edit.id;
+        if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+            let end = egui::text::CCursor::new(name.chars().count());
+            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), id);
+        }
+        edit.request_focus();
+    }
+    let problem = file_name_problem(name);
+    if let Some(reason) = problem {
+        ui.label(reason);
+    }
+    // Enter in the field ends it; with a name that cannot be used, the field keeps the focus.
+    let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if entered && problem.is_some() {
+        edit.request_focus();
+    }
+    let download = |name: &str| Answer::Download {
+        name: name.trim().to_owned(),
+        then,
+    };
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(problem.is_none(), egui::Button::new("Download"))
+            .clicked()
+        {
+            Some(download(name))
+        } else if ui.button("Cancel").clicked() {
+            Some(Answer::Cancel)
+        } else if entered && problem.is_none() {
+            Some(download(name))
+        } else {
+            None
+        }
+    })
+    .inner
 }
 
 fn error(ui: &mut Ui, message: &str) -> Option<Answer> {

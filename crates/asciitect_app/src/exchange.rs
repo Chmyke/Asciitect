@@ -2,6 +2,8 @@
 //! downloads both go through these functions, so both write the same bytes and word their
 //! errors the same way.
 
+use std::path::PathBuf;
+
 use asciitect_io::{export_png, read_project, write_project};
 
 use crate::editor::Editor;
@@ -13,6 +15,25 @@ pub const TEXT_EXTENSION: &str = "txt";
 /// The message of a file that cannot be read as text, as the desktop's own file read words it.
 const NOT_UTF8: &str = "stream did not contain valid UTF-8";
 
+/// The characters a file name cannot hold on Windows, the strictest system.
+const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+
+/// Why `name` cannot be the name of a downloaded file, in words for the person; `None` when it
+/// can. A name of spaces only is empty.
+pub fn file_name_problem(name: &str) -> Option<&'static str> {
+    if name.trim().is_empty() {
+        Some("Enter a name.")
+    } else if name.contains(FORBIDDEN) {
+        Some("A name cannot contain any of these: \\ / : * ? \" < > |")
+    } else {
+        None
+    }
+}
+
+/// `name` followed by `.extension`: the name a download gets.
+pub fn file_name(name: &str, extension: &str) -> String {
+    format!("{name}.{extension}")
+}
 impl Editor {
     /// Reads a project from its text; `name` is the file it came from and starts any error
     /// message. The editor has no file yet: the caller decides what to call it.
@@ -25,6 +46,12 @@ impl Editor {
     pub fn from_bytes(name: &str, bytes: &[u8]) -> Result<Editor, String> {
         let text = std::str::from_utf8(bytes).map_err(|_| format!("{name}: {NOT_UTF8}"))?;
         Self::from_text(name, text)
+    }
+
+    /// Records that the document now matches a downloaded file called `name`.
+    /// There is no folder in a page: the file's path is its bare name.
+    pub fn mark_saved_as(&mut self, name: &str) {
+        self.mark_saved(PathBuf::from(file_name(name, PROJECT_EXTENSION)));
     }
 
     /// The text of the project file, with a glyph stroke in progress finished first.
@@ -88,6 +115,41 @@ mod tests {
                 .doc(),
             drawn().session.doc()
         );
+    }
+
+    #[test]
+    fn a_name_that_is_empty_or_holds_a_forbidden_character_has_a_reason() {
+        for empty in ["", " ", "   "] {
+            assert_eq!(file_name_problem(empty), Some("Enter a name."), "{empty:?}");
+        }
+        for forbidden in ['\\', '/', ':', '*', '?', '"', '<', '>', '|'] {
+            let name = format!("my{forbidden}art");
+            let reason = file_name_problem(&name).unwrap_or_default();
+            assert!(
+                reason.starts_with("A name cannot contain"),
+                "{name}: {reason}"
+            );
+        }
+        for fine in [
+            "Untitled",
+            "my art",
+            "castle.v2",
+            "naïve ✓",
+            "-x_(1)",
+            "a b ",
+        ] {
+            assert_eq!(file_name_problem(fine), None, "{fine}");
+        }
+    }
+
+    #[test]
+    fn the_name_a_drawing_gets_is_the_stem_of_its_downloaded_file() {
+        let mut editor = drawn();
+        assert!(editor.is_modified());
+        editor.mark_saved_as("my.art");
+        assert!(!editor.is_modified());
+        assert_eq!(editor.name(), "my.art");
+        assert_eq!(file_name("my.art", PROJECT_EXTENSION), "my.art.asciitect");
     }
 
     #[test]
