@@ -197,10 +197,11 @@ impl Browser for WebBrowser {
         self.requests.borrow_mut().take()
     }
 
-    fn download(&self, name: &str, bytes: &[u8]) {
-        if let Err(error) = start_download(name, bytes) {
+    fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        start_download(name, bytes).map_err(|error| {
             log::warn!("Could not start the download of {name}: {error:?}");
-        }
+            format!("{name}: the browser could not start the download")
+        })
     }
 
     fn read_preferences(&self) -> Option<String> {

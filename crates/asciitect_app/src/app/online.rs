@@ -56,13 +56,18 @@ impl App {
     }
 
     /// Downloads the drawing as `<name>.asciitect`. From then on the drawing has that name and
-    /// nothing is left to save, as far as the page can tell.
+    /// nothing is left to save, as far as the page can tell. A download that cannot start says
+    /// so and leaves the drawing unsaved; what was to follow is dropped.
     pub(super) fn download_project(&mut self, name: &str, then: Option<Pending>) {
         let Some(browser) = self.browser.clone() else {
             return;
         };
         let text = self.editor.project_text();
-        browser.download(&file_name(name, PROJECT_EXTENSION), text.as_bytes());
+        if let Err(message) = browser.download(&file_name(name, PROJECT_EXTENSION), text.as_bytes())
+        {
+            self.fail(message);
+            return;
+        }
         self.editor.mark_saved_as(name);
         if let Some(then) = then {
             self.proceed(then);
@@ -76,18 +81,20 @@ impl App {
             return;
         };
         let name = self.editor.name();
-        match what {
+        let started = match what {
             Output::Png { scale } => {
                 self.editor.settle();
-                match self.editor.png_bytes(scale) {
-                    Ok(png) => browser.download(&file_name(&name, PNG_EXTENSION), &png),
-                    Err(message) => self.fail(message),
-                }
+                self.editor
+                    .png_bytes(scale)
+                    .and_then(|png| browser.download(&file_name(&name, PNG_EXTENSION), &png))
             }
             Output::Gif(bytes) => browser.download(&file_name(&name, GIF_EXTENSION), &bytes),
             Output::Text(text) => {
-                browser.download(&file_name(&name, TEXT_EXTENSION), text.as_bytes());
+                browser.download(&file_name(&name, TEXT_EXTENSION), text.as_bytes())
             }
+        };
+        if let Err(message) = started {
+            self.fail(message);
         }
     }
 
@@ -122,7 +129,9 @@ impl App {
                 let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
                 if let Some(browser) = &self.browser {
                     let name = file_name(&self.editor.name(), FONT_EXTENSION);
-                    browser.download(&name, text.as_bytes());
+                    if let Err(message) = browser.download(&name, text.as_bytes()) {
+                        self.panels.fonts.error(message);
+                    }
                 }
             }
         }

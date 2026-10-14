@@ -336,3 +336,33 @@ fn the_download_button_downloads_the_drawing_under_the_typed_name() {
     assert!(window.state().dialog.is_none());
     assert!(!window.state().editor.is_modified());
 }
+
+#[test]
+fn a_download_that_cannot_start_says_so_and_the_drawing_stays_modified() {
+    let browser = FakeBrowser::new();
+    browser.download_refused.set(true);
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::O);
+    press(&mut window, "Save changes");
+    type_text(&mut window, "lost");
+    enter(&mut window);
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => assert_eq!(
+            message,
+            "lost.asciitect: the browser could not start the download"
+        ),
+        _ => panic!("the failure should be shown"),
+    }
+    assert!(window.state().editor.is_modified(), "the star stays");
+    assert_eq!(window.state().editor.title(), "Untitled *");
+    assert_eq!(
+        *browser.leaving.borrow(),
+        [true],
+        "leaving the page still warns"
+    );
+    assert!(
+        browser.requests.borrow().is_empty(),
+        "the open that was waiting is dropped"
+    );
+}

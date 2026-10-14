@@ -22,6 +22,8 @@ pub struct FakeBrowser {
     pub memory_refused: Cell<bool>,
     /// Every change of the warning before leaving.
     pub leaving: RefCell<Vec<bool>>,
+    /// The page cannot start a download.
+    pub download_refused: Cell<bool>,
 }
 
 impl FakeBrowser {
@@ -65,10 +67,14 @@ impl Browser for FakeBrowser {
         self.mailbox.borrow_mut().take()
     }
 
-    fn download(&self, name: &str, bytes: &[u8]) {
+    fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.download_refused.get() {
+            return Err(format!("{name}: the browser could not start the download"));
+        }
         self.downloads
             .borrow_mut()
             .push((name.to_owned(), bytes.to_vec()));
+        Ok(())
     }
 
     fn read_preferences(&self) -> Option<String> {

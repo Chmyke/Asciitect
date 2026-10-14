@@ -173,8 +173,9 @@ pub trait Browser {
     fn take_arrival(&self) -> Option<Arrival>;
 
     /// Hands `bytes` to the person as a downloaded file called `name`. Whether the browser
-    /// writes it is not known to the page.
-    fn download(&self, name: &str, bytes: &[u8]);
+    /// writes it is not known to the page; an error says, with the name, that the download
+    /// could not even start.
+    fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
 
     /// The text of the settings kept in the page's memory; `None` when there is none or the
     /// memory cannot be read.

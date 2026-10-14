@@ -113,6 +113,22 @@ fn a_png_is_downloaded_under_the_name_of_the_drawing_with_the_bytes_of_the_expor
 }
 
 #[test]
+fn an_export_whose_download_cannot_start_says_so() {
+    let (mut window, browser) = exporting(greeting());
+    browser.download_refused.set(true);
+    export(&mut window);
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => {
+            assert_eq!(
+                message,
+                "castle.png: the browser could not start the download"
+            )
+        }
+        _ => panic!("the failure should be shown"),
+    }
+}
+
+#[test]
 fn the_png_follows_the_scale_chosen_in_the_dialog() {
     let (mut window, browser) = exporting(greeting());
     if let Some(Dialog::Export { scale, .. }) = &mut window.state_mut().dialog {
