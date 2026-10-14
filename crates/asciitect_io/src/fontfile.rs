@@ -90,6 +90,11 @@ mod tests {
                 "not a valid number",
             ),
             ("asciifont 1\nfont 2 2 0\nextra\n", 3, "unexpected content"),
+            (
+                "asciifont 1\nfont 1 1 65537\n",
+                2,
+                "a font holds at most 65536 glyphs",
+            ),
         ];
         for (text, line, needle) in cases {
             let error = read_font_file(text).unwrap_err();

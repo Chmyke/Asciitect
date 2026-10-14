@@ -17,8 +17,8 @@ use outline::Outline;
 
 /// Largest font file an import accepts, in bytes (16 MiB).
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
-/// Most characters one import may produce.
-pub const MAX_IMPORT_GLYPHS: usize = 65_536;
+/// Most characters one import may produce: as many glyphs as a font holds.
+pub const MAX_IMPORT_GLYPHS: usize = asciitect_core::MAX_GLYPHS;
 /// Largest `ImportOptions::pixel_height` accepted.
 pub const MAX_PIXEL_HEIGHT: f32 = 256.0;
 const MAX_OUTPUT_PIXELS: usize = 64 * 1024 * 1024;
@@ -77,6 +77,8 @@ pub enum ImportError {
     /// The font needs more pixels, outline commands, parser work or character maps than an
     /// import allows.
     ResourceLimit,
+    /// A step was asked of an import that already ended.
+    Finished,
 }
 
 impl fmt::Display for ImportError {
@@ -102,8 +104,9 @@ impl fmt::Display for ImportError {
             ),
             Self::ResourceLimit => write!(
                 f,
-                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, or 64 character maps). Try smaller cells or a smaller pixel height."
+                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts walked per glyph, 16 Mi in total, or 64 character maps). Try smaller cells or a smaller pixel height."
             ),
+            Self::Finished => write!(f, "This import already finished."),
         }
     }
 }
@@ -316,7 +319,7 @@ impl FontImportJob {
                     output: draw.font,
                 })
             }
-            ImportState::Finished => Err(ImportError::InvalidFont),
+            ImportState::Finished => Err(ImportError::Finished),
         }
     }
 }
@@ -687,7 +690,7 @@ mod tests {
     fn a_finished_or_failed_job_refuses_steps_and_a_dropped_one_leaves_nothing() {
         let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
         run(&mut job);
-        assert!(job.step().is_err());
+        assert_eq!(job.step().err(), Some(ImportError::Finished));
         let mut job = FontImportJob::new(Arc::from(TEST_FONT), options()).unwrap();
         assert!(matches!(job.step().unwrap(), Step::Pending { .. }));
         drop(job);
@@ -703,7 +706,7 @@ mod tests {
         };
         assert_eq!(error, ImportError::InvalidFont);
         assert_eq!(job.progress().done, 4, "the failed step is not counted");
-        assert!(job.step().is_err());
+        assert_eq!(job.step().err(), Some(ImportError::Finished));
     }
 
     #[test]
@@ -842,9 +845,11 @@ mod tests {
             (
                 ImportError::ResourceLimit,
                 "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster \
-                 side, 8192 outline commands per glyph, 4 Mi commands in total, or 64 character \
-                 maps). Try smaller cells or a smaller pixel height.",
+                 side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts \
+                 walked per glyph, 16 Mi in total, or 64 character maps). Try smaller cells or a \
+                 smaller pixel height.",
             ),
+            (ImportError::Finished, "This import already finished."),
         ] {
             assert_eq!(error.to_string(), message);
         }
@@ -856,9 +861,11 @@ mod tests {
                 MAX_RASTER_SIDE,
                 MAX_OUTLINE_COMMANDS,
                 MAX_TOTAL_COMMANDS >> 20,
+                MAX_GLYPH_WALK >> 10,
+                MAX_TOTAL_WALK >> 20,
                 MAX_CMAP_TABLES,
             ),
-            (64, 64, 1024, 8192, 4, 64)
+            (64, 64, 1024, 8192, 4, 32, 16, 64)
         );
     }
 

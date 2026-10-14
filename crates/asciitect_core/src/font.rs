@@ -3,6 +3,9 @@ use std::{collections::BTreeMap, fmt, sync::Arc};
 /// Largest glyph cell, in pixels per side.
 pub const MAX_CELL_SIZE: u32 = 64;
 
+/// Most glyphs a font holds: a damaged file cannot make it fill the memory.
+pub const MAX_GLYPHS: usize = 65_536;
+
 /// Stable identifier of a glyph inside a font. Cells refer to glyphs by id,
 /// so reordering the sheet never changes a drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,6 +49,12 @@ pub enum FontError {
     UnknownGlyph(GlyphId),
     /// Every `u32` glyph id is taken.
     IdExhausted,
+    /// The font already holds `MAX_GLYPHS` glyphs.
+    TooManyGlyphs,
+    /// A new glyph cannot stand for a control character.
+    UnusableCharacter(char),
+    /// Another glyph of the font already stands for this character.
+    CharacterTaken(char),
 }
 
 impl fmt::Display for FontError {
@@ -58,6 +67,9 @@ impl fmt::Display for FontError {
             Self::DuplicateId(id) => write!(f, "glyph {} is defined twice", id.0),
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::IdExhausted => write!(f, "no unused glyph identifier remains"),
+            Self::TooManyGlyphs => write!(f, "a font holds at most {MAX_GLYPHS} glyphs"),
+            Self::UnusableCharacter(_) => write!(f, "use a printable character"),
+            Self::CharacterTaken(ch) => write!(f, "another glyph already stands for {ch}"),
         }
     }
 }
@@ -152,6 +164,9 @@ impl Font {
         if self.contains(id) {
             return Err(FontError::DuplicateId(id));
         }
+        if self.data.glyphs.len() >= MAX_GLYPHS {
+            return Err(FontError::TooManyGlyphs);
+        }
         let data = Arc::make_mut(&mut self.data);
         data.indices.insert(id, data.glyphs.len());
         if let Some(ch) = ch {
@@ -240,6 +255,24 @@ impl Font {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_font_holds_at_most_max_glyphs() {
+        let mut font = Font::new(1, 1).unwrap();
+        for _ in 0..MAX_GLYPHS {
+            font.push(None, vec![false]).unwrap();
+        }
+        assert_eq!(font.push(None, vec![false]), Err(FontError::TooManyGlyphs));
+        assert_eq!(
+            font.insert(GlyphId(u32::MAX), Some('A'), vec![true]),
+            Err(FontError::TooManyGlyphs)
+        );
+        assert_eq!(font.glyphs().len(), MAX_GLYPHS);
+        assert_eq!(
+            FontError::TooManyGlyphs.to_string(),
+            "a font holds at most 65536 glyphs"
+        );
+    }
 
     #[test]
     fn pushing_past_the_largest_id_uses_an_unused_id() {

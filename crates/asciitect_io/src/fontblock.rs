@@ -1,4 +1,4 @@
-use asciitect_core::{Font, GlyphId};
+use asciitect_core::{Font, FontError, GlyphId, MAX_GLYPHS};
 
 use crate::text::{FormatError, Lines};
 
@@ -28,6 +28,9 @@ pub(crate) fn read_font(lines: &mut Lines) -> Result<Font, FormatError> {
     let cell_w: u32 = lines.number(fields[0])?;
     let cell_h: u32 = lines.number(fields[1])?;
     let count: usize = lines.number(fields[2])?;
+    if count > MAX_GLYPHS {
+        return Err(lines.error(FontError::TooManyGlyphs.to_string()));
+    }
     let mut font = Font::new(cell_w, cell_h).map_err(|e| lines.error(e.to_string()))?;
     for _ in 0..count {
         let fields = lines.fields("glyph", 2)?;

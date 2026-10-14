@@ -62,8 +62,24 @@ impl Session {
         self.insert_glyph(None, bits)
     }
 
-    /// Extends the sheet with an empty glyph.
+    /// Whether a new glyph may stand for `ch`: a printable character no other glyph of the
+    /// font stands for.
+    pub fn check_new_glyph_char(&self, ch: char) -> Result<(), FontError> {
+        if ch.is_control() {
+            return Err(FontError::UnusableCharacter(ch));
+        }
+        if self.doc.font.by_char(ch).is_some() {
+            return Err(FontError::CharacterTaken(ch));
+        }
+        Ok(())
+    }
+
+    /// Extends the sheet with an empty glyph, standing for `ch` when it passes
+    /// `check_new_glyph_char`.
     pub fn add_glyph(&mut self, ch: Option<char>) -> Result<GlyphId, FontError> {
+        if let Some(ch) = ch {
+            self.check_new_glyph_char(ch)?;
+        }
         self.insert_glyph(
             ch,
             vec![false; (self.doc.font.cell_w() * self.doc.font.cell_h()) as usize],
@@ -180,7 +196,9 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Cell, CellRect, ColorId, Dirty, Document, Font, GlyphId, Ink, Rgb, Session, Tool};
+    use crate::{
+        Cell, CellRect, ColorId, Dirty, Document, Font, FontError, GlyphId, Ink, Rgb, Session, Tool,
+    };
 
     const A: GlyphId = GlyphId(7);
 
@@ -376,6 +394,29 @@ mod tests {
         assert_eq!(s.doc().font.get(new).unwrap().bits(), &[false; 12]);
         s.undo();
         assert_eq!(s.doc().font, before);
+    }
+
+    #[test]
+    fn a_new_glyph_takes_only_a_printable_character_no_glyph_has() {
+        let mut s = session();
+        let before = s.doc().font.clone();
+        let revision = s.revision();
+        assert_eq!(s.add_glyph(Some('A')), Err(FontError::CharacterTaken('A')));
+        assert_eq!(
+            s.add_glyph(Some('\n')),
+            Err(FontError::UnusableCharacter('\n'))
+        );
+        assert_eq!(
+            s.add_glyph(Some('\u{7f}')),
+            Err(FontError::UnusableCharacter('\u{7f}'))
+        );
+        assert_eq!(s.doc().font, before);
+        assert_eq!(s.revision(), revision, "nothing recorded");
+        assert_eq!(s.check_new_glyph_char('é'), Ok(()));
+        assert!(
+            s.add_glyph(None).is_ok(),
+            "a drawing symbol needs no character"
+        );
     }
 
     #[test]

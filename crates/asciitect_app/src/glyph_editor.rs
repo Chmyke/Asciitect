@@ -151,7 +151,7 @@ impl GlyphEditor {
                 && self
                     .character
                     .chars()
-                    .all(|ch| !ch.is_control() && editor.session.doc().font.by_char(ch).is_none());
+                    .all(|ch| editor.session.check_new_glyph_char(ch).is_ok());
             if !valid {
                 ui.label("Use one unassigned, printable character.");
             }
