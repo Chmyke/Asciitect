@@ -9,6 +9,7 @@ pub use colors::Well;
 
 use std::collections::BTreeMap;
 
+use crate::history::Spot;
 use crate::{
     Cell, CellChange, CellRect, ColorId, Dirty, Document, GlyphId, History, Ink, Op, Rgb,
     flood_cells, line_cells, rect_cells,
@@ -428,6 +429,7 @@ impl Session {
         }
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
+        let spot = self.history.undo_spot();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
@@ -435,6 +437,7 @@ impl Session {
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
+        self.go_to(spot);
     }
 
     /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
@@ -447,6 +450,7 @@ impl Session {
         }
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
+        let spot = self.history.redo_spot();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
@@ -454,6 +458,22 @@ impl Session {
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
+        self.go_to(spot);
+    }
+
+    /// Shows where an undo or redo wrote: its layer and frame, or the frame whose duration
+    /// changed. Elsewhere, the selection is dropped as for any change of layer or frame.
+    fn go_to(&mut self, spot: Option<Spot>) {
+        match spot {
+            Some(Spot::Cel { layer, frame }) => {
+                self.set_layer(layer);
+                self.set_frame(frame);
+            }
+            Some(Spot::Duration { frame }) => {
+                self.set_frame(frame);
+            }
+            None => {}
+        }
     }
 
     /// The part of the canvas changed since the last call: what the interface must redraw.

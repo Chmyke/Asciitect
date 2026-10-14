@@ -65,3 +65,39 @@ fn a_glyph_added_during_a_run_of_durations_is_undone_alone_and_the_run_goes_on()
     assert_eq!(duration(&s), 100);
     assert!(!s.can_undo());
 }
+
+#[test]
+fn undo_and_redo_go_to_the_layer_and_frame_they_change() {
+    let mut s = session();
+    s.insert_layer();
+    assert_eq!((s.layer(), s.frame()), (1, 0));
+    s.set_frame(1);
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    s.set_layer(0);
+    s.set_frame(0);
+    s.undo();
+    assert_eq!((s.layer(), s.frame()), (1, 1), "where the stroke was");
+    assert_eq!(
+        s.doc().cel(1, 1).unwrap().get(0, 0),
+        Some(asciitect_core::Cell::EMPTY)
+    );
+    s.set_layer(0);
+    s.set_frame(0);
+    s.redo();
+    assert_eq!((s.layer(), s.frame()), (1, 1));
+    // A duration goes to its frame, and keeps the layer.
+    s.set_frame(0);
+    s.set_layer(0);
+    s.set_frame(1);
+    s.set_frame_duration(250);
+    s.set_frame(0);
+    s.undo();
+    assert_eq!((s.layer(), s.frame()), (0, 1));
+    assert_eq!(s.doc().frames()[1].duration_ms, 100);
+    // A palette change writes no cel: the view stays.
+    s.set_palette_color(ColorId(1), Rgb::new(9, 9, 9));
+    s.set_frame(0);
+    s.undo();
+    assert_eq!((s.layer(), s.frame()), (0, 0));
+}

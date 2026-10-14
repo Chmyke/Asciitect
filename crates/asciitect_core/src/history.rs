@@ -22,6 +22,30 @@ struct Group {
     state: u64,
 }
 
+/// Where a step of the history writes, for the editor to show it: the cells of a layer in a
+/// frame, or the duration of a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Cel { layer: usize, frame: usize },
+    Duration { frame: usize },
+}
+
+impl Group {
+    /// Where the group writes first when replayed (operations replay last-recorded-first).
+    fn spot(&self) -> Option<Spot> {
+        self.operations.iter().rev().find_map(|op| match op {
+            Op::SetCells { layer, frame, .. } => Some(Spot::Cel {
+                layer: *layer,
+                frame: *frame,
+            }),
+            Op::Timeline(crate::TimelineEdit::Duration { index, .. }) => {
+                Some(Spot::Duration { frame: *index })
+            }
+            _ => None,
+        })
+    }
+}
+
 impl History {
     /// An empty history.
     pub fn new() -> Self {
@@ -108,6 +132,16 @@ impl History {
     /// Whether `redo` has an edit to reapply.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// Where `undo` would write, ignoring the open group.
+    pub(crate) fn undo_spot(&self) -> Option<Spot> {
+        self.undo.last().and_then(Group::spot)
+    }
+
+    /// Where `redo` would write.
+    pub(crate) fn redo_spot(&self) -> Option<Spot> {
+        self.redo.last().and_then(Group::spot)
     }
 
     /// Closes the open group, then reverts the last group; returns what to redraw, `Dirty::None`
