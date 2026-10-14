@@ -1,7 +1,9 @@
 //! Cells that are not square, and the largest scale and image the renderer accepts.
 
 use asciitect_core::{Cell, ColorId, Document, Font, GlyphId, Grid, Ink, Palette, Rgb};
-use asciitect_render::{MAX_PIXELS, MAX_SCALE, render_frame, render_grid, render_thumbnail};
+use asciitect_render::{
+    MAX_PIXELS, MAX_SCALE, RenderError, render_frame, render_grid, render_thumbnail,
+};
 
 const RED: Rgb = Rgb::new(255, 0, 0);
 
@@ -34,7 +36,7 @@ fn cells_taller_than_wide_stack_by_their_height() {
     let red = [255, 0, 0, 255];
     let clear = [0; 4];
     assert_eq!(image.rgba, [red, clear, red, clear].concat());
-    assert_eq!(render_thumbnail(&tall(), 0, (320, 200)), Some(image));
+    assert_eq!(render_thumbnail(&tall(), 0, (320, 200)), Ok(image));
 }
 
 #[test]
@@ -42,13 +44,19 @@ fn the_largest_scale_and_image_are_accepted() {
     let font = Font::new(1, 1).unwrap();
     let palette = Palette::from_colors(vec![RED]);
     let one = Grid::new(1, 1);
-    assert!(render_grid(&one, &font, &palette, MAX_SCALE).is_some());
-    assert!(render_grid(&one, &font, &palette, MAX_SCALE + 1).is_none());
+    assert!(render_grid(&one, &font, &palette, MAX_SCALE).is_ok());
+    assert_eq!(
+        render_grid(&one, &font, &palette, MAX_SCALE + 1),
+        Err(RenderError::BadScale)
+    );
     // 128 x 128 cells of 64 x 64 pixels: exactly MAX_PIXELS, then one row of cells more.
     let big = Font::new(64, 64).unwrap();
     assert_eq!(128 * 64 * 128 * 64, MAX_PIXELS);
-    assert!(render_grid(&Grid::new(128, 128), &big, &palette, 1).is_some());
-    assert!(render_grid(&Grid::new(128, 129), &big, &palette, 1).is_none());
+    assert!(render_grid(&Grid::new(128, 128), &big, &palette, 1).is_ok());
+    assert_eq!(
+        render_grid(&Grid::new(128, 129), &big, &palette, 1),
+        Err(RenderError::TooLarge)
+    );
 }
 
 #[test]

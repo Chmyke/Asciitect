@@ -1,5 +1,7 @@
 //! Turns a frame into pixels. Deterministic: the same input gives the same image.
 
+use std::fmt;
+
 use asciitect_core::{CellRect, Document, Font, Grid, Palette, Rgb};
 
 mod thumbnail;
@@ -22,31 +24,75 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+/// Why an image could not be rendered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderError {
+    /// The frame does not exist, or one of its layers has no cel of the canvas size.
+    NoSuchFrame,
+    /// The scale is outside 1 to `MAX_SCALE`.
+    BadScale,
+    /// The rectangle is empty or reaches outside the canvas.
+    OutsideCanvas,
+    /// The image would have no pixels: a grid without cells, or bounds of zero.
+    Empty,
+    /// The image would exceed `MAX_PIXELS`.
+    TooLarge,
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchFrame => write!(f, "no such frame"),
+            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
+            Self::OutsideCanvas => write!(f, "the rectangle reaches outside the canvas"),
+            Self::Empty => write!(f, "the image would have no pixels"),
+            Self::TooLarge => write!(f, "the image would be too large"),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {}
+
 /// Renders one frame with its visible layers merged.
-pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Option<Image> {
-    render_grid(&doc.flatten(frame)?, &doc.font, &doc.palette, scale)
+pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Result<Image, RenderError> {
+    let grid = doc.flatten(frame).ok_or(RenderError::NoSuchFrame)?;
+    render_grid(&grid, &doc.font, &doc.palette, scale)
 }
 
 /// Renders one rectangle of a frame, layers merged: what an edit touched, not the whole canvas.
-pub fn render_region(doc: &Document, frame: usize, rect: CellRect, scale: u32) -> Option<Image> {
-    render_grid(
-        &doc.flatten_rect(frame, rect)?,
-        &doc.font,
-        &doc.palette,
-        scale,
-    )
+pub fn render_region(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    scale: u32,
+) -> Result<Image, RenderError> {
+    if frame >= doc.frames().len() {
+        return Err(RenderError::NoSuchFrame);
+    }
+    let grid = doc
+        .flatten_rect(frame, rect)
+        .ok_or(RenderError::OutsideCanvas)?;
+    render_grid(&grid, &doc.font, &doc.palette, scale)
 }
 
 /// Renders a grid of cells. Transparent backgrounds give alpha 0;
 /// glyphs or colors that do not exist render as nothing.
-pub fn render_grid(grid: &Grid, font: &Font, palette: &Palette, scale: u32) -> Option<Image> {
+pub fn render_grid(
+    grid: &Grid,
+    font: &Font,
+    palette: &Palette,
+    scale: u32,
+) -> Result<Image, RenderError> {
     if !(1..=MAX_SCALE).contains(&scale) {
-        return None;
+        return Err(RenderError::BadScale);
     }
     let width = u64::from(grid.cols()) * u64::from(font.cell_w()) * u64::from(scale);
     let height = u64::from(grid.rows()) * u64::from(font.cell_h()) * u64::from(scale);
-    if width == 0 || height == 0 || width * height > MAX_PIXELS {
-        return None;
+    if width == 0 || height == 0 {
+        return Err(RenderError::Empty);
+    }
+    if width * height > MAX_PIXELS {
+        return Err(RenderError::TooLarge);
     }
     let (width, height, scale) = (width as usize, height as usize, scale as usize);
     let (glyph_w, glyph_h) = (font.cell_w() as usize, font.cell_h() as usize);
@@ -81,7 +127,7 @@ pub fn render_grid(grid: &Grid, font: &Font, palette: &Palette, scale: u32) -> O
             }
         }
     }
-    Some(Image {
+    Ok(Image {
         width: width as u32,
         height: height as u32,
         rgba,
@@ -124,10 +170,28 @@ mod tests {
         image.rgba.as_chunks::<4>().0.to_vec()
     }
 
-    fn one_cell(cell: Cell, scale: u32) -> Option<Image> {
+    fn one_cell(cell: Cell, scale: u32) -> Result<Image, RenderError> {
         let mut grid = Grid::new(1, 1);
         grid.set(0, 0, cell);
         render_grid(&grid, &font(), &palette(), scale)
+    }
+
+    #[test]
+    fn each_render_error_says_what_went_wrong() {
+        assert_eq!(RenderError::NoSuchFrame.to_string(), "no such frame");
+        assert_eq!(RenderError::BadScale.to_string(), "scale must be 1 to 64");
+        assert_eq!(
+            RenderError::OutsideCanvas.to_string(),
+            "the rectangle reaches outside the canvas"
+        );
+        assert_eq!(
+            RenderError::Empty.to_string(),
+            "the image would have no pixels"
+        );
+        assert_eq!(
+            RenderError::TooLarge.to_string(),
+            "the image would be too large"
+        );
     }
 
     #[test]
@@ -205,11 +269,21 @@ mod tests {
 
     #[test]
     fn bad_scales_and_oversized_images_are_refused() {
-        assert!(one_cell(Cell::EMPTY, 0).is_none());
-        assert!(one_cell(Cell::EMPTY, MAX_SCALE + 1).is_none());
-        assert!(one_cell(Cell::EMPTY, u32::MAX).is_none());
+        assert_eq!(one_cell(Cell::EMPTY, 0), Err(RenderError::BadScale));
+        assert_eq!(
+            one_cell(Cell::EMPTY, MAX_SCALE + 1),
+            Err(RenderError::BadScale)
+        );
+        assert_eq!(one_cell(Cell::EMPTY, u32::MAX), Err(RenderError::BadScale));
         let big_font = Font::new(64, 64).unwrap();
-        assert!(render_grid(&Grid::new(1024, 1024), &big_font, &palette(), 1).is_none());
+        assert_eq!(
+            render_grid(&Grid::new(1024, 1024), &big_font, &palette(), 1),
+            Err(RenderError::TooLarge)
+        );
+        assert_eq!(
+            render_grid(&Grid::new(0, 3), &big_font, &palette(), 1),
+            Err(RenderError::Empty)
+        );
     }
 
     #[test]
@@ -259,7 +333,7 @@ mod tests {
         let navy = [0, 0, 170, 255];
         let image = render_frame(&doc, 0, 1).unwrap();
         assert_eq!(pixels(&image), vec![white, navy, navy, white]);
-        assert!(render_frame(&doc, 5, 1).is_none());
+        assert_eq!(render_frame(&doc, 5, 1), Err(RenderError::NoSuchFrame));
     }
 
     fn crop(image: &Image, left: u32, top: u32, width: u32, height: u32) -> Image {
@@ -305,9 +379,12 @@ mod tests {
             h: 1,
         };
         assert!(
-            render_region(&doc, 0, outside, 1).is_none(),
+            render_region(&doc, 0, outside, 1) == Err(RenderError::OutsideCanvas),
             "outside the canvas"
         );
-        assert!(render_region(&doc, 1, rect, 1).is_none(), "no such frame");
+        assert_eq!(
+            render_region(&doc, 1, rect, 1),
+            Err(RenderError::NoSuchFrame)
+        );
     }
 }

@@ -3,7 +3,7 @@ use std::io::Write;
 
 use asciitect_render::Image;
 
-use super::{GifError, codec, palette::Colors};
+use super::{GifError, encoding, palette::Colors};
 
 pub(super) struct Encoding<'a> {
     pub scale: u32,
@@ -74,7 +74,7 @@ pub(super) fn write(
         chosen.delay = delay.min(u64::from(u16::MAX)) as u16;
         encoder
             .write_lzw_pre_encoded_frame(&chosen)
-            .map_err(codec)?;
+            .map_err(encoding)?;
         delay -= u64::from(chosen.delay);
     }
     Ok(())
@@ -113,7 +113,9 @@ fn frame(
 ) -> Result<gif::Frame<'static>, GifError> {
     let (left, top, width, height) = rect;
     let scale = settings.scale;
-    let colors = settings.colors.ok_or_else(|| codec("missing palette"))?;
+    let colors = settings
+        .colors
+        .ok_or(GifError::Internal("missing palette"))?;
     let mut indices = Vec::with_capacity((width * height * scale * scale) as usize);
     for y in top..top + height {
         let start = indices.len();

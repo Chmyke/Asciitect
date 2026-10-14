@@ -494,11 +494,7 @@ fn an_image_of_256_colors_and_a_transparent_pixel_is_refused_with_the_limit_expl
     };
     assert_eq!(
         export_gif(&doc, options).unwrap_err(),
-        GifError(
-            "GIF: too many colors for exact export: at most 255 opaque colors per image with \
-             transparency"
-                .to_owned()
-        )
+        GifError::TooManyColors { transparent: true }
     );
 }
 
@@ -544,7 +540,7 @@ fn an_export_that_would_outgrow_the_bytes_it_may_hold_fails_with_a_message() {
     };
     assert_eq!(
         export_gif(&doc, options).unwrap_err(),
-        GifError("GIF: file too large; reduce the scale or animation length".to_owned())
+        GifError::FileTooLarge
     );
 }
 
@@ -554,5 +550,45 @@ fn a_playback_of_more_bytes_than_an_export_may_hold_is_refused_before_decoding()
     let error = GifPlayback::new(Arc::from(vec![0; limit + 1]))
         .err()
         .unwrap();
-    assert_eq!(error, GifError("GIF: file too large".to_owned()));
+    assert_eq!(error, GifError::PlaybackTooLarge);
+}
+
+#[test]
+fn each_gif_error_keeps_the_message_it_had_as_a_sentence() {
+    for (error, message) in [
+        (GifError::BadScale, "GIF: scale must be 1 to 64"),
+        (
+            GifError::TooLarge,
+            "GIF: image too large; reduce the scale or canvas size",
+        ),
+        (
+            GifError::TooManyColors { transparent: true },
+            "GIF: too many colors for exact export: at most 255 opaque colors per image with \
+             transparency",
+        ),
+        (
+            GifError::TooManyColors { transparent: false },
+            "GIF: too many colors for exact export: at most 256 colors per image",
+        ),
+        (
+            GifError::FileTooLarge,
+            "GIF: file too large; reduce the scale or animation length",
+        ),
+        (GifError::PlaybackTooLarge, "GIF: file too large"),
+        (GifError::PlaybackSize, "GIF: image too large or empty"),
+        (GifError::NoImages, "GIF: animation has no images"),
+        (
+            GifError::UnsupportedDisposal,
+            "GIF: unsupported disposal in prepared animation",
+        ),
+        (GifError::OutsideCanvas, "GIF: frame outside canvas"),
+        (GifError::Finished, "GIF: export already finished"),
+        (
+            GifError::Codec("format error".to_owned()),
+            "GIF: format error",
+        ),
+        (GifError::Internal("missing frame"), "GIF: missing frame"),
+    ] {
+        assert_eq!(error.to_string(), message);
+    }
 }

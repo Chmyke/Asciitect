@@ -15,7 +15,9 @@ impl Preview {
             self.key = Some(key);
             let max = ui.input(|i| i.max_texture_side) as u32;
             self.texture = crate::frame::frame_size(session.doc(), max)
-                .and_then(|_| asciitect_render::render_frame(session.doc(), session.frame(), 1))
+                .and_then(|_| {
+                    asciitect_render::render_frame(session.doc(), session.frame(), 1).ok()
+                })
                 .map(|image| {
                     ui.ctx().load_texture(
                         "animation-preview",

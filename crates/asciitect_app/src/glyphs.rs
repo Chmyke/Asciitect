@@ -241,7 +241,7 @@ fn atlas(font: &Font, layout: AtlasLayout, page: usize) -> Option<asciitect_rend
     }
     // Pure white, so that tinting the image gives the exact color asked for.
     let palette = Palette::from_colors(vec![Rgb::new(255, 255, 255)]);
-    render_grid(&grid, font, &palette, 1)
+    render_grid(&grid, font, &palette, 1).ok()
 }
 
 /// Paints one glyph of `font` centered in `rect`, as large as whole screen pixels allow,

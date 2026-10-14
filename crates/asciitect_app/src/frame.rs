@@ -40,11 +40,11 @@ pub fn frame_size(doc: &Document, max_side: u32) -> Option<(u32, u32)> {
 pub fn update_for(doc: &Document, frame: usize, dirty: Dirty) -> Option<Update> {
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_frame(doc, frame, 1).map(Update::Full),
+        Dirty::All => render_frame(doc, frame, 1).ok().map(Update::Full),
         Dirty::Cells(rect) => Some(Update::Patch {
             x: rect.x * doc.font.cell_w(),
             y: rect.y * doc.font.cell_h(),
-            image: render_region(doc, frame, rect, 1)?,
+            image: render_region(doc, frame, rect, 1).ok()?,
         }),
         Dirty::Tiles(_) => {
             let patches = dirty
@@ -53,7 +53,7 @@ pub fn update_for(doc: &Document, frame: usize, dirty: Dirty) -> Option<Update> 
                     Some(Patch {
                         x: rect.x * doc.font.cell_w(),
                         y: rect.y * doc.font.cell_h(),
-                        image: render_region(doc, frame, rect, 1)?,
+                        image: render_region(doc, frame, rect, 1).ok()?,
                     })
                 })
                 .collect::<Option<Vec<_>>>()?;

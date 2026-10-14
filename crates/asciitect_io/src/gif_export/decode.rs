@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use asciitect_render::Image;
 
-use super::{GifError, MAX_GIF_BYTES, MAX_GIF_PIXELS, codec};
+use super::{GifError, MAX_GIF_BYTES, MAX_GIF_PIXELS};
 
 /// Plays a GIF made by `export_gif` back one composited image at a time.
 pub struct GifPlayback {
@@ -24,12 +24,12 @@ impl GifPlayback {
     /// Only prepared Asciitect GIFs are accepted; no import or arbitrary disposal modes.
     pub fn new(bytes: Arc<[u8]>) -> Result<Self, GifError> {
         if bytes.len() > MAX_GIF_BYTES {
-            return Err(codec("file too large"));
+            return Err(GifError::PlaybackTooLarge);
         }
         let decoder = decoder(bytes.clone())?;
         let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_GIF_PIXELS {
-            return Err(codec("image too large or empty"));
+            return Err(GifError::PlaybackSize);
         }
         let looping = decoder.repeat() == gif::Repeat::Infinite;
         Ok(Self {
@@ -78,9 +78,9 @@ impl GifPlayback {
         if self.ended {
             return Ok(false);
         }
-        let Some(frame) = self.decoder.read_next_frame().map_err(codec)? else {
+        let Some(frame) = self.decoder.read_next_frame().map_err(decoding)? else {
             if !self.started {
-                return Err(codec("animation has no images"));
+                return Err(GifError::NoImages);
             }
             if self.looping {
                 self.restart()?;
@@ -90,7 +90,7 @@ impl GifPlayback {
             return Ok(false);
         };
         if frame.dispose == gif::DisposalMethod::Previous {
-            return Err(codec("unsupported disposal in prepared animation"));
+            return Err(GifError::UnsupportedDisposal);
         }
         let (left, top, width, height) = (
             u32::from(frame.left),
@@ -99,7 +99,7 @@ impl GifPlayback {
             u32::from(frame.height),
         );
         if left + width > self.image.width || top + height > self.image.height {
-            return Err(codec("frame outside canvas"));
+            return Err(GifError::OutsideCanvas);
         }
         if let Some((x, y, w, h)) = self.clear.take() {
             for row in y..y + h {
@@ -128,8 +128,12 @@ fn decoder(bytes: Arc<[u8]>) -> Result<gif::Decoder<Cursor<Arc<[u8]>>>, GifError
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     options.set_memory_limit(gif::MemoryLimit::Bytes(
-        NonZeroU64::new(MAX_GIF_PIXELS * 4).ok_or_else(|| codec("invalid memory limit"))?,
+        NonZeroU64::new(MAX_GIF_PIXELS * 4).ok_or(GifError::Internal("invalid memory limit"))?,
     ));
     options.check_frame_consistency(true);
-    options.read_info(Cursor::new(bytes)).map_err(codec)
+    options.read_info(Cursor::new(bytes)).map_err(decoding)
+}
+
+fn decoding(error: gif::DecodingError) -> GifError {
+    GifError::Codec(error.to_string())
 }

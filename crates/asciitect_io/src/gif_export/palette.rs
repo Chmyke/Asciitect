@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use asciitect_render::Image;
 
-use super::{GifError, codec};
+use super::GifError;
 
 #[derive(Default)]
 pub(super) struct Colors {
@@ -50,11 +50,7 @@ impl Colors {
     pub fn for_image(image: &Image, transparent: bool) -> Result<Self, GifError> {
         let mut colors = Self::default();
         if !colors.include(image) || !colors.finish(transparent) {
-            return Err(codec(if transparent {
-                "too many colors for exact export: at most 255 opaque colors per image with transparency"
-            } else {
-                "too many colors for exact export: at most 256 colors per image"
-            }));
+            return Err(GifError::TooManyColors { transparent });
         }
         Ok(colors)
     }
@@ -62,12 +58,12 @@ impl Colors {
     pub fn index(&self, pixel: &[u8]) -> Result<u8, GifError> {
         if pixel[3] == 0 {
             self.transparent
-                .ok_or_else(|| codec("missing transparency entry"))
+                .ok_or(GifError::Internal("missing transparency entry"))
         } else {
             self.indices
                 .get(&[pixel[0], pixel[1], pixel[2]])
                 .copied()
-                .ok_or_else(|| codec("missing exact color"))
+                .ok_or(GifError::Internal("missing exact color"))
         }
     }
 }

@@ -3,29 +3,38 @@
 
 use asciitect_core::Document;
 
-use crate::{Image, MAX_PIXELS};
+use crate::{Image, MAX_PIXELS, RenderError};
 
 /// Samples native pixels into `bounds`; large documents never allocate a full flattened frame.
-pub fn render_thumbnail(doc: &Document, frame: usize, bounds: (u32, u32)) -> Option<Image> {
-    if frame >= doc.frames().len() || bounds.0 == 0 || bounds.1 == 0 {
-        return None;
+pub fn render_thumbnail(
+    doc: &Document,
+    frame: usize,
+    bounds: (u32, u32),
+) -> Result<Image, RenderError> {
+    if frame >= doc.frames().len() {
+        return Err(RenderError::NoSuchFrame);
+    }
+    if bounds.0 == 0 || bounds.1 == 0 {
+        return Err(RenderError::Empty);
     }
     let (glyph_w, glyph_h) = (doc.font.cell_w(), doc.font.cell_h());
     let (full_w, full_h) = (doc.cols() * glyph_w, doc.rows() * glyph_h);
     let (width, height) = fit_size((full_w, full_h), bounds);
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return None;
+        return Err(RenderError::TooLarge);
     }
     let mut rgba = vec![0; width as usize * height as usize * 4];
     for y in 0..height {
         let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
         for x in 0..width {
             let source_x = (u64::from(x) * u64::from(full_w) / u64::from(width)) as u32;
-            let cell = doc.flatten_cell(
-                frame,
-                (source_x / glyph_w) as i32,
-                (source_y / glyph_h) as i32,
-            )?;
+            let cell = doc
+                .flatten_cell(
+                    frame,
+                    (source_x / glyph_w) as i32,
+                    (source_y / glyph_h) as i32,
+                )
+                .ok_or(RenderError::NoSuchFrame)?;
             let ink = cell.ink.and_then(|ink| {
                 let glyph = doc.font.get(ink.glyph)?;
                 let offset = (source_y % glyph_h) * glyph_w + source_x % glyph_w;
@@ -39,7 +48,7 @@ pub fn render_thumbnail(doc: &Document, frame: usize, bounds: (u32, u32)) -> Opt
             }
         }
     }
-    Some(Image {
+    Ok(Image {
         width,
         height,
         rgba,
@@ -129,7 +138,7 @@ mod tests {
                 bg: Some(ColorId(0)),
             },
         );
-        assert!(crate::render_frame(&doc, 0, 1).is_none());
+        assert_eq!(crate::render_frame(&doc, 0, 1), Err(RenderError::TooLarge));
         let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
         assert_eq!((preview.width, preview.height), (200, 200));
         assert_eq!(preview.rgba.len(), 200 * 200 * 4);
@@ -145,9 +154,12 @@ mod tests {
         let first = render_thumbnail(&doc, 0, (320, 200)).unwrap();
         let second = render_thumbnail(&doc, 1, (320, 200)).unwrap();
         assert_ne!(first, second);
-        assert_eq!(Some(first), crate::render_frame(&doc, 0, 1));
+        assert_eq!(Ok(first), crate::render_frame(&doc, 0, 1));
         assert!(second.rgba.iter().all(|&byte| byte == 0));
-        assert!(render_thumbnail(&doc, 9, (320, 200)).is_none());
+        assert_eq!(
+            render_thumbnail(&doc, 9, (320, 200)),
+            Err(RenderError::NoSuchFrame)
+        );
     }
 
     #[test]
@@ -159,8 +171,14 @@ mod tests {
             64 * 8192,
             "one column of cells too many"
         );
-        assert!(render_thumbnail(&doc, 0, (8256, 8192)).is_none());
-        assert!(render_thumbnail(&doc, 0, (u32::MAX, u32::MAX)).is_none());
+        assert_eq!(
+            render_thumbnail(&doc, 0, (8256, 8192)),
+            Err(RenderError::TooLarge)
+        );
+        assert_eq!(
+            render_thumbnail(&doc, 0, (u32::MAX, u32::MAX)),
+            Err(RenderError::TooLarge)
+        );
         let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
         assert_eq!((preview.width, preview.height), (201, 200));
     }
@@ -168,7 +186,7 @@ mod tests {
     #[test]
     fn an_empty_preview_area_is_refused() {
         let doc = drawing();
-        assert!(render_thumbnail(&doc, 0, (0, 200)).is_none());
-        assert!(render_thumbnail(&doc, 0, (320, 0)).is_none());
+        assert_eq!(render_thumbnail(&doc, 0, (0, 200)), Err(RenderError::Empty));
+        assert_eq!(render_thumbnail(&doc, 0, (320, 0)), Err(RenderError::Empty));
     }
 }

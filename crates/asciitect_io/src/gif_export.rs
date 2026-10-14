@@ -50,20 +50,84 @@ pub struct GifExport {
     pub timing_adjusted: bool,
 }
 
-/// Why a GIF export or playback failed, as a readable message.
+/// Why a GIF export or playback failed. Each says, in its message, what to change.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GifError(pub String);
+pub enum GifError {
+    /// The scale is outside 1 to `asciitect_render::MAX_SCALE`.
+    BadScale,
+    /// The image would be wider or taller than a GIF allows, or exceed `MAX_GIF_PIXELS`.
+    TooLarge,
+    /// An image has more colors than one GIF table holds; one entry fewer when `transparent`.
+    TooManyColors { transparent: bool },
+    /// The file would exceed `MAX_GIF_BYTES`.
+    FileTooLarge,
+    /// A file to play holds more than `MAX_GIF_BYTES`.
+    PlaybackTooLarge,
+    /// A file to play has an empty image, or one of more than `MAX_GIF_PIXELS`.
+    PlaybackSize,
+    /// A file to play has no images.
+    NoImages,
+    /// A file to play keeps images in a way an Asciitect export never writes.
+    UnsupportedDisposal,
+    /// A file to play draws an image outside its canvas.
+    OutsideCanvas,
+    /// A step was asked of an export that already ended.
+    Finished,
+    /// The encoder or the decoder failed, with its message.
+    Codec(String),
+    /// What the export relies on did not hold: a defect, named by what was missing.
+    Internal(&'static str),
+}
 
 impl fmt::Display for GifError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str("GIF: ")?;
+        match self {
+            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
+            Self::TooLarge => write!(f, "image too large; reduce the scale or canvas size"),
+            Self::TooManyColors { transparent: true } => write!(
+                f,
+                "too many colors for exact export: at most 255 opaque colors per image with transparency"
+            ),
+            Self::TooManyColors { transparent: false } => write!(
+                f,
+                "too many colors for exact export: at most 256 colors per image"
+            ),
+            Self::FileTooLarge => write!(f, "file too large; reduce the scale or animation length"),
+            Self::PlaybackTooLarge => write!(f, "file too large"),
+            Self::PlaybackSize => write!(f, "image too large or empty"),
+            Self::NoImages => write!(f, "animation has no images"),
+            Self::UnsupportedDisposal => write!(f, "unsupported disposal in prepared animation"),
+            Self::OutsideCanvas => write!(f, "frame outside canvas"),
+            Self::Finished => write!(f, "export already finished"),
+            Self::Codec(message) => f.write_str(message),
+            Self::Internal(what) => f.write_str(what),
+        }
     }
 }
 
 impl std::error::Error for GifError {}
 
-fn codec(error: impl fmt::Display) -> GifError {
-    GifError(format!("GIF: {error}"))
+/// What the bounded writer says when the file would outgrow `MAX_GIF_BYTES`.
+#[derive(Debug)]
+struct Overflow;
+
+impl fmt::Display for Overflow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "file too large")
+    }
+}
+
+impl std::error::Error for Overflow {}
+
+/// An error of the encoder; the bounded writer refusing more bytes is `FileTooLarge`.
+fn encoding(error: gif::EncodingError) -> GifError {
+    match &error {
+        gif::EncodingError::Io(io) if io.get_ref().is_some_and(|inner| inner.is::<Overflow>()) => {
+            GifError::FileTooLarge
+        }
+        _ => GifError::Codec(error.to_string()),
+    }
 }
 
 /// Encodes the whole animation at once: a loop over [`GifJob`].
@@ -174,10 +238,12 @@ impl GifJob {
                         .as_ref()
                         .map_or(&[][..], |table| table.bytes.as_slice());
                     let writer = BoundedWriter { bytes: Vec::new() };
-                    let mut encoder =
-                        gif::Encoder::new(writer, self.width, self.height, table).map_err(codec)?;
+                    let mut encoder = gif::Encoder::new(writer, self.width, self.height, table)
+                        .map_err(encoding)?;
                     if self.options.looping {
-                        encoder.set_repeat(gif::Repeat::Infinite).map_err(codec)?;
+                        encoder
+                            .set_repeat(gif::Repeat::Infinite)
+                            .map_err(encoding)?;
                     }
                     self.state = State::Encode(Box::new(Encode {
                         encoder,
@@ -203,11 +269,11 @@ impl GifJob {
                     }
                     let State::Encode(encode) = std::mem::replace(&mut self.state, State::Finished)
                     else {
-                        return Err(codec("export lost its state"));
+                        return Err(GifError::Internal("export lost its state"));
                     };
                     let encode = *encode;
                     let timing_adjusted = encode.timing_adjusted;
-                    let bytes = encode.encoder.into_inner().map_err(codec)?.bytes;
+                    let bytes = encode.encoder.into_inner().map_err(encoding)?.bytes;
                     return Ok(Step::Done {
                         cost,
                         output: GifExport {
@@ -223,7 +289,7 @@ impl GifJob {
                     let current = encode
                         .pending
                         .take()
-                        .ok_or_else(|| codec("missing frame"))?;
+                        .ok_or(GifError::Internal("missing frame"))?;
                     encode.write(&current, scale)?;
                     encode.previous = Some(current);
                     encode.delay_ms = 0;
@@ -234,7 +300,7 @@ impl GifJob {
                 encode.next += 1;
                 Ok(Step::Pending { cost })
             }
-            State::Finished => Err(codec("export already finished")),
+            State::Finished => Err(GifError::Finished),
         }
     }
 }
@@ -290,7 +356,7 @@ pub fn gif_dimensions(doc: &Document, scale: u32) -> Result<(u32, u32), GifError
 
 fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
     if !(1..=MAX_SCALE).contains(&scale) {
-        return Err(codec(format!("scale must be 1 to {MAX_SCALE}")));
+        return Err(GifError::BadScale);
     }
     let width = u64::from(doc.cols()) * u64::from(doc.font.cell_w()) * u64::from(scale);
     let height = u64::from(doc.rows()) * u64::from(doc.font.cell_h()) * u64::from(scale);
@@ -298,13 +364,13 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
         || height > u64::from(u16::MAX)
         || width * height > MAX_GIF_PIXELS
     {
-        return Err(codec("image too large; reduce the scale or canvas size"));
+        return Err(GifError::TooLarge);
     }
     Ok((width as u16, height as u16))
 }
 
 fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
-    render_frame(doc, index, 1).ok_or_else(|| codec("could not render frame"))
+    render_frame(doc, index, 1).map_err(|_| GifError::Internal("could not render frame"))
 }
 
 struct BoundedWriter {
@@ -314,9 +380,7 @@ struct BoundedWriter {
 impl Write for BoundedWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > MAX_GIF_BYTES.saturating_sub(self.bytes.len()) {
-            return Err(io::Error::other(
-                "file too large; reduce the scale or animation length",
-            ));
+            return Err(io::Error::other(Overflow));
         }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())

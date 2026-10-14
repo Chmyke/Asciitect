@@ -15,7 +15,7 @@ pub struct ExportPreview {
 impl ExportPreview {
     pub(super) fn new(doc: &Document, frame: usize) -> Self {
         Self {
-            pixels: render_thumbnail(doc, frame, BOUNDS),
+            pixels: render_thumbnail(doc, frame, BOUNDS).ok(),
             texture: None,
         }
     }
