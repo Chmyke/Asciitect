@@ -32,7 +32,8 @@ pub enum Tool {
     Fill,
     /// Takes the pressed cell's glyph and colors into the brush; an empty cell changes nothing.
     Picker,
-    /// Drags out a selection, or moves the selection when the press is inside it.
+    /// Drags out a selection, or moves it when the press is inside it or pasted cells are
+    /// floating.
     Select,
     /// Puts the text cursor on the pressed cell.
     Text,
@@ -240,7 +241,8 @@ impl Session {
         self.frame
     }
 
-    /// Makes `layer` the edited layer; returns false, changing nothing, if there is no such layer.
+    /// Makes `layer` the edited layer, dropping the selection and any floating paste; returns
+    /// false, changing nothing, if there is no such layer.
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
@@ -250,7 +252,8 @@ impl Session {
         valid
     }
 
-    /// Makes `frame` the edited frame; returns false, changing nothing, if there is no such frame.
+    /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
+    /// false, changing nothing, if there is no such frame.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
@@ -394,7 +397,8 @@ impl Session {
         }
     }
 
-    /// Whether `undo` has something to revert, a floating selection included.
+    /// Whether `undo` has something to revert, a floating selection included; a palette color
+    /// being adjusted is not counted.
     pub fn can_undo(&self) -> bool {
         self.has_floating_selection() || self.history.can_undo()
     }
@@ -404,7 +408,8 @@ impl Session {
         self.history.can_redo()
     }
 
-    /// Reverts the last edit; while a selection gesture is unfinished, only cancels that gesture.
+    /// Reverts the last edit; while pasted cells float or a selection is being dragged, only
+    /// discards that instead.
     pub fn undo(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();
@@ -422,8 +427,8 @@ impl Session {
         self.validate_brush_glyph();
     }
 
-    /// Reapplies the last undone edit; while a selection gesture is unfinished, only cancels that
-    /// gesture.
+    /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
+    /// only discards that instead.
     pub fn redo(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();

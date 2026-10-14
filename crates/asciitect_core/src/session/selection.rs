@@ -308,7 +308,8 @@ impl Session {
         });
     }
 
-    /// Drops the selection; while a selection gesture is unfinished, only cancels that gesture.
+    /// Drops the selection; while pasted cells float or a selection is being dragged, only
+    /// discards that.
     pub fn clear_selection(&mut self) {
         if self.cancel_selection_gesture() {
             return;
@@ -379,8 +380,8 @@ impl Session {
         self.delete_selection();
     }
 
-    /// Empties the selected cells of the current layer as one edit; while a selection gesture is
-    /// unfinished, only cancels that gesture.
+    /// Empties the selected cells of the current layer as one edit; while pasted cells float or a
+    /// selection is being dragged, only discards that.
     pub fn delete_selection(&mut self) {
         if self.cancel_selection_gesture() {
             return;

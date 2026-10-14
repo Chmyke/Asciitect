@@ -85,7 +85,8 @@ pub enum OpError {
     UnknownGlyph(GlyphId),
     /// A cell or the edit refers to a color missing from the palette.
     UnknownColor(ColorId),
-    /// Replacement grids have the wrong size or count.
+    /// The new canvas size is 0 or above `MAX_CANVAS`, or replacement grids have the wrong size
+    /// or count.
     BadCanvas,
 }
 

@@ -162,7 +162,7 @@ impl Document {
         &self.layers
     }
 
-    /// The layer at index `layer`, or `None` if there is none.
+    /// The layer at index `layer`, writable, or `None` if there is none.
     pub fn layer_mut(&mut self, layer: usize) -> Option<&mut Layer> {
         self.layers.get_mut(layer)
     }

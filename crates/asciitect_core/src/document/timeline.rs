@@ -6,7 +6,8 @@ use crate::{Applied, Dirty, Grid, Op, OpError};
 /// inverse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineEdit {
-    /// Inserts a frame when `value` is `Some`, removes the frame at `index` when it is `None`.
+    /// Inserts a frame when `value` is `Some`, removes the frame at `index` when it is `None`;
+    /// the only frame cannot be removed.
     Frame {
         /// Where the frame is inserted, or which frame is removed.
         index: usize,
