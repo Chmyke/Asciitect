@@ -10,7 +10,9 @@ use ttf_parser::Face;
 
 use crate::job::{Job, Progress, Step};
 
+mod components;
 mod outline;
+use components::{Components, Known};
 use outline::Outline;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
@@ -145,6 +147,7 @@ struct Draw {
     next: usize,
     font: Font,
     budget: Budget,
+    known: Known,
     scale: f32,
     baseline: f32,
 }
@@ -247,6 +250,7 @@ impl FontImportJob {
                         pixels: MAX_RASTER_PIXELS,
                         commands: MAX_TOTAL_COMMANDS,
                     },
+                    known: Known::new(),
                     scale,
                     baseline,
                 }));
@@ -268,6 +272,7 @@ impl FontImportJob {
                         draw.baseline,
                         options,
                         &mut draw.budget,
+                        &mut draw.known,
                     )?;
                     draw.font
                         .insert(GlyphId(ch as u32), Some(ch), bits)
@@ -345,8 +350,20 @@ fn rasterize(
     baseline: f32,
     options: ImportOptions,
     budget: &mut Budget,
+    known: &mut Known,
 ) -> Result<Vec<bool>, ImportError> {
     let mut bits = vec![false; (options.cell_w * options.cell_h) as usize];
+    // Each component the parser will visit counts as an outline command, before it visits them.
+    if let Some(components) = Components::new(source) {
+        let references = components.references(id, MAX_OUTLINE_COMMANDS, known);
+        if references > MAX_OUTLINE_COMMANDS {
+            return Err(ImportError::ResourceLimit);
+        }
+        budget.commands = budget
+            .commands
+            .checked_sub(references)
+            .ok_or(ImportError::ResourceLimit)?;
+    }
     let mut outline = Outline::default();
     let bounds = source.outline_glyph(id, &mut outline);
     if outline.exceeded() {
