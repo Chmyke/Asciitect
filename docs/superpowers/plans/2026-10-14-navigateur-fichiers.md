@@ -510,11 +510,15 @@ seconde, dont les défauts ont disparu (le relecteur a tracé chaque cas à la m
 tâches 5 à 7, tous les constats traités et aucun nouveau Critique ni Important ; celle des
 tâches 8 à 10, tous traités sauf un, 11(a), que le relecteur jugeait non prouvé (le scénario de
 la grosse TTF prouvait la valeur de la limite, pas que la page refuse avant de lire), traité par
-la ronde 2 de la tâche 10 (`9b94e8b`). **Au moment où ceci est écrit, `9b94e8b` est relu par un
-relecteur en lecture seule dont le verdict n'est pas encore connu**, et une relecture d'ensemble
-de la branche suit ; ce compte rendu n'a pas de relecture de tâche à lui, il est jugé par elle.
+la ronde 2 de la tâche 10 (`9b94e8b`). Le verdict de la relecture de `9b94e8b` : « constat traité,
+aucun nouveau Critique ni Important » ; il reste un point mineur, le compteur de lectures du banc
+filtre par nom de fichier (reporté). Ce compte rendu n'a pas de relecture de tâche à lui : il est
+jugé par la relecture d'ensemble de la branche, rapportée plus bas (« Relecture d'ensemble »).
 
-**Ce qui a été posé.** Sur le bureau, rien ne change de comportement ; le code commun gagne de
+**Ce qui a été posé.** Sur le bureau, rien ne change de comportement (seul l'outil de
+développement `asciitect-cli render` écrit maintenant son fichier de façon atomique, par
+fichier temporaire puis renommage, comme l'application : ce n'est pas le programme de bureau) ;
+le code commun gagne de
 quoi faire sans disque (`exchange.rs` : lire et écrire un projet, un PNG, un GIF, un texte, une
 police en mémoire ; `Keeper` pour l'attente d'une seconde des préférences ; `PreferencesStore`).
 Une interface `Browser` (`browser.rs`) dit ce qu'un navigateur sait faire (demander un fichier,
@@ -567,7 +571,10 @@ puis daté de nouveau pour que cargo le recompile ; `git status --short` n'a jam
 
 *Étape 3, la vérification qui fait autorité.* `verify.ps1` sans option, sur le commit `9b94e8b`
 (arbre propre, fichier annulé et daté de nouveau, dossier web refabriqué par ce passage même) :
-**`ALL CHECKS PASSED`, `Browser bench: passed`, puis `PASS`** observés.
+**`ALL CHECKS PASSED`, `Browser bench: passed`, puis `PASS`** observés. Les chiffres qui suivent
+sont ceux de ce passage ; la vague de corrections après la relecture d'ensemble (voir plus bas) ne
+les a changés que sur un point, noté à chaque fois, et n'a pas relancé `verify.ps1` en entier :
+elle a relancé les quatre contrôles communs et le banc (résultats dans « Relecture d'ensemble »).
 - **694 tests réussis** (somme des 52 lignes `test result: ok. N passed`), aucun échec, aucun
   test ignoré. Le plan en attendait 665 : les rondes de correction en ont ajouté 29. Avant ce
   plan : 596.
@@ -597,7 +604,56 @@ puis daté de nouveau pour que cargo le recompile ; `git status --short` n'a jam
   ignoré par git.
 - Les quatre contrôles communs ont tourné à chaque tâche et chaque ronde chez les
   implémenteurs ; `verify.ps1` en contient trois (`fmt`, clippy natif, clippy `wasm32`) plus les
-  tests. Ils n'ont pas été relancés à part dans cette tâche.
+  tests. Ils n'ont pas été relancés à part pour les preuves ni pour ce passage ; ils l'ont été
+  pour la vague finale (voir « Relecture d'ensemble »).
+- **La couche web n'est couverte que par les scénarios du banc.** Aucun test du bureau ne
+  l'atteint (`web_browser.rs` ne compile que pour `wasm32`) : les chiffres ci-dessus (20
+  scénarios, 150 lignes `PASS`) sont donc toute sa couverture, hors clippy `wasm32`.
+- Les commandes du protocole de lancement (`cmd /c "... > %TEMP%\asciitect-*.txt"`) ont laissé
+  environ 90 fichiers `asciitect-*.txt` dans le dossier temporaire de Mickaël (89 comptés à
+  l'écriture de la vague finale, ceux de tous les implémenteurs et de cette tâche). Ils sont
+  sans danger ; on peut les effacer à la main, par leurs noms exacts (`asciitect-test.txt`,
+  `asciitect-verify.txt`, `asciitect-chk1.txt`, etc., et non par un motif qui attraperait autre
+  chose).
+
+**Relecture d'ensemble.** Faite le 2026-10-14 sur toute la branche. Verdict : **« prête après
+corrections »**, aucun défaut Critique. Son seul constat Important : ce compte rendu était
+périmé (il disait la relecture de `9b94e8b` et la sienne encore à venir) ; il est mis à jour par
+la présente vague, avec ce paragraphe. Sa liste de corrections, faite dans le commit
+`db41469` (code, tests et banc) :
+
+- une phrase de doc de `FileKind::too_large` était fausse : elle disait les mots « du bureau »
+  pour tout fichier, alors que le bureau n'a aucune limite de taille pour un projet (les 64 Mio
+  sont ceux de la page) et que seules les limites des polices sont celles du bureau ; elle dit
+  maintenant ce qui est vrai ;
+- l'en-tête de `files.rs` disait encore que le navigateur aurait ses fichiers « avec la version
+  web (lot 5) » ; il dit maintenant ce qu'est le module (les dialogues du système et le disque,
+  pour le bureau seulement) et renvoie à `browser::Browser` et à `exchange` ;
+- le message d'une assertion de `web_open.rs` disait le contraire de ce que signifie son échec ;
+  il dit : « the app left the file nobody asked for in the browser's queue » ;
+- phrases de rôle ajoutées aux constantes d'extension de `exchange.rs`, à `FileStore::new`, aux
+  champs de `PickedFile` et d'`Arrival` (variantes `File`, `TooLarge`, `Unreadable`) ;
+- l'export de police du bureau écrit `FONT_EXTENSION` au lieu du littéral `"asciifont"` ;
+- **le banc vérifie maintenant que la page elle-même annule une fermeture** : dans le scénario
+  du dessin modifié, il envoie à `window` un `beforeunload` synthétique annulable et lit
+  `defaultPrevented` (vrai tant que le dessin n'est pas enregistré, faux une fois enregistré).
+  C'est la suite de la preuve de la tâche 11, où retirer le seul `prevent_default` laissait le
+  banc vert. **Preuve que ce contrôle mord** : avec le seul `prevent_default` retiré de
+  l'écouteur, dossier web refabriqué, le scénario donne `FAIL the page itself cancels a leave
+  when the drawing is unsaved (a synthetic beforeunload is defaultPrevented)  false` (un seul
+  échec : les contrôles de la confirmation réelle d'Edge restent verts, comme avant). Fichier
+  annulé, daté de nouveau, refabriqué.
+
+Chiffres après la vague (sur l'arbre devenu `db41469`) : `cargo fmt --all -- --check` sans sortie,
+clippy de l'espace de travail et clippy `wasm32` sans avertissement, `cargo test --workspace
+--locked` **694** réussis (inchangé : aucun test n'a été ajouté ni retiré), aucune ligne
+`FAILED` ; dossier web refabriqué (`packaging/out/web/asciitect_bg.wasm`, 6 068 898 octets, le
+même nombre qu'avant) ; banc d'Edge : **20 scénarios, 152 lignes `PASS`** (150 + les deux
+nouveaux contrôles), aucune `FAIL`, `Browser bench: passed`, somme des durées par scénario
+158,1 s. `verify.ps1` en entier n'a pas été relancé après cette vague.
+
+Son tri : aucun point reporté ne demande d'être corrigé avant la fusion. Ceux qu'elle a marqués
+« à corriger plus tard » et que la vague n'a pas traités sont dans « Reporté » ci-dessous.
 
 **Ce que chaque implémenteur a écrit qu'il ne signerait pas, et ce que les relectures en ont
 fait.**
@@ -715,7 +771,9 @@ qui ne se justifie que par la compilation `wasm32`.
   programmes dans le dossier temporaire de Mickaël ; `rm` n'a protesté que pour deux dossiers
   (`core.bak`, `rules.bak`), qu'il n'a pas supprimés. **On ne sait pas si des `.bak` d'autrui ont
   disparu.** Rien dans le dépôt n'est touché. Mickaël a été prévenu. Aucune suppression générique
-  hors du dépôt n'a été faite ensuite.
+  hors du dépôt n'a été faite ensuite. **Geste pour Mickaël** : regarder dans son dossier
+  temporaire (`%TEMP%`) s'il y manque des fichiers `.bak` qu'il attendait ; nous ne pouvons rien
+  récupérer de notre côté.
 - L'implémenteur de la ronde 2 des tâches 3 et 4 a noté que le fichier de spec apparaissait
   modifié dans `git status` sans qu'il y ait touché ; c'était la modification du contrôleur,
   devenue le commit `6155633`.
@@ -783,6 +841,22 @@ tâche).
   CLI est plus étroit que celui de l'application (comme `render`) ; `import-font` lit avant de
   vérifier les 16 Mio ; le CLI ne rapporte pas `timing_adjusted` ni `without_character`.
 - Tâche 10 : pas de mineur reporté par la relecture (tous traités en ronde 1).
+- Relecture d'ensemble (points « à corriger plus tard », non traités par la dernière vague) :
+  - revérifier le travail non enregistré quand un fichier lent arrive, et fermer une fenêtre
+    « Save drawing » restée ouverte au-dessus d'un dessin remplacé (reprend les reports de
+    la tâche 3 ; atteignable seulement pendant la lecture d'un gros fichier) ;
+  - une aide commune pour l'étiquette d'une police (radical du nom de fichier vers étiquette),
+    aujourd'hui répétée dans `online.rs` et `fonts.rs` ;
+  - retirer les enveloppes du bureau qui ne servent plus qu'aux tests (`describe`, `resolve`,
+    `Action::tip`) et mettre la règle « Nouveau et Enregistrer sous pris par le navigateur » en
+    un seul endroit (aujourd'hui coupée entre `offers` et `binding`) ;
+  - `import-font` vérifie la taille avant de lire le fichier, comme le fait le bureau (il lit
+    d'abord, puis refuse) ;
+  - faire filtrer le compteur de lectures du banc par taille plutôt que par nom (aujourd'hui il
+    ne retient que les fichiers appelés `font.ttf` : une lecture d'un morceau, ou sous un autre
+    nom, lui échapperait) ;
+  - les phrases de rôle qui manqueraient encore sur des éléments publics, s'il en reste (la
+    dernière vague a traité celles que la relecture nommait).
 
 **Points connus, tels quels.**
 
@@ -804,8 +878,10 @@ tâche).
   n'est donc essayé par aucune machine ;
 - la couche web n'a que le banc pour tests : aucune de ses lignes n'est exécutée par un test du
   bureau, seul le banc Edge et clippy `wasm32` la touchent ;
-- une relecture d'ensemble de la branche suit ; cette section n'en dit rien tant qu'elle n'a pas
-  rendu son verdict.
+- le niveau du contrôle de la fermeture : le banc voit le navigateur demander confirmation dans
+  Edge, et, depuis la vague finale, que la page elle-même annule une fermeture (un
+  `beforeunload` synthétique annulable est `defaultPrevented` quand le dessin n'est pas
+  enregistré, et ne l'est pas une fois enregistré) ; Firefox et Safari ne sont pas essayés.
 
 **À regarder à l'œil par Mickaël.** Ce que la machine ne contrôle pas : l'impression d'ensemble
 dans une vraie fenêtre de navigateur avec de vrais fichiers, et le presse-papiers. Servir le
@@ -831,19 +907,24 @@ Chrome (et Firefox s'il l'a, ce que personne n'a essayé) :
    et `<nom>.txt` dans Téléchargements ; pour le GIF, un décompte « Preparing GIF… » qui avance
    (jusqu'à N − 1 dans le navigateur), puis l'aperçu avec sa taille en octets et « Export »
    cliquable ; un export ne met pas d'étoile au titre.
-6. « Fonts… », importer une TTF, « Apply font ». Bon résultat : pas de liste « Your fonts »
+6. La sensation d'un gros export GIF (un dessin de plusieurs dizaines d'images, ou grand).
+   Bon résultat : le décompte « Preparing GIF… » avance pas à pas, la page reste utilisable entre
+   deux pas (la souris, un survol, le défilement répondent sans à-coup, même si un pas peut
+   durer plus de 200 ms sur un gros dessin), puis le fichier arrive dans Téléchargements et
+   s'ouvre comme un GIF animé.
+7. « Fonts… », importer une TTF, « Apply font ». Bon résultat : pas de liste « Your fonts »
    ni de « Save document font » dans la page ; la TTF est convertie et un aperçu apparaît, « Apply
    font » est actif et change les caractères du dessin ; « Export .asciifont… » télécharge
    `<nom>.asciifont`. Une TTF de plus de 16 Mio est refusée par un message de la forme
    `<nom>.ttf: Font file exceeds the 16 MiB limit.` et l'aperçu précédent reste.
-7. Changer la grille, recharger la page. Bon résultat : la grille est retenue au rechargement
+8. Changer la grille, recharger la page. Bon résultat : la grille est retenue au rechargement
    (la mémoire du navigateur `asciitect-preferences`) ; si le dessin est modifié, le navigateur
    demande d'abord confirmation de recharger.
-8. Un copier-coller avec un autre logiciel (copier du texte dans un éditeur, le coller dans
+9. Un copier-coller avec un autre logiciel (copier du texte dans un éditeur, le coller dans
    Asciitect, et l'inverse avec une sélection). Bon résultat : le texte passe dans les deux sens
    sans fenêtre d'erreur. C'est le seul geste qu'aucune machine n'a essayé (le banc n'envoie pas
    Ctrl+C, Ctrl+X ni Ctrl+V).
-9. Sur le bureau (`cargo run -p asciitect_app --release` à la racine du dépôt, ou le programme
+10. Sur le bureau (`cargo run -p asciitect_app --release` à la racine du dépôt, ou le programme
    installé après une nouvelle fabrication) : ouvrir, enregistrer, exporter par les dialogues de
    Windows. Bon résultat : rien n'a changé ; les mêmes fenêtres « Ouvrir » et « Enregistrer sous »
    de Windows, les mêmes chemins, Ctrl+N et Ctrl+Shift+S annoncés dans l'aide (F1) et dans les
