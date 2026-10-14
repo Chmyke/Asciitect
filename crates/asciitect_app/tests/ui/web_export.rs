@@ -214,3 +214,35 @@ fn the_png_is_the_frame_being_shown_not_the_first_one() {
     assert_eq!(downloads[0].0, "castle.png");
     assert_eq!(downloads[0].1, expected);
 }
+
+#[test]
+fn a_large_png_shows_its_progress_and_can_be_cancelled() {
+    // 300 rows of cells at scale 4: several bands, one a frame.
+    let doc = Document::new(40, 300, default_font()).unwrap();
+    let (mut window, browser) = exporting(doc.clone());
+    window.state_mut().pilot = Pilot::InFrame { budget: 1 };
+    window.get_by_role_and_label(Role::Button, "Export").click();
+    window.step();
+    window.step();
+    assert!(matches!(window.state().dialog, Some(Dialog::Working(_))));
+    window.get_by_label("Exporting PNG");
+    window.get_by_role_and_label(Role::Button, "Cancel").click();
+    window.run();
+    assert!(window.state().dialog.is_none());
+    assert!(browser.downloads.borrow().is_empty(), "nothing downloaded");
+    // Left to run, the same export ends in the download of the whole file.
+    window.state_mut().perform(Action::Export);
+    window.run();
+    export(&mut window);
+    for _ in 0..200 {
+        if !browser.downloads.borrow().is_empty() {
+            break;
+        }
+        window.step();
+    }
+    assert_eq!(
+        browser.downloads.borrow()[0].1,
+        export_png(&doc, 0, 4).unwrap()
+    );
+    assert!(window.state().dialog.is_none());
+}

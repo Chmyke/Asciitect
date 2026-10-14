@@ -83,10 +83,9 @@ impl App {
         let name = self.editor.name();
         let started = match what {
             Output::Png { scale } => {
-                self.editor.settle();
-                self.editor
-                    .png_bytes(scale)
-                    .and_then(|png| browser.download(&file_name(&name, PNG_EXTENSION), &png))
+                let to = crate::dialogs::Destination::Download(file_name(&name, PNG_EXTENSION));
+                self.start_png(scale, to);
+                Ok(())
             }
             Output::Gif(bytes) => browser.download(&file_name(&name, GIF_EXTENSION), &bytes),
             Output::Text(text) => {

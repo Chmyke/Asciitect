@@ -170,15 +170,13 @@ impl App {
         }
     }
 
+    /// Asks where to write the PNG, then exports it step by step.
     pub(super) fn export_png_to_disk(&mut self, scale: u32) {
-        self.editor.settle();
         let Some(path) = self.picker.save_png(&self.editor.name()) else {
             return;
         };
         let path = files::with_extension(path, files::PNG_EXTENSION);
-        if let Err(message) = self.editor.export_png(&path, scale) {
-            self.fail(message);
-        }
+        self.start_png(scale, crate::dialogs::Destination::File(path));
     }
 
     pub(super) fn export_gif_to_disk(&mut self, bytes: &[u8]) {

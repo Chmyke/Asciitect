@@ -15,9 +15,11 @@ mod export_preview;
 mod gif_export;
 mod gif_preview;
 mod text_export;
+mod working;
 use export_preview::ExportPreview;
 pub use gif_export::GifExportDialog;
 pub use text_export::TextExportDialog;
+pub use working::{Destination, Work};
 
 /// Height, in points, above which the list of shortcuts scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
@@ -94,6 +96,8 @@ pub enum Dialog {
     Recover(Vec<PathBuf>),
     /// Every shortcut, and where the built-in font comes from.
     Help,
+    /// A long piece of work the window waits for, with its progress and Cancel.
+    Working(Box<Work>),
 }
 
 impl Dialog {
@@ -193,6 +197,13 @@ pub enum Answer {
     /// Opens this backup.
     Recover(PathBuf),
     DiscardBackups(Vec<PathBuf>),
+    /// A PNG export is ready to go where it was meant to.
+    PngReady {
+        bytes: std::sync::Arc<[u8]>,
+        to: Destination,
+    },
+    /// The work waited for failed, with its message.
+    Failed(String),
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
@@ -228,6 +239,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui, Keyboard::of(ctx)),
+            Dialog::Working(work) => working::show(ui, work),
         };
     });
     if answer.is_none() && response.should_close() {

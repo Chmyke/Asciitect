@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use asciitect_io::{export_png, read_project, write_project};
+use asciitect_io::{read_project, write_project};
 
 use crate::editor::Editor;
 
@@ -89,11 +89,6 @@ impl Editor {
     pub fn project_text(&mut self) -> String {
         self.session.finish_glyph_stroke();
         write_project(self.session.doc())
-    }
-
-    /// The current frame as the bytes of a PNG file.
-    pub fn png_bytes(&self, scale: u32) -> Result<Vec<u8>, String> {
-        export_png(self.session.doc(), self.session.frame(), scale).map_err(|e| e.to_string())
     }
 }
 
@@ -217,13 +212,5 @@ mod tests {
         assert!(!editor.is_modified());
         assert_eq!(editor.name(), "my.art");
         assert_eq!(file_name("my.art", PROJECT_EXTENSION), "my.art.asciitect");
-    }
-
-    #[test]
-    fn png_bytes_are_those_of_the_png_export() {
-        let editor = drawn();
-        let expected = export_png(editor.session.doc(), 0, 3).unwrap();
-        assert_eq!(editor.png_bytes(3).unwrap(), expected);
-        assert!(editor.png_bytes(0).is_err(), "the scale limits still apply");
     }
 }

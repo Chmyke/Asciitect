@@ -195,10 +195,9 @@ impl Editor {
         self.write_export(path, text.as_bytes())
     }
 
-    /// Writes the current frame as a PNG.
-    pub fn export_png(&self, path: &Path, scale: u32) -> Result<(), String> {
-        let png = self.png_bytes(scale)?;
-        self.write_export(path, &png)
+    /// Saves the bytes of a PNG export.
+    pub fn export_png_bytes(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.write_export(path, bytes)
     }
 }
 
@@ -245,7 +244,7 @@ mod tests {
         let path = dir.path().join("art.asciitect");
         let mut editor = Editor::blank(5, 3).unwrap();
         editor.save(&path).unwrap();
-        let error = editor.export_png(&path, 2).unwrap_err();
+        let error = editor.export_png_bytes(&path, b"\x89PNG").unwrap_err();
         assert!(error.contains("refusing"), "{error}");
         assert!(
             std::fs::read_to_string(&path)
@@ -261,7 +260,7 @@ mod tests {
         std::fs::write(&other, "original").unwrap();
         let editor = Editor::blank(5, 3).unwrap();
         for result in [
-            editor.export_png(&other, 1),
+            editor.export_png_bytes(&other, b"\x89PNG"),
             editor.export_gif_bytes(&other, b"GIF89a"),
             editor.export_text(&other, "A\n"),
         ] {
@@ -280,7 +279,7 @@ mod tests {
         editor.save(&path).unwrap();
         let saved = std::fs::read(&path).unwrap();
         for result in [
-            editor.export_png(&path, 1),
+            editor.export_png_bytes(&path, b"\x89PNG"),
             editor.export_gif_bytes(&path, b"GIF89a"),
             editor.export_text(&path, "A\n"),
         ] {
@@ -296,8 +295,8 @@ mod tests {
         let editor = Editor::blank(5, 3).unwrap();
         let png = dir.path().join("frame.png");
         std::fs::write(&png, vec![7u8; 100_000]).unwrap();
-        editor.export_png(&png, 2).unwrap();
         let expected = export_png(editor.session.doc(), 0, 2).unwrap();
+        editor.export_png_bytes(&png, &expected).unwrap();
         assert_eq!(std::fs::read(&png).unwrap(), expected);
         let text = dir.path().join("frame.txt");
         std::fs::write(&text, "a much longer text than the new one").unwrap();

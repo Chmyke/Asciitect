@@ -40,8 +40,10 @@ pub fn window_sized(app: App, size: Vec2) -> Window {
     window_with_frames(app, size, 1.0 / 60.0)
 }
 
-/// The window at `size`, showing `app`, with frames of `seconds` each.
-pub fn window_with_frames(app: App, size: Vec2, seconds: f32) -> Window {
+/// The window at `size`, showing `app`, with frames of `seconds` each. Long work (a PNG
+/// export) runs within the frame, so a test sees it finished once the window is idle.
+pub fn window_with_frames(mut app: App, size: Vec2, seconds: f32) -> Window {
+    app.pilot = asciitect_app::work::Pilot::InFrame { budget: u64::MAX };
     let mut window = Harness::builder()
         .with_size(size)
         .with_step_dt(seconds)

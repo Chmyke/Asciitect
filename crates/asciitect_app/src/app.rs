@@ -12,7 +12,7 @@ use std::rc::Rc;
 use eframe::egui::{self, Ui, ViewportCommand};
 
 use crate::browser::{Browser, BrowserStore, FileKind};
-use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
+use crate::dialogs::{self, Answer, Destination, Dialog, ExportSettings, Pending, Work};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::files::{NativePicker, Picker};
@@ -63,6 +63,9 @@ pub struct App {
     /// The kind of file last asked of the browser and not answered yet. The first answer takes
     /// it (a later one is dropped); a cancelled chooser leaves it set until the next request.
     awaiting: Option<FileKind>,
+    /// How long work such as a PNG export advances: a worker on the desktop, the frames in a
+    /// page; tests drive it in frames.
+    pub pilot: crate::work::Pilot,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -86,6 +89,7 @@ impl Default for App {
             browser: None,
             warned: false,
             awaiting: None,
+            pilot: crate::work::Pilot::default(),
         }
     }
 }
@@ -352,6 +356,8 @@ impl App {
             }
             Answer::Recover(path) => self.recover(&path),
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
+            Answer::PngReady { bytes, to } => self.deliver(&bytes, to),
+            Answer::Failed(message) => self.fail(message),
         }
     }
 
@@ -390,6 +396,36 @@ impl App {
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
+        }
+    }
+
+    /// Starts exporting the current frame as a PNG, step by step: the "Exporting PNG" dialog
+    /// shows how far it is, and the file goes `to` its destination once ready.
+    fn start_png(&mut self, scale: u32, to: Destination) {
+        self.editor.settle();
+        let doc = std::sync::Arc::new(self.editor.session.doc().clone());
+        let job = match asciitect_io::PngJob::new(doc, self.editor.session.frame(), scale) {
+            Ok(job) => job,
+            Err(error) => return self.fail(error.to_string()),
+        };
+        match crate::work::Runner::start(job, self.pilot) {
+            Ok(runner) => self.dialog = Some(Dialog::Working(Box::new(Work::Png { runner, to }))),
+            Err(error) => self.fail(format!("Could not start the export: {error}")),
+        }
+    }
+
+    /// Hands a finished export over: written on the desktop, downloaded in a page.
+    fn deliver(&mut self, bytes: &[u8], to: Destination) {
+        let delivered = match to {
+            #[cfg(not(target_arch = "wasm32"))]
+            Destination::File(path) => self.editor.export_png_bytes(&path, bytes),
+            Destination::Download(name) => match &self.browser {
+                Some(browser) => browser.download(&name, bytes),
+                None => Ok(()),
+            },
+        };
+        if let Err(message) = delivered {
+            self.fail(message);
         }
     }
 
