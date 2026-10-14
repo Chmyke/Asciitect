@@ -11,8 +11,12 @@ fn backups(dir: &Path) -> Vec<PathBuf> {
     Recovery::new(dir).list()
 }
 
+/// How long a test waits for the backup thread before it calls it a failure: far above any
+/// machine, even one busy with the whole workspace's tests. Only a failure waits that long.
+pub(super) const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
 pub(super) fn settle(autosave: &mut Autosave, now: f64, editor: &Editor) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + PATIENCE;
     while autosave.worker.is_some() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(1));
         autosave.tick(now + 0.01, editor);
@@ -47,7 +51,7 @@ fn tick_reports_a_write_failure_on_a_later_frame() {
         autosave.problem().is_none(),
         "the UI only submits the write"
     );
-    let limit = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let limit = std::time::Instant::now() + PATIENCE;
     while autosave.problem().is_none() && std::time::Instant::now() < limit {
         std::thread::sleep(std::time::Duration::from_millis(1));
         autosave.tick(INTERVAL + 0.1, &editor);

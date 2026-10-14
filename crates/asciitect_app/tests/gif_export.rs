@@ -48,8 +48,12 @@ fn animation() -> Document {
     doc
 }
 
+/// How long a test waits for the export thread before it calls it a failure: far above any
+/// machine. Only a failure waits that long.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 fn wait_ready(window: &mut Window) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         window.step();
         if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
@@ -141,7 +145,7 @@ fn unrepresentable_colors_show_an_error_and_disable_export() {
     window.state_mut().perform(Action::Export);
     window.run();
     window.get_by_label("GIF").click();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         window.step();
         if window

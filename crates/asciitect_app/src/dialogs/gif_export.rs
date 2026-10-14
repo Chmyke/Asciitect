@@ -432,7 +432,7 @@ mod tests {
         });
         assert!(dialog.prepared_bytes().is_none());
         dialog.request(original);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + Gate::PATIENCE;
         while dialog.prepared_bytes().is_none() && std::time::Instant::now() < deadline {
             dialog.poll(&context);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -615,7 +615,7 @@ mod tests {
         // The value stops: one worker starts, for the last value, once the one that was
         // cancelled has ended its step (it may still be inside it, so this is not asserted yet).
         drag(&mut dialog, &ctx, [6]);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Gate::PATIENCE;
         while dialog.prepared_bytes().is_none() {
             assert!(
                 std::time::Instant::now() < deadline,

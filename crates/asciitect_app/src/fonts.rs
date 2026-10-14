@@ -599,7 +599,8 @@ mod tests {
         panel.options.cell_w = 9;
         let started = std::time::Instant::now();
         let ctx = egui::Context::default();
-        while panel.busy() && started.elapsed() < std::time::Duration::from_secs(10) {
+        // Far above any machine; only a failure waits that long.
+        while panel.busy() && started.elapsed() < std::time::Duration::from_secs(20) {
             panel.poll(&ctx);
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

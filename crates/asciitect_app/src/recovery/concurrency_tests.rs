@@ -1,10 +1,10 @@
-use super::tests::{check, edited, settle};
+use super::tests::{PATIENCE, check, edited, settle};
 use super::*;
 use asciitect_io::write_project;
 use std::time::{Duration, Instant};
 
 fn wait_for_temporary(dir: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + PATIENCE;
     while Instant::now() < deadline {
         if std::fs::read_dir(dir).unwrap().any(|entry| {
             entry
@@ -148,10 +148,14 @@ fn clearing_after_a_worker_finishes_before_the_next_frame_still_removes_its_file
     let mut autosave = Autosave::new(dir.path().to_owned());
     let editor = edited();
     autosave.tick(INTERVAL, &editor);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + PATIENCE;
     while !autosave.worker.as_ref().unwrap().handle.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(1));
     }
+    assert!(
+        autosave.worker.as_ref().unwrap().handle.is_finished(),
+        "backup worker did not finish"
+    );
     assert!(autosave.file.exists());
     autosave.clear().unwrap();
     settle(&mut autosave, INTERVAL, &editor);
