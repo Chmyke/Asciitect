@@ -134,6 +134,19 @@ fn a_memory_that_is_refused_or_unreadable_gives_the_defaults_and_no_message() {
             window.state().panels.surface.grid,
             "{case}: the toggle works"
         );
+        if case == "future version" {
+            // A newer Asciitect wrote it: an older one leaves it as it is.
+            assert!(
+                browser.writes.borrow().is_empty(),
+                "{case}: nothing written"
+            );
+            assert_eq!(
+                browser.memory.borrow().as_deref(),
+                Some("asciitect-preferences 2\ngrid 1\n"),
+                "{case}"
+            );
+            continue;
+        }
         assert!(
             !browser.writes.borrow().is_empty(),
             "{case}: the memory was asked to keep the change"

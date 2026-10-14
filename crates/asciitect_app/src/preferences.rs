@@ -13,8 +13,12 @@ pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
 /// stored sixty times a second.
 pub const SETTLE_SECONDS: f64 = 1.0;
 
-/// First line of the file. A newer version is read as if the file were absent.
+/// First line of the file. A newer version is read as if the file were absent, and never
+/// written over.
 const HEADER: &str = "asciitect-preferences 1";
+
+/// The version that `HEADER` names.
+const VERSION: u64 = 1;
 
 /// Window size of a first launch, in points.
 pub const DEFAULT_WINDOW_SIZE: [f32; 2] = [1240.0, 820.0];
@@ -146,6 +150,17 @@ impl Preferences {
         }
         prefs
     }
+}
+
+/// Whether `text` starts with the header of a later version of the file: an older Asciitect
+/// (an earlier installer put back) must leave it as it is.
+fn from_a_newer_version(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let header = text.lines().next().unwrap_or("").trim_end();
+    header
+        .strip_prefix("asciitect-preferences ")
+        .and_then(|version| version.parse::<u64>().ok())
+        .is_some_and(|version| version > VERSION)
 }
 
 /// The placement to remember after seeing the window. Minimized or maximized, the rects are
@@ -290,9 +305,10 @@ impl Keeper {
     }
 
     /// Looks at the settings `current` at time `now`. They are stored a second after they last
-    /// changed, and at once when `closing`. A store that fails is tried again at the next
-    /// change: nobody is interrupted for a convenience. Returns how long to wait before looking
-    /// again while a change is waiting to be stored.
+    /// changed, and at once when `closing`, unless the store holds the settings of a newer
+    /// version. A store that fails is tried again at the next change: nobody is interrupted
+    /// for a convenience. Returns how long to wait before looking again while a change is
+    /// waiting to be stored.
     pub fn note(&mut self, now: f64, current: Preferences, closing: bool) -> Option<Duration> {
         if current != self.seen {
             self.seen = current;
@@ -303,7 +319,9 @@ impl Keeper {
             return Some(Duration::from_secs_f64(SETTLE_SECONDS));
         }
         self.changed_at = None;
-        if let Some(store) = &self.store {
+        if let Some(store) = &self.store
+            && !store.read().is_some_and(|text| from_a_newer_version(&text))
+        {
             store.write(&self.seen.to_text());
         }
         None
@@ -582,11 +600,12 @@ mod tests {
     struct Memory {
         asked: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
         refuses: bool,
+        stored: Option<String>,
     }
 
     impl PreferencesStore for Memory {
         fn read(&self) -> Option<String> {
-            None
+            self.stored.clone()
         }
 
         fn write(&self, text: &str) -> bool {
@@ -600,6 +619,7 @@ mod tests {
         let store = Memory {
             asked: std::rc::Rc::clone(&asked),
             refuses,
+            stored: None,
         };
         (
             Keeper::new(Preferences::default(), Some(Box::new(store))),
@@ -662,6 +682,39 @@ mod tests {
         keeper.note(10.0, with_grid(false), false);
         keeper.note(12.0, with_grid(false), false);
         assert_eq!(asked.borrow().len(), 2, "tried again after a new change");
+    }
+
+    #[test]
+    fn the_header_names_the_version() {
+        assert_eq!(HEADER, format!("asciitect-preferences {VERSION}"));
+    }
+
+    #[test]
+    fn the_settings_of_a_newer_version_are_never_written_over() {
+        for (stored, written) in [
+            ("asciitect-preferences 2\ngrid off\n", false),
+            ("\u{feff}asciitect-preferences 10\r\n", false),
+            ("asciitect-preferences 1\ngrid off\n", true),
+            ("asciitect-preferences 0\n", true),
+            ("asciitect-preferences two\n", true),
+            ("something else\n", true),
+            ("", true),
+        ] {
+            let asked = std::rc::Rc::default();
+            let store = Memory {
+                asked: std::rc::Rc::clone(&asked),
+                refuses: false,
+                stored: Some(stored.to_owned()),
+            };
+            let mut keeper = Keeper::new(Preferences::default(), Some(Box::new(store)));
+            keeper.note(0.0, with_grid(true), true);
+            assert_eq!(asked.borrow().len(), usize::from(written), "{stored:?}");
+            assert_eq!(
+                keeper.seen(),
+                &with_grid(true),
+                "the window still shows the change"
+            );
+        }
     }
 
     #[test]
