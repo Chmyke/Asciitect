@@ -181,15 +181,24 @@ impl Action {
 /// says Ctrl.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Keyboard {
+    /// The window is a page: the browser keeps Ctrl+N and Ctrl+Shift+S.
     pub browser: bool,
+    /// The command key is written Cmd, not Ctrl.
     pub mac: bool,
 }
 
+/// Where `Keyboard::publish` leaves the page flag in the context.
+fn page_flag() -> Id {
+    Id::new("asciitect-keyboard-in-page")
+}
+
 impl Keyboard {
+    /// The table as the desktop app writes it, on a PC.
     pub const DESKTOP: Self = Self {
         browser: false,
         mac: false,
     };
+    /// The table as a page offers it, on a PC.
     pub const BROWSER: Self = Self {
         browser: true,
         mac: false,
@@ -200,7 +209,7 @@ impl Keyboard {
     pub fn of(ctx: &Context) -> Self {
         Self {
             browser: ctx
-                .data(|data| data.get_temp::<bool>(Id::new("asciitect-keyboard-in-page")))
+                .data(|data| data.get_temp::<bool>(page_flag()))
                 .unwrap_or(false),
             mac: ctx.os().is_mac(),
         }
@@ -208,7 +217,7 @@ impl Keyboard {
 
     /// Tells everything drawn in `ctx` whether the window is a page.
     pub fn publish(ctx: &Context, browser: bool) {
-        ctx.data_mut(|data| data.insert_temp(Id::new("asciitect-keyboard-in-page"), browser));
+        ctx.data_mut(|data| data.insert_temp(page_flag(), browser));
     }
 
     /// Whether `action` exists here.
