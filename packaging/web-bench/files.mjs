@@ -5,8 +5,8 @@
 // page's own state) plus what the browser itself reports: the files it downloaded (Browser.download*
 // events), the file chooser it was asked to open (Page.fileChooserOpened) and its confirmation before
 // a page is left (Page.javascriptDialogOpening). Nothing in the program exists for this bench.
-// A downloaded file goes to a folder of its own, removed when the scenario ends. Never Ctrl+C, Ctrl+X
-// or Ctrl+V here: press() refuses them.
+// A downloaded file goes to a folder of its own, removed once the scenario's Edge is closed (which
+// holds the files open until then). Never Ctrl+C, Ctrl+X or Ctrl+V here: press() refuses them.
 //
 // HOW THE BENCH NAMES WHAT IT PRESSES
 // A key shortcut is always preferred (Ctrl+S, Ctrl+O, Ctrl+E, Enter, Escape, typing). The buttons
@@ -37,7 +37,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
 import { dirname, join, resolve } from 'node:path';
@@ -65,6 +65,8 @@ const WINDOWS = {
   export: { 'PNG tab': start(0), 'GIF tab': start(1), 'TXT tab': start(2), Export: end(1), Cancel: end(0) },
   // Stops: Name, Download (greyed, hence skipped, while the name is refused), Cancel.
   save: { Download: start(1), Cancel: end(0) },
+  // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
+  unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
   // Stops: the built-in fonts, Open, Import, Export, (the settings of an import), Apply font, Cancel.
   fonts: {
     'Import TTF / OTF': start(BUILT_IN_FONTS + 1),
@@ -92,13 +94,17 @@ export async function fileScenarios(kit) {
   process.on('exit', () => folders.forEach((f) => { try { rmSync(f, { recursive: true, force: true }); } catch { /* best effort */ } }));
 
   const same = (a, b) => readFileSync(a).equals(readFileSync(b));
-  const run = (...args) => spawnSync(cli, args, { encoding: 'utf8' });
+  /** asciitect-cli with a time limit: its status (null when it did not end) and everything it wrote. */
+  const run = (...args) => {
+    const r = spawnSync(cli, args, { encoding: 'utf8', timeout: 60000 });
+    return { status: r.status, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? ` (${r.error.message})` : ''}`.trim() };
+  };
   const key = (b, name, code, vk) => press(b, name, code, vk).then(() => sleep(200));
   const enter = (b) => key(b, 'Enter', 'Enter', 13);
   const escape = (b) => key(b, 'Escape', 'Escape', 27);
   const backspace = (b) => key(b, 'Backspace', 'Backspace', 8);
   const ctrl = async (b, ch) => { await letter(b, ch, CTRL); await sleep(300); };
-  const TYPED = { '/': ['Slash', 191], '-': ['Minus', 189], '.': ['Period', 190] };
+  const TYPED = { ' ': ['Space', 32], '/': ['Slash', 191], '-': ['Minus', 189], '.': ['Period', 190] };
   async function typeText(b, text) {
     for (const ch of text) {
       const [code, vk] = TYPED[ch] ?? [/\d/.test(ch) ? 'Digit' + ch : 'Key' + ch.toUpperCase(), ch.toUpperCase().charCodeAt(0)];
@@ -181,10 +187,20 @@ export async function fileScenarios(kit) {
   /** No picture of `a` is one of `b`. */
   const apart = (a, b) => a.every((p) => b.every((q) => !near(p, q)));
 
+  /** Removes `folder`, trying again for a few seconds: a browser that just closed lets go of it late. */
+  async function removeFolder(folder) {
+    for (let i = 0; i < 20; i++) {
+      try { rmSync(folder, { recursive: true, force: true }); return; } catch { await sleep(250); }
+    }
+  }
+
   /** An Edge on the page, with its downloads, file chooser and leave confirmation observed. */
   async function prepare(b) {
     const folder = mkdtempSync(join(tmpdir(), 'asciitect-bench-files-'));
     folders.push(folder);
+    // The folder goes when the Edge that downloaded into it is closed, not before.
+    const closeEdge = b.close.bind(b);
+    b.close = async () => { await closeEdge(); await removeFolder(folder); };
     await b.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder, eventsEnabled: true }, undefined);
     const page = { b, folder, started: [], downloads: [], chooser: [], dialogs: [], fileToChoose: null };
     const names = new Map();
@@ -194,7 +210,7 @@ export async function fileScenarios(kit) {
       if (m.method === 'Browser.downloadProgress' && p.state === 'completed') page.downloads.push(names.get(p.guid));
       if (m.method === 'Page.javascriptDialogOpening') page.dialogs.push(p.type);
       if (m.method === 'Page.fileChooserOpened') {
-        const entry = { accept: null };
+        const entry = { accept: null, node: p.backendNodeId };
         page.chooser.push(entry);
         b.send('DOM.describeNode', { backendNodeId: p.backendNodeId }).then((r) => {
           const attrs = r.node.attributes ?? [];
@@ -218,34 +234,38 @@ export async function fileScenarios(kit) {
     page.choose = async (file, gesture) => {
       const before = page.chooser.length;
       page.fileToChoose = file;
-      await gesture();
-      for (let i = 0; i < 40 && page.chooser.length === before; i++) await sleep(100);
+      try {
+        await gesture();
+        for (let i = 0; i < 40 && page.chooser.length === before; i++) await sleep(100);
+      } finally { page.fileToChoose = null; }
       return page.chooser.length > before;
     };
+    /** Waits for `count` choosers to have been opened in all. */
+    page.choosersOpened = async (count) => {
+      for (let i = 0; i < 40 && page.chooser.length < count; i++) await sleep(100);
+      return page.chooser.length >= count;
+    };
     /**
-     * Leaves the page (for a blank one) and answers "leave" to the confirmation, if the browser asks
-     * one. A page that is left without a question has finished navigating when the command returns;
-     * one that asks keeps the command waiting until the question is answered.
+     * Leaves the page (for a blank one) and answers the confirmation, if the browser asks one: "leave"
+     * by default, "stay" with `leaves = false`. A page that is left without a question has finished
+     * navigating when the command returns; one that asks keeps the command waiting until the question
+     * is answered.
      */
-    page.leave = async () => {
+    page.leave = async (leaves = true) => {
       page.dialogs.length = 0;
       const gone = b.send('Page.navigate', { url: 'about:blank' }).then(() => 'left', () => 'left');
       const question = (async () => { for (let i = 0; i < 100 && !page.dialogs.length; i++) await sleep(50); return page.dialogs.length ? 'asked' : 'silence'; })();
       const first = await Promise.race([gone, question]);
       const asked = [...page.dialogs];
       if (first !== 'left') {
-        if (asked.length) await b.send('Page.handleJavaScriptDialog', { accept: true }).catch(() => {});
+        if (asked.length) await b.send('Page.handleJavaScriptDialog', { accept: leaves }).catch(() => {});
         await Promise.race([gone, sleep(3000)]);
       }
       return { asked, left: (await b.eval('location.href')) === 'about:blank' };
     };
-    page.cleanup = () => { rmSync(folder, { recursive: true, force: true }); };
     return page;
   }
-  const fileScenario = (name, options, body) => scenario(name, options, async (b) => {
-    const page = await prepare(b);
-    try { await body(page); } finally { page.cleanup(); }
-  });
+  const fileScenario = (name, options, body) => scenario(name, options, async (b) => body(await prepare(b)));
 
   /** The keyboard focus inside the window that is open: Tab, Shift+Tab, Space. */
   function focusIn(page, table) {
@@ -301,6 +321,18 @@ export async function fileScenarios(kit) {
     await sleep(600);
     return hovered;
   }
+  /**
+   * Clicks the Fonts button of the side panel and checks that the font window came up: the picture
+   * differs from `before` (the page as it was) and from the pictures seen while the pointer rested on
+   * the button. Returns the pictures of the window and those of the pointer on the button.
+   */
+  async function openFonts(b, before, what) {
+    const hovered = await click(b, FONTS_BUTTON);
+    const panel = await still(b);
+    const where = `clicked at ${JSON.stringify(CLICKS[FONTS_BUTTON])} in a ${VIEWPORT.width} x ${VIEWPORT.height} window: has the layout moved? read CLICKS again`;
+    check(`${what}: the Fonts button of the side panel opens the font window (the picture changes)`, apart(panel, before) && apart(panel, hovered), where);
+    return { panel, hovered };
+  }
   /** The pointer rests on an empty spot: no hovered cell in the status line, before or after a window. */
   const park = async (b) => {
     await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 650, button: 'none' });
@@ -311,7 +343,7 @@ export async function fileScenarios(kit) {
     await sleep(800);
   };
 
-  const ran = (what, result) => check(what, result.status === 0, result.status === 0 ? '' : (result.stdout + result.stderr).trim());
+  const ran = (what, result) => check(what, result.status === 0, result.status === 0 ? '' : `status ${result.status}: ${result.output}`);
   const identical = (what, got, reference) => {
     const ok = !!got && same(got, reference);
     check(what, ok, ok ? `${readFileSync(got).length} bytes` : got ? `${readFileSync(got).length} bytes against ${readFileSync(reference).length}` : 'not downloaded');
@@ -336,40 +368,46 @@ export async function fileScenarios(kit) {
   };
 
   // -------------------------------------------------------------------------------------------
-  await scenario('a stroke stars the title, the browser asks before the page is left, Ctrl+S saves', {}, async (b) => {
-    const page = await prepare(b);
-    try {
-      const untouched = await page.leave();
-      check('a page nobody drew on is left without a question', untouched.asked.length === 0 && untouched.left, JSON.stringify(untouched));
-      await b.goto(`${main.url}/index.html`);
-      await waitState(b, 'running');
-      await sleep(500);
-      await stroke(b);
-      check('a stroke puts the star in the tab title', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
-      page.dialogs.length = 0;
-      const refused = b.send('Page.navigate', { url: 'about:blank' }).catch(() => {});
-      for (let i = 0; i < 30 && !page.dialogs.length; i++) await sleep(100);
-      check('leaving a page with a star shows the confirmation of the browser', page.dialogs[0] === 'beforeunload', JSON.stringify(page.dialogs));
-      await b.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
-      await Promise.race([refused, sleep(1500)]);
-      check('answering "stay" keeps the page and its star', (await b.eval('location.href')).startsWith(main.url) && (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('location.href + " " + document.title'));
-      await park(b);
-      const closed = await still(b);
-      await ctrl(b, 's');
-      check('Ctrl+S opens the name window (the picture changes)', apart(await seen(b), closed));
-      await typeText(b, 'castle');
-      await enter(b);
-      const file = await page.download('castle.asciitect');
-      check('Enter downloads castle.asciitect, typed over the selected name', !!file && page.downloads.length === 1, JSON.stringify(page.downloads));
-      if (file) {
-        const r = run('check', file);
-        check('asciitect-cli check accepts the downloaded file', r.status === 0, (r.stdout + r.stderr).trim());
-      }
-      check('the title is the new name without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
-      const left = await page.leave();
-      check('leaving the saved drawing asks nothing', left.asked.length === 0 && left.left, JSON.stringify(left));
-      silent(b);
-    } finally { page.cleanup(); }
+  await fileScenario('a stroke stars the title, the browser asks before the page is left, Ctrl+S saves', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b); // the status bar is where the click below is aimed
+    // The browser only asks a page that has been used (a user activation): a click that changes nothing
+    // in the drawing (a click on the status bar) gives it one, so that "no question" below is the page's
+    // doing, not the browser's.
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 800, y: 790, button: 'left', buttons: 1, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 800, y: 790, button: 'left', clickCount: 1 });
+    await sleep(300);
+    check('the page has been used and the drawing is as it was (the title is unchanged)', (await b.eval('navigator.userActivation.hasBeenActive')) === true && (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+    const untouched = await page.leave();
+    check('a page nobody drew on is left without a question', untouched.asked.length === 0 && untouched.left, JSON.stringify(untouched));
+    await b.goto(`${main.url}/index.html`);
+    await waitState(b, 'running');
+    await sleep(500);
+    await stroke(b);
+    check('a stroke puts the star in the tab title', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    page.dialogs.length = 0;
+    const refused = b.send('Page.navigate', { url: 'about:blank' }).catch(() => {});
+    for (let i = 0; i < 30 && !page.dialogs.length; i++) await sleep(100);
+    check('leaving a page with a star shows the confirmation of the browser', page.dialogs[0] === 'beforeunload', JSON.stringify(page.dialogs));
+    await b.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
+    await Promise.race([refused, sleep(1500)]);
+    check('answering "stay" keeps the page and its star', (await b.eval('location.href')).startsWith(main.url) && (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('location.href + " " + document.title'));
+    await park(b);
+    const closed = await still(b);
+    await ctrl(b, 's');
+    check('Ctrl+S opens the name window (the picture changes)', apart(await seen(b), closed));
+    await typeText(b, 'castle');
+    await enter(b);
+    const file = await page.download('castle.asciitect');
+    check('Enter downloads castle.asciitect, typed over the selected name', !!file && page.downloads.length === 1, JSON.stringify(page.downloads));
+    if (file) {
+      const r = run('check', file);
+      check('asciitect-cli check accepts the downloaded file', r.status === 0, `status ${r.status}: ${r.output}`);
+    }
+    check('the title is the new name without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
+    const left = await page.leave();
+    check('leaving the saved drawing asks nothing', left.asked.length === 0 && left.left, JSON.stringify(left));
+    silent(b);
   });
 
   await fileScenario('the name window refuses an empty name and a forbidden one, Escape saves nothing', {}, async (page) => {
@@ -384,12 +422,12 @@ export async function fileScenarios(kit) {
     check('Ctrl+S opens the name window', apart(named, closed));
     await backspace(b); // the name is selected: this empties the field
     const empty = await seen(b);
-    check('an empty name is explained in the window (the picture changes)', apart(empty, named));
+    check('emptying the name field changes the window (the picture changes)', apart(empty, named));
     await enter(b);
     check('Enter on an empty name keeps the window open and downloads nothing', apart(await seen(b), closed) && page.started.length === 0, JSON.stringify(page.started));
     await typeText(b, 'a/b');
     const forbidden = await seen(b);
-    check('a name with a "/" gets its own explanation', apart(forbidden, empty));
+    check('typing "a/b" changes the window again (the picture changes)', apart(forbidden, empty));
     await enter(b);
     check('Enter on a forbidden name keeps the window open and downloads nothing', apart(await seen(b), closed) && page.started.length === 0, JSON.stringify(page.started));
     const focus = focusIn(page, WINDOWS.save);
@@ -493,14 +531,10 @@ export async function fileScenarios(kit) {
     await opened(page, ANIMATION, 'animation');
     await park(b);
     const plain = await still(b);
-    const where = `clicked at ${JSON.stringify(CLICKS[FONTS_BUTTON])} in a ${VIEWPORT.width} x ${VIEWPORT.height} window: has the layout moved? read CLICKS again`;
-    const hovered = await click(b, FONTS_BUTTON);
-    const panel = await still(b);
-    check('the Fonts button of the side panel opens the font window (the picture changes)', apart(panel, plain) && apart(panel, hovered), where);
+    const { panel, hovered } = await openFonts(b, plain, 'first time');
     await escape(b);
-    check('Escape closes it, and the pointer is still on the button (the hovered picture is back)', within(await still(b), hovered), where);
-    await click(b, FONTS_BUTTON);
-    await sleep(500);
+    check('Escape closes it, and the pointer is still on the button (the hovered picture is back)', within(await still(b), hovered), 'the pointer rests on the Fonts button');
+    await openFonts(b, plain, 'second time');
     const focus = focusIn(page, WINDOWS.fonts);
     const chose = await page.choose(OUTLINE_FONT, () => focus.press('Import TTF / OTF', { focusLost: true }));
     check('Import TTF / OTF opens the file chooser, for outline fonts', chose && /ttf/i.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
@@ -510,8 +544,7 @@ export async function fileScenarios(kit) {
     const applied = await still(b);
     await escape(b); // closes a window that is still open; changes nothing otherwise
     check('Apply font closed the font window (Escape has nothing left to close)', within(await still(b), applied) && apart(applied, converted));
-    await click(b, FONTS_BUTTON);
-    await sleep(500);
+    await openFonts(b, applied, 'after Apply font');
     const again = focusIn(page, WINDOWS.fonts);
     await again.press('Export .asciifont');
     const file = await page.download('animation.asciifont');
@@ -552,8 +585,13 @@ export async function fileScenarios(kit) {
     const text = await still(b);
     check('the TXT tab shows its own window (the picture changes)', apart(text, png));
     await escape(b);
-    await sleep(1800); // the page writes its settings a second after they change
-    const stored = await b.eval(`localStorage.getItem('asciitect-preferences')`);
+    // The page writes its settings a second after they change: look for them for up to 5 seconds.
+    let stored = null;
+    for (let i = 0; i < 50; i++) {
+      stored = await b.eval(`localStorage.getItem('asciitect-preferences')`);
+      if (typeof stored === 'string' && /\nexport-format txt\n/.test(stored)) break;
+      await sleep(100);
+    }
     check('the setting is kept by the browser, under one key', typeof stored === 'string' && /\nexport-format txt\n/.test(stored), JSON.stringify(stored));
     const loaded = b.waitFor('Page.loadEventFired', 20000);
     await b.send('Page.reload');
@@ -570,6 +608,131 @@ export async function fileScenarios(kit) {
     const focused = await still(b);
     await again.space();
     check('the export window opens on the TXT tab again, not on PNG (pressing TXT changes nothing)', within(await still(b), focused));
+    silent(b);
+  });
+
+  await fileScenario('a selection that floats is work to lose: the browser asks, and stops asking once it is put down', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    await stroke(b);
+    await ctrl(b, 's');
+    await typeText(b, 'saved');
+    await enter(b);
+    check('the drawing is saved (the title has no star)', !!(await page.download('saved.asciitect')) && (await titleBecomes(b, 'saved \u2014 Asciitect')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    await letter(b, 'm'); // the Select tool
+    await sleep(300);
+    const mouse = (type, x, y, buttons) => b.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
+    // A rectangle on cells nothing was drawn on, then a press inside it that moves: the selection is
+    // lifted and floats above the drawing for as long as the button is down.
+    await mouse('mouseMoved', 600, 310, 0);
+    await mouse('mousePressed', 600, 310, 1);
+    for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 310 + i * 12, 1);
+    await mouse('mouseReleased', 680, 390, 0);
+    await sleep(400);
+    check('selecting changed nothing in the drawing (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    await mouse('mousePressed', 640, 350, 1);
+    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 350 - i * 6, 1);
+    await sleep(500);
+    check('lifting the selection changed nothing in the drawing yet (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    const lifted = await page.leave(false);
+    check('with the selection floating, leaving shows the confirmation of the browser', lifted.asked[0] === 'beforeunload' && !lifted.left, JSON.stringify(lifted));
+    check('answering "stay" keeps the page', (await b.eval('location.href')).startsWith(main.url), await b.eval('location.href'));
+    await mouse('mouseReleased', 672, 326, 0);
+    await sleep(500);
+    check('putting the selection down on empty cells left the drawing as saved (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    const down = await page.leave();
+    check('nothing floats and nothing is unsaved: leaving asks nothing', down.asked.length === 0 && down.left, JSON.stringify(down));
+    silent(b);
+  });
+
+  await fileScenario('a second request for a file replaces the first: its late answer is not taken', {}, async (page) => {
+    const { b } = page;
+    await ctrl(b, 'o');
+    check('Ctrl+O opens a chooser', await page.choosersOpened(1), String(page.chooser.length));
+    await ctrl(b, 'o');
+    check('a second Ctrl+O opens a second chooser', await page.choosersOpened(2), String(page.chooser.length));
+    const [first, second] = page.chooser;
+    check('the two choosers are two different inputs', first.node !== second.node, JSON.stringify(page.chooser));
+    // The first chooser answers late: the second request has begun.
+    await b.send('DOM.setFileInputFiles', { files: [ANIMATION], backendNodeId: first.node });
+    await sleep(1500);
+    check('the late answer of the first request opens nothing (the title is unchanged)', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+    await b.send('DOM.setFileInputFiles', { files: [SAMPLE], backendNodeId: second.node });
+    check('the answer of the second request opens its file', (await titleBecomes(b, 'sample \u2014 Asciitect')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    await b.send('DOM.setFileInputFiles', { files: [ANIMATION], backendNodeId: first.node });
+    await sleep(1500);
+    check('the first chooser answering once more changes nothing', (await b.eval('document.title')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    silent(b);
+  });
+
+  await fileScenario('a font above 16 MiB is refused as soon as it is chosen, one of 16 MiB is converted', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    const LIMIT = 16 * 1024 * 1024;
+    const font = readFileSync(OUTLINE_FONT);
+    // Every file is called font.ttf, so that a refusal that names it reads the same whatever its size.
+    const file = page.path('font.ttf');
+    const padded = (size) => writeFileSync(file, Buffer.concat([font, Buffer.alloc(size - font.length)]));
+    await opened(page, ANIMATION, 'animation');
+    await park(b);
+    const plain = await still(b);
+    await openFonts(b, plain, 'for the import');
+    const focus = focusIn(page, WINDOWS.fonts);
+    const before = await still(b);
+    // A refusal leaves the keyboard focus on the Import button (a conversion that follows takes it away).
+    padded(LIMIT + 1);
+    check('Import TTF / OTF opens the chooser for outline fonts', await page.choose(file, () => focus.press('Import TTF / OTF')) && /ttf/i.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
+    const refused = await still(b);
+    check('a font of 16 MiB and one byte is refused (the picture changes)', apart(refused, before));
+    // The refusal is the page's own, made before the file is read: the words are those of a file far
+    // above any limit (the importer, which would read it, words its refusal differently).
+    writeFileSync(file, Buffer.alloc(65 * 1024 * 1024));
+    check('the chooser opens again', await page.choose(file, () => focus.press('Import TTF / OTF')), String(page.chooser.length));
+    const refusedFar = await still(b);
+    check('a font of 65 MiB gets the same words as one of 16 MiB and one byte (so the limit is 16 MiB, not 64)', within(refused, refusedFar) && within(refusedFar, refused));
+    // The refusal is not a broken import: the same font, whole, is converted.
+    copyFileSync(OUTLINE_FONT, file);
+    check('the chooser opens a third time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
+    const converted = await still(b, 1000, 60000);
+    check('the font itself is converted (the picture comes to rest on a new window)', apart(converted, refused) && apart(converted, before));
+    // And at the limit exactly it is still taken.
+    padded(LIMIT);
+    check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
+    const atLimit = await still(b, 1000, 60000);
+    check('the same font padded to exactly 16 MiB is converted just the same', within(atLimit, converted) && within(converted, atLimit), 'same window, same name, same preview');
+    rmSync(file, { force: true });
+    silent(b);
+  });
+
+  await fileScenario('opening while the drawing is modified asks first, and the chooser opens once the changes are discarded', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    await stroke(b);
+    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await park(b);
+    const drawn = await still(b);
+    await ctrl(b, 'o');
+    const asked = await still(b);
+    check('Ctrl+O on a modified drawing opens a window (the picture changes)', apart(asked, drawn));
+    check('no chooser of the browser has opened yet', page.chooser.length === 0, String(page.chooser.length));
+    const focus = focusIn(page, WINDOWS.unsaved);
+    const chose = await page.choose(SAMPLE, () => focus.press('Discard changes', { focusLost: true }));
+    check('Discard changes then opens the chooser of the browser', chose, String(page.chooser.length));
+    check('and the file chosen replaces the drawing, without a star', (await titleBecomes(b, 'sample \u2014 Asciitect')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    silent(b);
+  });
+
+  await fileScenario('a name typed with spaces and its extension is saved under the name alone', {}, async (page) => {
+    const { b } = page;
+    await stroke(b);
+    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await ctrl(b, 's');
+    await typeText(b, '  castle.asciitect  ');
+    await enter(b);
+    const file = await page.download('castle.asciitect');
+    check('the download is called exactly castle.asciitect', !!file && page.started.length === 1 && page.started[0] === 'castle.asciitect', JSON.stringify(page.started));
+    check('the title is castle, without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
+    if (file) ran('asciitect-cli check accepts the downloaded file', run('check', file));
     silent(b);
   });
 }

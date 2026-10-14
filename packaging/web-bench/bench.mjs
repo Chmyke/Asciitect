@@ -58,6 +58,7 @@ function serve(dir, { prefix = '', hidden = [] } = {}) {
 }
 
 let failures = 0;
+let scenariosRun = 0;
 export function check(name, ok, detail = '') {
   if (!ok) failures++;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? '  ' + detail : ''}`);
@@ -171,6 +172,7 @@ async function lastKey(b) {
  */
 export async function scenario(name, { flags = [], inject = [], scriptsOff = false, server = main } = {}, run) {
   if (only && !name.includes(only)) return;
+  scenariosRun++;
   console.log(`\n## ${name}`);
   const began = Date.now();
   let b;
@@ -211,14 +213,16 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   await b.send('Emulation.clearDeviceMetricsOverride');
   // F5: a clean new start, the drawing is gone. The drawing has a star, so the browser asks its own
   // confirmation first; `Page.reload` does not answer before that dialog is handled.
+  // Every promise gets its handler at once: one that fails while the bench is looking elsewhere
+  // must not end the bench as an unhandled rejection.
   const asked = b.waitFor('Page.javascriptDialogOpening', 15000).then((dialog) => dialog.type, () => 'none');
-  const loaded = b.waitFor('Page.loadEventFired', 15000);
-  const reloading = b.send('Page.reload');
+  const loaded = b.waitFor('Page.loadEventFired', 15000).then(() => 'loaded', () => 'no load');
+  const reloading = b.send('Page.reload').then(() => 'sent', (error) => `failed: ${error.message}`);
   const kind = await asked;
   check('reloading a drawing with a star shows the confirmation of the browser', kind === 'beforeunload', kind);
   if (kind !== 'none') await b.send('Page.handleJavaScriptDialog', { accept: true });
-  await reloading;
-  await loaded;
+  const reload = [await reloading, await loaded];
+  check('the reload then goes through', reload[0] === 'sent' && reload[1] === 'loaded', reload.join(', '));
   await waitState(b, 'running');
   check('a reload starts again', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
   check('the console is still silent after the reload', noisy(b).length === 0, JSON.stringify(noisy(b)));
@@ -323,5 +327,6 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
 await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 
 main.close(); withoutProgram.close(); withoutGlue.close();
+if (scenariosRun === 0) check(`some scenario matches --only "${only}"`, false, 'none ran');
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);
