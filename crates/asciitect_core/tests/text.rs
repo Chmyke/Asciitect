@@ -92,3 +92,12 @@ fn backspace_erases_left_of_the_original_text_origin_and_stops_at_column_zero() 
         (4, 1)
     );
 }
+
+#[test]
+fn ending_a_line_without_a_cursor_starts_no_text_entry() {
+    let mut session = Session::new(session(false).doc().clone());
+    session.set_tool(Tool::Text);
+    session.text_end();
+    assert_eq!(session.text_cursor(), None);
+    assert!(!session.accepts_text());
+}

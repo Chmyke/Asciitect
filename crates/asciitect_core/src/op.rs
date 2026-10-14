@@ -601,6 +601,83 @@ mod tests {
     }
 
     #[test]
+    fn op_errors_explain_themselves() {
+        let cases = [
+            (OpError::NoSuchCel, "no such layer or frame"),
+            (OpError::OutOfBounds, "cell outside the canvas"),
+            (OpError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
+            (OpError::UnknownColor(ColorId(99)), "unknown color 99"),
+            (OpError::BadCanvas, "the canvas does not fit the document"),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_replaced_font_retains_every_glyph_bitmap() {
+        let mut font = Font::new(8, 8).unwrap();
+        for ch in ['a', 'b', 'c'] {
+            font.push(Some(ch), vec![true; 64]).unwrap();
+        }
+        let bitmaps = 3 * (64 + std::mem::size_of::<crate::Glyph>());
+        assert!(Op::ReplaceFont { font }.retained_bytes() >= bitmaps);
+    }
+
+    #[test]
+    fn a_palette_edit_retains_no_payload() {
+        let op = Op::SetPaletteColor {
+            id: ColorId(0),
+            rgb: Rgb::new(1, 2, 3),
+        };
+        assert_eq!(op.retained_bytes(), 0);
+    }
+
+    #[test]
+    fn timeline_edits_retain_their_grids_tag_names_and_layer_names() {
+        use crate::{Frame, Layer, Tag, TimelineEdit};
+        let grids = vec![Grid::new(10, 10), Grid::new(10, 10)];
+        let cells = 2 * 100 * std::mem::size_of::<Cell>();
+        let tags = vec![Tag {
+            name: "t".repeat(500),
+            from: 0,
+            to: 0,
+        }];
+        let layer = Layer {
+            name: "n".repeat(700),
+            visible: true,
+            locked: false,
+        };
+        let bytes = |edit| Op::Timeline(edit).retained_bytes();
+        let frame = bytes(TimelineEdit::Frame {
+            index: 0,
+            value: Some(Frame { duration_ms: 100 }),
+            cels: grids.clone(),
+            tags: tags.clone(),
+        });
+        assert!(frame >= cells + 500, "{frame}");
+        let inserted = bytes(TimelineEdit::Layer {
+            index: 0,
+            value: Some(layer.clone()),
+            cels: grids,
+        });
+        assert!(inserted >= cells + 700, "{inserted}");
+        let moved = bytes(TimelineEdit::MoveFrame {
+            from: 0,
+            to: 1,
+            tags,
+        });
+        assert!(moved >= 500, "{moved}");
+        let renamed = bytes(TimelineEdit::LayerProperties {
+            index: 0,
+            value: layer,
+        });
+        assert!(renamed >= 700, "{renamed}");
+        assert_eq!(bytes(TimelineEdit::Duration { index: 0, ms: 50 }), 0);
+        assert_eq!(bytes(TimelineEdit::MoveLayer { from: 0, to: 1 }), 0);
+    }
+
+    #[test]
     fn an_empty_change_list_is_not_dirty() {
         let mut doc = doc();
         assert_eq!(

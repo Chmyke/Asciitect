@@ -1,4 +1,6 @@
-use asciitect_core::{Document, Font, GlyphId, Layer, Session, Tag};
+use asciitect_core::{
+    Document, Font, Frame, GlyphId, Grid, Layer, Op, OpError, Session, Tag, TimelineEdit, apply,
+};
 
 fn session() -> Session {
     let mut font = Font::new(1, 1).unwrap();
@@ -208,4 +210,157 @@ fn moving_a_frame_takes_its_tag_along() {
     // The first frame goes last: the tagged one becomes the second.
     s.move_frame(2);
     assert_eq!(span(&s), (1, 1));
+}
+
+fn two_by_two() -> Document {
+    let mut doc = session().into_document();
+    doc.add_layer("Top");
+    doc.add_frame(100);
+    doc
+}
+
+fn insert_frame(index: usize, cels: Vec<Grid>, tags: Vec<Tag>) -> TimelineEdit {
+    TimelineEdit::Frame {
+        index,
+        value: Some(Frame { duration_ms: 40 }),
+        cels,
+        tags,
+    }
+}
+
+fn remove_frame(index: usize, cels: Vec<Grid>) -> TimelineEdit {
+    TimelineEdit::Frame {
+        index,
+        value: None,
+        cels,
+        tags: Vec::new(),
+    }
+}
+
+fn layer() -> Option<Layer> {
+    Some(Layer {
+        name: "New".into(),
+        visible: true,
+        locked: false,
+    })
+}
+
+#[test]
+fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
+    let grids = |count| vec![Grid::new(3, 2); count];
+    let tag = |from, to| Tag {
+        name: "walk".into(),
+        from,
+        to,
+    };
+    let cases = [
+        (insert_frame(3, grids(2), vec![]), OpError::NoSuchCel),
+        (insert_frame(2, grids(1), vec![]), OpError::BadCanvas),
+        (
+            insert_frame(2, vec![Grid::new(2, 2); 2], vec![]),
+            OpError::BadCanvas,
+        ),
+        // After the insertion there are three frames: 0 to 2.
+        (
+            insert_frame(2, grids(2), vec![tag(1, 3)]),
+            OpError::OutOfBounds,
+        ),
+        (
+            insert_frame(2, grids(2), vec![tag(2, 1)]),
+            OpError::OutOfBounds,
+        ),
+        (remove_frame(2, vec![]), OpError::NoSuchCel),
+        (remove_frame(0, grids(2)), OpError::NoSuchCel),
+        (
+            TimelineEdit::Layer {
+                index: 3,
+                value: layer(),
+                cels: grids(2),
+            },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::Layer {
+                index: 2,
+                value: layer(),
+                cels: grids(3),
+            },
+            OpError::BadCanvas,
+        ),
+        (
+            TimelineEdit::Layer {
+                index: 2,
+                value: None,
+                cels: vec![],
+            },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::Layer {
+                index: 0,
+                value: None,
+                cels: grids(2),
+            },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::MoveFrame {
+                from: 2,
+                to: 0,
+                tags: vec![],
+            },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::MoveFrame {
+                from: 0,
+                to: 2,
+                tags: vec![],
+            },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::MoveFrame {
+                from: 0,
+                to: 1,
+                tags: vec![tag(0, 2)],
+            },
+            OpError::OutOfBounds,
+        ),
+        (
+            TimelineEdit::MoveLayer { from: 2, to: 0 },
+            OpError::NoSuchCel,
+        ),
+        (
+            TimelineEdit::MoveLayer { from: 0, to: 2 },
+            OpError::NoSuchCel,
+        ),
+    ];
+    let mut doc = two_by_two();
+    let original = doc.clone();
+    for (index, (edit, expected)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            apply(&mut doc, &Op::Timeline(edit)).unwrap_err(),
+            expected,
+            "case {index}"
+        );
+        assert_eq!(doc, original, "case {index}");
+    }
+}
+
+#[test]
+fn the_only_frame_and_the_only_layer_cannot_be_removed() {
+    let mut doc = session().into_document();
+    let original = doc.clone();
+    let only_layer = TimelineEdit::Layer {
+        index: 0,
+        value: None,
+        cels: vec![],
+    };
+    assert_eq!(
+        apply(&mut doc, &Op::Timeline(only_layer)).unwrap_err(),
+        OpError::NoSuchCel
+    );
+    assert!(apply(&mut doc, &Op::Timeline(remove_frame(0, vec![]))).is_err());
+    assert_eq!(doc, original);
 }

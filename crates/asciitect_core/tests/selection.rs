@@ -352,3 +352,25 @@ fn the_paste_preview_ignores_hidden_layers() {
     s.paste(1, 0);
     assert_eq!(s.selection_preview_at(1, 0), Some(ink));
 }
+
+#[test]
+fn dragging_a_selection_on_a_locked_layer_neither_lifts_nor_moves_its_cells() {
+    let mut session = session();
+    let mut layer = session.doc().layers()[0].clone();
+    layer.locked = true;
+    session.update_layer(layer);
+    session.pointer_down(0, 0);
+    session.pointer_up(1, 0);
+    let selected = session.selection();
+    let before = session.doc().clone();
+    let state = session.state_id();
+    session.pointer_down(0, 0);
+    session.pointer_drag(3, 2);
+    assert!(!session.has_floating_selection());
+    assert_eq!(session.selection_preview_at(3, 2), None);
+    assert_eq!(session.selection_preview_at(0, 0), None);
+    session.pointer_up(3, 2);
+    assert_eq!(session.doc(), &before);
+    assert_eq!(session.state_id(), state);
+    assert_eq!(session.selection(), selected);
+}

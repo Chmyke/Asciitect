@@ -544,6 +544,86 @@ mod tests {
     }
 
     #[test]
+    fn flatten_cell_is_none_off_the_canvas_or_past_the_last_frame() {
+        let mut doc = Document::new(4, 3, font()).unwrap();
+        let marked = Cell {
+            ink: ink(1),
+            bg: Some(ColorId(4)),
+        };
+        doc.cel_mut(0, 0).unwrap().set(3, 2, marked);
+        assert_eq!(doc.flatten_cell(0, 3, 2), Some(marked));
+        // With every layer hidden no cel is read, so only the bounds check can refuse.
+        for visible in [true, false] {
+            doc.layer_mut(0).unwrap().visible = visible;
+            for (frame, x, y) in [(0, -1, 0), (0, 0, -1), (0, 4, 0), (0, 0, 3), (1, 0, 0)] {
+                assert_eq!(doc.flatten_cell(frame, x, y), None, "({frame}, {x}, {y})");
+            }
+        }
+        assert_eq!(doc.flatten_cell(0, 3, 2), Some(Cell::EMPTY));
+    }
+
+    fn parts() -> DocumentParts {
+        DocumentParts {
+            cols: 2,
+            rows: 1,
+            palette: Palette::resurrect_64(),
+            font: font(),
+            layers: vec![Layer {
+                name: "Base".into(),
+                visible: true,
+                locked: false,
+            }],
+            frames: vec![Frame { duration_ms: 100 }],
+            cels: vec![Grid::new(2, 1)],
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn from_parts_refuses_each_broken_structure() {
+        assert!(Document::from_parts(parts()).is_ok());
+        type Breakage = fn(&mut DocumentParts);
+        let cases: [(Breakage, DocError); 7] = [
+            (|p| p.cols = 0, DocError::BadCanvasSize),
+            (|p| p.rows = MAX_CANVAS + 1, DocError::BadCanvasSize),
+            (|p| p.layers.clear(), DocError::NoLayer),
+            (|p| p.frames.clear(), DocError::NoFrame),
+            (|p| p.cels.push(Grid::new(2, 1)), DocError::CelCount),
+            (|p| p.cels.clear(), DocError::CelCount),
+            (|p| p.cels[0] = Grid::new(1, 1), DocError::CelSize),
+        ];
+        for (index, (break_it, expected)) in cases.into_iter().enumerate() {
+            let mut broken = parts();
+            break_it(&mut broken);
+            assert_eq!(
+                Document::from_parts(broken).unwrap_err(),
+                expected,
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn document_errors_explain_themselves() {
+        let cases = [
+            (
+                DocError::BadCanvasSize,
+                "canvas must be 1 to 1024 cells per side",
+            ),
+            (DocError::NoLayer, "a document needs at least one layer"),
+            (DocError::NoFrame, "a document needs at least one frame"),
+            (DocError::CelCount, "expected one cel per layer and frame"),
+            (DocError::CelSize, "a cel does not match the canvas size"),
+            (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
+            (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
+            (DocError::BadTag(2), "tag 2 does not fit the frames"),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[test]
     fn flatten_rect_matches_the_same_part_of_the_full_flatten() {
         let mut doc = Document::new(4, 3, font()).unwrap();
         doc.add_layer("Top");

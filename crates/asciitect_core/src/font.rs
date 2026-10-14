@@ -287,6 +287,38 @@ mod tests {
     }
 
     #[test]
+    fn pushing_past_the_largest_id_skips_the_ids_already_taken_from_zero() {
+        let mut font = Font::new(1, 1).unwrap();
+        for id in [0, 1, 2, u32::MAX] {
+            font.insert(GlyphId(id), None, vec![true]).unwrap();
+        }
+        assert_eq!(font.push(None, vec![false]), Ok(GlyphId(3)));
+    }
+
+    #[test]
+    fn font_errors_explain_themselves() {
+        let cases = [
+            (
+                FontError::BadCellSize,
+                "cell size must be 1 to 64 pixels per side",
+            ),
+            (
+                FontError::BadBitmapSize,
+                "glyph bitmap does not match the cell size",
+            ),
+            (
+                FontError::DuplicateId(GlyphId(4)),
+                "glyph 4 is defined twice",
+            ),
+            (FontError::UnknownGlyph(GlyphId(9)), "unknown glyph 9"),
+            (FontError::IdExhausted, "no unused glyph identifier remains"),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[test]
     fn new_rejects_bad_cell_sizes() {
         assert_eq!(Font::new(0, 8).unwrap_err(), FontError::BadCellSize);
         assert_eq!(

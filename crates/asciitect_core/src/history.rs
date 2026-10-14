@@ -352,6 +352,16 @@ mod tests {
         assert_eq!(doc, full);
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "recorded inverse no longer applies: cell outside the canvas")]
+    fn undoing_on_a_document_the_inverse_does_not_fit_is_loud_in_development() {
+        let mut history = History::new();
+        history.apply(&mut doc(), &put(2)).unwrap();
+        let mut narrow = Document::new(1, 1, doc().font).unwrap();
+        history.undo(&mut narrow);
+    }
+
     #[test]
     fn a_failed_op_is_not_recorded() {
         let mut doc = doc();

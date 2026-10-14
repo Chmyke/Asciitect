@@ -86,3 +86,43 @@ fn small_edits_keep_their_exact_rectangle() {
     );
     assert!(Dirty::None.regions(4, 5).next().is_none());
 }
+
+#[test]
+fn a_rectangle_joins_tiles_the_same_way_from_either_side() {
+    let tiles = cell(0, 0).union(cell(100, 100));
+    let lone = cell(40, 70);
+    assert_eq!(lone.union(tiles), tiles.union(lone));
+    let tile = |x, y| CellRect { x, y, w: 32, h: 32 };
+    assert_eq!(
+        lone.union(tiles).regions(128, 128).collect::<Vec<_>>(),
+        vec![tile(0, 0), tile(32, 64), tile(96, 96)]
+    );
+}
+
+#[test]
+fn rectangles_that_cover_no_canvas_cell_add_no_tile() {
+    let empty = Dirty::Cells(CellRect {
+        x: 500,
+        y: 500,
+        w: 0,
+        h: 0,
+    });
+    let beyond = Dirty::Cells(CellRect {
+        x: asciitect_core::MAX_CANVAS,
+        y: 0,
+        w: 5,
+        h: 1,
+    });
+    let only_origin = vec![CellRect {
+        x: 0,
+        y: 0,
+        w: 32,
+        h: 32,
+    }];
+    for nothing in [empty, beyond] {
+        // Far enough from the origin that the union switches to tiles.
+        let dirty = cell(0, 0).union(nothing);
+        assert!(matches!(dirty, Dirty::Tiles(_)), "{nothing:?}");
+        assert_eq!(dirty.regions(1024, 1024).collect::<Vec<_>>(), only_origin);
+    }
+}
