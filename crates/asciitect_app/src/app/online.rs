@@ -4,11 +4,11 @@
 
 use std::path::PathBuf;
 
-use super::App;
+use super::{App, Output};
 use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
 use crate::dialogs::{Dialog, Pending};
 use crate::editor::Editor;
-use crate::exchange::{PROJECT_EXTENSION, file_name};
+use crate::exchange::{GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name};
 
 impl App {
     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
@@ -66,6 +66,30 @@ impl App {
         self.editor.mark_saved_as(name);
         if let Some(then) = then {
             self.proceed(then);
+        }
+    }
+
+    /// Downloads an export under the name of the drawing, without asking for a name. The drawing
+    /// keeps its state: an export is not a save.
+    pub(super) fn download_export(&mut self, what: Output) {
+        let Some(browser) = self.browser.clone() else {
+            return;
+        };
+        let name = self.editor.name();
+        match what {
+            Output::Png { scale } => {
+                self.editor.session.finish_glyph_stroke();
+                self.editor.session.commit_floating();
+                self.editor.session.finish_palette_edit();
+                match self.editor.png_bytes(scale) {
+                    Ok(png) => browser.download(&file_name(&name, PNG_EXTENSION), &png),
+                    Err(message) => self.fail(message),
+                }
+            }
+            Output::Gif(bytes) => browser.download(&file_name(&name, GIF_EXTENSION), &bytes),
+            Output::Text(text) => {
+                browser.download(&file_name(&name, TEXT_EXTENSION), text.as_bytes());
+            }
         }
     }
 

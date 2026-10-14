@@ -18,6 +18,16 @@ use crate::preferences::{self, Keeper, Preferences};
 use crate::recovery::Autosave;
 use crate::shortcuts::{self, Action};
 
+/// An export the export dialog asked for.
+enum Output {
+    /// The current frame as a PNG, scaled.
+    Png { scale: u32 },
+    /// The animation the dialog prepared.
+    Gif(std::sync::Arc<[u8]>),
+    /// The text the dialog showed.
+    Text(std::sync::Arc<str>),
+}
+
 /// The editor window. `show` draws all of it, so tests drive it without a window.
 pub struct App {
     pub editor: Editor,
@@ -358,11 +368,13 @@ impl App {
                 self.editor.session.finish_glyph_stroke();
                 self.editor.session.commit_floating();
                 self.editor.session.finish_palette_edit();
-                self.dialog = Some(Dialog::export_with(
+                let mut dialog = Dialog::export_with(
                     self.editor.session.doc(),
                     self.editor.session.frame(),
                     self.export_settings,
-                ));
+                );
+                dialog.set_saves_files(self.can_save_files());
+                self.dialog = Some(dialog);
             }
             Action::Help => self.dialog = Some(Dialog::Help),
             _ => self.edit(action),
@@ -434,9 +446,9 @@ impl App {
                 Ok(editor) => self.replace_editor(editor),
                 Err(error) => self.fail(error.to_string()),
             },
-            Answer::Export { scale } => self.export(scale),
-            Answer::ExportGif { bytes } => self.export_gif(&bytes),
-            Answer::ExportText { text } => self.export_text(&text),
+            Answer::Export { scale } => self.export(Output::Png { scale }),
+            Answer::ExportGif { bytes } => self.export(Output::Gif(bytes)),
+            Answer::ExportText { text } => self.export(Output::Text(text)),
             Answer::Save(then) => {
                 if self.begin_save(false, Some(then)) {
                     self.proceed(then);
@@ -480,6 +492,28 @@ impl App {
             Some(_) => self.ask_for_file(FileKind::Project),
             #[cfg(not(target_arch = "wasm32"))]
             None => self.open_with_picker(),
+            // A page without its browser interface cannot reach any file.
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
+    /// Whether a file can leave the window: written on the desktop, downloaded in a page.
+    fn can_save_files(&self) -> bool {
+        self.browser.is_some() || cfg!(not(target_arch = "wasm32"))
+    }
+
+    /// Hands an export over: as a download named after the drawing in a page, through the
+    /// system's save dialog on the desktop.
+    fn export(&mut self, what: Output) {
+        match self.browser {
+            Some(_) => self.download_export(what),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => match what {
+                Output::Png { scale } => self.export_png_to_disk(scale),
+                Output::Gif(bytes) => self.export_gif_to_disk(&bytes),
+                Output::Text(text) => self.export_text_to_disk(&text),
+            },
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
@@ -740,7 +774,7 @@ impl App {
         }
     }
 
-    fn export(&mut self, scale: u32) {
+    fn export_png_to_disk(&mut self, scale: u32) {
         self.editor.session.finish_glyph_stroke();
         self.editor.session.commit_floating();
         self.editor.session.finish_palette_edit();
@@ -753,7 +787,7 @@ impl App {
         }
     }
 
-    fn export_gif(&mut self, bytes: &[u8]) {
+    fn export_gif_to_disk(&mut self, bytes: &[u8]) {
         let Some(path) = self.picker.save_gif(&self.editor.name()) else {
             return;
         };
@@ -763,7 +797,7 @@ impl App {
         }
     }
 
-    fn export_text(&mut self, text: &str) {
+    fn export_text_to_disk(&mut self, text: &str) {
         let Some(path) = self.picker.save_text(&self.editor.name()) else {
             return;
         };
@@ -784,10 +818,6 @@ impl App {
     fn recover(&mut self, _path: &std::path::Path) {}
 
     fn discard_backups(&mut self, _paths: &[PathBuf]) {}
-
-    fn export(&mut self, _scale: u32) {}
-    fn export_gif(&mut self, _bytes: &[u8]) {}
-    fn export_text(&mut self, _text: &str) {}
 }
 
 impl eframe::App for App {

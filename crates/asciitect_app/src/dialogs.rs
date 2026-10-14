@@ -131,6 +131,15 @@ impl Dialog {
         }
     }
 
+    /// Says whether the export dialog can hand its file over, by writing or downloading it. Where
+    /// it cannot, Export stays greyed and a sentence says so. Any other dialog ignores it.
+    pub fn set_saves_files(&mut self, saves_files: bool) {
+        if let Self::Export { gif, text, .. } = self {
+            gif.set_saves_files(saves_files);
+            text.set_saves_files(saves_files);
+        }
+    }
+
     /// The export dialog's current choices; `None` for any other dialog.
     pub fn export_settings(&self) -> Option<ExportSettings> {
         match self {

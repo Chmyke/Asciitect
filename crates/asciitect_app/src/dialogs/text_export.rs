@@ -13,6 +13,8 @@ const PREVIEW: (f32, f32) = (420.0, 200.0);
 
 pub struct TextExportDialog {
     prepared: Result<Prepared, String>,
+    /// Whether the window can hand the file over; it says so when it opens the dialog.
+    saves_files: bool,
     /// True until the preview is first drawn: the scroll position is kept by egui from one
     /// dialog to the next, so a new dialog sets it to the top left itself.
     never_shown: bool,
@@ -47,6 +49,7 @@ impl TextExportDialog {
             .map_err(|error| error.to_string());
         Self {
             prepared,
+            saves_files: false,
             never_shown: true,
         }
     }
@@ -60,10 +63,15 @@ impl TextExportDialog {
         self.prepared.as_ref().ok().map(|ready| ready.text.clone())
     }
 
-    /// Files are written by the desktop app only: the browser build cannot yet (saving there
-    /// comes with the plan for file access).
+    /// Says whether the file can be handed over (written, or downloaded).
+    pub(super) fn set_saves_files(&mut self, saves_files: bool) {
+        self.saves_files = saves_files;
+    }
+
+    /// The Export button is enabled once the text is prepared, where the file can be handed
+    /// over.
     pub(super) fn can_save(&self) -> bool {
-        self.prepared.is_ok() && cfg!(not(target_arch = "wasm32"))
+        self.prepared.is_ok() && self.saves_files
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui) {
@@ -122,7 +130,7 @@ impl TextExportDialog {
             self.never_shown = false;
         }
         ui.label(format!("{} bytes", ready.text.len()));
-        if cfg!(target_arch = "wasm32") {
+        if !self.saves_files {
             ui.label("File export is available in the desktop app.");
         }
     }

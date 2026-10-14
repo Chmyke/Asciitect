@@ -28,7 +28,7 @@ pub struct GifExportDialog {
     /// whole frame.
     just_changed: bool,
     pilot: Pilot,
-    /// Whether this build can write the file. Only the browser build cannot; tests set it.
+    /// Whether the window can hand the file over; it says so when it opens the dialog.
     saves_files: bool,
     /// How many preparations were started, for the tests.
     #[cfg(test)]
@@ -203,7 +203,7 @@ impl GifExportDialog {
             retiring: None,
             just_changed: false,
             pilot: Pilot::default(),
-            saves_files: cfg!(not(target_arch = "wasm32")),
+            saves_files: false,
             #[cfg(test)]
             started: 0,
             #[cfg(test)]
@@ -226,8 +226,7 @@ impl GifExportDialog {
         self.pilot = pilot;
     }
 
-    /// Makes this dialog behave as a build that cannot (or can) write files.
-    #[cfg(test)]
+    /// Says whether the file can be handed over (written, or downloaded).
     pub(super) fn set_saves_files(&mut self, saves_files: bool) {
         self.saves_files = saves_files;
     }
@@ -240,8 +239,8 @@ impl GifExportDialog {
         self.ready.as_ref().map(|ready| ready.bytes.clone())
     }
 
-    /// The Export button is enabled once the preview is ready, in a build that writes files:
-    /// the browser build cannot yet (saving there comes with the plan for file access).
+    /// The Export button is enabled once the preview is ready, where the file can be handed
+    /// over.
     pub(super) fn can_save(&self) -> bool {
         self.ready.is_some() && self.saves_files
     }
