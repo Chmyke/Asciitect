@@ -60,6 +60,28 @@ impl Brush {
     }
 }
 
+/// What the person is doing over several calls. While a pencil or eraser stroke, a glyph
+/// stroke or a run of duration changes lasts, its edits gather into one undo step: the group
+/// is opened by `begin_gesture` and closed by `end_gesture`, nowhere else.
+enum Gesture {
+    /// A gesture of the active tool on the canvas.
+    Pointer(Drag),
+    /// A stroke in the glyph editor.
+    Glyph(fonts::GlyphStroke),
+    /// Duration changes, e.g. while a field is being dragged.
+    Durations,
+}
+
+impl Gesture {
+    /// Whether the edits of the gesture gather into one undo step.
+    fn groups(&self) -> bool {
+        match self {
+            Self::Pointer(drag) => matches!(drag.tool, Tool::Pencil | Tool::Eraser),
+            Self::Glyph(_) | Self::Durations => true,
+        }
+    }
+}
+
 struct Drag {
     /// The tool the gesture started with: a tool change mid-gesture must not re-route it.
     tool: Tool,
@@ -138,11 +160,11 @@ pub struct Session {
     free_fg: Option<Rgb>,
     free_bg: Option<Rgb>,
     palette_edit: Option<colors::PaletteEdit>,
-    glyph_stroke: Option<fonts::GlyphStroke>,
-    duration_edit: bool,
+    gesture: Option<Gesture>,
+    /// An undo step of several edits is being recorded by `one_step`.
+    in_step: bool,
     layer: usize,
     frame: usize,
-    drag: Option<Drag>,
     selection: Option<CellRect>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
@@ -186,11 +208,10 @@ impl Session {
             free_fg: None,
             free_bg: None,
             palette_edit: None,
-            glyph_stroke: None,
-            duration_edit: false,
+            gesture: None,
+            in_step: false,
             layer: 0,
             frame: 0,
-            drag: None,
             selection: None,
             clipboard: None,
             floating: None,
@@ -276,31 +297,23 @@ impl Session {
             return;
         }
         self.finish_palette_edit();
-        // A previous gesture whose release was lost must not keep its history group open.
-        if self.drag.take().is_some() {
-            self.history.end_group();
-        }
+        // A previous gesture whose release was lost ends here.
+        self.end_gesture();
         let moving = self.tool == Tool::Select
             && (self.floating.is_some()
                 || self
                     .selection
                     .is_some_and(|rect| rect_contains(rect, point)));
-        self.drag = Some(Drag {
+        self.begin_gesture(Gesture::Pointer(Drag {
             tool: self.tool,
             start: point,
             last: point,
             moving,
             selection_before: self.selection,
-        });
+        }));
         match self.tool {
-            Tool::Pencil => {
-                self.history.begin_group();
-                self.stroke_brush(&[point]);
-            }
-            Tool::Eraser => {
-                self.history.begin_group();
-                self.stroke(&[point], Cell::EMPTY);
-            }
+            Tool::Pencil => self.stroke_brush(&[point]),
+            Tool::Eraser => self.stroke(&[point], Cell::EMPTY),
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
             Tool::Select => {
@@ -328,7 +341,7 @@ impl Session {
     /// Continues the gesture to cell (`x`, `y`); does nothing without a gesture in progress.
     pub fn pointer_drag(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
-        let Some(drag) = self.drag.as_mut() else {
+        let Some(Gesture::Pointer(drag)) = &mut self.gesture else {
             return;
         };
         let previous = std::mem::replace(&mut drag.last, point);
@@ -345,29 +358,26 @@ impl Session {
     /// Ends a pointer gesture without applying its pending shape or selection.
     /// Pencil and eraser marks already drawn remain one undoable edit.
     pub fn cancel_pointer_gesture(&mut self) -> bool {
-        if self.glyph_stroke.is_some() {
-            self.finish_glyph_stroke();
-            return true;
-        }
         if self.cancel_selection_gesture() {
             return true;
         }
-        if self.drag.take().is_some() {
-            self.history.end_group();
-            return true;
+        match self.gesture {
+            Some(Gesture::Pointer(_) | Gesture::Glyph(_)) => self.end_gesture().is_some(),
+            _ => false,
         }
-        false
     }
 
     /// Ends the gesture at cell (`x`, `y`), painting a pending line or rectangle, or finishing a
     /// selection or its move.
     pub fn pointer_up(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
-        let Some(drag) = self.drag.take() else {
+        if self.drag().is_none() {
+            return;
+        }
+        let Some(Gesture::Pointer(drag)) = self.end_gesture() else {
             return;
         };
         match drag.tool {
-            Tool::Pencil | Tool::Eraser => self.history.end_group(),
             Tool::Line => self.paint_brush(&line_cells(drag.start, point)),
             Tool::Rect => self.paint_brush(&rect_cells(drag.start, point)),
             Tool::Select => {
@@ -390,7 +400,7 @@ impl Session {
 
     /// Cells the line or rectangle being dragged would paint on release.
     pub fn preview(&self) -> Vec<(i32, i32)> {
-        match self.drag.as_ref().map(|drag| (drag, drag.tool)) {
+        match self.drag().map(|drag| (drag, drag.tool)) {
             Some((drag, Tool::Line)) => line_cells(drag.start, drag.last),
             Some((drag, Tool::Rect)) => rect_cells(drag.start, drag.last),
             _ => Vec::new(),
@@ -495,28 +505,71 @@ impl Session {
         self.doc.layers()[self.layer].locked
     }
 
-    /// Applies an edit that does not belong to the gesture in progress. An open pencil or eraser
-    /// stroke is cut around it, so that undo takes it back alone: the stroke goes on in a new
-    /// step.
-    fn commit(&mut self, op: Op) {
-        if !matches!(op, Op::Timeline(crate::TimelineEdit::Duration { .. })) {
-            self.finish_duration_edit();
+    /// Starts `gesture`, ending the one in progress; opens its undo step if it has one.
+    fn begin_gesture(&mut self, gesture: Gesture) {
+        self.end_gesture();
+        if gesture.groups() {
+            self.history.begin_group();
         }
-        self.finish_glyph_stroke();
-        let stroke = self
-            .drag
-            .as_ref()
-            .is_some_and(|drag| matches!(drag.tool, Tool::Pencil | Tool::Eraser));
-        if stroke {
+        self.gesture = Some(gesture);
+    }
+
+    /// Ends the gesture in progress and closes its undo step; returns it.
+    fn end_gesture(&mut self) -> Option<Gesture> {
+        let gesture = self.gesture.take()?;
+        if gesture.groups() {
             self.history.end_group();
         }
-        self.record(op);
-        if stroke {
+        Some(gesture)
+    }
+
+    /// The pointer gesture in progress.
+    fn drag(&self) -> Option<&Drag> {
+        match &self.gesture {
+            Some(Gesture::Pointer(drag)) => Some(drag),
+            _ => None,
+        }
+    }
+
+    /// Records the edits `edit` makes as one undo step of their own. A glyph stroke ends
+    /// there; the step of a pencil or eraser stroke or of a run of durations is cut around
+    /// them, so that undo takes them back alone, and the gesture goes on in a new step. Called
+    /// again from inside `edit`, it adds to the same step.
+    fn one_step(&mut self, edit: impl FnOnce(&mut Self)) {
+        if self.in_step {
+            edit(self);
+            return;
+        }
+        if matches!(self.gesture, Some(Gesture::Glyph(_))) {
+            self.end_gesture();
+        }
+        let cut = self.gesture.as_ref().is_some_and(Gesture::groups);
+        if cut {
+            self.history.end_group();
+        }
+        self.history.begin_group();
+        self.in_step = true;
+        edit(self);
+        self.in_step = false;
+        self.history.end_group();
+        if cut {
             self.history.begin_group();
         }
     }
 
-    /// Applies an edit into the undo group that is open, if any.
+    /// Applies an edit that does not belong to the gesture in progress, as its own undo step;
+    /// a duration change joins a run of duration changes.
+    fn commit(&mut self, op: Op) {
+        let joins = matches!(self.gesture, Some(Gesture::Durations))
+            && matches!(op, Op::Timeline(crate::TimelineEdit::Duration { .. }));
+        if joins {
+            self.record(op);
+        } else {
+            self.one_step(|session| session.record(op));
+        }
+    }
+
+    /// Applies an edit into the undo step that is open, if any.
     fn record(&mut self, op: Op) {
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {

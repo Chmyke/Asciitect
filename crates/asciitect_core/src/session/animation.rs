@@ -1,5 +1,5 @@
 //! Timeline commands end transient gestures before changing cel addresses.
-use super::Session;
+use super::{Gesture, Session};
 use crate::{Dirty, Grid, Layer, Op, TimelineEdit};
 
 impl Session {
@@ -124,7 +124,7 @@ impl Session {
         if ms == 0 || ms == self.doc.frames()[self.frame].duration_ms {
             return;
         }
-        if !self.duration_edit {
+        if !matches!(self.gesture, Some(Gesture::Durations)) {
             self.finish_cel_edit();
         }
         self.commit(Op::Timeline(TimelineEdit::Duration {
@@ -156,18 +156,16 @@ impl Session {
     /// Starts a run of duration changes that undoes as one step, e.g. while a field is being
     /// edited.
     pub fn begin_duration_edit(&mut self) {
-        if !self.duration_edit {
+        if !matches!(self.gesture, Some(Gesture::Durations)) {
             self.finish_cel_edit();
-            self.history.begin_group();
-            self.duration_edit = true;
+            self.begin_gesture(Gesture::Durations);
         }
     }
 
     /// Closes the run of duration changes opened by `begin_duration_edit`.
     pub fn finish_duration_edit(&mut self) {
-        if self.duration_edit {
-            self.history.end_group();
-            self.duration_edit = false;
+        if matches!(self.gesture, Some(Gesture::Durations)) {
+            self.end_gesture();
         }
     }
 

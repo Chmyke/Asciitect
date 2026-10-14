@@ -123,11 +123,8 @@ impl Session {
     /// Cancels only the unfinished selection gesture, preserving its original selection.
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
-        let selecting = self
-            .drag
-            .as_ref()
-            .is_some_and(|drag| drag.tool == Tool::Select);
-        if selecting && let Some(drag) = self.drag.take() {
+        let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
+        if selecting && let Some(Gesture::Pointer(drag)) = self.end_gesture() {
             self.selection = drag.selection_before;
         }
         floating || selecting
@@ -143,14 +140,27 @@ impl Session {
         let Some(floating) = self.floating.take() else {
             return;
         };
-        self.drag = None;
+        if self.drag().is_some() {
+            self.end_gesture();
+        }
         if self.locked() {
             return;
         }
         self.finish_glyph_stroke();
         self.finish_palette_edit();
-        self.history.end_group();
-        self.history.begin_group();
+        self.one_step(|session| session.place(&floating, changes));
+        let (x, y) = floating.at;
+        self.selection = self.clip_rect(
+            (x, y),
+            (
+                x + floating.clip.w as i32 - 1,
+                y + floating.clip.h as i32 - 1,
+            ),
+        );
+    }
+
+    /// Writes the floating cells, and the glyphs of the clipboard they use.
+    fn place(&mut self, floating: &Floating, changes: BTreeMap<(i32, i32), Cell>) {
         if let Some(pending) = &floating.pending_font {
             let mut font = self.doc.font.clone();
             // Only glyphs still used by the final, clipped placement join the document.
@@ -168,15 +178,6 @@ impl Session {
             }
         }
         self.write(changes.into_iter().map(|((x, y), cell)| (x, y, cell)));
-        self.history.end_group();
-        let (x, y) = floating.at;
-        self.selection = self.clip_rect(
-            (x, y),
-            (
-                x + floating.clip.w as i32 - 1,
-                y + floating.clip.h as i32 - 1,
-            ),
-        );
     }
 
     pub(super) fn begin_selection_move(&mut self, point: (i32, i32)) {
@@ -297,7 +298,7 @@ impl Session {
                 h: floating.clip.h,
             });
         }
-        match &self.drag {
+        match self.drag() {
             Some(drag) if drag.tool == Tool::Select && drag.moving => {
                 let rect = self.selection?;
                 // On a locked layer the cells cannot move: the outline stays on them.
@@ -384,10 +385,8 @@ impl Session {
         let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
             return;
         };
-        self.finish_glyph_stroke();
         self.cancel_selection_gesture();
-        self.history.end_group();
-        self.drag = None;
+        self.end_gesture();
         self.end_text();
         self.tool = Tool::Select;
         self.floating = Some(Floating {

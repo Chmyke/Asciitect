@@ -80,22 +80,21 @@ impl Session {
             return;
         }
         self.finish_glyph_stroke();
-        self.history.end_group();
-        self.history.begin_group();
-        let mut chars = text.chars().peekable();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '\r' => {
-                    if chars.peek() == Some(&'\n') {
-                        chars.next();
+        self.one_step(|session| {
+            let mut chars = text.chars().peekable();
+            while let Some(ch) = chars.next() {
+                match ch {
+                    '\r' => {
+                        if chars.peek() == Some(&'\n') {
+                            chars.next();
+                        }
+                        session.text_newline();
                     }
-                    self.text_newline();
+                    '\n' => session.text_newline(),
+                    _ => session.type_char(ch),
                 }
-                '\n' => self.text_newline(),
-                _ => self.type_char(ch),
             }
-        }
-        self.history.end_group();
+        });
     }
 
     /// Moves the insertion point within the canvas, including its trailing column.

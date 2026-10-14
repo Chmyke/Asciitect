@@ -24,8 +24,8 @@ impl Session {
         self.cancel_selection_gesture();
         self.finish_palette_edit();
         // A stroke in progress ends here: its cells belong to the old canvas.
-        if self.drag.take().is_some() {
-            self.history.end_group();
+        if self.drag().is_some() {
+            self.end_gesture();
         }
         self.text_cursor = None;
         self.selection = None;

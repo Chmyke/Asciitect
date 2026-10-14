@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Font, FontError, GlyphId, Op, line_cells};
 
-use super::{Session, clamp};
+use super::{Gesture, Session, clamp};
 
 pub(super) struct GlyphStroke {
     id: GlyphId,
@@ -18,16 +18,13 @@ impl Session {
         if !self.doc.font.contains(id) || !self.glyph_pixel_inside(x, y) {
             return false;
         }
-        self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.cancel_pointer_gesture();
-        self.history.end_group();
-        self.history.begin_group();
-        self.glyph_stroke = Some(GlyphStroke {
+        self.begin_gesture(Gesture::Glyph(GlyphStroke {
             id,
             last: (x, y),
             ink,
-        });
+        }));
         self.paint_glyph_segment(id, (x, y), (x, y), ink);
         true
     }
@@ -35,7 +32,7 @@ impl Session {
     /// Interpolates the pointer path, clipping pixels outside the glyph cell.
     pub fn drag_glyph_stroke(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
-        let Some(stroke) = self.glyph_stroke.as_mut() else {
+        let Some(Gesture::Glyph(stroke)) = &mut self.gesture else {
             return;
         };
         let (id, ink) = (stroke.id, stroke.ink);
@@ -43,10 +40,11 @@ impl Session {
         self.paint_glyph_segment(id, previous, point, ink);
     }
 
-    /// Closes the history group; its pixels already belong to committed snapshots.
+    /// Closes the undo step of the glyph stroke; its pixels already belong to committed
+    /// snapshots.
     pub fn finish_glyph_stroke(&mut self) {
-        if self.glyph_stroke.take().is_some() {
-            self.history.end_group();
+        if matches!(self.gesture, Some(Gesture::Glyph(_))) {
+            self.end_gesture();
         }
     }
 
@@ -149,10 +147,8 @@ impl Session {
     }
 
     fn prepare_font_edit(&mut self) {
-        self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.cancel_pointer_gesture();
-        self.history.end_group();
     }
 
     pub(super) fn validate_brush_glyph(&mut self) {
@@ -184,13 +180,7 @@ impl Session {
             })
             .map(|(x, y)| (y as u32 * self.doc.font.cell_w() + x as u32, ink))
             .collect();
-        let previous = self.history.state_id();
-        if let Ok(dirty) = self
-            .history
-            .apply_owned(&mut self.doc, Op::SetGlyphPixels { id, changes })
-        {
-            self.changed(dirty, previous);
-        }
+        self.record(Op::SetGlyphPixels { id, changes });
     }
 }
 
