@@ -202,6 +202,55 @@ fn an_opaque_image_of_256_colors_exports_beside_an_image_with_transparency() {
 }
 
 #[test]
+fn an_unchanged_opaque_block_survives_a_change_elsewhere_in_a_transparent_animation() {
+    // With transparency each image is cleared before the next, so the next must redraw what
+    // stays the same, not only what changed.
+    let mut doc = Document::new(64, 8, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(vec![
+        Rgb::new(9, 9, 9),
+        Rgb::new(200, 0, 0),
+        Rgb::new(0, 200, 0),
+    ]);
+    doc.add_frame(100);
+    for frame in 0..2 {
+        let grid = doc.cel_mut(0, frame).unwrap();
+        for y in 0..8 {
+            for x in 0..8 {
+                grid.set(
+                    x,
+                    y,
+                    Cell {
+                        ink: None,
+                        bg: Some(ColorId(0)),
+                    },
+                );
+            }
+        }
+        grid.set(
+            63,
+            7,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(1 + frame as u32)),
+            },
+        );
+    }
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    for frame in [0, 1, 0] {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, frame, 1).unwrap());
+    }
+}
+
+#[test]
 fn identical_images_merge_and_long_delays_survive_block_splitting() {
     let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
     doc.add_frame(700_000);

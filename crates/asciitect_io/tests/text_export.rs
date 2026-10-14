@@ -133,6 +133,17 @@ fn trailing_blanks_go_and_leading_blanks_stay() {
 }
 
 #[test]
+fn only_plain_spaces_are_trimmed() {
+    let (mut font, _) = font();
+    font.push(Some('\u{a0}'), vec![false]).unwrap();
+    let mut doc = Document::new(3, 1, font).unwrap();
+    let (a, no_break) = (ink(&doc, 'A'), ink(&doc, '\u{a0}'));
+    put(&mut doc, 0, 0, 0, 0, a);
+    put(&mut doc, 0, 0, 1, 0, no_break);
+    assert_eq!(export_text(&doc, 0).unwrap().text, "A\u{a0}\n");
+}
+
+#[test]
 fn an_empty_drawing_gives_an_empty_text() {
     let (font, _) = font();
     let doc = Document::new(3, 2, font).unwrap();

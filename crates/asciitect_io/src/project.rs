@@ -353,6 +353,16 @@ mod tests {
                 "newer version",
             ),
             (
+                TINY.replace("asciitect 1", "asciitect 0"),
+                Some(1),
+                "not an Asciitect project file",
+            ),
+            (
+                TINY.replace("tags 0", "tags 1\ntog 0 0 idle"),
+                Some(15),
+                "expected `tag",
+            ),
+            (
                 TINY.replace("canvas 2 1", "canvas 999999999 999999999"),
                 Some(2),
                 "canvas must be",

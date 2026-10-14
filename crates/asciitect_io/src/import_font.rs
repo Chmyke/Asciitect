@@ -726,6 +726,11 @@ mod tests {
             import_ttf(&vec![0; MAX_IMPORT_BYTES + 1], options()),
             Err(ImportError::FileTooLarge)
         );
+        // The limit itself is allowed: these bytes are read, and are not a font.
+        assert_eq!(
+            import_ttf(&vec![0; MAX_IMPORT_BYTES], options()),
+            Err(ImportError::InvalidFont)
+        );
     }
 
     #[test]
