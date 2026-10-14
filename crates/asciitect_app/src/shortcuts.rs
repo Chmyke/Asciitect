@@ -1,7 +1,7 @@
 //! The one table of keyboard shortcuts. Key dispatch and tooltips both read it.
 
 use asciitect_core::Tool;
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,52 +169,126 @@ impl Action {
         }
     }
 
-    /// "Label · Shortcut", or just the label when the action has no key.
+    /// "Label · Shortcut" on the desktop, or just the label when the action has no key.
     pub fn tip(self) -> String {
-        match self.binding() {
-            Some(binding) => format!("{} · {}", self.label(), describe(binding)),
-            None => self.label().to_owned(),
+        Keyboard::DESKTOP.tip(self)
+    }
+}
+
+/// How the one table of shortcuts reads where it is used. A page cannot take Ctrl+N and
+/// Ctrl+Shift+S from the browser, so it offers neither: New has no key there, and Save as does
+/// not exist (the window that asks for a name replaces it). A Mac writes Cmd where the table
+/// says Ctrl.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard {
+    pub browser: bool,
+    pub mac: bool,
+}
+
+impl Keyboard {
+    pub const DESKTOP: Self = Self {
+        browser: false,
+        mac: false,
+    };
+    pub const BROWSER: Self = Self {
+        browser: true,
+        mac: false,
+    };
+
+    /// Where the window drawn in `ctx` lives: the operating system `ctx` was told about, and
+    /// whether the window said it is a page (`publish`).
+    pub fn of(ctx: &Context) -> Self {
+        Self {
+            browser: ctx
+                .data(|data| data.get_temp::<bool>(Id::new("asciitect-keyboard-in-page")))
+                .unwrap_or(false),
+            mac: ctx.os().is_mac(),
         }
     }
+
+    /// Tells everything drawn in `ctx` whether the window is a page.
+    pub fn publish(ctx: &Context, browser: bool) {
+        ctx.data_mut(|data| data.insert_temp(Id::new("asciitect-keyboard-in-page"), browser));
+    }
+
+    /// Whether `action` exists here.
+    pub fn offers(self, action: Action) -> bool {
+        !(self.browser && action == Action::SaveAs)
+    }
+
+    /// The actions of the table that exist here, in the table's order.
+    pub fn actions(self) -> impl Iterator<Item = Action> {
+        Action::ALL
+            .into_iter()
+            .filter(move |action| self.offers(*action))
+    }
+
+    /// The key of `action` here; `None` when it has none.
+    pub fn binding(self, action: Action) -> Option<Binding> {
+        if !self.offers(action) || (self.browser && action == Action::New) {
+            return None;
+        }
+        action.binding()
+    }
+
+    /// How a binding is written in tooltips, e.g. "Ctrl+Shift+S", or "Cmd+Shift+S" on a Mac.
+    pub fn describe(self, binding: Binding) -> String {
+        let mut text = String::new();
+        if binding.command {
+            text.push_str(if self.mac { "Cmd+" } else { "Ctrl+" });
+        }
+        if binding.shift {
+            text.push_str("Shift+");
+        }
+        text.push_str(binding.key.symbol_or_name());
+        text
+    }
+
+    /// "Label · Shortcut", or just the label when the action has no key here.
+    pub fn tip(self, action: Action) -> String {
+        match self.binding(action) {
+            Some(binding) => format!("{} · {}", action.label(), self.describe(binding)),
+            None => action.label().to_owned(),
+        }
+    }
+
+    /// The action bound to a key press here. Ctrl and Shift must match exactly; Alt never
+    /// matches.
+    pub fn resolve(self, key: Key, modifiers: Modifiers) -> Option<Action> {
+        if modifiers.alt {
+            return None;
+        }
+        let pressed = Binding {
+            key,
+            command: modifiers.command,
+            shift: modifiers.shift,
+        };
+        Action::ALL
+            .into_iter()
+            .find(|action| self.binding(*action) == Some(pressed))
+    }
 }
 
-/// How a binding is written in tooltips, e.g. "Ctrl+Shift+S".
+/// How a binding is written in tooltips on the desktop, e.g. "Ctrl+Shift+S".
 pub fn describe(binding: Binding) -> String {
-    let mut text = String::new();
-    if binding.command {
-        text.push_str("Ctrl+");
-    }
-    if binding.shift {
-        text.push_str("Shift+");
-    }
-    text.push_str(binding.key.symbol_or_name());
-    text
+    Keyboard::DESKTOP.describe(binding)
 }
 
-/// The action bound to a key press. Ctrl and Shift must match exactly; Alt never matches.
+/// The action bound to a key press on the desktop.
 pub fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
-    if modifiers.alt {
-        return None;
-    }
-    let pressed = Binding {
-        key,
-        command: modifiers.command,
-        shift: modifiers.shift,
-    };
-    Action::ALL
-        .into_iter()
-        .find(|action| action.binding() == Some(pressed))
+    Keyboard::DESKTOP.resolve(key, modifiers)
 }
 
 /// Whether the browser must be kept from acting on this key press: the table owns the key and
 /// the browser has no business with it (F1 opens its help, Ctrl+E searches from the address bar).
+/// Ctrl+N and Ctrl+Shift+S are not in the page's table: the browser keeps them.
 ///
 /// Copy, cut and paste stay with the browser: it turns them into the clipboard events that
 /// carry the text. A plain character key stays with it too: stopping its default action would
 /// also stop the text the browser derives from it, which a text field needs. `names_a_character`
 /// tells those keys (`"e"`) from the named ones (`"F1"`, `"Delete"`).
 pub fn belongs_to_page(key: Key, modifiers: Modifiers, names_a_character: bool) -> bool {
-    match resolve(key, modifiers) {
+    match Keyboard::BROWSER.resolve(key, modifiers) {
         None | Some(Action::Cut | Action::Copy | Action::Paste) => false,
         Some(_) => modifiers.command || !names_a_character,
     }
@@ -288,7 +362,9 @@ mod tests {
         assert!(belongs_to_page(Key::F1, Modifiers::NONE, false));
         assert!(belongs_to_page(Key::E, Modifiers::COMMAND, true));
         assert!(belongs_to_page(Key::Z, Modifiers::COMMAND, true));
-        assert!(belongs_to_page(
+        // The browser keeps Ctrl+N and Ctrl+Shift+S, which a page cannot take.
+        assert!(!belongs_to_page(Key::N, Modifiers::COMMAND, true));
+        assert!(!belongs_to_page(
             Key::S,
             Modifiers::COMMAND | Modifiers::SHIFT,
             true
@@ -308,5 +384,85 @@ mod tests {
         assert!(!belongs_to_page(Key::Q, Modifiers::COMMAND, true));
         assert!(!belongs_to_page(Key::F5, Modifiers::NONE, false));
         assert!(!belongs_to_page(Key::F1, Modifiers::ALT, false));
+    }
+
+    #[test]
+    fn the_desktop_table_has_not_moved() {
+        assert_eq!(Keyboard::DESKTOP.binding(Action::New), ctrl(Key::N));
+        assert!(Keyboard::DESKTOP.offers(Action::SaveAs));
+        assert_eq!(Keyboard::DESKTOP.actions().count(), Action::ALL.len());
+        assert_eq!(
+            Keyboard::DESKTOP.resolve(Key::N, Modifiers::COMMAND),
+            Some(Action::New)
+        );
+        assert_eq!(Action::New.tip(), "New · Ctrl+N");
+        assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
+    }
+
+    #[test]
+    fn in_a_page_new_has_no_key_and_save_as_does_not_exist() {
+        let page = Keyboard::BROWSER;
+        assert_eq!(page.binding(Action::New), None);
+        assert_eq!(page.tip(Action::New), "New");
+        assert!(!page.offers(Action::SaveAs));
+        assert_eq!(page.binding(Action::SaveAs), None);
+        assert!(!page.actions().any(|action| action == Action::SaveAs));
+        assert!(page.actions().any(|action| action == Action::New));
+        assert_eq!(page.actions().count(), Action::ALL.len() - 1);
+        // The keys that are not offered resolve to nothing; the others still do.
+        assert_eq!(page.resolve(Key::N, Modifiers::COMMAND), None);
+        assert_eq!(
+            page.resolve(Key::S, Modifiers::COMMAND | Modifiers::SHIFT),
+            None
+        );
+        assert_eq!(page.resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
+        assert_eq!(page.tip(Action::Save), "Save · Ctrl+S");
+        // No two actions of the page share a key.
+        let keys: Vec<Binding> = page.actions().filter_map(|a| page.binding(a)).collect();
+        for (index, key) in keys.iter().enumerate() {
+            assert!(!keys[index + 1..].contains(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn on_a_mac_the_command_key_is_called_cmd() {
+        let mac = Keyboard {
+            browser: false,
+            mac: true,
+        };
+        assert_eq!(mac.tip(Action::Undo), "Undo · Cmd+Z");
+        assert_eq!(mac.tip(Action::SaveAs), "Save as · Cmd+Shift+S");
+        assert_eq!(mac.tip(Action::Pencil), "Pencil · B", "no Ctrl to rename");
+        assert_eq!(mac.tip(Action::Help), "Shortcuts and credits · F1");
+        let page = Keyboard {
+            browser: true,
+            mac: true,
+        };
+        assert_eq!(page.tip(Action::Export), "Export… · Cmd+E");
+        assert_eq!(page.tip(Action::New), "New");
+    }
+
+    #[test]
+    fn the_page_takes_a_key_from_the_browser_exactly_when_its_own_table_owns_it() {
+        for action in Action::ALL {
+            let Some(binding) = action.binding() else {
+                continue;
+            };
+            let modifiers = Modifiers {
+                command: binding.command,
+                shift: binding.shift,
+                ..Modifiers::NONE
+            };
+            // F1, Delete and Escape are named keys; every other key of the table is a character.
+            let character = !matches!(binding.key, Key::F1 | Key::Delete | Key::Escape);
+            let clipboard = matches!(action, Action::Cut | Action::Copy | Action::Paste);
+            let in_page_table = Keyboard::BROWSER.binding(action).is_some();
+            let expected = in_page_table && !clipboard && (binding.command || !character);
+            assert_eq!(
+                belongs_to_page(binding.key, modifiers, character),
+                expected,
+                "{action:?}"
+            );
+        }
     }
 }

@@ -9,7 +9,7 @@ use eframe::egui::{self, DragValue, Id, Ui};
 
 use crate::editor::NEW_SIZE;
 use crate::exchange::file_name_problem;
-use crate::shortcuts::{Action, describe};
+use crate::shortcuts::Keyboard;
 
 mod export_preview;
 mod gif_export;
@@ -202,7 +202,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
-            Dialog::Help => help(ui),
+            Dialog::Help => help(ui, Keyboard::of(ctx)),
         };
     });
     if answer.is_none() && response.should_close() {
@@ -408,16 +408,20 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     }
 }
 
-fn help(ui: &mut Ui) -> Option<Answer> {
+fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
     ui.heading("Shortcuts");
     // The list scrolls so the credits and the Close button stay in a small window.
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .show(ui, |ui| {
             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                for action in Action::ALL {
+                for action in keys.actions() {
                     ui.label(action.label());
-                    ui.weak(action.binding().map(describe).unwrap_or_default());
+                    ui.weak(
+                        keys.binding(action)
+                            .map(|binding| keys.describe(binding))
+                            .unwrap_or_default(),
+                    );
                     ui.end_row();
                 }
             });

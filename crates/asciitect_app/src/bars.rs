@@ -5,7 +5,7 @@ use eframe::egui::{self, Ui};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
-use crate::shortcuts::{Action, describe};
+use crate::shortcuts::{Action, Keyboard};
 use crate::theme;
 
 /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
@@ -16,20 +16,17 @@ pub fn action_button(
     selected: bool,
     enabled: bool,
 ) -> bool {
-    icons::button(ui, icon, action.label(), &action.tip(), selected, enabled).clicked()
+    let tip = Keyboard::of(ui.ctx()).tip(action);
+    icons::button(ui, icon, action.label(), &tip, selected, enabled).clicked()
 }
 
-/// File buttons; the browser build only creates documents until the web release (lot 5).
-const FILES: &[(Icon, Action)] = if cfg!(target_arch = "wasm32") {
-    &[(Icon::New, Action::New)]
-} else {
-    &[
-        (Icon::New, Action::New),
-        (Icon::Open, Action::Open),
-        (Icon::Save, Action::Save),
-        (Icon::Export, Action::Export),
-    ]
-};
+/// File buttons: the same four on the desktop and in a page.
+const FILES: [(Icon, Action); 4] = [
+    (Icon::New, Action::New),
+    (Icon::Open, Action::Open),
+    (Icon::Save, Action::Save),
+    (Icon::Export, Action::Export),
+];
 
 /// Files, undo and redo, the document name and size, then the zoom on the right.
 /// Returns the clicked action.
@@ -37,7 +34,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     let mut clicked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        for &(icon, action) in FILES {
+        for (icon, action) in FILES {
             if action_button(ui, icon, action, false, true) {
                 clicked = Some(action);
             }
@@ -82,7 +79,11 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
         if editor.crop_notice() {
             ui.separator();
-            let undo = Action::Undo.binding().map(describe).unwrap_or_default();
+            let keys = Keyboard::of(ui.ctx());
+            let undo = keys
+                .binding(Action::Undo)
+                .map(|binding| keys.describe(binding))
+                .unwrap_or_default();
             ui.weak(format!("Cropped · {undo} restores"));
         }
         if let Some((x, y)) = editor.hover {

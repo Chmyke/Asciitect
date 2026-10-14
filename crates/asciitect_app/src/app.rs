@@ -16,7 +16,7 @@ use crate::layout::{self, Panels, TimelineHeight};
 use crate::preferences::{self, Keeper, Preferences};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
-use crate::shortcuts::{self, Action};
+use crate::shortcuts::{Action, Keyboard};
 
 /// An export the export dialog asked for.
 enum Output {
@@ -278,6 +278,7 @@ impl App {
         if self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open {
             self.panels.animation.playback.stop();
         }
+        Keyboard::publish(ui.ctx(), self.browser.is_some());
         self.receive();
         self.window(ui.ctx());
         self.backup(ui.ctx());
@@ -665,7 +666,7 @@ impl App {
                             _ => (0, 0),
                         };
                         self.editor.session.move_selection(dx, dy);
-                    } else if let Some(action) = shortcuts::resolve(key, modifiers)
+                    } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
                         && !(action == Action::Deselect && self.escape_is_taken())
                     {
                         self.perform(action);
