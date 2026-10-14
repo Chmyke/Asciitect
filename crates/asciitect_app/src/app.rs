@@ -56,7 +56,8 @@ pub struct App {
     browser: Option<Rc<dyn Browser>>,
     /// Whether the browser was last told to ask before the tab goes.
     warned: bool,
-    /// What the file asked of the browser is for; the file arrives later.
+    /// What kind of file the window is waiting for from the browser; `None` when it asked for
+    /// none.
     awaiting: Option<FileKind>,
 }
 

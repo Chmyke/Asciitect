@@ -155,11 +155,60 @@ fn a_file_that_is_not_a_project_names_the_file_with_the_desktop_message_and_keep
 fn bytes_that_are_not_text_are_refused_by_name() {
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);
+    let before = window.state().editor.session.doc().clone();
     ctrl(&mut window, Key::O);
     browser.deliver_file("image.asciitect", vec![0x89, b'P', b'N', b'G', 0xff, 0x00]);
     window.run();
     let message = error_of(&window);
     assert!(message.starts_with("image.asciitect: "), "{message}");
+    assert_eq!(window.state().editor.session.doc(), &before);
+    assert_eq!(window.state().editor.title(), "Untitled");
+}
+
+#[test]
+fn an_empty_file_is_refused_by_name_and_the_modified_drawing_stays_as_it_was() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    let before = window.state().editor.session.doc().clone();
+    window.state_mut().perform(Action::Open);
+    window.run();
+    press(&mut window, "Discard changes");
+    browser.deliver_file("empty.asciitect", "");
+    window.run();
+    let message = error_of(&window);
+    assert!(message.starts_with("empty.asciitect: "), "{message}");
+    assert_eq!(window.state().editor.session.doc(), &before);
+    assert!(window.state().editor.is_modified());
+    assert_eq!(window.state().editor.title(), "Untitled *");
+}
+
+#[test]
+fn a_second_request_while_one_waits_is_made_and_one_file_opens_the_drawing_once() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    ctrl(&mut window, Key::O);
+    window.run_steps(5);
+    ctrl(&mut window, Key::O);
+    assert_eq!(
+        browser.requests.borrow().len(),
+        2,
+        "the second request reaches the browser while the first is pending"
+    );
+    let (doc, text) = castle();
+    browser.deliver_file("castle.asciitect", text);
+    window.run();
+    assert_eq!(window.state().editor.session.doc(), &doc);
+    assert_eq!(window.state().editor.title(), "castle");
+    // Only one file answers the requests: a second one has nobody waiting for it.
+    let mut other = Editor::blank(5, 2).unwrap();
+    other.session.pointer_down(0, 0);
+    other.session.pointer_up(0, 0);
+    browser.deliver_file("other.asciitect", write_project(other.session.doc()));
+    window.run();
+    assert_eq!(window.state().editor.session.doc(), &doc);
+    assert_eq!(window.state().editor.title(), "castle");
+    assert!(window.state().dialog.is_none());
 }
 
 #[test]
