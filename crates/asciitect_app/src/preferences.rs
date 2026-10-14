@@ -439,6 +439,21 @@ mod tests {
     }
 
     #[test]
+    fn the_export_scale_bounds_are_kept_and_keys_come_in_any_order() {
+        for (scale, kept) in [(1, 1), (64, 64), (65, Preferences::default().export_scale)] {
+            let text = format!("asciitect-preferences 1\nexport-scale {scale}\ngrid 1\n");
+            let prefs = Preferences::from_text(&text);
+            assert_eq!(prefs.export_scale, kept, "{scale}");
+            assert!(prefs.grid);
+        }
+        let mut lines: Vec<&str> = REMEMBERED.lines().collect();
+        let header = lines.remove(0);
+        lines.reverse();
+        let shuffled = format!("{header}\n{}\n", lines.join("\n"));
+        assert_eq!(Preferences::from_text(&shuffled), remembered());
+    }
+
+    #[test]
     fn accepts_windows_line_endings_and_a_bom() {
         let windows = format!("\u{feff}{}", REMEMBERED.replace('\n', "\r\n"));
         assert_eq!(Preferences::from_text(&windows), remembered());
