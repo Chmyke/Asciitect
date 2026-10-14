@@ -52,30 +52,32 @@ pub fn render_grid(grid: &Grid, font: &Font, palette: &Palette, scale: u32) -> O
     let (glyph_w, glyph_h) = (font.cell_w() as usize, font.cell_h() as usize);
     let cols = grid.cols() as usize;
     let mut rgba = vec![0u8; width * height * 4];
+    let row_bytes = glyph_w * scale * 4;
     for (index, cell) in grid.cells().iter().enumerate() {
-        let bg = cell.bg.and_then(|id| palette.get(id));
+        let bg = cell.bg.and_then(|id| palette.get(id)).map(opaque);
         let ink = cell
             .ink
-            .and_then(|ink| Some((font.get(ink.glyph)?, palette.get(ink.fg)?)));
+            .and_then(|ink| Some((font.get(ink.glyph)?, opaque(palette.get(ink.fg)?))));
         if bg.is_none() && ink.is_none() {
             continue;
         }
         let left = (index % cols) * glyph_w * scale;
         let top = (index / cols) * glyph_h * scale;
         for gy in 0..glyph_h {
-            for gx in 0..glyph_w {
-                let lit = ink.filter(|(glyph, _)| glyph.bits()[gy * glyph_w + gx]);
-                let Some(rgb) = lit.map(|(_, rgb)| rgb).or(bg) else {
-                    continue;
-                };
-                fill(
-                    &mut rgba,
-                    width,
-                    left + gx * scale,
-                    top + gy * scale,
-                    scale,
-                    rgb,
-                );
+            let start = ((top + gy * scale) * width + left) * 4;
+            let row = &mut rgba[start..start + row_bytes];
+            let bits = ink.map(|(glyph, fg)| (&glyph.bits()[gy * glyph_w..(gy + 1) * glyph_w], fg));
+            for (gx, pixels) in row.chunks_exact_mut(scale * 4).enumerate() {
+                let lit = bits.and_then(|(bits, fg)| bits[gx].then_some(fg));
+                if let Some(pixel) = lit.or(bg) {
+                    for out in pixels.as_chunks_mut::<4>().0 {
+                        *out = pixel;
+                    }
+                }
+            }
+            // The rows below repeat this one; unpainted pixels stay transparent in both.
+            for dy in 1..scale {
+                rgba.copy_within(start..start + row_bytes, start + dy * width * 4);
             }
         }
     }
@@ -86,14 +88,8 @@ pub fn render_grid(grid: &Grid, font: &Font, palette: &Palette, scale: u32) -> O
     })
 }
 
-/// Paints an opaque `size` x `size` square.
-fn fill(rgba: &mut [u8], width: usize, left: usize, top: usize, size: usize, rgb: Rgb) {
-    for y in top..top + size {
-        let start = (y * width + left) * 4;
-        for pixel in rgba[start..start + size * 4].as_chunks_mut::<4>().0 {
-            *pixel = [rgb.r, rgb.g, rgb.b, 255];
-        }
-    }
+fn opaque(rgb: Rgb) -> [u8; 4] {
+    [rgb.r, rgb.g, rgb.b, 255]
 }
 
 #[cfg(test)]
