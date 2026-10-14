@@ -191,7 +191,7 @@ impl Job for Prepare {
 impl GifExportDialog {
     pub(super) fn new(doc: &Document) -> Self {
         Self {
-            looping: true,
+            looping: GifOptions::default().looping,
             doc: Arc::new(doc.clone()),
             wanted: None,
             attempted: None,

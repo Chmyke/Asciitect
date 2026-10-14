@@ -2,12 +2,13 @@
 //! the text of a frame, convert an outline font. Every export goes through the same functions
 //! as the application, so a file made here is the file the application makes.
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use asciitect_core::Document;
 use asciitect_io::{
     GifOptions, ImportOptions, export_gif, export_png, export_text, import_ttf, read_project,
-    write_font_file,
+    save_atomic, save_bytes_atomic, write_font_file,
 };
 
 const USAGE: &str = "usage:
@@ -99,10 +100,15 @@ fn number<T: std::str::FromStr>(option: &str, value: &str) -> Result<T, String> 
         .map_err(|_| format!("{option}: `{value}` is not a number"))
 }
 
-/// Writes `bytes` to `out`.
-fn write(out: &str, bytes: impl AsRef<[u8]>) -> Result<String, String> {
-    std::fs::write(out, bytes).map_err(|e| format!("{out}: {e}"))?;
+/// Reports the writing of `out` as the application does: the file's name before the error.
+fn written(out: &str, result: std::io::Result<()>) -> Result<String, String> {
+    result.map_err(|e| format!("{out}: {e}"))?;
     Ok(format!("wrote {out}"))
+}
+
+/// Writes `bytes` to `out` through a temporary file, as the application writes an export.
+fn write(out: &str, bytes: &[u8]) -> Result<String, String> {
+    written(out, save_bytes_atomic(Path::new(out), bytes))
 }
 
 fn render(file: &str, out: &str, options: &[String]) -> Result<String, String> {
@@ -119,15 +125,12 @@ fn render(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let doc = load(file)?;
     refuse_to_overwrite_input(file, out, "project")?;
     let png = export_png(&doc, frame, scale).map_err(|e| e.to_string())?;
-    write(out, png)
+    write(out, &png)
 }
 
 /// The animation, as the export dialog of the application prepares it.
 fn gif(file: &str, out: &str, options: &[String]) -> Result<String, String> {
-    let mut gif = GifOptions {
-        scale: 4,
-        looping: true,
-    };
+    let mut gif = GifOptions::default();
     each_option(options, |option, value| {
         match option {
             "--scale" => gif.scale = number(option, value)?,
@@ -145,7 +148,7 @@ fn gif(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let doc = load(file)?;
     refuse_to_overwrite_input(file, out, "project")?;
     let export = export_gif(&doc, gif).map_err(|e| e.to_string())?;
-    write(out, export.bytes)
+    write(out, &export.bytes)
 }
 
 /// One frame as the text the application exports.
@@ -161,18 +164,13 @@ fn text(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let doc = load(file)?;
     refuse_to_overwrite_input(file, out, "project")?;
     let export = export_text(&doc, frame).map_err(|e| e.to_string())?;
-    write(out, export.text)
+    write(out, export.text.as_bytes())
 }
 
 /// An outline font converted as the font panel of the application converts it, written as an
 /// `.asciifont`.
 fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
-    let mut settings = ImportOptions {
-        cell_w: 8,
-        cell_h: 16,
-        pixel_height: 14.0,
-        threshold: 128,
-    };
+    let mut settings = ImportOptions::default();
     each_option(options, |option, value| {
         match option {
             "--cell-w" => settings.cell_w = number(option, value)?,
@@ -186,5 +184,6 @@ fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     refuse_to_overwrite_input(file, out, "font")?;
     let font = import_ttf(&bytes, settings).map_err(|e| format!("{file}: {e}"))?;
-    write(out, write_font_file(&font))
+    // The font file goes through the writer of the application's font export.
+    written(out, save_atomic(Path::new(out), &write_font_file(&font)))
 }

@@ -23,6 +23,7 @@ const MAX_OUTLINE_COMMANDS: usize = 8192;
 const MAX_TOTAL_COMMANDS: usize = 4 * 1024 * 1024;
 const MAX_CMAP_TABLES: u16 = 64;
 
+/// How an outline font is converted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImportOptions {
     pub cell_w: u32,
@@ -31,6 +32,19 @@ pub struct ImportOptions {
     pub pixel_height: f32,
     /// Minimum coverage from 1 to 255; zero would turn empty pixels on.
     pub threshold: u8,
+}
+
+impl Default for ImportOptions {
+    /// The settings the font panel opens with and the command line uses unless told otherwise:
+    /// cells of 8 by 16, 14 pixels per em, threshold 128.
+    fn default() -> Self {
+        Self {
+            cell_w: 8,
+            cell_h: 16,
+            pixel_height: 14.0,
+            threshold: 128,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -371,6 +385,14 @@ fn rasterize(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_default_settings_are_the_ones_the_application_always_had() {
+        let options = super::ImportOptions::default();
+        assert_eq!((options.cell_w, options.cell_h), (8, 16));
+        assert_eq!(options.pixel_height, 14.0);
+        assert_eq!(options.threshold, 128);
+    }
+
     use super::*;
     use crate::{read_font_file, write_font_file};
 

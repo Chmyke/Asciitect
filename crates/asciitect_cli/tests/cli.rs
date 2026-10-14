@@ -172,16 +172,15 @@ fn export_gif_writes_the_bytes_of_the_export_function_with_the_settings_given() 
     // The defaults are the export dialog's: scale 4, looping.
     let output = cli(&["export-gif", &file, out_arg]);
     assert!(output.status.success(), "{}", stderr(&output));
-    let by_default = export_gif(
-        &doc,
-        GifOptions {
-            scale: 4,
-            looping: true,
-        },
-    )
-    .unwrap()
-    .bytes;
+    let by_default = export_gif(&doc, GifOptions::default()).unwrap().bytes;
     assert_eq!(std::fs::read(&out).unwrap(), by_default);
+    // The file is written through a temporary one that is gone: only the project and the GIF remain.
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["anim.asciitect", "out.gif"]);
     // Other settings give other bytes, still those of the function.
     let output = cli(&[
         "export-gif",
@@ -236,13 +235,7 @@ fn import_font_writes_the_font_file_the_font_panel_would_convert() {
     let out_arg = out.to_str().unwrap();
     let output = cli(&["import-font", ttf, out_arg]);
     assert!(output.status.success(), "{}", stderr(&output));
-    let panel = ImportOptions {
-        cell_w: 8,
-        cell_h: 16,
-        pixel_height: 14.0,
-        threshold: 128,
-    };
-    let by_default = write_font_file(&import_ttf(&bytes, panel).unwrap());
+    let by_default = write_font_file(&import_ttf(&bytes, ImportOptions::default()).unwrap());
     assert_eq!(std::fs::read_to_string(&out).unwrap(), by_default);
     let output = cli(&[
         "import-font",
@@ -291,7 +284,10 @@ fn the_new_commands_fail_without_writing_anything() {
         ),
         (vec!["export-gif", &file, out, "--scale"], "needs a value"),
         (vec!["export-gif", &file, out, "--bogus", "1"], "usage:"),
-        (vec!["export-gif", &file, out, "--scale", "0"], "scale"),
+        (
+            vec!["export-gif", &file, out, "--scale", "0"],
+            "scale must be 1 to",
+        ),
         (
             vec!["export-text", &file, out, "--frame", "9"],
             "no such frame",
@@ -299,7 +295,7 @@ fn the_new_commands_fail_without_writing_anything() {
         (vec!["export-text", &file, out, "--scale", "2"], "usage:"),
         (
             vec!["import-font", &ttf, out, "--threshold", "0"],
-            "threshold",
+            "a threshold from 1 to 255",
         ),
         (
             vec!["import-font", &ttf, out, "--size", "tall"],
@@ -311,7 +307,7 @@ fn the_new_commands_fail_without_writing_anything() {
         ),
         (
             vec!["import-font", &ttf, out, "--cell-w", "0"],
-            "cells from 1",
+            "Use cells from 1 to",
         ),
     ] {
         let output = cli(&args);

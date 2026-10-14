@@ -144,15 +144,7 @@ fn a_gif_is_downloaded_with_the_prepared_bytes_and_the_sentence_is_gone() {
     assert!(!export_is_greyed(&window));
     export(&mut window);
     let doc = window.state().editor.session.doc().clone();
-    let expected = export_gif(
-        &doc,
-        GifOptions {
-            scale: 4,
-            looping: true,
-        },
-    )
-    .unwrap()
-    .bytes;
+    let expected = export_gif(&doc, GifOptions::default()).unwrap().bytes;
     let downloads = browser.downloads.borrow();
     assert_eq!(downloads.len(), 1);
     assert_eq!(downloads[0].0, "castle.gif");

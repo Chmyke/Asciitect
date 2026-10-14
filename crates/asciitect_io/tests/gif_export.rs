@@ -22,6 +22,17 @@ fn drawing() -> Document {
 }
 
 #[test]
+fn the_default_options_are_scale_four_looping() {
+    assert_eq!(
+        GifOptions::default(),
+        GifOptions {
+            scale: 4,
+            looping: true,
+        }
+    );
+}
+
+#[test]
 fn gif_preserves_scaled_pixels_transparency_and_loop_seam() {
     let doc = drawing();
     let encoded = export_gif(

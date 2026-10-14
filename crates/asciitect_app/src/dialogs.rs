@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use asciitect_core::{Document, MAX_CANVAS};
-use asciitect_io::DEFAULT_FONT_CREDIT;
+use asciitect_io::{DEFAULT_FONT_CREDIT, GifOptions};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, DragValue, Id, Ui};
 
@@ -48,10 +48,11 @@ pub struct ExportSettings {
 
 impl Default for ExportSettings {
     fn default() -> Self {
+        let gif = GifOptions::default();
         Self {
             format: ExportFormat::Png,
-            scale: 4,
-            looping: true,
+            scale: gif.scale,
+            looping: gif.looping,
         }
     }
 }
@@ -479,6 +480,19 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     const SENTENCE: &str = "File export is available in the desktop app.";
+
+    /// What the export window opens with on a first start: the values it always had.
+    #[test]
+    fn the_export_window_opens_on_png_at_scale_four_looping() {
+        assert_eq!(
+            ExportSettings::default(),
+            ExportSettings {
+                format: ExportFormat::Png,
+                scale: 4,
+                looping: true,
+            }
+        );
+    }
 
     fn animation() -> Document {
         let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();

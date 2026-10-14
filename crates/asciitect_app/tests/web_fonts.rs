@@ -142,13 +142,7 @@ fn import_ttf_converts_the_font_that_arrives_and_applies_it() {
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
     window.get_by_label("Abel-Regular");
-    let settings = ImportOptions {
-        cell_w: 8,
-        cell_h: 16,
-        pixel_height: 14.0,
-        threshold: 128,
-    };
-    let expected = import_ttf(&abel(), settings).unwrap();
+    let expected = import_ttf(&abel(), ImportOptions::default()).unwrap();
     assert!(!apply_is_greyed(&window));
     press(&mut window, "Apply font");
     // The characters the importer made are now the document's, pixel for pixel.

@@ -44,6 +44,9 @@ pub struct FontPanel {
     browser: bool,
 }
 
+// On the desktop the name of the font to keep starts as "My font", so the impl cannot be derived;
+// in a page, where that field does not exist, it could be.
+#[allow(clippy::derivable_impls)]
 impl Default for FontPanel {
     fn default() -> Self {
         Self {
@@ -52,12 +55,7 @@ impl Default for FontPanel {
             label: String::new(),
             builtins: Vec::new(),
             sheet: GlyphSheet::default(),
-            options: ImportOptions {
-                cell_w: 8,
-                cell_h: 16,
-                pixel_height: 14.0,
-                threshold: 128,
-            },
+            options: ImportOptions::default(),
             message: None,
             #[cfg(not(target_arch = "wasm32"))]
             name: "My font".into(),
@@ -527,6 +525,20 @@ fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    /// What the font panel converts with until the person changes it: the values it always had.
+    #[test]
+    fn the_font_panel_opens_on_cells_of_8_by_16_at_14_pixels_and_threshold_128() {
+        assert_eq!(
+            FontPanel::default().options,
+            ImportOptions {
+                cell_w: 8,
+                cell_h: 16,
+                pixel_height: 14.0,
+                threshold: 128,
+            }
+        );
+    }
 
     #[test]
     fn library_versions_never_overwrite_an_earlier_font() {

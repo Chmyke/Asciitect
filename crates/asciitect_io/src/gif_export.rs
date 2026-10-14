@@ -20,10 +20,22 @@ use palette::Colors;
 pub const MAX_GIF_PIXELS: u64 = MAX_PIXELS / 4;
 const MAX_GIF_BYTES: usize = MAX_PIXELS as usize * 4;
 
+/// How a GIF is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GifOptions {
     pub scale: u32,
     pub looping: bool,
+}
+
+impl Default for GifOptions {
+    /// The settings the export dialog opens with and the command line uses unless told otherwise:
+    /// scale 4, looping.
+    fn default() -> Self {
+        Self {
+            scale: 4,
+            looping: true,
+        }
+    }
 }
 
 #[derive(Debug)]
