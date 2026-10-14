@@ -1,7 +1,11 @@
 use std::fmt;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
-use asciitect_core::Document;
-use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
+use asciitect_core::{CellRect, Document};
+use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, render_region};
+
+use crate::{Job, Progress, Step};
 
 /// Why a PNG or text export failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +19,8 @@ pub enum ExportError {
     TooLarge { even_at_scale_one: bool },
     /// The PNG encoder failed, with its message.
     Encode(String),
+    /// A step was asked of an export that already ended.
+    Finished,
 }
 
 impl fmt::Display for ExportError {
@@ -32,6 +38,7 @@ impl fmt::Display for ExportError {
                 even_at_scale_one: false,
             } => write!(f, "the image would be too large; lower the scale"),
             Self::Encode(message) => write!(f, "PNG encoding failed: {message}"),
+            Self::Finished => write!(f, "the export already finished"),
         }
     }
 }
@@ -52,27 +59,161 @@ pub fn encode_png(image: &Image) -> Result<Vec<u8>, ExportError> {
 }
 
 /// Renders one frame, layers merged, as a PNG file. Transparent backgrounds stay transparent.
+/// A loop over [`PngJob`].
 pub fn export_png(doc: &Document, frame: usize, scale: u32) -> Result<Vec<u8>, ExportError> {
-    if frame >= doc.frames().len() {
-        return Err(ExportError::NoSuchFrame);
-    }
-    if !(1..=MAX_SCALE).contains(&scale) {
-        return Err(ExportError::BadScale);
-    }
-    let image = render_frame(doc, frame, scale).map_err(|error| match error {
-        RenderError::NoSuchFrame => ExportError::NoSuchFrame,
-        RenderError::BadScale => ExportError::BadScale,
-        RenderError::OutsideCanvas | RenderError::Empty | RenderError::TooLarge => {
-            let pixels = u64::from(doc.cols())
-                * u64::from(doc.font.cell_w())
-                * u64::from(doc.rows())
-                * u64::from(doc.font.cell_h());
-            ExportError::TooLarge {
-                even_at_scale_one: pixels > MAX_PIXELS,
-            }
+    let mut job = PngJob::new(Arc::new(doc.clone()), frame, scale)?;
+    loop {
+        if let Step::Done { output, .. } = job.step()? {
+            return Ok(output);
         }
-    })?;
-    encode_png(&image)
+    }
+}
+
+/// Pixels a step renders and compresses, about: a band of whole rows of cells, at least one.
+/// Measured on the desktop (release), a million pixels take about 15 ms: a step of this size
+/// takes about 8 ms there.
+const BAND_PIXELS: u64 = 1 << 19;
+
+/// A PNG export that advances one band of rows of cells at a time, then a last step that
+/// closes the file: the whole image is never held, only one band and the compressed bytes.
+/// Dropping the job cancels it.
+pub struct PngJob {
+    doc: Arc<Document>,
+    frame: usize,
+    scale: u32,
+    /// Rows of cells per band.
+    band: u32,
+    next_row: u32,
+    stream: Option<png::StreamWriter<'static, Bytes>>,
+    bytes: Bytes,
+    progress: Progress,
+}
+
+/// The file being written, shared with the encoder that writes into it.
+#[derive(Clone, Default)]
+struct Bytes(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Bytes {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("PNG buffer poisoned"))?
+            .extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl PngJob {
+    /// Checks the frame, the scale and the size now, so a doomed export never starts.
+    pub fn new(doc: Arc<Document>, frame: usize, scale: u32) -> Result<Self, ExportError> {
+        if frame >= doc.frames().len() {
+            return Err(ExportError::NoSuchFrame);
+        }
+        if !(1..=MAX_SCALE).contains(&scale) {
+            return Err(ExportError::BadScale);
+        }
+        let unscaled = u64::from(doc.cols())
+            * u64::from(doc.font.cell_w())
+            * u64::from(doc.rows())
+            * u64::from(doc.font.cell_h());
+        if unscaled * u64::from(scale).pow(2) > MAX_PIXELS {
+            return Err(ExportError::TooLarge {
+                even_at_scale_one: unscaled > MAX_PIXELS,
+            });
+        }
+        let width = doc.cols() * doc.font.cell_w() * scale;
+        let height = doc.rows() * doc.font.cell_h() * scale;
+        let row_pixels = u64::from(width) * u64::from(doc.font.cell_h() * scale);
+        let band = (BAND_PIXELS / row_pixels).clamp(1, u64::from(doc.rows())) as u32;
+        let bytes = Bytes::default();
+        let mut encoder = png::Encoder::new(bytes.clone(), width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let stream = encoder
+            .write_header()
+            .and_then(png::Writer::into_stream_writer)
+            .map_err(encoding)?;
+        let steps = doc.rows().div_ceil(band) + 1;
+        Ok(Self {
+            doc,
+            frame,
+            scale,
+            band,
+            next_row: 0,
+            stream: Some(stream),
+            bytes,
+            progress: Progress {
+                done: 0,
+                total: steps,
+            },
+        })
+    }
+
+    fn step_state(&mut self) -> Result<Step<Vec<u8>>, ExportError> {
+        let mut stream = self.stream.take().ok_or(ExportError::Finished)?;
+        let rows = self.doc.rows();
+        if self.next_row == rows {
+            // Closing the stream closes its writer, which ends the file.
+            stream.finish().map_err(encoding)?;
+            let bytes = std::mem::take(
+                &mut *self
+                    .bytes
+                    .0
+                    .lock()
+                    .map_err(|_| ExportError::Encode("PNG buffer poisoned".to_owned()))?,
+            );
+            return Ok(Step::Done {
+                cost: 1,
+                output: bytes,
+            });
+        }
+        let band = CellRect {
+            x: 0,
+            y: self.next_row,
+            w: self.doc.cols(),
+            h: self.band.min(rows - self.next_row),
+        };
+        let image = render_region(&self.doc, self.frame, band, self.scale)
+            .map_err(|_| ExportError::NoSuchFrame)?;
+        stream
+            .write_all(&image.rgba)
+            .map_err(|error| ExportError::Encode(error.to_string()))?;
+        self.next_row += band.h;
+        self.stream = Some(stream);
+        // One and a half units per pixel: a million units take about 10 ms, as for the other
+        // jobs (see `Step`).
+        let pixels = u64::from(image.width) * u64::from(image.height);
+        Ok(Step::Pending {
+            cost: pixels + pixels / 2,
+        })
+    }
+}
+
+impl Job for PngJob {
+    type Output = Vec<u8>;
+    type Error = ExportError;
+
+    /// One band rendered and compressed, or the file closed. A failure ends the job.
+    fn step(&mut self) -> Result<Step<Vec<u8>>, ExportError> {
+        let step = self.step_state();
+        match &step {
+            Ok(_) => self.progress.done += 1,
+            Err(_) => self.stream = None,
+        }
+        step
+    }
+
+    fn progress(&self) -> Progress {
+        self.progress
+    }
+}
+
+fn encoding(error: png::EncodingError) -> ExportError {
+    ExportError::Encode(error.to_string())
 }
 
 #[cfg(test)]
@@ -136,6 +277,64 @@ mod tests {
                 even_at_scale_one: true
             },
             "a larger scale gets the same advice"
+        );
+    }
+
+    #[test]
+    fn the_job_writes_the_pixels_of_the_frame_band_by_band_at_any_pace() {
+        use crate::advance;
+        // 300 rows of cells of 8 x 8 at scale 4: 32 x 9 600 pixels a band row, so bands of
+        // several rows, the last one shorter.
+        let mut doc = Document::new(4, 300, default_font()).unwrap();
+        let hash = doc.font.by_char('#').unwrap();
+        for y in (0..300).step_by(7) {
+            let ink = Some(asciitect_core::Ink {
+                glyph: hash,
+                fg: asciitect_core::ColorId(y as u32 % 5),
+            });
+            doc.cel_mut(0, 0)
+                .unwrap()
+                .set(y % 4, y, asciitect_core::Cell { ink, bg: None });
+        }
+        let expected = asciitect_render::render_frame(&doc, 0, 4).unwrap();
+        let doc = Arc::new(doc);
+        let mut job = PngJob::new(doc.clone(), 0, 4).unwrap();
+        let total = job.progress().total;
+        assert!(total > 2, "several bands");
+        let mut steps = 0;
+        let bytes = loop {
+            steps += 1;
+            match job.step().unwrap() {
+                Step::Pending { cost } => assert!(cost > 0),
+                Step::Done { output, .. } => break output,
+            }
+        };
+        assert_eq!(steps, total);
+        assert_eq!(job.progress().done, total);
+        assert_eq!(decode(&bytes), expected);
+        assert_eq!(job.step().unwrap_err(), ExportError::Finished);
+        // Whatever the budget per call, the same file.
+        let mut fast = PngJob::new(doc, 0, 4).unwrap();
+        let Step::Done { output, .. } = advance(&mut fast, u64::MAX).unwrap() else {
+            panic!("one call runs it all");
+        };
+        assert_eq!(output, bytes);
+    }
+
+    #[test]
+    fn a_doomed_job_is_refused_before_its_first_step() {
+        let doc = Arc::new(Document::new(2, 2, default_font()).unwrap());
+        assert_eq!(
+            PngJob::new(doc.clone(), 1, 1).err(),
+            Some(ExportError::NoSuchFrame)
+        );
+        assert_eq!(PngJob::new(doc, 0, 0).err(), Some(ExportError::BadScale));
+        let huge = Arc::new(Document::new(1024, 1024, default_font()).unwrap());
+        assert_eq!(
+            PngJob::new(huge, 0, 2).err(),
+            Some(ExportError::TooLarge {
+                even_at_scale_one: false
+            })
         );
     }
 

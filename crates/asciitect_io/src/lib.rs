@@ -12,7 +12,7 @@ mod project;
 mod text;
 
 pub use builtin::{DEFAULT_FONT_CREDIT, builtin_fonts, default_font};
-pub use export::{ExportError, encode_png, export_png};
+pub use export::{ExportError, PngJob, encode_png, export_png};
 pub use export_text::{TextExport, export_text};
 pub use fontfile::{read_font_file, write_font_file};
 pub use gif_export::{
