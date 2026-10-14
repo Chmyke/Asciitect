@@ -34,24 +34,25 @@ pub fn file_name_problem(name: &str) -> Option<&'static str> {
     }
 }
 
-/// What a person typed as the name of a drawing, without the spaces around it and without one
-/// trailing `.asciitect` (in any letter case), which the download adds itself.
+/// What a person typed as the name of a drawing, without the spaces around it and without any
+/// trailing `.asciitect` (in any letter case), which the download adds itself: the name a
+/// drawing is saved under is always this one.
 pub fn project_stem(name: &str) -> &str {
-    let name = name.trim();
-    let suffix = PROJECT_EXTENSION.len() + 1;
-    let stem = match name
-        .len()
-        .checked_sub(suffix)
-        .and_then(|at| name.split_at_checked(at))
-    {
-        Some((stem, tail))
-            if tail.starts_with('.') && tail[1..].eq_ignore_ascii_case(PROJECT_EXTENSION) =>
-        {
-            stem
-        }
-        _ => name,
-    };
-    stem.trim()
+    let mut stem = name.trim();
+    while let Some(shorter) = without_project_extension(stem) {
+        stem = shorter.trim();
+    }
+    stem
+}
+
+/// `name` without one `.asciitect` at its end, in any letter case; `None` when it has none.
+fn without_project_extension(name: &str) -> Option<&str> {
+    let at = name.len().checked_sub(PROJECT_EXTENSION.len() + 1)?;
+    let (stem, tail) = name.split_at_checked(at)?;
+    let extension = tail.strip_prefix('.')?;
+    extension
+        .eq_ignore_ascii_case(PROJECT_EXTENSION)
+        .then_some(stem)
 }
 
 /// `name` followed by `.extension`: the name a download gets.
@@ -179,7 +180,12 @@ mod tests {
             ("  a b  ", "a b"),
             (".asciitect", ""),
             (" .asciitect ", ""),
-            ("x.asciitect.asciitect", "x.asciitect"),
+            ("x.asciitect.asciitect", "x"),
+            ("x.ASCIITECT.asciitect", "x"),
+            ("x.asciitect .asciitect ", "x"),
+            (".asciitect.asciitect", ""),
+            ("asciitect", "asciitect"),
+            ("a.asciitect.b", "a.asciitect.b"),
             ("x.asciitectx", "x.asciitectx"),
             ("xasciitect", "xasciitect"),
             ("my.art", "my.art"),

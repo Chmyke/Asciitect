@@ -122,6 +122,19 @@ fn a_typed_project_extension_is_not_doubled() {
 }
 
 #[test]
+fn every_typed_project_extension_is_dropped_and_the_next_window_starts_from_the_name() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    type_text(&mut window, "x.ASCIITECT.asciitect");
+    enter(&mut window);
+    assert_eq!(browser.download_names(), ["x.asciitect"]);
+    ctrl(&mut window, Key::S);
+    assert_eq!(name_in_window(&window), "x");
+}
+
+#[test]
 fn spaces_around_a_name_are_dropped() {
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);
