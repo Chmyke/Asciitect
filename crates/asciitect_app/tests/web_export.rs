@@ -44,9 +44,15 @@ fn greeting() -> Document {
 
 /// A page showing `doc` under the name `castle`, with the export dialog open.
 fn exporting(doc: Document) -> (Window, std::rc::Rc<FakeBrowser>) {
+    exporting_frame(doc, 0)
+}
+
+/// The same, with `frame` as the frame being shown.
+fn exporting_frame(doc: Document, frame: usize) -> (Window, std::rc::Rc<FakeBrowser>) {
     let browser = FakeBrowser::new();
     let mut app = App::new().with_browser(browser.clone());
     app.editor = Editor::new(doc);
+    assert!(app.editor.session.set_frame(frame));
     app.editor.mark_saved_as("castle");
     let mut window = window_of(app);
     window.state_mut().perform(Action::Export);
@@ -184,4 +190,21 @@ fn an_export_is_not_a_save_the_drawing_stays_modified_and_keeps_its_name() {
     assert!(window.state().editor.is_modified());
     assert_eq!(window.state().editor.title(), "Untitled *");
     assert_eq!(browser.leaving.borrow().last(), Some(&true));
+}
+
+#[test]
+fn the_png_is_the_frame_being_shown_not_the_first_one() {
+    let (mut window, browser) = exporting_frame(greeting(), 1);
+    export(&mut window);
+    let doc = window.state().editor.session.doc().clone();
+    let expected = export_png(&doc, 1, 4).unwrap();
+    assert_ne!(
+        expected,
+        export_png(&doc, 0, 4).unwrap(),
+        "the two frames of the drawing differ"
+    );
+    let downloads = browser.downloads.borrow();
+    assert_eq!(downloads.len(), 1);
+    assert_eq!(downloads[0].0, "castle.png");
+    assert_eq!(downloads[0].1, expected);
 }

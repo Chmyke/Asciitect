@@ -11,6 +11,8 @@ use crate::browser::{Browser, BrowserStore, FileKind};
 use crate::dialogs::{self, Answer, Dialog, ExportSettings, Pending};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::exchange::GIF_EXTENSION;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::files::{self, NativePicker, Picker};
 use crate::layout::{self, Panels, TimelineHeight};
 use crate::preferences::{self, Keeper, Preferences};
@@ -378,16 +380,13 @@ impl App {
                 self.begin_save(true, None);
             }
             Action::Export => {
-                self.editor.session.finish_glyph_stroke();
-                self.editor.session.commit_floating();
-                self.editor.session.finish_palette_edit();
-                let mut dialog = Dialog::export_with(
+                self.editor.settle();
+                self.dialog = Some(Dialog::export_with(
                     self.editor.session.doc(),
                     self.editor.session.frame(),
                     self.export_settings,
-                );
-                dialog.set_saves_files(self.can_save_files());
-                self.dialog = Some(dialog);
+                    self.can_save_files(),
+                ));
             }
             Action::Help => self.dialog = Some(Dialog::Help),
             _ => self.edit(action),
@@ -769,9 +768,7 @@ impl App {
     /// Saves to the document's file, asking for one when `choose` or when it has none.
     /// Returns whether the document is now saved.
     fn save_with_picker(&mut self, choose: bool) -> bool {
-        self.editor.session.finish_glyph_stroke();
-        self.editor.session.commit_floating();
-        self.editor.session.finish_palette_edit();
+        self.editor.settle();
         let path = match &self.editor.path {
             Some(path) if !choose => path.clone(),
             _ => match self.picker.save_project(&self.editor.name()) {
@@ -789,9 +786,7 @@ impl App {
     }
 
     fn export_png_to_disk(&mut self, scale: u32) {
-        self.editor.session.finish_glyph_stroke();
-        self.editor.session.commit_floating();
-        self.editor.session.finish_palette_edit();
+        self.editor.settle();
         let Some(path) = self.picker.save_png(&self.editor.name()) else {
             return;
         };
@@ -805,7 +800,7 @@ impl App {
         let Some(path) = self.picker.save_gif(&self.editor.name()) else {
             return;
         };
-        let path = files::with_extension(path, "gif");
+        let path = files::with_extension(path, GIF_EXTENSION);
         if let Err(message) = self.editor.export_gif_bytes(&path, bytes) {
             self.fail(message);
         }
@@ -822,7 +817,8 @@ impl App {
     }
 }
 
-/// The browser build gets file access with the web release (lot 5).
+/// The recovery copies of a drawing are kept by the desktop only: a page has none to write, read
+/// or discard, so these do nothing there.
 #[cfg(target_arch = "wasm32")]
 impl App {
     fn backup(&mut self, _ctx: &egui::Context) {}

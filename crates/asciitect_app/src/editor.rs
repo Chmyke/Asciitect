@@ -95,6 +95,15 @@ impl Editor {
         self.saved_state != Some(self.session.state_id())
     }
 
+    /// Settles every edit still in progress: a glyph stroke, a floating selection and a color
+    /// being adjusted each become part of the document, so that what is saved or exported holds
+    /// all of what the person sees.
+    pub fn settle(&mut self) {
+        self.session.finish_glyph_stroke();
+        self.session.commit_floating();
+        self.session.finish_palette_edit();
+    }
+
     /// Records that the document now matches the file at `path`.
     pub fn mark_saved(&mut self, path: PathBuf) {
         self.session.finish_glyph_stroke();

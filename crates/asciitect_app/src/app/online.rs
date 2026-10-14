@@ -56,9 +56,7 @@ impl App {
     /// Opens the small window that asks what to call the downloaded drawing, with the name it
     /// has now. `then` goes on once the drawing is downloaded; cancelling the window drops it.
     pub(super) fn ask_for_name(&mut self, then: Option<Pending>) {
-        self.editor.session.finish_glyph_stroke();
-        self.editor.session.commit_floating();
-        self.editor.session.finish_palette_edit();
+        self.editor.settle();
         self.dialog = Some(Dialog::save_drawing(self.editor.name(), then));
     }
 
@@ -85,9 +83,7 @@ impl App {
         let name = self.editor.name();
         match what {
             Output::Png { scale } => {
-                self.editor.session.finish_glyph_stroke();
-                self.editor.session.commit_floating();
-                self.editor.session.finish_palette_edit();
+                self.editor.settle();
                 match self.editor.png_bytes(scale) {
                     Ok(png) => browser.download(&file_name(&name, PNG_EXTENSION), &png),
                     Err(message) => self.fail(message),

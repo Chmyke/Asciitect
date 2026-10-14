@@ -61,7 +61,9 @@ pub enum Dialog {
         cols: u32,
         rows: u32,
     },
-    /// `frame_px` is the frame size in pixels at scale 1.
+    /// `frame_px` is the frame size in pixels at scale 1. `saves_files` says whether the window
+    /// can hand a file over, by writing or downloading it: where it cannot, Export stays greyed
+    /// for every format and a sentence says so.
     Export {
         format: ExportFormat,
         scale: u32,
@@ -69,6 +71,7 @@ pub enum Dialog {
         preview: ExportPreview,
         gif: Box<GifExportDialog>,
         text: TextExportDialog,
+        saves_files: bool,
     },
     Unsaved {
         name: String,
@@ -97,16 +100,27 @@ impl Dialog {
         }
     }
 
-    pub fn export(doc: &Document) -> Self {
+    /// The export dialog on the first frame, with the default settings, in a window that saves
+    /// files.
+    #[cfg(test)]
+    pub(crate) fn export(doc: &Document) -> Self {
         Self::export_frame(doc, 0)
     }
 
-    pub fn export_frame(doc: &Document, frame: usize) -> Self {
-        Self::export_with(doc, frame, ExportSettings::default())
+    /// The export dialog on `frame`, with the default settings, in a window that saves files.
+    #[cfg(test)]
+    pub(crate) fn export_frame(doc: &Document, frame: usize) -> Self {
+        Self::export_with(doc, frame, ExportSettings::default(), true)
     }
 
-    /// The export dialog opened on `settings` rather than the defaults.
-    pub fn export_with(doc: &Document, frame: usize, settings: ExportSettings) -> Self {
+    /// The export dialog opened on `settings` rather than the defaults. `saves_files` says
+    /// whether the window can hand a file over (written on the desktop, downloaded in a page).
+    pub fn export_with(
+        doc: &Document,
+        frame: usize,
+        settings: ExportSettings,
+        saves_files: bool,
+    ) -> Self {
         let mut gif = GifExportDialog::new(doc);
         gif.looping = settings.looping;
         Self::Export {
@@ -119,6 +133,7 @@ impl Dialog {
             preview: ExportPreview::new(doc, frame),
             gif: Box::new(gif),
             text: TextExportDialog::new(doc, frame),
+            saves_files,
         }
     }
 
@@ -128,15 +143,6 @@ impl Dialog {
             name,
             then,
             fresh: true,
-        }
-    }
-
-    /// Says whether the export dialog can hand its file over, by writing or downloading it. Where
-    /// it cannot, Export stays greyed and a sentence says so. Any other dialog ignores it.
-    pub fn set_saves_files(&mut self, saves_files: bool) {
-        if let Self::Export { gif, text, .. } = self {
-            gif.set_saves_files(saves_files);
-            text.set_saves_files(saves_files);
         }
     }
 
@@ -198,7 +204,19 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 preview,
                 gif,
                 text,
-            } => export(ui, format, scale, *frame_px, preview, gif, text),
+                saves_files,
+            } => export(
+                ui,
+                ExportView {
+                    format,
+                    scale,
+                    frame_px: *frame_px,
+                    preview,
+                    gif,
+                    text,
+                    saves_files: *saves_files,
+                },
+            ),
             Dialog::Unsaved { name, then } => unsaved(ui, name, *then),
             Dialog::SaveDrawing { name, then, fresh } => save_drawing(ui, name, *then, fresh),
             Dialog::Error(message) => error(ui, message),
@@ -247,15 +265,30 @@ fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
     }
 }
 
-fn export(
-    ui: &mut Ui,
-    format: &mut ExportFormat,
-    scale: &mut u32,
+/// What the export dialog says where the window cannot hand a file over.
+const NO_FILE_EXPORT: &str = "File export is available in the desktop app.";
+
+/// The parts of the export dialog `export` draws, borrowed from `Dialog::Export`.
+struct ExportView<'a> {
+    format: &'a mut ExportFormat,
+    scale: &'a mut u32,
     frame_px: (u32, u32),
-    preview: &mut ExportPreview,
-    gif: &mut GifExportDialog,
-    text: &mut TextExportDialog,
-) -> Option<Answer> {
+    preview: &'a mut ExportPreview,
+    gif: &'a mut GifExportDialog,
+    text: &'a mut TextExportDialog,
+    saves_files: bool,
+}
+
+fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
+    let ExportView {
+        format,
+        scale,
+        frame_px,
+        preview,
+        gif,
+        text,
+        saves_files,
+    } = view;
     ui.heading(match *format {
         ExportFormat::Png => "Export PNG",
         ExportFormat::Gif => "Export GIF",
@@ -278,7 +311,7 @@ fn export(
     let can_export = match *format {
         ExportFormat::Text => {
             text.show(ui);
-            text.can_save()
+            text.is_ready()
         }
         ExportFormat::Png | ExportFormat::Gif => {
             number(ui, "Scale", scale, MAX_SCALE);
@@ -289,7 +322,7 @@ fn export(
             ui.weak(format!("{width} × {height} pixels"));
             if *format == ExportFormat::Gif {
                 gif.show(ui, *scale);
-                gif.can_save()
+                gif.is_ready()
             } else {
                 preview.show(ui, *scale);
                 let fits = width * height <= asciitect_render::MAX_PIXELS;
@@ -300,9 +333,12 @@ fn export(
             }
         }
     };
+    if !saves_files {
+        ui.label(NO_FILE_EXPORT);
+    }
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(can_export, egui::Button::new("Export"))
+            .add_enabled(can_export && saves_files, egui::Button::new("Export"))
             .clicked()
         {
             match *format {
@@ -489,11 +525,37 @@ mod tests {
                 scale: 4,
                 looping: true,
             },
+            saves_files,
         );
         if let Dialog::Export { gif, .. } = &mut dialog {
             gif.set_pilot(Pilot::InFrame { budget: 1 });
-            gif.set_saves_files(saves_files);
         }
+        Harness::builder()
+            .with_size(egui::vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui, dialog: &mut Dialog| {
+                    show(ui.ctx(), dialog);
+                },
+                dialog,
+            )
+    }
+
+    /// The export dialog on `format`, in a window that saves files or not.
+    fn export_page(
+        doc: &Document,
+        format: ExportFormat,
+        saves_files: bool,
+    ) -> Harness<'static, Dialog> {
+        let dialog = Dialog::export_with(
+            doc,
+            0,
+            ExportSettings {
+                format,
+                scale: 1,
+                looping: true,
+            },
+            saves_files,
+        );
         Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
             .build_ui_state(
@@ -546,7 +608,7 @@ mod tests {
         page.step();
         assert!(page.query_by_label_contains(" bytes").is_some());
         assert!(page.query_by_label(SENTENCE).is_some(), "when ready");
-        assert!(!gif(&page).can_save() && export_is_greyed(&page));
+        assert!(gif(&page).is_ready() && export_is_greyed(&page));
         // Failed: the error and the sentence, Export greyed.
         let mut page = gif_page(&too_many_colors(), false);
         for _ in 0..60 {
@@ -568,7 +630,7 @@ mod tests {
         until(&mut page, |gif| gif.prepared_bytes().is_some());
         page.step();
         assert!(page.query_by_label(SENTENCE).is_none());
-        assert!(gif(&page).can_save() && !export_is_greyed(&page));
+        assert!(gif(&page).is_ready() && !export_is_greyed(&page));
         let mut page = gif_page(&too_many_colors(), true);
         for _ in 0..60 {
             if page.query_by_label_contains("too many colors").is_some() {
@@ -579,5 +641,17 @@ mod tests {
         assert!(page.query_by_label_contains("too many colors").is_some());
         assert!(page.query_by_label(SENTENCE).is_none());
         assert!(export_is_greyed(&page));
+    }
+
+    #[test]
+    fn the_png_and_the_text_wait_for_a_window_that_saves_files_like_the_gif() {
+        for format in [ExportFormat::Png, ExportFormat::Text] {
+            let page = export_page(&animation(), format, false);
+            assert!(page.query_by_label(SENTENCE).is_some(), "{format:?}");
+            assert!(export_is_greyed(&page), "{format:?}");
+            let page = export_page(&animation(), format, true);
+            assert!(page.query_by_label(SENTENCE).is_none(), "{format:?}");
+            assert!(!export_is_greyed(&page), "{format:?}");
+        }
     }
 }

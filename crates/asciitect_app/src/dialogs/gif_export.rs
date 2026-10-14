@@ -28,8 +28,6 @@ pub struct GifExportDialog {
     /// whole frame.
     just_changed: bool,
     pilot: Pilot,
-    /// Whether the window can hand the file over; it says so when it opens the dialog.
-    saves_files: bool,
     /// How many preparations were started, for the tests.
     #[cfg(test)]
     started: usize,
@@ -203,7 +201,6 @@ impl GifExportDialog {
             retiring: None,
             just_changed: false,
             pilot: Pilot::default(),
-            saves_files: false,
             #[cfg(test)]
             started: 0,
             #[cfg(test)]
@@ -226,11 +223,6 @@ impl GifExportDialog {
         self.pilot = pilot;
     }
 
-    /// Says whether the file can be handed over (written, or downloaded).
-    pub(super) fn set_saves_files(&mut self, saves_files: bool) {
-        self.saves_files = saves_files;
-    }
-
     pub fn prepared_bytes(&self) -> Option<&[u8]> {
         self.ready.as_ref().map(|ready| ready.bytes.as_ref())
     }
@@ -239,10 +231,9 @@ impl GifExportDialog {
         self.ready.as_ref().map(|ready| ready.bytes.clone())
     }
 
-    /// The Export button is enabled once the preview is ready, where the file can be handed
-    /// over.
-    pub(super) fn can_save(&self) -> bool {
-        self.ready.is_some() && self.saves_files
+    /// Whether the animation is prepared and there are bytes to hand over.
+    pub(super) fn is_ready(&self) -> bool {
+        self.ready.is_some()
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, scale: u32) {
@@ -273,9 +264,6 @@ impl GifExportDialog {
             // A preparation is wanted but none runs yet: the settings are still moving, or the
             // worker of the previous ones has not ended. There is no count to give.
             ui.label("Preparing GIF…");
-        }
-        if !self.saves_files {
-            ui.label("File export is available in the desktop app.");
         }
     }
 
