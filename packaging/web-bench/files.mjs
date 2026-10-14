@@ -88,6 +88,25 @@ const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 99 },
 };
 
+/**
+ * Counts every way a page can read the content of a file or Blob: Blob.prototype.arrayBuffer, text,
+ * bytes and stream (the web layer calls arrayBuffer; the others are there so that a change of its way of
+ * reading is still seen) and the FileReader methods. Each read is noted with the name and size of what it
+ * read. It watches the browser's own entry points; nothing in the program exists for it.
+ */
+const READS = `(() => {
+  window.__reads = [];
+  const note = (kind, blob) => window.__reads.push({ kind, name: blob && blob.name ? blob.name : '', size: blob && typeof blob.size === 'number' ? blob.size : -1 });
+  for (const n of ['arrayBuffer', 'text', 'bytes', 'stream']) {
+    const original = Blob.prototype[n];
+    if (original) Blob.prototype[n] = function (...args) { note(n, this); return original.apply(this, args); };
+  }
+  for (const n of ['readAsArrayBuffer', 'readAsText', 'readAsDataURL', 'readAsBinaryString']) {
+    const original = FileReader.prototype[n];
+    if (original) FileReader.prototype[n] = function (...args) { note(n, args[0]); return original.apply(this, args); };
+  }
+})()`;
+
 export async function fileScenarios(kit) {
   const { scenario, check, noisy, press, letter, titleBecomes, waitState, stroke, main, CTRL, cli } = kit;
   const folders = [];
@@ -665,8 +684,10 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
-  await fileScenario('a font above 16 MiB is refused as soon as it is chosen, one of 16 MiB is converted', {}, async (page) => {
+  await fileScenario('a font above 16 MiB is refused as soon as it is chosen, one of 16 MiB is converted', { inject: [READS] }, async (page) => {
     const { b } = page;
+    /** What the page has read of the files called font.ttf, as "method:size". */
+    const readOfFont = async () => b.eval(`window.__reads.filter((r) => r.name === 'font.ttf').map((r) => r.kind + ':' + r.size)`);
     await fixedWindow(b);
     const LIMIT = 16 * 1024 * 1024;
     const font = readFileSync(OUTLINE_FONT);
@@ -684,22 +705,26 @@ export async function fileScenarios(kit) {
     check('Import TTF / OTF opens the chooser for outline fonts', await page.choose(file, () => focus.press('Import TTF / OTF')) && /ttf/i.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
     const refused = await still(b);
     check('a font of 16 MiB and one byte is refused (the picture changes)', apart(refused, before));
+    check('the page refused it before reading it (no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is the page's own, made before the file is read: the words are those of a file far
     // above any limit (the importer, which would read it, words its refusal differently).
     writeFileSync(file, Buffer.alloc(65 * 1024 * 1024));
     check('the chooser opens again', await page.choose(file, () => focus.press('Import TTF / OTF')), String(page.chooser.length));
     const refusedFar = await still(b);
     check('a font of 65 MiB gets the same words as one of 16 MiB and one byte (so the limit is 16 MiB, not 64)', within(refused, refusedFar) && within(refusedFar, refused));
+    check('the page refused it before reading it too (still no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is not a broken import: the same font, whole, is converted.
     copyFileSync(OUTLINE_FONT, file);
     check('the chooser opens a third time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
     const converted = await still(b, 1000, 60000);
     check('the font itself is converted (the picture comes to rest on a new window)', apart(converted, refused) && apart(converted, before));
+    check('the page read exactly that font (the counter sees reads)', JSON.stringify(await readOfFont()) === JSON.stringify([`arrayBuffer:${font.length}`]), JSON.stringify(await readOfFont()));
     // And at the limit exactly it is still taken.
     padded(LIMIT);
     check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
     const atLimit = await still(b, 1000, 60000);
     check('the same font padded to exactly 16 MiB is converted just the same', within(atLimit, converted) && within(converted, atLimit), 'same window, same name, same preview');
+    check('the page read it whole, since it is not above the limit', (await readOfFont()).includes(`arrayBuffer:${LIMIT}`), JSON.stringify(await readOfFont()));
     rmSync(file, { force: true });
     silent(b);
   });
