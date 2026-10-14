@@ -12,7 +12,7 @@ use crate::job::{Job, Progress, Step};
 
 mod components;
 mod outline;
-use components::{Components, Known};
+use components::Components;
 use outline::Outline;
 
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
@@ -23,6 +23,12 @@ const MAX_RASTER_SIDE: usize = 1024;
 const MAX_RASTER_PIXELS: usize = 64 * 1024 * 1024;
 const MAX_OUTLINE_COMMANDS: usize = 8192;
 const MAX_TOTAL_COMMANDS: usize = 4 * 1024 * 1024;
+// The parser's walk through a TrueType glyph, in glyphs visited, component records and points
+// read (see `components`). An ordinary glyph walks about one unit per outline command, twice
+// that with many curves, plus its components: four times the command limits only refuses what
+// they would let through.
+const MAX_GLYPH_WALK: usize = 4 * MAX_OUTLINE_COMMANDS;
+const MAX_TOTAL_WALK: usize = 4 * MAX_TOTAL_COMMANDS;
 const MAX_CMAP_TABLES: u16 = 64;
 
 /// How an outline font is converted.
@@ -147,7 +153,6 @@ struct Draw {
     next: usize,
     font: Font,
     budget: Budget,
-    known: Known,
     scale: f32,
     baseline: f32,
 }
@@ -249,8 +254,8 @@ impl FontImportJob {
                     budget: Budget {
                         pixels: MAX_RASTER_PIXELS,
                         commands: MAX_TOTAL_COMMANDS,
+                        walk: MAX_TOTAL_WALK,
                     },
-                    known: Known::new(),
                     scale,
                     baseline,
                 }));
@@ -272,7 +277,6 @@ impl FontImportJob {
                         draw.baseline,
                         options,
                         &mut draw.budget,
-                        &mut draw.known,
                     )?;
                     draw.font
                         .insert(GlyphId(ch as u32), Some(ch), bits)
@@ -341,6 +345,7 @@ fn check_output_budget(count: usize, options: ImportOptions) -> Result<(), Impor
 struct Budget {
     pixels: usize,
     commands: usize,
+    walk: usize,
 }
 
 fn rasterize(
@@ -350,18 +355,17 @@ fn rasterize(
     baseline: f32,
     options: ImportOptions,
     budget: &mut Budget,
-    known: &mut Known,
 ) -> Result<Vec<bool>, ImportError> {
     let mut bits = vec![false; (options.cell_w * options.cell_h) as usize];
-    // Each component the parser will visit counts as an outline command, before it visits them.
+    // The parser's walk is priced before it is made.
     if let Some(components) = Components::new(source) {
-        let references = components.references(id, MAX_OUTLINE_COMMANDS, known);
-        if references > MAX_OUTLINE_COMMANDS {
+        let walk = components.cost(id, MAX_GLYPH_WALK);
+        if walk > MAX_GLYPH_WALK {
             return Err(ImportError::ResourceLimit);
         }
-        budget.commands = budget
-            .commands
-            .checked_sub(references)
+        budget.walk = budget
+            .walk
+            .checked_sub(walk)
             .ok_or(ImportError::ResourceLimit)?;
     }
     let mut outline = Outline::default();

@@ -1,42 +1,46 @@
-//! ROLE: Count the glyphs the parser visits to outline a composite glyph, before it does.
+//! ROLE: Price the walk ttf-parser makes to outline a glyph, before it makes it.
 //! WHY: ttf-parser bounds composite glyphs by nesting depth only. A tiny font whose
-//! components point many times at the same glyphs costs fanout^depth visits, and leaves
-//! without contours emit no outline command that the command budget would notice.
+//! components point many times at the same glyphs costs fanout^depth glyph visits, and
+//! leaves without contours, or components naming no glyph, emit no outline command that the
+//! command budget would notice.
 
 use std::collections::HashMap;
 use std::num::NonZeroU16;
 
-use ttf_parser::{Face, GlyphId, Tag, loca};
+use ttf_parser::{Face, GlyphId, loca};
 
 /// The nesting depth at which ttf-parser gives up on a composite glyph (its `MAX_COMPONENTS`).
 const MAX_DEPTH: u8 = 32;
 
-/// Visit counts already known, by glyph and nesting depth. They only depend on the font, so
-/// one map serves a whole import.
-pub(super) type Known = HashMap<(u16, u8), usize>;
-
-/// The `glyf` and `loca` tables, read the way ttf-parser reads them.
+/// The `glyf` and `loca` tables, found and read the way ttf-parser finds and reads them.
 pub(super) struct Components<'a> {
     loca: loca::Table<'a>,
     glyf: &'a [u8],
 }
 
+/// The work of one glyph visit and of everything below it, and whether the parser gives up on
+/// the whole outline there.
+#[derive(Clone, Copy)]
+struct Walk {
+    cost: usize,
+    aborted: bool,
+}
+
 impl<'a> Components<'a> {
     /// `None` for a font without TrueType outlines, which has no composite glyphs.
     pub(super) fn new(face: &Face<'a>) -> Option<Self> {
-        let raw = face.raw_face();
         let glyphs = NonZeroU16::new(face.number_of_glyphs())?;
         let format = face.tables().head.index_to_location_format;
-        let loca = loca::Table::parse(glyphs, format, raw.table(Tag::from_bytes(b"loca"))?)?;
-        let glyf = raw.table(Tag::from_bytes(b"glyf"))?;
+        let loca = loca::Table::parse(glyphs, format, table(face, b"loca")?)?;
+        let glyf = table(face, b"glyf")?;
         Some(Self { loca, glyf })
     }
 
-    /// How many component glyphs outlining `id` visits, counted no further than just above
-    /// `limit`: the work the parser does besides reading `id` itself.
-    pub(super) fn references(&self, id: GlyphId, limit: usize, known: &mut Known) -> usize {
+    /// The work of outlining `id`: one unit per glyph visited, per component record read and
+    /// per point of a simple glyph, counted no further than just above `limit`.
+    pub(super) fn cost(&self, id: GlyphId, limit: usize) -> usize {
         match self.data(id) {
-            Some(data) => self.visits(data, 0, limit, known) - 1,
+            Some(data) => self.walk(data, 0, limit, &mut HashMap::new()).cost,
             None => 0,
         }
     }
@@ -45,18 +49,47 @@ impl<'a> Components<'a> {
         self.glyf.get(self.loca.glyph_range(id)?)
     }
 
-    /// Glyphs visited from the glyph `data` at `depth`, itself included, in the order and with
-    /// the stops of ttf-parser's `outline_impl` and `CompositeGlyphIter`. Stops counting once
-    /// above `limit`.
-    fn visits(&self, data: &[u8], depth: u8, limit: usize, known: &mut Known) -> usize {
-        let mut total = 1;
-        let composite = data
-            .get(..2)
-            .is_some_and(|contours| i16::from_be_bytes([contours[0], contours[1]]) < 0);
-        if depth >= MAX_DEPTH || !composite {
-            return total;
+    /// The walk from the glyph `data` at `depth`, with the stops of ttf-parser's `outline_impl`
+    /// and `CompositeGlyphIter`: it gives up at its depth limit and on a glyph too short to
+    /// read, and drops a component it cannot read whole with everything after it. A simple
+    /// glyph it cannot parse is counted in full, an overestimate. `known` keeps the walks
+    /// already priced, by glyph and depth.
+    fn walk(
+        &self,
+        data: &[u8],
+        depth: u8,
+        limit: usize,
+        known: &mut HashMap<(u16, u8), Walk>,
+    ) -> Walk {
+        let abort = Walk {
+            cost: 1,
+            aborted: true,
+        };
+        let Some(&[high, low]) = data.get(..2) else {
+            return abort;
+        };
+        if depth >= MAX_DEPTH {
+            return abort;
         }
-        let mut rest = data.get(10..).unwrap_or_default();
+        let contours = i16::from_be_bytes([high, low]);
+        if contours >= 0 {
+            // The points of a simple glyph: the end of its last contour, plus one.
+            let last = 10 + 2 * usize::from(contours.unsigned_abs()).saturating_sub(1);
+            let points = match data.get(last..last + 2) {
+                Some(&[high, low]) if contours > 0 => {
+                    usize::from(u16::from_be_bytes([high, low])) + 1
+                }
+                _ => 0,
+            };
+            return Walk {
+                cost: 1 + points,
+                aborted: false,
+            };
+        }
+        let Some(mut rest) = data.get(10..) else {
+            return abort;
+        };
+        let mut cost = 1;
         while let [f0, f1, g0, g1, tail @ ..] = rest {
             let flags = u16::from_be_bytes([*f0, *f1]);
             let child = u16::from_be_bytes([*g0, *g1]);
@@ -78,28 +111,60 @@ impl<'a> Components<'a> {
             let Some(tail) = tail.get(arguments + transform..) else {
                 break;
             };
+            cost += 1;
             if let Some(child_data) = self.data(GlyphId(child)) {
                 let key = (child, depth + 1);
-                let count = match known.get(&key) {
-                    Some(&count) => count,
+                let below = match known.get(&key) {
+                    Some(&below) => below,
                     None => {
-                        let count = self.visits(child_data, depth + 1, limit, known);
-                        known.insert(key, count);
-                        count
+                        let below = self.walk(child_data, depth + 1, limit, known);
+                        known.insert(key, below);
+                        below
                     }
                 };
-                total += count;
-                if total > limit {
-                    return total;
+                cost += below.cost;
+                if below.aborted {
+                    return Walk {
+                        cost,
+                        aborted: true,
+                    };
                 }
+            }
+            if cost > limit {
+                // Stopped early: the real walk costs at least this.
+                return Walk {
+                    cost,
+                    aborted: false,
+                };
             }
             if flags & 0x0020 == 0 {
                 break;
             }
             rest = tail;
         }
-        total
+        Walk {
+            cost,
+            aborted: false,
+        }
     }
+}
+
+/// The table ttf-parser's `Face` keeps for `tag`: the last record with that tag wins, and one
+/// whose end overflows is skipped.
+fn table<'a>(face: &Face<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let raw = face.raw_face();
+    let mut found = None;
+    for record in raw.table_records {
+        if record.tag.to_bytes() != *tag {
+            continue;
+        }
+        let start = record.offset as usize;
+        let Some(end) = start.checked_add(record.length as usize) else {
+            continue;
+        };
+        found = raw.data.get(start..end);
+    }
+    found
 }
 
 #[cfg(test)]
@@ -118,6 +183,11 @@ mod tests {
     /// A TrueType font of `glyphs` (glyph 0 is the missing one) where each `(character,
     /// glyph)` pair is mapped one to one.
     fn font(glyphs: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> {
+        font_listed(glyphs, map, false)
+    }
+
+    /// The same font, its table directory sorted by tag or, when `reversed`, not.
+    fn font_listed(glyphs: &[Vec<u8>], map: &[(char, u16)], reversed: bool) -> Vec<u8> {
         let count = glyphs.len() as u16;
         let mut head = Vec::new();
         for value in [0x0001_0000, 0x0001_0000, 0, 0x5F0F_3CF5] {
@@ -166,7 +236,7 @@ mod tests {
                 long(&mut cmap, value);
             }
         }
-        let tables = [
+        let mut tables = [
             (b"cmap", cmap),
             (b"glyf", glyf),
             (b"head", head),
@@ -175,6 +245,9 @@ mod tests {
             (b"loca", loca),
             (b"maxp", maxp),
         ];
+        if reversed {
+            tables.reverse();
+        }
         let mut out = Vec::new();
         long(&mut out, 0x0001_0000);
         for value in [tables.len() as u16, 0, 0, 0] {
@@ -248,17 +321,39 @@ mod tests {
     }
 
     #[test]
-    fn every_component_the_parser_visits_is_counted() {
+    fn the_walk_counts_visits_records_and_points() {
         let bytes = font(&tower(drawn(), 3, 2), &[('A', 1), ('B', 3)]);
         let face = Face::parse(&bytes, 0).unwrap();
         let components = Components::new(&face).unwrap();
-        let mut known = Known::new();
-        assert_eq!(components.references(GlyphId(1), 100, &mut known), 0);
-        assert_eq!(components.references(GlyphId(2), 100, &mut known), 3);
-        assert_eq!(components.references(GlyphId(3), 100, &mut known), 3 + 9);
+        // The triangle: one visit and three points.
+        assert_eq!(components.cost(GlyphId(1), 1000), 4);
+        // One visit, then three records that each lead to a triangle.
+        assert_eq!(components.cost(GlyphId(2), 1000), 1 + 3 * (1 + 4));
+        assert_eq!(components.cost(GlyphId(3), 1000), 1 + 3 * (1 + 16));
         // Counting stops just above the limit.
-        let mut fresh = Known::new();
-        assert!(components.references(GlyphId(3), 5, &mut fresh) > 5);
+        assert!(components.cost(GlyphId(3), 5) > 5);
+        assert_eq!(components.cost(GlyphId(0), 1000), 0, "glyph 0 has no data");
+    }
+
+    #[test]
+    fn the_tables_are_found_whatever_the_order_of_the_directory() {
+        let bytes = font_listed(&tower(empty(), 4, 10), &[('A', 11)], true);
+        assert_eq!(
+            import_ttf(&bytes, options()),
+            Err(ImportError::ResourceLimit)
+        );
+    }
+
+    #[test]
+    fn components_naming_no_glyph_still_cost_their_reading() {
+        // Glyph 1 holds 5000 records naming a glyph that does not exist; glyph 2 reads it 100
+        // times, half a million records in all.
+        let glyphs = [Vec::new(), composite(0xFFFE, 5000), composite(1, 100)];
+        let bytes = font(&glyphs, &[('A', 2)]);
+        assert_eq!(
+            import_ttf(&bytes, options()),
+            Err(ImportError::ResourceLimit)
+        );
     }
 
     #[test]
@@ -283,9 +378,10 @@ mod tests {
 
     #[test]
     fn a_glyph_that_contains_itself_imports_blank_as_before() {
-        // The parser gives up at its depth limit, and the glyph has no outline.
+        // The parser gives up on the whole outline at its depth limit, after 32 visits whatever
+        // the number of times the glyph names itself, and the glyph has no outline.
         let bytes = font(
-            &[Vec::new(), composite(1, 1), drawn()],
+            &[Vec::new(), composite(1, 2), drawn()],
             &[('A', 1), ('B', 2)],
         );
         let font = import_ttf(&bytes, options()).unwrap();
