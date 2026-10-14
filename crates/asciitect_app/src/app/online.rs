@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use super::{App, Output};
-use crate::browser::{Arrival, FileKind, MAX_FILE_BYTES, PickedFile};
+use crate::browser::{Arrival, FileKind, PickedFile};
 use crate::dialogs::{Dialog, Pending};
 use crate::editor::Editor;
 use crate::exchange::{
@@ -18,7 +18,7 @@ impl App {
     /// cancelled chooser sends nothing.
     pub(super) fn ask_for_file(&mut self, kind: FileKind) {
         if let Some(browser) = &self.browser {
-            browser.request_file(kind, MAX_FILE_BYTES);
+            browser.request_file(kind, kind.limit());
             self.awaiting = Some(kind);
         }
     }
@@ -38,14 +38,9 @@ impl App {
                     FileKind::Project => self.open_picked(file),
                     FileKind::Font | FileKind::OutlineFont => self.font_picked(kind, file),
                 },
-                Arrival::TooLarge { name, .. } => self.refuse(
-                    kind,
-                    format!(
-                        "{name}: {} exceeds the {} MiB limit.",
-                        kind.noun(),
-                        MAX_FILE_BYTES / 1024 / 1024
-                    ),
-                ),
+                Arrival::TooLarge { name, .. } => {
+                    self.refuse(kind, format!("{name}: {}", kind.too_large()))
+                }
                 Arrival::Unreadable { name, reason } => {
                     self.refuse(kind, format!("{name}: {reason}"));
                 }
@@ -101,29 +96,19 @@ impl App {
     fn refuse(&mut self, kind: FileKind, message: String) {
         match kind {
             FileKind::Project => self.fail(message),
-            FileKind::Font | FileKind::OutlineFont => {
-                if self.panels.fonts.is_open {
-                    self.panels.fonts.error(message);
-                }
-            }
+            FileKind::Font | FileKind::OutlineFont => self.panels.fonts.arrival_failed(message),
         }
     }
 
-    /// Previews the font file the person chose in the font panel. A panel that was closed
-    /// meanwhile ignores it.
+    /// Hands the font file the person chose to the font panel, which previews it.
     fn font_picked(&mut self, kind: FileKind, file: PickedFile) {
-        if !self.panels.fonts.is_open {
-            return;
-        }
         let label = std::path::Path::new(&file.name)
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
         let outline = kind == FileKind::OutlineFont;
-        if let Err(message) = self.panels.fonts.accept(label, file.bytes, outline) {
-            self.panels.fonts.error(message);
-        }
+        self.panels.fonts.arrived(label, file.bytes, outline);
     }
 
     /// What the font panel asked for, in a page: the browser's chooser for the two ways to open

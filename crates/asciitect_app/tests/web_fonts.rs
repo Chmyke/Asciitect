@@ -11,7 +11,7 @@ use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Font, GlyphId};
-use asciitect_io::{ImportOptions, import_ttf, read_font_file, write_font_file};
+use asciitect_io::{ImportOptions, MAX_IMPORT_BYTES, import_ttf, read_font_file, write_font_file};
 use common::fake_browser::FakeBrowser;
 use common::*;
 use eframe::egui::accesskit::Role;
@@ -127,7 +127,7 @@ fn import_ttf_converts_the_font_that_arrives_and_applies_it() {
     press(&mut window, "Import TTF / OTF…");
     assert_eq!(
         *browser.requests.borrow(),
-        [(FileKind::OutlineFont, MAX_FILE_BYTES)]
+        [(FileKind::OutlineFont, MAX_IMPORT_BYTES as u64)]
     );
     browser.deliver_file("Abel-Regular.ttf", abel());
     window.run();
@@ -183,15 +183,39 @@ fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() 
 }
 
 #[test]
-fn a_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
+fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_stays() {
     let (mut window, browser) = with_panel();
+    press(&mut window, "Open .asciifont…");
+    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
+    window.run();
+    window.get_by_label("1 glyphs · 2 × 2 pixels");
     press(&mut window, "Import TTF / OTF…");
+    // The desktop refuses an outline font at the importer's 16 MiB, with its own words.
     browser.deliver(Arrival::TooLarge {
         name: "huge.ttf".into(),
+        size: MAX_IMPORT_BYTES as u64 + 1,
+    });
+    window.run();
+    window.get_by_label("huge.ttf: Font file exceeds the 16 MiB limit.");
+    window.get_by_label("tiny");
+    window.get_by_label("1 glyphs · 2 × 2 pixels");
+    assert!(
+        !apply_is_greyed(&window),
+        "the font shown can still be applied"
+    );
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_bitmap_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Open .asciifont…");
+    browser.deliver(Arrival::TooLarge {
+        name: "big.asciifont".into(),
         size: MAX_FILE_BYTES + 1,
     });
     window.run();
-    window.get_by_label("huge.ttf: Font file exceeds the 64 MiB limit.");
+    window.get_by_label("big.asciifont: Font file exceeds the 64 MiB limit.");
     press(&mut window, "Open .asciifont…");
     browser.deliver(Arrival::Unreadable {
         name: "gone.asciifont".into(),
@@ -200,22 +224,6 @@ fn a_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
     window.run();
     window.get_by_label("gone.asciifont: the file could not be read");
     assert!(window.state().dialog.is_none());
-}
-
-#[test]
-fn a_font_that_arrives_after_the_panel_closed_is_ignored() {
-    let (mut window, browser) = with_panel();
-    press(&mut window, "Open .asciifont…");
-    press(&mut window, "Cancel");
-    assert!(!window.state().panels.fonts.is_open);
-    let before = window.state().editor.session.doc().clone();
-    browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
-    window.run();
-    assert_eq!(window.state().editor.session.doc(), &before);
-    assert!(window.state().dialog.is_none());
-    window.get_by_label("Fonts…").click();
-    window.run();
-    window.get_by_label("Document font");
 }
 
 #[test]

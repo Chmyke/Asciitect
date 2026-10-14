@@ -40,6 +40,26 @@ impl FileKind {
             Self::Font | Self::OutlineFont => "Font file",
         }
     }
+
+    /// The biggest file of this kind the editor takes, in bytes: a bigger one is refused before it
+    /// is read. An outline font is held to what the importer accepts, the others to
+    /// `MAX_FILE_BYTES`.
+    pub fn limit(self) -> u64 {
+        match self {
+            Self::Project | Self::Font => MAX_FILE_BYTES,
+            Self::OutlineFont => asciitect_io::MAX_IMPORT_BYTES as u64,
+        }
+    }
+
+    /// The refusal of a file bigger than `limit()`, as the desktop words it; a message about a
+    /// named file puts the name and ": " before it.
+    pub fn too_large(self) -> String {
+        format!(
+            "{} exceeds the {} MiB limit.",
+            self.noun(),
+            self.limit() / 1024 / 1024
+        )
+    }
 }
 
 /// A file the person chose, read whole.
@@ -120,6 +140,29 @@ mod tests {
         assert_eq!(FileKind::Project.noun(), "Project file");
         assert_eq!(FileKind::Font.noun(), "Font file");
         assert_eq!(FileKind::OutlineFont.noun(), "Font file");
+    }
+
+    #[test]
+    fn an_outline_font_is_held_to_what_the_importer_takes_and_the_refusal_says_so() {
+        assert_eq!(FileKind::Project.limit(), MAX_FILE_BYTES);
+        assert_eq!(FileKind::Font.limit(), MAX_FILE_BYTES);
+        assert_eq!(FileKind::OutlineFont.limit(), 16 * 1024 * 1024);
+        assert_eq!(
+            FileKind::OutlineFont.limit(),
+            asciitect_io::MAX_IMPORT_BYTES as u64
+        );
+        assert_eq!(
+            FileKind::OutlineFont.too_large(),
+            "Font file exceeds the 16 MiB limit."
+        );
+        assert_eq!(
+            FileKind::Font.too_large(),
+            "Font file exceeds the 64 MiB limit."
+        );
+        assert_eq!(
+            FileKind::Project.too_large(),
+            "Project file exceeds the 64 MiB limit."
+        );
     }
 
     #[test]

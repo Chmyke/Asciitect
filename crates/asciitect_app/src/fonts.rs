@@ -6,6 +6,8 @@ use asciitect_core::Font;
 use asciitect_io::{FontImportJob, ImportOptions, builtin_fonts};
 use eframe::egui::{self, Ui, vec2};
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::browser::FileKind;
 use crate::{
     editor::Editor,
     glyphs::{self, GlyphSheet},
@@ -266,9 +268,30 @@ impl FontPanel {
         self.message = Some(message);
     }
 
+    /// A font file the browser handed over, read whole: previewed as `accept` does, and a file that
+    /// is not a font says why in the panel. A panel that was closed meanwhile drops it without a
+    /// word: the person left it, and the next `open` starts afresh.
+    pub fn arrived(&mut self, label: String, bytes: Vec<u8>, outline: bool) {
+        if !self.is_open {
+            return;
+        }
+        if let Err(message) = self.accept(label, bytes, outline) {
+            self.error(message);
+        }
+    }
+
+    /// The browser could not hand over the font file asked for (too big, unreadable): said in the
+    /// panel. A panel that was closed meanwhile drops it without a word, as `arrived` does.
+    pub fn arrival_failed(&mut self, message: String) {
+        if self.is_open {
+            self.error(message);
+        }
+    }
+
     /// Shows a font file that was read whole: the font itself for an `.asciifont`, the start of a
     /// conversion with the panel's settings for an outline font. `label` names the preview. A
-    /// file that is not a font leaves the preview as it was. The panel must be open.
+    /// file that is not a font leaves the preview as it was. It does not look at whether the panel
+    /// is open: what comes from outside goes through `arrived`, which does.
     pub fn accept(&mut self, label: String, bytes: Vec<u8>, outline: bool) -> Result<(), String> {
         if outline {
             self.import(label, Arc::from(bytes));
@@ -414,13 +437,13 @@ impl FontPanel {
     }
 
     pub fn load(&mut self, path: &std::path::Path, outline: bool) -> Result<(), String> {
-        let limit = if outline {
-            asciitect_io::MAX_IMPORT_BYTES as u64
+        let kind = if outline {
+            FileKind::OutlineFont
         } else {
-            64 * 1024 * 1024
+            FileKind::Font
         };
         let bytes =
-            read_bounded(path, limit).map_err(|error| format!("{}: {error}", path.display()))?;
+            read_bounded(path, kind).map_err(|error| format!("{}: {error}", path.display()))?;
         let label = path
             .file_stem()
             .unwrap_or_default()
@@ -431,20 +454,20 @@ impl FontPanel {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, String> {
+fn read_bounded(path: &std::path::Path, kind: FileKind) -> Result<Vec<u8>, String> {
+    read_up_to(path, kind.limit())?.ok_or_else(|| kind.too_large())
+}
+
+/// The bytes of the file at `path`, or `None` when it holds more than `limit`.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     file.take(limit + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > limit {
-        return Err(format!(
-            "Font file exceeds the {} MiB limit.",
-            limit / 1024 / 1024
-        ));
-    }
-    Ok(bytes)
+    Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -529,7 +552,11 @@ mod tests {
         };
         assert!(panel.load(&path, false).is_err());
         assert_eq!(panel.preview, Some(font));
-        assert!(read_bounded(&path, 2).is_err());
+        assert_eq!(read_up_to(&path, 2), Ok(None));
+        assert_eq!(
+            read_up_to(&path, 10).map(|bytes| bytes.map(|b| b.len())),
+            Ok(Some(10))
+        );
     }
 
     fn abel() -> Arc<[u8]> {
@@ -785,5 +812,40 @@ mod tests {
             assert_eq!(from_bytes, from_disk);
             assert_eq!(panel.preview, Some(font.clone()));
         }
+    }
+
+    #[test]
+    fn what_arrives_for_a_closed_panel_is_dropped_without_a_word_and_for_an_open_one_is_taken() {
+        let font = asciitect_io::default_font();
+        let mut panel = FontPanel {
+            preview: Some(font.clone()),
+            message: Some("earlier".into()),
+            ..Default::default()
+        };
+        assert!(!panel.is_open);
+        panel.arrived("Abel".into(), abel().to_vec(), true);
+        panel.arrived("junk".into(), b"not a font".to_vec(), false);
+        panel.arrival_failed("huge.ttf: Font file exceeds the 16 MiB limit.".into());
+        assert!(!panel.busy(), "no conversion was started");
+        assert_eq!(panel.preview, Some(font.clone()));
+        assert_eq!(panel.message.as_deref(), Some("earlier"));
+        assert_eq!(panel.label, FontPanel::default().label);
+        // The same calls on an open panel are taken.
+        panel.is_open = true;
+        panel.arrival_failed("huge.ttf: Font file exceeds the 16 MiB limit.".into());
+        assert_eq!(
+            panel.message.as_deref(),
+            Some("huge.ttf: Font file exceeds the 16 MiB limit.")
+        );
+        panel.arrived("junk".into(), b"not a font".to_vec(), false);
+        assert_eq!(
+            panel.preview,
+            Some(font),
+            "a file that is no font changes nothing"
+        );
+        assert!(panel.message.is_some());
+        panel.arrived("Abel".into(), abel().to_vec(), true);
+        assert!(panel.busy());
+        assert_eq!(panel.label, "Abel");
     }
 }
