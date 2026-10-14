@@ -169,6 +169,39 @@ fn local_palettes_preserve_more_than_256_colors_across_the_animation() {
 }
 
 #[test]
+fn an_opaque_image_of_256_colors_exports_beside_an_image_with_transparency() {
+    // Each image fits a table of its own: the first needs no transparent entry.
+    let mut doc = Document::new(256, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(100);
+    doc.palette = Palette::from_colors(
+        (0..512u16)
+            .map(|n| Rgb::new((n >> 8) as u8, n as u8, 0))
+            .collect(),
+    );
+    for frame in 0..2 {
+        for x in 0..256 {
+            let bg = (frame == 0 || x > 0).then_some(ColorId(frame as u32 * 256 + x as u32));
+            doc.cel_mut(0, frame)
+                .unwrap()
+                .set(x, 0, Cell { ink: None, bg });
+        }
+    }
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    for frame in [0, 1, 0] {
+        assert!(playback.advance().unwrap());
+        assert_eq!(playback.image(), &render_frame(&doc, frame, 1).unwrap());
+    }
+}
+
+#[test]
 fn identical_images_merge_and_long_delays_survive_block_splitting() {
     let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
     doc.add_frame(700_000);

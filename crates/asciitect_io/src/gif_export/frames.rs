@@ -27,7 +27,15 @@ pub(super) fn write(
     let colors = match global {
         Some(colors) => colors,
         None => {
-            local = Colors::for_image(image, transparent)?;
+            // An image without a transparent pixel needs no entry for it, and may use all 256.
+            let needs_transparency = transparent
+                && image
+                    .rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] == 0);
+            local = Colors::for_image(image, needs_transparency)?;
             &local
         }
     };
