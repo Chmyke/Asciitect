@@ -15,8 +15,11 @@ mod outline;
 use components::Components;
 use outline::Outline;
 
+/// Largest font file an import accepts, in bytes (16 MiB).
 pub const MAX_IMPORT_BYTES: usize = 16 * 1024 * 1024;
+/// Most characters one import may produce.
 pub const MAX_IMPORT_GLYPHS: usize = 65_536;
+/// Largest `ImportOptions::pixel_height` accepted.
 pub const MAX_PIXEL_HEIGHT: f32 = 256.0;
 const MAX_OUTPUT_PIXELS: usize = 64 * 1024 * 1024;
 const MAX_RASTER_SIDE: usize = 1024;
@@ -34,7 +37,9 @@ const MAX_CMAP_TABLES: u16 = 64;
 /// How an outline font is converted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImportOptions {
+    /// Cell width, in pixels: 1 to `MAX_CELL_SIZE`.
     pub cell_w: u32,
+    /// Cell height, in pixels: 1 to `MAX_CELL_SIZE`.
     pub cell_h: u32,
     /// Pixels per em. Glyphs outside the selected cell are clipped.
     pub pixel_height: f32,
@@ -55,13 +60,21 @@ impl Default for ImportOptions {
     }
 }
 
+/// Why a font import failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportError {
+    /// A cell side is outside 1 to `MAX_CELL_SIZE`, the pixel height is not finite or not above 0
+    /// and at most `MAX_PIXEL_HEIGHT`, or the threshold is 0.
     InvalidOptions,
+    /// The file is larger than `MAX_IMPORT_BYTES`.
     FileTooLarge,
+    /// The file is not an outline font this importer can read, or it is malformed.
     InvalidFont,
+    /// The font maps no non-control Unicode character.
     NoCharacters,
+    /// The font maps more than `MAX_IMPORT_GLYPHS` characters.
     TooManyGlyphs,
+    /// The import would exceed one of its resource limits, which the message lists.
     ResourceLimit,
 }
 

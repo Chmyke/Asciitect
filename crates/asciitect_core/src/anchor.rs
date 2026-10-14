@@ -3,24 +3,31 @@
 /// A position along one axis.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
+    /// Left or top edge.
     Start,
+    /// Middle.
     #[default]
     Center,
+    /// Right or bottom edge.
     End,
 }
 
 /// The part of the drawing that does not move: one of nine positions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Anchor {
+    /// Horizontal position.
     pub h: Align,
+    /// Vertical position.
     pub v: Align,
 }
 
 impl Anchor {
+    /// Keeps the middle of the drawing in place; also the default.
     pub const CENTER: Anchor = Anchor {
         h: Align::Center,
         v: Align::Center,
     };
+    /// Keeps the top-left corner in place, so the canvas grows or shrinks on the right and bottom.
     pub const TOP_LEFT: Anchor = Anchor {
         h: Align::Start,
         v: Align::Start,

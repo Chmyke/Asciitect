@@ -10,6 +10,7 @@ pub fn write_font_file(font: &Font) -> String {
     out
 }
 
+/// Parses a standalone `.asciifont` file, the format `write_font_file` writes.
 pub fn read_font_file(text: &str) -> Result<Font, FormatError> {
     let mut lines = Lines::new(text);
     header(&mut lines, "asciifont", "font")?;

@@ -49,6 +49,7 @@ impl PreparedSave {
         Err(io::Error::other("could not allocate a temporary file"))
     }
 
+    /// Replaces the target with the written file.
     pub fn commit(self) -> io::Result<()> {
         fs::rename(&self.temporary, &self.target)
     }
@@ -66,10 +67,12 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// A recovery folder at `dir`; nothing is created before a backup is written or claimed.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
+    /// Writes the backup `name` atomically; names use letters, digits, `-` and `_`.
     pub fn store(&self, name: &str, text: &str) -> io::Result<()> {
         self.prepare(name, text)?.commit()
     }

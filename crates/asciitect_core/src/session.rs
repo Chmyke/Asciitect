@@ -17,27 +17,40 @@ use crate::{
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
 const POINTER_LIMIT: i32 = 4096;
 
+/// What a pointer gesture does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    /// Paints the brush along the drag.
     Pencil,
+    /// Empties the cells along the drag.
     Eraser,
+    /// Paints a straight line from press to release.
     Line,
+    /// Paints the outline of a rectangle from press to release.
     Rect,
+    /// Paints the brush over the identical cells connected by their sides to the pressed one.
     Fill,
+    /// Takes the pressed cell's glyph and colors into the brush; an empty cell changes nothing.
     Picker,
+    /// Drags out a selection, or moves the selection when the press is inside it.
     Select,
+    /// Puts the text cursor on the pressed cell.
     Text,
 }
 
 /// What the painting tools write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Brush {
+    /// `None` paints no glyph, only the background.
     pub glyph: Option<GlyphId>,
+    /// The color of the glyph.
     pub fg: ColorId,
+    /// `None` paints a transparent background.
     pub bg: Option<ColorId>,
 }
 
 impl Brush {
+    /// The cell this brush paints.
     pub fn cell(self) -> Cell {
         Cell {
             ink: self.glyph.map(|glyph| Ink { glyph, fg: self.fg }),
@@ -116,6 +129,7 @@ pub struct StateId {
 pub struct Session {
     doc: Document,
     history: History,
+    /// The active tool; a gesture already started keeps the tool it began with.
     pub tool: Tool,
     /// Colors written here directly lose to a pending free color: use `set_brush_color`.
     pub brush: Brush,
@@ -146,6 +160,8 @@ fn clamp(x: i32, y: i32) -> (i32, i32) {
 }
 
 impl Session {
+    /// Starts editing `doc` with the pencil on the first layer and frame; the brush prefers white
+    /// ink and the `#` glyph.
     pub fn new(mut doc: Document) -> Self {
         let white = Rgb::new(255, 255, 255);
         let fg = match doc.palette.find(white) {
@@ -184,10 +200,12 @@ impl Session {
         }
     }
 
+    /// The document being edited.
     pub fn doc(&self) -> &Document {
         &self.doc
     }
 
+    /// Ends the session and returns the document, keeping a palette color being adjusted.
     pub fn into_document(mut self) -> Document {
         self.finish_glyph_stroke();
         self.finish_palette_edit();
@@ -199,6 +217,7 @@ impl Session {
         self.revision
     }
 
+    /// The current document state, to compare with the state last saved.
     pub fn state_id(&self) -> StateId {
         StateId {
             history: self.history.state_id(),
@@ -211,14 +230,17 @@ impl Session {
         self.history.retained_bytes()
     }
 
+    /// Index of the layer being edited.
     pub fn layer(&self) -> usize {
         self.layer
     }
 
+    /// Index of the frame being edited.
     pub fn frame(&self) -> usize {
         self.frame
     }
 
+    /// Makes `layer` the edited layer; returns false, changing nothing, if there is no such layer.
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
@@ -228,6 +250,7 @@ impl Session {
         valid
     }
 
+    /// Makes `frame` the edited frame; returns false, changing nothing, if there is no such frame.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
@@ -238,6 +261,7 @@ impl Session {
         valid
     }
 
+    /// Starts a gesture of the active tool at cell (`x`, `y`), which may lie outside the canvas.
     pub fn pointer_down(&mut self, x: i32, y: i32) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();
@@ -298,6 +322,7 @@ impl Session {
         }
     }
 
+    /// Continues the gesture to cell (`x`, `y`); does nothing without a gesture in progress.
     pub fn pointer_drag(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
         let Some(drag) = self.drag.as_mut() else {
@@ -331,6 +356,8 @@ impl Session {
         false
     }
 
+    /// Ends the gesture at cell (`x`, `y`), painting a pending line or rectangle, or finishing a
+    /// selection or its move.
     pub fn pointer_up(&mut self, x: i32, y: i32) {
         let point = clamp(x, y);
         let Some(drag) = self.drag.take() else {
@@ -367,14 +394,17 @@ impl Session {
         }
     }
 
+    /// Whether `undo` has something to revert, a floating selection included.
     pub fn can_undo(&self) -> bool {
         self.has_floating_selection() || self.history.can_undo()
     }
 
+    /// Whether `redo` has something to reapply.
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
     }
 
+    /// Reverts the last edit; while a selection gesture is unfinished, only cancels that gesture.
     pub fn undo(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();
@@ -392,6 +422,8 @@ impl Session {
         self.validate_brush_glyph();
     }
 
+    /// Reapplies the last undone edit; while a selection gesture is unfinished, only cancels that
+    /// gesture.
     pub fn redo(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();

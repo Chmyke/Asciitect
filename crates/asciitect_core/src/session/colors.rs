@@ -7,8 +7,10 @@ use super::Session;
 /// One of the two colors of the brush.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Well {
+    /// The color that tints the glyph.
     #[default]
     Glyph,
+    /// The color of the cell's background.
     Background,
 }
 

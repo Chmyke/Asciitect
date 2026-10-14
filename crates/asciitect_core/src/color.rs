@@ -7,6 +7,7 @@ pub struct Rgb {
 }
 
 impl Rgb {
+    /// Makes a color from its red, green and blue components.
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
@@ -24,6 +25,7 @@ impl Rgb {
         ))
     }
 
+    /// Six lowercase hexadecimal digits without `#`, as `from_hex` reads them.
     pub fn to_hex(self) -> String {
         format!("{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
@@ -75,10 +77,12 @@ const RESURRECT_64: [u32; 64] = [
 pub const DEFAULT_PALETTE_CREDIT: &str = "The default palette is Resurrect 64 by Kerrie Lake.";
 
 impl Palette {
+    /// An empty palette.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// A palette holding these colors in order, so `ColorId(i)` names `colors[i]`.
     pub fn from_colors(colors: Vec<Rgb>) -> Self {
         Self { colors }
     }
@@ -98,26 +102,32 @@ impl Palette {
         )
     }
 
+    /// Number of colors.
     pub fn len(&self) -> usize {
         self.colors.len()
     }
 
+    /// Whether the palette has no color.
     pub fn is_empty(&self) -> bool {
         self.colors.is_empty()
     }
 
+    /// All colors, in `ColorId` order.
     pub fn colors(&self) -> &[Rgb] {
         &self.colors
     }
 
+    /// The color of `id`, or `None` if `id` is unknown.
     pub fn get(&self, id: ColorId) -> Option<Rgb> {
         self.colors.get(id.0 as usize).copied()
     }
 
+    /// Whether `id` names a color of this palette.
     pub fn contains(&self, id: ColorId) -> bool {
         (id.0 as usize) < self.colors.len()
     }
 
+    /// Appends a color and returns its id, even if the color is already present.
     pub fn push(&mut self, rgb: Rgb) -> ColorId {
         self.colors.push(rgb);
         ColorId(self.colors.len() as u32 - 1)
@@ -129,6 +139,7 @@ impl Palette {
         Some(std::mem::replace(slot, rgb))
     }
 
+    /// The id of the first entry equal to `rgb`, if any.
     pub fn find(&self, rgb: Rgb) -> Option<ColorId> {
         self.colors
             .iter()
@@ -136,6 +147,7 @@ impl Palette {
             .map(|i| ColorId(i as u32))
     }
 
+    /// The id of `rgb`, appending it only when no entry has that color.
     pub fn find_or_push(&mut self, rgb: Rgb) -> ColorId {
         self.find(rgb).unwrap_or_else(|| self.push(rgb))
     }

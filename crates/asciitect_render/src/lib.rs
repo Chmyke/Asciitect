@@ -14,8 +14,11 @@ pub const MAX_SCALE: u32 = 64;
 /// RGBA pixels, row by row, four bytes each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
+    /// Width, in pixels.
     pub width: u32,
+    /// Height, in pixels.
     pub height: u32,
+    /// `width * height * 4` bytes, top row first.
     pub rgba: Vec<u8>,
 }
 

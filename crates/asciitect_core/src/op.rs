@@ -7,6 +7,7 @@ pub use crate::dirty::Dirty;
 
 use crate::{Cell, CellRect, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
 
+/// A new value for the cell at column `x`, row `y` of a cel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellChange {
     pub x: u32,
@@ -32,6 +33,7 @@ pub enum Op {
     /// Writes row-major bitmap positions; a later change to the same pixel wins.
     SetGlyphPixels {
         id: GlyphId,
+        /// Pairs of a row-major pixel index and whether that pixel is lit.
         changes: Vec<(u32, bool)>,
     },
     /// Replaces a font while keeping every glyph referred to by the drawing available.
@@ -43,6 +45,7 @@ pub enum Op {
     ReplaceCanvas {
         cols: u32,
         rows: u32,
+        /// One grid of `cols` by `rows` per layer and frame, in `Document::cels` order.
         cels: Vec<Grid>,
     },
 }
@@ -71,12 +74,18 @@ impl Op {
     }
 }
 
+/// Why an edit was refused; the document is left unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpError {
+    /// A layer or frame index is out of range, or a timeline edit cannot apply there.
     NoSuchCel,
+    /// A cell or glyph pixel lies outside its grid, or a tag does not fit the frames.
     OutOfBounds,
+    /// A cell or the edit refers to a glyph missing from the font.
     UnknownGlyph(GlyphId),
+    /// A cell or the edit refers to a color missing from the palette.
     UnknownColor(ColorId),
+    /// Replacement grids have the wrong size or count.
     BadCanvas,
 }
 
@@ -94,12 +103,14 @@ impl fmt::Display for OpError {
 
 impl std::error::Error for OpError {}
 
+/// The outcome of an edit that was accepted.
 #[derive(Debug)]
 pub struct Applied {
     /// Applying this restores the document to its state before the edit.
     pub inverse: Op,
     /// Whether document content changed, independently of visible canvas damage.
     pub changed: bool,
+    /// The part of the canvas to redraw.
     pub dirty: Dirty,
 }
 

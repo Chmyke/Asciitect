@@ -13,16 +13,19 @@ pub struct Ink {
 /// One canvas cell. `bg: None` is a transparent background.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
+    /// The glyph drawn in the cell; `None` shows only the background.
     pub ink: Option<Ink>,
     pub bg: Option<ColorId>,
 }
 
 impl Cell {
+    /// No glyph and a transparent background; also the default.
     pub const EMPTY: Cell = Cell {
         ink: None,
         bg: None,
     };
 
+    /// Whether the cell has neither a glyph nor a background.
     pub fn is_empty(self) -> bool {
         self == Self::EMPTY
     }
@@ -31,9 +34,13 @@ impl Cell {
 /// A rectangle of the canvas, in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellRect {
+    /// Left column.
     pub x: u32,
+    /// Top row.
     pub y: u32,
+    /// Width, in columns.
     pub w: u32,
+    /// Height, in rows.
     pub h: u32,
 }
 
@@ -47,6 +54,7 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// An empty grid of `cols` by `rows` cells.
     pub fn new(cols: u32, rows: u32) -> Self {
         Self {
             cols,
@@ -55,22 +63,27 @@ impl Grid {
         }
     }
 
+    /// Width, in cells.
     pub fn cols(&self) -> u32 {
         self.cols
     }
 
+    /// Height, in cells.
     pub fn rows(&self) -> u32 {
         self.rows
     }
 
+    /// All cells, row by row from the top-left.
     pub fn cells(&self) -> &[Cell] {
         &self.cells
     }
 
+    /// Whether (`x`, `y`) is a cell of the grid.
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && (x as u32) < self.cols && (y as u32) < self.rows
     }
 
+    /// The cell at (`x`, `y`), or `None` when out of bounds.
     pub fn get(&self, x: i32, y: i32) -> Option<Cell> {
         self.in_bounds(x, y).then(|| self.cells[self.index(x, y)])
     }

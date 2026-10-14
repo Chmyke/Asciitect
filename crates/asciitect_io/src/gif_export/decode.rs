@@ -8,6 +8,7 @@ use asciitect_render::Image;
 
 use super::{GifError, MAX_GIF_BYTES, MAX_GIF_PIXELS, codec};
 
+/// Plays a GIF made by `export_gif` back one composited image at a time.
 pub struct GifPlayback {
     bytes: Arc<[u8]>,
     decoder: gif::Decoder<Cursor<Arc<[u8]>>>,
@@ -47,16 +48,20 @@ impl GifPlayback {
         })
     }
 
+    /// The image shown now; fully transparent before the first `advance`.
     pub fn image(&self) -> &Image {
         &self.image
     }
+    /// How long the current image shows, in milliseconds; 0 before the first `advance`.
     pub fn delay_ms(&self) -> u32 {
         self.delay
     }
+    /// Whether the GIF asks to repeat forever.
     pub fn looping(&self) -> bool {
         self.looping
     }
 
+    /// Goes back to before the first image, clearing the picture.
     pub fn restart(&mut self) -> Result<(), GifError> {
         self.decoder = decoder(self.bytes.clone())?;
         self.image.rgba.fill(0);
@@ -66,6 +71,8 @@ impl GifPlayback {
         Ok(())
     }
 
+    /// Composites the next image; returns false once a non-looping animation has ended, while a
+    /// looping one starts over.
     pub fn advance(&mut self) -> Result<bool, GifError> {
         if self.ended {
             return Ok(false);

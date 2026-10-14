@@ -77,6 +77,8 @@ fn write_cell(out: &mut String, cell: Cell) {
     }
 }
 
+/// Parses a `.asciitect` file as written by `write_project`; a document that fails
+/// `Document::validate` is an error too.
 pub fn read_project(text: &str) -> Result<Document, FormatError> {
     let mut lines = Lines::new(text);
     header(&mut lines, "asciitect", "project")?;

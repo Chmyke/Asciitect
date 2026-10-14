@@ -3,6 +3,8 @@ use super::Session;
 use crate::{Dirty, Grid, Layer, Op, TimelineEdit};
 
 impl Session {
+    /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
+    /// drops the selection.
     pub fn finish_cel_edit(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();
@@ -13,6 +15,8 @@ impl Session {
         self.selection = None;
     }
 
+    /// Inserts a frame with the current duration after the current one and makes it current;
+    /// `duplicate` copies the current cels, otherwise they are empty.
     pub fn insert_frame(&mut self, duplicate: bool) {
         self.finish_cel_edit();
         let index = self.frame + 1;
@@ -44,6 +48,8 @@ impl Session {
         self.frame = index;
     }
 
+    /// Deletes the current frame unless it is the only one; a tag covering only that frame goes
+    /// with it.
     pub fn delete_frame(&mut self) {
         if self.doc.frames().len() == 1 {
             return;
@@ -77,6 +83,8 @@ impl Session {
         self.clamp_active_cel();
     }
 
+    /// Moves the current frame to index `to`, keeping it current; an index out of range changes
+    /// nothing.
     pub fn move_frame(&mut self, to: usize) {
         if to >= self.doc.frames().len() || to == self.frame {
             return;
@@ -111,6 +119,7 @@ impl Session {
         self.frame = to;
     }
 
+    /// Sets the current frame's duration in milliseconds; 0, or the current value, changes nothing.
     pub fn set_frame_duration(&mut self, ms: u32) {
         if ms == 0 || ms == self.doc.frames()[self.frame].duration_ms {
             return;
@@ -124,6 +133,7 @@ impl Session {
         }));
     }
 
+    /// Adds an empty layer above the current one and makes it current.
     pub fn insert_layer(&mut self) {
         self.finish_cel_edit();
         let index = self.layer + 1;
@@ -143,6 +153,8 @@ impl Session {
         self.layer = index;
     }
 
+    /// Starts a run of duration changes that undoes as one step, e.g. while a field is being
+    /// edited.
     pub fn begin_duration_edit(&mut self) {
         if !self.duration_edit {
             self.finish_cel_edit();
@@ -151,6 +163,7 @@ impl Session {
         }
     }
 
+    /// Closes the run of duration changes opened by `begin_duration_edit`.
     pub fn finish_duration_edit(&mut self) {
         if self.duration_edit {
             self.history.end_group();
@@ -158,6 +171,7 @@ impl Session {
         }
     }
 
+    /// Deletes the current layer, unless it is the only one or locked.
     pub fn delete_layer(&mut self) {
         if self.doc.layers().len() == 1 || self.locked() {
             return;
@@ -171,6 +185,8 @@ impl Session {
         self.clamp_active_cel();
     }
 
+    /// Moves the current layer to index `to`, keeping it current; an index out of range changes
+    /// nothing.
     pub fn move_layer(&mut self, to: usize) {
         if to >= self.doc.layers().len() || to == self.layer {
             return;
@@ -183,6 +199,7 @@ impl Session {
         self.layer = to;
     }
 
+    /// Replaces the current layer's name and flags as one undoable edit.
     pub fn update_layer(&mut self, value: Layer) {
         if self.doc.layers()[self.layer] == value {
             return;

@@ -17,6 +17,7 @@ pub struct Glyph {
 }
 
 impl Glyph {
+    /// The glyph's stable id.
     pub fn id(&self) -> GlyphId {
         self.id
     }
@@ -32,12 +33,18 @@ impl Glyph {
     }
 }
 
+/// Why a font or a glyph was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FontError {
+    /// A side of the cell is 0 or larger than `MAX_CELL_SIZE`.
     BadCellSize,
+    /// A bitmap's length is not `cell_w * cell_h`.
     BadBitmapSize,
+    /// The font already has a glyph with this id.
     DuplicateId(GlyphId),
+    /// The font has no glyph with this id.
     UnknownGlyph(GlyphId),
+    /// Every `u32` glyph id is taken.
     IdExhausted,
 }
 
@@ -73,6 +80,8 @@ struct FontData {
 }
 
 impl Font {
+    /// An empty font whose cells measure `cell_w` by `cell_h` pixels, each from 1 to
+    /// `MAX_CELL_SIZE`.
     pub fn new(cell_w: u32, cell_h: u32) -> Result<Self, FontError> {
         let valid = 1..=MAX_CELL_SIZE;
         if !valid.contains(&cell_w) || !valid.contains(&cell_h) {
@@ -89,14 +98,17 @@ impl Font {
         })
     }
 
+    /// Glyph width, in pixels.
     pub fn cell_w(&self) -> u32 {
         self.data.cell_w
     }
 
+    /// Glyph height, in pixels.
     pub fn cell_h(&self) -> u32 {
         self.data.cell_h
     }
 
+    /// All glyphs, in sheet order.
     pub fn glyphs(&self) -> &[Glyph] {
         &self.data.glyphs
     }
@@ -112,10 +124,12 @@ impl Font {
         self.data.indices.get(&id).copied()
     }
 
+    /// The glyph with this id, if the font has it.
     pub fn get(&self, id: GlyphId) -> Option<&Glyph> {
         self.glyph_index(id).map(|index| &self.data.glyphs[index])
     }
 
+    /// Whether the font has a glyph with this id.
     pub fn contains(&self, id: GlyphId) -> bool {
         self.get(id).is_some()
     }

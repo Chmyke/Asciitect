@@ -14,13 +14,17 @@ pub enum Step<T> {
 /// How far a job is: the steps it has run out of the steps it will run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
+    /// Steps run so far.
     pub done: u32,
+    /// Steps the job will run; for some jobs a lower bound until their size is known.
     pub total: u32,
 }
 
 /// Work done one indivisible piece at a time.
 pub trait Job {
+    /// What the job hands over when it is done.
     type Output;
+    /// Why a step failed.
     type Error;
 
     /// Runs one piece. After `Done` or an error the job is finished and refuses more steps.

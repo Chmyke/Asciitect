@@ -2,24 +2,39 @@
 use super::{Document, Frame, Layer, Tag};
 use crate::{Applied, Dirty, Grid, Op, OpError};
 
+/// A change to the frames or layers, applied through `Op::Timeline`; applying one yields its
+/// inverse.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineEdit {
+    /// Inserts a frame when `value` is `Some`, removes the frame at `index` when it is `None`.
     Frame {
+        /// Where the frame is inserted, or which frame is removed.
         index: usize,
+        /// The frame to insert, or `None` to remove one.
         value: Option<Frame>,
+        /// For an insertion, one grid per layer, bottom first; empty for a removal.
         cels: Vec<Grid>,
+        /// The document's tags once the edit is done.
         tags: Vec<Tag>,
     },
+    /// Inserts a layer when `value` is `Some`, removes the layer at `index` when it is `None`; the
+    /// only layer cannot be removed.
     Layer {
+        /// Where the layer is inserted, or which layer is removed.
         index: usize,
+        /// The layer to insert, or `None` to remove one.
         value: Option<Layer>,
+        /// For an insertion, the layer's grid in each frame, in frame order; empty for a removal.
         cels: Vec<Grid>,
     },
+    /// Moves the frame at `from` to index `to`, shifting the frames between.
     MoveFrame {
         from: usize,
         to: usize,
+        /// The document's tags once the move is done.
         tags: Vec<Tag>,
     },
+    /// Moves the layer at `from` to index `to` in every frame, shifting the layers between.
     MoveLayer {
         from: usize,
         to: usize,
@@ -28,6 +43,7 @@ pub enum TimelineEdit {
         index: usize,
         ms: u32,
     },
+    /// Replaces the name and flags of the layer at `index`.
     LayerProperties {
         index: usize,
         value: Layer,

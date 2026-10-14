@@ -3,6 +3,7 @@
 use super::*;
 
 impl Session {
+    /// Where the next typed character goes, or `None` when no text is being entered.
     pub fn text_cursor(&self) -> Option<TextCursor> {
         self.text_cursor
     }
@@ -48,6 +49,7 @@ impl Session {
         });
     }
 
+    /// Moves the cursor down one row, back to the column where text entry started.
     pub fn text_newline(&mut self) {
         if let Some(cursor) = self.text_cursor.as_mut() {
             cursor.x = cursor.home_x;
@@ -55,6 +57,8 @@ impl Session {
         }
     }
 
+    /// Moves the cursor back one column and erases the cell there unless the layer is locked; does
+    /// nothing in the first column.
     pub fn text_backspace(&mut self) {
         let Some(cursor) = self.text_cursor else {
             return;
@@ -105,6 +109,7 @@ impl Session {
         }
     }
 
+    /// Moves the cursor back to the column where text entry started.
     pub fn text_home(&mut self) {
         if let Some(cursor) = &mut self.text_cursor {
             cursor.x = cursor.home_x;

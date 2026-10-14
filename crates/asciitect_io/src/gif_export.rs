@@ -23,7 +23,9 @@ const MAX_GIF_BYTES: usize = MAX_PIXELS as usize * 4;
 /// How a GIF is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GifOptions {
+    /// Side of each font pixel, in GIF pixels: 1 to `asciitect_render::MAX_SCALE`.
     pub scale: u32,
+    /// Whether players repeat the animation forever.
     pub looping: bool,
 }
 
@@ -38,12 +40,16 @@ impl Default for GifOptions {
     }
 }
 
+/// A finished GIF.
 #[derive(Debug)]
 pub struct GifExport {
+    /// The GIF file.
     pub bytes: Vec<u8>,
+    /// Whether a frame duration had to be rounded to a multiple of 10 ms, the GIF delay unit.
     pub timing_adjusted: bool,
 }
 
+/// Why a GIF export or playback failed, as a readable message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GifError(pub String);
 
@@ -272,6 +278,8 @@ fn image_pixels(image: &Image) -> u64 {
     u64::from(image.width) * u64::from(image.height)
 }
 
+/// The GIF's width and height in pixels at `scale`, or the error `GifJob::new` would return for
+/// that scale.
 pub fn gif_dimensions(doc: &Document, scale: u32) -> Result<(u32, u32), GifError> {
     dimensions(doc, scale).map(|(w, h)| (u32::from(w), u32::from(h)))
 }

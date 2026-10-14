@@ -6,6 +6,7 @@ use std::str::FromStr;
 pub struct FormatError {
     /// One-based line number.
     pub line: usize,
+    /// What is wrong, in plain words.
     pub message: String,
 }
 

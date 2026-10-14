@@ -86,6 +86,7 @@ impl Session {
             .unwrap_or(&self.doc.font)
     }
 
+    /// Whether pasted or moved cells are floating, not yet written to the layer.
     pub fn has_floating_selection(&self) -> bool {
         self.floating.is_some()
     }
@@ -139,6 +140,8 @@ impl Session {
         Some(result)
     }
 
+    /// Switches the active tool, cancelling an unfinished selection gesture when the tool changes,
+    /// and ends text entry.
     pub fn set_tool(&mut self, tool: Tool) {
         self.finish_glyph_stroke();
         if self.tool != tool {
@@ -289,10 +292,12 @@ impl Session {
         changes
     }
 
+    /// The selected rectangle, if any.
     pub fn selection(&self) -> Option<CellRect> {
         self.selection
     }
 
+    /// Selects the whole canvas, cancelling any unfinished selection gesture.
     pub fn select_all(&mut self) {
         self.cancel_selection_gesture();
         self.selection = Some(CellRect {
@@ -303,6 +308,7 @@ impl Session {
         });
     }
 
+    /// Drops the selection; while a selection gesture is unfinished, only cancels that gesture.
     pub fn clear_selection(&mut self) {
         if self.cancel_selection_gesture() {
             return;
@@ -338,6 +344,8 @@ impl Session {
         }
     }
 
+    /// Copies the floating cells, or else the selected cells of the current layer; with neither,
+    /// the clipboard is kept.
     pub fn copy(&mut self) {
         let copied = self
             .floating
@@ -365,11 +373,14 @@ impl Session {
         Some(rows.join("\n"))
     }
 
+    /// `copy`, then `delete_selection`.
     pub fn cut(&mut self) {
         self.copy();
         self.delete_selection();
     }
 
+    /// Empties the selected cells of the current layer as one edit; while a selection gesture is
+    /// unfinished, only cancels that gesture.
     pub fn delete_selection(&mut self) {
         if self.cancel_selection_gesture() {
             return;

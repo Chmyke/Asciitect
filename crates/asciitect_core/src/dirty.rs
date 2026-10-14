@@ -11,9 +11,13 @@ const _: () = assert!(TILES_PER_SIDE <= u32::BITS as usize);
 /// dispersed edits use a bounded bitmap rather than a mostly empty bounding rectangle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dirty {
+    /// Nothing changed.
     None,
+    /// Every change lies inside this rectangle.
     Cells(CellRect),
+    /// Every change lies inside the marked tiles of 32 by 32 cells.
     Tiles(DirtyTiles),
+    /// The whole canvas may have changed.
     All,
 }
 
@@ -48,6 +52,7 @@ impl DirtyTiles {
 }
 
 impl Dirty {
+    /// Covers both; two rectangles whose bounding box exceeds 1024 cells become tiles.
     pub fn union(self, other: Dirty) -> Dirty {
         match (self, other) {
             (Dirty::None, dirty) | (dirty, Dirty::None) => dirty,

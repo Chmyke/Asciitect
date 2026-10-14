@@ -12,6 +12,8 @@ pub fn default_font() -> Font {
     read_font_file(DEFAULT_FONT).expect("the built-in font is valid")
 }
 
+/// The fonts offered without a file, each with its display name: the default 8×8 font and an 8×16
+/// copy with every row doubled.
 pub fn builtin_fonts() -> Vec<(&'static str, Font)> {
     let original = default_font();
     let mut tall = Font::new(8, 16).expect("the built-in cell dimensions are valid");

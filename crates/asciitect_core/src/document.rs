@@ -5,15 +5,21 @@ pub use timeline::TimelineEdit;
 
 use crate::{Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
 
+/// The name and flags of one layer; its cells are the document's cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
     pub name: String,
+    /// Hidden layers are left out of `Document::flatten`.
     pub visible: bool,
+    /// When set, a `Session` leaves the layer's cells alone while drawing, typing or editing a
+    /// selection, and will not delete it.
     pub locked: bool,
 }
 
+/// One step of the animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
+    /// How long the frame shows, in milliseconds.
     pub duration_ms: u32,
 }
 
@@ -21,19 +27,30 @@ pub struct Frame {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tag {
     pub name: String,
+    /// Index of the first frame.
     pub from: usize,
+    /// Index of the last frame, included.
     pub to: usize,
 }
 
+/// Why a set of parts does not form a valid document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocError {
+    /// A side of the canvas is 0 or larger than `MAX_CANVAS`.
     BadCanvasSize,
+    /// There is no layer.
     NoLayer,
+    /// There is no frame.
     NoFrame,
+    /// The number of cels is not layers times frames.
     CelCount,
+    /// A cel does not have the canvas size.
     CelSize,
+    /// A cell refers to a glyph the font does not have.
     UnknownGlyph(GlyphId),
+    /// A cell refers to a color the palette does not have.
     UnknownColor(ColorId),
+    /// The tag at this index ends before it starts or after the last frame.
     BadTag(usize),
 }
 
@@ -56,11 +73,17 @@ impl std::error::Error for DocError {}
 
 /// Everything needed to rebuild a document, e.g. from a file.
 pub struct DocumentParts {
+    /// Canvas width, in cells.
     pub cols: u32,
+    /// Canvas height, in cells.
     pub rows: u32,
+    /// The colors the cels refer to.
     pub palette: Palette,
+    /// The glyphs the cels refer to.
     pub font: Font,
+    /// Bottom layer first.
     pub layers: Vec<Layer>,
+    /// In playback order.
     pub frames: Vec<Frame>,
     /// `cels[frame * layers.len() + layer]`
     pub cels: Vec<Grid>,
@@ -72,13 +95,16 @@ pub struct DocumentParts {
 pub struct Document {
     cols: u32,
     rows: u32,
+    /// The colors cells refer to by `ColorId`.
     pub palette: Palette,
+    /// The glyphs cells refer to by `GlyphId`.
     pub font: Font,
     /// Bottom layer first.
     layers: Vec<Layer>,
     frames: Vec<Frame>,
     /// `cels[frame * layers.len() + layer]`
     cels: Vec<Grid>,
+    /// Named frame ranges; `validate` checks that they fit the frames.
     pub tags: Vec<Tag>,
 }
 
@@ -105,6 +131,7 @@ impl Document {
         })
     }
 
+    /// Builds a document from its parts, or returns the first problem `validate` finds.
     pub fn from_parts(parts: DocumentParts) -> Result<Self, DocError> {
         let doc = Self {
             cols: parts.cols,
@@ -120,30 +147,37 @@ impl Document {
         Ok(doc)
     }
 
+    /// Canvas width, in cells.
     pub fn cols(&self) -> u32 {
         self.cols
     }
 
+    /// Canvas height, in cells.
     pub fn rows(&self) -> u32 {
         self.rows
     }
 
+    /// All layers, bottom first.
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
 
+    /// The layer at index `layer`, or `None` if there is none.
     pub fn layer_mut(&mut self, layer: usize) -> Option<&mut Layer> {
         self.layers.get_mut(layer)
     }
 
+    /// All frames, in playback order.
     pub fn frames(&self) -> &[Frame] {
         &self.frames
     }
 
+    /// The cells of one layer in one frame, or `None` if either index does not exist.
     pub fn cel(&self, layer: usize, frame: usize) -> Option<&Grid> {
         self.cel_index(layer, frame).map(|i| &self.cels[i])
     }
 
+    /// `cel`, writable.
     pub fn cel_mut(&mut self, layer: usize, frame: usize) -> Option<&mut Grid> {
         self.cel_index(layer, frame).map(|i| &mut self.cels[i])
     }

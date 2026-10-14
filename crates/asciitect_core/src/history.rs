@@ -23,6 +23,7 @@ struct Group {
 }
 
 impl History {
+    /// An empty history.
     pub fn new() -> Self {
         Self::default()
     }
@@ -52,6 +53,7 @@ impl History {
                 .sum::<usize>()
     }
 
+    /// Opens a group so the next edits undo as one step; does nothing if one is already open.
     pub fn begin_group(&mut self) {
         if self.open.is_none() {
             self.open = Some(Group {
@@ -61,6 +63,7 @@ impl History {
         }
     }
 
+    /// Closes the open group; a group that recorded no edit is dropped.
     pub fn end_group(&mut self) {
         if let Some(group) = self.open.take()
             && !group.operations.is_empty()
@@ -74,6 +77,7 @@ impl History {
         self.apply_owned(doc, op.clone())
     }
 
+    /// `apply`, taking the edit by value so it is not cloned.
     pub fn apply_owned(&mut self, doc: &mut Document, op: Op) -> Result<Dirty, OpError> {
         let applied = apply_owned(doc, op)?;
         if !applied.changed {
@@ -92,6 +96,7 @@ impl History {
         Ok(applied.dirty)
     }
 
+    /// Whether `undo` has an edit to revert, including one in the open group.
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
             || self
@@ -100,15 +105,20 @@ impl History {
                 .is_some_and(|group| !group.operations.is_empty())
     }
 
+    /// Whether `redo` has an edit to reapply.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
 
+    /// Closes the open group, then reverts the last group; returns what to redraw, `Dirty::None`
+    /// when there is nothing to undo.
     pub fn undo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
         Self::replay(&mut self.undo, &mut self.redo, doc, &mut self.state)
     }
 
+    /// Closes the open group, then reapplies the last undone group; returns what to redraw,
+    /// `Dirty::None` when there is nothing to redo.
     pub fn redo(&mut self, doc: &mut Document) -> Dirty {
         self.end_group();
         Self::replay(&mut self.redo, &mut self.undo, doc, &mut self.state)

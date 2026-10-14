@@ -3,11 +3,16 @@ use std::fmt;
 use asciitect_core::Document;
 use asciitect_render::{Image, MAX_SCALE, render_frame};
 
+/// Why a PNG or text export failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportError {
+    /// The frame index does not exist.
     NoSuchFrame,
+    /// The scale is outside 1 to `asciitect_render::MAX_SCALE`.
     BadScale,
+    /// The image would exceed `asciitect_render::MAX_PIXELS`.
     TooLarge,
+    /// The PNG encoder failed, with its message.
     Encode(String),
 }
 
