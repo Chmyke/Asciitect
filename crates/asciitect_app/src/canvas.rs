@@ -160,10 +160,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
 const POINTS_PER_STEP: f32 = 50.0;
 
-/// Zoom steps asked by the wheel events of a frame. A wheel notch, a line or a page, is one
-/// step, and smooth travel in points makes one step every `POINTS_PER_STEP`; both add up in
-/// `rest`, which keeps what is left after whole steps, so a wheel that reports a notch in
-/// fractions (high-resolution wheels and touchpads on Windows) still zooms.
+/// Zoom steps asked by the wheel events of a frame. A whole wheel notch, a line or a page, is
+/// one step; smooth travel in points, and the fractions of a notch that high-resolution wheels
+/// and touchpads report on Windows, add up in `rest` and make one step every
+/// `POINTS_PER_STEP`, `rest` keeping what is left.
 /// Events without vertical travel, like a sideways swipe, ask for nothing; so do travels that
 /// are not finite, which would otherwise leave `rest` broken for good.
 fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
@@ -176,7 +176,11 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
             continue;
         }
         let points = match unit {
-            MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y * POINTS_PER_STEP,
+            // Whole notches are steps of their own; only a fraction joins `rest`.
+            MouseWheelUnit::Line | MouseWheelUnit::Page => {
+                steps = steps.saturating_add(delta.y.trunc() as i64);
+                delta.y.fract() * POINTS_PER_STEP
+            }
             MouseWheelUnit::Point => delta.y,
         };
         *rest += points;
@@ -467,6 +471,16 @@ mod tests {
         ];
         assert_eq!(wheel_steps(&notches, &mut rest), 4);
         assert_eq!(rest, 0.0);
+    }
+
+    #[test]
+    fn a_whole_notch_counts_whatever_smooth_travel_is_left() {
+        let mut rest = 0.0;
+        let smooth = [wheel(MouseWheelUnit::Point, 30.0)];
+        assert_eq!(wheel_steps(&smooth, &mut rest), 0);
+        let notch = [wheel(MouseWheelUnit::Line, -1.0)];
+        assert_eq!(wheel_steps(&notch, &mut rest), -1);
+        assert_eq!(rest, 30.0);
     }
 
     #[test]
