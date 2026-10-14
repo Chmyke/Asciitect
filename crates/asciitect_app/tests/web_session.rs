@@ -4,11 +4,13 @@
 mod common;
 
 use asciitect_app::App;
+use asciitect_app::browser::{Arrival, Browser, FileKind, MAX_FILE_BYTES};
 use asciitect_app::editor::Editor;
 use asciitect_app::preferences::{self, Preferences};
 use common::fake_browser::FakeBrowser;
 use common::*;
-use egui_kittest::kittest::Queryable;
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Enough frames for the settings to settle and be written: a second and a half at 60 Hz.
 fn wait_for_the_write(window: &mut Window) {
@@ -94,14 +96,26 @@ fn what_the_browser_does_not_keep_is_never_written() {
     );
 }
 
+/// The texts the window shows as plain labels, in order: what a person could read.
+fn shown_texts(window: &Window) -> Vec<String> {
+    window
+        .query_all_by_role(Role::Label)
+        .filter_map(|node| node.accesskit_node().label())
+        .collect()
+}
+
 #[test]
 fn a_memory_that_is_refused_or_unreadable_gives_the_defaults_and_no_message() {
-    for case in ["refused", "unreadable"] {
+    for case in ["refused", "unreadable", "future version"] {
         let browser = FakeBrowser::new();
-        if case == "refused" {
-            browser.memory_refused.set(true);
-        } else {
-            *browser.memory.borrow_mut() = Some("\u{0}\u{1} not preferences".to_owned());
+        match case {
+            "refused" => browser.memory_refused.set(true),
+            "unreadable" => {
+                *browser.memory.borrow_mut() = Some("\u{0}\u{1} not preferences".to_owned());
+            }
+            _ => {
+                *browser.memory.borrow_mut() = Some("asciitect-preferences 2\ngrid 1\n".to_owned());
+            }
         }
         let mut window = window_in_browser(&browser);
         assert_eq!(
@@ -109,20 +123,68 @@ fn a_memory_that_is_refused_or_unreadable_gives_the_defaults_and_no_message() {
             asciitect_app::dialogs::ExportSettings::default(),
             "{case}"
         );
-        assert!(!window.state().panels.surface.grid, "{case}");
+        assert!(!window.state().panels.surface.grid, "{case}: the defaults");
+        let before = shown_texts(&window);
         window.get_by_label("Grid").click();
         window.run();
         wait_for_the_write(&mut window);
         assert!(window.state().dialog.is_none(), "{case}: no window");
-        assert!(
-            window.query_by_label_contains("fail").is_none(),
-            "{case}: no message in the status bar"
-        );
+        assert_eq!(shown_texts(&window), before, "{case}: nothing new is said");
         assert!(
             window.state().panels.surface.grid,
             "{case}: the toggle works"
         );
+        assert!(
+            !browser.writes.borrow().is_empty(),
+            "{case}: the memory was asked to keep the change"
+        );
+        if case == "refused" {
+            assert_eq!(*browser.memory.borrow(), None, "{case}: nothing was kept");
+        } else {
+            // What the memory held is replaced by the settings as the page writes them.
+            let kept = browser.memory.borrow().clone().unwrap();
+            assert!(
+                kept.starts_with("asciitect-preferences 1\n"),
+                "{case}: {kept:?}"
+            );
+            assert!(Preferences::from_text(&kept).grid, "{case}: {kept:?}");
+        }
     }
+}
+
+/// A window the system reports at a real place, and a folder the file chooser remembers: what
+/// a desktop would store and a page must not.
+#[test]
+fn a_page_never_stores_a_window_or_a_folder() {
+    let browser = FakeBrowser::new();
+    let mut app = App::new().with_browser(browser.clone());
+    app.editor = Editor::blank(16, 8).unwrap();
+    app.picker
+        .remember_directory(std::path::Path::new("C:/My drawings"));
+    let mut window = window_of(app);
+    let viewport = window
+        .input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap();
+    viewport.inner_rect = Some(egui::Rect::from_min_size(
+        egui::pos2(40.0, 60.0),
+        egui::vec2(1111.0, 777.0),
+    ));
+    viewport.outer_rect = Some(egui::Rect::from_min_size(
+        egui::pos2(30.0, 30.0),
+        egui::vec2(1131.0, 817.0),
+    ));
+    window.run_steps(5);
+    window.get_by_label("Grid").click();
+    window.run();
+    wait_for_the_write(&mut window);
+    let writes = browser.writes.borrow();
+    assert_eq!(writes.len(), 1, "the change was written once: {writes:?}");
+    for key in ["window-", "last-dir"] {
+        assert!(!writes[0].contains(key), "{key} in {}", writes[0]);
+    }
+    assert!(Preferences::from_text(&writes[0]).grid);
 }
 
 #[test]
@@ -166,4 +228,21 @@ fn a_floating_selection_makes_the_browser_warn_even_on_a_saved_drawing() {
     window.state_mut().editor.session.cancel_selection_gesture();
     window.run_steps(5);
     assert_eq!(*browser.leaving.borrow(), [true, false]);
+}
+
+/// The interface promises that a new request drops what an earlier one left behind; the
+/// stand-in keeps that promise, so the tests of opening can rely on it.
+#[test]
+fn a_new_request_drops_an_arrival_nobody_took() {
+    let browser = FakeBrowser::new();
+    browser.request_file(FileKind::Project, MAX_FILE_BYTES);
+    browser.deliver_file("slow.asciitect", "old");
+    browser.request_file(FileKind::Project, MAX_FILE_BYTES);
+    assert_eq!(browser.take_arrival(), None, "the slow answer is gone");
+    browser.deliver_file("fresh.asciitect", "new");
+    match browser.take_arrival() {
+        Some(Arrival::File(file)) => assert_eq!(file.name, "fresh.asciitect"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(browser.take_arrival(), None);
 }

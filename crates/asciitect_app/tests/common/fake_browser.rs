@@ -56,6 +56,8 @@ impl FakeBrowser {
 impl Browser for FakeBrowser {
     fn request_file(&self, kind: FileKind, limit: u64) {
         self.requests.borrow_mut().push((kind, limit));
+        // The contract of the interface: an answer to an earlier request is dropped.
+        self.arrivals.borrow_mut().clear();
     }
 
     fn take_arrival(&self) -> Option<Arrival> {

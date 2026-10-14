@@ -1,8 +1,8 @@
 //! What the page can do for the editor, as a small interface. The steps of the browser version
 //! (asking for a file, the file that arrives later, a download, the settings, the warning
 //! before leaving) are ordinary code written against it, compiled everywhere, and replayed on
-//! the desktop with a stand-in. Only `web_browser`, for the browser build, calls the real
-//! browser, and no rule lives there.
+//! the desktop with a stand-in. Only the browser build's own layer calls the real browser, and
+//! no rule lives there.
 
 use std::rc::Rc;
 
@@ -12,7 +12,7 @@ use crate::preferences::PreferencesStore;
 /// before it is read.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// What a file asked of the person is for.
+/// The sort of file the editor asks the browser for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     /// A drawing, `.asciitect`.
@@ -69,10 +69,13 @@ pub enum Arrival {
 /// through `take_arrival`.
 pub trait Browser {
     /// Opens the browser's chooser for files of `kind`. A file above `limit` bytes is not read:
-    /// it arrives as `Arrival::TooLarge`. A cancelled chooser sends nothing.
+    /// it arrives as `Arrival::TooLarge`. A cancelled chooser sends nothing. A new request
+    /// discards any arrival of an earlier request that `take_arrival` has not handed over yet,
+    /// so a slow answer to one request is never taken as the answer to the next.
     fn request_file(&self, kind: FileKind, limit: u64);
 
-    /// The next file that arrived since the last call, if any.
+    /// The oldest arrival not handed over yet, removing it, or `None` when nothing is waiting.
+    /// Only answers to the latest request are kept (see `request_file`).
     fn take_arrival(&self) -> Option<Arrival>;
 
     /// Hands `bytes` to the person as a downloaded file called `name`. Whether the browser
