@@ -160,8 +160,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
 const POINTS_PER_STEP: f32 = 50.0;
 
-/// Zoom steps asked by the wheel events of a frame. Wheels that click count one step per
-/// unit; smooth ones add up in `rest`, which keeps what is left after whole steps.
+/// Zoom steps asked by the wheel events of a frame. A wheel notch, a line or a page, is one
+/// step, and smooth travel in points makes one step every `POINTS_PER_STEP`; both add up in
+/// `rest`, which keeps what is left after whole steps, so a wheel that reports a notch in
+/// fractions (high-resolution wheels and touchpads on Windows) still zooms.
 /// Events without vertical travel, like a sideways swipe, ask for nothing; so do travels that
 /// are not finite, which would otherwise leave `rest` broken for good.
 fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
@@ -173,22 +175,19 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
         if delta.y == 0.0 || !delta.y.is_finite() {
             continue;
         }
-        match unit {
-            // Rounded toward zero.
-            MouseWheelUnit::Line | MouseWheelUnit::Page => {
-                steps = steps.saturating_add(delta.y as i64);
-            }
-            MouseWheelUnit::Point => {
-                *rest += delta.y;
-                let whole = (*rest / POINTS_PER_STEP).trunc();
-                *rest -= whole * POINTS_PER_STEP;
-                // A travel near the largest float overflows the subtraction above.
-                if !rest.is_finite() {
-                    *rest = 0.0;
-                }
-                steps = steps.saturating_add(whole as i64);
-            }
+        let points = match unit {
+            MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y * POINTS_PER_STEP,
+            MouseWheelUnit::Point => delta.y,
+        };
+        *rest += points;
+        // Rounded toward zero.
+        let whole = (*rest / POINTS_PER_STEP).trunc();
+        *rest -= whole * POINTS_PER_STEP;
+        // A travel near the largest float overflows the subtraction above.
+        if !rest.is_finite() {
+            *rest = 0.0;
         }
+        steps = steps.saturating_add(whole as i64);
     }
     steps
 }
@@ -444,6 +443,29 @@ mod tests {
         assert!(wheel_steps(&huge, &mut rest) > 0);
         let two_steps = [wheel(MouseWheelUnit::Point, 2.0 * POINTS_PER_STEP)];
         assert_eq!(wheel_steps(&two_steps, &mut rest), 2);
+        assert_eq!(rest, 0.0);
+    }
+
+    #[test]
+    fn fractions_of_a_line_add_up_to_whole_steps() {
+        // A high-resolution wheel or a touchpad on Windows reports a notch in quarters.
+        let mut rest = 0.0;
+        let quarter = [wheel(MouseWheelUnit::Line, 0.25)];
+        assert_eq!(wheel_steps(&quarter, &mut rest), 0);
+        let three = [quarter[0].clone(), quarter[0].clone(), quarter[0].clone()];
+        assert_eq!(wheel_steps(&three, &mut rest), 1);
+        assert_eq!(rest, 0.0);
+        let back = [
+            wheel(MouseWheelUnit::Line, -0.5),
+            wheel(MouseWheelUnit::Line, -0.5),
+        ];
+        assert_eq!(wheel_steps(&back, &mut rest), -1);
+        // Whole notches count as before.
+        let notches = [
+            wheel(MouseWheelUnit::Line, 3.0),
+            wheel(MouseWheelUnit::Page, 1.0),
+        ];
+        assert_eq!(wheel_steps(&notches, &mut rest), 4);
         assert_eq!(rest, 0.0);
     }
 
