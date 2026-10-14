@@ -18,25 +18,65 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
-/// A cursor over the lines of a file. Accepts a UTF-8 BOM and CRLF line endings,
-/// which Windows tools add.
+/// Where each line of a file starts and ends, without its line ending, past a UTF-8 BOM:
+/// computed once, so that a reader can stop at any line and go on from it later.
+pub(crate) struct LineIndex(Vec<(usize, usize)>);
+
+impl LineIndex {
+    /// Accepts a UTF-8 BOM and CRLF line endings, which Windows tools add.
+    pub(crate) fn new(text: &str) -> Self {
+        let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
+        let mut spans = Vec::new();
+        let mut from = start;
+        for (at, _) in text[start..].match_indices('\n') {
+            let end = start + at;
+            spans.push((from, end));
+            from = end + 1;
+        }
+        spans.push((from, text.len()));
+        for span in &mut spans {
+            if text[span.0..span.1].ends_with('\r') {
+                span.1 -= 1;
+            }
+        }
+        Self(spans)
+    }
+}
+
+/// A cursor over the lines of a file.
 pub(crate) struct Lines<'a> {
-    lines: Vec<&'a str>,
+    text: &'a str,
+    lines: &'a [(usize, usize)],
     next: usize,
 }
 
 impl<'a> Lines<'a> {
-    pub(crate) fn new(text: &'a str) -> Self {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let lines = text
-            .split('\n')
-            .map(|line| line.strip_suffix('\r').unwrap_or(line))
-            .collect();
-        Self { lines, next: 0 }
+    /// The lines of `text`, as `index` found them, from the line numbered `next` from 0.
+    pub(crate) fn at(text: &'a str, index: &'a LineIndex, next: usize) -> Self {
+        Self {
+            text,
+            lines: &index.0,
+            next,
+        }
+    }
+
+    /// The number, from 0, of the next line to read.
+    pub(crate) fn position(&self) -> usize {
+        self.next
+    }
+
+    /// Where the next line starts in the text, or its length once every line is read.
+    pub(crate) fn offset(&self) -> usize {
+        self.lines
+            .get(self.next)
+            .map_or(self.text.len(), |line| line.0)
     }
 
     pub(crate) fn next_line(&mut self) -> Result<&'a str, FormatError> {
-        let line = self.lines.get(self.next).copied();
+        let line = self
+            .lines
+            .get(self.next)
+            .map(|&(from, to)| &self.text[from..to]);
         self.next += 1;
         line.ok_or_else(|| self.error("unexpected end of file"))
     }
@@ -75,7 +115,8 @@ impl<'a> Lines<'a> {
     /// Fails if anything but blank lines remains.
     pub(crate) fn expect_end(&mut self) -> Result<(), FormatError> {
         while self.next < self.lines.len() {
-            let line = self.lines[self.next];
+            let (from, to) = self.lines[self.next];
+            let line = &self.text[from..to];
             self.next += 1;
             if !line.trim().is_empty() {
                 return Err(self.error("unexpected content at the end of the file"));

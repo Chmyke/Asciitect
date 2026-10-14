@@ -9,6 +9,7 @@ mod gif_export;
 mod import_font;
 mod job;
 mod project;
+mod reading;
 mod text;
 
 pub use builtin::{DEFAULT_FONT_CREDIT, builtin_fonts, default_font};
@@ -24,6 +25,7 @@ pub use import_font::{
 };
 pub use job::{Job, Progress, Step, advance};
 pub use project::{PROJECT_EXTENSION, is_project_path, read_project, write_project};
+pub use reading::{FontFileJob, ProjectJob};
 pub use text::FormatError;
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -24,41 +24,66 @@ pub(crate) fn write_font(out: &mut String, font: &Font) {
 }
 
 pub(crate) fn read_font(lines: &mut Lines) -> Result<Font, FormatError> {
-    let fields = lines.fields("font", 3)?;
-    let cell_w: u32 = lines.number(fields[0])?;
-    let cell_h: u32 = lines.number(fields[1])?;
-    let count: usize = lines.number(fields[2])?;
-    if count > MAX_GLYPHS {
-        return Err(lines.error(FontError::TooManyGlyphs.to_string()));
-    }
-    let mut font = Font::new(cell_w, cell_h).map_err(|e| lines.error(e.to_string()))?;
-    for _ in 0..count {
-        let fields = lines.fields("glyph", 2)?;
-        let id = GlyphId(lines.number(fields[0])?);
-        if font.contains(id) {
-            return Err(lines.error(format!("glyph {} is defined twice", id.0)));
+    let mut read = FontRead::begin(lines)?;
+    read.glyphs(lines, usize::MAX)?;
+    Ok(read.font)
+}
+
+/// A font block being read, a few glyphs at a time.
+pub(crate) struct FontRead {
+    pub(crate) font: Font,
+    /// Glyphs still to read.
+    left: usize,
+}
+
+impl FontRead {
+    /// Reads the `font <width> <height> <count>` line.
+    pub(crate) fn begin(lines: &mut Lines) -> Result<Self, FormatError> {
+        let fields = lines.fields("font", 3)?;
+        let cell_w: u32 = lines.number(fields[0])?;
+        let cell_h: u32 = lines.number(fields[1])?;
+        let count: usize = lines.number(fields[2])?;
+        if count > MAX_GLYPHS {
+            return Err(lines.error(FontError::TooManyGlyphs.to_string()));
         }
-        let ch = match fields[1] {
-            "-" => None,
-            text => Some(
-                parse_char(text)
-                    .ok_or_else(|| lines.error(format!("`{text}` is not a valid character")))?,
-            ),
-        };
-        let mut bits = Vec::with_capacity((cell_w * cell_h) as usize);
-        for _ in 0..cell_h {
-            let row = lines.next_line()?.trim();
-            if row.len() != cell_w as usize || !row.bytes().all(|b| b == b'.' || b == b'#') {
-                return Err(lines.error(format!(
-                    "a glyph row must be {cell_w} characters of `.` or `#`"
-                )));
+        let font = Font::new(cell_w, cell_h).map_err(|e| lines.error(e.to_string()))?;
+        Ok(Self { font, left: count })
+    }
+
+    /// Reads glyphs until all are read, or the text up to byte `until` is. Returns whether
+    /// all are read.
+    pub(crate) fn glyphs(&mut self, lines: &mut Lines, until: usize) -> Result<bool, FormatError> {
+        let (cell_w, cell_h) = (self.font.cell_w(), self.font.cell_h());
+        while self.left > 0 && lines.offset() < until {
+            let fields = lines.fields("glyph", 2)?;
+            let id = GlyphId(lines.number(fields[0])?);
+            if self.font.contains(id) {
+                return Err(lines.error(format!("glyph {} is defined twice", id.0)));
             }
-            bits.extend(row.bytes().map(|b| b == b'#'));
+            let ch = match fields[1] {
+                "-" => None,
+                text => Some(
+                    parse_char(text)
+                        .ok_or_else(|| lines.error(format!("`{text}` is not a valid character")))?,
+                ),
+            };
+            let mut bits = Vec::with_capacity((cell_w * cell_h) as usize);
+            for _ in 0..cell_h {
+                let row = lines.next_line()?.trim();
+                if row.len() != cell_w as usize || !row.bytes().all(|b| b == b'.' || b == b'#') {
+                    return Err(lines.error(format!(
+                        "a glyph row must be {cell_w} characters of `.` or `#`"
+                    )));
+                }
+                bits.extend(row.bytes().map(|b| b == b'#'));
+            }
+            self.font
+                .insert(id, ch, bits)
+                .map_err(|e| lines.error(e.to_string()))?;
+            self.left -= 1;
         }
-        font.insert(id, ch, bits)
-            .map_err(|e| lines.error(e.to_string()))?;
+        Ok(self.left == 0)
     }
-    Ok(font)
 }
 
 /// Parses `U+0041`.

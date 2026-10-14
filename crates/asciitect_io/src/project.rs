@@ -6,8 +6,8 @@ use asciitect_core::{
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::fontblock::{read_font, write_font};
-use crate::text::{FormatError, Lines, header};
+use crate::fontblock::{FontRead, write_font};
+use crate::text::{FormatError, LineIndex, Lines, header};
 
 /// The extension of a project file.
 pub const PROJECT_EXTENSION: &str = "asciitect";
@@ -104,8 +104,128 @@ fn write_cell(out: &mut String, cell: Cell) {
 /// Parses a `.asciitect` file as written by `write_project`; a document that fails
 /// `Document::validate` is an error too.
 pub fn read_project(text: &str) -> Result<Document, FormatError> {
-    let mut lines = Lines::new(text);
-    header(&mut lines, "asciitect", "project")?;
+    let index = LineIndex::new(text);
+    let mut lines = Lines::at(text, &index, 0);
+    let mut read = ProjectRead::default();
+    loop {
+        if let Some(doc) = read.read(&mut lines, usize::MAX)? {
+            return Ok(doc);
+        }
+    }
+}
+
+/// A project being read a slice of the file at a time: the start up to the font, the glyphs
+/// of the font, then the layers, frames and tags, then the cels row by row.
+#[derive(Default)]
+pub(crate) struct ProjectRead {
+    stage: Stage,
+}
+
+#[derive(Default)]
+enum Stage {
+    #[default]
+    Start,
+    Glyphs {
+        start: Start,
+        font: FontRead,
+    },
+    Cels(Box<Cels>),
+    Finished,
+}
+
+/// What comes before the font.
+struct Start {
+    cols: u32,
+    rows: u32,
+    palette: Palette,
+}
+
+/// Everything but the cels, and the cels read so far.
+struct Cels {
+    start: Start,
+    font: Font,
+    layers: Vec<Layer>,
+    frames: Vec<Frame>,
+    tags: Vec<Tag>,
+    cels: Vec<Grid>,
+    /// The cel being read and the next row of it, once its `cel` line is read.
+    open: Option<(Grid, u32)>,
+}
+
+impl ProjectRead {
+    /// Reads on until the text up to byte `until` is read, or the end; returns the document
+    /// once its last line is read. After the document or an error, the reading is over.
+    pub(crate) fn read(
+        &mut self,
+        lines: &mut Lines,
+        until: usize,
+    ) -> Result<Option<Document>, FormatError> {
+        let read = self.read_on(lines, until);
+        if !matches!(read, Ok(None)) {
+            self.stage = Stage::Finished;
+        }
+        read
+    }
+
+    fn read_on(
+        &mut self,
+        lines: &mut Lines,
+        until: usize,
+    ) -> Result<Option<Document>, FormatError> {
+        loop {
+            match std::mem::take(&mut self.stage) {
+                Stage::Start => {
+                    let start = read_start(lines)?;
+                    let font = FontRead::begin(lines)?;
+                    self.stage = Stage::Glyphs { start, font };
+                }
+                Stage::Glyphs { start, mut font } => {
+                    if !font.glyphs(lines, until)? {
+                        self.stage = Stage::Glyphs { start, font };
+                        return Ok(None);
+                    }
+                    let cels = read_timeline(lines, start, font.font)?;
+                    self.stage = Stage::Cels(Box::new(cels));
+                }
+                Stage::Cels(mut cels) => {
+                    if !cels.read(lines, until)? {
+                        self.stage = Stage::Cels(cels);
+                        return Ok(None);
+                    }
+                    lines.expect_end()?;
+                    let Cels {
+                        start,
+                        font,
+                        layers,
+                        frames,
+                        tags,
+                        cels,
+                        ..
+                    } = *cels;
+                    return Document::from_parts(DocumentParts {
+                        cols: start.cols,
+                        rows: start.rows,
+                        palette: start.palette,
+                        font,
+                        layers,
+                        frames,
+                        cels,
+                        tags,
+                    })
+                    .map(Some)
+                    .map_err(|e| lines.error(e.to_string()));
+                }
+                Stage::Finished => {
+                    return Err(lines.error("the project was already read"));
+                }
+            }
+        }
+    }
+}
+
+/// The header, the canvas and the palette.
+fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
+    header(lines, "asciitect", "project")?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -116,17 +236,23 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
     }
 
     let mut palette = Palette::new();
-    for _ in 0..count(&mut lines, "palette")? {
+    for _ in 0..count(lines, "palette")? {
         let text = lines.next_line()?.trim();
         let rgb =
             Rgb::from_hex(text).ok_or_else(|| lines.error(format!("`{text}` is not a color")))?;
         palette.push(rgb);
     }
+    Ok(Start {
+        cols,
+        rows,
+        palette,
+    })
+}
 
-    let font = read_font(&mut lines)?;
-
+/// The layers, the frames and the tags, after the font.
+fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, FormatError> {
     let mut layers = Vec::new();
-    let layer_count = count(&mut lines, "layers")?;
+    let layer_count = count(lines, "layers")?;
     if layer_count == 0 {
         return Err(lines.error(DocError::NoLayer.to_string()));
     }
@@ -152,7 +278,7 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
     }
 
     let mut frames = Vec::new();
-    let frame_count = count(&mut lines, "frames")?;
+    let frame_count = count(lines, "frames")?;
     if frame_count == 0 {
         return Err(lines.error(DocError::NoFrame.to_string()));
     }
@@ -164,7 +290,7 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
     }
 
     let mut tags = Vec::new();
-    for _ in 0..count(&mut lines, "tags")? {
+    for _ in 0..count(lines, "tags")? {
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
         if parts.next() != Some("tag") {
@@ -181,44 +307,56 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
             to,
         });
     }
-
-    let mut cels = Vec::new();
-    for frame in 0..frames.len() {
-        for layer in 0..layers.len() {
-            let fields = lines.fields("cel", 2)?;
-            if lines.number::<usize>(fields[0])? != layer
-                || lines.number::<usize>(fields[1])? != frame
-            {
-                return Err(lines.error(format!("expected `cel {layer} {frame}`")));
-            }
-            let mut grid = Grid::new(cols, rows);
-            for y in 0..rows as i32 {
-                let tokens: Vec<&str> = lines.next_line()?.split_whitespace().collect();
-                if tokens.len() != cols as usize {
-                    return Err(
-                        lines.error(format!("expected {cols} cells, found {}", tokens.len()))
-                    );
-                }
-                for (x, token) in tokens.into_iter().enumerate() {
-                    grid.set(x as i32, y, read_cell(token, &font, &palette, &lines)?);
-                }
-            }
-            cels.push(grid);
-        }
-    }
-    lines.expect_end()?;
-
-    Document::from_parts(DocumentParts {
-        cols,
-        rows,
-        palette,
+    Ok(Cels {
+        start,
         font,
         layers,
         frames,
-        cels,
         tags,
+        cels: Vec::new(),
+        open: None,
     })
-    .map_err(|e| lines.error(e.to_string()))
+}
+
+impl Cels {
+    /// Reads cels, frame by frame and layer by layer, row by row, until all are read or the
+    /// text up to byte `until` is. Returns whether all are read.
+    fn read(&mut self, lines: &mut Lines, until: usize) -> Result<bool, FormatError> {
+        let (cols, rows) = (self.start.cols, self.start.rows);
+        let total = self.layers.len() * self.frames.len();
+        while self.cels.len() < total && lines.offset() < until {
+            let (mut grid, y) = match self.open.take() {
+                Some(open) => open,
+                None => {
+                    let (layer, frame) = (
+                        self.cels.len() % self.layers.len(),
+                        self.cels.len() / self.layers.len(),
+                    );
+                    let fields = lines.fields("cel", 2)?;
+                    if lines.number::<usize>(fields[0])? != layer
+                        || lines.number::<usize>(fields[1])? != frame
+                    {
+                        return Err(lines.error(format!("expected `cel {layer} {frame}`")));
+                    }
+                    (Grid::new(cols, rows), 0)
+                }
+            };
+            let tokens: Vec<&str> = lines.next_line()?.split_whitespace().collect();
+            if tokens.len() != cols as usize {
+                return Err(lines.error(format!("expected {cols} cells, found {}", tokens.len())));
+            }
+            for (x, token) in tokens.into_iter().enumerate() {
+                let cell = read_cell(token, &self.font, &self.start.palette, lines)?;
+                grid.set(x as i32, y as i32, cell);
+            }
+            if y + 1 == rows {
+                self.cels.push(grid);
+            } else {
+                self.open = Some((grid, y + 1));
+            }
+        }
+        Ok(self.cels.len() == total)
+    }
 }
 
 /// Reads `<keyword> <count>`. Nothing is allocated from the count: a huge

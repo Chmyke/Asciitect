@@ -1,7 +1,7 @@
 use asciitect_core::Font;
 
 use crate::fontblock::{read_font, write_font};
-use crate::text::{FormatError, Lines, header};
+use crate::text::{FormatError, LineIndex, Lines, header};
 
 /// Serializes a font as a standalone `.asciifont` file.
 pub fn write_font_file(font: &Font) -> String {
@@ -12,7 +12,8 @@ pub fn write_font_file(font: &Font) -> String {
 
 /// Parses a standalone `.asciifont` file, the format `write_font_file` writes.
 pub fn read_font_file(text: &str) -> Result<Font, FormatError> {
-    let mut lines = Lines::new(text);
+    let index = LineIndex::new(text);
+    let mut lines = Lines::at(text, &index, 0);
     header(&mut lines, "asciifont", "font")?;
     let font = read_font(&mut lines)?;
     lines.expect_end()?;
