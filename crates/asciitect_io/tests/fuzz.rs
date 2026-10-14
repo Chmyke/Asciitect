@@ -165,7 +165,7 @@ fn drawing() -> Document {
         for layer in 0..3 {
             for x in 0..4 {
                 n += 1;
-                let ink = (n % 3 != 0).then(|| Ink {
+                let ink = (!n.is_multiple_of(3)).then(|| Ink {
                     glyph: glyphs[n % 4],
                     fg: ColorId((n % 3) as u32),
                 });
