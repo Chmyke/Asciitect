@@ -37,9 +37,9 @@ const MAX_CMAP_TABLES: u16 = 64;
 /// How an outline font is converted.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImportOptions {
-    /// Cell width, in pixels: 1 to `MAX_CELL_SIZE`.
+    /// Cell width, in pixels: 1 to `asciitect_core::MAX_CELL_SIZE`.
     pub cell_w: u32,
-    /// Cell height, in pixels: 1 to `MAX_CELL_SIZE`.
+    /// Cell height, in pixels: 1 to `asciitect_core::MAX_CELL_SIZE`.
     pub cell_h: u32,
     /// Pixels per em. Glyphs outside the selected cell are clipped.
     pub pixel_height: f32,
@@ -63,8 +63,8 @@ impl Default for ImportOptions {
 /// Why a font import failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportError {
-    /// A cell side is outside 1 to `MAX_CELL_SIZE`, the pixel height is not finite or not above 0
-    /// and at most `MAX_PIXEL_HEIGHT`, or the threshold is 0.
+    /// A cell side is outside 1 to `asciitect_core::MAX_CELL_SIZE`, the pixel height is not a
+    /// finite number above 0 and at most `MAX_PIXEL_HEIGHT`, or the threshold is 0.
     InvalidOptions,
     /// The file is larger than `MAX_IMPORT_BYTES`.
     FileTooLarge,
@@ -74,7 +74,8 @@ pub enum ImportError {
     NoCharacters,
     /// The font maps more than `MAX_IMPORT_GLYPHS` characters.
     TooManyGlyphs,
-    /// The import would exceed one of its resource limits, which the message lists.
+    /// The font needs more pixels, outline commands, parser work or character maps than an
+    /// import allows.
     ResourceLimit,
 }
 

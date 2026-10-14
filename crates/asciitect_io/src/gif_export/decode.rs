@@ -52,7 +52,8 @@ impl GifPlayback {
     pub fn image(&self) -> &Image {
         &self.image
     }
-    /// How long the current image shows, in milliseconds; 0 before the first `advance`.
+    /// How long the current image shows, in milliseconds: a multiple of 10, at least 10; 0 on a
+    /// new playback until the first `advance`, and left unchanged by `restart`.
     pub fn delay_ms(&self) -> u32 {
         self.delay
     }

@@ -72,7 +72,8 @@ impl Recovery {
         Self { dir: dir.into() }
     }
 
-    /// Writes the backup `name` atomically; names use letters, digits, `-` and `_`.
+    /// Writes the backup `name` atomically, creating the folder if needed; a name that is empty
+    /// or not only ASCII letters, digits, `-` and `_` is an `InvalidInput` error.
     pub fn store(&self, name: &str, text: &str) -> io::Result<()> {
         self.prepare(name, text)?.commit()
     }
