@@ -62,6 +62,10 @@ fn wait_ready(window: &mut Window) {
         assert!(Instant::now() < deadline, "GIF preparation did not finish");
         std::thread::sleep(Duration::from_millis(2));
     }
+    // The frame that first shows the animation still places the dialog at its former size: the
+    // next one centres it again, lower buttons included. A click aimed before then misses, so
+    // the dialog must have settled first, however late the worker finished.
+    window.run();
 }
 
 #[test]
@@ -531,7 +535,9 @@ fn closing_the_dialog_while_a_worker_runs_leaves_the_window_idle() {
     window.run();
     window.get_by_label("GIF").click();
     window.run_steps(3);
-    window.get_by_label("Cancel").click();
+    // Escape, not a click on Cancel: the worker may end in any of these frames, and the preview
+    // it brings moves Cancel away from where a click was aimed.
+    window.key_press(eframe::egui::Key::Escape);
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(window.state().dialog.is_none());
