@@ -3,8 +3,10 @@
 #![allow(dead_code)]
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use asciitect_app::App;
+use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::view;
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
@@ -35,18 +37,13 @@ pub fn window_of(app: App) -> Window {
 }
 
 /// The window at `size`, showing `app`, at the frames of a real screen, so two quick clicks
-/// make a double-click.
-pub fn window_sized(app: App, size: Vec2) -> Window {
-    window_with_frames(app, size, 1.0 / 60.0)
-}
-
-/// The window at `size`, showing `app`, with frames of `seconds` each. Long work (a PNG
-/// export) runs within the frame, so a test sees it finished once the window is idle.
-pub fn window_with_frames(mut app: App, size: Vec2, seconds: f32) -> Window {
+/// make a double-click. Long work (a PNG export) runs within the frame, so a test sees it
+/// finished once the window is idle.
+pub fn window_sized(mut app: App, size: Vec2) -> Window {
     app.pilot = asciitect_app::work::Pilot::InFrame { budget: u64::MAX };
     let mut window = Harness::builder()
         .with_size(size)
-        .with_step_dt(seconds)
+        .with_step_dt(1.0 / 60.0)
         // Animations, like smooth wheel scrolling, take a few frames to settle.
         .with_max_steps(60)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
@@ -123,4 +120,27 @@ pub fn painted(window: &Window) -> usize {
     let doc = window.state().editor.session.doc();
     let cells = doc.cel(0, 0).unwrap().cells();
     cells.iter().filter(|cell| !cell.is_empty()).count()
+}
+
+/// How long a test waits for a worker thread before it calls it a failure: far above any
+/// machine. Only a failure waits that long.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Runs the open export dialog until its GIF is prepared, then until the dialog has settled.
+pub fn wait_for_the_gif(window: &mut Window) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        window.step();
+        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
+            && gif.prepared_bytes().is_some()
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "GIF preparation did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The frame that first shows the animation still places the dialog at its former size: the
+    // next one centres it again, lower buttons included. A click aimed before then misses, so
+    // the dialog must have settled first, however late the worker finished.
+    window.run();
 }

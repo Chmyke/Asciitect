@@ -184,6 +184,8 @@ fn switching_formats_keeps_each_preview_and_the_scale() {
     window.get_by_label("Hi!");
     assert!(window.query_by_label("PNG preview").is_none());
     choose(&mut window, "GIF");
+    // The GIF is prepared on a thread, and the dialog moves once it shows: the next click waits.
+    wait_for_the_gif(&mut window);
     assert_eq!(window.query_all_by_label("Hi!").count(), 0);
     choose(&mut window, "PNG");
     assert!(window.query_by_label("PNG preview").is_some());

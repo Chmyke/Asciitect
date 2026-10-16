@@ -46,28 +46,6 @@ fn animation() -> Document {
     doc
 }
 
-/// How long a test waits for the export thread before it calls it a failure: far above any
-/// machine. Only a failure waits that long.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-fn wait_ready(window: &mut Window) {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        window.step();
-        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
-            && gif.prepared_bytes().is_some()
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "GIF preparation did not finish");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    // The frame that first shows the animation still places the dialog at its former size: the
-    // next one centres it again, lower buttons included. A click aimed before then misses, so
-    // the dialog must have settled first, however late the worker finished.
-    window.run();
-}
-
 #[test]
 fn export_saves_the_previewed_animation_bytes_and_exact_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -89,7 +67,7 @@ fn export_saves_the_previewed_animation_bytes_and_exact_size() {
             ..
         })
     ));
-    wait_ready(&mut window);
+    wait_for_the_gif(&mut window);
     let Some(Dialog::Export { gif, .. }) = &window.state().dialog else {
         panic!()
     };
@@ -172,7 +150,7 @@ fn gif_controls_fit_the_smallest_window_and_new_settings_replace_the_bytes() {
     window.state_mut().perform(Action::Export);
     window.run();
     window.get_by_label("GIF").click();
-    wait_ready(&mut window);
+    wait_for_the_gif(&mut window);
     window.run_steps(2);
     for label in ["Loop", "1:1", "Restart", "Export", "Cancel"] {
         let rect = window.get_by_label(label).rect();
@@ -193,7 +171,7 @@ fn gif_controls_fit_the_smallest_window_and_new_settings_replace_the_bytes() {
         *scale = 2;
         gif.looping = false;
     }
-    wait_ready(&mut window);
+    wait_for_the_gif(&mut window);
     let Some(Dialog::Export { gif, .. }) = &window.state().dialog else {
         panic!()
     };
@@ -578,7 +556,7 @@ fn prepared_gif(picker: impl Picker + 'static) -> Window {
             ..
         })
     ));
-    wait_ready(&mut window);
+    wait_for_the_gif(&mut window);
     window
 }
 

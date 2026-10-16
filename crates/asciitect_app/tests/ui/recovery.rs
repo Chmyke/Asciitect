@@ -6,17 +6,11 @@ use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
+use asciitect_app::recovery::INTERVAL;
 use asciitect_io::{Recovery, write_project};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::Queryable;
-
-/// Seconds of a frame in the windows that back up: the backup clock needs no screen-rate
-/// frames, and long ones pass its interval in a few.
-const FRAME: f32 = 0.5;
-
-/// Frames of a bit more than one backup interval (10 s).
-const PAST_INTERVAL: usize = 22;
 
 /// Real time a backup written on its thread may take to land.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -38,23 +32,39 @@ impl Picker for SaveTo {
     }
 }
 
-/// A blank 16 x 8 document that backs up into `dir`.
+/// A blank 16 x 8 document that backs up into `dir`. Its frames last as long as a screen's: a
+/// backup thread still running asks for one every few hundredths of a second, which longer
+/// frames would turn into one at once, so `run` would add them, and their time, until the
+/// thread ends.
 fn backed_up_window(dir: &Path) -> Window {
     let mut app = App::new().with_recovery(dir.to_owned());
     app.editor = Editor::blank(16, 8).unwrap();
-    window_with_frames(app, eframe::egui::vec2(1240.0, 820.0), FRAME)
+    window_of(app)
 }
 
-/// Runs frames past one backup interval, then on until `done` holds: the backup is written on
-/// a thread, which the frames do not wait for.
+/// Runs one frame a little more than a backup interval after the last, as if the window had
+/// been left alone that long: the next backup check is due.
+fn past_the_interval(window: &mut Window) {
+    let now = window.ctx.input(|input| input.time);
+    window.input_mut().time = Some(now + INTERVAL + 1.0);
+    window.step();
+    window.input_mut().time = None;
+}
+
+/// Runs past one backup interval, then frames until `done` holds: the backup is written on a
+/// thread, which the frames do not wait for. The clock stands still while they wait, so a
+/// thread slowed by a busy machine never lets the next check come before the test goes on.
 fn past_the_interval_until(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
-    window.run_steps(PAST_INTERVAL);
+    past_the_interval(window);
+    let now = window.ctx.input(|input| input.time);
+    window.input_mut().time = Some(now);
     let deadline = Instant::now() + PATIENCE;
     while !done(window) {
         assert!(Instant::now() < deadline, "still waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
         window.step();
     }
+    window.input_mut().time = None;
 }
 
 /// Leaves a backup in `dir` as a run that crashed would, and returns its document.
@@ -236,7 +246,8 @@ fn a_failed_backup_stays_in_the_status_bar() {
             .query_by_label_contains("Automatic backup failed")
             .is_some()
     });
-    window.run_steps(30);
+    past_the_interval(&mut window);
+    window.run();
     window.get_by_label_contains("Automatic backup failed");
     assert_eq!(painted(&window), 1, "the drawing goes on");
 }
