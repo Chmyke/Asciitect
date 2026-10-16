@@ -125,18 +125,11 @@ fn unrepresentable_colors_show_an_error_and_disable_export() {
     window.state_mut().perform(Action::Export);
     window.run();
     window.get_by_label("GIF").click();
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        window.step();
-        if window
+    settle_after(&mut window, "the color error", |window| {
+        window
             .query_by_label("GIF: too many colors for exact export: at most 256 colors per image")
             .is_some()
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "missing color error");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    });
     assert!(window.get_by_label("Export").accesskit_node().is_disabled());
 }
 

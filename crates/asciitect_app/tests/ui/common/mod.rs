@@ -123,24 +123,36 @@ pub fn painted(window: &Window) -> usize {
 }
 
 /// How long a test waits for a worker thread before it calls it a failure: far above any
-/// machine. Only a failure waits that long.
-pub const PATIENCE: Duration = Duration::from_secs(20);
+/// machine, even a busy one. Only a failure waits that long.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
-/// Runs the open export dialog until its GIF is prepared, then until the dialog has settled.
-pub fn wait_for_the_gif(window: &mut Window) {
+/// Runs frames until `done` holds, then until the window is idle: for the result of work that
+/// a dialog does on a thread, which ends in whichever frame the machine allows.
+///
+/// The rule for every test of such a dialog: aim at it only once this has returned. The frame
+/// that first shows the result still places the centred dialog at its former size, and the
+/// next one centres it again, its buttons included: a click aimed before then misses. A test
+/// about what happens while the work runs answers with a key, which reaches the dialog wherever
+/// it sits.
+pub fn settle_after(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
     let deadline = Instant::now() + PATIENCE;
     loop {
         window.step();
-        if let Some(Dialog::Export { gif, .. }) = &window.state().dialog
-            && gif.prepared_bytes().is_some()
-        {
+        if done(window) {
             break;
         }
-        assert!(Instant::now() < deadline, "GIF preparation did not finish");
+        assert!(Instant::now() < deadline, "still waiting for {what}");
         std::thread::sleep(Duration::from_millis(2));
     }
-    // The frame that first shows the animation still places the dialog at its former size: the
-    // next one centres it again, lower buttons included. A click aimed before then misses, so
-    // the dialog must have settled first, however late the worker finished.
     window.run();
+}
+
+/// Runs the open export dialog until its GIF is prepared and the dialog has settled.
+pub fn wait_for_the_gif(window: &mut Window) {
+    settle_after(window, "the GIF", |window| {
+        matches!(
+            &window.state().dialog,
+            Some(Dialog::Export { gif, .. }) if gif.prepared_bytes().is_some()
+        )
+    });
 }

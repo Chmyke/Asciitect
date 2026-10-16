@@ -368,16 +368,9 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
         .panels
         .fonts
         .import("Abel".into(), abel());
-    window.step();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while window.query_by_label("Converting font…").is_some() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the conversion did not finish"
-        );
-        window.step();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
+    settle_after(&mut window, "the conversion", |window| {
+        window.query_by_label("Converting font…").is_none()
+    });
     assert!(
         window
             .query_by_label("248 glyphs · 8 × 16 pixels")
@@ -403,7 +396,9 @@ fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
         .fonts
         .import("Abel".into(), abel());
     window.step();
-    window.get_by_label("Cancel").click();
+    // Escape, not a click on Cancel: the worker may end in any frame, and the font it brings
+    // moves Cancel away from where a click was aimed.
+    window.key_press(Key::Escape);
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(window.query_by_label("Apply font").is_none());
