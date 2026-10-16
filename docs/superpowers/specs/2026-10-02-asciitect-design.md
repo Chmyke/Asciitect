@@ -23,12 +23,12 @@ voyant l'animation changer, et exporte un GIF.
 
 | Sujet | Décision |
 |---|---|
-| Plateforme | Bureau et essai web, depuis un seul code Rust |
+| Plateforme | Bureau (Windows, et Linux depuis le 2026-10-17) et essai web, depuis un seul code Rust |
 | Interface | egui / eframe |
 | Police | Glyphes en pixels allumés ou éteints ; une TTF importée est convertie |
 | Jeu de glyphes | Planche libre : on part de l'ASCII, on ajoute et on invente |
 | Bibliothèque | Des polices fournies dès l'installation, plus celles de l'utilisateur |
-| Modèle | Gratuit et libre (licence MIT, décision du 2026-10-11), distribué sur le site vitrine |
+| Modèle | Gratuit et libre (licence MIT, décision du 2026-10-11), distribué sur le site vitrine ; essai sur un second site, celui de l'application en ligne (2026-10-17) |
 | Première version publique | La promesse entière, construite en lots internes |
 | Langue de l'interface | Anglais seulement |
 | Format de projet | Texte lisible, un seul fichier, police incluse |
@@ -176,7 +176,7 @@ Chaque lot a sa spec détaillée, son plan et son verdict de vérification.
 | 2. Police | Import TTF, bibliothèque intégrée, planche extensible, éditeur de glyphes en direct, fichiers `.asciifont` | Retoucher un pixel de glyphe change le dessin aussitôt ; une police se réutilise d'un projet à l'autre |
 | 3. Calques et animation | Calques, frames, timeline, pelure d'oignon, lecture | Une animation à plusieurs calques se lit en boucle dans le logiciel |
 | 4. Exports | GIF optimisé sans perte avec aperçu animé et poids final, texte brut | Le GIF relu restitue les pixels de l'animation à l'échelle choisie ; l'aperçu et le poids correspondent au fichier enregistré ; le fichier texte relu redonne les caractères de l'image courante |
-| 5. Publication | Version web, installateur, page du site, édition des raccourcis | Le logiciel se télécharge et s'essaie depuis le site |
+| 5. Publication | Version web, installateur, les deux sites (vitrine et application en ligne), édition des raccourcis, version Linux | Le logiciel se télécharge depuis le site vitrine et s'essaie sur le site de l'application en ligne |
 | 4 bis. Confort d'usage | Zoom sous ×1, préférences mémorisées, blocs, cadres et accents dans la police intégrée | Un grand dessin tient dans la fenêtre ; les réglages reviennent au lancement suivant ; un mur se dessine avec `█` |
 
 **Détail du lot 1.** Il se fait en deux plans : 1a, tout ce qui ne dépend pas de l'interface
@@ -386,20 +386,27 @@ Rattacher à `verify.ps1` :
 
 ### Détail du lot 5 — découpage
 
-Décisions du 2026-10-11 (questions à choix). Le lot 5 réunit quatre chantiers indépendants ;
-chacun a sa spec détaillée, son plan et son verdict.
+Décisions du 2026-10-11 (questions à choix), complétées le 2026-10-17 (deux sites au lieu
+d'une page, version Linux). Le lot 5 réunit cinq chantiers indépendants ; chacun a sa spec
+détaillée, son plan et son verdict.
 
 | Morceau | Contenu | Terminé quand |
 |---|---|---|
 | 5 a. Installateur | Un fichier à double-cliquer qui installe Asciitect sur Windows ; les dessins s'ouvrent d'un double-clic | L'installateur fabriqué par commande s'installe, ouvre un dessin et se désinstalle sans laisser de trace, sans intervention humaine |
 | 5 b. Essai dans le navigateur | Point d'entrée web, fichiers par téléchargement, préférences dans la mémoire du navigateur | Le dossier web fabriqué par commande démarre dans Edge, y dessine, enregistre, rouvre et exporte des fichiers identiques à ceux du bureau, sans intervention humaine |
-| 5 c. Page du site | Page Asciitect du site, tournage du logiciel en action | À cadrer |
+| 5 c. Les deux sites | Le site vitrine (on découvre, on voit le logiciel en action, on télécharge ; il fait la publicité de l'application en ligne) et le site de l'application en ligne (on essaie dans le navigateur ; un bandeau rappelle les versions Windows et Linux). Spec : `2026-10-17-sites-design.md` | Les deux sites se fabriquent et se vérifient par commande, chacun mène à l'autre, la vitrine montre le tournage rejoué (maquette validée le 2026-10-17) |
 | 5 d. Raccourcis modifiables | Un écran pour changer les touches | À cadrer |
+| 5 e. Version Linux | Une version à télécharger pour Linux, annoncée par les deux sites dès le lancement | À cadrer |
 
 - **Ordre.** L'installateur d'abord : choix de Mickaël, la recommandation était de commencer
   par le navigateur, le plus incertain. Les raccourcis modifiables en dernier : son choix, ils
-  restent dans la première version. Entre les deux, le navigateur précède la page, dont les
-  boutons « Essayer » et « Télécharger » dépendent des morceaux b et a.
+  restent dans la première version. Entre les deux, le navigateur précède les sites, dont les
+  boutons « Essayer » et « Télécharger » dépendent des morceaux b et a. Linux vient après les
+  sites (choix du 2026-10-17) ; la première version publique l'attend, puisque les sites
+  l'annoncent.
+- **Deux sites, pas une page** (2026-10-17). Le site vitrine et le site de l'application en
+  ligne sont deux choses différentes, au design distinct ; « la page du site » ne s'emploie
+  plus. Détail dans `2026-10-17-sites-design.md`.
 - **Recette à l'œil du lot 4 bis.** Réponse de Mickaël : rien de bloquant. Ses remarques
   d'essai ne sont pas arrivées par écrit.
 
@@ -415,7 +422,8 @@ entre les deux projets.
 
 - Un fichier `Asciitect-Setup-<version>.exe`. Deux écrans, en anglais comme le logiciel, sans
   droits d'administrateur : l'installation va dans le dossier de l'utilisateur
-  (`%LOCALAPPDATA%\Programs\Asciitect`). Windows 64 bits seulement.
+  (`%LOCALAPPDATA%\Programs\Asciitect`). Windows 64 bits seulement pour cet installateur ;
+  Linux a son propre morceau, 5 e (décision du 2026-10-17).
 - Un raccourci dans le menu Démarrer et un sur le bureau, posés d'office. Une case finale
   propose de lancer Asciitect.
 - Les fichiers `.asciitect` portent l'icône d'Asciitect et s'ouvrent d'un double-clic.
@@ -487,7 +495,7 @@ désinstallation l'efface.
   vers le site appartient au morceau 5 c.
 - Inno Setup 6 doit être installé ; son absence arrête la commande avec un message clair.
 
-**Hors de ce morceau** (validé avec le cadrage) : signature payante, macOS et Linux, mise à
+**Hors de ce morceau** (validé avec le cadrage) : signature payante, macOS et Linux (Linux : morceau 5 e), mise à
 jour automatique (le logiciel n'a aucun accès réseau), association des polices.
 
 **Écarté en écrivant, à réviser si besoin.** Une fenêtre unique qui recevrait les fichiers
@@ -631,8 +639,8 @@ moins d'une seconde avant de fermer l'onglet est perdu.
   sur aucune machine disponible. Même message quand JavaScript est coupé.
 - Une panne du logiciel remplace l'image figée par un panneau : « Asciitect stopped. Unsaved
   changes are lost. » et un bouton « Reload ».
-- Le lien vers la page de téléchargement s'ajoute à ces deux messages au morceau 5 c, quand
-  cette page existe.
+- Le lien vers le téléchargement du site vitrine s'ajoute à ces deux messages au morceau 5 c,
+  avec le bandeau du site de l'application en ligne (`2026-10-17-sites-design.md`).
 
 **Calculs longs.** Le navigateur n'offre pas de travail en arrière-plan à une page simple.
 L'export GIF et l'import TTF deviennent des calculs pas à pas (une image de l'animation, un
@@ -712,8 +720,8 @@ pas.
   besoin. Toutes sont déjà dans `Cargo.lock` : aucun paquet nouveau. Le programme Windows
   n'en reçoit aucune.
 
-**Hors de ce morceau.** La mise en ligne, l'adresse de l'essai, la page et son bouton
-« Essayer » (morceau 5 c) ; le téléphone ; la copie de secours et « Your fonts » en ligne.
+**Hors de ce morceau.** La mise en ligne, l'adresse de l'essai, les deux sites et le bouton
+« Essayer » de la vitrine (morceau 5 c) ; le téléphone ; la copie de secours et « Your fonts » en ligne.
 
 **Écarté en écrivant, à réviser si besoin.** Le vrai « Enregistrer » qui réécrit le même
 fichier (Chrome et Edge seulement : un second chemin à entretenir) ; déposer un fichier sur la

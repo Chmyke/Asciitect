@@ -1,0 +1,58 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Deux sites</title><link rel="stylesheet" href="kit.css">
+<style>
+/* Side-by-side board: the showcase site and the online app, each in a browser frame. */
+body{margin:0;background:#000;color:var(--text);font:15px/1.6 system-ui,"Segoe UI",sans-serif}
+.board{width:1360px;margin:0 auto;padding:36px 0 50px}
+.board>h1{font-size:30px;letter-spacing:-1px;margin:0 0 6px}
+.board>p{color:var(--muted);margin:0 0 30px;max-width:1100px}
+.cols{display:grid;grid-template-columns:640px 640px;gap:80px;align-items:start}
+.label{font:600 12px Consolas,monospace;letter-spacing:1.5px;color:var(--amber);margin:0 0 4px}
+.sub{color:var(--muted);font-size:14px;margin:0 0 14px}
+.win{border:1px solid #3d4651;border-radius:10px;overflow:hidden;background:var(--deep)}
+.chrome{display:flex;align-items:center;gap:12px;padding:8px 12px;background:#1b2028;border-bottom:1px solid #3d4651}
+.dots{display:flex;gap:6px}.dots i{width:10px;height:10px;border-radius:50%;background:#3d4651}
+.tab{font-size:12px;background:var(--deep);padding:3px 12px;border-radius:6px 6px 0 0;color:var(--text)}
+.addr{flex:1;font:12px Consolas,monospace;color:var(--muted);background:var(--deep);border-radius:5px;padding:4px 10px}
+.win img{display:block;width:100%}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0}
+.zoom{margin-top:34px}
+.zoom img{display:block;border:1px solid #3d4651;border-radius:6px;width:640px}
+table{width:100%;border-collapse:collapse;margin-top:34px;font-size:13.5px}
+th,td{text-align:left;padding:9px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{font:600 11px Consolas,monospace;letter-spacing:1.2px;color:var(--muted)}
+td:first-child{color:var(--muted)}
+.truth{margin-top:34px;border:1px dashed var(--amber);border-radius:8px;padding:14px 18px;font-size:13px;color:var(--text)}
+.truth b{color:var(--amber)}
+</style></head><body><div class="board">
+<h1>Deux sites, deux allures</h1>
+<p>À gauche, la vitrine : une longue page qu'on lit comme un magazine, pour donner envie, montrer le logiciel bouger et faire télécharger. Elle pousse partout vers l'essai en ligne. À droite, l'application en ligne : l'onglet entier, sans défilement. Le logiciel occupe tout, sous un bandeau de 30 pixels qui rappelle les versions Windows et Linux.</p>
+<div class="cols">
+  <div>
+    <p class="label">1 · SITE VITRINE</p>
+    <p class="sub">mickaelmancini.com/asciitect/ : on découvre, on regarde, on télécharge</p>
+    <div class="win"><div class="chrome"><span class="dots"><i></i><i></i><i></i></span><span class="tab">Asciitect — ASCII art editor</span></div><div class="chrome" style="border-top:0"><span class="addr">mickaelmancini.com/asciitect/</span></div><img src="vitrine-v4.png" alt=""></div>
+  </div>
+  <div>
+    <p class="label">2 · APPLICATION EN LIGNE</p>
+    <p class="sub">mickaelmancini.com/asciitect/app/ : on dessine, tout de suite</p>
+    <div class="win"><div class="chrome"><span class="dots"><i></i><i></i><i></i></span><span class="tab">Untitled* — Asciitect</span></div><div class="chrome" style="border-top:0"><span class="addr">mickaelmancini.com/asciitect/app/</span></div><img src="app-en-ligne.png" alt=""></div>
+    <p class="note">Le bandeau ne se ferme pas. À gauche, il mène à la vitrine ; à droite, à son téléchargement (dans un nouvel onglet, pour ne jamais faire perdre un dessin).</p>
+
+    <div class="zoom"><p class="label">LE BANDEAU, À TAILLE RÉELLE (DÉBUT ET FIN)</p><img src="bandeau-zoom.png" alt=""></div>
+
+    <div class="zoom"><p class="label">MÊME BANDEAU QUAND LE NAVIGATEUR NE PEUT PAS</p><div class="win"><img src="app-en-ligne-unsupported.png" alt=""></div></div>
+
+    <table>
+      <tr><th></th><th>VITRINE</th><th>APPLICATION EN LIGNE</th></tr>
+      <tr><td>Défilement</td><td>Une longue page</td><td>Aucun : l'onglet, fixe</td></tr>
+      <tr><td>Typographie</td><td>Grands titres, titre en glyphes</td><td>Celle du logiciel ; bandeau en petit</td></tr>
+      <tr><td>Densité</td><td>Aérée, une idée par section</td><td>Dense, celle d'un outil</td></tr>
+      <tr><td>Appel à l'action</td><td>Grands boutons bleus</td><td>Un seul lien discret</td></tr>
+      <tr><td>Ce qui domine</td><td>Les images animées et les mots</td><td>Le canevas</td></tr>
+      <tr><td>En commun</td><td colspan="2">La palette du logiciel : on sait que c'est le même produit</td></tr>
+    </table>
+
+    <div class="truth"><b>Vrai ou factice.</b> Vrais : la capture du logiciel (image du tournage rejoué, la même dans les deux sites), la palette, les glyphes. Factices : le bandeau (rien n'est codé), les dessins de la galerie et des sections (sortis d'un script de maquette), tous les textes, versions, tailles et empreintes.</div>
+  </div>
+</div>
+</div></body></html>

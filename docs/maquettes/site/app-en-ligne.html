@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Untitled* — Asciitect</title><link rel="stylesheet" href="kit.css">
+<style>
+/* Mock of the online app page: the strip is the only thing added around the real program. */
+html,body{margin:0;background:var(--bg);width:1280px;overflow:hidden}
+.strip{height:30px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);font:12px system-ui,"Segoe UI",sans-serif;color:var(--text)}
+.strip .home{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-.2px}
+.strip .home i{display:grid;place-items:center;width:18px;height:18px;border-radius:4px;background:var(--accent)}
+.strip .home em{font:normal 10px Consolas,monospace;letter-spacing:1.5px;color:var(--muted);font-weight:400}
+.strip a{color:var(--accent);text-decoration:none}
+.app{display:block;width:1280px;height:800px}
+.panel{height:300px;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:16px/1.4 system-ui,sans-serif;color:var(--text)}
+.panel a{color:var(--accent);text-decoration:none;font-size:14px}
+body.unsupported .app{display:none}
+body.unsupported .panel{display:flex}
+</style></head><body>
+<div class="strip"><span class="home"><i><canvas data-raw="A" data-s="1" data-fg="#0d1117"></canvas></i>Asciitect <em>ONLINE</em></span><a>Get it for Windows and Linux &#8594;</a></div>
+<img class="app" src="tournage-f30.png" alt="">
+<div class="panel"><div>This browser cannot run Asciitect. The desktop app can.</div><a>Download for Windows or Linux &#8594;</a></div>
+<script src="font.js"></script><script src="kit.js"></script><script>
+if (location.hash === '#unsupported') document.body.classList.add('unsupported');
+K.init();
+</script></body></html>
