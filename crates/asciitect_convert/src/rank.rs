@@ -1,11 +1,14 @@
 //! ROLE: Stage E4 of the engine for the Shape method: how well each glyph, in its best two
-//! colours, draws one cell, and the few best ways to draw it, kept for the selection.
+//! colours, draws one cell, and the few best ways to draw it, kept for the selection. Also what
+//! ranking a cell costs, in the work units of the engine.
 //! INVARIANTS: The cost of a glyph in two colours is the formula of the plan in closed form: a
 //! detail term (pixel by pixel) and a texture term (quarter by quarter) weighed by
 //! `texture / 100`, over the pixels of the cell; it equals the same sums taken pixel by pixel.
 //! Every sum runs over the pixels in row order. Candidates are sorted by a written total order:
 //! cost, then the place of the glyph in the table with the flat first, then fg, then bg. A glyph
-//! whose mask is empty or full in the cell is never a candidate: the flat draws the same.
+//! whose mask is empty or full in the cell is never a candidate: the flat draws the same. A
+//! favourite glyph always keeps its best way of two different colours, even when the flat would
+//! draw the cell better.
 
 #![cfg_attr(
     not(test),
@@ -16,6 +19,7 @@
 )]
 
 use std::array::from_fn;
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 use asciitect_core::GlyphId;
@@ -43,8 +47,8 @@ pub struct Candidate {
 /// The ranking of one cell.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CellRank {
-    /// The best `TOP` candidates, then the best of each favourite glyph not among them; best
-    /// first.
+    /// The best `TOP` candidates, and the best pair of two different colours of each favourite
+    /// glyph not among them; best first.
     pub candidates: Vec<Candidate>,
     /// The colour nearest to the mean of the cell: the colour of its best flat.
     pub flat: u16,
@@ -70,6 +74,9 @@ pub(crate) struct CellPixels {
     quarter_sums: [[f32; 3]; 4],
     /// The pixels in each quarter, in the same order.
     quarter_pixels: [u32; 4],
+    /// The split of the pixels into two tones, made the first time it is asked: the
+    /// preselection and the colour shortlist both read it.
+    groups: OnceCell<Groups>,
 }
 
 impl CellPixels {
@@ -134,6 +141,7 @@ impl CellPixels {
             squares,
             quarter_sums,
             quarter_pixels: quarter_pixels(cell_w, cell_h),
+            groups: OnceCell::new(),
         })
     }
 
@@ -174,29 +182,45 @@ impl CellPixels {
         self.mean
     }
 
-    /// The means of the two groups the pixels split into: the pixel farthest from the first
-    /// pixel seeds one group, the pixel farthest from that seed seeds the other, and every pixel
-    /// joins the nearer seed, the first on a tie. The second mean is `None` when every pixel
-    /// joined the first group: the cell is of one colour.
-    fn group_means(&self) -> [Option<[f32; 3]>; 2] {
+    /// The two groups the pixels split into.
+    pub fn groups(&self) -> &Groups {
+        self.groups.get_or_init(|| self.split())
+    }
+
+    /// The pixel farthest from the first pixel seeds one group, the pixel farthest from that
+    /// seed seeds the other, and every pixel joins the nearer seed, the first on a tie.
+    fn split(&self) -> Groups {
         let pixels = &self.centered;
         let first = farthest(pixels, pixels[0]);
         let second = farthest(pixels, pixels[first]);
         let seeds = [pixels[first], pixels[second]];
+        let mut bits = vec![0_u64; pixels.len().div_ceil(64)];
         let mut sums = [[0.0_f32; 3]; 2];
         let mut counts = [0_u32; 2];
-        for &pixel in pixels {
+        for (index, &pixel) in pixels.iter().enumerate() {
             let group = usize::from(distance(pixel, seeds[1]) < distance(pixel, seeds[0]));
+            bits[index / 64] |= (group as u64) << (index % 64);
             add_assign(&mut sums[group], pixel);
             counts[group] += 1;
         }
-        from_fn(|group| {
+        let means = from_fn(|group| {
             (counts[group] > 0).then(|| {
                 let count = counts[group] as f32;
                 from_fn(|c| self.mean[c] + sums[group][c] / count)
             })
-        })
+        });
+        Groups { bits, means }
     }
+}
+
+/// How the pixels of a cell split into two tones.
+pub(crate) struct Groups {
+    /// Pixel `i` is bit `i % 64` of word `i / 64`, as in the mask of a glyph; set when the pixel
+    /// joined the second group. The bits past the last pixel are 0.
+    pub bits: Vec<u64>,
+    /// The mean of each group, in OKLab. The second is `None` when every pixel joined the first:
+    /// the cell is of one colour.
+    pub means: [Option<[f32; 3]>; 2],
 }
 
 /// The first of `pixels` farthest from `from`; `pixels` must not be empty.
@@ -248,6 +272,11 @@ impl<'a> Costs<'a> {
     /// `a11`, `a12` and `a22` from the lit pixels and the share of each quarter they light,
     /// `b_fg` and `b_bg` from the one sum that depends on both the glyph and the cell, that of
     /// the pixels under the mask.
+    ///
+    /// WHY: the determinant is not `a11 * a22 - a12^2`, a difference of two nearly equal
+    /// products when the quarters are lit alike. The Lagrange identity gives it as a sum of
+    /// non-negative terms, and the one that carries texture alone, the squared gaps between the
+    /// shares the quarters light, is exactly 0 when those shares are equal.
     fn fit(&self, table: &GlyphTable, index: usize) -> Fit {
         let cell = self.cell;
         let lit = table.infos()[index].ink as f32;
@@ -256,10 +285,11 @@ impl<'a> Costs<'a> {
         let mut off = 0.0_f32;
         // Sum over the quarters of the share lit times the sum of the quarter: `T_F`.
         let mut toward_fg = [0.0_f32; 3];
+        let covers = table.quarter_cover(index);
         let quarters = cell
             .quarter_pixels
             .iter()
-            .zip(table.quarter_cover(index))
+            .zip(covers)
             .zip(&cell.quarter_sums);
         for ((&count, share), &sum) in quarters {
             let count = count as f32;
@@ -268,12 +298,27 @@ impl<'a> Costs<'a> {
             off += count * (1.0 - share) * (1.0 - share);
             add_assign(&mut toward_fg, scaled(sum, share));
         }
+        let mut apart = 0.0_f32;
+        for first in 0..4 {
+            for second in first + 1..4 {
+                let gap = covers[first] - covers[second];
+                let (n_first, n_second) = (
+                    cell.quarter_pixels[first] as f32,
+                    cell.quarter_pixels[second] as f32,
+                );
+                apart += n_first * n_second * gap * gap;
+            }
+        }
+        let unlit = self.pixels - lit;
         let under = masked_sum(table.bits(index), &cell.centered);
         let (detail, texture) = (self.detail, self.texture);
         Fit {
             a11: detail * lit + texture * on,
             a12: texture * across,
-            a22: detail * (self.pixels - lit) + texture * off,
+            a22: detail * unlit + texture * off,
+            det: detail * detail * lit * unlit
+                + detail * texture * (lit * off + unlit * on)
+                + texture * texture * apart,
             b_fg: from_fn(|c| detail * under[c] + texture * toward_fg[c]),
             b_bg: from_fn(|c| {
                 detail * (cell.sum[c] - under[c]) + texture * (cell.sum[c] - toward_fg[c])
@@ -295,6 +340,8 @@ struct Fit {
     a11: f32,
     a12: f32,
     a22: f32,
+    /// `a11 * a22 - a12^2`, computed without the cancellation of that difference.
+    det: f32,
     b_fg: [f32; 3],
     b_bg: [f32; 3],
 }
@@ -306,7 +353,7 @@ impl Fit {
     /// or full mask at detail only, every quarter lit alike at texture only): many pairs are
     /// then as good, and the mean for both is one of them.
     fn free(&self) -> ([f32; 3], [f32; 3]) {
-        let det = self.a11 * self.a22 - self.a12 * self.a12;
+        let det = self.det;
         let size = self.a11 + self.a22;
         if det <= 1e-9 * size * size {
             // Relative to the mean of the cell, the mean is zero.
@@ -428,7 +475,7 @@ fn flat_of(colour: Listed) -> Scored {
 /// colours that can draw a cell well lie near its mean or near one of its two tones.
 fn short_list(cell: &CellPixels, colours: &Colours) -> Vec<u16> {
     let mut list = colours.nearest(cell.mean, 4);
-    for group in cell.group_means().into_iter().flatten() {
+    for group in cell.groups().means.into_iter().flatten() {
         for place in colours.nearest(group, 2) {
             if !list.contains(&place) {
                 list.push(place);
@@ -461,10 +508,20 @@ fn two_nearest(list: &[Listed], target: [f32; 3]) -> [usize; 2] {
     [first, second.unwrap_or(first)]
 }
 
-/// The best way to draw the cell with glyph `index` of `table`: its ink among the two listed
+/// The best ways to draw the cell with one glyph.
+#[derive(Clone, Copy)]
+struct Best {
+    /// The pair of lowest cost; the flat of that colour when both are the same.
+    any: Scored,
+    /// The pair of lowest cost among those of two different colours: `None` when the listed
+    /// colours leave no such pair, that is, when the palette holds one colour.
+    apart: Option<Scored>,
+}
+
+/// The best ways to draw the cell with glyph `index` of `table`: its ink among the two listed
 /// colours nearest to its free ink, its background among the two nearest to its free
-/// background, the pair of lowest cost; the flat of that colour when both are the same.
-fn best_of_glyph(costs: &Costs, table: &GlyphTable, index: usize, list: &[Listed]) -> Scored {
+/// background, the pair of lowest cost.
+fn best_of_glyph(costs: &Costs, table: &GlyphTable, index: usize, list: &[Listed]) -> Best {
     let fit = costs.fit(table, index);
     let (free_fg, free_bg) = fit.free();
     let id = table.infos()[index].id;
@@ -484,14 +541,19 @@ fn best_of_glyph(costs: &Costs, table: &GlyphTable, index: usize, list: &[Listed
         }
     };
     let (fgs, bgs) = (two_nearest(list, free_fg), two_nearest(list, free_bg));
-    let mut best = pair(fgs[0], bgs[0]);
+    let mut any = pair(fgs[0], bgs[0]);
+    let mut apart = any.rank.map(|_| any);
     for (fg, bg) in [(fgs[0], bgs[1]), (fgs[1], bgs[0]), (fgs[1], bgs[1])] {
         let scored = pair(fg, bg);
-        if order(&scored, &best).is_lt() {
-            best = scored;
+        if order(&scored, &any).is_lt() {
+            any = scored;
+        }
+        // Only a pair of two colours carries a glyph; the flat of a colour has no rank.
+        if scored.rank.is_some() && apart.is_none_or(|kept| order(&scored, &kept).is_lt()) {
+            apart = Some(scored);
         }
     }
-    best
+    Best { any, apart }
 }
 
 /// Offers `scored` to `top`, the best candidates so far in order, at most `TOP`: it takes its
@@ -509,12 +571,16 @@ fn keep(top: &mut Vec<Scored>, scored: Scored) {
 /// Ranks one cell with the Shape method: the flat of the colour nearest to its mean, and each
 /// glyph of `glyphs` and of `favourites` (places in `table`) in its best two colours of
 /// `colours`, weighed by `texture` (0, detail only, to 100, texture only). A favourite left out
-/// of `glyphs` is ranked all the same. With no colour at all there is nothing to draw: no
-/// candidate, and `flat` is 0.
+/// of `glyphs` is ranked all the same.
+///
+/// `colours` must not be empty: the engine refuses an empty set before it ranks, and a debug
+/// build asserts it. Were it empty all the same, there would be no candidate and `flat` would be
+/// 0, naming a colour that does not exist.
 ///
 /// WHY: the best of each favourite is kept even when it is not among the `TOP`, so that the
-/// selection can prefer a favourite nearly as good without ranking the cell again; a favourite
-/// whose best colours are one colour draws a flat, and that flat is no favourite.
+/// selection can prefer a favourite nearly as good without ranking the cell again. It is the
+/// best pair of two different colours: a favourite whose best colours are one colour would
+/// otherwise draw a flat, and that flat is no favourite, so it would vanish from the cell.
 pub(crate) fn rank_cell_shape(
     cell: &CellPixels,
     table: &GlyphTable,
@@ -527,6 +593,10 @@ pub(crate) fn rank_cell_shape(
         table.cell_size(),
         cell.cell_size(),
         "the table fits the cell"
+    );
+    debug_assert!(
+        !colours.is_empty(),
+        "a cell cannot be ranked without a colour: the engine refuses an empty colour set"
     );
     let costs = Costs::new(cell, texture);
     let list: Vec<Listed> = short_list(cell, colours)
@@ -550,43 +620,87 @@ pub(crate) fn rank_cell_shape(
     let mut top = Vec::with_capacity(TOP + 1);
     keep(&mut top, flat_of(nearest));
 
-    let pixels = cell.lab.len();
-    let usable = |index: &usize| {
-        let ink = table.infos()[*index].ink as usize;
-        ink != 0 && ink != pixels
-    };
     // The favourites that can be candidates, each once and by place, with their best once
     // ranked.
-    let mut wanted: Vec<usize> = favourites.iter().copied().filter(usable).collect();
+    let mut wanted: Vec<usize> = favourites
+        .iter()
+        .copied()
+        .filter(|&index| table.is_usable(index))
+        .collect();
     wanted.sort_unstable();
     wanted.dedup();
-    let mut favourite_best: Vec<Option<Scored>> = vec![None; wanted.len()];
-    for &index in glyphs.iter().filter(|index| usable(index)) {
-        let scored = best_of_glyph(&costs, table, index, &list);
-        keep(&mut top, scored);
+    let mut favourite_best: Vec<Option<Best>> = vec![None; wanted.len()];
+    for &index in glyphs.iter().filter(|&&index| table.is_usable(index)) {
+        let best = best_of_glyph(&costs, table, index, &list);
+        keep(&mut top, best.any);
         if let Ok(at) = wanted.binary_search(&index) {
-            favourite_best[at] = Some(scored);
+            favourite_best[at] = Some(best);
         }
     }
     for (&index, best) in wanted.iter().zip(&mut favourite_best) {
         if best.is_none() {
-            let scored = best_of_glyph(&costs, table, index, &list);
-            keep(&mut top, scored);
-            *best = Some(scored);
+            let ranked = best_of_glyph(&costs, table, index, &list);
+            keep(&mut top, ranked.any);
+            *best = Some(ranked);
         }
     }
-    let mut extra: Vec<Scored> = favourite_best
+    let extra: Vec<Scored> = favourite_best
         .into_iter()
         .flatten()
-        .filter(|scored| scored.rank.is_some() && top.iter().all(|kept| kept.rank != scored.rank))
+        .filter_map(|best| best.apart)
+        .filter(|scored| top.iter().all(|kept| kept.rank != scored.rank))
         .collect();
-    // Each of these comes after the last of a full `top`, so the whole list stays in order.
-    extra.sort_by(order);
-    top.extend(extra);
+    if !extra.is_empty() {
+        // The extra of a favourite whose best pair is a flat can cost less than the last of
+        // `top`, and `top` may not be full (the flats of several glyphs are one): put the whole
+        // list in order.
+        top.extend(extra);
+        top.sort_by(order);
+    }
     CellRank {
         candidates: top.into_iter().map(|scored| scored.candidate).collect(),
         flat: nearest.place,
     }
+}
+
+// The coefficients of `cell_units`, in hundredths of a unit, fitted by the probe
+// (`examples/probe.rs`; the plan, "État", has the measures they come from).
+/// Setting a cell up: its pixels in OKLab, its two tones, the colours it tries.
+const CELL_CENTI: u64 = 25_000;
+/// Setting a cell up, for each of its pixels.
+const PIXEL_CENTI: u64 = 150;
+/// Ranking one glyph exactly: its least squares and its best pairs of colours.
+const GLYPH_CENTI: u64 = 1_150;
+/// Ranking one glyph exactly, for each pixel of the cell.
+const GLYPH_PIXEL_CENTI: u64 = 2;
+/// Ranking exactly a glyph the preselection kept, more: it is a good fit, so it often takes
+/// a place among the best candidates, which every other glyph rarely does.
+const KEPT_GLYPH_CENTI: u64 = 1_000;
+/// Scoring one glyph in the preselection.
+const SCORE_CENTI: u64 = 60;
+/// Scoring one glyph in the preselection, for each 64 pixels of the cell (a word of its mask).
+const SCORE_WORD_CENTI: u64 = 26;
+
+/// The units a worker charges for ranking one cell of `pixels` pixels among `glyphs` glyphs, of
+/// which `exact` are ranked exactly: with `exact < glyphs` the preselection scores all `glyphs`
+/// and keeps `exact` of them; with `exact >= glyphs` nothing is scored and every glyph is
+/// ranked. It grows with each of its three arguments.
+///
+/// WHY: the work is measured, not guessed: the probe times the ranking of a whole picture and
+/// the coefficients are those that make a million units last 8.5 ms, within a third, on every
+/// measure. The palette is not an argument: its size only adds to the time of the shortlist of
+/// colours, which a thousand colours make up to twice as long for a preview.
+pub(crate) fn cell_units(pixels: u32, glyphs: usize, exact: usize) -> u64 {
+    let pixels = u64::from(pixels);
+    let glyphs = glyphs as u64;
+    let exact = (exact as u64).min(glyphs);
+    let words = pixels.div_ceil(64);
+    let mut centi = CELL_CENTI + pixels * PIXEL_CENTI;
+    centi += exact * (GLYPH_CENTI + pixels * GLYPH_PIXEL_CENTI);
+    if exact < glyphs {
+        centi += exact * KEPT_GLYPH_CENTI + glyphs * (SCORE_CENTI + words * SCORE_WORD_CENTI);
+    }
+    centi.div_ceil(100)
 }
 
 /// The cost of drawing `cell` with `mask` (lit pixels, row by row) in ink `fg` on background
@@ -1018,31 +1132,166 @@ mod tests {
                 .any(|c| (c.glyph, c.fg, c.bg) == (None, plain.flat, plain.flat));
             assert!(has_flat || plain.candidates[TOP - 1].cost <= flat_cost);
 
-            // A favourite outside the best: kept after them, with its own best colours. The
-            // empty and full glyphs are not, and a favourite counts once.
+            // A favourite outside the best: kept among them in order, in its best two different
+            // colours. The empty and full glyphs are not, and a favourite counts once.
             let kept: Vec<Option<usize>> =
                 plain.candidates.iter().map(|c| place(c.glyph)).collect();
             let outside = (0..40).rev().find(|&i| !kept.contains(&Some(i))).unwrap();
+            let id = table.infos()[outside].id;
             let favourites = [outside, 40, 41, outside];
             let with = rank_cell_shape(&cell, &table, &all, &favourites, &colours, texture);
-            assert_eq!(
-                with.candidates[..TOP],
-                plain.candidates[..],
-                "the best stay"
-            );
+            let key = |c: &Candidate| (c.cost, place(c.glyph), c.fg, c.bg);
+            for pair in with.candidates.windows(2) {
+                assert!(
+                    key(&pair[0]).partial_cmp(&key(&pair[1])) == Some(Ordering::Less),
+                    "{pair:?}"
+                );
+            }
+            let without: Vec<Candidate> = with
+                .candidates
+                .iter()
+                .copied()
+                .filter(|c| c.glyph != Some(id))
+                .collect();
+            assert_eq!(without, plain.candidates, "the best stay");
+            let entries: Vec<&Candidate> = with
+                .candidates
+                .iter()
+                .filter(|c| c.glyph == Some(id))
+                .collect();
+            assert_eq!(entries.len(), 1, "a favourite is kept once");
             let alone = rank_cell_shape(&cell, &table, &[outside], &[], &colours, texture);
             let own = alone.candidates.iter().find(|c| c.glyph.is_some());
             match own {
-                Some(&own) => assert_eq!(with.candidates[TOP..], [own]),
-                None => assert_eq!(with.candidates.len(), TOP, "its best is a flat"),
+                Some(own) => assert_eq!(entries[0], own),
+                None => assert_ne!(entries[0].fg, entries[0].bg, "its best is a flat"),
             }
 
             // A favourite left out of `glyphs` is ranked all the same.
             let few: Vec<usize> = (0..40).filter(|&i| i != outside).take(3).collect();
             let narrow = rank_cell_shape(&cell, &table, &few, &[outside], &colours, texture);
-            if let Some(&own) = own {
-                assert!(narrow.candidates.contains(&own));
-            }
+            assert!(narrow.candidates.contains(entries[0]));
         }
+    }
+
+    #[test]
+    fn quarters_lit_alike_cannot_tell_ink_from_background_at_texture_only() {
+        // An 8 by 14 cell has four quarters of 4 by 7 pixels. A glyph lighting the same number
+        // of pixels in each of them lights every quarter alike: at texture 100 the system is
+        // degenerate, whatever that number, and the free colours are the mean.
+        let (cell_w, cell_h) = (8_u32, 14_u32);
+        let mut rng = Lcg::new(3);
+        for lit in 1..28_u32 {
+            let mask: Vec<bool> = (0..cell_w * cell_h)
+                .map(|i| ((i / cell_w) % 7) * 4 + (i % cell_w) % 4 < lit)
+                .collect();
+            let table = GlyphTable::new(&font_of(cell_w, cell_h, vec![mask]), CellShape::Native);
+            assert_eq!(table.quarter_cover(0), [lit as f32 / 28.0; 4]);
+            let cell = random_cell(cell_w, cell_h, &mut rng);
+            let costs = Costs::new(&cell, 100);
+            assert_eq!(
+                costs.fit(&table, 0).free(),
+                ([0.0; 3], [0.0; 3]),
+                "{lit} lit pixels in each quarter"
+            );
+        }
+    }
+
+    #[test]
+    fn a_favourite_never_vanishes_into_the_flat() {
+        let mut rng = Lcg::new(17);
+        let masks: Vec<Vec<bool>> = (0..6).map(|_| random_mask(8, 16, &mut rng)).collect();
+        let font = font_of(8, 16, masks);
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let all: Vec<usize> = (0..6).collect();
+        let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(255, 255, 255));
+        let colours = Colours::drawing(&[black, white]);
+        // Black but for one pixel a hair lighter: every glyph is best in the flat of black, at
+        // every texture.
+        let mut lab = vec![oklab(black); 128];
+        lab[5] = oklab(Rgb::new(2, 2, 2));
+        let cell = CellPixels::new(8, 16, lab, &[1.0; 128]).unwrap();
+        for texture in [0, 50, 100] {
+            let plain = rank_cell_shape(&cell, &table, &all, &[], &colours, texture);
+            assert_eq!(plain.candidates.len(), 1, "texture {texture}");
+            assert_eq!(plain.candidates[0].glyph, None);
+
+            // A favourite is there all the same, in its best two different colours.
+            let favourite = 3;
+            let with = rank_cell_shape(&cell, &table, &all, &[favourite], &colours, texture);
+            assert_eq!(with.candidates.len(), 2, "texture {texture}");
+            assert_eq!(with.candidates[0], plain.candidates[0]);
+            let own = with.candidates[1];
+            assert_eq!(own.glyph, Some(table.infos()[favourite].id));
+            assert_ne!(own.fg, own.bg);
+            let mask = mask_of(&table, favourite);
+            let cost_in = |fg: u16, bg: u16| {
+                let (fg, bg) = (
+                    colours.lab()[usize::from(fg)],
+                    colours.lab()[usize::from(bg)],
+                );
+                direct_cost(&cell, &mask, fg, bg, texture)
+            };
+            assert_relative(own.cost, cost_in(own.fg, own.bg), "its cost");
+            assert!(
+                own.cost <= cost_in(own.bg, own.fg) * (1.0 + 1e-4),
+                "the other way round costs less: {own:?}"
+            );
+            assert!(own.cost >= with.candidates[0].cost, "the flat is the best");
+        }
+
+        // With one colour there is no pair of different colours: the flat only.
+        let single = Colours::drawing(&[black]);
+        let alone = rank_cell_shape(&cell, &table, &all, &[3], &single, 50);
+        assert_eq!(alone.candidates.len(), 1);
+        assert_eq!(alone.candidates[0].glyph, None);
+    }
+
+    #[test]
+    fn cell_units_grow_with_the_work() {
+        // A cell is never free, so that every step of the engine moves forward.
+        assert!(cell_units(1, 0, 0) >= 1);
+        assert!(cell_units(0, 0, 0) >= 1);
+        // With a preselection (`exact < glyphs`) and without (`exact >= glyphs`).
+        for (glyphs, exact) in [(754, 8), (754, 64), (925, 32), (754, 754), (100, 100)] {
+            let base = cell_units(128, glyphs, exact);
+            let what = format!("{glyphs} glyphs, {exact} exact");
+            assert!(cell_units(256, glyphs, exact) > base, "pixels: {what}");
+            assert!(cell_units(64, glyphs, exact) < base, "fewer pixels: {what}");
+            assert!(
+                cell_units(128, glyphs + 100, exact) >= base,
+                "glyphs: {what}"
+            );
+        }
+        assert!(
+            cell_units(128, 854, 8) > cell_units(128, 754, 8),
+            "more to score"
+        );
+        for exact in 0..753 {
+            assert!(
+                cell_units(128, 754, exact + 1) > cell_units(128, 754, exact),
+                "exact glyphs: {exact}"
+            );
+        }
+        // Every glyph ranked is the work without the preselection: no glyph is scored, and no
+        // more than `glyphs` can be ranked.
+        assert!(cell_units(128, 754, 754) < cell_units(128, 754, 753));
+        assert_eq!(cell_units(128, 754, 754), cell_units(128, 754, 5000));
+        assert_eq!(cell_units(128, 0, 8), cell_units(128, 0, 0));
+        // The ranking of a whole picture is the sum of its cells: 120 by 60 cells of 8 by 16
+        // ranked among 754 glyphs, 8 of them exactly, stay in the order of ten million units.
+        let picture = 7200 * cell_units(128, 754, 8);
+        assert!((5_000_000..20_000_000).contains(&picture), "{picture}");
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "colour")]
+    fn ranking_with_no_colour_is_refused() {
+        let mut rng = Lcg::new(1);
+        let font = font_of(8, 16, vec![random_mask(8, 16, &mut rng)]);
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let cell = random_cell(8, 16, &mut rng);
+        let _ = rank_cell_shape(&cell, &table, &[0], &[], &Colours::drawing(&[]), 50);
     }
 }

@@ -6,7 +6,7 @@
 //! the lower place, so its answer depends on nothing but its inputs.
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "testing")),
     expect(
         dead_code,
         reason = "the selection and the engine that read the colours come in the next tasks of the plan"

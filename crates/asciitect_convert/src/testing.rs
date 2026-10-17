@@ -1,18 +1,21 @@
-//! ROLE: What only tests use, in this crate and in its integration tests: random numbers that
-//! never change, invented fonts and drawings, and the Shape ranking run over a whole picture
-//! before the engine that runs it step by step exists.
+//! ROLE: What only tests and the measurement probe use, in this crate, in its integration tests
+//! and in its examples: random numbers that never change, invented fonts and drawings, and the
+//! Shape ranking run over a whole picture, stage by stage, before the engine that runs it step by
+//! step exists.
 //! INVARIANTS: Compiled for the tests of the crate and with the `testing` feature, which only the
 //! dev-dependencies turn on; a program never sees it. Everything here is deterministic: the same
 //! seed gives the same font, the same drawing and the same ranking.
 
 use asciitect_core::{Cell, CellGeometry, CellShape, ColorId, Font, Grid, Ink, Rgb};
 
-use crate::adjust::adjust;
-use crate::colours::Colours;
+use crate::adjust::{Adjusted, adjust};
 use crate::glyphs::GlyphTable;
-use crate::rank::{CellPixels, CellRank, rank_cell_shape};
-use crate::sample::{Area, Source, sample};
+use crate::preselect::{Effort, preselect};
+use crate::rank::{self, CellPixels, CellRank, rank_cell_shape};
+use crate::sample::{Area, Samples, Source, sample};
 use crate::settings::Settings;
+
+pub use crate::colours::Colours;
 
 /// A linear congruential generator: the same seed, the same numbers, on every platform.
 pub struct Lcg(u64);
@@ -88,10 +91,194 @@ pub fn random_drawing(cols: u32, rows: u32, font: &Font, colours: u32, rng: &mut
     grid
 }
 
+/// A picture sampled over a drawing: stage E1.
+pub struct Sampled(Samples);
+
+/// A picture sampled over a drawing and adjusted with the neutral image settings: stage E2.
+pub struct Picture(Adjusted);
+
+/// What ranking a picture produced, in sums fit to compare two runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ranking {
+    /// The cells the picture covers.
+    pub cells: usize,
+    /// The candidates kept, over all the cells.
+    pub candidates: usize,
+    /// The cost of the best candidate of each cell, added up.
+    pub best_cost: f64,
+}
+
+/// The Shape stages of a picture laid over a drawing of as many whole cells of `font`, in
+/// `shape`, as the picture holds, one at a time, so that the probe can time each of them.
+pub struct Stages {
+    table: GlyphTable,
+    cols: u32,
+    rows: u32,
+}
+
+impl Stages {
+    /// The stages for pictures of the size of `source`.
+    pub fn new(source: &Source, font: &Font, shape: CellShape) -> Self {
+        let geometry = CellGeometry::of(font, shape);
+        Self {
+            table: GlyphTable::new(font, shape),
+            cols: source.width / geometry.cell_w,
+            rows: source.height / geometry.cell_h,
+        }
+    }
+
+    /// The glyphs of the font.
+    pub fn glyph_count(&self) -> usize {
+        self.table.infos().len()
+    }
+
+    /// The cells of the drawing.
+    pub fn cells(&self) -> usize {
+        self.cols as usize * self.rows as usize
+    }
+
+    /// The pixels in a cell.
+    pub fn cell_pixels(&self) -> u32 {
+        let (cell_w, cell_h) = self.table.cell_size();
+        cell_w * cell_h
+    }
+
+    /// Stage E1: `source` laid 1:1 from the top left of the drawing.
+    pub fn sample(&self, source: &Source) -> Sampled {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: source.width,
+            height: source.height,
+        };
+        Sampled(sample(source, area, self.cols, self.rows, cell_w, cell_h))
+    }
+
+    /// Stage E2, with the neutral image settings.
+    pub fn adjust(&self, sampled: &Sampled) -> Picture {
+        Picture(adjust(&sampled.0, &Settings::default()))
+    }
+
+    /// Reading every cell of the picture, nothing more: the cells the picture covers.
+    pub fn read_cells(&self, picture: &Picture) -> usize {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let mut covered = 0;
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                let cell = CellPixels::of(&picture.0, self.cols, cell_w, cell_h, x, y);
+                covered += usize::from(cell.is_some());
+            }
+        }
+        covered
+    }
+
+    /// Reading every cell and splitting it into its two tones: the pixels in the second tone,
+    /// added up.
+    pub fn split_cells(&self, picture: &Picture) -> u32 {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let mut second_tone = 0;
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                if let Some(cell) = CellPixels::of(&picture.0, self.cols, cell_w, cell_h, x, y) {
+                    second_tone += cell
+                        .groups()
+                        .bits
+                        .iter()
+                        .map(|word| word.count_ones())
+                        .sum::<u32>();
+                }
+            }
+        }
+        second_tone
+    }
+
+    /// The preselection alone: the glyphs it keeps for every cell, `keep` each, added up.
+    pub fn preselect(
+        &self,
+        picture: &Picture,
+        colours: &Colours,
+        texture: u8,
+        keep: usize,
+    ) -> usize {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let all: Vec<usize> = (0..self.glyph_count()).collect();
+        let mut kept = 0;
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                if let Some(cell) = CellPixels::of(&picture.0, self.cols, cell_w, cell_h, x, y) {
+                    kept += preselect(&cell, &self.table, &all, colours, texture, keep).len();
+                }
+            }
+        }
+        kept
+    }
+
+    /// The ranking of every cell, each ranking only the `keep` glyphs the preselection keeps
+    /// for it, or every glyph with `None`. Cells row by row; `None` where the picture leaves a
+    /// cell empty.
+    fn rank_cells(
+        &self,
+        picture: &Picture,
+        colours: &Colours,
+        texture: u8,
+        keep: Option<usize>,
+    ) -> Vec<Option<CellRank>> {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let all: Vec<usize> = (0..self.glyph_count()).collect();
+        let mut ranking = Vec::with_capacity(self.cells());
+        for y in 0..self.rows {
+            for x in 0..self.cols {
+                let cell = CellPixels::of(&picture.0, self.cols, cell_w, cell_h, x, y);
+                ranking.push(cell.map(|cell| {
+                    let chosen;
+                    let glyphs: &[usize] = match keep {
+                        Some(keep) if keep < all.len() => {
+                            chosen = preselect(&cell, &self.table, &all, colours, texture, keep);
+                            &chosen
+                        }
+                        _ => &all,
+                    };
+                    rank_cell_shape(&cell, &self.table, glyphs, &[], colours, texture)
+                }));
+            }
+        }
+        ranking
+    }
+
+    /// The preselection and the exact ranking of every cell, as `rank_cells`, summed up.
+    pub fn rank(
+        &self,
+        picture: &Picture,
+        colours: &Colours,
+        texture: u8,
+        keep: Option<usize>,
+    ) -> Ranking {
+        let mut summary = Ranking {
+            cells: 0,
+            candidates: 0,
+            best_cost: 0.0,
+        };
+        let ranking = self.rank_cells(picture, colours, texture, keep);
+        for rank in ranking.iter().flatten() {
+            summary.cells += 1;
+            summary.candidates += rank.candidates.len();
+            summary.best_cost += rank.candidates.first().map_or(0.0, |c| f64::from(c.cost));
+        }
+        summary
+    }
+}
+
+/// The units the engine charges for a cell: `rank::cell_units`.
+pub fn cell_units(pixels: u32, glyphs: usize, exact: usize) -> u64 {
+    rank::cell_units(pixels, glyphs, exact)
+}
+
 /// The Shape ranking of every cell of a drawing over which `source` lies 1:1 from its top left:
 /// as many whole cells of `font` in `shape` as the picture holds, neutral image settings, every
 /// glyph of the font ranked against `colours` at `texture`. Cells row by row; `None` where the
 /// picture leaves a cell empty.
+#[cfg(test)]
 pub(crate) fn rank_picture(
     source: &Source,
     font: &Font,
@@ -99,31 +286,9 @@ pub(crate) fn rank_picture(
     colours: &Colours,
     texture: u8,
 ) -> Vec<Option<CellRank>> {
-    let geometry = CellGeometry::of(font, shape);
-    let (cell_w, cell_h) = (geometry.cell_w, geometry.cell_h);
-    let (cols, rows) = (source.width / cell_w, source.height / cell_h);
-    let area = Area {
-        x: 0,
-        y: 0,
-        width: source.width,
-        height: source.height,
-    };
-    let adjusted = adjust(
-        &sample(source, area, cols, rows, cell_w, cell_h),
-        &Settings::default(),
-    );
-    let table = GlyphTable::new(font, shape);
-    let glyphs: Vec<usize> = (0..table.infos().len()).collect();
-    let mut ranking = Vec::with_capacity(cols as usize * rows as usize);
-    for y in 0..rows {
-        for x in 0..cols {
-            let cell = CellPixels::of(&adjusted, cols, cell_w, cell_h, x, y);
-            ranking.push(
-                cell.map(|cell| rank_cell_shape(&cell, &table, &glyphs, &[], colours, texture)),
-            );
-        }
-    }
-    ranking
+    let stages = Stages::new(source, font, shape);
+    let picture = stages.adjust(&stages.sample(source));
+    stages.rank_cells(&picture, colours, texture, None)
 }
 
 /// The best candidate of every cell of `rank_picture`, with the palette of the drawing as the
@@ -135,13 +300,34 @@ pub fn shape_grid(
     palette: &[Rgb],
     texture: u8,
 ) -> Grid {
-    let geometry = CellGeometry::of(font, shape);
-    let (cols, rows) = (
-        source.width / geometry.cell_w,
-        source.height / geometry.cell_h,
-    );
+    grid_of(source, font, shape, palette, texture, None)
+}
+
+/// `shape_grid`, each cell ranking exactly only the glyphs the preselection keeps at `effort`.
+pub fn shape_grid_at(
+    source: &Source,
+    font: &Font,
+    shape: CellShape,
+    palette: &[Rgb],
+    texture: u8,
+    effort: Effort,
+) -> Grid {
+    grid_of(source, font, shape, palette, texture, effort.glyphs())
+}
+
+fn grid_of(
+    source: &Source,
+    font: &Font,
+    shape: CellShape,
+    palette: &[Rgb],
+    texture: u8,
+    keep: Option<usize>,
+) -> Grid {
+    let stages = Stages::new(source, font, shape);
+    let picture = stages.adjust(&stages.sample(source));
     let colours = Colours::drawing(palette);
-    let ranking = rank_picture(source, font, shape, &colours, texture);
+    let ranking = stages.rank_cells(&picture, &colours, texture, keep);
+    let (cols, rows) = (stages.cols, stages.rows);
     let mut grid = Grid::new(cols, rows);
     for (index, rank) in ranking.iter().enumerate() {
         let Some(best) = rank.as_ref().and_then(|rank| rank.candidates.first()) else {

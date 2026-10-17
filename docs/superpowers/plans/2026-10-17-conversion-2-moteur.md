@@ -585,4 +585,102 @@ touche que `crates/asciitect_convert`, `Cargo.lock` (le paquet nouveau) et ce pl
 
 ## État
 
-(À remplir à l'exécution. La tâche 4 y écrit ses mesures et ses valeurs.)
+(À remplir à l'exécution. Les tâches suivantes complètent cette section.)
+
+### Tâche 4 : la sonde, la présélection et les unités de coût (2026-10-17)
+
+**Verdict.** `cargo test -p asciitect_convert` : 61 tests de bibliothèque et 3 d'aller-retour, tous
+verts. `cargo clippy -p asciitect_convert --all-targets --locked -- -D warnings` propre, comme la
+cible `wasm32-unknown-unknown`. `verify.ps1` n'est pas lancé : c'est le bilan de la tâche 8.
+
+**Conditions de mesure.** AMD Ryzen 9 7950X3D, Windows 11, un seul fil, profil `release` du dépôt,
+sans `target-cpu` : le code x86_64 de base n'a donc pas l'instruction POPCNT. Image synthétique
+960×960 (dégradé, 40 disques, bruit croissant), police VGA 8×16 (754 glyphes), 120×60 cases de 128
+pixels, texture 50, palette du dessin de 16 couleurs (EGA) sauf mention. Chaque mesure est la
+médiane de 5 passes après une passe d'échauffement ; les tableaux donnent la médiane de 5 lancements
+de la sonde (`cargo run --release -p asciitect_convert --example probe`). Un lancement isolé varie
+d'au moins un dixième, la machine servant à autre chose : sur les cinq, un a donné un rapport
+prédit/mesuré de 0,59 sur une ligne, les quatre autres entre 0,87 et 1,12.
+
+| Étape (120×60 cases) | ms |
+|---|---|
+| Échantillonnage | 13,2 |
+| Réglages d'image (neutres) | 23,1 |
+| k-means 16 | à mesurer à la tâche 5 |
+| Lire les 7 200 cases | 7,7 |
+| Les lire et les séparer en deux tons | 16,3 |
+
+| Glyphes exacts | Présélection + classement (ms) | Dont présélection seule (ms) | Surcoût du meilleur coût | Prédit par `cell_units` (ms) |
+|---|---|---|---|---|
+| 8 | 91,1 | 72,6 | +6,0 % | 90,5 |
+| 16 | 102,3 | 77,1 | +5,0 % | 102,3 |
+| 32 | 128,0 | 86,8 | +4,1 % | 125,9 |
+| 64 | 171,0 | 96,8 | +3,3 % | 173,0 |
+| 128 | 246,8 | 113,8 | +2,4 % | 267,3 |
+| Tous (754), sans présélection | 724,1 | sans objet | 0 (référence) | 675,9 |
+
+La présélection seule comprend la lecture des cases, leur séparation en deux tons et la notation de
+chacun des 754 glyphes. Le surcoût est celui de la somme des meilleurs coûts de case, face au
+classement exact de tous les glyphes.
+
+Palette du dessin de 1 000 couleurs : 8 glyphes 157,6 ms (dont présélection 97,4), 16 glyphes 175,2
+(103,2), tous 915,7. La palette n'entre pas dans `cell_units` : à 1 000 couleurs un aperçu dure 1,7
+fois plus que prévu, le classement de tous les glyphes 1,3 fois. Le temps reste borné.
+
+| Police | Pixels | Glyphes | 16 exacts (µs/case) | 64 exacts (µs/case) | Présélection seule, 8 (µs/case) |
+|---|---|---|---|---|---|
+| CGA Thin 8×8 | 64 | 754 | 11,7 | 20,5 | 8,0 |
+| EGA 8×14 | 112 | 754 | 13,7 | 23,5 | 9,9 |
+| VGA 8×16 | 128 | 754 | 14,5 | 24,0 | 10,2 |
+| VGA 9×16 | 144 | 754 | 16,2 | 26,1 | 11,9 |
+| Spleen 12×24 | 288 | 925 | 22,6 | 35,4 | 18,7 |
+
+**Valeurs retenues.**
+- `PREVIEW_GLYPHS = 8`. La règle (le plus grand de 8, 16, 32 dont le classement tient en 15 ms) n'a
+  pas de solution : 91, 102 et 128 ms. Aucune valeur ne peut en avoir : lire les cases et les
+  séparer en deux tons coûte déjà 16 ms, avant tout glyphe. On prend le plus petit, le plus proche
+  du budget. Il vaut `TOP` : le classement exact garde au plus 8 candidats par case.
+- `FULL_GLYPHS = Some(32)`. Tous les glyphes prennent 724 ms, donc pas `None` (budget : 120 ms). Le
+  plus grand de 32, 64, 128 qui tienne en 120 ms n'existe pas non plus : 128, 171 et 247 ms. On
+  prend 32, le plus proche (7 % au-dessus). Le surcoût est de 4,1 % sur le coût moyen des
+  meilleurs candidats. Pour un résultat qu'on attend une fois, `None` (0,7 s sur 120×60 cases, un
+  fil) reste possible en changeant une constante : c'est à Mickaël de trancher.
+- `cell_units(pixels, glyphs, exact)`, en centièmes d'unité : `25 000 + 150·pixels`, plus
+  `exact·(1 150 + 2·pixels)` pour le classement exact. Si `exact < glyphs` (une présélection a
+  lieu), plus `exact·1 000` (un glyphe gardé est un bon candidat, il prend souvent une place parmi
+  les meilleurs) et `glyphs·(60 + 26·mots)` pour noter chaque glyphe, un mot étant 64 pixels de
+  masque. Total arrondi à l'unité supérieure. Un million d'unités dure 8,5 ms : sur les 16 lignes
+  mesurées, prédit/mesuré va de 0,93 à 1,08 (médianes de 5 lancements).
+
+**Écarts à la lettre du plan, décidés seul** (choix · raison · comment annuler).
+- Le `t` de la densité est la position de μ entre les couleurs de la palette les plus proches des
+  **deux tons** de la case (moyennes des deux groupes), et non entre les deux plus proches de μ ;
+  quand les deux tons ont la même couleur la plus proche (case d'un seul ton), on retombe sur les
+  deux plus proches de μ. Raison : avec la formule du plan, le test de la tâche
+  (`preselection_keeps_the_glyph_of_a_rendered_cell`) échouait, un glyphe dessiné par deux couleurs
+  de la palette arrivant 22e sur 23 dès qu'une troisième couleur se trouvait près de μ. Annuler :
+  dans `preselect.rs`, `mix_position` ne garde que la branche des deux plus proches de μ.
+- La présélection garde les `keep` meilleurs par sélection au seuil (`select_nth_unstable_by` toutes
+  les 2·`keep` entrées) plutôt que par insertion triée : à 128 glyphes gardés, l'insertion coûtait
+  environ 340 ms au lieu de 250 ms (deux passes isolées de la sonde). Même résultat, ordre total
+  écrit (score, puis rang du glyphe).
+- Les scores de la présélection sont en pixels (N fois la part du plan), ce qui évite deux
+  divisions par glyphe ; l'ordre est le même.
+- La séparation en deux tons d'une case est calculée une fois (`CellPixels::groups`, dans une
+  `OnceCell`), car la présélection et la liste courte de couleurs la lisent. `CellPixels` n'est
+  donc plus `Sync` (il reste `Send`) : le moteur ne le partage pas entre fils.
+- Les trois corrections de la revue de la tâche 3 : le déterminant se calcule par l'identité de
+  Lagrange (exactement 0 quand tous les quarts sont éclairés pareil, test à 8×14 avec 1 à 27
+  pixels allumés par quart) ; un favori garde sa meilleure paire de deux couleurs différentes, même
+  si sa meilleure paire est un aplat (la liste de candidats est alors triée en entier, car cette
+  paire peut coûter moins que le dernier des 8) ; `rank_cell_shape` refuse une palette vide par un
+  `debug_assert!`.
+- La sonde passe par un petit étage visible des tests (`testing::Stages`), sous la fonctionnalité
+  `testing` : une sonde est un exemple et ne voit que l'API publique.
+
+**À savoir pour la suite.** Les budgets de 15 et 120 ms du plan (et les « 10 à 30 ms » de la spec,
+partie 6) ne tiennent pas sur 120×60 cases : l'aperçu dure environ 90 ms, soit une vingtaine de pas
+de `STEP_UNITS`. Pistes, non faites : un aperçu sur une grille réduite, ou le calcul par étapes de
+la tâche 8 qui rend la main entre deux pas ; `-C target-cpu=x86-64-v2` ôterait un quart du temps de
+la présélection (mesuré avant d'alléger la sélection : 78 ms contre 58) mais change la chaîne de
+compilation. Le temps du web (wasm32) n'est pas mesuré : la sonde tourne sur le bureau seulement.

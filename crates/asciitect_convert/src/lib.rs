@@ -9,11 +9,13 @@ mod adjust;
 mod colours;
 mod glyphs;
 mod math;
+mod preselect;
 mod rank;
 mod sample;
 mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
 pub use sample::{Area, Source};
 pub use settings::{ColourSource, Locks, Method, Settings};

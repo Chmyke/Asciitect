@@ -143,6 +143,13 @@ impl GlyphTable {
     pub fn is_block(&self, index: usize) -> bool {
         self.blocks[index]
     }
+
+    /// Whether glyph `index` can be a candidate of the Shape ranking: its mask is neither empty
+    /// nor full in the cell, for then it draws the very pixels of a flat.
+    pub fn is_usable(&self, index: usize) -> bool {
+        let ink = self.infos[index].ink;
+        ink != 0 && ink != self.cell_w * self.cell_h
+    }
 }
 
 /// The quarter of a cell of `cell_w` by `cell_h` that pixel (`x`, `y`) is in, in the order
