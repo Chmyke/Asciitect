@@ -22,57 +22,86 @@ pub struct BuiltinFont {
     pub font: Font,
 }
 
-/// The library, in the order the list shows it: each font's name and its `.asciifont` text. The
-/// files are made by `examples/gen_library`; Font8x8 is the default font, made by
-/// `examples/gen_default_font.rs`.
-const LIBRARY: [(&str, &str); 10] = [
-    ("Font8x8", DEFAULT_FONT),
-    (
-        "Fixed 5×8",
-        include_str!("../assets/library/fixed-5x8.asciifont"),
-    ),
-    (
-        "Unscii 8",
-        include_str!("../assets/library/unscii-8.asciifont"),
-    ),
-    (
-        "CGA Thin 8×8",
-        include_str!("../assets/library/cga-thin-8x8.asciifont"),
-    ),
-    (
-        "Cozette",
-        include_str!("../assets/library/cozette-6x13.asciifont"),
-    ),
-    (
-        "EGA 8×14",
-        include_str!("../assets/library/ega-8x14.asciifont"),
-    ),
-    (
-        "Unscii 16",
-        include_str!("../assets/library/unscii-16.asciifont"),
-    ),
-    (
-        "VGA 8×16",
-        include_str!("../assets/library/vga-8x16.asciifont"),
-    ),
-    (
-        "VGA 9×16",
-        include_str!("../assets/library/vga-9x16.asciifont"),
-    ),
-    (
-        "Spleen 12×24",
-        include_str!("../assets/library/spleen-12x24.asciifont"),
-    ),
+const FIXED_CREDIT: &str =
+    "Fixed 5×8 comes from the misc-fixed fonts of X11, in the public domain.";
+const UNSCII_CREDIT: &str = "Unscii 8 and Unscii 16 are by viznut, in the public domain.";
+const VILER_CREDIT: &str = "CGA Thin 8×8, EGA 8×14, VGA 8×16 and VGA 9×16 come from the Ultimate Oldschool PC Font Pack by VileR (int10h.org), after the fonts of IBM PCs, under the CC BY-SA 4.0 license; converted without changing a glyph.";
+const COZETTE_CREDIT: &str = "Cozette is by Ines, under the MIT license.";
+const SPLEEN_CREDIT: &str = "Spleen 12×24 is by Frederic Cambus, under the BSD 2-Clause license.";
+
+/// A font of the library as it is written in the program: its name, its credit and its
+/// `.asciifont` text. The files are made by `examples/gen_library`; Font8x8 is the default font,
+/// made by `examples/gen_default_font.rs`. The text of every credit and of every licence is in
+/// `assets/library/NOTICES.txt`, which a test holds to this table.
+struct Source {
+    name: &'static str,
+    credit: &'static str,
+    text: &'static str,
+}
+
+/// The library, in the order the list shows it.
+const LIBRARY: [Source; 10] = [
+    Source {
+        name: "Font8x8",
+        credit: DEFAULT_FONT_CREDIT,
+        text: DEFAULT_FONT,
+    },
+    Source {
+        name: "Fixed 5×8",
+        credit: FIXED_CREDIT,
+        text: include_str!("../assets/library/fixed-5x8.asciifont"),
+    },
+    Source {
+        name: "Unscii 8",
+        credit: UNSCII_CREDIT,
+        text: include_str!("../assets/library/unscii-8.asciifont"),
+    },
+    Source {
+        name: "CGA Thin 8×8",
+        credit: VILER_CREDIT,
+        text: include_str!("../assets/library/cga-thin-8x8.asciifont"),
+    },
+    Source {
+        name: "Cozette",
+        credit: COZETTE_CREDIT,
+        text: include_str!("../assets/library/cozette-6x13.asciifont"),
+    },
+    Source {
+        name: "EGA 8×14",
+        credit: VILER_CREDIT,
+        text: include_str!("../assets/library/ega-8x14.asciifont"),
+    },
+    Source {
+        name: "Unscii 16",
+        credit: UNSCII_CREDIT,
+        text: include_str!("../assets/library/unscii-16.asciifont"),
+    },
+    Source {
+        name: "VGA 8×16",
+        credit: VILER_CREDIT,
+        text: include_str!("../assets/library/vga-8x16.asciifont"),
+    },
+    Source {
+        name: "VGA 9×16",
+        credit: VILER_CREDIT,
+        text: include_str!("../assets/library/vga-9x16.asciifont"),
+    },
+    Source {
+        name: "Spleen 12×24",
+        credit: SPLEEN_CREDIT,
+        text: include_str!("../assets/library/spleen-12x24.asciifont"),
+    },
 ];
 
 static BUILTIN_FONTS: LazyLock<Vec<BuiltinFont>> = LazyLock::new(|| {
     LIBRARY
         .iter()
-        .map(|&(name, text)| BuiltinFont {
-            name,
-            credit: DEFAULT_FONT_CREDIT,
-            font: read_font_file(text)
-                .unwrap_or_else(|error| panic!("the built-in font {name} is invalid: {error}")),
+        .map(|source| BuiltinFont {
+            name: source.name,
+            credit: source.credit,
+            font: read_font_file(source.text).unwrap_or_else(|error| {
+                panic!("the built-in font {} is invalid: {error}", source.name)
+            }),
         })
         .collect()
 });
@@ -81,6 +110,19 @@ static BUILTIN_FONTS: LazyLock<Vec<BuiltinFont>> = LazyLock::new(|| {
 /// kept for the life of the process.
 pub fn builtin_fonts() -> &'static [BuiltinFont] {
     &BUILTIN_FONTS
+}
+
+/// What the window of credits says about the fonts of the library: each credit once, in the
+/// order of the list (fonts of one family share theirs, and it stays at the first of them). The
+/// default font's comes first. It does not read the fonts.
+pub fn font_credits() -> Vec<&'static str> {
+    let mut credits = Vec::new();
+    for source in &LIBRARY {
+        if !credits.contains(&source.credit) {
+            credits.push(source.credit);
+        }
+    }
+    credits
 }
 
 #[cfg(test)]
@@ -188,9 +230,9 @@ mod tests {
                 "{name} cell"
             );
             assert_eq!(entry.font.glyphs().len(), *count, "{name} glyphs");
-            assert_eq!(entry.credit, DEFAULT_FONT_CREDIT, "{name} credit");
         }
         assert_eq!(library[0].font, default_font());
+        assert_eq!(library[0].credit, DEFAULT_FONT_CREDIT);
         let mut names: Vec<_> = library.iter().map(|entry| entry.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -294,6 +336,64 @@ mod tests {
         assert_eq!(pairs, 4, "three 8×8 fonts and two 8×16 fonts share a cell");
     }
 
+    const NOTICES: &str = include_str!("../assets/library/NOTICES.txt");
+
+    #[test]
+    fn every_credit_and_the_licence_texts_are_in_the_notices() {
+        for credit in font_credits() {
+            assert!(NOTICES.contains(credit), "{credit}");
+        }
+        for marker in [
+            "Permission is hereby granted",
+            "Redistributions of source code",
+            "creativecommons.org/licenses/by-sa/4.0",
+        ] {
+            assert!(NOTICES.contains(marker), "{marker}");
+        }
+        assert_eq!(font_credits().len(), 6);
+        assert_eq!(font_credits()[0], DEFAULT_FONT_CREDIT);
+    }
+
+    #[test]
+    fn the_notices_carry_the_licence_files_and_the_holders_of_the_fonts() {
+        // The licence files are those of the sources; they are copied whole, not retyped.
+        for licence in [
+            include_str!("../assets/library-src/cozette/LICENSE"),
+            include_str!("../assets/library-src/spleen/LICENSE"),
+        ] {
+            assert!(NOTICES.contains(licence.trim_end()), "{licence}");
+        }
+        for line in [
+            "Copyright (c) 2020, Ines",
+            "Copyright (c) 2018-2026, Frederic Cambus",
+            "(c) 2016-2020 VileR",
+            "https://int10h.org/oldschool-pc-fonts/",
+        ] {
+            assert!(NOTICES.contains(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn every_font_is_credited_by_name_and_each_credit_is_listed_once_in_the_order_of_the_list() {
+        for entry in builtin_fonts() {
+            assert!(
+                entry
+                    .credit
+                    .to_lowercase()
+                    .contains(&entry.name.to_lowercase()),
+                "the credit of {} does not name it: {}",
+                entry.name,
+                entry.credit
+            );
+        }
+        let authors = ["font8x8", "Fixed", "Unscii", "VileR", "Cozette", "Spleen"];
+        let credits = font_credits();
+        assert_eq!(credits.len(), authors.len());
+        for (credit, author) in credits.iter().zip(authors) {
+            assert!(credit.contains(author), "{author}: {credit}");
+        }
+    }
+
     #[test]
     fn the_library_is_read_once() {
         assert!(std::ptr::eq(builtin_fonts(), builtin_fonts()));
@@ -305,8 +405,8 @@ mod tests {
         use std::io::Write;
 
         let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
-        for (_, text) in LIBRARY {
-            encoder.write_all(text.as_bytes()).unwrap();
+        for source in LIBRARY {
+            encoder.write_all(source.text.as_bytes()).unwrap();
         }
         let gzipped = encoder.finish().unwrap().len();
         println!("the ten fonts weigh {gzipped} bytes gzipped (limit 300000)");

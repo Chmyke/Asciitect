@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use asciitect_core::{Document, MAX_CANVAS};
-use asciitect_io::{DEFAULT_FONT_CREDIT, GifOptions};
+use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::{self, DragValue, Id, Ui};
 
@@ -21,7 +21,7 @@ pub use gif_export::GifExportDialog;
 pub use text_export::TextExportDialog;
 pub use working::{Destination, Work};
 
-/// Height, in points, above which the list of shortcuts scrolls.
+/// Height, in points, above which the list of shortcuts and credits scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
 /// What to do once unsaved changes are saved or discarded.
@@ -482,7 +482,7 @@ pub const MOUSE_HELP: [(&str, &str); 2] = [
 
 fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
     ui.heading("Shortcuts");
-    // The list scrolls so the credits and the Close button stay in a small window.
+    // The list and the credits scroll so the Close button stays in a small window.
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .show(ui, |ui| {
@@ -502,11 +502,14 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                     ui.end_row();
                 }
             });
+            ui.separator();
+            ui.heading("Credits");
+            for credit in font_credits() {
+                ui.label(credit);
+            }
+            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
     ui.separator();
-    ui.heading("Credits");
-    ui.label(DEFAULT_FONT_CREDIT);
-    ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
 
