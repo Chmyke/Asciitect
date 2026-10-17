@@ -17,6 +17,9 @@ pub const RIGHT_TIP_IS: &str = "This is the right-click tool";
 /// Tooltip line of a tool that needs more than one click.
 pub const RIGHT_TIP_NEVER: &str = "Select and Text cannot be the right-click tool";
 
+/// The letter on the badge.
+const BADGE_LETTER: &str = "R";
+
 /// Diameter of the badge, in points.
 const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
@@ -61,7 +64,7 @@ fn badge(ui: &mut Ui, button: Rect) {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "R",
+            BADGE_LETTER,
             TextStyle::Small.resolve(ui.style()),
             theme::BG,
         );

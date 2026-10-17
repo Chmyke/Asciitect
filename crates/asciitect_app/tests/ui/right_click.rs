@@ -1,5 +1,5 @@
 use crate::common::*;
-use asciitect_app::tools::RIGHT_BADGE;
+use asciitect_app::RIGHT_BADGE;
 use asciitect_core::{Button, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};

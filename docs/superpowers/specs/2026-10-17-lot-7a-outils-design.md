@@ -242,6 +242,22 @@ Maquette : `docs/maquettes/7a/maquette-7a.png` (source `index.html` à côté).
 - Sur le bouton de l'outil du clic droit, un petit rond orange marqué « R » dans le coin bas à
   droite, lisible aussi sur le bouton actif.
 - La colonne garde sa largeur (164 pt) ; la fenêtre minimale (880 × 560) doit tout montrer.
+- **Rappel dans la barre d'état** (décision de Mickaël du 2026-10-17). À 880 × 560 la colonne
+  défile déjà avant les cases de couleur (sonde du plan) : les interrupteurs « Writes » et le
+  bloc « Fill » peuvent être hors de vue, et un réglage inhabituel resterait invisible pendant
+  qu'on dessine (anti-but de 3.3). La barre d'état, toujours visible, affiche donc, en gris
+  comme l'avis « Cropped », après la taille du dessin :
+  - quand les trois canaux ne sont pas tous allumés, une phrase par masque : `Writes: Glyph
+    only`, `Writes: Color only`, `Writes: Background only`, `Writes: Glyph and Color`,
+    `Writes: Glyph and Background`, `Writes: Color and Background` ;
+  - quand le remplissage est l'outil du clic gauche ou du clic droit et en mode « Everywhere » :
+    `Fill: everywhere in this frame`, ou `Fill: everywhere in every frame` si « All frames » est
+    coché (« All frames » ne compte qu'avec « Everywhere ») ;
+  - rien avec les réglages d'origine. Avec l'avis de la gomme (`Color alone erases nothing: turn
+    on Glyph or Background`), qui dit déjà « Color alone », le rappel `Writes: Color only` s'efface
+    et le rappel du remplissage reste.
+  La décision de quoi afficher est une fonction pure (`bars::reminders`), testée à part ; un test
+  d'interface à 880 × 560 vérifie que les rappels tiennent dans la fenêtre.
 
 ### 3.11 Laissé au constructeur
 

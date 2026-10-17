@@ -1,5 +1,6 @@
 //! The bar above the canvas and the status line below it.
 
+use asciitect_core::{Channel, FillMode, Mask, Tool};
 use eframe::egui::{self, Ui};
 
 use crate::editor::Editor;
@@ -10,6 +11,61 @@ use crate::theme;
 
 /// Tells that Color alone has nothing to erase; shown while the session says an erasure was refused.
 pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
+
+/// Reminder that only the glyph is written.
+pub const WRITES_GLYPH_ONLY: &str = "Writes: Glyph only";
+/// Reminder that only the glyph color is written.
+pub const WRITES_COLOR_ONLY: &str = "Writes: Color only";
+/// Reminder that only the background is written.
+pub const WRITES_BACKGROUND_ONLY: &str = "Writes: Background only";
+/// Reminder that the glyph and its color are written, not the background.
+pub const WRITES_GLYPH_AND_COLOR: &str = "Writes: Glyph and Color";
+/// Reminder that the glyph and the background are written, not the glyph color.
+pub const WRITES_GLYPH_AND_BACKGROUND: &str = "Writes: Glyph and Background";
+/// Reminder that the glyph color and the background are written, not the glyph.
+pub const WRITES_COLOR_AND_BACKGROUND: &str = "Writes: Color and Background";
+/// Reminder that a fill replaces every matching cell of the image.
+pub const FILL_EVERYWHERE_IN_FRAME: &str = "Fill: everywhere in this frame";
+/// Reminder that a fill replaces every matching cell of every frame of the layer.
+pub const FILL_EVERYWHERE_IN_EVERY_FRAME: &str = "Fill: everywhere in every frame";
+
+/// The reminders the status bar shows while a setting that the color column may hide changes
+/// what the tools do: a mask that is not all on, then a fill that reaches beyond the cells
+/// touching the pressed one (only when Fill is the tool of a button). The Color-only reminder
+/// gives way to the eraser notice, which says it already. Nothing at the default settings.
+pub fn reminders(
+    mask: Mask,
+    fill: FillMode,
+    tool: Tool,
+    right_tool: Tool,
+    erase_notice: bool,
+) -> Vec<&'static str> {
+    let mut shown = Vec::new();
+    let writes = match (
+        mask.has(Channel::Glyph),
+        mask.has(Channel::Color),
+        mask.has(Channel::Background),
+    ) {
+        (true, true, true) => None,
+        (true, false, false) => Some(WRITES_GLYPH_ONLY),
+        (false, true, false) => (!erase_notice).then_some(WRITES_COLOR_ONLY),
+        (false, false, true) => Some(WRITES_BACKGROUND_ONLY),
+        (true, true, false) => Some(WRITES_GLYPH_AND_COLOR),
+        (true, false, true) => Some(WRITES_GLYPH_AND_BACKGROUND),
+        (false, true, true) => Some(WRITES_COLOR_AND_BACKGROUND),
+        // A mask is never empty.
+        (false, false, false) => None,
+    };
+    shown.extend(writes);
+    if fill.everywhere && (tool == Tool::Fill || right_tool == Tool::Fill) {
+        shown.push(if fill.all_frames {
+            FILL_EVERYWHERE_IN_EVERY_FRAME
+        } else {
+            FILL_EVERYWHERE_IN_FRAME
+        });
+    }
+    shown
+}
 
 /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
 pub fn action_button(
@@ -80,6 +136,17 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
+        let session = &editor.session;
+        for text in reminders(
+            session.mask(),
+            session.fill,
+            session.tool,
+            session.right_tool(),
+            session.erased_nothing(),
+        ) {
+            ui.separator();
+            ui.weak(text);
+        }
         if editor.crop_notice() {
             ui.separator();
             let keys = Keyboard::of(ui.ctx());
@@ -102,4 +169,119 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
             ui.colored_label(theme::RED, notice);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mask(glyph: bool, color: bool, background: bool) -> Mask {
+        Mask::new(glyph, color, background).unwrap()
+    }
+
+    fn shown(mask: Mask, fill: FillMode, tool: Tool, right_tool: Tool) -> Vec<&'static str> {
+        reminders(mask, fill, tool, right_tool, false)
+    }
+
+    #[test]
+    fn the_default_settings_show_nothing() {
+        let fill = FillMode::default();
+        assert!(shown(Mask::ALL, fill, Tool::Pencil, Tool::Eraser).is_empty());
+        assert!(shown(Mask::ALL, fill, Tool::Fill, Tool::Eraser).is_empty());
+    }
+
+    #[test]
+    fn each_mask_that_is_not_all_on_has_its_sentence() {
+        let fill = FillMode::default();
+        for (mask, text) in [
+            (mask(true, false, false), "Writes: Glyph only"),
+            (mask(false, true, false), "Writes: Color only"),
+            (mask(false, false, true), "Writes: Background only"),
+            (mask(true, true, false), "Writes: Glyph and Color"),
+            (mask(true, false, true), "Writes: Glyph and Background"),
+            (mask(false, true, true), "Writes: Color and Background"),
+        ] {
+            assert_eq!(shown(mask, fill, Tool::Pencil, Tool::Eraser), [text]);
+        }
+    }
+
+    #[test]
+    fn a_fill_that_reaches_far_is_named_only_when_fill_is_a_tool() {
+        let frame = FillMode {
+            everywhere: true,
+            all_frames: false,
+        };
+        let every = FillMode {
+            everywhere: true,
+            all_frames: true,
+        };
+        let all = Mask::ALL;
+        for (tool, right) in [
+            (Tool::Fill, Tool::Eraser),
+            (Tool::Pencil, Tool::Fill),
+            (Tool::Fill, Tool::Fill),
+        ] {
+            assert_eq!(
+                shown(all, frame, tool, right),
+                ["Fill: everywhere in this frame"]
+            );
+            assert_eq!(
+                shown(all, every, tool, right),
+                ["Fill: everywhere in every frame"]
+            );
+        }
+        assert!(shown(all, every, Tool::Pencil, Tool::Eraser).is_empty());
+    }
+
+    #[test]
+    fn all_frames_counts_only_with_everywhere() {
+        let fill = FillMode {
+            everywhere: false,
+            all_frames: true,
+        };
+        assert!(shown(Mask::ALL, fill, Tool::Fill, Tool::Fill).is_empty());
+    }
+
+    #[test]
+    fn the_mask_and_the_fill_reminders_come_together_in_that_order() {
+        let fill = FillMode {
+            everywhere: true,
+            all_frames: false,
+        };
+        assert_eq!(
+            shown(mask(true, false, true), fill, Tool::Fill, Tool::Eraser),
+            [
+                "Writes: Glyph and Background",
+                "Fill: everywhere in this frame"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_eraser_notice_replaces_the_color_only_reminder_alone() {
+        let fill = FillMode {
+            everywhere: true,
+            all_frames: false,
+        };
+        assert_eq!(
+            reminders(
+                mask(false, true, false),
+                fill,
+                Tool::Fill,
+                Tool::Eraser,
+                true
+            ),
+            ["Fill: everywhere in this frame"]
+        );
+        assert_eq!(
+            reminders(
+                mask(true, false, false),
+                fill,
+                Tool::Fill,
+                Tool::Eraser,
+                true
+            ),
+            ["Writes: Glyph only", "Fill: everywhere in this frame"]
+        );
+    }
 }

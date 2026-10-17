@@ -1,6 +1,5 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::ERASES_NOTHING;
 use asciitect_app::colors::{
     EDIT_DONE, FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WELL_BACKGROUND, WELL_GLYPH,
     WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH, swatch_name,
@@ -8,6 +7,10 @@ use asciitect_app::colors::{
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
+use asciitect_app::{
+    ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_ONLY,
+    WRITES_GLYPH_AND_BACKGROUND, WRITES_GLYPH_ONLY,
+};
 use asciitect_core::{Channel, ColorId, Tool};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Event, PointerButton, vec2};
@@ -212,6 +215,95 @@ fn the_erase_notice_fits_the_status_line_of_the_smallest_window() {
     let notice = window.get_by_label(ERASES_NOTHING).rect();
     assert!(notice.right() <= MIN_WINDOW[0], "{}", notice.right());
     assert!(notice.bottom() <= MIN_WINDOW[1], "{}", notice.bottom());
+}
+
+/// The status bar reminders, as the labels the window shows.
+const REMINDERS: [&str; 8] = [
+    "Writes: Glyph only",
+    "Writes: Color only",
+    "Writes: Background only",
+    "Writes: Glyph and Color",
+    "Writes: Glyph and Background",
+    "Writes: Color and Background",
+    FILL_EVERYWHERE_IN_FRAME,
+    FILL_EVERYWHERE_IN_EVERY_FRAME,
+];
+
+#[test]
+fn the_default_settings_show_no_reminder_in_the_status_bar() {
+    let mut window = window();
+    window.state_mut().perform(Action::Fill);
+    window.run();
+    for text in REMINDERS {
+        assert!(window.query_by_label(text).is_none(), "{text}");
+    }
+}
+
+#[test]
+fn an_unusual_setting_is_reminded_in_the_status_bar_and_forgotten_with_it() {
+    let mut window = window();
+    click_label(&mut window, WRITES_COLOR);
+    click_label(&mut window, WRITES_BACKGROUND);
+    assert!(window.query_by_label(WRITES_GLYPH_ONLY).is_some());
+    click_label(&mut window, WRITES_COLOR);
+    click_label(&mut window, WRITES_BACKGROUND);
+    assert!(window.query_by_label(WRITES_GLYPH_ONLY).is_none());
+    window.state_mut().perform(Action::Fill);
+    window.run();
+    click_label(&mut window, FILL_EVERYWHERE);
+    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_some());
+    click_label(&mut window, FILL_ALL_FRAMES);
+    assert!(
+        window
+            .query_by_label(FILL_EVERYWHERE_IN_EVERY_FRAME)
+            .is_some()
+    );
+    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_none());
+    window.state_mut().perform(Action::Pencil);
+    window.run();
+    assert!(
+        window
+            .query_by_label(FILL_EVERYWHERE_IN_EVERY_FRAME)
+            .is_none(),
+        "Fill is on no button"
+    );
+}
+
+#[test]
+fn the_reminders_fit_the_status_line_of_the_smallest_window() {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    // The toggles lie below the visible foot of the column at this size: set the settings
+    // directly, which is what the reminder is for.
+    let session = &mut window.state_mut().editor.session;
+    session.toggle_channel(Channel::Color);
+    session.fill.everywhere = true;
+    session.fill.all_frames = true;
+    window.state_mut().perform(Action::Fill);
+    window.run();
+    window.event(Event::PointerMoved(cell_center(&window, 4, 4)));
+    window.run();
+    for text in [WRITES_GLYPH_AND_BACKGROUND, FILL_EVERYWHERE_IN_EVERY_FRAME] {
+        let rect = window.get_by_label(text).rect();
+        assert!(rect.right() <= MIN_WINDOW[0], "{text}: {}", rect.right());
+        assert!(rect.bottom() <= MIN_WINDOW[1], "{text}: {}", rect.bottom());
+    }
+    // With the eraser notice too, the fill reminder still fits and Color only gives way.
+    let session = &mut window.state_mut().editor.session;
+    session.toggle_channel(Channel::Color);
+    session.toggle_channel(Channel::Glyph);
+    session.toggle_channel(Channel::Background);
+    assert!(session.set_right_tool(Tool::Fill));
+    window.state_mut().perform(Action::Eraser);
+    window.run();
+    click(&mut window, 4, 4);
+    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    assert!(window.query_by_label(WRITES_COLOR_ONLY).is_none());
+    for text in [ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME] {
+        let rect = window.get_by_label(text).rect();
+        assert!(rect.right() <= MIN_WINDOW[0], "{text}: {}", rect.right());
+    }
 }
 
 #[test]

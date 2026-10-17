@@ -30,7 +30,7 @@ pub mod resize;
 pub mod shortcuts;
 pub mod startup;
 pub mod theme;
-pub mod tools;
+mod tools;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web_browser;
@@ -39,4 +39,9 @@ pub mod web_keys;
 pub mod work;
 
 pub use app::App;
-pub use bars::ERASES_NOTHING;
+pub use bars::{
+    ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME,
+    WRITES_BACKGROUND_ONLY, WRITES_COLOR_AND_BACKGROUND, WRITES_COLOR_ONLY,
+    WRITES_GLYPH_AND_BACKGROUND, WRITES_GLYPH_AND_COLOR, WRITES_GLYPH_ONLY,
+};
+pub use tools::RIGHT_BADGE;
