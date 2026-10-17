@@ -4,8 +4,8 @@
 //! frame 0 is the empty canvas, each next frame the canvas once a pass of paint is done, and a
 //! frame's duration the screen time the clip gives to that pass. The scenario finds what each
 //! pass changed, picks every brush in the panels (glyph sheet, wells, palette) and paints the
-//! changed cells with the pencil, a row at a time; a first pass that covers an empty canvas in
-//! one color is a click of the fill tool. After each pass the canvas must equal its frame.
+//! changed cells with the pencil, a row at a time; a first pass that covers an empty canvas
+//! with one brush is a click of the fill tool. After each pass the canvas must equal its frame.
 //!
 //! Only some of the window's frames become images, spread over the pass by the work done:
 //! that is what speeds the clip up. Every cell is still painted by pointer events.
