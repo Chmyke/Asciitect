@@ -37,10 +37,15 @@ try {
     if ($LASTEXITCODE -ne 0) { exit 1 }
     # On the PC the crash tests must find a window, so not finding one is a failure here. On the
     # Pi they skip, which is why scripts/linux/run-tests.sh never sets this.
-    $env:ASCIITECT_REQUIRE_WINDOW = '1'
-    cargo test --workspace --locked
-    $testExit = $LASTEXITCODE
-    Remove-Item Env:ASCIITECT_REQUIRE_WINDOW
+    # The value found is put back whatever happens (a Ctrl+C included), or the variable is removed.
+    $previousWindow = $env:ASCIITECT_REQUIRE_WINDOW
+    try {
+        $env:ASCIITECT_REQUIRE_WINDOW = '1'
+        cargo test --workspace --locked
+        $testExit = $LASTEXITCODE
+    } finally {
+        $env:ASCIITECT_REQUIRE_WINDOW = $previousWindow
+    }
     if ($testExit -ne 0) { exit 1 }
     # What Windows shows for the program, read on the binary the tests just built.
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')

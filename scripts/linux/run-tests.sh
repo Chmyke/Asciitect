@@ -7,15 +7,17 @@
 #   tests.tsv    <test binary> TAB <crate folder, relative to the run folder>
 #   links.tsv    <Windows path> TAB <target, relative to the run folder> TAB <folder, relative>
 # Nothing here may reach outside the run folder: the Pi also runs a bot that must not be disturbed.
+# At the end everything but logs/ is removed, so each working copy leaves a few kilobytes.
 set -u
 
 RUN=$(cd "$(dirname "$0")" && pwd) || exit 1
 cd "$RUN" || exit 1
 
 # No window may open on the Pi's screen, and nothing may land in the real profile.
+# ASCIITECT_REQUIRE_WINDOW is for the PC only: here the tests that need a window must skip.
 export HOME="$RUN/home" TMPDIR="$RUN/tmp"
 unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR \
-    WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+    WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS ASCIITECT_REQUIRE_WINDOW
 mkdir -p "$HOME" "$TMPDIR" "$RUN/logs" "$RUN/install"
 chmod +x bin/tests/* bin/exe/*
 
@@ -30,17 +32,24 @@ passed=0
 # read -r: the backslashes of the Windows names must stay as they are.
 while IFS=$tab read -r name target dir; do
     [ -n "$name" ] || continue
-    ln -s "$RUN/$target" "$RUN/$dir/$name" || status=1
+    if ! ln -s "$RUN/$target" "$RUN/$dir/$name"; then
+        echo "FAILED: link $name"
+        status=1
+    fi
 done < "$RUN/links.tsv"
 
 # Each test binary runs in its crate folder, as cargo test does. Its input is /dev/null:
 # tests.tsv is this loop's input and a test must not eat it. A program name without a slash
 # (Command::new of a CARGO_BIN_EXE_ link) is searched in PATH, not in the current folder, so
 # the crate folder, by its full name, comes last in the PATH of that test.
+# timeout ends a test binary it started after 20 minutes (and kills it 30 seconds later if the
+# first signal was not enough); nothing else is ever stopped.
+ran=0
 while IFS=$tab read -r bin dir; do
     [ -n "$bin" ] || continue
+    ran=$((ran + 1))
     log="$RUN/logs/$bin.log"
-    if ! (cd "$RUN/$dir" && PATH="$PATH:$RUN/$dir" && timeout 1200 nice -n 19 "$RUN/bin/tests/$bin" -q --test-threads=2) < /dev/null > "$log" 2>&1; then
+    if ! (cd "$RUN/$dir" && PATH="$PATH:$RUN/$dir" && timeout -k 30 1200 nice -n 19 "$RUN/bin/tests/$bin" -q --test-threads=2) < /dev/null > "$log" 2>&1; then
         echo "FAILED: $bin"
         tail -n 40 "$log"
         status=1
@@ -50,6 +59,15 @@ while IFS=$tab read -r bin dir; do
     done
 done < "$RUN/tests.tsv"
 
+# What ran must be what was sent: a pass that ran nothing, or fewer binaries than tests.tsv
+# lists (a line the loop could not read), is a failure and not a quiet success.
+sent=$(grep -c . "$RUN/tests.tsv" 2>/dev/null)
+sent=${sent:-0}
+if [ "$ran" -eq 0 ] || [ "$ran" -ne "$sent" ]; then
+    echo "FAILED: ran $ran of $sent test binaries"
+    status=1
+fi
+
 # The release archives given to check-linux.ps1 -Packages, tried in the install folder.
 for archive in "$RUN"/packages/*.tar.gz; do
     [ -e "$archive" ] || continue
@@ -58,6 +76,23 @@ for archive in "$RUN"/packages/*.tar.gz; do
         status=1
     fi
 done
+
+# Everything but the logs goes, whatever the verdict: the Pi keeps a few kilobytes per working
+# copy. Only a folder that is plainly a run folder is emptied.
+if [ -f "$RUN/tests.tsv" ] && [ -f "$RUN/links.tsv" ] && [ -f "$RUN/run.sh" ]; then
+    for entry in "$RUN"/* "$RUN"/.[!.]*; do
+        [ "$entry" = "$RUN/logs" ] && continue
+        { [ -e "$entry" ] || [ -L "$entry" ]; } || continue
+        if ! rm -rf "$entry"; then
+            echo "FAILED: could not remove $entry"
+            status=1
+        fi
+    done
+fi
+
+# A test that skips says so on its own line; they are listed so that a pass on the Pi does not
+# claim more than it ran. (libtest prints dots without a newline: the line may start with them.)
+grep -h 'SKIPPED:' "$RUN"/logs/* 2>/dev/null | sed 's/^.*SKIPPED:/SKIPPED:/' || true
 
 echo "LINUX passed=$passed status=$status"
 exit $status

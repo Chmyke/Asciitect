@@ -64,6 +64,7 @@ try {
     }
     foreach ($key in $Skip.Keys) { Write-Output "Skipped on the Pi: $key ($($Skip[$key]))" }
     $tests = @($tests | Where-Object { -not $Skip.Contains($_.Key) })
+    if ($tests.Count -eq 0) { throw 'Every test binary is in the Skip list: nothing would run on the Pi.' }
 
     # The run folder: what the Pi receives, rebuilt from nothing every time.
     $run = Join-Path $root 'target/linux-run'
@@ -117,20 +118,32 @@ try {
     $sshOptions = '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'
     ssh @sshOptions $RemoteHost 'mkdir -p ~/asciitect-dev'
     if ($LASTEXITCODE -ne 0) { Stop-Linux }
-    scp -B -o ConnectTimeout=10 $archive "${RemoteHost}:asciitect-dev/$name.tar.gz"
+    scp -B -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 $archive "${RemoteHost}:asciitect-dev/$name.tar.gz"
     if ($LASTEXITCODE -ne 0) { Stop-Linux }
-    # The name holds only [A-Za-z0-9._-], so $D needs no quotes (and the command needs none
-    # that a Windows PowerShell 5.1 would mangle). The archive goes whether the unpacking worked
-    # or not; flock makes the passes of all working copies run one after the other.
-    $remote = "D=~/asciitect-dev/$name; " +
-        'rm -rf $D && mkdir -p $D && tar -xzf $D.tar.gz -C $D; s=$?; rm -f $D.tar.gz; ' +
-        '[ $s = 0 ] && flock ~/asciitect-dev/.lock sh $D/run.sh'
+    # What the Pi runs, as one script for "sh -c". It holds no double quote and no single quote,
+    # which Windows PowerShell 5.1 would mangle or which would end the sh -c argument: that is
+    # why $D is not quoted (the name holds only [A-Za-z0-9._-]) and why "\~" keeps the tilde
+    # from being expanded in the message.
+    # It runs INSIDE the lock, which departs from the plan's order (unpack, then lock) on purpose:
+    # two passes of the same working copy can no longer erase each other's folder. Everything
+    # runs at the lowest priority, and under ionice class 3 when ionice exists.
+    # First it refuses to start when less than 5 GB (5242880 KB) is free where it unpacks.
+    $body = 'D=$HOME/asciitect-dev/' + $name + '; ' +
+        'set -- $(df -Pk $HOME/asciitect-dev | tail -n 1); ' +
+        'if [ ${4:-0} -lt 5242880 ]; then echo FAILED: less than 5 GB free in \~/asciitect-dev; rm -f $D.tar.gz; exit 1; fi; ' +
+        'if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 nice -n 19; else set -- nice -n 19; fi; ' +
+        '$@ rm -rf $D && $@ mkdir -p $D && $@ tar -xzf $D.tar.gz -C $D; s=$?; ' +
+        '$@ rm -f $D.tar.gz; [ $s = 0 ] || exit $s; ' +
+        'exec $@ sh $D/run.sh'
+    $remote = 'flock ~/asciitect-dev/.lock nice -n 19 sh -c ' + "'" + $body + "'"
     $output = ssh @sshOptions -o ServerAliveInterval=15 -o ServerAliveCountMax=8 $RemoteHost $remote |
         ForEach-Object { Write-Host $_; $_ }
     if ($LASTEXITCODE -ne 0) { Stop-Linux }
     $summary = [regex]::Match(($output -join "`n"), '(?m)^LINUX passed=(\d+) status=0\s*$')
     if (-not $summary.Success) { throw "The Pi ended without its LINUX summary line: the verdict cannot be read." }
     Write-Output "Linux: $($summary.Groups[1].Value) tests passed on $RemoteHost (aarch64, glibc 2.31 floor)"
+    $skipped = @($output | Where-Object { $_ -like 'SKIPPED:*' }).Count
+    if ($skipped -gt 0) { Write-Output "Linux: $skipped test(s) skipped on the Pi, see the SKIPPED lines above: they passed without reaching what they check." }
 } finally {
     $env:CARGO_PROFILE_DEV_DEBUG = $savedDebug
     Pop-Location
