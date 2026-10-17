@@ -1,4 +1,4 @@
-use asciitect_core::{Document, Font, GlyphId, Rgb, Session, Tool, Well};
+use asciitect_core::{Channel, Document, Font, GlyphId, Refused, Rgb, Session, Tool, Well};
 
 fn session(locked: bool) -> Session {
     let mut font = Font::new(1, 1).unwrap();
@@ -100,4 +100,102 @@ fn ending_a_line_without_a_cursor_starts_no_text_entry() {
     session.text_end();
     assert_eq!(session.text_cursor(), None);
     assert!(!session.accepts_text());
+}
+
+type Typing = fn(&mut Session);
+
+/// Each way of typing, run on the text tool with the cursor on (1, 0).
+const TYPING: [(&str, Typing); 3] = [
+    ("a typed character", |s| s.type_char('A')),
+    ("a backspace", |s| s.text_backspace()),
+    ("a paste", |s| s.paste_text("A\nA")),
+];
+
+#[test]
+fn typing_on_a_locked_layer_moves_nothing_and_says_why() {
+    for (what, type_it) in TYPING {
+        let mut session = session(true);
+        let cursor = session.text_cursor();
+        let (revision, state) = (session.revision(), session.state_id());
+        let before = session.doc().clone();
+        assert_eq!(session.refused(), None, "{what}: nothing is refused yet");
+
+        type_it(&mut session);
+
+        assert_eq!(session.text_cursor(), cursor, "{what}: the cursor moved");
+        assert_eq!(session.doc(), &before, "{what}: a cell was written");
+        assert_eq!(session.revision(), revision, "{what}");
+        assert_eq!(session.state_id(), state, "{what}");
+        assert!(!session.can_undo(), "{what}");
+        assert_eq!(session.refused(), Some(Refused::LayerLocked), "{what}");
+
+        // Once the layer is unlocked (which ends text entry), typing works again and nothing is
+        // refused any more.
+        let mut layer = session.doc().layers()[0].clone();
+        layer.locked = false;
+        session.update_layer(layer);
+        session.pointer_down(1, 0);
+        session.pointer_up(1, 0);
+        session.type_char('A');
+        assert_eq!(session.refused(), None, "{what}: after unlocking");
+        assert_eq!(session.text_cursor().unwrap().x, 2, "{what}");
+        assert!(
+            session
+                .doc()
+                .cel(0, 0)
+                .unwrap()
+                .get(1, 0)
+                .unwrap()
+                .ink
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn a_locked_backspace_blames_the_lock_and_not_the_mask() {
+    let mut session = session(true);
+    for channel in [Channel::Glyph, Channel::Background] {
+        assert!(session.toggle_channel(channel));
+    }
+    session.text_backspace();
+    assert_eq!(session.refused(), Some(Refused::LayerLocked));
+    assert!(!session.erased_nothing(), "one reason is enough");
+}
+
+#[test]
+fn the_locked_layer_notice_ends_when_the_layer_or_the_frame_changes() {
+    type Move = fn(&mut Session) -> bool;
+    let moves: [(&str, Move, Move); 2] = [
+        ("layer", |s| s.set_layer(1), |s| s.set_layer(0)),
+        ("frame", |s| s.set_frame(1), |s| s.set_frame(0)),
+    ];
+    for (what, away, back) in moves {
+        let mut doc = session(true).into_document();
+        doc.add_layer("Top");
+        doc.add_frame(100);
+        let mut session = Session::new(doc);
+        session.set_tool(Tool::Text);
+        session.pointer_down(1, 0);
+        session.pointer_up(1, 0);
+        session.type_char('A');
+        assert_eq!(session.refused(), Some(Refused::LayerLocked), "{what}");
+
+        // Choosing the cel already chosen is no change.
+        assert!(back(&mut session));
+        assert_eq!(
+            session.refused(),
+            Some(Refused::LayerLocked),
+            "{what}: same"
+        );
+
+        assert!(away(&mut session));
+        assert_eq!(session.refused(), None, "{what}: another one");
+        assert!(back(&mut session));
+        assert_eq!(
+            session.refused(),
+            None,
+            "{what}: coming back revives nothing"
+        );
+    }
 }

@@ -233,6 +233,15 @@ impl fmt::Display for Refused {
     }
 }
 
+/// A refusal and where it happened: the notice lasts while none of it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RefusedAt {
+    revision: u64,
+    layer: usize,
+    frame: usize,
+    refusal: Refused,
+}
+
 /// An editing session: a document, its undo history and the tool state.
 /// The interface only forwards gestures here; every rule lives on this side.
 pub struct Session {
@@ -256,9 +265,9 @@ pub struct Session {
     erase_refused: Option<EraseRefusal>,
     /// The most cells the drawing may hold; `MAX_CELLS` unless a test lowers it.
     cell_budget: u64,
-    /// The last refusal and the revision it happened at: it is owed to the person only while the
-    /// document is still at that revision.
-    refused: Option<(u64, Refused)>,
+    /// The last refusal and the revision, layer and frame it happened at: it is owed to the
+    /// person only while all three are still the same.
+    refused: Option<RefusedAt>,
     palette_edit: Option<colors::PaletteEdit>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
@@ -387,6 +396,7 @@ impl Session {
         if valid && layer != self.layer {
             self.finish_cel_edit();
             self.erase_refused = None;
+            self.refused = None;
             self.layer = layer;
         }
         valid
@@ -399,6 +409,7 @@ impl Session {
         if valid && frame != self.frame {
             self.finish_cel_edit();
             self.erase_refused = None;
+            self.refused = None;
             self.frame = frame;
             self.mark(Dirty::All);
         }
@@ -605,10 +616,24 @@ impl Session {
     }
 
     /// The last command that was refused, as long as the document has not changed since: the
-    /// person is owed the reason. Any edit, undo or redo ends the notice.
+    /// person is owed the reason. Any edit, undo or redo ends the notice, and so does choosing
+    /// another layer or frame, since the reason may not hold there. The two setters also forget
+    /// the refusal, so coming back to the cel does not revive it.
     pub fn refused(&self) -> Option<Refused> {
-        self.refused
-            .and_then(|(revision, refusal)| (revision == self.revision).then_some(refusal))
+        self.refused.and_then(|at| {
+            (at.revision == self.revision && at.layer == self.layer && at.frame == self.frame)
+                .then_some(at.refusal)
+        })
+    }
+
+    /// Notes that a command has just been refused, here and now. It changes nothing else.
+    fn refuse(&mut self, refusal: Refused) {
+        self.refused = Some(RefusedAt {
+            revision: self.revision,
+            layer: self.layer,
+            frame: self.frame,
+            refusal,
+        });
     }
 
     /// Lowers or raises the number of cells the drawing may hold, to try the refusals without
@@ -630,7 +655,7 @@ impl Session {
     ) -> Result<(), DocError> {
         let fit = check_cells(layers, frames, cols, rows, self.cell_budget);
         if let Err(DocError::TooManyCells { cells, limit }) = fit {
-            self.refused = Some((self.revision, Refused::TooManyCells { cells, limit }));
+            self.refuse(Refused::TooManyCells { cells, limit });
         }
         fit
     }

@@ -384,3 +384,22 @@ fn pasting_never_grows_the_drawing() {
     assert_eq!(s.refused(), None);
     assert_eq!(s.doc().validate(), Ok(()));
 }
+
+#[test]
+fn a_refusal_ends_when_another_frame_is_chosen() {
+    let mut s = session();
+    s.insert_frame(false).unwrap();
+    s.set_cell_budget(cells(&s));
+    assert!(s.insert_frame(false).is_err());
+    assert!(s.refused().is_some());
+
+    // Still on the same frame: nothing has changed.
+    assert!(s.set_frame(s.frame()));
+    assert!(s.refused().is_some());
+
+    let other = 1 - s.frame();
+    assert!(s.set_frame(other));
+    assert_eq!(s.refused(), None);
+    assert!(s.set_frame(1 - other));
+    assert_eq!(s.refused(), None, "coming back revives nothing");
+}
