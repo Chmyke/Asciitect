@@ -261,7 +261,8 @@ const MOON_SMALL = art(String.raw`
  * A ringed planet turning once, lit from the upper left. Only the density of the characters
  * shades it: . - ~ for the seas, . : + x * for the lands, the night side lit by its cities.
  * The edges of the ring and the rim are drawn as lines of characters that follow the curve.
- * A moon goes round it, in front and then behind; the ring's dust drifts. 48 frames.
+ * A moon goes round it, in front and then behind; the ring's dust drifts and a single star
+ * twinkles. 48 frames.
  */
 export function planet(font) {
   const F = 48;
@@ -276,7 +277,13 @@ export function planet(font) {
     return v.map((c) => c / n);
   })();
   const tilt = 0.35;
-  const stars = Array.from({ length: 90 }, () => ({ x: Math.floor(r() * W), y: Math.floor(r() * H), p: Math.floor(r() * F), big: r() < 0.15 }));
+  const stars = Array.from({ length: 90 }, () => {
+    const [x, y] = [Math.floor(r() * W), Math.floor(r() * H)];
+    r(); // a third draw per star, so that the sky keeps the stars it was laid out with
+    return { x, y, big: r() < 0.15 };
+  });
+  // The one star that twinkles, high on the right, where neither the ring nor the moon pass.
+  const twinkler = { x: 52, y: 4 };
   const seaRamp = [['.', '#123e6b'], ['-', '#1a5591'], ['-', '#1f6feb'], ['~', '#388bfd'], ['~', '#79c0ff']];
   const landRamp = [['.', '#2d5a27'], [':', '#3f7d33'], ['+', '#56a33f'], ['x', '#8cc152'], ['*', '#c3d977']];
   const iceRamp = [['.', '#484f58'], [':', '#8b949e'], ['+', '#c9d1d9'], ['*', '#ffffff']];
@@ -293,9 +300,17 @@ export function planet(font) {
   for (let f = 0; f < F; f++) {
     const spin = (TAU * f) / F;
     const space = new Canvas(W, H, BG);
-    for (const s of stars) {
-      const t = (f + s.p) % 24;
-      space.set(s.x, s.y, t === 0 ? '*' : s.big ? '+' : '.', t === 0 ? '#ffffff' : s.big ? '#8b949e' : '#484f58');
+    for (const s of stars) space.set(s.x, s.y, s.big ? '+' : '.', s.big ? '#8b949e' : '#484f58');
+    // Twice per turn the twinkler brightens, flashes with four rays, and fades back.
+    const t = f % 24;
+    const flash = t === 1 || t === 2;
+    space.set(twinkler.x, twinkler.y, flash ? '*' : '+', flash ? '#ffffff' : t === 0 || t === 3 ? '#c9d1d9' : '#8b949e');
+    if (flash) {
+      const ray = t === 1 ? '#8b949e' : '#484f58';
+      space.set(twinkler.x - 1, twinkler.y, '-', ray);
+      space.set(twinkler.x + 1, twinkler.y, '-', ray);
+      space.set(twinkler.x, twinkler.y - 1, '|', ray);
+      space.set(twinkler.x, twinkler.y + 1, '|', ray);
     }
     // A shooting star once per turn, high on the left.
     if (f >= 30 && f < 36) {
@@ -375,160 +390,4 @@ export function planet(font) {
     frames.push({ ms: 90, cels: [space, back, body, front, moon] });
   }
   return { cols: W, rows: H, font, layers: [{ name: 'Space' }, { name: 'Ring behind' }, { name: 'Planet' }, { name: 'Ring in front' }, { name: 'Moon' }], frames };
-}
-
-// --- Campfire ------------------------------------------------------------------------------
-
-/** The 64 colors of the campfire, in order: the film picks color 18, a yellow. */
-const CAMPFIRE_PALETTE = [
-  '#2e222f', '#3e3546', '#625565', '#966c6c', '#ab947a', '#694f62', '#7f708a', '#9babb2',
-  '#c7dcd0', '#ffffff', '#6e2727', '#b33831', '#ea4f36', '#f57d4a', '#ae2334', '#e83b3b',
-  '#fb6b1d', '#f79617', '#f9c22b', '#7a3045', '#9e4539', '#cd683d', '#e6904e', '#fbb954',
-  '#4c3e24', '#676633', '#a2a947', '#d5e04b', '#fbff86', '#165a4c', '#239063', '#1ebc73',
-  '#91db69', '#cddf6c', '#313638', '#374e4a', '#547e64', '#92a984', '#b2ba90', '#0b5e65',
-  '#0b8a8f', '#0eaf9b', '#30e1b9', '#8ff8e2', '#323353', '#484a77', '#4d65b4', '#4d9be6',
-  '#8fd3ff', '#45293f', '#6b3e75', '#905ea9', '#a884f3', '#eaaded', '#753c54', '#a24b6f',
-  '#cf657f', '#ed8099', '#831c5d', '#c32454', '#f04f78', '#f68181', '#fca790', '#fdcbb0',
-];
-
-const TENT = art(String.raw`
-      /\
-     /  \
-    / /\ \
-   / /  \ \
-  /_/____\_\ `);
-const FIRE = art(String.raw`
-   (
-  ) )
- ( ^ (
- _)^(_
-=X==X=`);
-const PINE = art(String.raw`
-  /\
- /  \
- /  \
-/____\
-  ||`);
-
-/**
- * A campfire by a lake at sunset, the drawing the editor opens in the film of the showcase.
- * Clouds stream across the glow, the sun sets between two ranges and shines on the water, a
- * tent and the fire sit on the shore under the pines. One frame, in the 64 colors of
- * CAMPFIRE_PALETTE (the film picks color 18, a yellow, to draw stars in the sky).
- */
-export function campfire(font) {
-  const palette = CAMPFIRE_PALETTE;
-  const c = (i) => palette[i];
-  const r = rng(41);
-  const HORIZON = 20;
-  const sun = [44, HORIZON];
-  // The sky: stars up high, then streaks of cloud lit warmer towards the horizon.
-  const sky = new Canvas(W, H, BG);
-  for (let i = 0; i < 70; i++) {
-    const [x, y] = [Math.floor(r() * W), Math.floor(r() * 10)];
-    sky.set(x, y, pick(['.', '.', "'", '+', '*'], r()), pick([c(6), c(7), c(8), c(9)], r()));
-  }
-  const bands = [
-    [10, ['.', '-'], [c(50), c(51)]],
-    [12, ['-', '~'], [c(51), c(55)]],
-    [14, ['-', '~', '='], [c(55), c(56), c(57)]],
-    [16, ['~', '=', '-'], [c(57), c(21), c(22)]],
-    [18, ['=', '~', '-'], [c(22), c(23), c(18)]],
-  ];
-  // A few long streaks per row, longer and warmer towards the horizon.
-  for (let y = 10; y < HORIZON; y++) {
-    const [, chars, colors] = bands.filter(([from]) => y >= from).pop();
-    const density = (y - 10) / (HORIZON - 10);
-    for (let x = 0; x < W; x++) {
-      const streak = Math.sin(x * 0.13 + y * 2.9) + Math.sin(x * 0.05 - y * 1.3 + 2) * 0.9;
-      if (streak > 1.1 - density * 1.6) sky.set(x, y, chars[(x + y) % chars.length], colors[(x * 3 + y) % colors.length]);
-    }
-  }
-  // The sun: rings of characters from a white-hot core outwards, a dark gap, then rays.
-  const glow = new Canvas(W, H);
-  const rings = [['@', 9], ['#', 28], ['%', 28], ['*', 18], ['+', 18], ['=', 23], ['-', 17]];
-  for (let y = sun[1] - 10; y < HORIZON; y++) {
-    for (let x = sun[0] - 12; x <= sun[0] + 12; x++) {
-      const d = Math.hypot(x + 0.5 - sun[0], y + 0.5 - sun[1]);
-      if (d < 7) glow.set(x, y, rings[Math.floor(d)][0], c(rings[Math.floor(d)][1]));
-      else if (d < 8.2) sky.set(x, y, ' ');
-    }
-  }
-  for (const [dx, dy, ch] of [[-10, -1, '-'], [-8, -6, '\\'], [-4, -9, '\\'], [0, -10, '|'], [4, -9, '/'], [8, -6, '/'], [10, -1, '-']]) {
-    glow.set(sun[0] + dx - (dx < 0 ? 1 : 0), sun[1] + dy, ch, c(23));
-    glow.set(sun[0] + Math.round(dx * 1.2) - (dx < 0 ? 1 : 0), sun[1] + Math.round(dy * 1.2), dy === -1 ? '-' : "'", c(22));
-  }
-  stamp(glow, 33, 9, ['^v^'], c(0));
-  stamp(glow, 37, 7, ['v'], c(0));
-  stamp(glow, 52, 11, ['~v~'], c(19));
-  // Two ranges on each side of the sun: ridges drawn as lines, slopes grained with dots.
-  const land = new Canvas(W, H);
-  const ranges = [
-    [[0, 15.5], [4, 12.5], [8, 14.8], [13, 10.5], [18, 15.2], [23, 13.6], [28, 17.5], [33, 19.8]],
-    [[53, 19.8], [56, 16.5], [59, 17.8], [62, 14.2], [64, 15]],
-  ];
-  for (const ridge of ranges) {
-    const pts = [];
-    for (let i = 0; i + 1 < ridge.length; i++) {
-      const [[ax, ay], [bx, by]] = [ridge[i], ridge[i + 1]];
-      for (let k = 0; k < 40; k++) pts.push([ax + ((bx - ax) * k) / 40, ay + ((by - ay) * k) / 40]);
-    }
-    const top = (x) => {
-      for (let i = 0; i + 1 < ridge.length; i++) {
-        const [[ax, ay], [bx, by]] = [ridge[i], ridge[i + 1]];
-        if (x >= ax && x <= bx) return ay + ((by - ay) * (x - ax)) / (bx - ax);
-      }
-      return null;
-    };
-    for (let x = 0; x < W; x++) {
-      const t = top(x + 0.5);
-      if (t === null) continue;
-      // The mountain hides the sky behind it; its slopes are grained, darker lower down.
-      for (let y = Math.floor(t); y < HORIZON; y++) {
-        sky.set(x, y, ' ');
-        const g = (x * 5 + y * 3) % 6;
-        if (y > t && g < 3) land.set(x, y, [';', ':', '.'][g], c(y - t < 2.5 ? 5 : y - t < 5 ? 49 : 1));
-      }
-    }
-    for (const cell of trace(pts)) land.set(cell.x, cell.y, cell.ch, c(7));
-    for (const [px, py] of ridge) if (py < 14) land.set(Math.floor(px), Math.floor(py) - 1, '^', c(9));
-  }
-  // The lake: ripples, the sun's path broken by them, the ranges faintly upside down.
-  const lake = new Canvas(W, H);
-  for (let y = HORIZON; y < 30; y++) {
-    const d = (y - HORIZON) / 10;
-    for (let x = 0; x < W; x++) {
-      const v = Math.sin(x * (0.9 - d * 0.5) + y * 2.3) + 0.6 * Math.sin(x * 0.31 - y * 1.4);
-      const path = Math.abs(x + 0.5 - sun[0]) < 2.5 + d * 4 + Math.sin(y * 2.7) * 1.2;
-      if (path && v > -0.6) lake.set(x, y, v > 0.6 ? '=' : v > 0 ? '-' : '~', pick([c(28), c(18), c(23), c(17), c(22)], d + (v < 0 ? 0.2 : 0)));
-      else if (v > 1.05) lake.set(x, y, '~', pick([c(47), c(46), c(40)], d));
-      else if (v > 0.6) lake.set(x, y, '-', pick([c(46), c(45), c(39)], d));
-      else if (y < HORIZON + 3 && (land.get(x, 2 * HORIZON - y - 1)?.g ?? null) !== null && v > -0.4) lake.set(x, y, '.', c(5));
-    }
-  }
-  // The shore: its edge, a grain of earth and grass, the camp and the pines.
-  const shore = new Canvas(W, H);
-  const edgeY = (x) => 29.6 - 2.4 * Math.exp(-(((x - 14) / 13) ** 2)) - 1.2 * Math.exp(-(((x - 58) / 7) ** 2));
-  const edgePts = [];
-  for (let k = 0; k <= 640; k++) edgePts.push([k / 10, edgeY(k / 10)]);
-  for (let x = 0; x < W; x++) {
-    for (let y = Math.ceil(edgeY(x + 0.5)); y < H; y++) {
-      const v = r();
-      shore.set(x, y, v < 0.08 ? '"' : v < 0.14 ? 'w' : v < 0.4 ? '.' : v < 0.55 ? ',' : v < 0.66 ? ':' : v < 0.72 ? "'" : null, v < 0.14 ? c(36) : pick([c(4), c(3), c(20), c(24)], (y - 27) / 9));
-    }
-  }
-  for (const cell of trace(edgePts)) shore.set(cell.x, cell.y, cell.ch, c(4));
-  stamp(shore, 15, 22, TENT, (ch) => (ch === '_' ? c(20) : c(22)));
-  stamp(shore, 6, 23, FIRE, (ch, col, row) => (ch === '=' || ch === 'X' ? c(20) : [c(28), c(18), c(17), c(16), c(12)][row]));
-  for (const [x, y, ch] of [[8, 22, '.'], [9, 21, "'"], [9, 20, '~'], [10, 19, '('], [11, 18, ')'], [11, 17, '.'], [12, 16, "'"]]) shore.set(x, y, ch, y > 19 ? c(6) : c(2));
-  for (const [x, y] of [[4, 28], [13, 28], [5, 29], [12, 29]]) shore.set(x, y, "'", c(22));
-  for (const [x, y, s] of [[52, 23, 0], [57, 21, 1], [61, 24, 0]]) stamp(shore, x, y, PINE, (ch) => (ch === '|' ? c(24) : s ? c(36) : c(35)));
-  return {
-    cols: W,
-    rows: H,
-    palette,
-    font,
-    layers: [{ name: 'Sky' }, { name: 'Sun' }, { name: 'Mountains' }, { name: 'Lake' }, { name: 'Shore' }],
-    frames: [{ ms: 100, cels: [sky, glow, land, lake, shore] }],
-  };
 }

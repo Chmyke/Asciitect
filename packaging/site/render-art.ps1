@@ -12,18 +12,21 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $art = Join-Path $PSScriptRoot 'art'
 $Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
 # Name, command, output, scale. The scale sets the size the page shows at 1:1:
-# title 1152 px, glyph sheet 8 squares of 64 px, gallery 512 px, layers 384 px.
+# title 1152 px, gallery 512 px, layers 384 px.
 $renders = @(
     @('title', 'render', 'title.png', 2),
-    @('glyph-sheet', 'render', 'glyph-sheet.png', 8),
     @('aquarium', 'export-gif', 'gallery-aquarium.gif', 1),
     @('lighthouse', 'export-gif', 'gallery-lighthouse.gif', 1),
     @('planet', 'export-gif', 'gallery-planet.gif', 1),
+    @('great-wave', 'export-gif', 'gallery-great-wave.gif', 1),
+    @('starry-night', 'export-gif', 'gallery-starry-night.gif', 1),
+    @('wanderer', 'export-gif', 'gallery-wanderer.gif', 1),
+    @('skull-on-fire', 'export-gif', 'gallery-skull-on-fire.gif', 1),
     @('layers', 'export-gif', 'layers.gif', 1)
 )
 # The pieces drawn with characters only: one plain background, no block glyphs
-# (check-glyph-art.mjs). The campfire is not rendered here: the films open it.
-$glyphArt = @('campfire', 'aquarium', 'lighthouse', 'planet', 'layers')
+# (check-glyph-art.mjs). The campfire the films open keeps the colored cells of the mockup.
+$glyphArt = @('aquarium', 'lighthouse', 'planet', 'layers')
 # The koi pond keeps colored cells, each with a glyph of another shade (check-glyph-art.mjs
 # --on-color). It is not rendered here either: the timelapse film paints it.
 $glyphOnColor = @('koi-timelapse')

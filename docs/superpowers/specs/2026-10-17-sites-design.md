@@ -41,6 +41,7 @@ premier, « application en ligne » pour le second. « La page du site » (ancie
 | Galerie au lancement | Les œuvres du script partent telles quelles ; Mickaël les retouche plus tard, une commande remet la galerie à jour | Mickaël, 2026-10-17 (question à choix) |
 | Relecture des textes | Sur la page construite, par une capture envoyée avant la publication (remplace « validés avant le plan », section 9) | Mickaël, 2026-10-17 (question à choix) |
 | Maquette de référence | `vitrine-v4` (3.5) ; la direction « L'atelier » (`ascii-atelier*.html`, faite ensuite) n'est pas retenue | Mickaël, 2026-10-17 (question à choix) |
+| Grille « Eight characters » | Retirée de la vitrine, avec son image ; la section « Online » devient la 05 | Mickaël, 2026-10-17 (« toute la partie 8 caractères, on supprime ») |
 
 **Ce que ces choix remplacent dans la spec principale** : la « page du site » unique (lot 5 et
 morceau 5 c), et « Windows 64 bits seulement » pour la première version (morceau 5 a, qui reste
@@ -93,7 +94,8 @@ Ordre dicté par Mickaël le 2026-10-10 sur les planches de `docs/maquettes/site
 
 Ajoutés par moi le 2026-10-10 sans que Mickaël les ait listés, puis **confirmés avec la
 maquette du 2026-10-17** : la grille « Eight characters » (section « 04 — Glyph sheet ») et le
-bloc de téléchargement, devenu deux cartes Windows et Linux.
+bloc de téléchargement, devenu deux cartes Windows et Linux. La grille a été **retirée** le
+2026-10-17 au soir, à la demande de Mickaël (section 2).
 
 ### 3.5 Maquette validée
 

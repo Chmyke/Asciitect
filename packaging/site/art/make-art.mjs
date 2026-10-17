@@ -5,18 +5,23 @@
 //
 //   node make-art.mjs [--force] [name ...]     (no name: every project)
 //
-// The font is the application's own built-in font (crates/asciitect_io/assets). The only glyph
-// redrawn here is `#` in walls-after: the glyph film opens walls-before, redraws `#` in the
-// glyph editor and must end on walls-after (crates/asciitect_app/tests/ui/film/glyph.rs).
-// The campfire, the gallery (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn
-// with characters on one plain background (check-glyph-art.mjs).
+// The font is the application's own built-in font (crates/asciitect_io/assets), and for the
+// campfire the font saved in docs/maquettes/site/campfire.asciitect. The only glyph redrawn
+// here is `#` in walls-after: the glyph film opens walls-before, redraws `#` in the glyph
+// editor and must end on walls-after (crates/asciitect_app/tests/ui/film/glyph.rs). The gallery
+// (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn with characters on one
+// plain background (check-glyph-art.mjs); the campfire the films open keeps the colored cell
+// backgrounds of the mockup (campfire.mjs). The famous paintings of the gallery (classics.mjs)
+// keep colored grounds, each cell painted with a glyph (classics.test.mjs).
 // koi-timelapse is not a picture of the page but the script of the creation timelapse: one frame
 // per pass of paint, filmed by crates/asciitect_app/tests/ui/film/timelapse.rs (koi.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slime } from './animations.mjs';
-import { aquarium, campfire, lighthouse, planet } from './gallery-glyphs.mjs';
+import { campfire } from './campfire.mjs';
+import { PIECES as CLASSICS, build } from './classics.mjs';
+import { aquarium, lighthouse, planet } from './gallery-glyphs.mjs';
 import { clamp } from './glyph-kit.mjs';
 import { koiTimelapse } from './koi.mjs';
 import { Canvas, glyphBits, readFontFile, withGlyph, writeProject } from './project-text.mjs';
@@ -52,17 +57,6 @@ function title() {
     layers: [{ name: 'Shadow' }, { name: 'Letters' }],
     frames: [{ ms: 100, cels: [shadow, letters] }],
   };
-}
-
-// --- Glyph sheet ---------------------------------------------------------------------------
-
-/** One glyph per feature of the page: Draw, Live glyphs, Frames, Layers, Free color, Your own
- * fonts, Lossless GIF, Readable files. Rendered at scale 8: one 64 px square each. */
-function glyphSheet() {
-  const glyphs = 'D#FL%TG{';
-  const cv = new Canvas(glyphs.length, 1);
-  [...glyphs].forEach((ch, x) => cv.set(x, 0, ch, '#58a6ff'));
-  return { cols: cv.cols, rows: 1, font: FONT, layers: [{ name: 'Glyphs' }], frames: [{ ms: 100, cels: [cv] }] };
 }
 
 // --- Walls: one dungeon, two fonts ---------------------------------------------------------
@@ -167,15 +161,15 @@ function wallsAfter() {
 
 const PROJECTS = {
   title,
-  'glyph-sheet': glyphSheet,
   'walls-before': wallsBefore,
   'walls-after': wallsAfter,
-  campfire: () => campfire(FONT),
+  campfire,
   aquarium: () => aquarium(FONT),
   lighthouse: () => lighthouse(FONT),
   planet: () => planet(FONT),
   layers: () => slime(FONT),
   'koi-timelapse': () => koiTimelapse(FONT),
+  ...Object.fromEntries(Object.entries(CLASSICS).map(([name, piece]) => [name, () => build(piece(), FONT)])),
 };
 
 const args = process.argv.slice(2);
