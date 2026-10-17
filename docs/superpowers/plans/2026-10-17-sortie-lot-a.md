@@ -532,8 +532,8 @@ Aujourd'hui chaque pixel de glyphe retouché balaie toutes les cases de toutes l
     (`OsString::from_wide(&[0xD800, ..".asciitect"])`).
   - CLI : `export_gif_says_when_timing_was_adjusted` (une image de 15 ms),
     `export_text_says_how_many_cells_had_no_character`, `a_font_file_over_16_mib_is_refused`
-    (fichier de 16 Mio + 1 octet → `font file exceeds the 16 MiB import limit`, texte de
-    `ImportError::FileTooLarge`), et `read_at_most` (fichier de 100 octets, limite 10 → 11
+    (fichier de 16 Mio + 1 octet → `{file}: Font file exceeds the 16 MiB import limit.`, texte
+    de `ImportError::FileTooLarge`), et `read_at_most` (fichier de 100 octets, limite 10 → 11
     octets).
 - [ ] **Étape 2 : les lancer.**
 - [ ] **Étape 3 : implémenter.**
