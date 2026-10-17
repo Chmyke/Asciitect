@@ -549,4 +549,24 @@ Décisions :
 
 ## État
 
-_(à remplir en fin de lot : verdict, fait, reste, décisions prises seul.)_
+**Lot interrompu par la limite d'usage (2026-10-17), pas terminé.** Registre détaillé :
+`.superpowers/sdd/2026-10-17-sortie-lot-b/progress.md` (non suivi par git).
+
+- **Verdict** : `verify.ps1` PASS à l'étape (1140 tests) sur `e24dc2b` (tâches 1 à 6). Pas de
+  vérification complète après les tâches 7 à 9.
+- **Fait et relu** : étape 0 (`3ab9c28`, sync `main` `a0bffa2`), tâches 1 à 9 (dernier commit relu
+  `80a58a0`), chacune relue, corrections relues.
+- **Reste** : tâche 10 (implémenteur lancé, à relire), relecture d'ensemble, remise à jour sur
+  `main` (conflit `fonts.rs` : bibliothèque de polices de `main` dans la fenêtre fixe), `verify.ps1`
+  final, compte rendu complet.
+- **Décisions prises seul** (choix · raison · annulation) : `DiskStamp` dans l'application et non
+  dans `asciitect_io` · `lib.rs` d'io est au lot A · le déplacer avec un ré-export ;
+  `raw-window-handle` en dépendance directe · déjà compilé dans le programme · prendre
+  `CreationContext` concret ; nom et compteurs alignés à gauche · lisibilité · un alignement à
+  rétablir ; l'ancien ordre d'affichage de la sélection flottante gardé · tâche de vitesse seulement ;
+  timelapse filmé en 1280 × 834 · la ligne d'options prend 34 points · revenir à 800 en acceptant ×1.
+- **Pour les autres** : lot A — `glyph_dirty` (`op.rs:260`), tests de vitesse de
+  `asciitect_core/tests/selection.rs`, ligne `refusals::show` en fin de `bars::status` ; lot C —
+  crédits Linux (7 crates, police Cantarell OFL), `ASCIITECT_REQUIRE_WINDOW=1`, contrôle
+  `ASCIITECT_TEST_CRASH` dans `-Installer`, exécutable nommé `asciitect` (WM_CLASS sous X11) ;
+  session timeline — la prévenir avec le commit quand B entre dans `main`.
