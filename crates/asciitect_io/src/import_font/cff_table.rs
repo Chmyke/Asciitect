@@ -1,5 +1,6 @@
-//! ROLE: Read a `CFF ` table the way ttf-parser 0.25.1 reads it: the INDEXes, the DICTs and the
-//! charset, so that the walk of `charstrings` finds the same subroutines and the same glyphs.
+//! ROLE: Read a `CFF ` table the way ttf-parser 0.25.1 reads it: the INDEXes, the DICTs, the
+//! charset and, for a CID-keyed font, the FDArray and the FDSelect, so that the walk of
+//! `charstrings` finds the same subroutines and the same glyphs.
 //! WHY: Where a glyph goes depends on the bytes of the table, not on its drawing operators: which
 //! subroutine a number names, which glyph a `seac` code names. A reader that finds other
 //! subroutines than ttf-parser walks another path and prices another glyph.
@@ -7,6 +8,11 @@
 //! version with `=`), with the same limits. A table that ttf-parser cannot read is not read here
 //! either, or is read further, which only makes the walk longer. What ttf-parser reads only to fail
 //! the whole table (the encoding, the font matrix) is not read.
+//! UNIT: A CID-keyed font finds the local subroutines of a glyph when the glyph first calls one,
+//! by reading an FDSelect, a Font DICT and a Private DICT, and the work of reading them is
+//! reported for the glyph to pay: one for each range of a format 3 FDSelect that is compared and
+//! one for each byte of a DICT that is passed over, as `parse_next` and `parse_operands` pass over
+//! them (a turn of their loops reads at least one).
 
 use std::num::NonZeroU16;
 use std::ops::Range;
@@ -15,18 +21,27 @@ use std::ops::Range;
 const MAX_OPERANDS_LEN: usize = 48;
 
 /// The parts of a `CFF ` table that decide which charstring a glyph has, which subroutines it can
-/// call and which glyphs the codes of a `seac` name. Only a font that names its glyphs with
-/// string IDs is read: a CID-keyed font gives none.
+/// call and which glyphs the codes of a `seac` name.
 pub(super) struct Table<'a> {
+    /// The whole table: a CID-keyed font finds its Private DICTs in it.
+    pub(super) data: &'a [u8],
     pub(super) global_subrs: Index<'a>,
-    pub(super) local_subrs: Index<'a>,
+    pub(super) locals: Locals<'a>,
     pub(super) char_strings: Index<'a>,
     pub(super) charset: Charset<'a>,
 }
 
+/// Where the local subroutines of a glyph are.
+pub(super) enum Locals<'a> {
+    /// A font that names its glyphs with string IDs has one set of them for all its glyphs.
+    Sid(Index<'a>),
+    /// A CID-keyed font has a set for each Font DICT, and tells which Font DICT a glyph uses.
+    Cid(Cid<'a>),
+}
+
 impl<'a> Table<'a> {
-    /// The header, the indexes, the Top DICT, the charset and the Private DICT, read in the
-    /// order of `cff1::Table::parse`.
+    /// The header, the indexes, the Top DICT, the charset and the Private DICT (or the FDArray
+    /// and the FDSelect), read in the order of `cff1::Table::parse`.
     pub(super) fn parse(data: &'a [u8]) -> Option<Self> {
         let mut s = Stream::new(data);
         let major = s.read_u8()?;
@@ -56,23 +71,134 @@ impl<'a> Table<'a> {
             Some(2) => Charset::ExpertSubset,
             Some(offset) => parse_charset(glyphs, &mut Stream::new_at(data, offset)?)?,
         };
-        if top.has_ros {
-            // A CID-keyed font finds its local subroutines glyph by glyph: not read here.
-            return None;
-        }
-        let mut local_subrs = EMPTY_INDEX;
-        if let Some(range) = top.private_dict_range {
-            let offset = parse_private_dict(data.get(range.clone())?);
-            if let Some(start) = offset.and_then(|offset| range.start.checked_add(offset)) {
-                local_subrs = parse_index(&mut Stream::new(data.get(start..)?))?;
+        let locals = if top.has_ros {
+            Locals::Cid(parse_cid(data, &top, glyphs)?)
+        } else {
+            let mut local_subrs = EMPTY_INDEX;
+            if let Some(range) = top.private_dict_range {
+                let offset = parse_private_dict(data.get(range.clone())?).local_subrs_offset;
+                if let Some(start) = offset.and_then(|offset| range.start.checked_add(offset)) {
+                    local_subrs = parse_index(&mut Stream::new(data.get(start..)?))?;
+                }
             }
-        }
+            Locals::Sid(local_subrs)
+        };
         Some(Self {
+            data,
             global_subrs,
-            local_subrs,
+            locals,
             char_strings,
             charset,
         })
+    }
+}
+
+/// `CIDMetadata`: what a CID-keyed font tells about the local subroutines of its glyphs.
+#[derive(Clone, Copy)]
+pub(super) struct Cid<'a> {
+    fd_array: Index<'a>,
+    fd_select: FdSelect<'a>,
+}
+
+/// The local subroutines of a glyph of a CID-keyed font, if they were found, and the work of
+/// looking for them.
+pub(super) struct Found<'a> {
+    pub(super) local_subrs: Option<Index<'a>>,
+    pub(super) work: usize,
+}
+
+impl<'a> Cid<'a> {
+    /// `parse_cid_local_subrs`: the FDSelect gives the Font DICT of `glyph` in the FDArray, the
+    /// Font DICT gives the Private DICT in `data`, and the Private DICT gives the INDEX of the
+    /// local subroutines. One unit for the lookup itself.
+    pub(super) fn find(&self, data: &'a [u8], glyph: u16) -> Found<'a> {
+        let mut work = 1;
+        let local_subrs = self.look_up(data, glyph, &mut work);
+        Found { local_subrs, work }
+    }
+
+    fn look_up(&self, data: &'a [u8], glyph: u16, work: &mut usize) -> Option<Index<'a>> {
+        let font_dict_index = self.fd_select.font_dict_index(glyph, work)?;
+        let font_dict = parse_font_dict(self.fd_array.get(u32::from(font_dict_index))?);
+        *work += font_dict.passed;
+        let private_dict_range = font_dict.private_dict_range?;
+        let private_dict = parse_private_dict(data.get(private_dict_range.clone())?);
+        *work += private_dict.passed;
+        // The offset is relative to the start of the Private DICT.
+        let start = private_dict_range
+            .start
+            .checked_add(private_dict.local_subrs_offset?)?;
+        parse_index(&mut Stream::new(data.get(start..)?))
+    }
+}
+
+/// `parse_cid_metadata`: the charset, the FDArray and the FDSelect must all be there, and the
+/// charset cannot be a predefined one.
+fn parse_cid<'a>(data: &'a [u8], top: &TopDict, glyphs: NonZeroU16) -> Option<Cid<'a>> {
+    let (Some(charset_offset), Some(fd_array_offset), Some(fd_select_offset)) = (
+        top.charset_offset,
+        top.fd_array_offset,
+        top.fd_select_offset,
+    ) else {
+        return None;
+    };
+    if charset_offset <= 2 {
+        return None;
+    }
+    let fd_array = parse_index(&mut Stream::new_at(data, fd_array_offset)?)?;
+    let fd_select = parse_fd_select(glyphs.get(), &mut Stream::new_at(data, fd_select_offset)?)?;
+    Some(Cid {
+        fd_array,
+        fd_select,
+    })
+}
+
+/// `FDSelect`: the index in the FDArray of the Font DICT of each glyph.
+#[derive(Clone, Copy)]
+enum FdSelect<'a> {
+    /// One byte for each glyph.
+    Format0(&'a [u8]),
+    /// Ranges, read in place: the number of ranges of two bytes, then for each range its first
+    /// glyph of two bytes and its Font DICT of one byte, then a sentinel glyph of two bytes that
+    /// ends the last range.
+    Format3(&'a [u8]),
+}
+
+impl FdSelect<'_> {
+    /// `FDSelect::font_dict_index`, and in `work` the ranges compared to find it.
+    fn font_dict_index(&self, glyph: u16, work: &mut usize) -> Option<u8> {
+        let ranges = match self {
+            FdSelect::Format0(array) => return array.get(usize::from(glyph)).copied(),
+            FdSelect::Format3(ranges) => ranges,
+        };
+        let mut s = Stream::new(ranges);
+        let number_of_ranges = s.read_u16()?;
+        if number_of_ranges == 0 {
+            return None;
+        }
+        // The sentinel after the last range ends it, so there is one more to read.
+        let number_of_ranges = number_of_ranges.checked_add(1)?;
+        let mut previous_first = s.read_u16()?;
+        let mut previous_index = s.read_u8()?;
+        for _ in 1..number_of_ranges {
+            *work += 1;
+            let first = s.read_u16()?;
+            if (previous_first..first).contains(&glyph) {
+                return Some(previous_index);
+            }
+            previous_index = s.read_u8()?;
+            previous_first = first;
+        }
+        None
+    }
+}
+
+/// `parse_fd_select`: the format, then the array that the format describes.
+fn parse_fd_select<'a>(glyphs: u16, s: &mut Stream<'a>) -> Option<FdSelect<'a>> {
+    match s.read_u8()? {
+        0 => Some(FdSelect::Format0(s.read_bytes(usize::from(glyphs))?)),
+        3 => Some(FdSelect::Format3(s.tail()?)),
+        _ => None,
     }
 }
 
@@ -117,6 +243,11 @@ impl<'a> Stream<'a> {
 
     fn read_u16(&mut self) -> Option<u16> {
         self.read().map(u16::from_be_bytes)
+    }
+
+    /// What follows the position, if the position is not past the end.
+    fn tail(&self) -> Option<&'a [u8]> {
+        self.data.get(self.offset..)
     }
 }
 
@@ -222,6 +353,8 @@ struct TopDict {
     char_strings_offset: usize,
     private_dict_range: Option<Range<usize>>,
     has_ros: bool,
+    fd_array_offset: Option<usize>,
+    fd_select_offset: Option<usize>,
 }
 
 /// `parse_top_dict`, for the operators of `TopDict`: the encoding and the font matrix are not
@@ -237,22 +370,63 @@ fn parse_top_dict(s: &mut Stream<'_>) -> Option<TopDict> {
             17 => top.char_strings_offset = dict.parse_offset()?,
             18 => top.private_dict_range = dict.parse_range(),
             1230 => top.has_ros = true,
+            1236 => top.fd_array_offset = dict.parse_offset(),
+            1237 => top.fd_select_offset = dict.parse_offset(),
             _ => {}
         }
     }
     Some(top)
 }
 
-/// `parse_private_dict`: where the local subroutines are, from the start of the Private DICT.
-fn parse_private_dict(data: &[u8]) -> Option<usize> {
+/// What `parse_private_dict` finds in a Private DICT.
+struct PrivateDict {
+    /// Where the local subroutines are, from the start of the Private DICT.
+    local_subrs_offset: Option<usize>,
+    /// The bytes of the DICT that were passed over.
+    passed: usize,
+}
+
+/// `parse_private_dict`.
+fn parse_private_dict(data: &[u8]) -> PrivateDict {
     let mut dict = Dict::new(data);
     let mut local_subrs_offset = None;
     while let Some(operator) = dict.parse_next() {
-        if operator == 19 {
-            local_subrs_offset = dict.parse_offset();
+        match operator {
+            19 => local_subrs_offset = dict.parse_offset(),
+            // The widths are of no use here, but their operands are passed over again.
+            20 | 21 => {
+                let _ = dict.parse_operands();
+            }
+            _ => {}
         }
     }
-    local_subrs_offset
+    PrivateDict {
+        local_subrs_offset,
+        passed: dict.passed,
+    }
+}
+
+/// What `parse_font_dict` finds in a Font DICT.
+struct FontDict {
+    private_dict_range: Option<Range<usize>>,
+    /// The bytes of the DICT that were passed over.
+    passed: usize,
+}
+
+/// `parse_font_dict`: where the Private DICT is, from the start of the table.
+fn parse_font_dict(data: &[u8]) -> FontDict {
+    let mut dict = Dict::new(data);
+    let mut private_dict_range = None;
+    while let Some(operator) = dict.parse_next() {
+        if operator == 18 {
+            private_dict_range = dict.parse_range();
+            break;
+        }
+    }
+    FontDict {
+        private_dict_range,
+        passed: dict.passed,
+    }
 }
 
 /// `DictionaryParser`: the operators of a DICT in turn, and the operands before each.
@@ -262,6 +436,8 @@ struct Dict<'a> {
     operands_offset: usize,
     operands: [f64; MAX_OPERANDS_LEN],
     operands_len: usize,
+    /// The bytes passed over so far, by `parse_next` and `parse_operands`.
+    passed: usize,
 }
 
 impl<'a> Dict<'a> {
@@ -272,6 +448,7 @@ impl<'a> Dict<'a> {
             operands_offset: 0,
             operands: [0.0; MAX_OPERANDS_LEN],
             operands_len: 0,
+            passed: 0,
         }
     }
 
@@ -284,6 +461,15 @@ impl<'a> Dict<'a> {
     fn parse_next(&mut self) -> Option<u16> {
         let mut s = Stream::new_at(self.data, self.offset)?;
         self.operands_offset = self.offset;
+        let operator = Self::find_operator(&mut s);
+        self.passed += s.offset - self.operands_offset;
+        if operator.is_some() {
+            self.offset = s.offset;
+        }
+        operator
+    }
+
+    fn find_operator(s: &mut Stream<'_>) -> Option<u16> {
         while !s.at_end() {
             let byte = s.read_u8()?;
             if Self::is_operator(byte) {
@@ -291,10 +477,9 @@ impl<'a> Dict<'a> {
                 if byte == 12 {
                     operator = 1200 + u16::from(s.read_u8()?);
                 }
-                self.offset = s.offset;
                 return Some(operator);
             }
-            skip_number(byte, &mut s);
+            skip_number(byte, s);
         }
         None
     }
@@ -303,12 +488,18 @@ impl<'a> Dict<'a> {
     fn parse_operands(&mut self) -> Option<()> {
         let mut s = Stream::new_at(self.data, self.operands_offset)?;
         self.operands_len = 0;
+        let read = self.read_operands(&mut s);
+        self.passed += s.offset - self.operands_offset;
+        read
+    }
+
+    fn read_operands(&mut self, s: &mut Stream<'_>) -> Option<()> {
         while !s.at_end() {
             let byte = s.read_u8()?;
             if Self::is_operator(byte) {
                 break;
             }
-            self.operands[self.operands_len] = parse_number(byte, &mut s)?;
+            self.operands[self.operands_len] = parse_number(byte, s)?;
             self.operands_len += 1;
             if self.operands_len >= MAX_OPERANDS_LEN {
                 break;

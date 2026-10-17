@@ -176,10 +176,38 @@ pub(super) fn cff_font(charstrings: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> 
 }
 
 /// How a CID-keyed font tells which Font DICT, and so which local subroutines, a glyph uses.
-#[expect(dead_code, reason = "no CID-keyed font is written yet")]
+/// Every glyph uses the one Font DICT the font has.
+#[derive(Clone, Copy)]
 pub(super) enum FdSelect {
+    /// Format 0: one byte for each glyph.
     Format0,
+    /// Format 3 with a single range.
     Format3,
+    /// Format 3 with this many ranges of the same size, at least one and at most one for each
+    /// glyph.
+    Format3Ranges(usize),
+}
+
+impl FdSelect {
+    /// The FDSelect of a font of `glyphs` glyphs.
+    fn bytes(self, glyphs: usize) -> Vec<u8> {
+        match self {
+            Self::Format0 => vec![0; 1 + glyphs],
+            Self::Format3 => Self::Format3Ranges(1).bytes(glyphs),
+            Self::Format3Ranges(ranges) => {
+                assert!((1..=glyphs).contains(&ranges));
+                let mut out = vec![3];
+                word(&mut out, ranges as u16);
+                for range in 0..ranges {
+                    word(&mut out, (range * glyphs.div_ceil(ranges)) as u16);
+                    out.push(0); // the Font DICT
+                }
+                // The sentinel that ends the last range.
+                word(&mut out, glyphs as u16);
+                out
+            }
+        }
+    }
 }
 
 /// The parts of a CFF table, laid out by [`Cff::otf`]: the Top DICT holds every offset and size
@@ -191,9 +219,17 @@ pub(super) struct Cff {
     pub global_subrs: Vec<Vec<u8>>,
     /// The local subroutines, in a Private DICT; none, and no Private DICT, when `None`.
     pub local_subrs: Option<Vec<Vec<u8>>>,
+    /// Entries (operands, then operator) that the Private DICT holds in front of the one that
+    /// locates the local subroutines: the parser passes over them.
+    pub private_prefix: Vec<u8>,
+    /// Entries that the one Font DICT of a CID-keyed font holds after its `Private` entry.
+    pub font_dict_suffix: Vec<u8>,
     /// The string ID of each glyph but the first, in a format 0 charset; the predefined ISO
-    /// Adobe charset when `None`.
+    /// Adobe charset when `None`. A CID-keyed font has no predefined charset: it gets the
+    /// identity (the glyph number is the CID) when this is `None`.
     pub charset: Option<Vec<u16>>,
+    /// Makes the font CID-keyed: the FDSelect that it writes. Its one Font DICT holds the Private
+    /// DICT, when there are local subroutines, and none otherwise.
     pub cid: Option<FdSelect>,
 }
 
@@ -217,14 +253,27 @@ fn index(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// A DICT entry: `operands` as five byte integers, then the one-byte `operator`.
-fn entry(operands: &[usize], operator: u8) -> Vec<u8> {
+/// A DICT entry: `operands` as five byte integers, then the `operator`, of one byte or, from
+/// 1200, of two (12 and the byte that follows).
+fn entry(operands: &[usize], operator: u16) -> Vec<u8> {
     let mut out = Vec::new();
     for &operand in operands {
         out.push(29);
         long(&mut out, operand as u32);
     }
-    out.push(operator);
+    match operator {
+        1200.. => out.extend([12, (operator - 1200) as u8]),
+        _ => out.push(operator as u8),
+    }
+    out
+}
+
+/// A format 0 charset: the string ID of each glyph but the first.
+fn charset(sids: &[u16]) -> Vec<u8> {
+    let mut out = vec![0];
+    for &sid in sids {
+        word(&mut out, sid);
+    }
     out
 }
 
@@ -232,7 +281,13 @@ impl Cff {
     /// The `CFF ` table: header, no names, the Top DICT, no strings, the global subroutines, the
     /// charstrings and what follows them.
     pub(super) fn table(&self) -> Vec<u8> {
-        assert!(self.cid.is_none(), "no CID-keyed font is written yet");
+        match self.cid {
+            Some(fd_select) => self.cid_table(fd_select),
+            None => self.sid_table(),
+        }
+    }
+
+    fn sid_table(&self) -> Vec<u8> {
         // After the header: no names, the Top DICT, no strings, the global subroutines. The
         // Top DICT holds the charstrings, the charset when there is one and the Private DICT
         // when there are local subroutines, each entry of a fixed length.
@@ -241,15 +296,8 @@ impl Cff {
             + 11 * usize::from(self.local_subrs.is_some());
         let global_subrs = index(&self.global_subrs);
         let charstrings = index(&self.charstrings);
-        let charset = self.charset.as_ref().map(|sids| {
-            let mut out = vec![0]; // format 0
-            for &sid in sids {
-                word(&mut out, sid);
-            }
-            out
-        });
-        // The Private DICT only locates the local subroutines, which follow it at once.
-        let private = self.local_subrs.as_ref().map(|_| entry(&[6], 19));
+        let charset = self.charset.as_deref().map(charset);
+        let private = self.private();
         let charstrings_at =
             4 + index(&[]).len() + (3 + 8 + top_len) + index(&[]).len() + global_subrs.len();
         let charset_at = charstrings_at + charstrings.len();
@@ -270,11 +318,67 @@ impl Cff {
         assert_eq!(cff.len(), charstrings_at);
         cff.extend(charstrings);
         cff.extend(charset.into_iter().flatten());
-        if let (Some(private), Some(local_subrs)) = (private, &self.local_subrs) {
-            cff.extend(private);
-            cff.extend(index(local_subrs));
-        }
+        cff.extend(private.into_iter().flatten());
+        cff.extend(self.local_subrs.as_deref().map(index).into_iter().flatten());
         cff
+    }
+
+    /// A CID-keyed font: the Top DICT names the registry, the charset, the charstrings, the
+    /// FDArray and the FDSelect; the Private DICT and the local subroutines sit between the
+    /// FDSelect and the FDArray.
+    fn cid_table(&self, fd_select: FdSelect) -> Vec<u8> {
+        let glyphs = self.charstrings.len();
+        // The registry, the ordering and the supplement, then four entries of a fixed length.
+        let top_len = 17 + 6 + 6 + 7 + 7;
+        let global_subrs = index(&self.global_subrs);
+        let charstrings = index(&self.charstrings);
+        let identity: Vec<u16> = (1..glyphs as u16).collect();
+        let charset = charset(self.charset.as_deref().unwrap_or(&identity));
+        let fd_select = fd_select.bytes(glyphs);
+        let private = self.private();
+        let local_subrs = self.local_subrs.as_deref().map(index);
+        let charstrings_at =
+            4 + index(&[]).len() + (3 + 8 + top_len) + index(&[]).len() + global_subrs.len();
+        let charset_at = charstrings_at + charstrings.len();
+        let fd_select_at = charset_at + charset.len();
+        let private_at = fd_select_at + fd_select.len();
+        let fd_array_at = private_at
+            + private.as_ref().map_or(0, Vec::len)
+            + local_subrs.as_ref().map_or(0, Vec::len);
+        let mut font_dict = private
+            .as_ref()
+            .map(|private| entry(&[private.len(), private_at], 18))
+            .unwrap_or_default();
+        font_dict.extend(&self.font_dict_suffix);
+        let mut top = entry(&[391, 392, 0], 1230);
+        top.extend(entry(&[charset_at], 15));
+        top.extend(entry(&[charstrings_at], 17));
+        top.extend(entry(&[fd_array_at], 1236));
+        top.extend(entry(&[fd_select_at], 1237));
+        assert_eq!(top.len(), top_len);
+        let mut cff = vec![1, 0, 4, 1];
+        cff.extend(index(&[]));
+        cff.extend(index(&[top]));
+        cff.extend(index(&[]));
+        cff.extend(global_subrs);
+        assert_eq!(cff.len(), charstrings_at);
+        cff.extend(charstrings);
+        cff.extend(charset);
+        cff.extend(fd_select);
+        cff.extend(private.into_iter().flatten());
+        cff.extend(local_subrs.into_iter().flatten());
+        assert_eq!(cff.len(), fd_array_at);
+        cff.extend(index(&[font_dict]));
+        cff
+    }
+
+    /// The Private DICT, which only locates the local subroutines, and they follow it at once.
+    fn private(&self) -> Option<Vec<u8>> {
+        self.local_subrs.as_ref().map(|_| {
+            let mut private = self.private_prefix.clone();
+            private.extend(entry(&[self.private_prefix.len() + 6], 19));
+            private
+        })
     }
 
     /// A complete OpenType font, `OTTO`, drawn by this table, where each `(character, glyph)`

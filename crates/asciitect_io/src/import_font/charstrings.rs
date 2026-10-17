@@ -17,13 +17,15 @@
 //! by `cff_table`, the way ttf-parser does it, because the same bytes must give the same
 //! subroutines.
 //! UNIT: One for each turn of the loop (an operator or an operand read), one for each charstring
-//! entered (the glyph, a subroutine, the base and the accent of a `seac`) and one for each entry
-//! of the charset that a `seac` compares, as ttf-parser compares them one by one.
+//! entered (the glyph, a subroutine, the base and the accent of a `seac`), one for each entry
+//! of the charset that a `seac` compares, as ttf-parser compares them one by one, and, for a
+//! CID-keyed font, the work of finding the local subroutines of the glyph at its first
+//! `callsubr`, which `cff_table` counts.
 
 use ttf_parser::{Face, GlyphId};
 
 use super::Outlines;
-use super::cff_table::{Index, Stream, Table};
+use super::cff_table::{Index, Locals, Stream, Table};
 use super::components::table;
 
 /// The nesting depth at which ttf-parser refuses another subroutine or `seac` glyph.
@@ -32,8 +34,7 @@ const STACK_LIMIT: u8 = 10;
 const MAX_STACK_LEN: usize = 48;
 
 /// The `CFF ` table of a font ttf-parser outlines from its charstrings, found and read the way
-/// ttf-parser finds and reads it. Only a font that names its glyphs with string IDs is read: a
-/// CID-keyed font gives none.
+/// ttf-parser finds and reads it.
 pub(super) struct Charstrings<'a> {
     table: Table<'a>,
 }
@@ -80,6 +81,12 @@ impl<'a> Charstrings<'a> {
         };
         let mut walker = Walker {
             table: &self.table,
+            glyph: id.0,
+            // A font with string IDs has its local subroutines from the start.
+            local_subrs: match self.table.locals {
+                Locals::Sid(local_subrs) => Some(local_subrs),
+                Locals::Cid(_) => None,
+            },
             limit,
             cost: 0,
             stack: [0.0; MAX_STACK_LEN],
@@ -113,6 +120,9 @@ enum Stop {
 /// argument stack, and the count.
 struct Walker<'c, 'a> {
     table: &'c Table<'a>,
+    /// The glyph walked: a CID-keyed font tells its local subroutines from it.
+    glyph: u16,
+    local_subrs: Option<Index<'a>>,
     limit: usize,
     cost: usize,
     stack: [f32; MAX_STACK_LEN],
@@ -123,7 +133,7 @@ struct Walker<'c, 'a> {
     has_seac: bool,
 }
 
-impl Walker<'_, '_> {
+impl<'a> Walker<'_, 'a> {
     /// Counts `units`, and stops above the limit with the count just above it.
     fn charge(&mut self, units: usize) -> Result<(), Stop> {
         self.cost = self
@@ -186,12 +196,7 @@ impl Walker<'_, '_> {
                 // The other operators that draw, flex included: they leave the stack empty.
                 5..=8 | 24..=27 | 30 | 31 => self.len = 0,
                 10 | 29 => {
-                    let subrs = if op == 10 {
-                        self.table.local_subrs
-                    } else {
-                        self.table.global_subrs
-                    };
-                    self.call(subrs, depth)?;
+                    self.call(op == 10, depth)?;
                     if self.has_endchar && !self.has_seac {
                         if !s.at_end() {
                             return Err(Stop::Failed);
@@ -256,15 +261,39 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// `callsubr` and `callgsubr`: the walk of the subroutine that the top of the stack names.
-    fn call(&mut self, subrs: Index<'_>, depth: u8) -> Result<(), Stop> {
+    /// `callsubr` (`local`) and `callgsubr`: the walk of the subroutine that the top of the stack
+    /// names.
+    fn call(&mut self, local: bool, depth: u8) -> Result<(), Stop> {
         if self.len == 0 || depth == STACK_LIMIT {
             return Err(Stop::Failed);
         }
+        let subrs = if local {
+            self.local_subrs()?
+        } else {
+            self.table.global_subrs
+        };
         let bias = calc_subroutine_bias(subrs.len());
         let index = conv_subroutine_index(self.pop(), bias).ok_or(Stop::Failed)?;
         let char_string = subrs.get(index).ok_or(Stop::Failed)?;
         self.charstring(char_string, depth + 1)
+    }
+
+    /// The local subroutines of the glyph. A CID-keyed font does not have them until the glyph
+    /// first calls one. ttf-parser looks at each call until it has found them
+    /// (`CharStringParserContext::local_subrs`), and so does this walk; but a call that does not
+    /// find them ends the glyph, so a glyph is looked for once at most. Looking costs what
+    /// `cff_table` reports.
+    fn local_subrs(&mut self) -> Result<Index<'a>, Stop> {
+        let table = self.table;
+        if self.local_subrs.is_none()
+            && let Locals::Cid(cid) = &table.locals
+        {
+            let found = cid.find(table.data, self.glyph);
+            self.charge(found.work)?;
+            self.local_subrs = found.local_subrs;
+        }
+        // ttf-parser fails the glyph with `NoLocalSubroutines`.
+        self.local_subrs.ok_or(Stop::Failed)
     }
 
     /// The `endchar` of a glyph made of two others: `dx dy base accent endchar`, the base and
@@ -330,7 +359,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::import_font::test_fonts::{Cff, biased, font, number, sfnt, within};
+    use crate::import_font::test_fonts::{Cff, FdSelect, biased, font, number, sfnt, within};
     use crate::import_font::{
         Budget, FontImportJob, MAX_CFF_GLYPH_WALK, MAX_TOTAL_COMMANDS, Outlines, Pricing, rasterize,
     };
@@ -784,6 +813,241 @@ mod tests {
         let drawn = bits_of(&bytes_of(&inline), 'A');
         assert!(has_ink(&drawn));
         assert_eq!(bits_of(&bytes_of(&split), 'A'), drawn);
+    }
+
+    /// The three ways a CID-keyed font tells which Font DICT a glyph uses.
+    const FD_SELECTS: [FdSelect; 3] = [
+        FdSelect::Format0,
+        FdSelect::Format3,
+        FdSelect::Format3Ranges(2),
+    ];
+
+    /// `local_triangle` in a font that names its glyphs with string IDs, or in a CID-keyed one: a
+    /// glyph that moves, calls its local subroutine, which draws two sides of a triangle, and
+    /// ends.
+    fn local_triangle(cid: Option<FdSelect>) -> Cff {
+        let subroutine = [op(&[500, 0, -250, 500], RLINETO), vec![RETURN]].concat();
+        let glyph = [
+            op(&[100, 100], RMOVETO),
+            op(&[biased(0, 1)], CALLSUBR),
+            vec![ENDCHAR],
+        ]
+        .concat();
+        Cff {
+            local_subrs: Some(vec![subroutine]),
+            charstrings: vec![missing(), glyph],
+            cid,
+            ..Cff::default()
+        }
+    }
+
+    /// Glyph 1 calls local subroutine 0 `calls` times; the subroutine only returns.
+    fn local_calls(calls: usize, cid: Option<FdSelect>, private_prefix: Vec<u8>) -> Cff {
+        let glyph = [op(&[biased(0, 1)], CALLSUBR).repeat(calls), vec![ENDCHAR]].concat();
+        Cff {
+            local_subrs: Some(vec![vec![RETURN]]),
+            private_prefix,
+            charstrings: vec![missing(), glyph],
+            cid,
+            ..Cff::default()
+        }
+    }
+
+    #[test]
+    fn cid_local_subroutines_that_multiply_are_refused_although_they_draw_nothing() {
+        for fd_select in [FdSelect::Format0, FdSelect::Format3] {
+            let glyph = [op(&[biased(0, 10)], CALLSUBR), vec![ENDCHAR]].concat();
+            let cff = Cff {
+                local_subrs: Some(tower(CALLSUBR, 10)),
+                charstrings: vec![missing(), glyph],
+                cid: Some(fd_select),
+                ..Cff::default()
+            };
+            let bytes = bytes_of(&cff);
+            assert!(bytes.len() < 4096);
+            // The walk goes into the subroutines, which it can only do after it found them: the
+            // font is priced, not refused for a table that the walk cannot read.
+            let face = Face::parse(&bytes, 0).unwrap();
+            let walk = Charstrings::new(&face)
+                .unwrap()
+                .walk(GlyphId(1), MAX_CFF_GLYPH_WALK);
+            assert_eq!(walk.end, End::OverLimit);
+            let result = within(10, move || import_ttf(&bytes, options()));
+            assert_eq!(result, Err(ImportError::ResourceLimit));
+        }
+    }
+
+    #[test]
+    fn an_ordinary_cid_glyph_that_calls_a_local_subroutine_imports_with_ink() {
+        // The glyph is drawn as the same glyph of a font with string IDs, whichever way the
+        // FDSelect is written.
+        let drawn = bits_of(&bytes_of(&local_triangle(None)), 'A');
+        assert!(has_ink(&drawn));
+        for fd_select in FD_SELECTS {
+            let cff = local_triangle(Some(fd_select));
+            assert_eq!(walk_of(&cff, 1000).end, End::Finished);
+            assert_eq!(bits_of(&bytes_of(&cff), 'A'), drawn);
+        }
+    }
+
+    #[test]
+    fn the_parser_takes_the_first_private_entry_of_a_font_dict_and_reads_no_further() {
+        // A second `Private` entry, of nothing, follows the first: the parser has returned.
+        let drawn = bits_of(&bytes_of(&local_triangle(None)), 'A');
+        for fd_select in FD_SELECTS {
+            let cff = Cff {
+                font_dict_suffix: vec![139, 139, 18],
+                ..local_triangle(Some(fd_select))
+            };
+            assert_eq!(walk_of(&cff, 1000).end, End::Finished);
+            assert_eq!(bits_of(&bytes_of(&cff), 'A'), drawn);
+        }
+    }
+
+    #[test]
+    fn a_cid_font_pays_once_a_glyph_for_finding_its_local_subroutines() {
+        // The glyph (1), a number and `callsubr` (2), the subroutine (1) and its `return` (1),
+        // `endchar` (1): 6, once for each call but the first, 4 more.
+        let finding = |fd_select, prefix: &[u8]| {
+            let one = walk_of(&local_calls(1, Some(fd_select), prefix.to_vec()), 100_000);
+            let two = walk_of(&local_calls(2, Some(fd_select), prefix.to_vec()), 100_000);
+            assert_eq!((one.end, two.end), (End::Finished, End::Finished));
+            // The second call finds them already.
+            assert_eq!(two.cost, one.cost + 4);
+            one.cost - 6
+        };
+        // Finding them takes one unit, and one for each byte passed over: the 11 bytes of the
+        // Font DICT up to its `Private` entry and again its operands, and the Private DICT up to
+        // its `Subrs` entry (what comes before it, and 6 bytes) and again the operands of that
+        // entry.
+        let found = 1 + 2 * 11 + 6 + 6;
+        // What the Private DICT holds before: seven operators, passed over once; the default and
+        // the nominal width, whose operands (a number and the operator) are passed over again.
+        let prefixes: [(&[u8], usize); 3] =
+            [(&[], 0), (&[0; 7], 7), (&[139, 20, 139, 21], 4 + 2 * 2)];
+        // The FDSelect: none of the ranges of format 0, and one for each range that format 3
+        // compares to find the glyph.
+        for (fd_select, ranges) in FD_SELECTS.into_iter().zip([0, 1, 2]) {
+            for (prefix, passed) in prefixes {
+                assert_eq!(
+                    finding(fd_select, prefix),
+                    found + ranges + passed,
+                    "{ranges} ranges, {prefix:?}"
+                );
+            }
+        }
+        // A font with string IDs has them from the start, whatever its Private DICT holds.
+        for (prefix, _) in prefixes {
+            let sid = walk_of(&local_calls(1, None, prefix.to_vec()), 100_000);
+            assert_eq!(sid.cost, 6);
+        }
+    }
+
+    #[test]
+    fn a_cid_glyph_that_calls_no_local_subroutine_does_not_look_for_them() {
+        // The font has none to find, and the glyph asks for none.
+        let glyph = [op(&[biased(0, 1)], CALLGSUBR), vec![ENDCHAR]].concat();
+        for fd_select in FD_SELECTS {
+            let cff = Cff {
+                global_subrs: vec![vec![RETURN]],
+                charstrings: vec![missing(), glyph.clone()],
+                cid: Some(fd_select),
+                ..Cff::default()
+            };
+            // The glyph (1), a number and `callgsubr` (2), the subroutine (1) and its `return`
+            // (1), `endchar` (1).
+            assert_eq!(
+                walk_of(&cff, 1000),
+                Walk {
+                    cost: 6,
+                    end: End::Finished
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_cid_glyph_whose_local_subroutines_cannot_be_found_fails_at_its_first_call() {
+        // The Font DICT names no Private DICT. The parser fails the glyph when it calls: the
+        // glyph is blank.
+        let glyph = [op(&[100, 100], RMOVETO), op(&[biased(0, 1)], CALLSUBR)].concat();
+        for (fd_select, ranges) in FD_SELECTS.into_iter().zip([0, 1, 2]) {
+            let cff = Cff {
+                charstrings: vec![missing(), [glyph.clone(), vec![ENDCHAR]].concat()],
+                cid: Some(fd_select),
+                ..Cff::default()
+            };
+            // The glyph (1), `rmoveto` and its operands (3), a number and `callsubr` (2), then
+            // what finding the subroutines costs before it fails: 1, and the steps of the
+            // FDSelect. The empty Font DICT has nothing to pass over.
+            assert_eq!(
+                walk_of(&cff, 1000),
+                Walk {
+                    cost: 1 + 3 + 2 + 1 + ranges,
+                    end: End::Failed
+                }
+            );
+            assert!(!has_ink(&bits_of(&bytes_of(&cff), 'A')));
+        }
+    }
+
+    #[test]
+    fn the_ranges_of_the_fdselect_are_paid_for_by_each_glyph_that_looks_for_them() {
+        // A thousand glyphs, each in a range of its own: the thousandth is found after a
+        // thousand ranges, the first after one.
+        let glyph = [op(&[biased(0, 1)], CALLSUBR), vec![ENDCHAR]].concat();
+        let mut charstrings = vec![missing()];
+        charstrings.resize(1001, glyph);
+        let cff = Cff {
+            local_subrs: Some(vec![vec![RETURN]]),
+            charstrings,
+            cid: Some(FdSelect::Format3Ranges(1001)),
+            ..Cff::default()
+        };
+        let bytes = cff.otf(&[('A', 1)]);
+        let face = Face::parse(&bytes, 0).unwrap();
+        let charstrings = Charstrings::new(&face).unwrap();
+        let [first, last] = [1, 1000].map(|glyph| charstrings.walk(GlyphId(glyph), 100_000));
+        assert_eq!((first.end, last.end), (End::Finished, End::Finished));
+        assert_eq!(last.cost - first.cost, 999);
+    }
+
+    #[test]
+    fn a_private_dict_too_long_to_pass_over_for_each_glyph_is_refused() {
+        // Passing over the Private DICT costs one unit for each byte, each time a glyph looks
+        // for its local subroutines, which no glyph of a font with string IDs does.
+        let prefix = vec![0; MAX_CFF_GLYPH_WALK];
+        let sid = bytes_of(&local_calls(1, None, prefix.clone()));
+        assert!(import_ttf(&sid, options()).is_ok());
+        let cid = bytes_of(&local_calls(1, Some(FdSelect::Format0), prefix));
+        let face = Face::parse(&cid, 0).unwrap();
+        let walk = Charstrings::new(&face)
+            .unwrap()
+            .walk(GlyphId(1), MAX_CFF_GLYPH_WALK);
+        assert_eq!(walk.end, End::OverLimit);
+        assert_eq!(import_ttf(&cid, options()), Err(ImportError::ResourceLimit));
+    }
+
+    #[test]
+    fn a_font_of_many_cid_glyphs_pays_for_finding_the_local_subroutines_of_each() {
+        // Each glyph passes over a Private DICT of 60 000 bytes, which is within what one glyph
+        // may take; 600 of them are not within what an import may take.
+        let glyph = [op(&[biased(0, 1)], CALLSUBR), vec![ENDCHAR]].concat();
+        let mut charstrings = vec![missing()];
+        charstrings.resize(601, glyph);
+        let cff = Cff {
+            local_subrs: Some(vec![vec![RETURN]]),
+            private_prefix: vec![0; 60_000],
+            charstrings,
+            cid: Some(FdSelect::Format0),
+            ..Cff::default()
+        };
+        let map: Vec<_> = (1..=600u16)
+            .map(|glyph| (char::from_u32(0x4E00 + u32::from(glyph)).unwrap(), glyph))
+            .collect();
+        let bytes = cff.otf(&map);
+        let result = within(30, move || import_ttf(&bytes, options()));
+        assert_eq!(result, Err(ImportError::ResourceLimit));
     }
 
     #[test]
