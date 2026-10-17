@@ -6,10 +6,14 @@
 //! order depends on a random seed.
 
 mod adjust;
+mod colours;
 mod glyphs;
 mod math;
+mod rank;
 mod sample;
 mod settings;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 pub use sample::{Area, Source};
 pub use settings::{ColourSource, Locks, Method, Settings};

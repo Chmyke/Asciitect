@@ -147,12 +147,12 @@ impl GlyphTable {
 
 /// The quarter of a cell of `cell_w` by `cell_h` that pixel (`x`, `y`) is in, in the order
 /// top left, top right, bottom left, bottom right.
-fn quarter_of(cell_w: u32, cell_h: u32, x: u32, y: u32) -> usize {
+pub(crate) fn quarter_of(cell_w: u32, cell_h: u32, x: u32, y: u32) -> usize {
     2 * usize::from(y >= cell_h / 2) + usize::from(x >= cell_w / 2)
 }
 
 /// The pixels in each quarter of a cell, in the order of `quarter_of`.
-fn quarter_pixels(cell_w: u32, cell_h: u32) -> [u32; 4] {
+pub(crate) fn quarter_pixels(cell_w: u32, cell_h: u32) -> [u32; 4] {
     let (left, top) = (cell_w / 2, cell_h / 2);
     let (right, bottom) = (cell_w - left, cell_h - top);
     [left * top, right * top, left * bottom, right * bottom]

@@ -7,7 +7,7 @@
 //! black and uncovered, and lends nothing to its neighbours.
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "testing")),
     expect(
         dead_code,
         reason = "the engine stages that read the adjusted picture come in the next tasks of the plan"

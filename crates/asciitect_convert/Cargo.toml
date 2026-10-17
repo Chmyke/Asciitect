@@ -9,7 +9,13 @@ license.workspace = true
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
 
+[features]
+# What only tests use: the `testing` module. Turned on by the dev-dependencies below, never by
+# a program.
+testing = []
+
 [dev-dependencies]
+asciitect_convert = { path = ".", features = ["testing"] }
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 asciitect_render = { path = "../asciitect_render" }
 asciitect_io = { path = "../asciitect_io" }

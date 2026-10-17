@@ -152,6 +152,7 @@ dependencies = [
 name = "asciitect_convert"
 version = "0.1.0"
 dependencies = [
+ "asciitect_convert",
  "asciitect_core",
  "asciitect_io",
  "asciitect_render",
