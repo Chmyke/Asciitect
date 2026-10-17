@@ -28,9 +28,13 @@
     /* The program (main.rs) sets data-state; this is the only place that decides what shows. */
     body[data-state="loading"] #loading { display: flex; }
     body[data-state="unsupported"] #unsupported { display: flex; }
-    body[data-state="stopped"] #stopped { display: flex; }
+    body[data-state="stopped"] #stopped, body[data-state="out-of-memory"] #stopped { display: flex; }
     body[data-state="failed"] #failed { display: flex; }
-    body[data-state="unsupported"] canvas, body[data-state="stopped"] canvas, body[data-state="failed"] canvas { display: none; }
+    body[data-state="unsupported"] canvas, body[data-state="stopped"] canvas, body[data-state="out-of-memory"] canvas,
+    body[data-state="failed"] canvas { display: none; }
+    /* The stop panel serves two states. It says why first (stopped, or out of memory), then what it costs. */
+    #stopped .why-memory, body[data-state="out-of-memory"] #stopped .why-stopped { display: none; }
+    body[data-state="out-of-memory"] #stopped .why-memory { display: inline; }
   </style>
   <noscript>
     <style>
@@ -54,7 +58,7 @@
     <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
   <div id="stopped" class="panel">
-    <div data-i18n="screen.stopped">Asciitect stopped. Unsaved changes are lost.</div>
+    <div><span class="why-stopped" data-i18n="screen.stopped">Asciitect stopped.</span><span class="why-memory" data-i18n="screen.memory">Asciitect ran out of memory: this drawing is too big for the browser.</span> <span data-i18n="screen.lost">Unsaved changes are lost.</span></div>
     <button type="button" class="reload" data-i18n="screen.reload">Reload</button>
     <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
@@ -69,7 +73,9 @@
       "banner.get": "Get the desktop app →",
       "screen.loading": "Loading Asciitect…",
       "screen.unsupported": "This browser cannot run Asciitect. The desktop app can.",
-      "screen.stopped": "Asciitect stopped. Unsaved changes are lost.",
+      "screen.stopped": "Asciitect stopped.",
+      "screen.memory": "Asciitect ran out of memory: this drawing is too big for the browser.",
+      "screen.lost": "Unsaved changes are lost.",
       "screen.failed": "Asciitect could not be loaded. Check your connection, then reload.",
       "screen.reload": "Reload",
       "screen.download": "Download the desktop app →"
@@ -78,7 +84,9 @@
       "banner.get": "Télécharger l'application →",
       "screen.loading": "Chargement d'Asciitect…",
       "screen.unsupported": "Ce navigateur ne peut pas faire tourner Asciitect. L'application de bureau, si.",
-      "screen.stopped": "Asciitect s'est arrêté. Les modifications non enregistrées sont perdues.",
+      "screen.stopped": "Asciitect s'est arrêté.",
+      "screen.memory": "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur.",
+      "screen.lost": "Les modifications non enregistrées sont perdues.",
       "screen.failed": "Asciitect n'a pas pu se charger. Vérifiez votre connexion, puis rechargez.",
       "screen.reload": "Recharger",
       "screen.download": "Télécharger l'application de bureau →"
@@ -95,9 +103,15 @@
     for (const button of document.querySelectorAll('.reload')) button.addEventListener('click', () => location.reload());
     // A browser can lack WebAssembly altogether (an old one, or one set up without it).
     const hasWebAssembly = typeof WebAssembly === 'object';
+    // The program's allocator calls this when the browser refuses it memory (the call allocates nothing).
+    // A refusal is not fatal in itself: code that asks for memory carefully copes with one. So it is only
+    // noted here, and the stop panel says that memory ran short when the program really stops.
+    // Defined before the program is loaded: even its first allocation may be refused.
+    let memoryShort = false;
+    window.asciitectOutOfMemory = () => { memoryShort = true; };
     // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
     // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.
-    const stop = () => { document.body.dataset.state = 'stopped'; };
+    const stop = () => { document.body.dataset.state = memoryShort ? 'out-of-memory' : 'stopped'; };
     addEventListener('error', (event) => { if (hasWebAssembly && event.error instanceof WebAssembly.RuntimeError) stop(); });
     addEventListener('unhandledrejection', (event) => { if (hasWebAssembly && event.reason instanceof WebAssembly.RuntimeError) stop(); });
     // Only the loading state gives way: the program may already have said what it is (WebGL 2 missing: unsupported).

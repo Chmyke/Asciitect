@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 use crate::preferences::PreferencesStore;
 
+pub mod memory;
+
 /// The biggest file the editor reads from the browser, in bytes. A file above it is refused
 /// before it is read.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;

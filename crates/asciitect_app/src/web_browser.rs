@@ -1,21 +1,24 @@
 //! Browser build only: the real browser behind the `Browser` interface. A hidden file input
 //! for each request for a file, a Blob and a clicked link for downloads, `localStorage` for the
-//! settings, and a `beforeunload` listener for the warning before leaving. It only relays: the
-//! rules (what a file may be, how big, what a name is, which answer to a request is kept, how a
-//! refusal reads) live in `browser.rs` and the code around it, which the desktop tests replay.
+//! settings, and a `beforeunload` listener for the warning before leaving. It also puts the
+//! allocator that tells the page when memory is refused in front of the program's. It only
+//! relays: the rules (what a file may be, how big, what a name is, which answer to a request is
+//! kept, how a refusal reads) live in `browser.rs` and the code around it, which the desktop
+//! tests replay.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use eframe::egui;
 use js_sys::{Array, Uint8Array};
-use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
+use wasm_bindgen::{JsCast as _, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     BeforeUnloadEvent, Blob, BlobPropertyBag, Document, Event, File, HtmlAnchorElement,
     HtmlElement, HtmlInputElement, Storage, Url,
 };
 
+use crate::browser::memory::Announcing;
 use crate::browser::{Arrival, Browser, FileKind, PickedFile, Requests, Ticket, exceeds};
 
 /// The one key under which the page's memory holds the text of the settings.
@@ -23,6 +26,21 @@ const PREFERENCES_KEY: &str = "asciitect-preferences";
 
 /// How long a download's address stays valid before the page lets go of it, in milliseconds.
 const DOWNLOAD_ADDRESS_LIFETIME: i32 = 60_000;
+
+#[wasm_bindgen]
+extern "C" {
+    /// The page's `asciitectOutOfMemory()`: it notes that the browser refused the program some
+    /// memory. The page defines it before it loads the program, and the call allocates nothing.
+    #[wasm_bindgen(js_name = asciitectOutOfMemory)]
+    fn page_out_of_memory();
+}
+
+/// Every allocation of the program goes through it. A refusal is not always fatal (a careful
+/// request, `try_reserve`, copes with it), so the page is only told, and it is a trap of the
+/// program that makes it show that memory ran short.
+#[global_allocator]
+static ALLOCATOR: Announcing<std::alloc::System> =
+    Announcing::new(std::alloc::System, page_out_of_memory);
 
 /// What the browser of this page does for the editor.
 pub struct WebBrowser {
@@ -48,9 +66,12 @@ impl WebBrowser {
 
         let warn = Rc::new(Cell::new(false));
         let on_leave = {
-            let warn = warn.clone();
+            let (warn, body) = (warn.clone(), body.clone());
             Closure::<dyn FnMut(Event)>::new(move |event: Event| {
-                if !warn.get() {
+                // Only a running page has a drawing to lose: once it has stopped, what it held is
+                // gone, and asking would only get in the way of Reload.
+                let running = body.get_attribute("data-state").as_deref() == Some("running");
+                if !(warn.get() && running) {
                     return;
                 }
                 event.prevent_default();
