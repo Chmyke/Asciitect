@@ -14,6 +14,7 @@ use crate::shortcuts::Keyboard;
 mod export_preview;
 mod gif_export;
 mod gif_preview;
+mod recover_online;
 mod text_export;
 mod working;
 use export_preview::ExportPreview;
@@ -98,6 +99,12 @@ pub enum Dialog {
     Help,
     /// A long piece of work the window waits for, with its progress and Cancel.
     Working(Box<Work>),
+    /// The browser version offers the copies that tabs now gone left in the browser, oldest
+    /// first. `confirming` is its second step, which asks before they are deleted.
+    RecoverOnline {
+        backups: Vec<crate::browser::EarlierBackup>,
+        confirming: bool,
+    },
 }
 
 impl Dialog {
@@ -209,6 +216,10 @@ pub enum Answer {
         doc: Box<Document>,
         path: PathBuf,
     },
+    /// Opens this earlier copy of the browser, named by its id.
+    RecoverOnline(String),
+    /// Deletes these earlier copies of the browser, named by their ids.
+    DiscardOnlineBackups(Vec<String>),
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
@@ -245,6 +256,10 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui, Keyboard::of(ctx)),
             Dialog::Working(work) => working::show(ui, work),
+            Dialog::RecoverOnline {
+                backups,
+                confirming,
+            } => recover_online::show(ui, backups, confirming),
         };
     });
     if answer.is_none() && response.should_close() {

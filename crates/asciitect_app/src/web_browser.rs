@@ -19,7 +19,9 @@ use web_sys::{
 };
 
 use crate::browser::memory::Announcing;
-use crate::browser::{Arrival, Browser, FileKind, PickedFile, Requests, Ticket, exceeds};
+use crate::browser::{
+    Arrival, Browser, EarlierBackup, FileKind, PickedFile, Requests, Ticket, exceeds,
+};
 
 /// The one key under which the page's memory holds the text of the settings.
 const PREFERENCES_KEY: &str = "asciitect-preferences";
@@ -230,5 +232,27 @@ impl Browser for WebBrowser {
 
     fn warn_before_leaving(&self, warn: bool) {
         self.warn.set(warn);
+    }
+
+    // The backup copy has no storage yet: these seven do nothing until the page keeps one.
+
+    fn earlier_backups(&self) -> Vec<EarlierBackup> {
+        Vec::new()
+    }
+
+    fn earlier_backup_text(&self, _id: &str) -> Option<String> {
+        None
+    }
+
+    fn store_backup(&self, _text: &str) {}
+
+    fn adopt_backup(&self, _id: &str) {}
+
+    fn drop_backup(&self) {}
+
+    fn discard_backups(&self, _ids: &[String]) {}
+
+    fn backup_problem(&self) -> Option<String> {
+        None
     }
 }

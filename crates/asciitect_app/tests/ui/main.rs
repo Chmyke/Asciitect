@@ -31,6 +31,7 @@ mod text;
 mod text_export;
 mod theme;
 mod typographer;
+mod web_backup;
 mod web_export;
 mod web_fonts;
 mod web_open;

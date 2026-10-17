@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use asciitect_app::browser::{Arrival, Browser, FileKind, PickedFile, Requests};
+use asciitect_app::browser::{Arrival, Browser, EarlierBackup, FileKind, PickedFile, Requests};
 
 #[derive(Default)]
 pub struct FakeBrowser {
@@ -24,6 +24,18 @@ pub struct FakeBrowser {
     pub leaving: RefCell<Vec<bool>>,
     /// The page cannot start a download.
     pub download_refused: Cell<bool>,
+    /// The copies that tabs now gone left behind, oldest first, each with its text.
+    pub earlier: RefCell<Vec<(EarlierBackup, String)>>,
+    /// The copy of this tab, if it has one.
+    pub backup: RefCell<Option<String>>,
+    /// Every text the editor asked to keep as this tab's copy, whether or not it was kept.
+    pub stores: RefCell<Vec<String>>,
+    /// The ids of the earlier copies this tab took, in order.
+    pub adopted: RefCell<Vec<String>>,
+    /// The ids of the earlier copies the editor asked to delete, in order.
+    pub discarded: RefCell<Vec<String>>,
+    /// Why the last copy could not be kept, until one is.
+    pub problem: RefCell<Option<String>>,
 }
 
 impl FakeBrowser {
@@ -44,6 +56,27 @@ impl FakeBrowser {
         let mut mailbox = self.mailbox.borrow_mut();
         let ticket = mailbox.latest();
         mailbox.deliver(ticket, arrival);
+    }
+
+    /// A tab now gone left `text` as its copy, saved at `saved_at` (milliseconds since 1970).
+    /// Later calls leave more recent copies.
+    pub fn leave_backup(&self, id: &str, saved_at: f64, text: &str) {
+        self.earlier.borrow_mut().push((
+            EarlierBackup {
+                id: id.to_owned(),
+                saved_at,
+            },
+            text.to_owned(),
+        ));
+    }
+
+    /// The ids of the earlier copies still in the browser, oldest first.
+    pub fn earlier_backups_left(&self) -> Vec<String> {
+        self.earlier
+            .borrow()
+            .iter()
+            .map(|(backup, _)| backup.id.clone())
+            .collect()
     }
 
     /// The names of the downloads so far.
@@ -95,5 +128,51 @@ impl Browser for FakeBrowser {
 
     fn warn_before_leaving(&self, warn: bool) {
         self.leaving.borrow_mut().push(warn);
+    }
+
+    fn earlier_backups(&self) -> Vec<EarlierBackup> {
+        self.earlier
+            .borrow()
+            .iter()
+            .map(|(backup, _)| backup.clone())
+            .collect()
+    }
+
+    fn earlier_backup_text(&self, id: &str) -> Option<String> {
+        self.earlier
+            .borrow()
+            .iter()
+            .find(|(backup, _)| backup.id == id)
+            .map(|(_, text)| text.clone())
+    }
+
+    fn store_backup(&self, text: &str) {
+        self.stores.borrow_mut().push(text.to_owned());
+        *self.backup.borrow_mut() = Some(text.to_owned());
+    }
+
+    fn adopt_backup(&self, id: &str) {
+        self.adopted.borrow_mut().push(id.to_owned());
+        let mut earlier = self.earlier.borrow_mut();
+        if let Some(at) = earlier.iter().position(|(backup, _)| backup.id == id) {
+            let (_, text) = earlier.remove(at);
+            *self.backup.borrow_mut() = Some(text);
+        }
+    }
+
+    fn drop_backup(&self) {
+        *self.backup.borrow_mut() = None;
+        *self.problem.borrow_mut() = None;
+    }
+
+    fn discard_backups(&self, ids: &[String]) {
+        self.discarded.borrow_mut().extend(ids.iter().cloned());
+        self.earlier
+            .borrow_mut()
+            .retain(|(backup, _)| !ids.contains(&backup.id));
+    }
+
+    fn backup_problem(&self) -> Option<String> {
+        self.problem.borrow().clone()
     }
 }
