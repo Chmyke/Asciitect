@@ -6,6 +6,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use asciitect_core::Tool;
+
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
 
@@ -42,6 +44,8 @@ pub struct Preferences {
     /// The right panel shows Animation rather than Typographer.
     pub animation_tab: bool,
     pub timeline_height: f32,
+    /// The tool of the right mouse button: never Select or Text.
+    pub right_tool: Tool,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
@@ -60,6 +64,7 @@ impl Default for Preferences {
             looping: true,
             animation_tab: false,
             timeline_height: DEFAULT_TIMELINE_HEIGHT,
+            right_tool: Tool::Eraser,
             last_dir: None,
             export_format: export.format,
             export_scale: export.scale,
@@ -88,6 +93,7 @@ impl Preferences {
         out.push_str(&format!("looping {}\n", flag(self.looping)));
         out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab)));
         out.push_str(&format!("timeline-height {}\n", self.timeline_height));
+        out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool)));
         if let Some(dir) = &self.last_dir {
             out.push_str(&format!("last-dir {}\n", dir.display()));
         }
@@ -127,6 +133,7 @@ impl Preferences {
                     &mut prefs.timeline_height,
                     number(value).filter(|height| *height >= 0.0),
                 ),
+                "right-tool" => keep(&mut prefs.right_tool, tool_of(value)),
                 "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)),
                 "export-format" => keep(&mut prefs.export_format, format_of(value)),
                 "export-scale" => keep(
@@ -226,6 +233,31 @@ fn number(value: &str) -> Option<f32> {
 fn pair(value: &str) -> Option<[f32; 2]> {
     let (a, b) = value.split_once(' ')?;
     Some([number(a)?, number(b)?])
+}
+
+/// The file name of a right-click tool. Select and Text cannot be one and are never stored.
+fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Pencil => "pencil",
+        Tool::Eraser | Tool::Select | Tool::Text => "eraser",
+        Tool::Line => "line",
+        Tool::Rect => "rect",
+        Tool::Fill => "fill",
+        Tool::Picker => "picker",
+    }
+}
+
+/// The right-click tool a file name designates; anything else, Select and Text included, none.
+fn tool_of(value: &str) -> Option<Tool> {
+    match value {
+        "pencil" => Some(Tool::Pencil),
+        "eraser" => Some(Tool::Eraser),
+        "line" => Some(Tool::Line),
+        "rect" => Some(Tool::Rect),
+        "fill" => Some(Tool::Fill),
+        "picker" => Some(Tool::Picker),
+        _ => None,
+    }
 }
 
 fn format_name(format: ExportFormat) -> &'static str {
@@ -388,6 +420,7 @@ mod tests {
             looping: false,
             animation_tab: true,
             timeline_height: 260.5,
+            right_tool: Tool::Fill,
             last_dir: Some(PathBuf::from("C:/My drawings/ascii art")),
             export_format: ExportFormat::Gif,
             export_scale: 2,
@@ -405,6 +438,7 @@ mod tests {
         looping 0\n\
         animation-tab 1\n\
         timeline-height 260.5\n\
+        right-tool fill\n\
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
@@ -456,6 +490,9 @@ mod tests {
             export-scale three\n\
             timeline-height -5\n\
             timeline-height NaN\n\
+            right-tool select\n\
+            right-tool text\n\
+            right-tool brush\n\
             export-format bmp\n\
             window-size 10 abc\n\
             window-position 5 5\n\
@@ -753,6 +790,7 @@ mod tests {
              looping 1\n\
              animation-tab 0\n\
              timeline-height 210\n\
+             right-tool eraser\n\
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n",

@@ -1,5 +1,7 @@
 use crate::common::*;
+use asciitect_app::tools::RIGHT_BADGE;
 use asciitect_core::{Button, Tool};
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
 
@@ -256,4 +258,38 @@ fn a_right_click_does_nothing_while_a_paste_floats() {
     assert_eq!(session.revision(), revision);
     assert!(session.has_floating_selection());
     assert_eq!(char_at(&window, 1, 1), Some('#'));
+}
+
+#[test]
+fn right_clicking_a_tool_button_sets_the_right_click_tool() {
+    let mut window = window();
+    let button_rect =
+        |window: &Window, name: &str| window.get_by_role_and_label(Role::Button, name).rect();
+    let badge = |window: &Window| window.get_by_label(RIGHT_BADGE).rect();
+    assert!(button_rect(&window, "Eraser").contains_rect(badge(&window)));
+    window
+        .get_by_role_and_label(Role::Button, "Fill")
+        .click_secondary();
+    window.run();
+    let session = &window.state().editor.session;
+    assert_eq!(session.right_tool(), Tool::Fill);
+    assert_eq!(session.tool, Tool::Pencil);
+    for name in ["Select", "Text"] {
+        window
+            .get_by_role_and_label(Role::Button, name)
+            .click_secondary();
+        window.run();
+        assert_eq!(window.state().editor.session.right_tool(), Tool::Fill);
+    }
+    assert!(button_rect(&window, "Fill").contains_rect(badge(&window)));
+    assert!(!button_rect(&window, "Eraser").intersects(badge(&window)));
+}
+
+#[test]
+fn the_badge_does_not_take_the_click_of_its_button() {
+    let mut window = window();
+    assert_eq!(window.state().editor.session.tool, Tool::Pencil);
+    window.get_by_label(RIGHT_BADGE).click();
+    window.run();
+    assert_eq!(window.state().editor.session.tool, Tool::Eraser);
 }

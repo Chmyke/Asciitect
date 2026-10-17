@@ -526,8 +526,12 @@ impl App {
     }
 
     /// Shows another document; the backup of the previous one is out of date. The person's
-    /// animation choices carry over, the rest starts afresh.
-    fn replace_editor(&mut self, editor: Editor) {
+    /// animation choices and tool settings carry over, the rest starts afresh.
+    fn replace_editor(&mut self, mut editor: Editor) {
+        // The right-click tool, the masks and the fill mode belong to the person, not to the file.
+        editor
+            .session
+            .adopt_tool_settings(self.editor.session.tool_settings());
         self.editor = editor;
         self.panels.animation = self.panels.animation.for_new_document();
         self.panels.fonts = crate::fonts::FontPanel::default();

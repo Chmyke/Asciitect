@@ -468,6 +468,18 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     }
 }
 
+/// What the mouse does on top of the keyboard shortcuts: (what is done, what it does).
+pub const MOUSE_HELP: [(&str, &str); 2] = [
+    (
+        "Right button on the canvas",
+        "Draws with the right-click tool (Eraser at first)",
+    ),
+    (
+        "Right-click on a tool",
+        "Makes it the right-click tool (not Select or Text)",
+    ),
+];
+
 fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
     ui.heading("Shortcuts");
     // The list scrolls so the credits and the Close button stay in a small window.
@@ -482,6 +494,11 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                             .map(|binding| keys.describe(binding))
                             .unwrap_or_default(),
                     );
+                    ui.end_row();
+                }
+                for (what, does) in MOUSE_HELP {
+                    ui.label(what);
+                    ui.weak(does);
                     ui.end_row();
                 }
             });

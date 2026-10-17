@@ -10,6 +10,7 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_app::preferences::{self, Preferences, WindowPlacement};
+use asciitect_core::{Channel, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -390,4 +391,53 @@ fn a_damaged_byte_keeps_the_other_settings() {
     .unwrap();
     let stored = preferences::load(&file);
     assert!(stored.grid && stored.onion, "{stored:?}");
+}
+
+#[test]
+fn the_right_click_tool_is_remembered_from_one_launch_to_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    // The editor comes first: replacing it after the preferences would wipe the setting.
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    window
+        .get_by_role_and_label(Role::Button, "Line")
+        .click_secondary();
+    window.run();
+    assert_eq!(window.state().editor.session.right_tool(), Tool::Line);
+    wait_for_the_write(&mut window);
+    assert_eq!(preferences::load(&file).right_tool, Tool::Line);
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let window = window_of(app);
+    assert_eq!(window.state().editor.session.right_tool(), Tool::Line);
+}
+
+#[test]
+fn a_new_document_keeps_the_tool_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    {
+        let session = &mut window.state_mut().editor.session;
+        assert!(session.set_right_tool(Tool::Fill));
+        assert!(session.toggle_channel(Channel::Glyph));
+        assert!(session.toggle_channel(Channel::Background));
+        session.fill.everywhere = true;
+    }
+    window.run();
+    let before = window.state().editor.session.tool_settings();
+    press(&mut window, "New");
+    press(&mut window, "Create");
+    assert_eq!(window.state().editor.session.tool_settings(), before);
+    assert!(window.state().editor.session.fill.everywhere);
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("right-tool fill\n"), "{text}");
 }

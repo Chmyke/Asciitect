@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use crate::common::*;
 use asciitect_app::colors::{NO_BACKGROUND, swatch_name};
+use asciitect_app::dialogs::MOUSE_HELP;
 use asciitect_app::files::Picker;
 use asciitect_core::ColorId;
 use asciitect_io::DEFAULT_FONT_CREDIT;
@@ -135,4 +136,24 @@ fn help_lists_the_shortcuts_and_credits_the_font() {
     }
     press(&mut window, "Close");
     assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn help_explains_the_right_click() {
+    let mut window = window();
+    key(&mut window, Modifiers::NONE, Key::F1);
+    for (what, does) in MOUSE_HELP {
+        window.get_by_label(what);
+        window.get_by_label(does);
+    }
+    for size in [vec2(1240.0, 820.0), vec2(820.0, 560.0)] {
+        window.set_size(size);
+        window.run();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let close = window.get_by_role_and_label(Role::Button, "Close").rect();
+        assert!(
+            screen.contains_rect(close),
+            "Close stays inside a {size:?} window: {close:?}"
+        );
+    }
 }

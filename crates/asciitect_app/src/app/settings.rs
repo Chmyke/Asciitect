@@ -29,6 +29,8 @@ impl App {
         if let Some(dir) = &prefs.last_dir {
             self.picker.remember_directory(dir);
         }
+        // A tool the preferences cannot name leaves the session's own right-click tool.
+        self.editor.session.set_right_tool(prefs.right_tool);
         self.keeper = Keeper::new(prefs, store);
         self
     }
@@ -81,6 +83,7 @@ impl App {
             } else {
                 self.panels.timeline_height.0
             },
+            right_tool: self.editor.session.right_tool(),
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,

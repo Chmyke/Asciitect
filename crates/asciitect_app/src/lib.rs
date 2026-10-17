@@ -30,7 +30,7 @@ pub mod resize;
 pub mod shortcuts;
 pub mod startup;
 pub mod theme;
-mod tools;
+pub mod tools;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web_browser;
