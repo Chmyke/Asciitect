@@ -22,6 +22,7 @@
 
 use ttf_parser::{Face, GlyphId};
 
+use super::Outlines;
 use super::cff_table::{Index, Stream, Table};
 use super::components::table;
 
@@ -61,7 +62,7 @@ impl<'a> Charstrings<'a> {
     /// `None` for a font that ttf-parser outlines from `glyf`, or that has no `CFF ` table it
     /// reads, or that this module cannot read as ttf-parser does.
     pub(super) fn new(face: &Face<'a>) -> Option<Self> {
-        if face.tables().glyf.is_some() || face.tables().cff.is_none() {
+        if Outlines::of(face) != Outlines::Cff {
             return None;
         }
         Some(Self {
@@ -331,7 +332,7 @@ mod tests {
     use super::*;
     use crate::import_font::test_fonts::{Cff, biased, font, number, sfnt, within};
     use crate::import_font::{
-        Budget, FontImportJob, MAX_CFF_GLYPH_WALK, MAX_TOTAL_COMMANDS, Pricing, rasterize,
+        Budget, FontImportJob, MAX_CFF_GLYPH_WALK, MAX_TOTAL_COMMANDS, Outlines, Pricing, rasterize,
     };
     use crate::{ImportError, ImportOptions, import_ttf};
 
@@ -840,6 +841,7 @@ mod tests {
         let bytes = bytes_of(&subroutine_triangle());
         let face = Face::parse(&bytes, 0).unwrap();
         let pricing = Pricing {
+            outlines: Outlines::Cff,
             components: None,
             charstrings: None,
         };

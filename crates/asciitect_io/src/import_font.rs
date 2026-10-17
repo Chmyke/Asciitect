@@ -202,7 +202,7 @@ impl FontImportJob {
             return Err(ImportError::FileTooLarge);
         }
         let source = Face::parse(&bytes, 0).map_err(|_| ImportError::InvalidFont)?;
-        if source.tables().glyf.is_none() && source.tables().cff.is_none() {
+        if Outlines::of(&source) == Outlines::Absent {
             return Err(ImportError::InvalidFont);
         }
         Ok(Self {
@@ -282,13 +282,7 @@ impl FontImportJob {
                     budget: Budget {
                         pixels: MAX_RASTER_PIXELS,
                         commands: MAX_TOTAL_COMMANDS,
-                        // The parser outlines a font with TrueType outlines from them, whatever
-                        // else the font holds, and walks CFF charstrings otherwise.
-                        walk: if source.tables().glyf.is_none() {
-                            MAX_CFF_TOTAL_WALK
-                        } else {
-                            MAX_TOTAL_WALK
-                        },
+                        walk: Outlines::of(&source).total_walk(),
                     },
                     scale,
                     baseline,
@@ -385,9 +379,43 @@ struct Budget {
     walk: usize,
 }
 
+/// The table the parser outlines the glyphs of a font from: the `glyf` table whenever the font
+/// has one, whatever else it holds, and the `CFF ` table otherwise. The importer asks it here and
+/// nowhere else, so that what it budgets and what it prices is what the parser walks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outlines {
+    Glyf,
+    Cff,
+    /// Neither table: the parser draws nothing, and the importer refuses the font.
+    Absent,
+}
+
+impl Outlines {
+    fn of(source: &Face<'_>) -> Self {
+        let tables = source.tables();
+        if tables.glyf.is_some() {
+            Self::Glyf
+        } else if tables.cff.is_some() {
+            Self::Cff
+        } else {
+            Self::Absent
+        }
+    }
+
+    /// How much work of the parser through these outlines one import may take in all.
+    fn total_walk(self) -> usize {
+        match self {
+            Self::Glyf => MAX_TOTAL_WALK,
+            Self::Cff => MAX_CFF_TOTAL_WALK,
+            Self::Absent => 0,
+        }
+    }
+}
+
 /// What prices the walk of the parser through a glyph before the parser makes it: the composite
 /// glyphs of a TrueType font, the charstrings of a CFF font.
 struct Pricing<'a> {
+    outlines: Outlines,
     components: Option<Components<'a>>,
     charstrings: Option<Charstrings<'a>>,
 }
@@ -395,35 +423,37 @@ struct Pricing<'a> {
 impl<'a> Pricing<'a> {
     fn new(source: &Face<'a>) -> Self {
         Self {
+            outlines: Outlines::of(source),
             components: Components::new(source),
             charstrings: Charstrings::new(source),
         }
     }
 
     /// The work the parser does to outline `id`, which the caller takes from its budget before
-    /// the parser does it.
-    fn walk(&self, source: &Face<'_>, id: ttf_parser::GlyphId) -> Result<usize, ImportError> {
-        if let Some(components) = &self.components {
-            let walk = components.cost(id, MAX_GLYPH_WALK);
-            return if walk > MAX_GLYPH_WALK {
-                Err(ImportError::ResourceLimit)
-            } else {
+    /// the parser does it. Outlines that cannot be priced here are refused.
+    fn walk(&self, id: ttf_parser::GlyphId) -> Result<usize, ImportError> {
+        match self.outlines {
+            Outlines::Glyf => {
+                let components = self.components.as_ref().ok_or(ImportError::ResourceLimit)?;
+                let walk = components.cost(id, MAX_GLYPH_WALK);
+                if walk > MAX_GLYPH_WALK {
+                    return Err(ImportError::ResourceLimit);
+                }
                 Ok(walk)
-            };
+            }
+            Outlines::Cff => {
+                let charstrings = self
+                    .charstrings
+                    .as_ref()
+                    .ok_or(ImportError::ResourceLimit)?;
+                let walk = charstrings.walk(id, MAX_CFF_GLYPH_WALK).cost;
+                if walk > MAX_CFF_GLYPH_WALK {
+                    return Err(ImportError::ResourceLimit);
+                }
+                Ok(walk)
+            }
+            Outlines::Absent => Ok(0),
         }
-        if source.tables().cff.is_none() {
-            return Ok(0);
-        }
-        // A CFF font whose charstrings cannot be read here cannot be priced: it is refused.
-        let charstrings = self
-            .charstrings
-            .as_ref()
-            .ok_or(ImportError::ResourceLimit)?;
-        let walk = charstrings.walk(id, MAX_CFF_GLYPH_WALK).cost;
-        if walk > MAX_CFF_GLYPH_WALK {
-            return Err(ImportError::ResourceLimit);
-        }
-        Ok(walk)
     }
 }
 
@@ -438,7 +468,7 @@ fn rasterize(
 ) -> Result<Vec<bool>, ImportError> {
     let mut bits = vec![false; (options.cell_w * options.cell_h) as usize];
     // The parser's walk is priced before it is made.
-    let walk = pricing.walk(source, id)?;
+    let walk = pricing.walk(id)?;
     budget.walk = budget
         .walk
         .checked_sub(walk)
@@ -492,7 +522,7 @@ mod tests {
         assert_eq!(options.threshold, 128);
     }
 
-    use super::test_fonts::Cff;
+    use super::test_fonts::{Cff, glyf_tables, sfnt};
     use super::*;
     use crate::{read_font_file, write_font_file};
 
@@ -943,6 +973,59 @@ mod tests {
         };
         assert_eq!(walk_budget(&cff.otf(&[('A', 1)])), MAX_CFF_TOTAL_WALK);
         assert_eq!(walk_budget(TEST_FONT), MAX_TOTAL_WALK);
+        assert_eq!(walk_budget(&font_with_both_outlines()), MAX_TOTAL_WALK);
+    }
+
+    /// A font with both kinds of outlines: TrueType ones that draw nothing, and CFF ones that
+    /// draw nothing either.
+    fn font_with_both_outlines() -> Vec<u8> {
+        let cff = Cff {
+            charstrings: vec![vec![14], vec![14]],
+            ..Cff::default()
+        };
+        let mut tables = glyf_tables(&[Vec::new(), Vec::new()]);
+        tables.push((*b"CFF ", cff.table()));
+        sfnt(0x0001_0000, 2, &[('A', 1)], tables, false)
+    }
+
+    #[test]
+    fn the_parser_outlines_from_glyf_whenever_the_font_has_it() {
+        let cff_only = Cff {
+            charstrings: vec![vec![14], vec![14]],
+            ..Cff::default()
+        };
+        let neither = sfnt(0x0001_0000, 2, &[('A', 1)], Vec::new(), false);
+        let fonts = [
+            (TEST_FONT.to_vec(), Outlines::Glyf),
+            (font_with_both_outlines(), Outlines::Glyf),
+            (cff_only.otf(&[('A', 1)]), Outlines::Cff),
+            (neither, Outlines::Absent),
+        ];
+        for (bytes, expected) in fonts {
+            let face = Face::parse(&bytes, 0).unwrap();
+            assert_eq!(Outlines::of(&face), expected);
+            // What is priced is what the parser walks: the glyphs of a TrueType font, the
+            // charstrings of a CFF one, and nothing for a font that draws nothing.
+            let pricing = Pricing::new(&face);
+            assert_eq!(pricing.components.is_some(), expected == Outlines::Glyf);
+            assert_eq!(pricing.charstrings.is_some(), expected == Outlines::Cff);
+        }
+    }
+
+    #[test]
+    fn outlines_that_cannot_be_priced_are_refused_whichever_table_they_come_from() {
+        let walk_of = |outlines| {
+            let pricing = Pricing {
+                outlines,
+                components: None,
+                charstrings: None,
+            };
+            pricing.walk(ttf_parser::GlyphId(1))
+        };
+        assert_eq!(walk_of(Outlines::Glyf), Err(ImportError::ResourceLimit));
+        assert_eq!(walk_of(Outlines::Cff), Err(ImportError::ResourceLimit));
+        // A font that draws nothing has nothing to price.
+        assert_eq!(walk_of(Outlines::Absent), Ok(0));
     }
 
     #[test]

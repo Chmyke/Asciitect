@@ -18,6 +18,12 @@ pub(super) fn font(glyphs: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> {
 
 /// The same font, its table directory sorted by tag or, when `reversed`, not.
 pub(super) fn font_listed(glyphs: &[Vec<u8>], map: &[(char, u16)], reversed: bool) -> Vec<u8> {
+    let outlines = glyf_tables(glyphs);
+    sfnt(0x0001_0000, glyphs.len() as u16, map, outlines, reversed)
+}
+
+/// The `glyf` and `loca` tables of `glyphs`, glyph 0 first.
+pub(super) fn glyf_tables(glyphs: &[Vec<u8>]) -> Vec<([u8; 4], Vec<u8>)> {
     let (mut glyf, mut loca) = (Vec::new(), Vec::new());
     for glyph in glyphs {
         long(&mut loca, glyf.len() as u32);
@@ -25,8 +31,7 @@ pub(super) fn font_listed(glyphs: &[Vec<u8>], map: &[(char, u16)], reversed: boo
         glyf.resize(glyf.len().next_multiple_of(4), 0);
     }
     long(&mut loca, glyf.len() as u32);
-    let outlines = vec![(*b"glyf", glyf), (*b"loca", loca)];
-    sfnt(0x0001_0000, glyphs.len() as u16, map, outlines, reversed)
+    vec![(*b"glyf", glyf), (*b"loca", loca)]
 }
 
 /// A font of `count` glyphs drawn by the `outlines` tables, with the tables every font has.
@@ -224,9 +229,9 @@ fn entry(operands: &[usize], operator: u8) -> Vec<u8> {
 }
 
 impl Cff {
-    /// A complete OpenType font, `OTTO`, drawn by this table, where each `(character, glyph)`
-    /// pair of `map` is mapped.
-    pub(super) fn otf(&self, map: &[(char, u16)]) -> Vec<u8> {
+    /// The `CFF ` table: header, no names, the Top DICT, no strings, the global subroutines, the
+    /// charstrings and what follows them.
+    pub(super) fn table(&self) -> Vec<u8> {
         assert!(self.cid.is_none(), "no CID-keyed font is written yet");
         // After the header: no names, the Top DICT, no strings, the global subroutines. The
         // Top DICT holds the charstrings, the charset when there is one and the Private DICT
@@ -269,11 +274,17 @@ impl Cff {
             cff.extend(private);
             cff.extend(index(local_subrs));
         }
+        cff
+    }
+
+    /// A complete OpenType font, `OTTO`, drawn by this table, where each `(character, glyph)`
+    /// pair of `map` is mapped.
+    pub(super) fn otf(&self, map: &[(char, u16)]) -> Vec<u8> {
         sfnt(
             u32::from_be_bytes(*b"OTTO"),
             self.charstrings.len() as u16,
             map,
-            vec![(*b"CFF ", cff)],
+            vec![(*b"CFF ", self.table())],
             false,
         )
     }
