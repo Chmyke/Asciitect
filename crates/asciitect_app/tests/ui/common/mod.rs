@@ -150,7 +150,8 @@ pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>
     copied
 }
 
-/// The one button called `label` that is not greyed.
+/// The one button called `label` that is not greyed, or, for any name but Apply and Cancel, the
+/// only one called so.
 pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {
     // The strip over the canvas always has an Apply and a Cancel, greyed until a paste floats: a
     // dialog or a panel with a button of one of those names is told from them by its being live,

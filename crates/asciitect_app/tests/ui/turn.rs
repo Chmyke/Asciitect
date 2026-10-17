@@ -7,7 +7,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, Rect, Shape, vec2};
+use eframe::egui::{Event, Key, Modifiers, Rect, Shape, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The four buttons, in the order of the strip.
@@ -335,38 +335,60 @@ fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
     found
 }
 
-/// Whatever the width of the window, a group is never cut across two lines, and a separator
-/// has a widget on its line on each side: none starts a line and none ends one.
+/// The window at the smallest size with the real theme and the Grid and Transparency toggles
+/// unselected, as they come: at rest they are drawn without a frame, narrower than when framed.
+fn unselected_window() -> Window {
+    let window = themed(App::default(), NARROW);
+    let surface = &window.state().panels.surface;
+    assert!(!surface.grid && !surface.transparency, "unselected toggles");
+    window
+}
+
+/// The widths of the window, from the smallest to a wide one, a point at a time.
+const WIDTHS: std::ops::RangeInclusive<u32> = 880..=1300;
+
+fn resize_to(window: &mut Window, width: u32) {
+    window.set_size(vec2(width as f32, NARROW[1]));
+    window.run();
+}
+
+/// Runs `check` on one window resized to every width in `WIDTHS`.
+fn at_every_width(mut check: impl FnMut(&mut Window, u32)) {
+    let mut window = unselected_window();
+    for width in WIDTHS {
+        resize_to(&mut window, width);
+        check(&mut window, width);
+    }
+}
+
+/// At every width from the smallest window to 1300, a group is never cut across two lines, and
+/// a separator has a widget on its line on each side: none starts a line and none ends one.
 #[test]
-fn no_group_splits_and_no_separator_starts_or_ends_a_line_at_any_width() {
+fn no_group_splits_and_no_separator_starts_or_ends_a_line_at_every_width_up_to_1300() {
     let mut labels = vec!["Grid", "Transparency"];
     labels.extend(BUTTONS);
     labels.extend(["Apply", "Cancel"]);
-    for width in (880..=1300).step_by(5) {
-        let window = themed(App::default(), [width as f32, NARROW[1]]);
+    at_every_width(|window, width| {
         let context = format!("at a width of {width}");
-        let first = top_of(&window, BUTTONS[0]);
+        let first = top_of(window, BUTTONS[0]);
         for label in BUTTONS {
-            assert!(
-                same_line(top_of(&window, label), first),
-                "{label} {context}"
-            );
+            assert!(same_line(top_of(window, label), first), "{label} {context}");
         }
         assert!(
-            same_line(top_of(&window, "Apply"), top_of(&window, "Cancel")),
+            same_line(top_of(window, "Apply"), top_of(window, "Cancel")),
             "Apply and Cancel {context}"
         );
         assert!(
-            same_line(top_of(&window, "Grid"), top_of(&window, "Transparency")),
+            same_line(top_of(window, "Grid"), top_of(window, "Transparency")),
             "Grid and Transparency {context}"
         );
         let canvas = window.get_by_label("Canvas").rect();
-        let strip_top = top_of(&window, "Grid") - 8.0;
+        let strip_top = top_of(window, "Grid") - 8.0;
         let rects: Vec<Rect> = labels
             .iter()
             .map(|label| window.get_by_label(label).rect())
             .collect();
-        let separators: Vec<_> = vertical_lines(&window)
+        let separators: Vec<_> = vertical_lines(window)
             .into_iter()
             .filter(|&(x, top, bottom)| {
                 x > canvas.left() + 4.0
@@ -385,7 +407,65 @@ fn no_group_splits_and_no_separator_starts_or_ends_a_line_at_any_width() {
                 "the separator at x {x}, y {top}..{bottom} has a widget on each side {context}"
             );
         }
+    });
+}
+
+/// Whether `label` is on the second line of the strip, below the toggles.
+fn on_second_line(window: &Window, label: &str) -> bool {
+    top_of(window, label) >= window.get_by_label("Grid").rect().bottom()
+}
+
+/// The lines the four buttons and Cancel are on.
+fn lines_of_the_groups(window: &Window) -> (bool, bool) {
+    (
+        on_second_line(window, "Flip horizontally"),
+        on_second_line(window, "Cancel"),
+    )
+}
+
+/// The pointer over an unselected toggle, which is framed then and wider than at rest, leaves the
+/// four buttons and Cancel on the line they were on: no state of a widget decides a line break.
+/// (The toggle also grows by a point or two when framed, and moves what shares its line by a
+/// fraction of that: that is the toggle's own look, and what is checked here is the line.)
+#[test]
+fn a_hovered_toggle_never_moves_a_group_to_another_line() {
+    let away = Event::PointerMoved(pos2(4.0, 4.0));
+    let mut window = unselected_window();
+    let mut at_rest = Vec::new();
+    for width in WIDTHS {
+        resize_to(&mut window, width);
+        at_rest.push(lines_of_the_groups(&window));
     }
+    let mut moved = Vec::new();
+    let mut checked = 0;
+    for (index, width) in WIDTHS.enumerate() {
+        // Only around the widths where a group changes line: a hover is worth a few points.
+        let near = at_rest[index.saturating_sub(6)..=(index + 6).min(at_rest.len() - 1)]
+            .iter()
+            .any(|lines| *lines != at_rest[index]);
+        if !near {
+            continue;
+        }
+        checked += 1;
+        resize_to(&mut window, width);
+        for toggle in ["Grid", "Transparency"] {
+            let over = window.get_by_label(toggle).rect().center();
+            send(&mut window, [Event::PointerMoved(over)]);
+            let hovered = lines_of_the_groups(&window);
+            if hovered != at_rest[index] {
+                moved.push(format!(
+                    "{toggle} at {width}: {:?} then {hovered:?}",
+                    at_rest[index]
+                ));
+            }
+            send(&mut window, [away.clone()]);
+        }
+    }
+    assert!(
+        checked >= 10,
+        "the widths where a group changes line were found"
+    );
+    assert!(moved.is_empty(), "a hover moved a group: {moved:#?}");
 }
 
 /// Where the strip's widgets and the first cell are.

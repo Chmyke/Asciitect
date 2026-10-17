@@ -64,27 +64,51 @@ pub struct Panels {
 /// The width of the vertical line between two groups of the strip, in points.
 const SEPARATOR_WIDTH: f32 = 6.0;
 
+/// The label of the toggle that shows the cell grid.
+const GRID: &str = "Grid";
+
+/// The label of the toggle that shows what is transparent.
+const TRANSPARENCY: &str = "Transparency";
+
 /// The label of the button that lays a floating paste, and the key that does the same.
 const APPLY: (&str, &str) = ("Apply", "Enter");
 
 /// The label of the button that drops a floating paste, and the key that does the same.
 const CANCEL: (&str, &str) = ("Cancel", "Esc");
 
-/// How wide a button that reads `text` is, in points.
+/// How wide a button that reads `text` is, framed, in points.
 fn button_width(ui: &Ui, text: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
+    let font = ui
+        .style()
+        .override_font_id
+        .clone()
+        .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER);
-    (galley.size().x + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x)
+    galley.size().x + 2.0 * ui.spacing().button_padding.x
 }
 
-/// Starts a group of `width` points in a wrapping row: after a separator when the group fits on
-/// the line, else on the next line, with no separator.
-fn begin_group(ui: &mut Ui, width: f32) {
-    // The separator and the space after it come first; a group never wraps in the middle.
-    let separated = SEPARATOR_WIDTH + ui.spacing().item_spacing.x + width;
-    if ui.available_size_before_wrap().x < separated {
+/// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
+/// the first line are taken; a group is preceded by a separator, except at the start of a line.
+fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]) -> [bool; N] {
+    // `used` is where the next widget goes on its line, the gap after the last one included.
+    let mut used = first + gap;
+    widths.map(|width| {
+        let new_line = row - used < SEPARATOR_WIDTH + gap + width;
+        if new_line {
+            used = 0.0;
+        } else {
+            used += SEPARATOR_WIDTH + gap;
+        }
+        used += width + gap;
+        new_line
+    })
+}
+
+/// Starts a group, on the next line with no separator or after a separator on this one.
+fn begin_group(ui: &mut Ui, new_line: bool) {
+    if new_line {
         ui.end_row();
     } else {
         ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
@@ -94,26 +118,26 @@ fn begin_group(ui: &mut Ui, width: f32) {
 /// The strip over the canvas: the grid, the transparency, the four turns and Apply and Cancel,
 /// always all there and greyed when they cannot act; returns the turn that was asked for.
 fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool) -> Option<Action> {
-    // It wraps on the width of the window alone, and each group wraps whole.
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {
-        ui.toggle_value(&mut surface.grid, "Grid");
-        ui.toggle_value(&mut surface.transparency, "Transparency");
+        // The lines break on the width of the strip and on widths worked out here, the toggles
+        // framed: where a widget ended up, framed or not, never moves a group to another line.
         let gap = ui.spacing().item_spacing.x;
-        begin_group(
-            ui,
-            TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap,
-        );
+        let turns = TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap;
+        let placing = button_width(ui, APPLY.0) + gap + button_width(ui, CANCEL.0);
+        let toggles = button_width(ui, GRID) + gap + button_width(ui, TRANSPARENCY);
+        let [turns_new_line, placing_new_line] =
+            group_breaks(ui.available_width(), gap, toggles, [turns, placing]);
+        ui.toggle_value(&mut surface.grid, GRID);
+        ui.toggle_value(&mut surface.transparency, TRANSPARENCY);
+        begin_group(ui, turns_new_line);
         let turnable = editor.session.can_turn_selection() && !playing;
         for (icon, action) in TURNS {
             if bars::action_button(ui, icon, action, false, turnable) {
                 asked = Some(action);
             }
         }
-        begin_group(
-            ui,
-            button_width(ui, APPLY.0) + gap + button_width(ui, CANCEL.0),
-        );
+        begin_group(ui, placing_new_line);
         let floating = editor.session.has_floating_selection();
         let apply = ui.add_enabled(floating, egui::Button::new(APPLY.0));
         if apply
@@ -232,4 +256,38 @@ pub fn show(
         );
     });
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_that_does_not_fit_starts_the_next_line_and_the_next_one_follows_it() {
+        // Lines of 400, gaps of 10, 100 taken by the toggles: 110 is used when the first group
+        // comes, and it needs a separator of 6 and a gap of 10 besides its 150.
+        assert_eq!(
+            group_breaks(400.0, 10.0, 100.0, [150.0, 120.0]),
+            [false, true]
+        );
+        assert_eq!(
+            group_breaks(900.0, 10.0, 100.0, [150.0, 120.0]),
+            [false, false]
+        );
+        assert_eq!(
+            group_breaks(250.0, 10.0, 100.0, [150.0, 120.0]),
+            [true, true]
+        );
+        // The group that breaks goes first on its line, where the next one may still fit.
+        assert_eq!(
+            group_breaks(300.0, 10.0, 100.0, [200.0, 50.0]),
+            [true, false]
+        );
+    }
+
+    #[test]
+    fn a_group_that_fits_exactly_stays_on_the_line() {
+        assert_eq!(group_breaks(276.0, 10.0, 100.0, [150.0]), [false]);
+        assert_eq!(group_breaks(275.9, 10.0, 100.0, [150.0]), [true]);
+    }
 }
