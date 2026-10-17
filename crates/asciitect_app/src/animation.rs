@@ -5,7 +5,7 @@ mod preview;
 use crate::editor::Editor;
 use crate::widgets;
 use eframe::egui::{self, Ui};
-pub use onion::{onion_image, onion_region};
+pub use onion::{OnionSpan, onion_image, onion_region};
 pub use playback::Playback;
 
 /// The longest duration the timeline shows whole, in the duration field and over a frame.
@@ -18,6 +18,7 @@ const LONGEST_FRAME_CELLS: [&str; 3] = ["Frame 9999", LONGEST_DURATION, "L99 · 
 pub struct AnimationPanel {
     pub active_tab: bool,
     pub onion: bool,
+    pub onion_span: OnionSpan,
     pub looping: bool,
     pub playback: Playback,
     preview: preview::Preview,
@@ -29,6 +30,7 @@ impl Default for AnimationPanel {
         Self {
             active_tab: false,
             onion: false,
+            onion_span: OnionSpan::default(),
             looping: true,
             playback: Playback::default(),
             preview: preview::Preview::default(),
@@ -39,11 +41,12 @@ impl Default for AnimationPanel {
 }
 impl AnimationPanel {
     /// A fresh panel for another document that keeps the person's own choices: the tab,
-    /// onion skin and looping.
+    /// onion skin, its span and looping.
     pub fn for_new_document(&self) -> Self {
         Self {
             active_tab: self.active_tab,
             onion: self.onion,
+            onion_span: self.onion_span,
             looping: self.looping,
             ..Self::default()
         }

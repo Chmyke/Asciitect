@@ -163,7 +163,8 @@ pub fn show(
                     }
                 });
             });
-        panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
+        panels.surface.onion = (panels.animation.onion && !panels.animation.playback.is_playing())
+            .then_some(panels.animation.onion_span);
         canvas::show(
             ui,
             editor,
