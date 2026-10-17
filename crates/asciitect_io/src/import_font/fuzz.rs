@@ -25,7 +25,6 @@ use crate::{ImportError, ImportOptions, import_ttf};
 
 /// The most glyphs of a damaged font that a case draws.
 const GLYPHS_PER_CASE: u16 = 300;
-const RRCURVETO: u8 = 8;
 
 /// Xorshift, as in `tests/fuzz.rs`: the same seed gives the same cases everywhere.
 struct Rng(u64);
@@ -108,12 +107,20 @@ impl fmt::Display for Case {
     }
 }
 
-/// Runs `check` and fails, showing `case`, if it panics or reports a violation.
+/// Runs `check` and fails, showing `case`, if it panics or reports a violation. A panic shows its
+/// text.
 fn judge<T>(case: &Case, check: impl FnOnce() -> Result<T, String>) -> T {
     match catch_unwind(AssertUnwindSafe(check)) {
         Ok(Ok(value)) => value,
         Ok(Err(violation)) => panic!("{violation}\n  case: {case}"),
-        Err(_) => panic!("a panic\n  case: {case}"),
+        Err(panic) => {
+            let text = match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+                (Some(text), _) => (*text).to_owned(),
+                (None, Some(text)) => text.clone(),
+                (None, None) => "(no text)".to_owned(),
+            };
+            panic!("a panic: {text}\n  case: {case}")
+        }
     }
 }
 
@@ -150,12 +157,16 @@ fn draw_glyphs(bytes: &[u8]) -> Option<Vec<Result<bool, ImportError>>> {
 }
 
 const ABEL: &[u8] = include_bytes!("../../assets/Abel-Regular.ttf");
+/// The number of cuts of the TrueType font.
+const CUTS: usize = 64;
 
 #[test]
 fn damaged_truetype_fonts_are_refused_or_drawn_without_panicking() {
     within(120, || {
-        // 64 cuts, evenly spaced, then 300 files with one to four bits flipped.
-        let mut damages: Vec<Damage> = (0..64).map(|n| Damage::Cut(ABEL.len() * n / 64)).collect();
+        // Cuts evenly spaced, then files with one to four bits flipped.
+        let mut damages: Vec<Damage> = (0..CUTS)
+            .map(|n| Damage::Cut(ABEL.len() * n / CUTS))
+            .collect();
         let mut rng = Rng(0x5eed_0004);
         damages.extend((0..300).map(|_| Damage::random(ABEL.len(), &[], &mut rng)));
         let (mut parsed, mut glyphs, mut inked, mut refused) = (0, 0, 0, 0);
@@ -173,8 +184,11 @@ fn damaged_truetype_fonts_are_refused_or_drawn_without_panicking() {
             inked += drawn.iter().filter(|glyph| **glyph == Ok(true)).count();
             refused += drawn.iter().filter(|glyph| glyph.is_err()).count();
         }
-        // The whole import, on twenty of them.
-        for damage in damages.iter().step_by(damages.len().div_ceil(20)) {
+        // The whole import, on eight of the files with flipped bits: it looks up every Unicode
+        // scalar, which takes about a second in debug, and `rasterize` above has drawn every
+        // glyph of every file.
+        let flipped = &damages[CUTS..];
+        for damage in flipped.iter().step_by(flipped.len().div_ceil(8)) {
             let case = Case {
                 font: "Abel-Regular",
                 whole_file: true,
@@ -308,8 +322,8 @@ fn sound_glyphs(layout: Layout) -> Glyphs {
     let curve = [
         op(&[100, 100], RMOVETO),
         op(&[100, 0, 100, 100, 0, 100], RRCURVETO),
-        op(&[50, 0, 50, 50, 50, 0, 50, 0, 50, -50, 50, 0, 50], 12),
-        vec![35],
+        op(&[50, 0, 50, 50, 50, 0, 50, 0, 50, -50, 50, 0, 50], ESCAPE),
+        vec![FLEX],
         op(&[biased(2, 3)], CALLSUBR),
         vec![ENDCHAR],
     ]
@@ -434,12 +448,13 @@ fn base(
     Base::new(name, &cff, glyphs.map, drawn, failing, inked)
 }
 
-/// A glyph that calls the local subroutine `call`, among 14: 0 draws a line; 1 and 2 are the tops
-/// of two towers, where each subroutine calls the next one several times and the last draws a
-/// line. A call of 1 is a long walk (243 lines, about 2 000 units), a call of 2 is a walk over
-/// the limit (46 656 lines). The font calls 0 and nothing else: a change of one bit in the number
-/// of the call is enough to send the glyph up a tower.
-fn tower(call: usize) -> Base {
+/// A glyph that calls the local subroutine `call`, among 14, then ends with `end`: 0 draws a line;
+/// 1 and 2 are the tops of two towers, where each subroutine calls the next one several times and
+/// the last draws a line. A call of 1 is a long walk (243 lines, about 2 000 units), a call of 2
+/// is a walk over the limit (46 656 lines). The font calls 0 and nothing else: a change of one bit
+/// in the number of the call is enough to send the glyph up a tower. With an `end` other than
+/// `ENDCHAR` the glyph fails once it has drawn.
+fn tower(call: usize, end: u8) -> Base {
     const COUNT: usize = 14;
     let mut subrs = vec![vec![RETURN]; COUNT];
     subrs[0] = [op(&[10, 0], RLINETO), vec![RETURN]].concat();
@@ -459,7 +474,7 @@ fn tower(call: usize) -> Base {
     let glyph = [
         op(&[100, 100], RMOVETO),
         op(&[biased(call, COUNT)], CALLSUBR),
-        vec![ENDCHAR],
+        vec![end],
     ]
     .concat();
     let cff = Cff {
@@ -468,7 +483,12 @@ fn tower(call: usize) -> Base {
         ..Cff::default()
     };
     let name = "string IDs, glyph that calls a subroutine, towers of subroutines it does not call";
-    Base::new(name, &cff, vec![('A', 1)], vec![1], vec![], vec![])
+    let (drawn, failing) = if end == ENDCHAR {
+        (vec![1], vec![])
+    } else {
+        (vec![], vec![1])
+    };
+    Base::new(name, &cff, vec![('A', 1)], drawn, failing, vec![])
 }
 
 /// The sound fonts, laid out in the ways that the damage alone would rarely reach. The comments
@@ -604,7 +624,7 @@ fn bases() -> Vec<Base> {
             },
         ),
         // A walk long enough that damage brings it over the limit.
-        tower(0),
+        tower(0, ENDCHAR),
     ]
 }
 
@@ -676,7 +696,17 @@ fn check_font(bytes: &[u8]) -> Result<Seen, String> {
             ));
         }
         let mut outline = Outline::default();
-        if face.outline_glyph(id, &mut outline).is_none() {
+        let drawn = face.outline_glyph(id, &mut outline).is_some();
+        // ttf-parser hands its commands to the builder as it goes, so a glyph it fails on has
+        // them too, up to the failure; the walk stops there or later.
+        if outline.command_count() > walk.cost {
+            return Err(format!(
+                "glyph {}: {} outline commands, the walk is {walk:?}",
+                id.0,
+                outline.command_count()
+            ));
+        }
+        if !drawn {
             continue;
         }
         seen.drawn += 1;
@@ -684,13 +714,6 @@ fn check_font(bytes: &[u8]) -> Result<Seen, String> {
             return Err(format!(
                 "glyph {}: ttf-parser draws it, the walk is {walk:?}",
                 id.0
-            ));
-        }
-        if outline.command_count() > walk.cost {
-            return Err(format!(
-                "glyph {}: {} outline commands, the walk is {walk:?}",
-                id.0,
-                outline.command_count()
             ));
         }
     }
@@ -797,7 +820,7 @@ fn damaged_opentype_fonts_are_refused_or_drawn_as_the_walk_predicts() {
 #[test]
 fn the_towers_are_long_walks_that_only_damage_reaches() {
     let walk = |call| {
-        let base = tower(call);
+        let base = tower(call, ENDCHAR);
         let face = Face::parse(&base.file, 0).unwrap();
         let mirror = Charstrings::new(&face).unwrap();
         mirror.walk(GlyphId(1), MAX_CFF_GLYPH_WALK)
@@ -809,6 +832,25 @@ fn the_towers_are_long_walks_that_only_damage_reaches() {
     assert!((1000..5000).contains(&short.cost), "{short:?}");
     assert_eq!(long.end, End::OverLimit);
     // ttf-parser draws the lines of the short tower, and the mirror counts more units than it.
-    let seen = check_font(&tower(1).file).unwrap();
+    let seen = check_font(&tower(1, ENDCHAR).file).unwrap();
     assert_eq!(seen.drawn, 1);
+}
+
+#[test]
+fn a_glyph_that_fails_after_it_drew_has_cost_what_it_drew() {
+    // The glyph of the short tower ends with a reserved operator. ttf-parser has handed its
+    // commands to the builder when it fails, and draws nothing: the walk, which fails at the same
+    // operator, has counted at least as many units.
+    let base = tower(1, 0);
+    let face = Face::parse(&base.file, 0).unwrap();
+    let mut outline = Outline::default();
+    assert!(face.outline_glyph(GlyphId(1), &mut outline).is_none());
+    assert!(outline.command_count() > 240, "{}", outline.command_count());
+    let walk = Charstrings::new(&face)
+        .unwrap()
+        .walk(GlyphId(1), MAX_CFF_GLYPH_WALK);
+    assert_eq!(walk.end, End::Failed);
+    assert!(walk.cost >= outline.command_count(), "{walk:?}");
+    // The property of the module holds for it, and for the sound glyph of the same font.
+    check_font(&base.file).unwrap();
 }

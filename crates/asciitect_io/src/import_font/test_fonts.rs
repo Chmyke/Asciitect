@@ -148,14 +148,19 @@ pub(super) fn op(values: &[i32], operator: u8) -> Vec<u8> {
 pub(super) mod operator {
     pub const HSTEM: u8 = 1;
     pub const RLINETO: u8 = 5;
+    pub const RRCURVETO: u8 = 8;
     pub const CALLSUBR: u8 = 10;
     pub const RETURN: u8 = 11;
+    /// The first byte of a two-byte operator.
+    pub const ESCAPE: u8 = 12;
     pub const ENDCHAR: u8 = 14;
     pub const HSTEMHM: u8 = 18;
     pub const HINTMASK: u8 = 19;
     pub const RMOVETO: u8 = 21;
     pub const VSTEMHM: u8 = 23;
     pub const CALLGSUBR: u8 = 29;
+    /// The second byte of `ESCAPE FLEX`.
+    pub const FLEX: u8 = 35;
 }
 
 /// An OpenType font whose CFF outlines are `charstrings`, glyph 0 first.
@@ -247,8 +252,11 @@ impl FdSelect {
 
 /// The parts of a CFF table, laid out by [`Cff::otf`]: the Top DICT holds every offset and size
 /// as an operand of a fixed length (five bytes, whether an integer or a real number), so where
-/// each part lies never depends on the values. The fields after `cid` change how the table is
-/// written, not what it says: left at their defaults they write the plainest table.
+/// each part lies never depends on the values. The fields after `cid` only add to what the
+/// plainest table has: some change how it is written (`offset_size`, `header_padding`,
+/// `charset_format`, `real_operands`), the others what it holds (`predefined_charset`,
+/// `top_dict_front`, `top_dict_back`, `more_local_subrs`, `fonts_of_glyphs`). Left at their
+/// defaults they write the plainest table.
 #[derive(Default)]
 pub(super) struct Cff {
     /// The charstrings, glyph 0 (the missing glyph) first.
