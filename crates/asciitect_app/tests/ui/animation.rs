@@ -59,9 +59,7 @@ fn changing_visibility_during_rename_never_renames_a_different_layer() {
 
 #[test]
 fn timeline_is_usable_at_the_minimum_window_size() {
-    let mut w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    asciitect_app::theme::apply(&w.ctx);
-    w.run();
+    let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
     assert!(canvas.height() >= 100.0, "{canvas:?}");
     for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {

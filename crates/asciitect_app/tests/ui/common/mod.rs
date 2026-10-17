@@ -35,9 +35,14 @@ pub const USUAL_SIZE: Vec2 = vec2(1240.0, 820.0);
 
 /// The window at its usual size, showing a blank 16 x 8 document.
 pub fn window() -> Window {
+    window_at(USUAL_SIZE)
+}
+
+/// The window at `size`, showing a blank 16 x 8 document.
+pub fn window_at(size: Vec2) -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
-    window_of(app)
+    window_sized(app, size)
 }
 
 /// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
@@ -55,6 +60,10 @@ pub fn window_of(app: App) -> Window {
 /// The window at `size`, showing `app`, at the frames of a real screen, so two quick clicks
 /// make a double-click. Long work (a PNG export) runs within the frame, so a test sees it
 /// finished once the window is idle.
+///
+/// It has the program's own look, as main.rs gives it: sizes and places depend on it, and a
+/// test under another look could pass where the program fails. The cursor stays still, as
+/// egui's own look has it, so a focused field lets the window go idle.
 pub fn window_sized(mut app: App, size: Vec2) -> Window {
     app.pilot = asciitect_app::work::Pilot::InFrame { budget: u64::MAX };
     let mut window = Harness::builder()
@@ -63,26 +72,6 @@ pub fn window_sized(mut app: App, size: Vec2) -> Window {
         // Animations, like smooth wheel scrolling, take a few frames to settle.
         .with_max_steps(60)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
-    window.run();
-    window
-}
-
-/// `window()` with the program's own look: see `styled`.
-pub fn styled_window() -> Window {
-    styled_window_sized(USUAL_SIZE)
-}
-
-/// `styled_window()` at `size`.
-pub fn styled_window_sized(size: Vec2) -> Window {
-    let mut app = App::new();
-    app.editor = Editor::blank(16, 8).unwrap();
-    styled(window_sized(app, size))
-}
-
-/// `window` with the program's own look, as main.rs gives it: for a test about sizes and
-/// places, which depend on it. The cursor stays still, as the harness had it, so a focused
-/// field lets the window go idle.
-pub fn styled(mut window: Window) -> Window {
     asciitect_app::theme::apply(&window.ctx);
     window
         .ctx

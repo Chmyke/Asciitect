@@ -79,8 +79,9 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     clicked
 }
 
-/// Canvas size, the cell under the pointer, and a problem worth knowing, if any.
-pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
+/// Canvas size, a swatch being edited, the cell under the pointer, and a problem worth knowing,
+/// if any.
+pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
@@ -92,6 +93,10 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
                 .map(|binding| keys.describe(binding))
                 .unwrap_or_default();
             ui.weak(format!("Cropped · {undo} restores"));
+        }
+        if let Some(editing) = editing {
+            ui.separator();
+            ui.colored_label(theme::AMBER, editing);
         }
         if let Some((x, y)) = editor.hover {
             ui.separator();
