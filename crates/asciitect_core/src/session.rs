@@ -233,7 +233,10 @@ impl fmt::Display for Refused {
     }
 }
 
-/// A refusal and where it happened: the notice lasts while none of it changes.
+/// A refusal and where it happened: the notice lasts while none of it changes. Two mechanisms end
+/// it, as with `EraseRefusal`: `set_layer` and `set_frame` forget it, so that coming back to the
+/// cel does not revive it; and `refused()` compares the revision, layer and frame stored here with
+/// the session's, which guards any other way they could change without a new revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RefusedAt {
     revision: u64,
@@ -390,7 +393,8 @@ impl Session {
     }
 
     /// Makes `layer` the edited layer, dropping the selection and any floating paste; returns
-    /// false, changing nothing, if there is no such layer.
+    /// false, changing nothing, if there is no such layer. It ends the notices of a refusal, so
+    /// that coming back to the layer does not revive them.
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
@@ -403,7 +407,8 @@ impl Session {
     }
 
     /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
-    /// false, changing nothing, if there is no such frame.
+    /// false, changing nothing, if there is no such frame. It ends the notices of a refusal, so
+    /// that coming back to the frame does not revive them.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
@@ -617,8 +622,10 @@ impl Session {
 
     /// The last command that was refused, as long as the document has not changed since: the
     /// person is owed the reason. Any edit, undo or redo ends the notice, and so does choosing
-    /// another layer or frame, since the reason may not hold there. The two setters also forget
-    /// the refusal, so coming back to the cel does not revive it.
+    /// another layer or frame, since the reason may not hold there. Two mechanisms do it, as for
+    /// `erased_nothing`: `set_layer` and `set_frame` forget the refusal, so coming back to the
+    /// cel does not revive it; and the layer and frame stored with it are compared here, which
+    /// guards any other way they could change without a new revision.
     pub fn refused(&self) -> Option<Refused> {
         self.refused.and_then(|at| {
             (at.revision == self.revision && at.layer == self.layer && at.frame == self.frame)
