@@ -97,10 +97,9 @@ fn a_kept_font_is_listed_and_opens_from_the_list() {
         return;
     }
     let mut window = font_panel();
-    assert!(
-        window.query_by_label("Your fonts").is_none(),
-        "none kept yet"
-    );
+    // None kept yet: the list keeps its place, and says so.
+    window.get_by_label("Your fonts");
+    window.get_by_label("None yet.");
     // Kept by another window meanwhile: listed once the list is read again.
     keep("Tiny", &font('t', 3));
     add_to_library(&mut window, "Kept");
@@ -111,6 +110,7 @@ fn a_kept_font_is_listed_and_opens_from_the_list() {
     );
     window.get_by_label("Your fonts");
     window.get_by_label("Kept");
+    assert!(window.query_by_label("None yet.").is_none());
     press(&mut window, "Tiny");
     window.get_by_label("1 glyphs · 3 × 3 pixels");
     press(&mut window, "Apply font");

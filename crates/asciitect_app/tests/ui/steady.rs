@@ -3,14 +3,18 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
+use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
+use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Document, Font, GlyphId, Tool};
+use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -41,9 +45,11 @@ fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
         .collect()
 }
 
-/// What moved or changed size between two pictures of the window. A widget whose text
-/// changed may change size, as may one that appeared or left (a tooltip, the row of a
-/// floating selection): every other widget must stay where it was.
+/// What moved or changed size between two pictures of the window. A widget is found again by
+/// its id or, when a widget that came or went before it changed the ids egui counts, by its
+/// name if no other widget has it. A widget whose text changed may change size, as may one
+/// that appeared or left (a tooltip, the row of a floating selection): every other widget must
+/// stay where it was.
 fn moves(
     before: &BTreeMap<NodeId, (String, Rect)>,
     after: &BTreeMap<NodeId, (String, Rect)>,
@@ -51,12 +57,25 @@ fn moves(
     before
         .iter()
         .filter_map(|(id, (name, rect))| {
-            let (now_name, now) = after.get(id)?;
+            let now = match after.get(id) {
+                Some((now_name, now)) if now_name == name => *now,
+                _ => {
+                    alone(before, name)?;
+                    alone(after, name)?
+                }
+            };
             let moved =
                 (now.min - rect.min).length() > 0.01 || (now.max - rect.max).length() > 0.01;
-            (now_name == name && moved).then(|| format!("{name} went from {rect:?} to {now:?}"))
+            moved.then(|| format!("{name} went from {rect:?} to {now:?}"))
         })
         .collect()
+}
+
+/// Where the only widget called `name` sits; `None` when there is none, or more than one.
+fn alone(places: &BTreeMap<NodeId, (String, Rect)>, name: &str) -> Option<Rect> {
+    let mut same = places.values().filter(|(other, _)| other == name);
+    let (_, rect) = same.next()?;
+    same.next().is_none().then_some(*rect)
 }
 
 /// Lists what `change` moved in the window, the pointer away from it before and after.
@@ -66,6 +85,44 @@ fn change_moves(window: &mut Window, change: impl FnOnce(&mut Window)) -> Vec<St
     change(window);
     send(window, [Event::PointerGone]);
     moves(&before, &places(window))
+}
+
+/// Frames looked at, one by one, after a change: enough for a dialog to show a state that
+/// lasts one frame, then to be centred again on its new size.
+const FRAMES_LOOKED_AT: usize = 4;
+
+/// Lists what `change` moved in any of the frames that follow it, then once `settle` has
+/// brought the window to rest, the pointer away before and at the end. `change` queues its
+/// input without running the window. egui centres a dialog on the size it had the frame
+/// before, so a dialog that changed size shows it a frame late; and some changes pass
+/// through states of their own (a GIF prepared again), each of which must leave every widget
+/// where it was.
+fn change_moves_in_every_frame(
+    window: &mut Window,
+    change: impl FnOnce(&mut Window),
+    settle: impl FnOnce(&mut Window),
+) -> Vec<String> {
+    send(window, [Event::PointerGone]);
+    let before = places(window);
+    change(window);
+    let mut found = Vec::new();
+    for frame in 1..=FRAMES_LOOKED_AT {
+        window.step();
+        let now = places(window);
+        found.extend(
+            moves(&before, &now)
+                .into_iter()
+                .map(|moved| format!("frame {frame}: {moved}")),
+        );
+    }
+    settle(window);
+    send(window, [Event::PointerGone]);
+    found.extend(
+        moves(&before, &places(window))
+            .into_iter()
+            .map(|moved| format!("at rest: {moved}")),
+    );
+    found
 }
 
 /// Hovers each widget the pointer can act on, one at a time, and lists what that moved.
@@ -277,5 +334,312 @@ fn a_new_glyph_moves_nothing_while_every_glyph_fits_the_sheet() {
         }
         window.run();
     });
+    assert_still(&found);
+}
+
+/// A styled window on a blank document of `cols` × `rows` cells.
+fn styled_window_on(cols: u32, rows: u32) -> Window {
+    let mut app = App::new();
+    app.editor = Editor::blank(cols, rows).unwrap();
+    styled(window_of(app))
+}
+
+/// Opens the export dialog of `window`; it shows the PNG page first.
+fn open_export(window: &mut Window) {
+    window.state_mut().perform(Action::Export);
+    window.run();
+}
+
+fn set_export_scale(window: &mut Window, to: u32) {
+    match &mut window.state_mut().dialog {
+        Some(Dialog::Export { scale, .. }) => *scale = to,
+        _ => panic!("the export dialog should be open"),
+    }
+}
+
+/// Clicks the page `tab` of the export dialog, then brings it to rest.
+fn export_page(window: &mut Window, tab: &str) {
+    window.get_by_label(tab).click();
+    settle_export(window, tab);
+}
+
+/// Runs the window until it is idle.
+fn rest(window: &mut Window) {
+    window.run();
+}
+
+/// Brings the export dialog on `tab` to rest: a GIF page once its GIF is prepared.
+fn settle_export(window: &mut Window, tab: &str) {
+    if tab == "GIF" {
+        wait_for_the_gif(window);
+    } else {
+        window.run();
+    }
+}
+
+#[test]
+fn a_scale_past_the_limit_moves_nothing_in_the_export_dialog() {
+    // 136 × 128 pixels in the built-in font: small enough for the preview to grow with the
+    // scale, large enough to pass the limit at the largest scale.
+    let mut window = styled_window_on(17, 16);
+    open_export(&mut window);
+    set_export_scale(&mut window, 1);
+    window.run();
+    let found = change_moves_in_every_frame(
+        &mut window,
+        |window| set_export_scale(window, MAX_SCALE),
+        rest,
+    );
+    window.get_by_label("This image is too large. Reduce the scale or canvas size.");
+    assert_still(&found);
+}
+
+/// An animation of two frames, the second lasting 125 ms, which a GIF cannot hold: its GIF
+/// page shows every line it can.
+fn animation_window() -> Window {
+    let mut doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
+    doc.add_frame(125);
+    let mut app = App::new();
+    app.editor = Editor::new(doc);
+    styled(window_of(app))
+}
+
+#[test]
+fn switching_the_page_of_the_export_dialog_moves_nothing() {
+    let mut window = animation_window();
+    open_export(&mut window);
+    let mut from = "PNG";
+    for to in ["GIF", "TXT", "PNG", "TXT", "GIF", "PNG"] {
+        let found = change_moves_in_every_frame(
+            &mut window,
+            |window| window.get_by_label(to).click(),
+            |window| settle_export(window, to),
+        );
+        assert!(found.is_empty(), "{from} to {to}:\n{}", found.join("\n"));
+        if to == "GIF" {
+            window.get_by_label_contains("Timing adjusted");
+        }
+        from = to;
+    }
+}
+
+#[test]
+fn turning_the_loop_off_and_on_moves_nothing_while_the_gif_is_prepared_again() {
+    let mut window = styled_window();
+    open_export(&mut window);
+    export_page(&mut window, "GIF");
+    for _ in 0..2 {
+        let found = change_moves_in_every_frame(
+            &mut window,
+            |window| window.get_by_label("Loop").click(),
+            wait_for_the_gif,
+        );
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn showing_the_gif_at_its_own_size_moves_nothing_but_the_gif() {
+    // 2048 × 256 pixels at the scale of 4: much wider than tall.
+    let mut window = styled_window_on(64, 8);
+    open_export(&mut window);
+    export_page(&mut window, "GIF");
+    for _ in 0..2 {
+        let found = change_moves_in_every_frame(
+            &mut window,
+            |window| window.get_by_label("1:1").click(),
+            rest,
+        );
+        // The preview and its scroll bars change, as asked.
+        let found: Vec<String> = found
+            .into_iter()
+            .filter(|moved| {
+                !moved.contains("Image \"GIF preview\"") && !moved.contains("ScrollBar \"\"")
+            })
+            .collect();
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn a_character_that_cannot_be_used_moves_nothing_in_the_new_glyph_window() {
+    let mut window = styled_window();
+    window.get_by_label("New glyph").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::TextInput, "Character (optional)")
+        .click();
+    window.run();
+    // The built-in font already has an A.
+    let found = change_moves_in_every_frame(
+        &mut window,
+        |window| window.event(Event::Text("A".into())),
+        rest,
+    );
+    window.get_by_label("Use one unassigned, printable character.");
+    assert_still(&found);
+}
+
+/// The test font of the import tests, as the importer receives it.
+fn abel() -> std::sync::Arc<[u8]> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../asciitect_io/assets/Abel-Regular.ttf");
+    std::sync::Arc::from(std::fs::read(path).unwrap())
+}
+
+/// The font panel of a styled window, converting Abel at `budget` work units a frame.
+fn converting_abel(budget: u64) -> Window {
+    let mut window = styled_window();
+    window.get_by_role_and_label(Role::Button, "Fonts…").click();
+    window.run();
+    let fonts = &mut window.state_mut().panels.fonts;
+    fonts.set_pilot(Pilot::InFrame { budget });
+    fonts.import("Abel".into(), abel());
+    window
+}
+
+#[test]
+fn a_changed_cell_size_moves_nothing_in_the_font_panel() {
+    let mut window = converting_abel(u64::MAX);
+    window.run();
+    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    window.get_by_value("8 px").focus();
+    window.run();
+    let found = change_moves_in_every_frame(
+        &mut window,
+        |window| {
+            window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            window.event(Event::Text("9".into()));
+            window.key_press(Key::Enter);
+        },
+        rest,
+    );
+    window.get_by_label("Update the preview to apply these settings.");
+    assert_still(&found);
+}
+
+#[test]
+fn converting_a_font_moves_nothing_in_the_font_panel() {
+    let mut window = converting_abel(u64::MAX);
+    window.run();
+    window.state_mut().panels.fonts.set_pilot(Pilot::InFrame {
+        budget: FRAME_BUDGET,
+    });
+    let found = change_moves_in_every_frame(
+        &mut window,
+        |window| window.get_by_label("Update preview").click(),
+        rest,
+    );
+    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    assert_still(&found);
+}
+
+#[test]
+fn a_name_that_cannot_be_used_moves_nothing_in_the_save_drawing_window() {
+    let browser = FakeBrowser::new();
+    let mut window = styled(window_in_browser(&browser));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    window.run();
+    window.get_by_label("Save drawing");
+    // The name is selected: typing replaces it.
+    let found = change_moves_in_every_frame(
+        &mut window,
+        |window| window.event(Event::Text("a/b".into())),
+        rest,
+    );
+    window.get_by_label_contains("A name cannot contain");
+    assert_still(&found);
+}
+
+#[test]
+fn a_label_sits_level_with_the_value_it_names() {
+    let mut found = Vec::new();
+    let mut level = |dialog: &str, window: &Window, label: &str, value: Rect| {
+        let label = window.get_by_role_and_label(Role::Label, label).rect();
+        let off = label.center().y - value.center().y;
+        if off.abs() > 0.5 {
+            found.push(format!("{dialog}: {off} points off"));
+        }
+    };
+    let spin =
+        |window: &Window, name: &str| window.get_by_role_and_label(Role::SpinButton, name).rect();
+    let mut window = styled_window();
+    window.state_mut().perform(Action::New);
+    window.run();
+    level("New document", &window, "Columns", spin(&window, "Columns"));
+    let mut window = styled_window();
+    open_export(&mut window);
+    level("Export", &window, "Scale", spin(&window, "Scale"));
+    let mut window = styled_window();
+    window.get_by_role_and_label(Role::Button, "16 × 8").click();
+    window.run();
+    level("Canvas size", &window, "Rows", spin(&window, "Rows"));
+    let mut window = converting_abel(u64::MAX);
+    window.run();
+    let cell = window.get_by_value("8 px").rect();
+    level("Fonts", &window, "Cell", cell);
+    let name = window
+        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("My font"))
+        .rect();
+    level("Fonts, saving", &window, "Name", name);
+    let browser = FakeBrowser::new();
+    let mut window = styled(window_in_browser(&browser));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    window.run();
+    let field = window.get_by_role_and_label(Role::TextInput, "Name").rect();
+    level("Save drawing", &window, "Name", field);
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// Frames a new dialog takes to show at its place: egui lays a new area out unseen first.
+const FRAMES_TO_SHOW: usize = 2;
+
+#[test]
+fn a_dialog_holds_still_from_the_first_frame_it_shows() {
+    /// What moves in the frames after the dialog that `open` asks for has shown.
+    fn still(mut window: Window, open: impl FnOnce(&mut Window)) -> Vec<String> {
+        send(&mut window, [Event::PointerGone]);
+        open(&mut window);
+        for _ in 0..FRAMES_TO_SHOW {
+            window.step();
+        }
+        let shown = places(&window);
+        let mut found = Vec::new();
+        for frame in 1..=FRAMES_LOOKED_AT {
+            window.step();
+            found.extend(
+                moves(&shown, &places(&window))
+                    .into_iter()
+                    .map(|moved| format!("frame {frame}: {moved}")),
+            );
+        }
+        found
+    }
+    let mut found = Vec::new();
+    for action in [Action::New, Action::Export, Action::Help] {
+        found.extend(
+            still(styled_window(), |window| window.state_mut().perform(action))
+                .into_iter()
+                .map(|moved| format!("{action:?}: {moved}")),
+        );
+    }
+    for button in ["Fonts…", "New glyph"] {
+        found.extend(
+            still(styled_window(), |window| {
+                window.get_by_label(button).click()
+            })
+            .into_iter()
+            .map(|moved| format!("{button}: {moved}")),
+        );
+    }
+    // In a page the font panel holds less: its list has room to spare.
+    let browser = FakeBrowser::new();
+    found.extend(
+        still(window_in_browser(&browser), |window| {
+            window.get_by_label("Fonts…").click()
+        })
+        .into_iter()
+        .map(|moved| format!("Fonts… in a page: {moved}")),
+    );
     assert_still(&found);
 }
