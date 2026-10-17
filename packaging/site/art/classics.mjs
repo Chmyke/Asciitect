@@ -270,75 +270,6 @@ function starryNight() {
   };
 }
 
-// --- Red Fuji, or Fine Wind, Clear Morning (Hokusai, about 1831) ---------------------------
-
-function redFuji() {
-  const P = {
-    sky0: '#1c3c82', sky1: '#3567b2', sky2: '#77a3d6', sky3: '#b9d2ea', cloud: '#f6f3ea', cloud2: '#c9d8e8',
-    brown: '#3f1d15', rust: '#76291a', red: '#a63d29', red2: '#b9573a', snow: '#f4f0e6',
-    green: '#2c5c3e', green2: '#1d4230', moss: '#7fb05e', fir: '#4f8f52',
-  };
-  const C = colors(P);
-  const SKY = [C.sky0, C.sky1, C.sky2, C.sky3];
-  const slope = (x) => {
-    if (x < 284) return 50 + 212 * Math.pow((284 - x) / 300, 0.74);
-    if (x > 316) return 50 + 168 * Math.pow((x - 316) / 214, 0.8);
-    return 50 + 3 * Math.abs(Math.sin((x - 284) / 6));
-  };
-  const forest = (x) => 240 + 7 * Math.sin(x / 37) + 4 * Math.sin(x / 11);
-  // Banks of mackerel cloud, low in the sky, thicker on the left.
-  const bank = (x, y) => y > 100 && y < 214 && fbm(x / 60, y / 18, 31, 3) - smooth(360, 100, x) * 0.14 - smooth(110, 180, y) * 0.05 < 0.47;
-  const band = (y) => Math.min(3, Math.floor(y / 64));
-
-  const ground = () => (x, y) => {
-    if (y > forest(x)) return C.green2;
-    const top = slope(x);
-    if (y > top) return (y - 50) / 200 < 0.3 ? C.brown : C.red;
-    return bank(x, y) ? C.cloud : SKY[band(y)];
-  };
-  const picture = (t) => (x, y) => {
-    // Sky: four bands of blue, each fraying into the next in strokes.
-    const b = band(y);
-    const into = smooth(b * 64 + 24, b * 64 + 64, y);
-    let c = over(SKY[b], SKY[Math.min(3, b + 1)], lines(y + 2 * Math.sin(x / 30), 8, 1.6) * (noise(x / 14, Math.floor(y / 8), 32) < into ? 1 : 0));
-    // The clouds: white banks, their scales drawn in blue, drifting two pixels a frame (one
-    // pixel is too little to change a glyph).
-    if (bank(x, y)) {
-      const u = x - t * 16;
-      const scale = Math.floor(y / 8) * 8 + 6 - 3 * Math.abs(Math.sin((Math.PI * (u + (Math.floor(y / 8) % 2) * 4)) / 8));
-      c = over(C.cloud, C.cloud2, smooth(1.3, 0.4, Math.abs(y - scale)));
-    }
-    // The mountain: ridges falling from the summit, dark red above with snow in the gullies.
-    const top = slope(x);
-    if (y > top) {
-      const v = (y - 50) / 200;
-      const phi = Math.atan2(x - 300, y - 30);
-      const ridge = lines(phi * 140, 7, 1.8);
-      c = v < 0.3 ? over(C.brown, C.rust, ridge) : over(C.red, v > 0.62 ? C.red2 : C.rust, ridge);
-      const snowLine = 72 + 34 * noise(phi * 8, 0, 5);
-      if (y < snowLine && lines(phi * 90, 7, 2.4) > 0.5) c = C.snow;
-    }
-    // The forest at the foot: rows of firs.
-    if (y > forest(x)) {
-      const lx = (fract(x / 8 + Math.floor(y / 8) * 0.5) - 0.5) * 8;
-      const ly = fract(y / 8) * 8;
-      c = Math.abs(ly - 1 - Math.abs(lx) * 0.9) < 1.2 && Math.abs(lx) < 3.5 ? (noise(x / 20, y / 10, 4) > 0.45 ? C.moss : C.fir) : C.green2;
-    }
-    return c;
-  };
-
-  return {
-    layer: 'Fuji',
-    frames: 8,
-    ms: 160,
-    palette: Object.values(P),
-    picture,
-    ground,
-    cover: 0.55,
-    sets: { main: " .,:;'`~-_|/\\()<>^v°·╱╲─│╭╮╯╰" },
-  };
-}
-
 // --- Wanderer above the Sea of Fog (Friedrich, 1818) ---------------------------------------
 
 function wanderer() {
@@ -599,7 +530,6 @@ function skullOnFire() {
 
 export const PIECES = {
   'great-wave': greatWave,
-  'red-fuji': redFuji,
   'starry-night': starryNight,
   wanderer,
   'skull-on-fire': skullOnFire,

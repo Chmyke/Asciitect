@@ -5,16 +5,19 @@
 //! The tests are ignored because they need a graphics adapter and write files. Each clip goes
 //! to `$ASCIITECT_FILM_OUT/<clip>/`: `fNN.png` and `frames.log`, one line per image, whose tag
 //! tells `make_gif.py` how long the image stays (`hold`, `settled`, `down`, or `@<ms>`).
-//! `film_is_deterministic` proves that filming twice gives the same bytes.
+//! `film_is_deterministic` proves that filming twice gives the same bytes. The third clip, the
+//! creation timelapse, is in `film/timelapse.rs`.
 
 use std::path::{Path, PathBuf};
 
 use crate::common::*;
-use asciitect_app::App;
 use asciitect_app::editor::Editor;
+use asciitect_app::{App, frame};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
+
+mod timelapse;
 
 /// The document shown in both clips of the editor, and the animation of the second clip.
 const CAMPFIRE: &str = "../../packaging/site/art/campfire.asciitect";
@@ -46,14 +49,12 @@ fn film_window(project: &str) -> Window {
 }
 
 /// Doubles the zoom, which fitting the whole drawing leaves at 1x, so the drawing fills the
-/// canvas: the lower edge of the water is cut, the sky, the moon and the hills stay in sight.
+/// canvas: the lower edge of the shore is cut, the sky, the mountains and the sun stay in sight.
 fn zoom_on_the_sky(window: &mut Window) {
     let area = window.get_by_label("Canvas").rect();
-    let doc = window.state().editor.session.doc();
-    let image_px = vec2(
-        (doc.cols() * doc.font.cell_w()) as f32,
-        (doc.rows() * doc.font.cell_h()) as f32,
-    );
+    let editor = &window.state().editor;
+    let (width, height) = frame::display(editor.session.doc(), editor.shown_shape(), u32::MAX).size;
+    let image_px = vec2(width as f32, height as f32);
     let view = &mut window.state_mut().editor.view;
     view.zoom_centered(2.0);
     let size = image_px * view.zoom;
@@ -249,6 +250,11 @@ fn frames_clip(reel_limit: usize) -> Reel {
     let mut window = film_window(ANIMATION);
     window.get_by_label("Animation").click();
     window.run();
+    // Twice the zoom that fitting leaves, so that the characters read: the drawing then just
+    // fills the canvas.
+    window.state_mut().editor.view.zoom_centered(2.0);
+    window.run();
+    assert!(window.state().editor.view.zoom >= 2.0);
     let frames = window.state().editor.session.doc().frames().len();
     assert!(frames >= 3, "the animation has frames to walk");
 
@@ -324,7 +330,7 @@ fn film_the_frames() {
 #[test]
 #[ignore = "renders off screen: needs a graphics adapter"]
 fn film_is_deterministic() {
-    for clip in [editor_clip, frames_clip] {
+    for clip in [editor_clip, frames_clip, timelapse::timelapse_clip] {
         let (first, second) = (clip(5), clip(5));
         assert_eq!(first.images.len(), 5);
         assert!(

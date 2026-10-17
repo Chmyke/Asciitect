@@ -3,30 +3,35 @@
 #   render-art.ps1 -Out <dir> [-Cli <path to asciitect-cli.exe>]
 # Without -Cli, the release CLI is built first. A missing project is written by make-art.mjs;
 # an existing one is never overwritten (they are retouched in the application).
-# Every project must pass "asciitect-cli check", and walls-after must differ from walls-before
-# only by the glyph # (check-walls.mjs).
+# Every project must pass "asciitect-cli check", walls-after must differ from walls-before
+# only by the glyph # (check-walls.mjs), and the pieces drawn with characters must keep to
+# them (check-glyph-art.mjs).
 param([Parameter(Mandatory = $true)][string]$Out, [string]$Cli)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $art = Join-Path $PSScriptRoot 'art'
 $Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
 # Name, command, output, scale. The scale sets the size the page shows at 1:1:
-# title 1152 px, glyph sheet 8 squares of 64 px, walls 576 px each, gallery 512 px, layers 384 px.
+# title 1152 px, walls 576 px each, gallery 512 px, layers 384 px.
 $renders = @(
     @('title', 'render', 'title.png', 2),
-    @('glyph-sheet', 'render', 'glyph-sheet.png', 8),
     @('walls-before', 'render', 'walls-before.png', 2),
     @('walls-after', 'render', 'walls-after.png', 2),
-    @('campfire', 'export-gif', 'gallery-campfire.gif', 1),
-    @('crypt', 'export-gif', 'gallery-crypt.gif', 1),
-    @('rooftops', 'export-gif', 'gallery-rooftops.gif', 1),
+    @('aquarium', 'export-gif', 'gallery-aquarium.gif', 1),
+    @('lighthouse', 'export-gif', 'gallery-lighthouse.gif', 1),
+    @('planet', 'export-gif', 'gallery-planet.gif', 1),
     @('great-wave', 'export-gif', 'gallery-great-wave.gif', 1),
-    @('red-fuji', 'export-gif', 'gallery-red-fuji.gif', 1),
     @('starry-night', 'export-gif', 'gallery-starry-night.gif', 1),
     @('wanderer', 'export-gif', 'gallery-wanderer.gif', 1),
     @('skull-on-fire', 'export-gif', 'gallery-skull-on-fire.gif', 1),
-    @('layers', 'export-gif', 'layers.gif', 2)
+    @('layers', 'export-gif', 'layers.gif', 1)
 )
+# The pieces drawn with characters only: one plain background, no block glyphs
+# (check-glyph-art.mjs). The campfire is not rendered here: the films open it.
+$glyphArt = @('campfire', 'aquarium', 'lighthouse', 'planet', 'layers')
+# The koi pond keeps colored cells, each with a glyph of another shade (check-glyph-art.mjs
+# --on-color). It is not rendered here either: the timelapse film paints it.
+$glyphOnColor = @('koi-timelapse')
 try {
     if (-not $Cli) {
         Push-Location $root
@@ -50,6 +55,10 @@ try {
     }
     node (Join-Path $art 'check-walls.mjs') (Join-Path $art 'walls-before.asciitect') (Join-Path $art 'walls-after.asciitect') (Join-Path $Out 'walls-before.png') (Join-Path $Out 'walls-after.png')
     if ($LASTEXITCODE -ne 0) { throw 'The walls check failed.' }
+    node (Join-Path $art 'check-glyph-art.mjs') @($glyphArt | ForEach-Object { Join-Path $art "$_.asciitect" })
+    if ($LASTEXITCODE -ne 0) { throw 'A piece meant to be drawn with characters uses cell backgrounds or block glyphs.' }
+    node (Join-Path $art 'check-glyph-art.mjs') --on-color @($glyphOnColor | ForEach-Object { Join-Path $art "$_.asciitect" })
+    if ($LASTEXITCODE -ne 0) { throw 'A piece drawn on colored cells has a bare cell, a hidden glyph or a block glyph.' }
 } catch {
     [Console]::Error.WriteLine("render-art: $_")
     exit 1

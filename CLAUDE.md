@@ -54,6 +54,10 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       police reste intacte et le réglage est réversible. Un ancien fichier s'ouvre en natif.
       Grille, outils, export PNG et GIF, version web : tout suit le pas. Le contraire a été
       écarté : transformer la police, ou laisser le choix à l'import TTF seulement.
+      **Fait le 2026-10-17** (lot 7a, morceau 2) : case « Square cells » du panneau de taille,
+      format 2 pour un dessin carré seulement ; spec section 4 de
+      `docs/superpowers/specs/2026-10-17-lot-7a-outils-design.md`, compte rendu dans la section
+      « État » de `docs/superpowers/plans/2026-10-17-lot7a-carre.md`.
    b. **Conversion d'une image en ASCII dans la première version.** Cela remplace la ligne
       « hors v1 » de la spec (`docs/superpowers/specs/2026-10-02-asciitect-design.md:56`).
       C'est un gros lot, à cadrer à part. Il découpe l'image selon le pas du dessin, natif ou
@@ -95,6 +99,27 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    AZERTY (avec 5d) ; police d'interface couvrant chaque langue, chemins accentués, canevas
    gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
    aide F1 complète, journal des versions public (avec 5c).
+
+10. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5) :
+   **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
+   Spec validée par Mickaël (`docs/superpowers/specs/2026-10-17-polices-fournies-design.md`),
+   plan écrit (`docs/superpowers/plans/2026-10-17-polices-fournies.md`), recherche des licences
+   dans `research_notes/Polices fournies/candidats.md`. **Codé le 2026-10-17** sur la branche
+   `polices-fournies` (`verify.ps1` PASS, 1 035 tests) ; bilan et liste à regarder à l'œil dans la
+   section « État » du plan. **Fusionné dans `main` le 2026-10-17** (`19e3f8f`, après la fusion
+   de `main` dans la branche et `verify.ps1` PASS sur le résultat : 1 116 tests), **pas poussé**.
+   **Recette à l'œil terminée le 2026-10-17**, tout conforme (verdicts dans l'État du plan). Elle
+   a ajouté, sur demande de Mickaël, l'**aperçu en direct** : une police cliquée (ou choisie aux
+   flèches ↑↓) se voit tout de suite sur le vrai dessin, dans un panneau collé à gauche qui
+   n'assombrit plus rien, avec une ligne « Document font » en tête ; « Apply font » la garde en
+   une étape d'annulation, « Cancel » ou Échap rendent dessin et vue. Rien d'enregistré ni
+   d'exporté ne voit une police seulement essayée. Les crédits nomment Font8x8. Branche
+   `polices-fournies`, `verify.ps1` PASS. Règle de Mickaël qui en découle, pour tout futur
+   réglage qui change l'allure du dessin : l'aperçu se fait en direct sur le dessin.
+   **À la fusion de `lot5-sites` dans `main`** : conflit attendu dans
+   `crates/asciitect_app/src/fonts.rs` (`lot5-sites` garde l'ancien panneau, avec
+   `widgets::steady_modal`) ; garder le panneau de `main` et y reporter les aides de
+   `widgets.rs` qui s'appliquent.
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à

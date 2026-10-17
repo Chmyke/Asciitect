@@ -1,6 +1,7 @@
 //! Document model and editing operations. No I/O, no UI.
 
 mod anchor;
+mod cell_shape;
 mod color;
 mod dirty;
 mod document;
@@ -14,6 +15,7 @@ mod session;
 mod shape;
 
 pub use anchor::{Align, Anchor};
+pub use cell_shape::{CellGeometry, CellShape};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use document::{DocError, Document, DocumentParts, Frame, Layer, Tag, TimelineEdit};
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};

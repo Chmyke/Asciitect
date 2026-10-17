@@ -48,12 +48,15 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** The test projects (tracked by git) and the outline font the exports are compared on. */
 export const SAMPLE = join(REPO, 'packaging', 'sample.asciitect');
 export const ANIMATION = join(REPO, 'packaging', 'web-bench', 'animation.asciitect');
+// A drawing with square cells (format 2) and an 8 x 16 font. The test bench_fixtures.rs in
+// asciitect_io checks that it is exactly what the program writes.
+export const SQUARE = join(REPO, 'packaging', 'web-bench', 'square.asciitect');
 export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel-Regular.ttf');
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** Fonts of the built-in library: the Open font button comes right after them. */
-const BUILT_IN_FONTS = 2;
+/** The number of fonts builtin_fonts() lists (crates/asciitect_io/src/builtin.rs): change it with that list. The Open font button comes right after them and the row of the drawing's own font. */
+const BUILT_IN_FONTS = 10;
 /** Whether a chooser's `accept` list offers every font the one Open font button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 
@@ -69,12 +72,12 @@ const WINDOWS = {
   save: { Download: start(1), Cancel: end(0) },
   // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
   unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
-  // Stops: the built-in fonts, Open font (greyed, hence skipped, while a font is read or converted),
-  // (the settings of an import), Export, Apply font, Cancel. Export is counted from the start: it is
-  // pressed only in a window that shows no import settings.
+  // Stops: the row of the drawing's own font, the built-in fonts, Open font (greyed, hence skipped,
+  // while a font is read or converted), (the settings of an import), Export, Apply font, Cancel.
+  // Export is counted from the start: it is pressed only in a window that shows no import settings.
   fonts: {
-    'Open font': start(BUILT_IN_FONTS),
-    'Export .asciifont': start(BUILT_IN_FONTS + 1),
+    'Open font': start(BUILT_IN_FONTS + 1),
+    'Export .asciifont': start(BUILT_IN_FONTS + 2),
     'Apply font': end(1),
     Cancel: end(0),
   },
@@ -535,6 +538,33 @@ export async function fileScenarios(kit) {
     }
     check('Export closed the window (the page is as before)', within(await still(b), plain));
     check('neither the save nor the exports left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
+    silent(b);
+  });
+
+  await fileScenario('a drawing with square cells is saved again byte for byte, its PNG export is that of asciitect-cli', {}, async (page) => {
+    const { b } = page;
+    const { title } = await opened(page, SQUARE, 'square');
+    check('square is shown under its name, without a star', title === 'square \u2014 Asciitect', title);
+    await ctrl(b, 's');
+    await enter(b);
+    identical('square saved again is the same file, byte for byte', await page.download('square.asciitect'), SQUARE);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const dialog = await still(b);
+    check('Ctrl+E opens the export window (the picture changes)', apart(dialog, plain));
+    const focus = focusIn(page, WINDOWS.export);
+    // The window opens on PNG at scale 4, the defaults of asciitect-cli render.
+    await focus.press('Export');
+    const png = await page.download('square.png');
+    check('Export downloads square.png', !!png, JSON.stringify(page.downloads));
+    if (png) {
+      const ref = page.path('reference.png');
+      ran('asciitect-cli render ran', run('render', SQUARE, ref, '--frame', '0', '--scale', '4'));
+      identical('the PNG is identical to asciitect-cli render --frame 0 --scale 4', png, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    check('neither the save nor the export left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
     silent(b);
   });
 

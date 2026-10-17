@@ -117,7 +117,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 if ui.button("Fonts…").clicked() {
                     editor.session.finish_glyph_stroke();
-                    panels.fonts.open(&editor.session.doc().font);
+                    panels.fonts.open(editor);
                 }
             });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
@@ -153,12 +153,6 @@ pub fn show(
                             editor.session.cancel_selection_gesture();
                         }
                     });
-                } else {
-                    ui.weak(crate::canvas_overlay::hint(
-                        editor.session.tool,
-                        editor.session.fill,
-                        crate::shortcuts::Keyboard::of(ui.ctx()),
-                    ));
                 }
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
