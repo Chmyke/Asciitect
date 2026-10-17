@@ -6,7 +6,9 @@
 # connect timeout on SSH and a timeout per test binary, and the 2.31 floor instead of 2.36.
 # Needs: the rustup target aarch64-unknown-linux-gnu, cargo-zigbuild, Zig (pip install ziglang)
 # and key-based SSH access to the host (default alias "pi").
-# -Packages: release archives (.tar.gz) that scripts/linux/run-tests.sh tries to install.
+# -Packages: release archives (.tar.gz) that scripts/linux/run-tests.sh tries to install on the Pi
+# (packaging/linux/test-install.sh). Without it, packaging/build-linux.ps1 builds the two archives
+# we ship, x86-64 and ARM64, so that every pass tries what a user would download.
 param([string]$RemoteHost = 'pi', [string[]]$Packages = @())
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -33,6 +35,16 @@ function Stop-Linux {
 Push-Location $root
 $savedDebug = $env:CARGO_PROFILE_DEV_DEBUG
 try {
+    # The archives to try on the Pi: those given, otherwise the two we ship, built now. The build
+    # script writes other messages to the host and its output here is only the archive paths.
+    if (-not $PSBoundParameters.ContainsKey('Packages')) {
+        $Packages = @(& (Join-Path $root 'packaging/build-linux.ps1') | Where-Object { $_ -like '*.tar.gz' })
+        if ($Packages.Count -ne 2) { throw "packaging/build-linux.ps1 returned $($Packages.Count) archives instead of 2." }
+    }
+    foreach ($package in $Packages) {
+        if ((Split-Path -Leaf $package) -notmatch '^asciitect-.+-linux-(x86_64|arm64)\.tar\.gz$') { throw "Not the name of an Asciitect Linux archive: $package" }
+    }
+
     # Line tables only: far smaller binaries to send, and enough for a panic location.
     $env:CARGO_PROFILE_DEV_DEBUG = 'line-tables-only'
     $messages = cargo zigbuild --target "$target.2.31" --workspace --tests --locked --message-format json-render-diagnostics |
@@ -110,7 +122,7 @@ try {
     & (Join-Path $env:SystemRoot 'System32\tar.exe') -czf $archive -C 'target/linux-run' .
     if ($LASTEXITCODE -ne 0) { throw 'Cannot pack the run folder.' }
     $megabytes = [math]::Round((Get-Item -LiteralPath $archive).Length / 1MB, 1)
-    Write-Output "Sending $($tests.Count) test binaries, $($programs.Count) programs ($megabytes MB) to $RemoteHost"
+    Write-Output "Sending $($tests.Count) test binaries, $($programs.Count) programs, $($Packages.Count) archives ($megabytes MB) to $RemoteHost"
 
     # One folder per working copy: the name of the root folder, reduced to safe characters.
     $name = (Split-Path -Leaf $root) -replace '[^A-Za-z0-9._-]', '_'
@@ -141,7 +153,13 @@ try {
     if ($LASTEXITCODE -ne 0) { Stop-Linux }
     $summary = [regex]::Match(($output -join "`n"), '(?m)^LINUX passed=(\d+) status=0\s*$')
     if (-not $summary.Success) { throw "The Pi ended without its LINUX summary line: the verdict cannot be read." }
+    # Every archive sent must have been installed and removed: its own PASS line, not just a 0 status.
+    foreach ($package in $Packages) {
+        $arch = [regex]::Match((Split-Path -Leaf $package), '-linux-(x86_64|arm64)\.tar\.gz$').Groups[1].Value
+        if (-not [regex]::IsMatch(($output -join "`n"), "(?m)^PACKAGE $arch PASS\s*$")) { throw "The Pi did not report PACKAGE $arch PASS: the $arch archive was not tried." }
+    }
     Write-Output "Linux: $($summary.Groups[1].Value) tests passed on $RemoteHost (aarch64, glibc 2.31 floor)"
+    if ($Packages.Count -gt 0) { Write-Output "Linux: $($Packages.Count) archive(s) installed and removed on ${RemoteHost}: $(($Packages | ForEach-Object { Split-Path -Leaf $_ }) -join ', ')" }
     $skipped = @($output | Where-Object { $_ -like 'SKIPPED:*' }).Count
     if ($skipped -gt 0) { Write-Output "Linux: $skipped test(s) skipped on the Pi, see the SKIPPED lines above: they passed without reaching what they check." }
 } finally {
