@@ -5,6 +5,8 @@
 # The clips come from the ignored tests of crates/asciitect_app/tests/ui/film.rs.
 param([Parameter(Mandatory = $true)][string]$Out)
 $ErrorActionPreference = 'Stop'
+# Resolved before Push-Location: a relative -Out is relative to where the command was typed.
+$Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
 Push-Location (Join-Path $PSScriptRoot '../..')
 $work = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-film-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -19,7 +21,8 @@ try {
         if (-not (Test-Path (Join-Path $Out $name))) { throw "Missing $name in $Out." }
     }
 } catch {
-    Write-Error $_
+    # Write-Error would throw under Stop before the exit code is set.
+    [Console]::Error.WriteLine("film: $_")
     exit 1
 } finally {
     Remove-Item Env:ASCIITECT_FILM_OUT -ErrorAction SilentlyContinue
