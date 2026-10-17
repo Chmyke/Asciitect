@@ -167,7 +167,11 @@ fn everywhere_replaces_matching_cells_that_do_not_touch() {
 
 #[test]
 fn all_frames_is_one_step_that_returns_to_its_frame_and_layer() {
-    let mut session = world();
+    // Frame 2 matches too, so the last frame written differs from the frame the fill started
+    // on: without the group's home, the undo and the redo would show frame 2.
+    let mut session = world_with(|doc| {
+        doc.cel_mut(1, 2).unwrap().set(1, 1, MODEL);
+    });
     session.fill.everywhere = true;
     session.fill.all_frames = true;
     let before = session.doc().clone();
@@ -175,7 +179,7 @@ fn all_frames_is_one_step_that_returns_to_its_frame_and_layer() {
     let after = session.doc().clone();
     assert_eq!(session.doc().cel(1, 0).unwrap().get(2, 0), Some(PAINTED));
     assert_eq!(session.doc().cel(1, 1).unwrap().get(3, 1), Some(PAINTED));
-    assert_eq!(session.doc().cel(1, 2), before.cel(1, 2));
+    assert_eq!(session.doc().cel(1, 2).unwrap().get(1, 1), Some(PAINTED));
     session.set_layer(0);
     session.set_frame(2);
     session.undo();
