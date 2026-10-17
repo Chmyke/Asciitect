@@ -270,8 +270,8 @@ impl Stages {
 }
 
 /// The units the engine charges for a cell: `rank::cell_units`.
-pub fn cell_units(pixels: u32, glyphs: usize, exact: usize) -> u64 {
-    rank::cell_units(pixels, glyphs, exact)
+pub fn cell_units(pixels: u32, glyphs: usize, exact: usize, colours: usize) -> u64 {
+    rank::cell_units(pixels, glyphs, exact, colours)
 }
 
 /// The Shape ranking of every cell of a drawing over which `source` lies 1:1 from its top left:

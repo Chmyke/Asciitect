@@ -95,10 +95,10 @@ fn small_palette() -> Vec<Rgb> {
     .to_vec()
 }
 
-/// A palette of a thousand random colours: the extreme of a drawing.
-fn large_palette() -> Vec<Rgb> {
+/// A palette of `count` random colours: the extremes of a drawing.
+fn large_palette(count: usize) -> Vec<Rgb> {
     let mut rng = Lcg::new(7);
-    (0..1000)
+    (0..count)
         .map(|_| Rgb::new(rng.byte(), rng.byte(), rng.byte()))
         .collect()
 }
@@ -127,9 +127,10 @@ fn median_ms<T>(mut run: impl FnMut() -> T) -> f64 {
     times[PASSES / 2]
 }
 
-/// What `cell_units` predicts for `cells` cells, in milliseconds at the calibrated rate.
-fn predicted_ms(stages: &Stages, glyphs: usize, exact: usize) -> f64 {
-    let units = cell_units(stages.cell_pixels(), glyphs, exact) * stages.cells() as u64;
+/// What `cell_units` predicts for `cells` cells ranked in a palette of `colours` colours, in
+/// milliseconds at the calibrated rate.
+fn predicted_ms(stages: &Stages, glyphs: usize, exact: usize, colours: usize) -> f64 {
+    let units = cell_units(stages.cell_pixels(), glyphs, exact, colours) * stages.cells() as u64;
     units as f64 / 1_000_000.0 * MS_PER_MILLION_UNITS
 }
 
@@ -164,7 +165,7 @@ impl Calibration {
 fn main() {
     let source = synthetic_picture();
     let small = Colours::drawing(&small_palette());
-    let large = Colours::drawing(&large_palette());
+    let small_len = small.len();
     let mut calibration = Calibration(Vec::new());
 
     // The stages, on VGA 8 by 16.
@@ -222,7 +223,7 @@ fn main() {
         calibration.add(
             format!("{keep} preselected, 16 colours"),
             total,
-            predicted_ms(&stages, glyphs, keep),
+            predicted_ms(&stages, glyphs, keep, small_len),
         );
     }
     println!(
@@ -232,22 +233,42 @@ fn main() {
     calibration.add(
         format!("all {glyphs}, 16 colours"),
         all_ms,
-        predicted_ms(&stages, glyphs, glyphs),
+        predicted_ms(&stages, glyphs, glyphs, small_len),
     );
     println!();
 
-    // The extreme palette: a thousand colours.
-    println!("ranking, 1000-colour palette    pre+rank ms   preselect ms");
-    for keep in [8, 16] {
-        let total = median_ms(|| stages.rank(&picture, &large, TEXTURE, Some(keep)));
-        let pre = median_ms(|| stages.preselect(&picture, &large, TEXTURE, keep));
-        println!("{keep:4} glyphs preselected         {total:12.2} {pre:14.2}");
+    // The extreme palettes: the shortlist of colours scans the whole palette for every cell. The
+    // largest is the most a drawing can hold.
+    println!("ranking, large palettes          pre+rank ms   preselect ms");
+    for (count, keeps, all) in [
+        (1_000, vec![8, 16], true),
+        (10_000, vec![8, 16], false),
+        (65_536, vec![8], false),
+    ] {
+        let palette = Colours::drawing(&large_palette(count));
+        for keep in keeps {
+            let total = median_ms(|| stages.rank(&picture, &palette, TEXTURE, Some(keep)));
+            let pre = median_ms(|| stages.preselect(&picture, &palette, TEXTURE, keep));
+            println!("{keep:4} preselected, {count:6} colours {total:11.2} {pre:14.2}");
+            calibration.add(
+                format!("{keep} preselected, {count} colours"),
+                total,
+                predicted_ms(&stages, glyphs, keep, count),
+            );
+        }
+        if all {
+            let total = median_ms(|| stages.rank(&picture, &palette, TEXTURE, None));
+            println!(
+                "all {glyphs}, {count:6} colours      {total:12.2} {:>14}",
+                "-"
+            );
+            calibration.add(
+                format!("all {glyphs}, {count} colours"),
+                total,
+                predicted_ms(&stages, glyphs, glyphs, count),
+            );
+        }
     }
-    let large_all = median_ms(|| stages.rank(&picture, &large, TEXTURE, None));
-    println!(
-        "all {glyphs} glyphs                    {large_all:12.2} {:>14}",
-        "-"
-    );
     println!();
 
     // The cell size: the same measures on fonts whose cells differ, per cell.
@@ -270,7 +291,7 @@ fn main() {
             calibration.add(
                 format!("{name}, {keep} preselected"),
                 ms,
-                predicted_ms(&stages, glyphs, keep),
+                predicted_ms(&stages, glyphs, keep, small_len),
             );
             ms * 1000.0 / cells
         };

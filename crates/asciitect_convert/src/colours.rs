@@ -27,6 +27,8 @@ pub struct Colours {
     rgb: Vec<Rgb>,
     /// The OKLab of each, in the same order.
     lab: Vec<[f32; 3]>,
+    /// A hash of `rgb`, in order: the same colours give the same number.
+    fingerprint: u64,
 }
 
 impl Colours {
@@ -35,7 +37,12 @@ impl Colours {
     pub fn drawing(palette: &[Rgb]) -> Self {
         let rgb: Vec<Rgb> = palette.iter().take(MAX_COLOURS).copied().collect();
         let lab = rgb.iter().map(|&colour| oklab_of(colour)).collect();
-        Self { rgb, lab }
+        let fingerprint = fingerprint_of(&rgb);
+        Self {
+            rgb,
+            lab,
+            fingerprint,
+        }
     }
 
     /// The colours, in the order of their places.
@@ -56,6 +63,12 @@ impl Colours {
     /// The OKLab of each colour, in the order of their places.
     pub(crate) fn lab(&self) -> &[[f32; 3]] {
         &self.lab
+    }
+
+    /// A number that tells these colours, in this order, from other colours: what a cell keeps
+    /// of the searches it made, to know whether they were made in these colours.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     /// The `count` entries nearest to entry `of` in OKLab, `of` first; nothing when `of` is not
@@ -105,6 +118,18 @@ impl Colours {
         }
         best.into_iter().map(|(_, place)| place).collect()
     }
+}
+
+/// The 64-bit FNV-1a hash of the colours, bytes in order, then their number.
+fn fingerprint_of(rgb: &[Rgb]) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for colour in rgb {
+        for byte in [colour.r, colour.g, colour.b] {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(PRIME);
+        }
+    }
+    (hash ^ rgb.len() as u64).wrapping_mul(PRIME)
 }
 
 /// The squared OKLab distance between two colours.
@@ -187,6 +212,30 @@ mod tests {
         assert_eq!(colours.nearest_to(0, 99), vec![0, 2, 4, 1, 3]);
         assert_eq!(colours.nearest_to(0, 0), Vec::<u16>::new());
         assert_eq!(colours.nearest_to(5, 2), Vec::<u16>::new(), "not an entry");
+    }
+
+    #[test]
+    fn the_fingerprint_tells_colours_from_other_colours_in_order() {
+        let palette = [BLACK, WHITE, GREY];
+        let colours = Colours::drawing(&palette);
+        assert_eq!(
+            colours.fingerprint(),
+            Colours::drawing(&palette).fingerprint()
+        );
+        assert_eq!(colours.fingerprint(), colours.clone().fingerprint());
+        for other in [
+            vec![WHITE, BLACK, GREY],
+            vec![BLACK, WHITE],
+            vec![BLACK, WHITE, GREY, GREY],
+            vec![BLACK, WHITE, Rgb::new(128, 128, 129)],
+            Vec::new(),
+        ] {
+            assert_ne!(
+                colours.fingerprint(),
+                Colours::drawing(&other).fingerprint(),
+                "{other:?}"
+            );
+        }
     }
 
     #[test]

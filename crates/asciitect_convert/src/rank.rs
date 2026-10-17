@@ -19,8 +19,9 @@
 )]
 
 use std::array::from_fn;
-use std::cell::OnceCell;
+use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::sync::OnceLock;
 
 use asciitect_core::GlyphId;
 
@@ -76,7 +77,10 @@ pub(crate) struct CellPixels {
     quarter_pixels: [u32; 4],
     /// The split of the pixels into two tones, made the first time it is asked: the
     /// preselection and the colour shortlist both read it.
-    groups: OnceCell<Groups>,
+    groups: OnceLock<Groups>,
+    /// The palette colours nearest to the mean and to each tone, with the fingerprint of the
+    /// colours they were searched in, made the first time they are asked, for the same reason.
+    nearest: OnceLock<(u64, Nearest)>,
 }
 
 impl CellPixels {
@@ -141,7 +145,8 @@ impl CellPixels {
             squares,
             quarter_sums,
             quarter_pixels: quarter_pixels(cell_w, cell_h),
-            groups: OnceCell::new(),
+            groups: OnceLock::new(),
+            nearest: OnceLock::new(),
         })
     }
 
@@ -187,6 +192,25 @@ impl CellPixels {
         self.groups.get_or_init(|| self.split())
     }
 
+    /// The colours of `colours` nearest to the mean of the cell and to each of its tones.
+    ///
+    /// WHY: each is a scan of the whole palette, and the palette may hold tens of thousands of
+    /// colours; the shortlist of the ranking and the preselection both need them, so the cell
+    /// keeps what it found for the first colours it was asked about. Asked about other colours
+    /// (another fingerprint) it searches again and keeps nothing: the answer is always that of
+    /// the colours given.
+    pub fn nearest_colours(&self, colours: &Colours) -> Cow<'_, Nearest> {
+        let fingerprint = colours.fingerprint();
+        let (kept, nearest) = self
+            .nearest
+            .get_or_init(|| (fingerprint, Nearest::of(self, colours)));
+        if *kept == fingerprint {
+            Cow::Borrowed(nearest)
+        } else {
+            Cow::Owned(Nearest::of(self, colours))
+        }
+    }
+
     /// The pixel farthest from the first pixel seeds one group, the pixel farthest from that
     /// seed seeds the other, and every pixel joins the nearer seed, the first on a tie.
     fn split(&self) -> Groups {
@@ -221,6 +245,27 @@ pub(crate) struct Groups {
     /// The mean of each group, in OKLab. The second is `None` when every pixel joined the first:
     /// the cell is of one colour.
     pub means: [Option<[f32; 3]>; 2],
+}
+
+/// The palette colours nearest to a cell, nearest first, each search a scan of the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Nearest {
+    /// The four nearest to the mean of the cell.
+    pub around: Vec<u16>,
+    /// The two nearest to the mean of each tone; `None` for a tone the cell does not have.
+    pub tones: [Option<Vec<u16>>; 2],
+}
+
+impl Nearest {
+    fn of(cell: &CellPixels, colours: &Colours) -> Self {
+        Self {
+            around: colours.nearest(cell.mean, 4),
+            tones: cell
+                .groups()
+                .means
+                .map(|mean| mean.map(|mean| colours.nearest(mean, 2))),
+        }
+    }
 }
 
 /// The first of `pixels` farthest from `from`; `pixels` must not be empty.
@@ -474,12 +519,11 @@ fn flat_of(colour: Listed) -> Scored {
 /// WHY: trying every pair of a palette of thousands for every glyph would cost millions; the
 /// colours that can draw a cell well lie near its mean or near one of its two tones.
 fn short_list(cell: &CellPixels, colours: &Colours) -> Vec<u16> {
-    let mut list = colours.nearest(cell.mean, 4);
-    for group in cell.groups().means.into_iter().flatten() {
-        for place in colours.nearest(group, 2) {
-            if !list.contains(&place) {
-                list.push(place);
-            }
+    let nearest = cell.nearest_colours(colours);
+    let mut list = nearest.around.clone();
+    for &place in nearest.tones.iter().flatten().flatten() {
+        if !list.contains(&place) {
+            list.push(place);
         }
     }
     list
@@ -680,22 +724,27 @@ const KEPT_GLYPH_CENTI: u64 = 1_000;
 const SCORE_CENTI: u64 = 60;
 /// Scoring one glyph in the preselection, for each 64 pixels of the cell (a word of its mask).
 const SCORE_WORD_CENTI: u64 = 26;
+/// Searching the palette for the colours nearest to a cell, for each colour of the palette.
+const PALETTE_CENTI: u64 = 50;
 
 /// The units a worker charges for ranking one cell of `pixels` pixels among `glyphs` glyphs, of
-/// which `exact` are ranked exactly: with `exact < glyphs` the preselection scores all `glyphs`
-/// and keeps `exact` of them; with `exact >= glyphs` nothing is scored and every glyph is
-/// ranked. It grows with each of its three arguments.
+/// which `exact` are ranked exactly, in a palette of `colours` colours: with `exact < glyphs`
+/// the preselection scores all `glyphs` and keeps `exact` of them; with `exact >= glyphs`
+/// nothing is scored and every glyph is ranked. It grows with `pixels`, `glyphs`, `colours`,
+/// and `exact` as long as the preselection happens; ranking every glyph is the one drop, for it
+/// costs less than ranking all but one after a preselection.
 ///
 /// WHY: the work is measured, not guessed: the probe times the ranking of a whole picture and
 /// the coefficients are those that make a million units last 8.5 ms, within a third, on every
-/// measure. The palette is not an argument: its size only adds to the time of the shortlist of
-/// colours, which a thousand colours make up to twice as long for a preview.
-pub(crate) fn cell_units(pixels: u32, glyphs: usize, exact: usize) -> u64 {
+/// measure. The palette is an argument because the shortlist of colours scans all of it for
+/// each cell: at the most a palette holds, that scan outweighs everything else, and a step
+/// that counted only the glyphs would run many times its share.
+pub(crate) fn cell_units(pixels: u32, glyphs: usize, exact: usize, colours: usize) -> u64 {
     let pixels = u64::from(pixels);
     let glyphs = glyphs as u64;
     let exact = (exact as u64).min(glyphs);
     let words = pixels.div_ceil(64);
-    let mut centi = CELL_CENTI + pixels * PIXEL_CENTI;
+    let mut centi = CELL_CENTI + pixels * PIXEL_CENTI + colours as u64 * PALETTE_CENTI;
     centi += exact * (GLYPH_CENTI + pixels * GLYPH_PIXEL_CENTI);
     if exact < glyphs {
         centi += exact * KEPT_GLYPH_CENTI + glyphs * (SCORE_CENTI + words * SCORE_WORD_CENTI);
@@ -1250,38 +1299,113 @@ mod tests {
     #[test]
     fn cell_units_grow_with_the_work() {
         // A cell is never free, so that every step of the engine moves forward.
-        assert!(cell_units(1, 0, 0) >= 1);
-        assert!(cell_units(0, 0, 0) >= 1);
+        assert!(cell_units(1, 0, 0, 1) >= 1);
+        assert!(cell_units(0, 0, 0, 0) >= 1);
         // With a preselection (`exact < glyphs`) and without (`exact >= glyphs`).
         for (glyphs, exact) in [(754, 8), (754, 64), (925, 32), (754, 754), (100, 100)] {
-            let base = cell_units(128, glyphs, exact);
+            let base = cell_units(128, glyphs, exact, 16);
             let what = format!("{glyphs} glyphs, {exact} exact");
-            assert!(cell_units(256, glyphs, exact) > base, "pixels: {what}");
-            assert!(cell_units(64, glyphs, exact) < base, "fewer pixels: {what}");
+            assert!(cell_units(256, glyphs, exact, 16) > base, "pixels: {what}");
             assert!(
-                cell_units(128, glyphs + 100, exact) >= base,
+                cell_units(64, glyphs, exact, 16) < base,
+                "fewer pixels: {what}"
+            );
+            assert!(
+                cell_units(128, glyphs + 100, exact, 16) >= base,
                 "glyphs: {what}"
+            );
+            assert!(
+                cell_units(128, glyphs, exact, 116) > base,
+                "colours: {what}"
+            );
+            assert!(
+                cell_units(128, glyphs, exact, 0) < base,
+                "fewer colours: {what}"
             );
         }
         assert!(
-            cell_units(128, 854, 8) > cell_units(128, 754, 8),
+            cell_units(128, 854, 8, 16) > cell_units(128, 754, 8, 16),
             "more to score"
         );
         for exact in 0..753 {
             assert!(
-                cell_units(128, 754, exact + 1) > cell_units(128, 754, exact),
+                cell_units(128, 754, exact + 1, 16) > cell_units(128, 754, exact, 16),
                 "exact glyphs: {exact}"
             );
         }
-        // Every glyph ranked is the work without the preselection: no glyph is scored, and no
-        // more than `glyphs` can be ranked.
-        assert!(cell_units(128, 754, 754) < cell_units(128, 754, 753));
-        assert_eq!(cell_units(128, 754, 754), cell_units(128, 754, 5000));
-        assert_eq!(cell_units(128, 0, 8), cell_units(128, 0, 0));
+        // Every glyph ranked is the work without the preselection: no glyph is scored, so it
+        // costs less than all but one ranked after a preselection; and no more than `glyphs`
+        // can be ranked.
+        assert!(cell_units(128, 754, 754, 16) < cell_units(128, 754, 753, 16));
+        assert_eq!(
+            cell_units(128, 754, 754, 16),
+            cell_units(128, 754, 5000, 16)
+        );
+        assert_eq!(cell_units(128, 0, 8, 16), cell_units(128, 0, 0, 16));
         // The ranking of a whole picture is the sum of its cells: 120 by 60 cells of 8 by 16
-        // ranked among 754 glyphs, 8 of them exactly, stay in the order of ten million units.
-        let picture = 7200 * cell_units(128, 754, 8);
+        // ranked among 754 glyphs, 8 of them exactly, with 16 colours, stay in the order of ten
+        // million units.
+        let picture = 7200 * cell_units(128, 754, 8, 16);
         assert!((5_000_000..20_000_000).contains(&picture), "{picture}");
+    }
+
+    #[test]
+    fn cell_units_count_the_palette_the_cell_searches() {
+        // The shortlist of colours scans the whole palette, so a cell costs in proportion to
+        // it: the same added units for each colour, from a thousand to the most a palette
+        // holds, in every kind of ranking.
+        for (glyphs, exact) in [(754, 8), (754, 754), (100, 100)] {
+            let at = |colours: usize| cell_units(128, glyphs, exact, colours);
+            let per_thousand = at(2000) - at(1000);
+            assert!(per_thousand > 0, "{glyphs} glyphs, {exact} exact");
+            assert_eq!(at(11_000) - at(1000), 10 * per_thousand);
+            let most = crate::colours::MAX_COLOURS;
+            assert!(
+                at(most) > 60 * per_thousand,
+                "{glyphs} glyphs, {exact} exact"
+            );
+        }
+        // With the whole palette in play the search outweighs the rest of a cell many times: the
+        // engine has to count it.
+        let most = crate::colours::MAX_COLOURS;
+        assert!(cell_units(128, 754, 8, most) > 10 * cell_units(128, 754, 8, 16));
+    }
+
+    #[test]
+    fn the_nearest_colours_of_a_cell_are_those_of_a_scan_and_follow_the_palette() {
+        let mut rng = Lcg::new(23);
+        let cell = random_cell(8, 16, &mut rng);
+        let palette = |count: usize, rng: &mut Lcg| -> Colours {
+            Colours::drawing(&(0..count).map(|_| random_rgb(rng)).collect::<Vec<_>>())
+        };
+        let (first, second) = (palette(40, &mut rng), palette(7, &mut rng));
+        let groups = cell.groups().means;
+        let check = |colours: &Colours| {
+            let nearest = cell.nearest_colours(colours);
+            assert_eq!(nearest.around, colours.nearest(cell.mean(), 4));
+            for (found, group) in nearest.tones.iter().zip(groups) {
+                assert_eq!(found, &group.map(|mean| colours.nearest(mean, 2)));
+            }
+        };
+        // The first palette asked is kept; another is answered for itself, and the first again.
+        check(&first);
+        check(&first);
+        check(&second);
+        check(&first);
+        check(&first.clone());
+        // Two palettes that differ in one entry are two palettes.
+        let mut altered = first.rgb().to_vec();
+        altered[3] = Rgb::new(altered[3].r ^ 1, altered[3].g, altered[3].b);
+        let altered = Colours::drawing(&altered);
+        assert_ne!(first.fingerprint(), altered.fingerprint());
+        check(&altered);
+        check(&first);
+    }
+
+    #[test]
+    fn a_cell_can_be_shared_between_threads() {
+        fn shareable<T: Send + Sync>() {}
+        shareable::<CellPixels>();
     }
 
     #[test]

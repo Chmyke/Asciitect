@@ -20,7 +20,7 @@ use std::cmp::Ordering;
 
 use crate::colours::{Colours, distance};
 use crate::glyphs::GlyphTable;
-use crate::rank::CellPixels;
+use crate::rank::{CellPixels, TOP};
 
 /// How much of the work a conversion does: the live preview, or the final result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +41,15 @@ pub const PREVIEW_GLYPHS: usize = 8;
 /// that do; the probe measures none that does (see the plan, "État"), so this is the least, the
 /// nearest to the budget.
 pub const FULL_GLYPHS: Option<usize> = Some(32);
+
+// Checked when the crate is built: the preview ranks at least as many glyphs as a cell keeps
+// candidates, and the final result never fewer than the preview.
+const _: () = {
+    assert!(PREVIEW_GLYPHS >= TOP);
+    if let Some(full) = FULL_GLYPHS {
+        assert!(full >= PREVIEW_GLYPHS);
+    }
+};
 
 impl Effort {
     /// How many glyphs a cell ranks exactly at this effort: `None` is every glyph, and then no
@@ -150,19 +159,20 @@ fn comes_before(a: (f32, usize), b: (f32, usize)) -> bool {
 fn mix_position(cell: &CellPixels, colours: &Colours) -> f32 {
     let mean = cell.mean();
     let lab = |place: u16| colours.lab()[usize::from(place)];
-    let nearest_to = |target| colours.nearest(target, 1).first().copied();
-    let tones = match cell.groups().means {
-        [Some(one), Some(other)] => nearest_to(one).zip(nearest_to(other)),
+    let nearest = cell.nearest_colours(colours);
+    let tones = match &nearest.tones {
+        [Some(one), Some(other)] => one.first().zip(other.first()),
         _ => None,
     };
     if let Some(position) =
-        tones.and_then(|(first, second)| position_between(mean, lab(first), lab(second)))
+        tones.and_then(|(&first, &second)| position_between(mean, lab(first), lab(second)))
     {
         return position;
     }
-    let near = colours.nearest(mean, 2);
-    near.first()
-        .zip(near.get(1))
+    nearest
+        .around
+        .first()
+        .zip(nearest.around.get(1))
         .and_then(|(&first, &second)| position_between(mean, lab(first), lab(second)))
         .unwrap_or(0.0)
 }
@@ -185,7 +195,6 @@ mod tests {
     use super::*;
     use crate::adjust::adjust;
     use crate::math::{srgb_to_linear, to_oklab};
-    use crate::rank::TOP;
     use crate::sample::{Area, Source, sample};
     use crate::settings::Settings;
     use crate::testing::{Lcg, invented_font, random_drawing};
@@ -565,13 +574,5 @@ mod tests {
     fn the_efforts_rank_a_known_number_of_glyphs_exactly() {
         assert_eq!(Effort::Preview.glyphs(), Some(PREVIEW_GLYPHS));
         assert_eq!(Effort::Full.glyphs(), FULL_GLYPHS);
-        // The preview ranks at least as many glyphs as a cell keeps candidates; the final
-        // result never fewer than the preview. Checked when the crate is built.
-        const {
-            assert!(PREVIEW_GLYPHS >= TOP);
-            if let Some(full) = FULL_GLYPHS {
-                assert!(full >= PREVIEW_GLYPHS);
-            }
-        }
     }
 }
