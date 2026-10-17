@@ -2,13 +2,32 @@
 
 use super::*;
 use crate::history::Selections;
-use crate::{Font, FontError, Turn, turned_char};
+use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
     clip: Clip,
     at: (i32, i32),
     pub(super) source: Option<CellRect>,
     pending_font: Option<Font>,
+}
+
+/// What the status bar says about the last paste of a text, while it matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteNotice {
+    /// The paste floats, but `missing` characters were not in the font and became empty cells,
+    /// and `cut` tells whether what passed the largest canvas was dropped.
+    Lost { missing: usize, cut: bool },
+    /// The text had nothing to draw, so nothing floats.
+    Nothing,
+}
+
+/// A text with `\n` for every line end and none at its end: two texts that differ only by what a
+/// system clipboard changes in transit read the same.
+fn plain_lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end_matches('\n')
+        .to_owned()
 }
 
 /// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
@@ -179,6 +198,9 @@ impl Session {
     /// Cancels only the unfinished selection gesture, preserving its original selection.
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
+        if floating {
+            self.paste_notice = None;
+        }
         let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
         if selecting && let Some(Gesture::Pointer(drag)) = self.end_gesture() {
             self.selection = drag.selection_before;
@@ -192,6 +214,7 @@ impl Session {
         if self.floating.is_none() {
             return;
         }
+        self.paste_notice = None;
         let changes = self.placement_changes();
         let Some(floating) = self.floating.take() else {
             return;
@@ -436,6 +459,7 @@ impl Session {
     /// Previews the clipboard with its top-left corner at `(x, y)` until confirmed.
     /// Empty clipboard cells leave the canvas untouched.
     pub fn paste(&mut self, x: i32, y: i32) {
+        self.paste_notice = None;
         if self.locked() {
             return;
         }
@@ -450,6 +474,58 @@ impl Session {
         let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
             return;
         };
+        self.float_clip(clip, x, y, pending_font);
+    }
+
+    /// Pastes the text of the system clipboard: the clipboard of this session when the text is
+    /// its own, else the text read as a drawing; either floats at (`x`, `y`).
+    pub fn paste_system_text(&mut self, text: &str, x: i32, y: i32) {
+        self.paste_notice = None;
+        if self
+            .clipboard_text()
+            .is_some_and(|own| plain_lines(&own) == plain_lines(text))
+        {
+            self.paste(x, y);
+            return;
+        }
+        if self.locked() {
+            return;
+        }
+        let mut art = read_text_art(text, &self.doc.font, self.brush.fg);
+        if art.cells.is_empty() {
+            self.paste_notice = Some(PasteNotice::Nothing);
+            return;
+        }
+        // A free glyph color joins the palette now, and the brush takes it: the cells follow.
+        self.resolve_free_colors(true, false);
+        for ink in art.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
+            ink.fg = self.brush.fg;
+        }
+        let clip = Clip {
+            w: art.w,
+            h: art.h,
+            cells: art.cells,
+            font: self.doc.font.clone(),
+        };
+        self.float_clip(clip, x, y, None);
+        if art.missing > 0 || art.cut {
+            self.paste_notice = Some(PasteNotice::Lost {
+                missing: art.missing,
+                cut: art.cut,
+            });
+        }
+    }
+
+    /// What the status bar says about the last paste of a text, while it matters: a lost
+    /// character or a cut lives as long as the paste floats, an empty one until the next gesture.
+    pub fn paste_notice(&self) -> Option<PasteNotice> {
+        self.paste_notice
+    }
+
+    /// Makes `clip` the floating paste with its corner at (`x`, `y`): any selection gesture
+    /// is cancelled, a stroke and text entry end, and the tool becomes Select. `pending_font`
+    /// holds the glyphs the clip still has to bring into the document.
+    fn float_clip(&mut self, clip: Clip, x: i32, y: i32, pending_font: Option<Font>) {
         self.cancel_selection_gesture();
         // A run of durations goes on around the paste; a stroke ends.
         if !matches!(self.gesture, Some(Gesture::Durations)) {

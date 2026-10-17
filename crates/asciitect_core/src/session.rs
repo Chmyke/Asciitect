@@ -6,6 +6,7 @@ mod selection;
 mod text;
 
 pub use colors::Well;
+pub use selection::PasteNotice;
 
 use std::collections::BTreeMap;
 
@@ -236,6 +237,8 @@ pub struct Session {
     floating: Option<selection::Floating>,
     /// Counts the changes of the floating content, for views that keep a picture of it.
     floating_revision: u64,
+    /// What the last paste of a text lost or left undrawn, while it matters.
+    paste_notice: Option<PasteNotice>,
     text_cursor: Option<TextCursor>,
     revision: u64,
     external_epoch: u64,
@@ -298,6 +301,7 @@ impl Session {
             clipboard: None,
             floating: None,
             floating_revision: 0,
+            paste_notice: None,
             text_cursor: None,
             revision: 0,
             external_epoch: 0,
@@ -397,6 +401,10 @@ impl Session {
                 self.right_tool
             }
         };
+        // A paste that drew nothing is explained until the next gesture.
+        if self.paste_notice == Some(PasteNotice::Nothing) {
+            self.paste_notice = None;
+        }
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
