@@ -254,6 +254,88 @@ fn color_alone_erases_nothing_and_says_so() {
     assert!(!s.erased_nothing(), "a keystroke clears it");
 }
 
+/// A session with two layers and two frames, Color alone on, a recolor already done (one undo
+/// step) and the eraser just refused on the target: the notice is up.
+fn refused() -> Session {
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(HASH, Some('#'), vec![true]).unwrap();
+    font.insert(LETTER, Some('A'), vec![true]).unwrap();
+    let mut doc = Document::new(6, 4, font).unwrap();
+    doc.cel_mut(0, 0)
+        .unwrap()
+        .set(TARGET.0, TARGET.1, original());
+    doc.add_layer("Top");
+    doc.add_frame(100);
+    let mut s = Session::new(doc);
+    s.brush = brush();
+    for channel in [Channel::Glyph, Channel::Background] {
+        assert!(s.toggle_channel(channel));
+    }
+    click(&mut s, TARGET);
+    assert!(s.can_undo(), "the recolor is a step");
+    s.set_tool(Tool::Eraser);
+    click(&mut s, TARGET);
+    assert!(s.erased_nothing());
+    s
+}
+
+#[test]
+fn the_notice_stays_after_a_refused_press_and_a_refused_backspace() {
+    let mut s = refused();
+    assert!(s.erased_nothing(), "right after the refused press");
+    s.set_tool(Tool::Text);
+    click(&mut s, (3, 1));
+    s.text_backspace();
+    assert!(s.erased_nothing(), "right after the refused backspace");
+}
+
+#[test]
+fn the_notice_ends_with_an_undo_and_with_a_redo() {
+    let mut s = refused();
+    s.undo();
+    assert!(!s.erased_nothing(), "undo");
+    s.set_tool(Tool::Pencil);
+    s.set_tool(Tool::Eraser);
+    click(&mut s, TARGET);
+    assert!(s.erased_nothing());
+    assert!(s.can_redo());
+    s.redo();
+    assert!(!s.erased_nothing(), "redo");
+}
+
+#[test]
+fn the_notice_ends_with_a_change_of_layer_frame_or_tool() {
+    let mut s = refused();
+    assert!(s.set_layer(1));
+    assert!(!s.erased_nothing(), "layer");
+    assert!(s.set_layer(0));
+    assert!(
+        !s.erased_nothing(),
+        "back on the layer, the notice stays gone"
+    );
+
+    let mut s = refused();
+    assert!(s.set_frame(1));
+    assert!(!s.erased_nothing(), "frame");
+
+    let mut s = refused();
+    s.set_tool(Tool::Pencil);
+    assert!(!s.erased_nothing(), "tool");
+    s.set_tool(Tool::Eraser);
+    assert!(
+        !s.erased_nothing(),
+        "back on the eraser, the notice stays gone"
+    );
+
+    let mut s = refused();
+    assert!(s.set_right_tool(Tool::Pencil));
+    assert!(!s.erased_nothing(), "right tool");
+
+    let mut s = refused();
+    s.set_tool(Tool::Text);
+    assert!(!s.erased_nothing(), "the text tool, before any backspace");
+}
+
 #[test]
 fn a_dragged_eraser_stroke_under_color_alone_also_says_so() {
     let mut s = session_with(Mask::new(false, true, false).unwrap());

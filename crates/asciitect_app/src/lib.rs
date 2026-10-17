@@ -3,7 +3,7 @@
 
 pub mod animation;
 mod app;
-pub mod bars;
+mod bars;
 pub mod browser;
 pub mod canvas;
 mod canvas_overlay;
@@ -39,3 +39,4 @@ pub mod web_keys;
 pub mod work;
 
 pub use app::App;
+pub use bars::ERASES_NOTHING;

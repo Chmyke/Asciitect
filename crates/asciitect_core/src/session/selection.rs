@@ -117,6 +117,7 @@ impl Session {
             self.cancel_selection_gesture();
         }
         self.end_text();
+        self.erase_refused = None;
         self.tool = tool;
     }
 

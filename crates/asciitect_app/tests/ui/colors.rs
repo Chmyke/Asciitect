@@ -45,19 +45,16 @@ fn double_click(window: &mut Window, label: &str) {
     );
 }
 
-/// A window tall enough for the column to show the palette and the hex field during a swatch
-/// edit, without scrolling.
+/// A window tall enough for the palette and the hex field to show together while a swatch is
+/// edited: at the usual height the column scrolls to the edit area, which hides the palette.
 fn tall_window() -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
     window_sized(app, vec2(1240.0, 1100.0))
 }
 
-/// Replaces the text of the hex field. While a swatch is edited the field may lie below the
-/// foot of the column, which then scrolls.
+/// Replaces the text of the hex field.
 fn type_hex(window: &mut Window, hex: &str) {
-    window.get_by_role(Role::TextInput).scroll_to_me();
-    window.run();
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);

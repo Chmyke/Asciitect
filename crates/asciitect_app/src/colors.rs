@@ -108,6 +108,9 @@ pub struct ColorPanel {
     /// color it should show differs from this one.
     synced: Option<Rgb>,
     usage: Option<(ColorId, usize)>,
+    /// The swatch being edited when the column was last drawn; a change to a swatch scrolls the
+    /// edit area into view.
+    edit_seen: Option<ColorId>,
 }
 
 /// The name of a palette swatch; tests find swatches by it.
@@ -128,6 +131,9 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         .id_salt("color_column")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let editing_now = editor.session.palette_edit();
+            let reveal = editing_now.is_some() && editing_now != panel.edit_seen;
+            panel.edit_seen = editing_now;
             ui.weak("Colors");
             palette(ui, &mut editor.session, panel);
             ui.horizontal(|ui| {
@@ -164,8 +170,18 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
                     editor.session.begin_palette_edit(id);
                 }
             }
+            let edit_top = ui.cursor().min;
             editing(ui, &mut editor.session, panel);
             picker(ui, &mut editor.session, panel);
+            if reveal {
+                // The banner, its buttons and the hex field: exact color entry must not wait
+                // for a scroll of the person's.
+                let area = Rect::from_min_max(
+                    edit_top,
+                    egui::pos2(ui.min_rect().right(), ui.min_rect().bottom()),
+                );
+                ui.scroll_to_rect(area, None);
+            }
         });
 }
 

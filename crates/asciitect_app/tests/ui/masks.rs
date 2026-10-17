@@ -1,16 +1,16 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::bars::ERASES_NOTHING;
+use asciitect_app::ERASES_NOTHING;
 use asciitect_app::colors::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WELL_BACKGROUND, WELL_GLYPH,
-    WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
+    EDIT_DONE, FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WELL_BACKGROUND, WELL_GLYPH,
+    WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH, swatch_name,
 };
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
-use asciitect_core::{Channel, Tool};
-use eframe::egui::accesskit::Role;
-use eframe::egui::vec2;
+use asciitect_core::{Channel, ColorId, Tool};
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{Event, PointerButton, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 fn click_label(window: &mut Window, label: &str) {
@@ -31,6 +31,19 @@ fn the_writes_toggles_change_the_mask_and_keep_one_on() {
     let mask = window.state().editor.session.mask();
     assert!(mask.has(Channel::Color), "the last channel stays on");
     assert!(!mask.has(Channel::Glyph) && !mask.has(Channel::Background));
+}
+
+#[test]
+fn the_toggles_tell_whether_their_channel_is_on() {
+    let mut window = window();
+    let state =
+        |window: &Window, label: &str| window.get_by_label(label).accesskit_node().toggled();
+    for label in [WRITES_GLYPH, WRITES_COLOR, WRITES_BACKGROUND] {
+        assert_eq!(state(&window, label), Some(Toggled::True), "{label}");
+    }
+    click_label(&mut window, WRITES_GLYPH);
+    assert_eq!(state(&window, WRITES_GLYPH), Some(Toggled::False));
+    assert_eq!(state(&window, WRITES_COLOR), Some(Toggled::True));
 }
 
 #[test]
@@ -136,6 +149,7 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
         .editor
         .session
         .set_right_tool(Tool::Pencil);
+    click(&mut window, 4, 4);
     click_label(&mut window, WRITES_GLYPH);
     click_label(&mut window, WRITES_BACKGROUND);
     window.state_mut().perform(Action::Eraser);
@@ -150,5 +164,99 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
     );
     window.state_mut().perform(Action::Eraser);
     window.run();
+    assert!(
+        window.query_by_label(ERASES_NOTHING).is_none(),
+        "coming back to the eraser does not revive it"
+    );
+    click(&mut window, 4, 4);
     assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    // An undo, a layer switch and a tool switch each end it; coming back does not revive it.
+    window.state_mut().editor.session.undo();
+    window.run();
+    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "undo");
+
+    let mut window = crate::common::window();
+    window
+        .state_mut()
+        .editor
+        .session
+        .set_right_tool(Tool::Pencil);
+    window.state_mut().editor.session.insert_layer();
+    window.state_mut().editor.session.set_layer(0);
+    click_label(&mut window, WRITES_GLYPH);
+    click_label(&mut window, WRITES_BACKGROUND);
+    window.state_mut().perform(Action::Eraser);
+    window.run();
+    click(&mut window, 4, 4);
+    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    window.state_mut().editor.session.set_layer(1);
+    window.run();
+    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "layer");
+    window.state_mut().editor.session.set_layer(0);
+    window.run();
+    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "and back");
+}
+
+#[test]
+fn the_erase_notice_fits_the_status_line_of_the_smallest_window() {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    // The toggles lie below the visible foot of the column at this size: set the mask directly.
+    let session = &mut window.state_mut().editor.session;
+    session.toggle_channel(Channel::Glyph);
+    session.toggle_channel(Channel::Background);
+    window.state_mut().perform(Action::Eraser);
+    window.run();
+    click(&mut window, 4, 4);
+    let notice = window.get_by_label(ERASES_NOTHING).rect();
+    assert!(notice.right() <= MIN_WINDOW[0], "{}", notice.right());
+    assert!(notice.bottom() <= MIN_WINDOW[1], "{}", notice.bottom());
+}
+
+#[test]
+fn a_swatch_edit_shows_its_area_and_the_hex_field_without_scrolling() {
+    for fill in [false, true] {
+        for by_double_click in [false, true] {
+            let mut window = window();
+            if fill {
+                window.state_mut().perform(Action::Fill);
+                window.run();
+            }
+            if by_double_click {
+                let name = swatch_name(ColorId(0));
+                let pos = window.get_by_label(&name).rect().center();
+                send(
+                    &mut window,
+                    [
+                        Event::PointerMoved(pos),
+                        button(pos, PointerButton::Primary, true),
+                        button(pos, PointerButton::Primary, false),
+                        button(pos, PointerButton::Primary, true),
+                        button(pos, PointerButton::Primary, false),
+                    ],
+                );
+            } else {
+                window
+                    .get_by_role_and_label(Role::Button, "Edit shared swatch")
+                    .click();
+                window.run();
+            }
+            assert!(window.state().editor.session.palette_edit().is_some());
+            let canvas = window.get_by_label("Canvas").rect();
+            let hex = window.get_by_role(Role::TextInput).rect();
+            let done = window.get_by_role_and_label(Role::Button, EDIT_DONE).rect();
+            let case = format!("fill {fill}, double-click {by_double_click}");
+            for (name, rect) in [("hex field", hex), ("Done", done)] {
+                assert!(
+                    rect.top() >= canvas.top(),
+                    "{name} above the column: {case}"
+                );
+                assert!(
+                    rect.bottom() <= canvas.bottom(),
+                    "{name} below the column: {case}"
+                );
+            }
+        }
+    }
 }

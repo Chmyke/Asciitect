@@ -192,6 +192,18 @@ pub struct StateId {
     external: u64,
 }
 
+/// The part of a session that a refused erasure is tied to: the notice lasts while none of it
+/// changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Refusal {
+    revision: u64,
+    layer: usize,
+    frame: usize,
+    tool: Tool,
+    right_tool: Tool,
+    mask: Mask,
+}
+
 /// An editing session: a document, its undo history and the tool state.
 /// The interface only forwards gestures here; every rule lives on this side.
 pub struct Session {
@@ -210,9 +222,9 @@ pub struct Session {
     mask: Mask,
     /// How far the fill reaches. Not part of the document.
     pub fill: FillMode,
-    /// An eraser gesture or a backspace did nothing because only Color was on, and nothing
-    /// else has happened since.
-    erase_refused: bool,
+    /// An eraser gesture or a backspace did nothing because only Color was on: the state of
+    /// the session at that moment, which the notice lasts as long as.
+    erase_refused: Option<Refusal>,
     palette_edit: Option<colors::PaletteEdit>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
@@ -274,7 +286,7 @@ impl Session {
             free_bg: None,
             mask: Mask::ALL,
             fill: FillMode::default(),
-            erase_refused: false,
+            erase_refused: None,
             palette_edit: None,
             gesture: None,
             in_step: false,
@@ -338,6 +350,7 @@ impl Session {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
             self.finish_cel_edit();
+            self.erase_refused = None;
             self.layer = layer;
         }
         valid
@@ -349,6 +362,7 @@ impl Session {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
             self.finish_cel_edit();
+            self.erase_refused = None;
             self.frame = frame;
             self.mark(Dirty::All);
         }
@@ -390,7 +404,7 @@ impl Session {
             return;
         }
         self.finish_palette_edit();
-        self.erase_refused = false;
+        self.erase_refused = None;
         // A previous gesture of this button whose release was lost ends here.
         self.end_gesture();
         let moving = tool == Tool::Select
@@ -409,7 +423,7 @@ impl Session {
         match tool {
             Tool::Pencil => self.stroke_brush(&[point]),
             Tool::Eraser => {
-                self.erase_refused = self.mask.erases_nothing();
+                self.note_erase_refusal();
                 self.stroke_with(&[point], erased(self.mask));
             }
             Tool::Fill => self.fill(point),
@@ -523,14 +537,35 @@ impl Session {
             return false;
         };
         self.mask = mask;
-        self.erase_refused = false;
+        self.erase_refused = None;
         true
     }
 
     /// Whether an eraser gesture or a backspace has just done nothing because only Color is on,
-    /// and nothing else has happened since: the person is owed an explanation.
+    /// and nothing else has happened since: the person is owed an explanation. The notice goes
+    /// with the next press, keystroke, mask toggle, undo or redo that changes something, and
+    /// change of layer, frame or tool.
     pub fn erased_nothing(&self) -> bool {
-        self.erase_refused && self.mask.erases_nothing()
+        self.mask.erases_nothing() && self.erase_refused == Some(self.refusal())
+    }
+
+    /// What the session looks like to a refused erasure: any change of it ends the notice. The
+    /// fields the interface may set directly (the tool) are only compared here; the setters
+    /// also forget the refusal, so coming back to a layer or a tool does not revive it.
+    fn refusal(&self) -> Refusal {
+        Refusal {
+            revision: self.revision,
+            layer: self.layer,
+            frame: self.frame,
+            tool: self.tool,
+            right_tool: self.right_tool,
+            mask: self.mask,
+        }
+    }
+
+    /// Notes that an erasure has just been refused, when the mask is what refuses it.
+    pub(crate) fn note_erase_refusal(&mut self) {
+        self.erase_refused = self.mask.erases_nothing().then(|| self.refusal());
     }
 
     /// The button that leads the pointer gesture in progress.
@@ -548,6 +583,7 @@ impl Session {
     pub fn set_right_tool(&mut self, tool: Tool) -> bool {
         let valid = !matches!(tool, Tool::Select | Tool::Text);
         if valid {
+            self.erase_refused = None;
             self.right_tool = tool;
         }
         valid
@@ -567,7 +603,7 @@ impl Session {
         self.set_right_tool(settings.right_tool);
         self.mask = settings.mask;
         self.fill = settings.fill;
-        self.erase_refused = false;
+        self.erase_refused = None;
     }
 
     /// The tool of the pointer gesture in progress, which a tool change does not alter.

@@ -24,7 +24,7 @@ impl Session {
         let Some(cursor) = self.text_cursor else {
             return;
         };
-        self.erase_refused = false;
+        self.erase_refused = None;
         let Some(glyph) = self.doc.font.by_char(ch) else {
             return;
         };
@@ -58,7 +58,7 @@ impl Session {
             x: cursor.x - 1,
             ..cursor
         };
-        self.erase_refused = self.mask.erases_nothing();
+        self.note_erase_refusal();
         self.write_with(&[(cursor.x, cursor.y)], erased(self.mask));
         self.text_cursor = Some(cursor);
     }
