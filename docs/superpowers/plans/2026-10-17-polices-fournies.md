@@ -513,3 +513,32 @@ de la bibliothèque (`Cozette.ttf`) en surligne la ligne (déjà le cas avant).
 écrits chacun avec sa police, ligne choisie surlignée, cases pointillées pour une police du PC) ;
 un même dessin passé de Font8x8 à VGA 8×16 puis à Spleen 12×24 ; l'aide (F1) jusqu'aux crédits ;
 si possible le panneau à 125 % ou 150 % d'affichage.
+
+### Recette à l'œil (2026-10-17)
+
+- **Le panneau, bureau et Edge.** Premier passage par Claude, dans son propre navigateur
+  (Chromium) et sur une capture du bureau : dix noms écrits chacun dans sa police, ligne cliquée
+  surlignée, sept cases pointillées pour VGA 8×16. Remarques de Claude, pour Mickaël : le nom
+  « Cozette » est nettement plus petit que les autres (échelle entière, 13 px ne se double pas
+  sous 20 px) ; à l'ouverture, aucune ligne n'était surlignée.
+  **Remarque de Mickaël** en essayant : choisir une police doit la montrer tout de suite sur le
+  vrai dessin, sans « Apply font », pour comparer ; et le panneau doit être à gauche pour voir
+  l'image entière. Ses choix (questions, tous A1) : clic et flèches ↑↓ ; panneau collé au bord
+  gauche, sur toute la hauteur, sans assombrir ; ligne « Document font » en tête de liste.
+  **Fait** (branche `polices-fournies`) : la session essaie une police sur le dessin
+  (`Session::begin_font_trial`, `try_font`, `finish_font_trial`, `cancel_font_trial`), toujours
+  adaptée depuis la police du dessin, gardée en une seule étape d'annulation par « Apply font »,
+  rendue par « Cancel » ou Échap ; ni l'enregistrement, ni la copie de secours, ni l'export de
+  la police ne voient une police seulement essayée (`committed_snapshot`, `drawing_font`,
+  `Editor::settle`). Le dessin se recale dans la partie du canevas laissée visible
+  (`view::uncovered`), seulement si la taille des cases change ; « Cancel » remet la vue
+  d'avant. Un clic à côté du panneau ne le ferme plus. Le banc Edge a dû apprendre la nouvelle
+  ligne (`files.mjs`) et a trouvé un défaut : la ligne qui a le focus clavier ne se voyait pas
+  quand elle était aussi la ligne montrée ; elle a maintenant son contour.
+  Verdict de Mickaël sur le nouveau panneau : à venir.
+- **Un même dessin, Font8x8 → VGA 8×16 → Spleen 12×24** : à refaire par Mickaël avec l'aperçu en
+  direct.
+- **L'aide (F1) jusqu'aux crédits.** Premier passage par Claude : six phrases sur les polices puis
+  la palette. Remarque : la première phrase dit « The built-in 8×8 font » alors que trois polices
+  intégrées sont en 8×8 ; elle devrait nommer Font8x8. Verdict de Mickaël : à venir.
+- **Le panneau à 125 %** (Edge, Ctrl et « + » deux fois) : à faire par Mickaël.
