@@ -22,8 +22,9 @@
 ## Bibliothèque de polices
 
 Dix polices sont proposées sans fichier (`builtin_fonts()`, `crates/asciitect_io/src/builtin.rs`).
-Chacune est un fichier `.asciifont` du dossier `library/`, embarqué dans le programme. Elles sont
-converties au moment du développement, jamais à l'exécution.
+Neuf d'entre elles sont des fichiers `.asciifont` du dossier `library/` ; Font8x8 est
+`default.asciifont`. Tous sont embarqués dans le programme. Les polices sont converties au moment
+du développement, jamais à l'exécution.
 
 - **Conversion** : `cargo run -p asciitect_io --example gen_library` relit les sources de
   `library-src/` et réécrit les neuf fichiers de `library/` (les mêmes octets à chaque exécution).

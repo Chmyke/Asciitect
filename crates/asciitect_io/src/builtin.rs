@@ -368,6 +368,8 @@ mod tests {
             "Copyright (c) 2018-2026, Frederic Cambus",
             "(c) 2016-2020 VileR",
             "https://int10h.org/oldschool-pc-fonts/",
+            // CC BY-SA 4.0 3(a)(1)(A)(iv): a notice that refers to the disclaimer of warranties.
+            "without warranty of any kind; see section 5 of the license",
         ] {
             assert!(NOTICES.contains(line), "{line}");
         }

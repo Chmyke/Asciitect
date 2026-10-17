@@ -146,8 +146,10 @@ computing » U+1FB00–U+1FBFF et ce qui leur est propre dans ces plages), **san
 privé (motifs PETSCII et télétexte d'Unscii, icônes de Cozette) : ces caractères ne
 s'afficheraient nulle part ailleurs dans un export texte. Estimation de la recherche : environ
 8 000 glyphes en tout, environ 165 Ko compressés (contre 17 000 et 290 Ko pour les jeux entiers).
-Les polices de VileR gardent tous leurs glyphes (782 : latin, grec, cyrillique), y compris ceux
-qui seraient en zone d'usage privé : on ne les retouche pas.
+Les polices de VileR gardent tous leurs glyphes imprimables (754 : latin, grec, cyrillique ; les
+787 points de code moins les 33 caractères de contrôle C0 et DEL, dont les glyphes sont des copies
+au pixel près de glyphes gardés), y compris ceux qui seraient en zone d'usage privé : on ne les
+retouche pas.
 
 **Licences, ce qu'elles obligent.**
 - CC BY-SA 4.0 (les quatre IBM) : changer de format n'est pas une adaptation ; il suffit de

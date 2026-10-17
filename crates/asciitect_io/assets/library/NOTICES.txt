@@ -18,6 +18,7 @@ CGA Thin 8×8, EGA 8×14, VGA 8×16 and VGA 9×16 come from the Ultimate Oldscho
 Copyright: (c) 2016-2020 VileR
 Source: https://int10h.org/oldschool-pc-fonts/ (Ultimate Oldschool PC Font Pack v2.2, 2020-11-21)
 License: Creative Commons Attribution-ShareAlike 4.0 International, https://creativecommons.org/licenses/by-sa/4.0/
+No warranty: the fonts are provided as is, without warranty of any kind; see section 5 of the license.
 
 Cozette
 Cozette is by Ines, under the MIT license.
