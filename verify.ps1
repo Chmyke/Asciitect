@@ -19,6 +19,13 @@ try {
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
     & (Join-Path $PSScriptRoot 'scripts/notices.ps1') -Check
+    # The artwork of the showcase: every project still opens, renders, and walls-after still
+    # differs from walls-before by the glyph # alone. Rendered with the CLI the tests built.
+    $art = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-art-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        & (Join-Path $PSScriptRoot 'packaging/site/render-art.ps1') -Out $art -Cli (Join-Path $PSScriptRoot 'target/debug/asciitect-cli.exe')
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    } finally { Remove-Item -Recurse -Force $art -ErrorAction SilentlyContinue }
     # The browser build: its own code is linted for its own target, then the folder that goes
     # online is built (packaging/out/web).
     cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_app -- -D warnings

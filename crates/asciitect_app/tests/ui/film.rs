@@ -17,8 +17,8 @@ use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 
 /// The document shown in both clips of the editor, and the animation of the second clip.
-const CAMPFIRE: &str = "../../docs/maquettes/site/campfire.asciitect";
-const ANIMATION: &str = "../../packaging/web-bench/animation.asciitect";
+const CAMPFIRE: &str = "../../packaging/site/art/campfire.asciitect";
+const ANIMATION: &str = "../../packaging/site/art/layers.asciitect";
 
 /// Milliseconds of simulated time per frame of the window, which steps at 60 frames a second.
 const STEP_MS: f64 = 1000.0 / 60.0;
