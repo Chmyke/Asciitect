@@ -52,8 +52,10 @@ export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** Fonts of the built-in library: the Import button comes after them and the Open button. */
+/** Fonts of the built-in library: the Open font button comes right after them. */
 const BUILT_IN_FONTS = 2;
+/** Whether a chooser's `accept` list offers every font the one Open font button takes. */
+const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 
 /**
  * The buttons of each window that has no key shortcut, by their place in the focus order.
@@ -67,10 +69,12 @@ const WINDOWS = {
   save: { Download: start(1), Cancel: end(0) },
   // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
   unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
-  // Stops: the built-in fonts, Open, Import, Export, (the settings of an import), Apply font, Cancel.
+  // Stops: the built-in fonts, Open font (greyed, hence skipped, while a font is read or converted),
+  // (the settings of an import), Export, Apply font, Cancel. Export is counted from the start: it is
+  // pressed only in a window that shows no import settings.
   fonts: {
-    'Import TTF / OTF': start(BUILT_IN_FONTS + 1),
-    'Export .asciifont': start(BUILT_IN_FONTS + 2),
+    'Open font': start(BUILT_IN_FONTS),
+    'Export .asciifont': start(BUILT_IN_FONTS + 1),
     'Apply font': end(1),
     Cancel: end(0),
   },
@@ -576,8 +580,8 @@ export async function fileScenarios(kit) {
     check('Escape closes it, and the pointer is still on the button (the hovered picture is back)', within(await still(b), hovered), 'the pointer rests on the Fonts button');
     await openFonts(b, plain, 'second time');
     const focus = focusIn(page, WINDOWS.fonts);
-    const chose = await page.choose(OUTLINE_FONT, () => focus.press('Import TTF / OTF', { focusLost: true }));
-    check('Import TTF / OTF opens the file chooser, for outline fonts', chose && /ttf/i.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
+    const chose = await page.choose(OUTLINE_FONT, () => focus.press('Open font', { focusLost: true }));
+    check('Open font opens the file chooser, for bitmap and outline fonts alike', chose && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
     const converted = await still(b, 1000, 60000);
     check('the font is converted (the picture comes to rest on a new window)', apart(converted, panel));
     await focus.press('Apply font');
@@ -721,28 +725,28 @@ export async function fileScenarios(kit) {
     await openFonts(b, plain, 'for the import');
     const focus = focusIn(page, WINDOWS.fonts);
     const before = await still(b);
-    // A refusal leaves the keyboard focus on the Import button (a conversion that follows takes it away).
+    // A refusal leaves the keyboard focus on the Open font button (a conversion that follows takes it away).
     padded(LIMIT + 1);
-    check('Import TTF / OTF opens the chooser for outline fonts', await page.choose(file, () => focus.press('Import TTF / OTF')) && /ttf/i.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
+    check('Open font opens the chooser, outline fonts included', await page.choose(file, () => focus.press('Open font')) && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
     const refused = await still(b);
     check('a font of 16 MiB and one byte is refused (the picture changes)', apart(refused, before));
     check('the page refused it before reading it (no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is the page's own, made before the file is read: the words are those of a file far
     // above any limit (the importer, which would read it, words its refusal differently).
     writeFileSync(file, Buffer.alloc(65 * 1024 * 1024));
-    check('the chooser opens again', await page.choose(file, () => focus.press('Import TTF / OTF')), String(page.chooser.length));
+    check('the chooser opens again', await page.choose(file, () => focus.press('Open font')), String(page.chooser.length));
     const refusedFar = await still(b);
     check('a font of 65 MiB gets the same words as one of 16 MiB and one byte (so the limit is 16 MiB, not 64)', within(refused, refusedFar) && within(refusedFar, refused));
     check('the page refused it before reading it too (still no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is not a broken import: the same font, whole, is converted.
     copyFileSync(OUTLINE_FONT, file);
-    check('the chooser opens a third time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
+    check('the chooser opens a third time', await page.choose(file, () => focus.press('Open font', { focusLost: true })), String(page.chooser.length));
     const converted = await still(b, 1000, 60000);
     check('the font itself is converted (the picture comes to rest on a new window)', apart(converted, refused) && apart(converted, before));
     check('the page read exactly that font (the counter sees reads)', JSON.stringify(await readOfFont()) === JSON.stringify([`arrayBuffer:${font.length}`]), JSON.stringify(await readOfFont()));
     // And at the limit exactly it is still taken.
     padded(LIMIT);
-    check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Import TTF / OTF', { focusLost: true })), String(page.chooser.length));
+    check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Open font', { focusLost: true })), String(page.chooser.length));
     const atLimit = await still(b, 1000, 60000);
     check('the same font padded to exactly 16 MiB is converted just the same', within(atLimit, converted) && within(converted, atLimit), 'same window, same name, same preview');
     check('the page read it whole, since it is not above the limit', (await readOfFont()).includes(`arrayBuffer:${LIMIT}`), JSON.stringify(await readOfFont()));

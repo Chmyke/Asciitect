@@ -178,7 +178,7 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     });
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Open .asciifont…").click();
+    window.get_by_label("Open font…").click();
     window.run();
     assert_eq!(
         window.state().editor.session.doc(),
@@ -460,7 +460,6 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
 #[derive(Default)]
 struct FontPicker {
     open: Option<std::path::PathBuf>,
-    import: Option<std::path::PathBuf>,
     save: Option<std::path::PathBuf>,
 }
 
@@ -477,9 +476,6 @@ impl asciitect_app::files::Picker for FontPicker {
     }
     fn open_font(&self) -> Option<std::path::PathBuf> {
         self.open.clone()
-    }
-    fn import_font(&self) -> Option<std::path::PathBuf> {
-        self.import.clone()
     }
     fn save_font(&self, _: &str) -> Option<std::path::PathBuf> {
         self.save.clone()
@@ -517,10 +513,10 @@ fn an_outline_font_chosen_on_the_disk_is_converted_in_the_panel() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../asciitect_io/assets/Abel-Regular.ttf");
     let mut window = font_panel(FontPicker {
-        import: Some(path),
+        open: Some(path),
         ..FontPicker::default()
     });
-    window.get_by_label("Import TTF / OTF…").click();
+    window.get_by_label("Open font…").click();
     window.run();
     window.get_by_label("Abel-Regular");
     window.get_by_label("248 glyphs · 8 × 16 pixels");
@@ -535,7 +531,7 @@ fn a_font_file_that_cannot_be_read_is_named_in_the_panel() {
         ..FontPicker::default()
     });
     let document = describe(&window.state().editor.session.doc().font);
-    window.get_by_label("Open .asciifont…").click();
+    window.get_by_label("Open font…").click();
     window.run();
     window.get_by_label_contains("gone.asciifont: ");
     assert!(

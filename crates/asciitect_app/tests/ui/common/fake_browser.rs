@@ -8,8 +8,8 @@ use asciitect_app::browser::{Arrival, Browser, FileKind, PickedFile, Requests};
 
 #[derive(Default)]
 pub struct FakeBrowser {
-    /// Every request for a file, with the limit it carried.
-    pub requests: RefCell<Vec<(FileKind, u64)>>,
+    /// Every request for a file: the kind of file asked for.
+    pub requests: RefCell<Vec<FileKind>>,
     /// The mailbox of the real browser layer too: one implementation of the contract.
     mailbox: RefCell<Requests>,
     /// Every download, in order: the name and the bytes.
@@ -57,8 +57,8 @@ impl FakeBrowser {
 }
 
 impl Browser for FakeBrowser {
-    fn request_file(&self, kind: FileKind, limit: u64) {
-        self.requests.borrow_mut().push((kind, limit));
+    fn request_file(&self, kind: FileKind) {
+        self.requests.borrow_mut().push(kind);
         // The contract of the interface: an answer to an earlier request is dropped.
         self.mailbox.borrow_mut().begin();
     }

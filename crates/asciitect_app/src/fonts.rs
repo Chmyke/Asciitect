@@ -9,14 +9,15 @@ use eframe::egui::{self, Ui, vec2};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::browser::FileKind;
 use crate::{
+    browser::is_outline_font,
     editor::Editor,
     glyphs::{self, GlyphSheet},
     work::{Pilot, Poll, Runner},
 };
 
 pub enum Request {
+    /// A font file of any kind: a bitmap font is read as it is, an outline font is converted.
     Open,
-    Import,
     Export,
 }
 
@@ -299,14 +300,14 @@ impl FontPanel {
         self.message = Some(message);
     }
 
-    /// A font file the browser handed over, read whole: previewed as `accept` does, and a file that
-    /// is not a font says why in the panel. A panel that was closed meanwhile drops it without a
-    /// word: the person left it, and the next `open` starts afresh.
-    pub fn arrived(&mut self, label: String, bytes: Vec<u8>, outline: bool) {
+    /// A font file called `name` the browser handed over, read whole: previewed as `accept` does,
+    /// and a file that is not a font says why in the panel. A panel that was closed meanwhile
+    /// drops it without a word: the person left it, and the next `open` starts afresh.
+    pub fn arrived(&mut self, name: &str, bytes: Vec<u8>) {
         if !self.is_open {
             return;
         }
-        if let Err(message) = self.accept(label, bytes, outline) {
+        if let Err(message) = self.accept(name, bytes) {
             self.error(message);
         }
     }
@@ -319,12 +320,18 @@ impl FontPanel {
         }
     }
 
-    /// Shows a font file that was read whole: the font itself for an `.asciifont`, the start of a
-    /// conversion with the panel's settings for an outline font. `label` names the preview. A
-    /// file that is not a font leaves the preview as it was. It does not look at whether the panel
-    /// is open: what comes from outside goes through `arrived`, which does.
-    pub fn accept(&mut self, label: String, bytes: Vec<u8>, outline: bool) -> Result<(), String> {
-        if outline {
+    /// Shows a font file called `name` that was read whole: the start of a conversion with the
+    /// panel's settings for an outline font (`is_outline_font`), the font itself otherwise. The
+    /// preview is named after the file, without its extension. A file that is not a font leaves
+    /// the preview as it was. It does not look at whether the panel is open: what comes from
+    /// outside goes through `arrived`, which does.
+    pub fn accept(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let label = std::path::Path::new(name)
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if is_outline_font(name) {
             self.import(label, Arc::from(bytes));
         } else {
             // Another font is picked: a reading still going on is given up.
@@ -353,21 +360,19 @@ impl FontPanel {
         Ok(())
     }
 
-    /// The buttons that open a font file, and the fonts kept on this computer when there are
-    /// any.
+    /// The button that opens a font file of any kind, and the fonts kept on this computer when
+    /// there are any. One font at a time: the button waits for a reading or a conversion to end.
     fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
         #[cfg(not(target_arch = "wasm32"))]
         self.library_controls(ui);
         ui.horizontal(|ui| {
-            if ui.button("Open .asciifont…").clicked() {
-                *request = Some(Request::Open);
-            }
             if ui
-                .add_enabled(!self.busy(), egui::Button::new("Import TTF / OTF…"))
+                .add_enabled(!self.busy(), egui::Button::new("Open font…"))
                 .clicked()
             {
-                *request = Some(Request::Import);
+                *request = Some(Request::Open);
             }
+            ui.weak(".asciifont, .ttf, .otf");
         });
     }
 
@@ -415,7 +420,7 @@ impl FontPanel {
                     }
                 });
             if let Some(path) = chosen
-                && let Err(error) = self.load(&path, false)
+                && let Err(error) = self.load(&path)
             {
                 self.error(error);
             }
@@ -481,26 +486,20 @@ impl FontPanel {
         self.library.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
-    pub fn load(&mut self, path: &std::path::Path, outline: bool) -> Result<(), String> {
-        let kind = if outline {
-            FileKind::OutlineFont
-        } else {
-            FileKind::Font
-        };
+    /// Previews the font file at `path`, as `accept` does with what the browser hands over.
+    pub fn load(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
         let bytes =
-            read_bounded(path, kind).map_err(|error| format!("{}: {error}", path.display()))?;
-        let label = path
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        self.accept(label, bytes, outline)
+            read_bounded(path, &name).map_err(|error| format!("{}: {error}", path.display()))?;
+        self.accept(&name, bytes)
     }
 }
 
+/// The bytes of the font file at `path`, called `name`, refused above the limit of its kind.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_bounded(path: &std::path::Path, kind: FileKind) -> Result<Vec<u8>, String> {
-    read_up_to(path, kind.limit())?.ok_or_else(|| kind.too_large())
+fn read_bounded(path: &std::path::Path, name: &str) -> Result<Vec<u8>, String> {
+    let kind = FileKind::Font;
+    read_up_to(path, kind.limit(name))?.ok_or_else(|| kind.too_large(name))
 }
 
 /// The bytes of the file at `path`, or `None` when it holds more than `limit`.
@@ -624,7 +623,7 @@ mod tests {
             preview: Some(font.clone()),
             ..Default::default()
         };
-        assert!(panel.load(&path, false).is_err());
+        assert!(panel.load(&path).is_err());
         assert_eq!(panel.preview, Some(font));
         assert_eq!(read_up_to(&path, 2), Ok(None));
         assert_eq!(
@@ -656,7 +655,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../asciitect_io/assets/Abel-Regular.ttf");
         let mut panel = FontPanel::default();
-        panel.load(&path, true).unwrap();
+        panel.load(&path).unwrap();
         assert!(panel.busy());
         assert!(panel.preview.is_none());
         panel.options.cell_w = 9;
@@ -684,7 +683,7 @@ mod tests {
         panel.set_pilot(Pilot::InFrame {
             budget: crate::work::FRAME_BUDGET,
         });
-        panel.load(&path, true).unwrap();
+        panel.load(&path).unwrap();
         assert!(panel.busy());
         assert!(panel.preview.is_none());
         panel.options.cell_w = 9;
@@ -855,7 +854,7 @@ mod tests {
         panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
         panel.options.cell_w = 9;
         panel.options.threshold = 100;
-        panel.accept("Abel".into(), abel().to_vec(), true).unwrap();
+        panel.accept("Abel.ttf", abel().to_vec()).unwrap();
         assert!(panel.busy());
         frames_until_idle(&mut panel, 1000);
         let expected = asciitect_io::import_ttf(&abel(), panel.options).unwrap();
@@ -870,6 +869,31 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_a_font_file_decides_whether_it_is_read_or_converted() {
+        let mut panel = FontPanel {
+            pilot: Pilot::InFrame { budget: u64::MAX },
+            ..Default::default()
+        };
+        panel.accept("Abel.OTF", abel().to_vec()).unwrap();
+        assert!(panel.job.is_some(), "an outline font is converted");
+        assert_eq!(panel.label, "Abel");
+        frames_until_idle(&mut panel, 1000);
+        let mut tiny = Font::new(2, 2).unwrap();
+        tiny.push(Some('#'), vec![true, false, false, true])
+            .unwrap();
+        let bytes = asciitect_io::write_font_file(&tiny).into_bytes();
+        panel.accept("tiny.asciifont", bytes).unwrap();
+        assert!(panel.job.is_none(), "a bitmap font is read as it is");
+        assert_eq!(panel.label, "tiny");
+        assert_eq!(panel.preview, Some(tiny.clone()));
+        // The name decides, not the content: an outline font named as a bitmap font is read as
+        // one, and refused.
+        assert!(panel.accept("Abel.asciifont", abel().to_vec()).is_err());
+        assert!(!panel.busy());
+        assert_eq!(panel.preview, Some(tiny));
+    }
+
+    #[test]
     fn bytes_that_are_not_a_font_give_the_message_the_desktop_gives_and_keep_the_preview() {
         let font = asciitect_io::default_font();
         let mut panel = FontPanel {
@@ -880,10 +904,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("junk.asciifont");
             std::fs::write(&path, junk).unwrap();
-            let from_disk = panel.load(&path, false).unwrap_err();
-            let from_bytes = panel
-                .accept("junk".into(), junk.to_vec(), false)
-                .unwrap_err();
+            let from_disk = panel.load(&path).unwrap_err();
+            let from_bytes = panel.accept("junk.asciifont", junk.to_vec()).unwrap_err();
             assert_eq!(from_bytes, from_disk);
             assert_eq!(panel.preview, Some(font.clone()));
         }
@@ -898,8 +920,8 @@ mod tests {
             ..Default::default()
         };
         assert!(!panel.is_open);
-        panel.arrived("Abel".into(), abel().to_vec(), true);
-        panel.arrived("junk".into(), b"not a font".to_vec(), false);
+        panel.arrived("Abel.ttf", abel().to_vec());
+        panel.arrived("junk.asciifont", b"not a font".to_vec());
         panel.arrival_failed("huge.ttf: Font file exceeds the 16 MiB limit.".into());
         assert!(!panel.busy(), "no conversion was started");
         assert_eq!(panel.preview, Some(font.clone()));
@@ -912,14 +934,14 @@ mod tests {
             panel.message.as_deref(),
             Some("huge.ttf: Font file exceeds the 16 MiB limit.")
         );
-        panel.arrived("junk".into(), b"not a font".to_vec(), false);
+        panel.arrived("junk.asciifont", b"not a font".to_vec());
         assert_eq!(
             panel.preview,
             Some(font),
             "a file that is no font changes nothing"
         );
         assert!(panel.message.is_some());
-        panel.arrived("Abel".into(), abel().to_vec(), true);
+        panel.arrived("Abel.ttf", abel().to_vec());
         assert!(panel.busy());
         assert_eq!(panel.label, "Abel");
     }
@@ -937,18 +959,18 @@ mod tests {
             pilot: Pilot::InFrame { budget: 1 },
             ..Default::default()
         };
-        panel.accept("large".into(), large.clone(), false).unwrap();
+        panel.accept("large.asciifont", large.clone()).unwrap();
         assert!(
             panel.reading.is_some(),
             "a large font is read a slice at a time"
         );
         assert!(
             panel
-                .accept("junk".into(), b"not a font".to_vec(), false)
+                .accept("junk.asciifont", b"not a font".to_vec())
                 .is_err()
         );
         assert!(panel.reading.is_none(), "the earlier reading is given up");
-        panel.accept("large".into(), large, false).unwrap();
+        panel.accept("large.asciifont", large).unwrap();
         panel.import("Abel".into(), abel());
         assert!(panel.reading.is_none(), "a conversion replaces it");
     }

@@ -4,7 +4,7 @@
 use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::browser::{Arrival, Browser, FileKind, MAX_FILE_BYTES};
+use asciitect_app::browser::{Arrival, Browser, FileKind};
 use asciitect_app::editor::Editor;
 use asciitect_app::preferences::{self, Preferences};
 use eframe::egui::{self, accesskit::Role};
@@ -246,9 +246,9 @@ fn a_floating_selection_makes_the_browser_warn_even_on_a_saved_drawing() {
 #[test]
 fn a_new_request_drops_an_arrival_nobody_took() {
     let browser = FakeBrowser::new();
-    browser.request_file(FileKind::Project, MAX_FILE_BYTES);
+    browser.request_file(FileKind::Project);
     browser.deliver_file("slow.asciitect", "old");
-    browser.request_file(FileKind::Project, MAX_FILE_BYTES);
+    browser.request_file(FileKind::Project);
     assert_eq!(browser.take_arrival(), None, "the slow answer is gone");
     browser.deliver_file("fresh.asciitect", "new");
     match browser.take_arrival() {

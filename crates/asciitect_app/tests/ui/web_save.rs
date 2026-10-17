@@ -261,7 +261,7 @@ fn save_and_continue_goes_through_the_same_window_and_then_goes_on() {
     enter(&mut window);
     assert_eq!(browser.download_names(), ["kept.asciitect"]);
     assert_eq!(browser.requests.borrow().len(), 1);
-    assert_eq!(browser.requests.borrow()[0].0, FileKind::Project);
+    assert_eq!(browser.requests.borrow()[0], FileKind::Project);
     // The same for a new document.
     click(&mut window, 3, 3);
     window.state_mut().perform(Action::New);
