@@ -235,6 +235,31 @@ fn closing_without_saving_removes_the_backup() {
 }
 
 #[test]
+fn a_panic_of_the_window_keeps_the_unsaved_work_for_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut window = backed_up_window(dir.path());
+    click(&mut window, 2, 2);
+    past_the_interval_until(&mut window, "the backup", |_| files(dir.path()).len() == 1);
+    let backup = Recovery::new(dir.path()).list().remove(0);
+    let bytes = std::fs::read(&backup).unwrap();
+    let lock = backup.with_extension("lock");
+    assert!(lock.exists());
+    // The window dies the way `eframe::run_native` ends in the program: the panic unwinds and
+    // the app, with its `Autosave`, is dropped on the way (see `failure`).
+    let app = std::mem::replace(window.state_mut(), App::new());
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _app = app;
+        panic!("simulated crash of the window");
+    }));
+    assert!(panic.is_err());
+    assert_eq!(std::fs::read(&backup).unwrap(), bytes);
+    assert!(lock.exists(), "the lock of a kept backup stays");
+    // The next launch offers it.
+    let next = window_of(App::new().with_recovery(dir.path().to_owned()));
+    assert!(matches!(next.state().dialog, Some(Dialog::Recover(_))));
+}
+
+#[test]
 fn a_failed_backup_stays_in_the_status_bar() {
     let dir = tempfile::tempdir().unwrap();
     let not_a_folder = dir.path().join("recovery");
