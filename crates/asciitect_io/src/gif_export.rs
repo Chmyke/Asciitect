@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use asciitect_core::Document;
-use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, render_frame};
+use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
 
 use crate::job::{Job, Progress, Step};
 
@@ -61,6 +61,8 @@ pub enum GifError {
     TooManyColors { transparent: bool },
     /// The file would exceed `MAX_GIF_BYTES`.
     FileTooLarge,
+    /// The system could not provide the memory for an image of the animation.
+    OutOfMemory,
     /// A file to play holds more than `MAX_GIF_BYTES`.
     PlaybackTooLarge,
     /// A file to play has an empty image, or one of more than `MAX_GIF_PIXELS`.
@@ -81,7 +83,10 @@ pub enum GifError {
 
 impl fmt::Display for GifError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("GIF: ")?;
+        // The sentence of `OutOfMemory` names the GIF itself: it needs no label in front.
+        if !matches!(self, Self::OutOfMemory) {
+            f.write_str("GIF: ")?;
+        }
         match self {
             Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
             Self::TooLarge => write!(f, "image too large; reduce the scale or canvas size"),
@@ -94,6 +99,7 @@ impl fmt::Display for GifError {
                 "too many colors for exact export: at most 256 colors per image"
             ),
             Self::FileTooLarge => write!(f, "file too large; reduce the scale or animation length"),
+            Self::OutOfMemory => write!(f, "Not enough memory for this GIF: try a smaller scale."),
             Self::PlaybackTooLarge => write!(f, "file too large"),
             Self::PlaybackSize => write!(f, "image too large or empty"),
             Self::NoImages => write!(f, "animation has no images"),
@@ -382,7 +388,16 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
 }
 
 fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
-    render_frame(doc, index, 1).map_err(|_| GifError::Internal("could not render frame"))
+    render_frame(doc, index, 1).map_err(render_error)
+}
+
+/// A frame that cannot be allocated is the user's to solve; any other failure of a frame the
+/// export itself sized is a defect.
+fn render_error(error: RenderError) -> GifError {
+    match error {
+        RenderError::OutOfMemory => GifError::OutOfMemory,
+        _ => GifError::Internal("could not render frame"),
+    }
 }
 
 struct BoundedWriter {
@@ -399,5 +414,39 @@ impl Write for BoundedWriter {
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_that_cannot_be_allocated_says_so_and_any_other_render_failure_is_a_defect() {
+        assert_eq!(
+            render_error(RenderError::OutOfMemory),
+            GifError::OutOfMemory
+        );
+        for other in [
+            RenderError::NoSuchFrame,
+            RenderError::BadScale,
+            RenderError::OutsideCanvas,
+            RenderError::Empty,
+            RenderError::TooLarge,
+        ] {
+            assert_eq!(
+                render_error(other),
+                GifError::Internal("could not render frame"),
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn running_out_of_memory_is_a_whole_sentence_that_says_what_to_change() {
+        assert_eq!(
+            GifError::OutOfMemory.to_string(),
+            "Not enough memory for this GIF: try a smaller scale."
+        );
     }
 }
