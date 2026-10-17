@@ -208,7 +208,8 @@ impl ProjectRead {
                         cels,
                         ..
                     } = *cels;
-                    return Document::from_parts(DocumentParts {
+                    // Every cell was checked as it was read.
+                    return Document::from_checked_cells(DocumentParts {
                         cols: start.cols,
                         rows: start.rows,
                         palette: start.palette,

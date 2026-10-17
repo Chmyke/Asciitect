@@ -247,21 +247,27 @@ impl History {
 
     /// Applies `group` last-edit-first; returns the closed group that reverses it, if any of
     /// it applied, and what to redraw.
+    ///
+    /// Recorded inverses were produced by `apply`, so they fit the state they restore. When one
+    /// no longer applies, the document was changed behind the history's back (a bug, but one a
+    /// release build must survive without a panic or a half-trusted step): the rest of the
+    /// group is still applied, then every step is forgotten and the whole canvas is to redraw.
     fn replay(&mut self, group: Group, doc: &mut Document) -> (Option<Group>, Dirty) {
         let mut dirty = Dirty::None;
         let mut reverse = Vec::with_capacity(group.operations.len());
+        let mut broken = false;
         for op in group.operations.into_iter().rev() {
-            // Recorded inverses were produced by `apply`, so they fit the state they restore.
-            // A failure here is a broken invariant: loud in development, skipped in release.
             match apply_owned(doc, op) {
                 Ok(applied) => {
                     dirty = dirty.union(applied.dirty);
                     reverse.push(applied.inverse);
                 }
-                Err(error) => {
-                    debug_assert!(false, "recorded inverse no longer applies: {error}");
-                }
+                Err(_) => broken = true,
             }
+        }
+        if broken {
+            self.forget_every_step();
+            return (None, Dirty::All);
         }
         if reverse.is_empty() {
             return (None, dirty);
@@ -270,6 +276,17 @@ impl History {
         reversed.home = group.home;
         self.state = group.state;
         (Some(reversed), dirty)
+    }
+
+    /// Empties the undo and redo steps and the open group; the drawing is then in a state of its
+    /// own, which no step leads to and no saved state matches.
+    fn forget_every_step(&mut self) {
+        self.undo = VecDeque::new();
+        self.redo = VecDeque::new();
+        self.open = None;
+        self.kept = 0;
+        self.next_state += 1;
+        self.state = self.next_state;
     }
 }
 
@@ -527,14 +544,88 @@ mod tests {
         assert_eq!(doc, full);
     }
 
-    #[cfg(debug_assertions)]
+    /// Crops the canvas to its first `cols` columns without the history knowing: the steps that
+    /// wrote further right no longer fit what the document holds.
+    fn crop_outside_the_history(doc: &mut Document, cols: u32) {
+        let old = doc.cel(0, 0).unwrap();
+        let mut grid = crate::Grid::new(cols, 1);
+        for x in 0..cols as i32 {
+            grid.set(x, 0, old.get(x, 0).unwrap());
+        }
+        let cropped = Op::ReplaceCanvas {
+            cols,
+            rows: 1,
+            cels: vec![grid],
+        };
+        apply_owned(doc, cropped).unwrap();
+    }
+
+    fn assert_history_is_empty(history: &History) {
+        assert!(!history.can_undo());
+        assert!(!history.can_redo());
+        assert_eq!(history.kept, 0);
+        assert!(history.open.is_none());
+    }
+
     #[test]
-    #[should_panic(expected = "recorded inverse no longer applies: cell outside the canvas")]
-    fn undoing_on_a_document_the_inverse_does_not_fit_is_loud_in_development() {
+    fn an_inverse_that_no_longer_applies_empties_the_history() {
+        let mut doc = doc();
         let mut history = History::new();
-        history.apply(&mut doc(), &put(2)).unwrap();
-        let mut narrow = Document::new(1, 1, doc().font).unwrap();
-        history.undo(&mut narrow);
+        history.apply(&mut doc, &put(2)).unwrap();
+        crop_outside_the_history(&mut doc, 1);
+        let before = history.state_id();
+
+        // The same in development and in release: no panic, and no step left to trust.
+        assert_eq!(history.undo(&mut doc), Dirty::All);
+        assert_history_is_empty(&history);
+        assert_eq!(doc.validate(), Ok(()));
+        assert_ne!(history.state_id(), before, "the drawing is in a new state");
+        assert_eq!(history.undo(&mut doc), Dirty::None);
+        assert_eq!(history.redo(&mut doc), Dirty::None);
+    }
+
+    #[test]
+    fn a_redo_that_no_longer_applies_empties_the_history_too() {
+        let mut doc = doc();
+        let mut history = History::new();
+        history.apply(&mut doc, &put(0)).unwrap();
+        history.apply(&mut doc, &put(2)).unwrap();
+        history.undo(&mut doc);
+        history.undo(&mut doc);
+        assert!(history.can_redo());
+        crop_outside_the_history(&mut doc, 2);
+        // The first step to redo still fits; the second no longer does.
+        assert_ne!(history.redo(&mut doc), Dirty::All);
+        assert!(history.can_undo() && history.can_redo());
+        assert_eq!(history.redo(&mut doc), Dirty::All);
+        assert_history_is_empty(&history);
+        assert_eq!(doc.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_broken_step_takes_the_older_steps_with_it_and_its_group_is_still_finished() {
+        let mut doc = doc();
+        let mut history = History::new();
+        history.apply(&mut doc, &put(0)).unwrap();
+        history.begin_group();
+        history.apply(&mut doc, &put(1)).unwrap();
+        history.apply(&mut doc, &put(2)).unwrap();
+        history.end_group();
+        crop_outside_the_history(&mut doc, 2);
+
+        // The group is undone last-edit-first: the write at x = 2 no longer fits, the one at
+        // x = 1 still does. The older step is forgotten, not undone.
+        assert_eq!(history.undo(&mut doc), Dirty::All);
+        assert_history_is_empty(&history);
+        let grid = doc.cel(0, 0).unwrap();
+        assert!(
+            grid.get(0, 0).unwrap().ink.is_some(),
+            "the older step stays"
+        );
+        assert!(
+            grid.get(1, 0).unwrap().ink.is_none(),
+            "the group was finished"
+        );
     }
 
     #[test]
