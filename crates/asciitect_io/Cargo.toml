@@ -21,3 +21,8 @@ ttf-parser = { version = "=0.25.1", default-features = false, features = ["std"]
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 font8x8 = "0.3.1"
 tempfile = "3"
+
+[[example]]
+name = "gen_library"
+path = "examples/gen_library/main.rs"
+test = true

@@ -9,3 +9,8 @@ packaging/THIRD-PARTY-NOTICES.txt text eol=lf
 *.gif binary
 *.ico binary
 *.patch text eol=lf
+*.bdf text eol=lf
+*.hex text eol=lf
+*.otb binary
+crates/asciitect_io/assets/library/NOTICES.txt text eol=lf
+crates/asciitect_io/assets/library-src/*/LICENSE text eol=lf
