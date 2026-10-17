@@ -1,16 +1,18 @@
 //! Browser build only: the real browser behind the `Browser` interface. A hidden file input
 //! for each request for a file, a Blob and a clicked link for downloads, `localStorage` for the
-//! settings, and a `beforeunload` listener for the warning before leaving. It also puts the
-//! allocator that tells the page when memory is refused in front of the program's. It only
-//! relays: the rules (what a file may be, how big, what a name is, which answer to a request is
-//! kept, how a refusal reads) live in `browser.rs` and the code around it, which the desktop
-//! tests replay.
+//! settings, a `beforeunload` listener for the warning before leaving, and the page's own
+//! backup object (`window.asciitectBackups`, IndexedDB and Web Locks in `index.html`) for the
+//! backup copy of the drawing. It also puts the allocator that tells the page when memory is
+//! refused in front of the program's. It only relays: the rules (what a file may be, how big,
+//! what a name is, which answer to a request is kept, how a refusal reads, when a copy is made
+//! and when it goes) live in `browser.rs` and the code around it, which the desktop tests
+//! replay.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use eframe::egui;
-use js_sys::{Array, Uint8Array};
+use js_sys::{Array, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure, prelude::wasm_bindgen};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
@@ -29,12 +31,71 @@ const PREFERENCES_KEY: &str = "asciitect-preferences";
 /// How long a download's address stays valid before the page lets go of it, in milliseconds.
 const DOWNLOAD_ADDRESS_LIFETIME: i32 = 60_000;
 
+/// The name of the page's backup object on the window.
+const BACKUPS_KEY: &str = "asciitectBackups";
+
+/// Why there is no copy when the page's backup object is missing or fails: the words the page
+/// itself uses for a browser that keeps none.
+const NO_BACKUP: &str = "this browser keeps no backup";
+
 #[wasm_bindgen]
 extern "C" {
     /// The page's `asciitectOutOfMemory()`: it notes that the browser refused the program some
     /// memory. The page defines it before it loads the program, and the call allocates nothing.
     #[wasm_bindgen(js_name = asciitectOutOfMemory)]
     fn page_out_of_memory();
+
+    /// The page's `window.asciitectBackups`, ready before the program is loaded: where the
+    /// browser's backup copies are kept (see `index.html`). Every call is `catch`: a JavaScript
+    /// error is an `Err` here, never a trap of the program.
+    type PageBackups;
+
+    #[wasm_bindgen(method, getter, catch)]
+    fn earlier(this: &PageBackups) -> Result<Array, JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = text)]
+    fn text_of(this: &PageBackups, id: &str) -> Result<Option<String>, JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn store(this: &PageBackups, text: &str) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn adopt(this: &PageBackups, id: &str) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = drop)]
+    fn remove(this: &PageBackups) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn discard(this: &PageBackups, ids: &Array) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch)]
+    fn problem(this: &PageBackups) -> Result<Option<String>, JsValue>;
+}
+
+/// The page's backup object, or `None` when the window has none.
+fn page_backups(window: &web_sys::Window) -> Option<PageBackups> {
+    let object = Reflect::get(window.as_ref(), &JsValue::from_str(BACKUPS_KEY)).ok()?;
+    object.is_object().then(|| object.unchecked_into())
+}
+
+/// The copies the page found when it opened, as it lists them: the oldest first. A copy the page
+/// describes in a way that cannot be read is left out; so is the whole list when it cannot be
+/// read at all.
+fn earlier_of(page: &PageBackups) -> Vec<EarlierBackup> {
+    let Ok(list) = page.earlier() else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|copy| {
+            let id = Reflect::get(&copy, &JsValue::from_str("id"))
+                .ok()?
+                .as_string()?;
+            let saved_at = Reflect::get(&copy, &JsValue::from_str("savedAt"))
+                .ok()?
+                .as_f64()?;
+            Some(EarlierBackup { id, saved_at })
+        })
+        .collect()
 }
 
 /// Every allocation of the program goes through it. A refusal is not always fatal (a careful
@@ -56,6 +117,10 @@ pub struct WebBrowser {
     chooser: RefCell<Option<HtmlInputElement>>,
     /// Whether leaving the page must ask first.
     warn: Rc<Cell<bool>>,
+    /// The page's backup object; `None` when it has none.
+    backups: Option<PageBackups>,
+    /// The copies that tabs now gone left, read once, when the page opened.
+    earlier: Vec<EarlierBackup>,
 }
 
 impl WebBrowser {
@@ -70,10 +135,14 @@ impl WebBrowser {
         let on_leave = {
             let (warn, body) = (warn.clone(), body.clone());
             Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+                // Nothing to warn about: the page is left without a look at the document.
+                if !warn.get() {
+                    return;
+                }
                 // Only a running page has a drawing to lose: once it has stopped, what it held is
-                // gone, and asking would only get in the way of Reload.
-                let running = body.get_attribute("data-state").as_deref() == Some("running");
-                if !(warn.get() && running) {
+                // gone (or offered again from its backup), and asking would only get in the way
+                // of Reload.
+                if body.get_attribute("data-state").as_deref() != Some("running") {
                     return;
                 }
                 event.prevent_default();
@@ -86,6 +155,8 @@ impl WebBrowser {
             .add_event_listener_with_callback("beforeunload", on_leave.as_ref().unchecked_ref())?;
         on_leave.forget();
 
+        let backups = page_backups(&window);
+        let earlier = backups.as_ref().map(earlier_of).unwrap_or_default();
         Ok(Self {
             document,
             body,
@@ -93,7 +164,17 @@ impl WebBrowser {
             requests: Rc::new(RefCell::new(Requests::default())),
             chooser: RefCell::new(None),
             warn,
+            backups,
+            earlier,
         })
+    }
+
+    /// Calls the page's backup object, if there is one. A JavaScript error is logged and goes
+    /// no further: a backup that fails never stops the drawing.
+    fn relay(&self, what: &str, call: impl FnOnce(&PageBackups) -> Result<(), JsValue>) {
+        if let Some(Err(error)) = self.backups.as_ref().map(call) {
+            log::warn!("The page could not {what}: {error:?}");
+        }
     }
 
     /// Puts a hidden file input for `kind` in the page and opens its chooser. Whatever it answers
@@ -234,25 +315,45 @@ impl Browser for WebBrowser {
         self.warn.set(warn);
     }
 
-    // The backup copy has no storage yet: these seven do nothing until the page keeps one.
+    // The backup copy is the page's object; these seven relay to it. The copies of tabs now gone
+    // were read when the page opened, oldest first as the page lists them.
 
     fn earlier_backups(&self) -> Vec<EarlierBackup> {
-        Vec::new()
+        self.earlier.clone()
     }
 
-    fn earlier_backup_text(&self, _id: &str) -> Option<String> {
-        None
+    fn earlier_backup_text(&self, id: &str) -> Option<String> {
+        self.backups.as_ref()?.text_of(id).ok().flatten()
     }
 
-    fn store_backup(&self, _text: &str) {}
+    fn store_backup(&self, text: &str) {
+        self.relay("keep a backup", |page| page.store(text));
+    }
 
-    fn adopt_backup(&self, _id: &str) {}
+    fn adopt_backup(&self, id: &str) {
+        self.relay("take an earlier backup", |page| page.adopt(id));
+    }
 
-    fn drop_backup(&self) {}
+    fn drop_backup(&self) {
+        self.relay("remove its backup", PageBackups::remove);
+    }
 
-    fn discard_backups(&self, _ids: &[String]) {}
+    fn discard_backups(&self, ids: &[String]) {
+        let list = Array::new();
+        for id in ids {
+            list.push(&JsValue::from_str(id));
+        }
+        self.relay("discard backups", |page| page.discard(&list));
+    }
 
     fn backup_problem(&self) -> Option<String> {
-        None
+        // A page without the object, or one that fails to answer, keeps no backup as far as the
+        // program can tell.
+        match &self.backups {
+            Some(page) => page
+                .problem()
+                .unwrap_or_else(|_| Some(NO_BACKUP.to_owned())),
+            None => Some(NO_BACKUP.to_owned()),
+        }
     }
 }

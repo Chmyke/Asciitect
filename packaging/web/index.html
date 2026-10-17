@@ -35,6 +35,9 @@
     /* The stop panel serves two states. It says why first (stopped, or out of memory), then what it costs. */
     #stopped .why-memory, body[data-state="out-of-memory"] #stopped .why-stopped { display: none; }
     body[data-state="out-of-memory"] #stopped .why-memory { display: inline; }
+    /* And what it costs: stop() sets data-backup="kept" when the page holds a copy of the drawing. */
+    #stopped .costs-kept, body[data-backup="kept"] #stopped .costs-lost { display: none; }
+    body[data-backup="kept"] #stopped .costs-kept { display: inline; }
   </style>
   <noscript>
     <style>
@@ -58,7 +61,7 @@
     <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
   <div id="stopped" class="panel">
-    <div><span class="why-stopped" data-i18n="screen.stopped">Asciitect stopped.</span><span class="why-memory" data-i18n="screen.memory">Asciitect ran out of memory: this drawing is too big for the browser.</span> <span data-i18n="screen.lost">Unsaved changes are lost.</span></div>
+    <div><span class="why-stopped" data-i18n="screen.stopped">Asciitect stopped.</span><span class="why-memory" data-i18n="screen.memory">Asciitect ran out of memory: this drawing is too big for the browser.</span> <span class="costs-lost" data-i18n="screen.lost">Unsaved changes are lost.</span><span class="costs-kept" data-i18n="screen.kept">Reload: your drawing will be offered from its last backup.</span></div>
     <button type="button" class="reload" data-i18n="screen.reload">Reload</button>
     <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
@@ -76,6 +79,7 @@
       "screen.stopped": "Asciitect stopped.",
       "screen.memory": "Asciitect ran out of memory: this drawing is too big for the browser.",
       "screen.lost": "Unsaved changes are lost.",
+      "screen.kept": "Reload: your drawing will be offered from its last backup.",
       "screen.failed": "Asciitect could not be loaded. Check your connection, then reload.",
       "screen.reload": "Reload",
       "screen.download": "Download the desktop app →"
@@ -87,6 +91,7 @@
       "screen.stopped": "Asciitect s'est arrêté.",
       "screen.memory": "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur.",
       "screen.lost": "Les modifications non enregistrées sont perdues.",
+      "screen.kept": "Rechargez : votre dessin vous sera proposé depuis sa dernière copie de secours.",
       "screen.failed": "Asciitect n'a pas pu se charger. Vérifiez votre connexion, puis rechargez.",
       "screen.reload": "Recharger",
       "screen.download": "Télécharger l'application de bureau →"
@@ -110,15 +115,146 @@
     let memoryShort = false;
     window.asciitectOutOfMemory = () => { memoryShort = true; };
     // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
-    // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.
-    const stop = () => { document.body.dataset.state = memoryShort ? 'out-of-memory' : 'stopped'; };
+    // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too. A panic does
+    // reach the hook, which shows the stop panel first and then aborts: that trap lands here as well, and the
+    // panel the program chose stays (memory may have been refused before, but this stop is not about it).
+    // What the stop costs is told here in both cases: the drawing is offered again if the page holds a copy of it.
+    const stop = () => {
+      const state = document.body.dataset.state;
+      if (state !== 'stopped' && state !== 'out-of-memory') document.body.dataset.state = memoryShort ? 'out-of-memory' : 'stopped';
+      document.body.dataset.backup = window.asciitectBackups?.holds ? 'kept' : 'lost';
+    };
     addEventListener('error', (event) => { if (hasWebAssembly && event.error instanceof WebAssembly.RuntimeError) stop(); });
     addEventListener('unhandledrejection', (event) => { if (hasWebAssembly && event.reason instanceof WebAssembly.RuntimeError) stop(); });
+    // ---- The browser's backup copy of the drawing -------------------------------------------------------------
+    // The program decides when a copy is made and when it goes (the rules are Rust, in browser/backup.rs);
+    // the page only keeps it. IndexedDB holds the copies (localStorage stops at about 5 MB, shared with the whole
+    // site, and an animation goes over that). A Web Lock named after each tab tells which copies belong to a tab
+    // that is still alive: the tab holds its lock for as long as it lives, and the browser releases it when the
+    // tab dies, a crash included. A tab in the background that draws no frame is alive, and keeps its lock.
+    // The program finds this object as window.asciitectBackups and reads `earlier` once, when it starts:
+    //   earlier   the copies that tabs now gone left, { id, savedAt }, from the oldest to the most recent
+    //   text(id)  the text of one of them; undefined once it was taken or discarded
+    //   store(text), adopt(id), drop(), discard(ids)   keep the tab's copy, take an earlier one as the tab's own,
+    //             remove the tab's copy, delete earlier ones; each starts at once and ends later
+    //   problem() why the last copy could not be kept (words that follow "Automatic backup failed: "), or null
+    //   holds     whether a copy of this tab is kept (the stop panel says so)
+    const BACKUP_DATABASE = 'asciitect';
+    const BACKUP_STORE = 'backups';
+    const BACKUP_LOCK = 'asciitect-backup:';
+    // The longest the page waits for the storage of the browser: the program starts without a backup rather than late.
+    const BACKUP_OPEN_LIMIT = 2000;
+    const NO_BACKUP = 'this browser keeps no backup';
+    const NO_ROOM = 'the browser has no room left for it';
+    const REFUSED = 'the browser refused it';
+
+    /** The backup object of a browser that cannot keep one: it offers nothing and does nothing. */
+    const keepsNoBackup = () => ({
+      earlier: [], text: () => undefined, store() {}, adopt() {}, drop() {}, discard() {}, problem: () => NO_BACKUP, holds: false,
+    });
+    /** The result of an IndexedDB request, as a promise. */
+    const answer = (request) => new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const refusal = (error) => (error?.name === 'QuotaExceededError' ? NO_ROOM : REFUSED);
+    const warnAbout = (what) => (error) => console.warn(`Asciitect could not ${what}:`, error);
+
+    /** Opens the storage, takes the lock of this tab and finds the copies left behind; null where the browser has no such storage. */
+    async function openStorage() {
+      if (!globalThis.indexedDB || !navigator.locks) return null;
+      const id = crypto.randomUUID();
+      const opening = indexedDB.open(BACKUP_DATABASE, 1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore(BACKUP_STORE, { keyPath: 'id' });
+      const db = await answer(opening);
+      // This tab's lock comes before its first copy, so that no other tab ever sees a copy of this one without its lock.
+      await new Promise((held, failed) => {
+        navigator.locks.request(BACKUP_LOCK + id, () => { held(); return new Promise(() => {}); }).catch(failed);
+      });
+      // The copies are listed before the locks are looked at: a tab that starts in between takes its lock first,
+      // so a copy listed here whose lock is not held belongs to a tab that is gone.
+      const found = await answer(db.transaction(BACKUP_STORE).objectStore(BACKUP_STORE).getAll());
+      const alive = new Set((await navigator.locks.query()).held.map((lock) => lock.name));
+      const left = found.filter((copy) => !alive.has(BACKUP_LOCK + copy.id)).sort((a, b) => a.savedAt - b.savedAt);
+      const texts = new Map(left.map((copy) => [copy.id, copy.text]));
+      const earlier = left.map((copy) => ({ id: copy.id, savedAt: copy.savedAt }));
+      const forget = (ids) => {
+        for (const gone of ids) texts.delete(gone);
+        earlier.splice(0, earlier.length, ...earlier.filter((copy) => !ids.includes(copy.id)));
+      };
+      /** One write transaction, started now (those of a store end in the order they began); settles once it is committed. */
+      const write = (change) => new Promise((committed, failed) => {
+        let transaction;
+        try {
+          transaction = db.transaction(BACKUP_STORE, 'readwrite');
+          transaction.oncomplete = committed;
+          transaction.onabort = () => failed(transaction.error);
+          change(transaction.objectStore(BACKUP_STORE));
+        } catch (error) {
+          failed(error);
+          try { transaction?.abort(); } catch { /* it has ended already */ }
+        }
+      });
+      let problem = null;
+      // Every write that sets what the copy is gets a number: only the latest tells, an older one that is
+      // settled late (a store, then a drop) does not.
+      let latest = 0;
+      const kept = (mine) => () => { if (mine === latest) { problem = null; backups.holds = true; } };
+      const refused = (mine) => (error) => { if (mine === latest) problem = refusal(error); };
+      const backups = {
+        earlier,
+        holds: false,
+        text: (copyId) => texts.get(copyId),
+        problem: () => problem,
+        store(text) {
+          const mine = ++latest;
+          write((copies) => copies.put({ id, savedAt: Date.now(), text })).then(kept(mine), refused(mine));
+        },
+        adopt(copyId) {
+          const text = texts.get(copyId);
+          if (text === undefined) return;
+          const mine = ++latest;
+          // One transaction: the work is never without a copy.
+          write((copies) => { copies.put({ id, savedAt: Date.now(), text }); copies.delete(copyId); })
+            .then(() => { forget([copyId]); kept(mine)(); }, refused(mine));
+        },
+        drop() {
+          ++latest;
+          problem = null;
+          backups.holds = false;
+          write((copies) => copies.delete(id)).catch(warnAbout('remove its backup'));
+        },
+        discard(ids) {
+          // Only copies that were offered: never this tab's own, never the copy of a live tab.
+          const offered = Array.from(ids).filter((copyId) => texts.has(copyId));
+          if (offered.length === 0) return;
+          write((copies) => offered.forEach((copyId) => copies.delete(copyId))).then(() => forget(offered), warnAbout('discard its backups'));
+        },
+      };
+      return backups;
+    }
+
+    // Never throws, and gives up after BACKUP_OPEN_LIMIT: this browser then keeps no backup, as far as the page goes.
+    async function openBackups() {
+      let timer;
+      const late = new Promise((resolve) => { timer = setTimeout(resolve, BACKUP_OPEN_LIMIT, null); });
+      try {
+        return (await Promise.race([openStorage(), late])) ?? keepsNoBackup();
+      } catch (error) {
+        console.warn('Asciitect could not open the storage of its backups:', error);
+        return keepsNoBackup();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     // Only the loading state gives way: the program may already have said what it is (WebGL 2 missing: unsupported).
     const giveUp = (state) => { if (document.body.dataset.state === 'loading') document.body.dataset.state = state; };
     if (!hasWebAssembly) {
       giveUp('unsupported');
     } else {
+      // Ready before the program starts: it reads the copies that tabs now gone left when it begins.
+      window.asciitectBackups = await openBackups();
       try {
         // Imported here, not at the top: a script that cannot be loaded must end in the catch below,
         // not leave the page on "Loading Asciitect..." because the module never ran.

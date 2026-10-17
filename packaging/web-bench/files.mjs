@@ -1,5 +1,6 @@
 // The scenarios of the bench that open, save and export files in the page.
-// bench.mjs calls fileScenarios() with its own helpers; nothing here runs on import.
+// bench.mjs calls fileScenarios() with its own helpers; nothing here runs on import. It hands back the
+// observed page, the focus tracker and the pictures to backup.mjs, which presses the same buttons.
 //
 // What is read, and how: the same rules as bench.mjs (the tab title, the picture, the console, the
 // page's own state) plus what the browser itself reports: the files it downloaded (Browser.download*
@@ -69,6 +70,10 @@ const WINDOWS = {
   save: { Download: start(1), Cancel: end(0) },
   // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
   unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
+  // The offer of the backup copies the browser kept. Stops: Recover, Discard backups, Later.
+  recover: { Recover: start(0), 'Discard backups': start(1), Later: end(0) },
+  // Its second step, which asks before the copies are deleted. Stops: Discard backups, Back.
+  confirm: { 'Discard backups': start(0), Back: end(0) },
   // Stops: the built-in fonts, Open font (greyed, hence skipped, while a font is read or converted),
   // (the settings of an import), Export, Apply font, Cancel. Export is counted from the start: it is
   // pressed only in a window that shows no import settings.
@@ -785,4 +790,7 @@ export async function fileScenarios(kit) {
     if (file) ran('asciitect-cli check accepts the downloaded file', run('check', file));
     silent(b);
   });
+
+  // What backup.mjs takes from here: the same observed page, the same tables of buttons, the same pictures.
+  return { WINDOWS, prepare, focusIn, still, seen, apart, within, park, ctrl, enter, silent };
 }

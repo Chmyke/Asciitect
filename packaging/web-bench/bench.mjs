@@ -7,11 +7,13 @@
 // the picture; and what the browser itself reports (files downloaded, file chooser, confirmation
 // before leaving). Nothing in the program exists for this bench.
 // Never send Ctrl+C, Ctrl+X or Ctrl+V here: a headless Edge writes to the real clipboard.
-// The scenarios about files, and how they name the buttons they press, are in files.mjs.
+// The scenarios about files, and how they name the buttons they press, are in files.mjs; those about the
+// browser's backup copy of the drawing are in backup.mjs.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
+import { backupScenarios } from './backup.mjs';
 import { Browser, abortAll, sleep } from './cdp.mjs';
 import { fileScenarios } from './files.mjs';
 import { webProgram } from './web-folder.mjs';
@@ -42,6 +44,7 @@ process.on('SIGINT', () => { abortAll(); process.exit(1); });
 export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can. Download the desktop app →';
 export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload Download the desktop app →';
 export const MEMORY = 'Asciitect ran out of memory: this drawing is too big for the browser. Unsaved changes are lost. Reload Download the desktop app →';
+export const MEMORY_KEPT = 'Asciitect ran out of memory: this drawing is too big for the browser. Reload: your drawing will be offered from its last backup. Reload Download the desktop app →';
 export const FAILED = 'Asciitect could not be loaded. Check your connection, then reload. Reload Download the desktop app →';
 export const CTRL = 2;
 const VIEW = { x: 0, y: 0, width: 1280, height: 800 };
@@ -388,6 +391,16 @@ await scenario('a trap that is not about memory shows the stop panel', {}, async
   check('Reload starts the software again', (await panels(b)).length === 0);
 });
 
+// The panic hook of the program shows the stop panel first, and the abort that follows reaches the page as a
+// WebAssembly.RuntimeError. Even if the browser refused memory before, the panel the program chose stays.
+await scenario('a stop the program announced is left as it is when its trap reaches the page', {}, async (b) => {
+  await waitState(b, 'running');
+  await b.eval(`setTimeout(() => { document.body.dataset.state = 'stopped'; window.asciitectOutOfMemory(); throw new WebAssembly.RuntimeError('unreachable'); })`);
+  await sleep(500);
+  check('the page is still stopped, not out of memory', (await b.eval('document.body.dataset.state')) === 'stopped', await b.eval('document.body.dataset.state'));
+  check('the stop panel says that Asciitect stopped', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
+});
+
 // The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
 // F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
 await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, async (b) => {
@@ -527,7 +540,7 @@ await scenario('the banner sits above the canvas and opens the showcase in a new
   check('the table has English and French with the same keys', JSON.stringify(Object.keys(table).sort()) === '["en","fr"]' && JSON.stringify(Object.keys(table.fr).sort()) === JSON.stringify(keys), JSON.stringify(Object.keys(table.fr)));
   const unmatched = keys.filter((k) => placeholders(table.en[k]) !== placeholders(table.fr[k]) || !table.en[k] || !table.fr[k]);
   check('no text is empty and both languages carry the same placeholders', unmatched.length === 0, JSON.stringify(unmatched));
-  const wanted = ['banner.get', 'screen.loading', 'screen.unsupported', 'screen.stopped', 'screen.memory', 'screen.lost', 'screen.failed', 'screen.reload', 'screen.download'];
+  const wanted = ['banner.get', 'screen.loading', 'screen.unsupported', 'screen.stopped', 'screen.memory', 'screen.lost', 'screen.kept', 'screen.failed', 'screen.reload', 'screen.download'];
   check('the table holds the keys of the banner and of the screens', wanted.every((k) => keys.includes(k)), JSON.stringify(keys));
 
   // The banner stays on every screen, and the screens that stop the software carry their own link.
@@ -566,10 +579,16 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
   const memory = await panels(b);
   const wantedMemory = "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur. Les modifications non enregistrées sont perdues. Recharger Télécharger l'application de bureau →";
   check('the memory panel reads in French', JSON.stringify(memory) === JSON.stringify([wantedMemory]), JSON.stringify(memory));
+  // With a backup copy kept, the cost is not a loss: the drawing will be offered again.
+  await b.eval(`document.body.dataset.backup = 'kept'`);
+  const kept = await panels(b);
+  const wantedKept = "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur. Rechargez : votre dessin vous sera proposé depuis sa dernière copie de secours. Recharger Télécharger l'application de bureau →";
+  check('the memory panel with a backup reads in French', JSON.stringify(kept) === JSON.stringify([wantedKept]), JSON.stringify(kept));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
-await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
+const files = await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
+await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 
 main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();
 if (scenariosRun === 0) check(`some scenario matches --only "${only}"`, false, 'none ran');
