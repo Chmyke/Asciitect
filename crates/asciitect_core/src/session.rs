@@ -40,18 +40,19 @@ pub enum Tool {
     Text,
 }
 
-/// What the painting tools write.
+/// What the painting tools write. `C` is the color type: palette indices in the document,
+/// screen colors in previews.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Brush {
+pub struct Brush<C = ColorId> {
     /// `None` paints no glyph, only the background.
     pub glyph: Option<GlyphId>,
     /// The color of the glyph.
-    pub fg: ColorId,
+    pub fg: C,
     /// `None` paints a transparent background.
-    pub bg: Option<ColorId>,
+    pub bg: Option<C>,
 }
 
-impl Brush {
+impl Brush<ColorId> {
     /// The cell this brush paints.
     pub fn cell(self) -> Cell {
         Cell {
