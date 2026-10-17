@@ -484,6 +484,15 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                     );
                     ui.end_row();
                 }
+                // The gestures share the columns of the keys, after a gap and a title.
+                ui.end_row();
+                ui.strong("Mouse and canvas");
+                ui.end_row();
+                for (what, how) in crate::canvas::GESTURES {
+                    ui.label(what);
+                    ui.weak(how);
+                    ui.end_row();
+                }
             });
         });
     ui.separator();
