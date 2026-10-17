@@ -1,6 +1,6 @@
 use asciitect_core::{
-    Cell, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer,
-    MAX_CANVAS, Palette, Rgb, Tag,
+    Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
+    Layer, MAX_CANVAS, Palette, Rgb, Tag,
 };
 
 use std::fmt::Write as _;
@@ -213,6 +213,7 @@ impl ProjectRead {
                         rows: start.rows,
                         palette: start.palette,
                         font,
+                        cell_shape: CellShape::Native,
                         layers,
                         frames,
                         cels,
@@ -446,6 +447,7 @@ mod tests {
             rows: 1,
             palette: Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]),
             font,
+            cell_shape: CellShape::Native,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,

@@ -3,7 +3,9 @@ use std::fmt;
 mod timeline;
 pub use timeline::TimelineEdit;
 
-use crate::{Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
+use crate::{
+    Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette,
+};
 
 /// The name and flags of one layer; its cells are the document's cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +83,8 @@ pub struct DocumentParts {
     pub palette: Palette,
     /// The glyphs the cels refer to.
     pub font: Font,
+    /// Whether the cells are as large as the glyphs or square.
+    pub cell_shape: CellShape,
     /// Bottom layer first.
     pub layers: Vec<Layer>,
     /// In playback order.
@@ -99,6 +103,8 @@ pub struct Document {
     pub palette: Palette,
     /// The glyphs cells refer to by `GlyphId`.
     pub font: Font,
+    /// Whether the cells are as large as the glyphs or square.
+    cell_shape: CellShape,
     /// Bottom layer first.
     layers: Vec<Layer>,
     frames: Vec<Frame>,
@@ -127,7 +133,7 @@ fn stack(layers: impl Iterator<Item = Option<Cell>>) -> Option<Cell> {
 }
 
 impl Document {
-    /// A blank document: one layer, one 100 ms frame, the default palette.
+    /// A blank document: native cells, one layer, one 100 ms frame, the default palette.
     pub fn new(cols: u32, rows: u32, font: Font) -> Result<Self, DocError> {
         let valid = 1..=MAX_CANVAS;
         if !valid.contains(&cols) || !valid.contains(&rows) {
@@ -138,6 +144,7 @@ impl Document {
             rows,
             palette: Palette::resurrect_64(),
             font,
+            cell_shape: CellShape::Native,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,
@@ -156,6 +163,7 @@ impl Document {
             rows: parts.rows,
             palette: parts.palette,
             font: parts.font,
+            cell_shape: parts.cell_shape,
             layers: parts.layers,
             frames: parts.frames,
             cels: parts.cels,
@@ -173,6 +181,22 @@ impl Document {
     /// Canvas height, in cells.
     pub fn rows(&self) -> u32 {
         self.rows
+    }
+
+    /// Whether the cells are as large as the glyphs or square.
+    pub fn cell_shape(&self) -> CellShape {
+        self.cell_shape
+    }
+
+    /// The size of a cell in pixels and the place of the glyph in it, from the font and the
+    /// cell shape.
+    pub fn geometry(&self) -> CellGeometry {
+        CellGeometry::new(self.font.cell_w(), self.font.cell_h(), self.cell_shape)
+    }
+
+    /// Gives the cells another shape and returns the previous one.
+    pub(crate) fn set_cell_shape(&mut self, shape: CellShape) -> CellShape {
+        std::mem::replace(&mut self.cell_shape, shape)
     }
 
     /// All layers, bottom first.
@@ -606,6 +630,7 @@ mod tests {
             rows: 1,
             palette: Palette::resurrect_64(),
             font: font(),
+            cell_shape: CellShape::Native,
             layers: vec![Layer {
                 name: "Base".into(),
                 visible: true,
@@ -614,6 +639,20 @@ mod tests {
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![Grid::new(2, 1)],
             tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn from_parts_keeps_the_cell_shape_whatever_the_font() {
+        // A 1 x 1 font is already square: the shape is still the one the parts say.
+        for shape in [CellShape::Native, CellShape::Square] {
+            let doc = Document::from_parts(DocumentParts {
+                cell_shape: shape,
+                ..parts()
+            })
+            .unwrap();
+            assert_eq!(doc.cell_shape(), shape);
+            assert_eq!(doc.geometry(), CellGeometry::new(1, 1, shape));
         }
     }
 
