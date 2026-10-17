@@ -8,11 +8,15 @@ $ErrorActionPreference = 'Stop'
 # Resolved before Push-Location: a relative -Out is relative to where the command was typed.
 $Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
 Push-Location (Join-Path $PSScriptRoot '../..')
+$savedTargetDir = $env:CARGO_TARGET_DIR
 $work = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-film-' + [Guid]::NewGuid().ToString('N'))
 try {
     . (Join-Path (Get-Location) 'scripts/toolchain.ps1')
     [void](New-Item -ItemType Directory -Force $work)
     $env:ASCIITECT_FILM_OUT = $work
+    # Own target folder: the film's release build must not relink target/release/asciitect.exe,
+    # whose hash verify.ps1 -Installer approved for the installer.
+    $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'target/film'
     cargo test --release --locked -p asciitect_app --test ui film:: -- --ignored --test-threads=1
     if ($LASTEXITCODE -ne 0) { throw 'The film tests failed.' }
     python (Join-Path $PSScriptRoot 'make_gif.py') $work $Out
@@ -26,6 +30,7 @@ try {
     exit 1
 } finally {
     Remove-Item Env:ASCIITECT_FILM_OUT -ErrorAction SilentlyContinue
+    if ($null -eq $savedTargetDir) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue } else { $env:CARGO_TARGET_DIR = $savedTargetDir }
     Pop-Location
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
