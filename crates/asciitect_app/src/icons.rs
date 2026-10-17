@@ -62,7 +62,10 @@ impl Icon {
     ];
 }
 
-/// A 32 x 32 icon button. `name` is its accessible name, `tip` its tooltip.
+/// The side of an icon button, in points.
+pub const BUTTON: f32 = 32.0;
+
+/// A square icon button of `BUTTON` points. `name` is its accessible name, `tip` its tooltip.
 /// The accent marks the hovered and the selected button.
 pub fn button(
     ui: &mut Ui,
@@ -77,7 +80,7 @@ pub fn button(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), sense);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     if ui.is_rect_visible(rect) {
         if selected || response.hovered() {

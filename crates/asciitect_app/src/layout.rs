@@ -7,7 +7,7 @@ use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::resize::ResizePanel;
 use crate::shortcuts::Action;
 use crate::{bars, tools};
@@ -61,36 +61,72 @@ pub struct Panels {
     pub timeline_height: TimelineHeight,
 }
 
-/// The strip over the canvas, in one wrapping line: the grid and the transparency, the four turns
-/// of the selection, then Apply and Cancel for a floating paste. Everything is always there, so
-/// that nothing moves when a selection comes or goes; what cannot act is greyed. Returns the turn
-/// that was asked for, which the app performs.
+/// The width of the vertical line between two groups of the strip, in points.
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// The label of the button that lays a floating paste, and the key that does the same.
+const APPLY: (&str, &str) = ("Apply", "Enter");
+
+/// The label of the button that drops a floating paste, and the key that does the same.
+const CANCEL: (&str, &str) = ("Cancel", "Esc");
+
+/// How wide a button that reads `text` is, in points.
+fn button_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER);
+    (galley.size().x + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x)
+}
+
+/// Starts a group of `width` points in a wrapping row: after a separator when the group fits on
+/// the line, else on the next line, with no separator.
+fn begin_group(ui: &mut Ui, width: f32) {
+    // The separator and the space after it come first; a group never wraps in the middle.
+    let separated = SEPARATOR_WIDTH + ui.spacing().item_spacing.x + width;
+    if ui.available_size_before_wrap().x < separated {
+        ui.end_row();
+    } else {
+        ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
+    }
+}
+
+/// The strip over the canvas: the grid, the transparency, the four turns and Apply and Cancel,
+/// always all there and greyed when they cannot act; returns the turn that was asked for.
 fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool) -> Option<Action> {
+    // It wraps on the width of the window alone, and each group wraps whole.
     let mut asked = None;
     ui.horizontal_wrapped(|ui| {
         ui.toggle_value(&mut surface.grid, "Grid");
         ui.toggle_value(&mut surface.transparency, "Transparency");
-        ui.separator();
+        let gap = ui.spacing().item_spacing.x;
+        begin_group(
+            ui,
+            TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap,
+        );
         let turnable = editor.session.can_turn_selection() && !playing;
         for (icon, action) in TURNS {
             if bars::action_button(ui, icon, action, false, turnable) {
                 asked = Some(action);
             }
         }
-        ui.separator();
+        begin_group(
+            ui,
+            button_width(ui, APPLY.0) + gap + button_width(ui, CANCEL.0),
+        );
         let floating = editor.session.has_floating_selection();
-        let apply = ui.add_enabled(floating, egui::Button::new("Apply"));
+        let apply = ui.add_enabled(floating, egui::Button::new(APPLY.0));
         if apply
-            .on_hover_text("Enter")
-            .on_disabled_hover_text("Enter")
+            .on_hover_text(APPLY.1)
+            .on_disabled_hover_text(APPLY.1)
             .clicked()
         {
             editor.session.commit_floating();
         }
-        let cancel = ui.add_enabled(floating, egui::Button::new("Cancel"));
+        let cancel = ui.add_enabled(floating, egui::Button::new(CANCEL.0));
         if cancel
-            .on_hover_text("Esc")
-            .on_disabled_hover_text("Esc")
+            .on_hover_text(CANCEL.1)
+            .on_disabled_hover_text(CANCEL.1)
             .clicked()
         {
             editor.session.cancel_selection_gesture();

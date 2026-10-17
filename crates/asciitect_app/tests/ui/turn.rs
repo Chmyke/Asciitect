@@ -7,7 +7,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, Rect, Shape, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The four buttons, in the order of the strip.
@@ -288,6 +288,104 @@ fn the_strip_takes_two_lines_when_narrow_and_one_when_wide() {
         grid.top(),
         cancel.top()
     );
+}
+
+fn top_of(window: &Window, label: &str) -> f32 {
+    window.get_by_label(label).rect().top()
+}
+
+#[test]
+fn at_the_narrowest_size_the_four_buttons_wrap_together_with_apply_and_cancel() {
+    let window = themed(App::default(), NARROW);
+    let grid = top_of(&window, "Grid");
+    assert!(same_line(grid, top_of(&window, "Transparency")));
+    let turns = top_of(&window, "Flip horizontally");
+    assert!(
+        turns > grid + 8.0,
+        "the group wraps whole: Grid at y {grid}, Flip horizontally at y {turns}"
+    );
+    for label in BUTTONS.into_iter().chain(["Apply", "Cancel"]) {
+        let top = top_of(&window, label);
+        assert!(
+            same_line(top, turns),
+            "{label} at y {top}, not at y {turns}"
+        );
+    }
+}
+
+/// The vertical line segments of the last frame, flattened: (x, top, bottom).
+fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
+    fn collect(shape: &Shape, found: &mut Vec<(f32, f32, f32)>) {
+        match shape {
+            Shape::LineSegment { points, .. } if points[0].x == points[1].x => {
+                found.push((
+                    points[0].x,
+                    points[0].y.min(points[1].y),
+                    points[0].y.max(points[1].y),
+                ));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        collect(&clipped.shape, &mut found);
+    }
+    found
+}
+
+/// Whatever the width of the window, a group is never cut across two lines, and a separator
+/// has a widget on its line on each side: none starts a line and none ends one.
+#[test]
+fn no_group_splits_and_no_separator_starts_or_ends_a_line_at_any_width() {
+    let mut labels = vec!["Grid", "Transparency"];
+    labels.extend(BUTTONS);
+    labels.extend(["Apply", "Cancel"]);
+    for width in (880..=1300).step_by(5) {
+        let window = themed(App::default(), [width as f32, NARROW[1]]);
+        let context = format!("at a width of {width}");
+        let first = top_of(&window, BUTTONS[0]);
+        for label in BUTTONS {
+            assert!(
+                same_line(top_of(&window, label), first),
+                "{label} {context}"
+            );
+        }
+        assert!(
+            same_line(top_of(&window, "Apply"), top_of(&window, "Cancel")),
+            "Apply and Cancel {context}"
+        );
+        assert!(
+            same_line(top_of(&window, "Grid"), top_of(&window, "Transparency")),
+            "Grid and Transparency {context}"
+        );
+        let canvas = window.get_by_label("Canvas").rect();
+        let strip_top = top_of(&window, "Grid") - 8.0;
+        let rects: Vec<Rect> = labels
+            .iter()
+            .map(|label| window.get_by_label(label).rect())
+            .collect();
+        let separators: Vec<_> = vertical_lines(&window)
+            .into_iter()
+            .filter(|&(x, top, bottom)| {
+                x > canvas.left() + 4.0
+                    && x < canvas.right() - 4.0
+                    && top >= strip_top
+                    && bottom <= canvas.top()
+            })
+            .collect();
+        assert!(!separators.is_empty(), "the separators are found {context}");
+        for (x, top, bottom) in separators {
+            let on_line = |rect: &&Rect| rect.top() < bottom && rect.bottom() > top;
+            let before = rects.iter().filter(on_line).any(|rect| rect.right() <= x);
+            let after = rects.iter().filter(on_line).any(|rect| rect.left() >= x);
+            assert!(
+                before && after,
+                "the separator at x {x}, y {top}..{bottom} has a widget on each side {context}"
+            );
+        }
+    }
 }
 
 /// Where the strip's widgets and the first cell are.

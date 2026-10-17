@@ -150,14 +150,21 @@ pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>
     copied
 }
 
-/// The button called `label` that is not greyed, else the only one called so. The strip over the
-/// canvas always has an Apply and a Cancel, greyed until a paste floats, so a dialog or a panel
-/// with a button of one of those names is told from the strip by its button being live.
+/// The one button called `label` that is not greyed.
 pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {
-    window
+    // The strip over the canvas always has an Apply and a Cancel, greyed until a paste floats: a
+    // dialog or a panel with a button of one of those names is told from them by its being live,
+    // and must be there, or the test fails. Any other name may be greyed, and is then the only one.
+    let mut live: Vec<Node<'a>> = window
         .query_all_by_role_and_label(Role::Button, label)
-        .find(|node| !node.accesskit_node().is_disabled())
-        .unwrap_or_else(|| window.get_by_role_and_label(Role::Button, label))
+        .filter(|node| !node.accesskit_node().is_disabled())
+        .collect();
+    match (live.len(), label) {
+        (1, _) => live.remove(0),
+        (0, "Apply" | "Cancel") => panic!("no live button called {label}"),
+        (0, _) => window.get_by_role_and_label(Role::Button, label),
+        (count, _) => panic!("{count} live buttons called {label}"),
+    }
 }
 
 /// The character of the glyph drawn in a cell of the first layer and frame.
