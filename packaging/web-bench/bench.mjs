@@ -324,6 +324,54 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
+/**
+ * Records every contextmenu event at the window, first in line (eframe stops its propagation at the
+ * canvas, so only a capture listener on the window sees it), and whether its default action ended
+ * up prevented.
+ */
+const MENU_RECORDER = `(() => {
+  window.__menus = [];
+  addEventListener('contextmenu', (e) => {
+    const rec = {};
+    window.__menus.push(rec);
+    setTimeout(() => { rec.prevented = e.defaultPrevented; }, 0);
+  }, true);
+})()`;
+
+// The right button draws with the right-click tool (the eraser unless chosen otherwise), and the
+// browser's own menu never opens over the canvas. The mouse stays at one point from start to end,
+// so the same cell is blank, then drawn by the left button, then erased by the right one.
+await scenario('a right click erases and opens no menu', { inject: [MENU_RECORDER] }, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  // The Line tool shows no preview under the pointer: the capture of the cell is the drawing alone.
+  await letter(b, 'l');
+  const at = { x: 330, y: 250 };
+  const cell = async () => createHash('sha1').update(await b.screenshot(null, { clip: { x: 318, y: 238, width: 24, height: 24, scale: 1 } })).digest('hex');
+  const click = async (button, buttons) => {
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, buttons: 0, clickCount: 1 });
+  };
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, button: 'none' });
+  await settled(b);
+  const cellBlank = await cell();
+  await click('left', 1);
+  await settled(b);
+  const cellDrawn = await cell();
+  check('the left click draws a cell (the capture of the cell changes)', cellDrawn !== cellBlank);
+  await click('right', 2);
+  await settled(b);
+  const cellErased = await cell();
+  check('the right click erases it (the capture of the cell is the blank one again)', cellErased === cellBlank);
+  await sleep(100);
+  const menus = await b.eval('window.__menus');
+  check('the right click reached the page as a contextmenu event', menus.length >= 1, JSON.stringify(menus));
+  check('every contextmenu event had its default action prevented (no browser menu)', menus.length >= 1 && menus.every((m) => m.prevented === true), JSON.stringify(menus));
+  const tabs = await strays(b);
+  check('the right click opened no browser tab', tabs.length === 0, JSON.stringify(tabs));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
 await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 
 main.close(); withoutProgram.close(); withoutGlue.close();
