@@ -234,6 +234,8 @@ pub struct Session {
     selection: Option<CellRect>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
+    /// Counts the changes of the floating content, for views that keep a picture of it.
+    floating_revision: u64,
     text_cursor: Option<TextCursor>,
     revision: u64,
     external_epoch: u64,
@@ -295,6 +297,7 @@ impl Session {
             selection: None,
             clipboard: None,
             floating: None,
+            floating_revision: 0,
             text_cursor: None,
             revision: 0,
             external_epoch: 0,
