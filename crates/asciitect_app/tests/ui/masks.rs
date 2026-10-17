@@ -1,12 +1,12 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::colors::{
-    EDIT_DONE, FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WELL_BACKGROUND, WELL_GLYPH,
-    WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH, swatch_name,
-};
+use asciitect_app::colors::{EDIT_DONE, swatch_name};
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
+use asciitect_app::tool_options::{
+    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
+};
 use asciitect_app::{
     ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_ONLY,
     WRITES_GLYPH_AND_BACKGROUND, WRITES_GLYPH_ONLY,
@@ -50,18 +50,50 @@ fn the_toggles_tell_whether_their_channel_is_on() {
 }
 
 #[test]
-fn the_fill_block_shows_only_when_fill_is_on_a_button() {
+fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
     let mut window = window();
-    assert!(window.query_by_label(FILL_EVERYWHERE).is_none());
+    let greyed = |window: &Window| {
+        [FILL_TOUCHING, FILL_EVERYWHERE, FILL_ALL_FRAMES]
+            .map(|label| window.get_by_label(label).accesskit_node().is_disabled())
+    };
+    assert_eq!(greyed(&window), [true; 3]);
     window.state_mut().perform(Action::Fill);
     window.run();
-    assert!(window.query_by_label(FILL_EVERYWHERE).is_some());
+    // All frames still waits for Everywhere.
+    assert_eq!(greyed(&window), [false, false, true]);
     window.state_mut().perform(Action::Pencil);
     window.run();
-    assert!(window.query_by_label(FILL_EVERYWHERE).is_none());
+    assert_eq!(greyed(&window), [true; 3]);
     assert!(window.state_mut().editor.session.set_right_tool(Tool::Fill));
     window.run();
-    assert!(window.query_by_label(FILL_EVERYWHERE).is_some());
+    assert_eq!(greyed(&window), [false, false, true]);
+}
+
+/// Writes and Fill tell how the painting tools work: they sit above the drawing, within its
+/// width, in the usual window and in the smallest one.
+#[test]
+fn writes_and_fill_sit_above_the_canvas_in_every_window() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let window = window_at(size);
+        let canvas = window.get_by_label("Canvas").rect();
+        for label in [
+            WRITES_GLYPH,
+            WRITES_BACKGROUND,
+            FILL_TOUCHING,
+            FILL_EVERYWHERE,
+            FILL_ALL_FRAMES,
+        ] {
+            let rect = window.get_by_label(label).rect();
+            assert!(
+                rect.bottom() <= canvas.top(),
+                "{label} above the canvas at {size:?}"
+            );
+            assert!(
+                rect.left() >= canvas.left() && rect.right() <= canvas.right(),
+                "{label} within the width of the canvas at {size:?}: {rect:?} {canvas:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -88,44 +120,6 @@ fn everywhere_and_all_frames_drive_the_session_fill() {
     assert!(window.state().editor.session.fill.all_frames);
     click_label(&mut window, FILL_TOUCHING);
     assert!(!window.state().editor.session.fill.everywhere);
-}
-
-#[test]
-fn the_writes_and_fill_blocks_stay_inside_the_color_column() {
-    let mut window = window();
-    window.state_mut().perform(Action::Fill);
-    window.run();
-    let pencil = window
-        .get_by_role_and_label(Role::Button, Action::Pencil.label())
-        .rect();
-    let canvas = window.get_by_label("Canvas").rect();
-    let background = window.get_by_label(WELL_BACKGROUND).rect();
-    for label in [
-        WRITES_GLYPH,
-        WRITES_COLOR,
-        WRITES_BACKGROUND,
-        FILL_TOUCHING,
-        FILL_EVERYWHERE,
-        FILL_ALL_FRAMES,
-    ] {
-        let rect = window.get_by_label(label).rect();
-        assert!(rect.left() >= pencil.right(), "{label} right of the tools");
-        assert!(rect.right() <= canvas.left(), "{label} left of the canvas");
-        assert!(rect.top() >= background.bottom(), "{label} under the wells");
-        assert!(
-            rect.bottom() <= canvas.bottom(),
-            "{label} visible unscrolled"
-        );
-    }
-
-    let mut app = App::new();
-    app.editor = Editor::blank(16, 8).unwrap();
-    let small = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    let well = small.get_by_label(WELL_GLYPH).rect();
-    let toggles = [WRITES_GLYPH, WRITES_COLOR, WRITES_BACKGROUND]
-        .map(|label| small.get_by_label(label).rect());
-    assert!(toggles[0].left() >= well.left() - 0.5);
-    assert!(toggles[2].right() <= well.right() + 0.5);
 }
 
 #[test]

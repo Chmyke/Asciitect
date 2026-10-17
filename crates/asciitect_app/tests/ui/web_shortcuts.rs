@@ -60,6 +60,26 @@ fn the_help_of_a_page_has_no_save_as_and_no_key_for_new() {
 }
 
 #[test]
+fn the_help_tells_the_gestures_of_the_canvas_on_the_desktop_and_in_a_page() {
+    let browser = FakeBrowser::new();
+    let page = window_in_browser(&browser);
+    for mut window in [page, window()] {
+        open_help(&mut window);
+        for (what, how) in [
+            ("Zoom", "Wheel"),
+            ("Pan", "Space + drag · Middle drag"),
+            ("Move the selection", "Drag inside it"),
+            ("Cancel a shape or selection", "Esc while dragging"),
+            ("New line of text", "Enter"),
+            ("Stop typing", "Esc while typing"),
+        ] {
+            window.get_by_role_and_label(Role::Label, what);
+            window.get_by_role_and_label(Role::Label, how);
+        }
+    }
+}
+
+#[test]
 fn on_a_mac_tooltips_and_help_say_cmd() {
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);

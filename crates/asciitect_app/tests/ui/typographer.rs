@@ -94,7 +94,7 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
         copied_bits
     );
     let mut window = window_of(app);
-    window.get_by_label("Cancel · Esc").click();
+    window.get_by_label("Cancel").click();
     window.run();
     assert_eq!(window.state().editor.session.doc(), &before);
     assert_eq!(window.state().editor.session.state_id(), saved);
@@ -103,8 +103,6 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
 #[test]
 fn glyph_editor_and_sheet_remain_reachable_at_the_minimum_window_size() {
     let mut window = window_sized(asciitect_app::App::default(), vec2(880.0, 560.0));
-    asciitect_app::theme::apply(&window.ctx);
-    window.run();
     let pixels = window.get_by_label("Glyph pixels").rect();
     let duplicate = window.get_by_label("Duplicate glyph").rect();
     assert!(pixels.height() >= 64.0);

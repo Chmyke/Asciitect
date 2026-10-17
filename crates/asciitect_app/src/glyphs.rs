@@ -20,7 +20,7 @@ const ATLAS_ROWS: u32 = 16;
 /// Side of a glyph button, in points.
 const TILE: u32 = 30;
 
-/// Space between two glyph buttons, and between the last column and the scroll bar, in points.
+/// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
 
 /// Name of the button that clears the brush glyph.
@@ -287,13 +287,18 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     let mut chosen = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-        show_scroll_bar(ui);
+        // A font rarely fits the sheet: its bar stays drawn, so the glyphs below are never a
+        // secret.
+        theme::lane_scroll_bar(ui);
         // The bar takes its own lane: the columns fit beside it.
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
         let count = font.glyphs().len() + 1;
+        // The sheet keeps its height when every row fits, so a new glyph never moves the
+        // glyph editor below it.
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
+            .auto_shrink([true, false])
             .show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
                 for row in rows {
                     ui.horizontal(|ui| {
@@ -363,21 +368,6 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     if let Some(glyph) = chosen {
         editor.session.brush.glyph = glyph;
     }
-}
-
-/// A font rarely fits the sheet: its scroll bar stays drawn, beside the tiles rather than over
-/// them, so the glyphs below are never a secret. It keeps to one gap from the tiles, so the
-/// panel loses no column to it.
-fn show_scroll_bar(ui: &mut Ui) {
-    ui.spacing_mut().scroll = egui::style::ScrollStyle {
-        bar_inner_margin: GAP,
-        ..egui::style::ScrollStyle::solid()
-    };
-    let visuals = ui.visuals_mut();
-    visuals.extreme_bg_color = theme::CARD;
-    visuals.widgets.inactive.bg_fill = theme::DIM;
-    visuals.widgets.hovered.bg_fill = theme::TEXT;
-    visuals.widgets.active.bg_fill = theme::TEXT;
 }
 
 /// A square button; the selected one gets the accent outline.

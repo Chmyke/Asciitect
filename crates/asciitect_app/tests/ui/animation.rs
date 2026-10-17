@@ -59,9 +59,7 @@ fn changing_visibility_during_rename_never_renames_a_different_layer() {
 
 #[test]
 fn timeline_is_usable_at_the_minimum_window_size() {
-    let mut w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    asciitect_app::theme::apply(&w.ctx);
-    w.run();
+    let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
     assert!(canvas.height() >= 100.0, "{canvas:?}");
     for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {
@@ -73,6 +71,34 @@ fn timeline_is_usable_at_the_minimum_window_size() {
     }
     let pixels = w.get_by_label("Glyph pixels").rect();
     assert!(pixels.bottom() <= MIN_WINDOW[1], "glyph editor: {pixels:?}");
+}
+
+#[test]
+fn the_first_row_of_the_timeline_stands_on_one_center_line() {
+    let w = window();
+    let middle = |role: Role, text: &str| {
+        w.get_by(|node| {
+            node.role() == role
+                && (node.label().as_deref() == Some(text) || node.value().as_deref() == Some(text))
+        })
+        .rect()
+        .center()
+        .y
+    };
+    let play = middle(Role::Button, "Play");
+    for (role, text) in [
+        (Role::Label, "Timeline"),
+        (Role::Button, "Next frame"),
+        (Role::CheckBox, "Onion skin"),
+        (Role::Label, "Duration"),
+        (Role::SpinButton, "100 ms"),
+    ] {
+        let y = middle(role, text);
+        assert!(
+            (y - play).abs() < 0.5,
+            "{text} centered at {y}, Play at {play}"
+        );
+    }
 }
 
 #[test]

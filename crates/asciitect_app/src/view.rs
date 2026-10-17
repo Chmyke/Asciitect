@@ -96,6 +96,13 @@ pub fn zoom_out(zoom: f32) -> f32 {
     }
 }
 
+/// Every step of the zoom scale, from `MIN_ZOOM` to `MAX_ZOOM`.
+pub fn zoom_steps() -> impl Iterator<Item = f32> {
+    std::iter::successors(Some(MIN_ZOOM), |&zoom| {
+        (zoom < MAX_ZOOM).then(|| zoom_in(zoom))
+    })
+}
+
 /// The zoom as the bar shows it: `¼×`, `½×`, then `3×`.
 pub fn zoom_label(zoom: f32) -> String {
     if zoom == MIN_ZOOM {
@@ -146,6 +153,14 @@ mod tests {
     }
 
     const IMAGE: Vec2 = vec2(64.0, 32.0);
+
+    #[test]
+    fn the_zoom_steps_run_from_a_quarter_to_the_largest() {
+        let steps: Vec<f32> = zoom_steps().collect();
+        assert_eq!(steps[..4], [MIN_ZOOM, 0.5, 1.0, 2.0]);
+        assert_eq!(steps.last(), Some(&MAX_ZOOM));
+        assert_eq!(steps.len(), 2 + MAX_ZOOM as usize);
+    }
 
     #[test]
     fn the_image_is_centered_and_scaled_by_the_zoom() {

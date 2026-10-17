@@ -42,10 +42,7 @@ fn repo(path: &str) -> PathBuf {
 fn film_window(project: &str) -> Window {
     let mut app = App::new();
     app.editor = Editor::open(&repo(project)).expect("the project opens");
-    let mut window = window_sized(app, vec2(1280.0, 800.0));
-    asciitect_app::theme::apply(&window.ctx);
-    window.run();
-    window
+    window_sized(app, vec2(1280.0, 800.0))
 }
 
 /// Doubles the zoom, which fitting the whole drawing leaves at 1x, so the drawing fills the

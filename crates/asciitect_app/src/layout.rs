@@ -14,8 +14,10 @@ use crate::{bars, tools};
 /// Width of the tool column, in points: one 32-point button and its margins.
 pub const TOOLS_WIDTH: f32 = 48.0;
 
-/// Width of the color column, in points: eight palette blocks and its margins.
-pub const COLORS_WIDTH: f32 = 164.0;
+/// Width of the color column, in points: its left margin (8), eight palette blocks (144) and
+/// the lane of their scroll bar (8), the lane of the column's own bar in place of a right margin
+/// (8), and the point egui keeps for the line between the column and the canvas.
+pub const COLORS_WIDTH: f32 = 169.0;
 
 /// Width of the glyph panel, in points.
 pub const GLYPHS_WIDTH: f32 = 280.0;
@@ -68,7 +70,8 @@ pub fn show(
         asked = asked.or(bars::top(ui, editor, &mut panels.resize));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
-        bars::status(ui, editor, notice);
+        let editing = colors::edit_status(&mut panels.colors, &editor.session);
+        bars::status(ui, editor, editing.as_deref(), notice);
     });
     let timeline = egui::Panel::bottom("timeline")
         .default_size(panels.timeline_height.0)
@@ -85,9 +88,13 @@ pub fn show(
         .show(ui, |ui| {
             asked = asked.or(tools::show(ui, editor));
         });
+    // The column's scroll bar takes the place of the right margin, beside the blocks.
+    let mut colors_frame = egui::Frame::side_top_panel(ui.style());
+    colors_frame.inner_margin.right = 0;
     egui::Panel::left("colors")
         .exact_size(COLORS_WIDTH)
         .resizable(false)
+        .frame(colors_frame)
         .show(ui, |ui| {
             colors::show(ui, editor, &mut panels.colors, &mut panels.glyph_sheet);
         });
@@ -137,23 +144,25 @@ pub fn show(
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // No tool name here: the tool column already shows the chosen one. A floating
+                // selection's buttons join this row, after the others, so neither they nor
+                // the canvas move anything when they come and go.
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(crate::canvas_overlay::tool_name(editor.session.tool));
-                    ui.separator();
                     ui.toggle_value(&mut panels.surface.grid, "Grid");
                     ui.toggle_value(&mut panels.surface.transparency, "Transparency");
-                });
-                if editor.session.has_floating_selection() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Floating selection");
-                        if ui.button("Apply · Enter").clicked() {
+                    if editor.session.has_floating_selection() {
+                        ui.separator();
+                        // Short words, the keys in the tooltips: the row fits the smallest
+                        // window, where a wrap would push the canvas down.
+                        if ui.button("Apply").on_hover_text("Enter").clicked() {
                             editor.session.commit_floating();
                         }
-                        if ui.button("Cancel · Esc").clicked() {
+                        if ui.button("Cancel").on_hover_text("Esc").clicked() {
                             editor.session.cancel_selection_gesture();
                         }
-                    });
-                }
+                    }
+                });
+                crate::tool_options::show(ui, &mut editor.session);
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
         canvas::show(

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
+use asciitect_app::shortcuts::Action;
 use asciitect_app::view;
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
 use egui_kittest::Harness;
@@ -17,11 +18,31 @@ pub mod fake_browser;
 
 pub type Window = Harness<'static, App>;
 
+/// The tools in the order of the tool column.
+pub const TOOLS: [Action; 8] = [
+    Action::Pencil,
+    Action::Eraser,
+    Action::Line,
+    Action::Rect,
+    Action::Fill,
+    Action::Picker,
+    Action::Select,
+    Action::Text,
+];
+
+/// The usual size of the window in a test.
+pub const USUAL_SIZE: Vec2 = vec2(1240.0, 820.0);
+
 /// The window at its usual size, showing a blank 16 x 8 document.
 pub fn window() -> Window {
+    window_at(USUAL_SIZE)
+}
+
+/// The window at `size`, showing a blank 16 x 8 document.
+pub fn window_at(size: Vec2) -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
-    window_of(app)
+    window_sized(app, size)
 }
 
 /// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
@@ -33,12 +54,16 @@ pub fn window_in_browser(browser: &Rc<fake_browser::FakeBrowser>) -> Window {
 
 /// The window at its usual size, showing `app`.
 pub fn window_of(app: App) -> Window {
-    window_sized(app, vec2(1240.0, 820.0))
+    window_sized(app, USUAL_SIZE)
 }
 
 /// The window at `size`, showing `app`, at the frames of a real screen, so two quick clicks
 /// make a double-click. Long work (a PNG export) runs within the frame, so a test sees it
 /// finished once the window is idle.
+///
+/// It has the program's own look, as main.rs gives it: sizes and places depend on it, and a
+/// test under another look could pass where the program fails. The cursor stays still, as
+/// egui's own look has it, so a focused field lets the window go idle.
 pub fn window_sized(mut app: App, size: Vec2) -> Window {
     app.pilot = asciitect_app::work::Pilot::InFrame { budget: u64::MAX };
     let mut window = Harness::builder()
@@ -47,6 +72,14 @@ pub fn window_sized(mut app: App, size: Vec2) -> Window {
         // Animations, like smooth wheel scrolling, take a few frames to settle.
         .with_max_steps(60)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    asciitect_app::theme::apply(&window.ctx);
+    // The harness drew its first frame under egui's own look: forget the sizes that look gave
+    // the dialogs, or one shown from the start sits where it put it until a frame more than
+    // `run` asks for, as the program, which has its look from the start, never does.
+    window.ctx.memory_mut(|memory| memory.reset_areas());
+    window
+        .ctx
+        .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
     window.run();
     window
 }

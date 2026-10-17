@@ -215,6 +215,17 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
     steps
 }
 
+/// What the help window tells of the canvas: what happens, then how. Keep it in step with
+/// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
+pub const GESTURES: [(&str, &str); 6] = [
+    ("Zoom", "Wheel"),
+    ("Pan", "Space + drag · Middle drag"),
+    ("Move the selection", "Drag inside it"),
+    ("Cancel a shape or selection", "Esc while dragging"),
+    ("New line of text", "Enter"),
+    ("Stop typing", "Esc while typing"),
+];
+
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Space pans only while egui drags the left button: after a tap of the other button ended that
 /// drag, the stroke goes on and Space waits for the next press. Returns whether it pans.

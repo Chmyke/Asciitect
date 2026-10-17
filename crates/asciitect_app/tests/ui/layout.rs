@@ -4,21 +4,11 @@ use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
+use asciitect_app::tool_options::WRITES_GLYPH;
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
 use eframe::egui::vec2;
 use egui_kittest::kittest::Queryable;
-
-const TOOLS: [Action; 8] = [
-    Action::Pencil,
-    Action::Eraser,
-    Action::Line,
-    Action::Rect,
-    Action::Fill,
-    Action::Picker,
-    Action::Select,
-    Action::Text,
-];
 
 #[test]
 fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
@@ -44,6 +34,7 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     assert!(glyph.width() >= 24.0 && glyph.height() >= 24.0);
 }
 
+/// Above the canvas: the bar, then the line of the tool options, and no line of help.
 #[test]
 fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
     let mut window = window();
@@ -51,11 +42,17 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
         window.state_mut().perform(tool);
         window.run();
         let grid = window.get_by_role_and_label(Role::Button, "Grid").rect();
+        let options = window.get_by_label(WRITES_GLYPH).rect();
         let canvas = window.get_by_label("Canvas").rect();
         assert!(
-            canvas.top() - grid.bottom() < grid.height(),
-            "{tool:?}: {} px between the bar and the canvas",
-            canvas.top() - grid.bottom()
+            options.top() - grid.bottom() < grid.height(),
+            "{tool:?}: {} px between the bar and the tool options",
+            options.top() - grid.bottom()
+        );
+        assert!(
+            canvas.top() - options.bottom() < grid.height(),
+            "{tool:?}: {} px between the tool options and the canvas",
+            canvas.top() - options.bottom()
         );
     }
 }

@@ -7,19 +7,6 @@ use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
 
-pub fn tool_name(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Pencil => "Pencil",
-        Tool::Eraser => "Eraser",
-        Tool::Line => "Line",
-        Tool::Rect => "Rectangle",
-        Tool::Fill => "Fill",
-        Tool::Picker => "Picker",
-        Tool::Select => "Selection",
-        Tool::Text => "Text",
-    }
-}
-
 pub fn checkerboard(painter: &Painter, rect: Rect) {
     const STEP: f32 = 8.0;
     let x0 = (rect.left() / STEP).floor() as i32;

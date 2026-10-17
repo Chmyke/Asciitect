@@ -7,7 +7,7 @@ use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
-use crate::theme;
+use crate::{theme, view, widgets};
 
 /// Tells that Color alone has nothing to erase; shown while the session says an erasure was refused.
 pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
@@ -109,7 +109,12 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new(editor.title()).strong());
+        ui.label(egui::RichText::new(editor.name()).strong());
+        // The unsaved mark keeps its room once saved, so the size button never moves.
+        ui.add_visible(
+            editor.is_modified(),
+            egui::Label::new(egui::RichText::new("*").strong()),
+        );
         resize::size_button(ui, editor, panel);
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -122,7 +127,9 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
                     clicked = Some(action);
                 }
             }
-            ui.label(crate::view::zoom_label(editor.view.zoom));
+            // As wide as the widest zoom, so the button left of it never moves.
+            let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
+            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }
@@ -131,8 +138,9 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     clicked
 }
 
-/// Canvas size, the cell under the pointer, and a problem worth knowing, if any.
-pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
+/// Canvas size, a swatch being edited, the cell under the pointer, and a problem worth knowing,
+/// if any.
+pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
         ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
@@ -155,6 +163,10 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
                 .map(|binding| keys.describe(binding))
                 .unwrap_or_default();
             ui.weak(format!("Cropped · {undo} restores"));
+        }
+        if let Some(editing) = editing {
+            ui.separator();
+            ui.colored_label(theme::AMBER, editing);
         }
         if let Some((x, y)) = editor.hover {
             ui.separator();
