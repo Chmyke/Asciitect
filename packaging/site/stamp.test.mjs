@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const STAMP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'stamp.mjs');
@@ -19,9 +19,16 @@ const PAGE =
   '<code data-release="sha256">pending</code> éè —\r\n' +
   '</body></html>\r\n';
 
+// Every folder made by setup(), removed once the tests are over (each holds a 4.8 MB installer).
+const made = [];
+after(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 /** A temporary folder with a page, an installer and its SHA256.txt. */
 function setup({ line, page = PAGE, bytes = BYTES, name = NAME } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciitect-stamp-'));
+  made.push(dir);
   const html = path.join(dir, 'index.html');
   const exe = path.join(dir, name);
   const sums = path.join(dir, 'SHA256.txt');

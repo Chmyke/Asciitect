@@ -1,5 +1,7 @@
 # Fills <Site>/asciitect/ from Asciitect's own outputs. One command; exit code 1 on any failure.
 #   build-site.ps1 -Site <path of the site repository>
+# It refuses unless "verify.ps1 -Installer" passed, installer test included, on this very commit
+# (HEAD) with the release program now in target/release (target/reports/installer-passed.txt).
 # It builds the installer (build-installer.ps1 refuses unless "verify.ps1 -Installer" approved
 # the release program on this very commit, HEAD), the browser folder, the films, the artwork
 # and a capture of the online application (capture-online.mjs, in Edge).
@@ -42,6 +44,17 @@ try {
     $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value
     if (-not $version) { throw 'No version found in Cargo.toml' }
     $installerName = "Asciitect-Setup-$version.exe"
+
+    # Only a program whose installer passed its real test, on this very commit, goes online:
+    # verify.ps1 -Installer writes this marker (commit, then program hash) once that test passes.
+    $head = (git -C $root rev-parse HEAD)
+    if ($LASTEXITCODE -ne 0 -or -not $head) { throw 'Cannot read the HEAD of Asciitect.' }
+    $exe = Join-Path $root 'target/release/asciitect.exe'
+    $passed = Join-Path $root 'target/reports/installer-passed.txt'
+    if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $passed) -or
+        ([IO.File]::ReadAllText($passed)).Trim() -ne "$head`n$((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)") {
+        throw "The installer of this program has not passed its test on commit $($head): run verify.ps1 -Installer."
+    }
 
     Invoke-Step 'Installer' (Join-Path $root 'packaging/build-installer.ps1')
     Invoke-Step 'Browser folder' (Join-Path $root 'packaging/build-web.ps1')
