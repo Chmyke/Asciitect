@@ -7,7 +7,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::resize::{ALREADY_SQUARE, APPLY, BORDER_HINT, SQUARE_CELLS, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
-use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -43,7 +43,7 @@ fn zoom(window: &Window) -> f32 {
 }
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 

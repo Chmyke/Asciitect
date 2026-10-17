@@ -43,7 +43,7 @@ fn with_panel() -> (Window, Rc<FakeBrowser>) {
 }
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 

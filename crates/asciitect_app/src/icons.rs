@@ -28,10 +28,14 @@ pub enum Icon {
     Text,
     Keyboard,
     Swap,
+    FlipHorizontal,
+    FlipVertical,
+    RotateRight,
+    RotateLeft,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 19] = [
+    pub const ALL: [Icon; 23] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -51,6 +55,10 @@ impl Icon {
         Self::Text,
         Self::Keyboard,
         Self::Swap,
+        Self::FlipHorizontal,
+        Self::FlipVertical,
+        Self::RotateRight,
+        Self::RotateLeft,
     ];
 }
 
@@ -268,6 +276,49 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);
             line(&[(0.0, -8.0), (0.0, 8.0)]);
             line(&[(-3.0, 8.0), (3.0, 8.0)]);
+        }
+        Icon::FlipHorizontal | Icon::FlipVertical => {
+            // A dotted axis with a triangle on each side of it, the second one filled.
+            let across = icon == Icon::FlipHorizontal;
+            let on_axis = |along: f32, across_axis: f32| {
+                if across {
+                    (across_axis, along)
+                } else {
+                    (along, across_axis)
+                }
+            };
+            let mut along = -9.0;
+            while along < 9.0 {
+                let end = (along + 3.0_f32).min(9.0);
+                line(&[on_axis(along, 0.0), on_axis(end, 0.0)]);
+                along += 5.0;
+            }
+            let triangle = |side: f32| -> Vec<Pos2> {
+                [(-6.0, 3.0), (6.0, 3.0), (-6.0, 9.0)]
+                    .into_iter()
+                    .map(|(along, far)| {
+                        let (x, y) = on_axis(along, side * far);
+                        at(x, y)
+                    })
+                    .collect()
+            };
+            let mut outline = triangle(-1.0);
+            outline.push(outline[0]);
+            painter.add(egui::Shape::line(outline, stroke));
+            painter.add(egui::Shape::convex_polygon(triangle(1.0), color, stroke));
+        }
+        Icon::RotateRight | Icon::RotateLeft => {
+            // An arc that turns clockwise and ends in an arrow head; the other way is its mirror
+            // image.
+            let side = if icon == Icon::RotateRight { 1.0 } else { -1.0 };
+            let arc: Vec<(f32, f32)> = (0..=18)
+                .map(|step| {
+                    let angle = (90.0_f32 + step as f32 * 15.0).to_radians();
+                    (side * 6.5 * angle.cos(), 6.5 * angle.sin())
+                })
+                .collect();
+            line(&arc);
+            line(&[(side * 3.0, -3.5), (side * 6.5, 0.0), (side * 10.0, -3.5)]);
         }
     }
 }

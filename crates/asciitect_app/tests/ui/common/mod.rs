@@ -9,9 +9,10 @@ use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::{frame, view};
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Vec2, vec2};
-use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
 
@@ -147,6 +148,16 @@ pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>
         .collect();
     window.run();
     copied
+}
+
+/// The button called `label` that is not greyed, else the only one called so. The strip over the
+/// canvas always has an Apply and a Cancel, greyed until a paste floats, so a dialog or a panel
+/// with a button of one of those names is told from the strip by its button being live.
+pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {
+    window
+        .query_all_by_role_and_label(Role::Button, label)
+        .find(|node| !node.accesskit_node().is_disabled())
+        .unwrap_or_else(|| window.get_by_role_and_label(Role::Button, label))
 }
 
 /// The character of the glyph drawn in a cell of the first layer and frame.

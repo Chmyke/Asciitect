@@ -94,7 +94,7 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
         copied_bits
     );
     let mut window = window_of(app);
-    window.get_by_label("Cancel · Esc").click();
+    window.get_by_label("Cancel").click();
     window.run();
     assert_eq!(window.state().editor.session.doc(), &before);
     assert_eq!(window.state().editor.session.state_id(), saved);
@@ -348,7 +348,7 @@ fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
         .import("Abel".into(), abel());
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
-    window.get_by_label("Cancel").click();
+    live_button(&window, "Cancel").click();
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(window.query_by_label("Apply font").is_none());
@@ -666,7 +666,7 @@ fn a_new_glyph_cannot_take_a_character_the_font_has_and_cancel_adds_nothing() {
             .accesskit_node()
             .is_disabled()
     );
-    window.get_by_label("Cancel").click();
+    live_button(&window, "Cancel").click();
     window.run();
     assert!(window.query_by_label("Create glyph").is_none(), "closed");
     assert_eq!(

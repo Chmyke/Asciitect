@@ -264,6 +264,13 @@ impl App {
 
     /// Does what a button or a shortcut asks.
     pub fn perform(&mut self, action: Action) {
+        if let Some(turn) = action.turn() {
+            // A turn does nothing while the animation plays, and does not stop it either.
+            if !self.panels.animation.playback.is_playing() {
+                self.editor.session.turn_selection(turn);
+            }
+            return;
+        }
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             // A text cursor left behind would swallow the next shortcut letters.
@@ -317,8 +324,12 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
-            // Files, help and tools are handled by `perform`.
-            Action::New
+            // Files, help, tools and turns are handled by `perform`.
+            Action::FlipHorizontal
+            | Action::FlipVertical
+            | Action::RotateRight
+            | Action::RotateLeft
+            | Action::New
             | Action::Open
             | Action::Save
             | Action::SaveAs

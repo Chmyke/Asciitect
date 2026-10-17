@@ -7,19 +7,6 @@ use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
 
-pub fn tool_name(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Pencil => "Pencil",
-        Tool::Eraser => "Eraser",
-        Tool::Line => "Line",
-        Tool::Rect => "Rectangle",
-        Tool::Fill => "Fill",
-        Tool::Picker => "Picker",
-        Tool::Select => "Selection",
-        Tool::Text => "Text",
-    }
-}
-
 pub fn checkerboard(painter: &Painter, rect: Rect) {
     const STEP: f32 = 8.0;
     let x0 = (rect.left() / STEP).floor() as i32;
@@ -259,7 +246,7 @@ fn brush_composite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Well};
+    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Turn, Well};
     use asciitect_io::default_font;
     use eframe::egui;
 
@@ -366,6 +353,37 @@ mod tests {
         assert!(editor.session.has_floating_selection());
         let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
         assert_eq!(painted_glyph_boxes(&editor), [rect(50.0, 42.0, 64.0, 74.0)]);
+    }
+
+    #[test]
+    fn turning_a_floating_paste_changes_what_is_painted() {
+        let mut editor = Editor::new(Document::new(4, 2, default_font()).unwrap());
+        let slash = editor.session.doc().font.by_char('/').unwrap();
+        editor.session.brush.glyph = Some(slash);
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(0, 0);
+        editor.session.tool = Tool::Select;
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(1, 0);
+        editor.session.copy();
+        editor.session.paste(0, 1);
+        assert!(editor.session.has_floating_selection());
+        let revision = editor.session.floating_revision();
+        let before = painted_glyph_boxes(&editor);
+        assert_eq!(before.len(), 1, "only the slash is painted: {before:?}");
+        editor.session.turn_selection(Turn::FlipHorizontal);
+        assert!(editor.session.floating_revision() > revision);
+        let after = painted_glyph_boxes(&editor);
+        assert_eq!(after.len(), 1, "still one glyph: {after:?}");
+        assert!(
+            after[0].min.x > before[0].min.x,
+            "the glyph moved to the right: {before:?} then {after:?}"
+        );
+        assert_eq!(
+            (after[0].min.y, after[0].max.y),
+            (before[0].min.y, before[0].max.y),
+            "and stayed on its row"
+        );
     }
 
     #[test]

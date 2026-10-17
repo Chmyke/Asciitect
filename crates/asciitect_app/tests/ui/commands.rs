@@ -252,12 +252,3 @@ fn with_the_pointer_off_the_canvas_a_paste_lands_on_the_selection() {
     assert_eq!(char_at(&window, 2, 2), Some('#'));
     assert_eq!(painted(&window), 2);
 }
-
-#[test]
-fn the_bar_over_the_canvas_names_the_chosen_tool() {
-    let mut window = window();
-    for (shortcut, name) in [(Key::I, "Picker"), (Key::M, "Selection")] {
-        key(&mut window, shortcut);
-        window.get_by_label(name);
-    }
-}

@@ -7,6 +7,7 @@ use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
+use crate::icons::Icon;
 use crate::resize::ResizePanel;
 use crate::shortcuts::Action;
 use crate::{bars, tools};
@@ -39,6 +40,14 @@ impl Default for TimelineHeight {
     }
 }
 
+/// The buttons that flip and turn the selection, in the order of the strip over the canvas.
+const TURNS: [(Icon, Action); 4] = [
+    (Icon::FlipHorizontal, Action::FlipHorizontal),
+    (Icon::FlipVertical, Action::FlipVertical),
+    (Icon::RotateRight, Action::RotateRight),
+    (Icon::RotateLeft, Action::RotateLeft),
+];
+
 /// What the panels keep from one frame to the next.
 #[derive(Default)]
 pub struct Panels {
@@ -50,6 +59,44 @@ pub struct Panels {
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
     pub timeline_height: TimelineHeight,
+}
+
+/// The strip over the canvas, in one wrapping line: the grid and the transparency, the four turns
+/// of the selection, then Apply and Cancel for a floating paste. Everything is always there, so
+/// that nothing moves when a selection comes or goes; what cannot act is greyed. Returns the turn
+/// that was asked for, which the app performs.
+fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool) -> Option<Action> {
+    let mut asked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.toggle_value(&mut surface.grid, "Grid");
+        ui.toggle_value(&mut surface.transparency, "Transparency");
+        ui.separator();
+        let turnable = editor.session.can_turn_selection() && !playing;
+        for (icon, action) in TURNS {
+            if bars::action_button(ui, icon, action, false, turnable) {
+                asked = Some(action);
+            }
+        }
+        ui.separator();
+        let floating = editor.session.has_floating_selection();
+        let apply = ui.add_enabled(floating, egui::Button::new("Apply"));
+        if apply
+            .on_hover_text("Enter")
+            .on_disabled_hover_text("Enter")
+            .clicked()
+        {
+            editor.session.commit_floating();
+        }
+        let cancel = ui.add_enabled(floating, egui::Button::new("Cancel"));
+        if cancel
+            .on_hover_text("Esc")
+            .on_disabled_hover_text("Esc")
+            .clicked()
+        {
+            editor.session.cancel_selection_gesture();
+        }
+    });
+    asked
 }
 
 /// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
@@ -137,23 +184,8 @@ pub fn show(
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(crate::canvas_overlay::tool_name(editor.session.tool));
-                    ui.separator();
-                    ui.toggle_value(&mut panels.surface.grid, "Grid");
-                    ui.toggle_value(&mut panels.surface.transparency, "Transparency");
-                });
-                if editor.session.has_floating_selection() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Floating selection");
-                        if ui.button("Apply · Enter").clicked() {
-                            editor.session.commit_floating();
-                        }
-                        if ui.button("Cancel · Esc").clicked() {
-                            editor.session.cancel_selection_gesture();
-                        }
-                    });
-                }
+                let playing = panels.animation.playback.is_playing();
+                asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
         canvas::show(
