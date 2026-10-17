@@ -1,55 +1,91 @@
 use asciitect_render::Image;
 
+use self::table::{Table, key};
 use super::GifError;
 
-/// The most colors a GIF table holds.
-const CAPACITY: usize = 256;
-/// Slots of the lookup table: twice the colors it holds, so half of them stay empty and a search
-/// for a color always ends on an empty slot at the latest.
-const SLOT_BITS: u32 = 9;
-const SLOTS: usize = 1 << SLOT_BITS;
-/// Set in the key of every color and in no empty slot, whose key is 0: black is a color too.
-const PRESENT: u32 = 1 << 24;
+/// The lookup table of colors, apart so that its slots can only be written by its own methods.
+mod table {
+    /// The most colors a GIF table holds.
+    const CAPACITY: usize = 256;
+    /// Slots of the lookup table: twice the colors it holds, so half of them stay empty and a
+    /// search for a color always ends on an empty slot at the latest.
+    const SLOT_BITS: u32 = 9;
+    pub(super) const SLOTS: usize = 1 << SLOT_BITS;
+    /// Set in the key of every color and in no empty slot, whose key is 0: black is a color too.
+    const PRESENT: u32 = 1 << 24;
 
-/// The key of an opaque color: its three bytes and the presence bit.
-fn key([r, g, b]: [u8; 3]) -> u32 {
-    PRESENT | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
+    /// The key of an opaque color: its three bytes and the presence bit.
+    pub(super) fn key([r, g, b]: [u8; 3]) -> u32 {
+        PRESENT | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+    }
 
-/// The slot a search for `key` starts in: the top bits of a multiplicative hash.
-fn slot(key: u32) -> usize {
-    (key.wrapping_mul(0x9E37_79B1) >> (u32::BITS - SLOT_BITS)) as usize
-}
+    /// The slot a search for `key` starts in: the top bits of a multiplicative hash.
+    pub(super) fn slot(key: u32) -> usize {
+        (key.wrapping_mul(0x9E37_79B1) >> (u32::BITS - SLOT_BITS)) as usize
+    }
 
-/// Colors and the index each was given, by key: open addressing with linear probing. It stands
-/// in for a `BTreeMap` that was searched for every pixel of every image written.
-struct Table {
-    keys: [u32; SLOTS],
-    indices: [u8; SLOTS],
-    len: usize,
-}
+    /// Colors and the index each was given, by key: open addressing with linear probing. It
+    /// stands in for a `BTreeMap` that was searched for every pixel of every image written.
+    ///
+    /// The slots are written by `insert` alone, which holds at most `CAPACITY` colors: that is
+    /// what keeps `find` from ever looping over a table without an empty slot.
+    pub(super) struct Table {
+        keys: [u32; SLOTS],
+        indices: [u8; SLOTS],
+        len: usize,
+    }
 
-impl Default for Table {
-    fn default() -> Self {
-        Self {
-            keys: [0; SLOTS],
-            indices: [0; SLOTS],
-            len: 0,
+    impl Default for Table {
+        fn default() -> Self {
+            Self {
+                keys: [0; SLOTS],
+                indices: [0; SLOTS],
+                len: 0,
+            }
         }
     }
-}
 
-impl Table {
-    /// Where `key` lies: `Ok` with its slot, or `Err` with the empty slot it would take. The
-    /// search ends because at most `CAPACITY` of the `SLOTS` are ever taken.
-    fn find(&self, key: u32) -> Result<usize, usize> {
-        let mut at = slot(key);
-        loop {
-            match self.keys[at] {
-                0 => return Err(at),
-                found if found == key => return Ok(at),
-                _ => at = (at + 1) % SLOTS,
+    impl Table {
+        /// Where `key` lies: `Ok` with its slot, or `Err` with the empty slot it would take. The
+        /// search ends because at most `CAPACITY` of the `SLOTS` are ever taken.
+        pub(super) fn find(&self, key: u32) -> Result<usize, usize> {
+            let mut at = slot(key);
+            loop {
+                match self.keys[at] {
+                    0 => return Err(at),
+                    found if found == key => return Ok(at),
+                    _ => at = (at + 1) % SLOTS,
+                }
             }
+        }
+
+        /// The index `key` was given, if it is held.
+        pub(super) fn get(&self, key: u32) -> Option<u8> {
+            self.find(key).ok().map(|at| self.indices[at])
+        }
+
+        /// How many colors are held.
+        pub(super) fn len(&self) -> usize {
+            self.len
+        }
+
+        /// Whether no color more can be held.
+        pub(super) fn is_full(&self) -> bool {
+            self.len == CAPACITY
+        }
+
+        /// Gives `key` the next index in the empty slot `at`, which `find` returned for it, and
+        /// returns that index; `None`, changing nothing, when the table is full.
+        pub(super) fn insert(&mut self, at: usize, key: u32) -> Option<u8> {
+            if self.is_full() {
+                return None;
+            }
+            debug_assert_eq!(self.keys[at], 0, "a color is only put in an empty slot");
+            let index = self.len as u8;
+            self.keys[at] = key;
+            self.indices[at] = index;
+            self.len += 1;
+            Some(index)
         }
     }
 }
@@ -73,12 +109,9 @@ impl Colors {
             let rgb = [pixel[0], pixel[1], pixel[2]];
             let key = key(rgb);
             if let Err(empty) = self.indices.find(key) {
-                if self.indices.len == CAPACITY {
+                if self.indices.insert(empty, key).is_none() {
                     return false;
                 }
-                self.indices.keys[empty] = key;
-                self.indices.indices[empty] = self.indices.len as u8;
-                self.indices.len += 1;
                 self.bytes.extend_from_slice(&rgb);
             }
         }
@@ -87,10 +120,10 @@ impl Colors {
 
     pub fn finish(&mut self, transparent: bool) -> bool {
         if transparent {
-            if self.indices.len == CAPACITY {
+            if self.indices.is_full() {
                 return false;
             }
-            self.transparent = Some(self.indices.len as u8);
+            self.transparent = Some(self.indices.len() as u8);
             self.bytes.extend_from_slice(&[0, 0, 0]);
         }
         if self.bytes.is_empty() {
@@ -113,15 +146,15 @@ impl Colors {
                 .ok_or(GifError::Internal("missing transparency entry"))
         } else {
             self.indices
-                .find(key([pixel[0], pixel[1], pixel[2]]))
-                .map(|at| self.indices.indices[at])
-                .map_err(|_| GifError::Internal("missing exact color"))
+                .get(key([pixel[0], pixel[1], pixel[2]]))
+                .ok_or(GifError::Internal("missing exact color"))
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::table::{SLOTS, slot};
     use super::*;
 
     fn image(pixels: &[[u8; 4]]) -> Image {
