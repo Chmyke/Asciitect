@@ -52,8 +52,8 @@ export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** Fonts of the built-in library: the Open font button comes right after them. */
-const BUILT_IN_FONTS = 2;
+/** The number of fonts builtin_fonts() lists (crates/asciitect_io/src/builtin.rs): change it with that list. The Open font button comes right after them. */
+const BUILT_IN_FONTS = 10;
 /** Whether a chooser's `accept` list offers every font the one Open font button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 
