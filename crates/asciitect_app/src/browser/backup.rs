@@ -16,7 +16,8 @@ pub const INTERVAL: f64 = 10.0;
 /// What this tab knows of its own copy and of the copies it was offered.
 #[derive(Debug)]
 pub struct OnlineBackup {
-    /// The revision of the drawing whose text the copy holds, `None` when unknown.
+    /// The revision of the drawing whose text the copy is believed to hold: `None` when unknown,
+    /// or once the browser says, at a check, that it could not keep the last copy it was given.
     stored: Option<u64>,
     /// Whether a copy may be there: one was kept or taken since the drawing last had nothing to
     /// save. It spares the browser a removal at every frame of an untouched drawing.
@@ -57,13 +58,18 @@ impl OnlineBackup {
             return self.next_at - now;
         }
         self.next_at = now + INTERVAL;
+        // The browser keeps a copy later than the call that gave it: its refusal is not known when
+        // `store_backup` returns, nor when `adopt_backup` does for a copy taken over (`recovered`).
+        // So it is read here, a check later, and a copy the browser refused is tried again, as on
+        // the desktop, whether or not the drawing changed.
+        if browser.backup_problem().is_some() {
+            self.stored = None;
+        }
         if editor.is_modified() && self.stored != Some(editor.session.revision()) {
-            let revision = editor.session.revision();
             browser.store_backup(&write_project(&editor.session.committed_snapshot()));
             // An older copy may still be there after a refusal, so one may be held either way.
             self.holds = true;
-            // A copy the browser refused is tried again at the next check, as on the desktop.
-            self.stored = browser.backup_problem().is_none().then_some(revision);
+            self.stored = Some(editor.session.revision());
         }
         INTERVAL
     }
@@ -79,7 +85,8 @@ impl OnlineBackup {
     }
 
     /// The window now shows `editor`, read from an earlier copy that the browser made this tab's:
-    /// the copy already holds it.
+    /// the copy already holds it, unless the browser says at the next check that it could not
+    /// take it over (see `tick`).
     pub fn recovered(&mut self, editor: &Editor) {
         self.stored = Some(editor.session.revision());
         self.holds = true;
@@ -154,6 +161,17 @@ mod tests {
     impl Remembering {
         fn stores(&self) -> usize {
             self.stored.borrow().len()
+        }
+
+        /// The browser's answer to a copy it was given, as the page gives it: after `store_backup`
+        /// returned. The test raises it between two calls of `tick`.
+        fn refuse(&self, why: &str) {
+            *self.problem.borrow_mut() = Some(why.to_owned());
+        }
+
+        /// The browser kept the copy it was last given: no problem remains.
+        fn keep(&self) {
+            *self.problem.borrow_mut() = None;
         }
     }
 
@@ -287,25 +305,76 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_the_browser_refused_is_tried_again_at_the_next_check() {
+    fn a_copy_the_browser_refuses_late_is_tried_again_without_a_new_edit() {
         let browser = Remembering::default();
-        *browser.problem.borrow_mut() = Some("no room".to_owned());
+        let mut backup = OnlineBackup::default();
+        let editor = drawn(1);
+        backup.tick(INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 1);
+        // The page's store is asynchronous: its refusal came after `tick` returned.
+        browser.refuse("no room");
+        backup.tick(2.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 2, "refused, so tried again, edit or not");
+        // The second try was kept.
+        browser.keep();
+        backup.tick(3.0 * INTERVAL, &editor, &browser);
+        backup.tick(4.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 2, "kept: left alone");
+    }
+
+    #[test]
+    fn a_copy_refused_again_and_again_is_tried_at_every_check() {
+        let browser = Remembering::default();
+        let mut backup = OnlineBackup::default();
+        let editor = drawn(1);
+        backup.tick(INTERVAL, &editor, &browser);
+        for (round, now) in [2.0, 3.0, 4.0].into_iter().enumerate() {
+            browser.refuse("no room");
+            backup.tick(now * INTERVAL, &editor, &browser);
+            assert_eq!(browser.stores(), 2 + round, "check {now}");
+        }
+    }
+
+    #[test]
+    fn a_late_refusal_after_a_copy_that_was_kept_is_tried_again_too() {
+        let browser = Remembering::default();
+        let mut backup = OnlineBackup::default();
+        let mut editor = drawn(1);
+        backup.tick(INTERVAL, &editor, &browser);
+        backup.tick(2.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 1, "kept, and nothing changed");
+        draw(&mut editor, 2);
+        backup.tick(3.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 2, "the change is copied");
+        browser.refuse("no room");
+        backup.tick(4.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 3, "that copy was refused: again");
+        assert_eq!(
+            browser.stored.borrow()[2],
+            write_project(&editor.session.committed_snapshot())
+        );
+    }
+
+    #[test]
+    fn a_browser_that_refuses_within_the_call_is_tried_again_at_the_next_check() {
+        let browser = Remembering::default();
+        browser.refuse("no room");
         let mut backup = OnlineBackup::default();
         let editor = drawn(1);
         backup.tick(INTERVAL, &editor, &browser);
         backup.tick(2.0 * INTERVAL, &editor, &browser);
         assert_eq!(browser.stores(), 2, "refused, so tried again");
-        *browser.problem.borrow_mut() = None;
+        // The second try was kept, which is what makes the problem go.
+        browser.keep();
         backup.tick(3.0 * INTERVAL, &editor, &browser);
-        assert_eq!(browser.stores(), 3);
         backup.tick(4.0 * INTERVAL, &editor, &browser);
-        assert_eq!(browser.stores(), 3, "kept: left alone");
+        assert_eq!(browser.stores(), 2, "kept: left alone");
     }
 
     #[test]
     fn a_refused_copy_leaves_a_copy_to_remove_when_the_drawing_has_nothing_to_save() {
         let browser = Remembering::default();
-        *browser.problem.borrow_mut() = Some("no room".to_owned());
+        browser.refuse("no room");
         let mut backup = OnlineBackup::default();
         let editor = drawn(1);
         backup.tick(INTERVAL, &editor, &browser);
@@ -333,6 +402,27 @@ mod tests {
         draw(&mut editor, 3);
         backup.tick(2.0 * INTERVAL, &editor, &browser);
         assert_eq!(browser.stores(), 1);
+    }
+
+    #[test]
+    fn a_recovered_drawing_whose_copy_the_browser_could_not_take_is_copied_at_the_next_check() {
+        let browser = Remembering::default();
+        let mut backup = OnlineBackup::default();
+        let editor = Editor::recovered(drawn(1).session.into_document());
+        backup.recovered(&editor);
+        backup.tick(INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 0, "taken over as it is, as far as known");
+        // The page's transaction that takes the earlier copy over failed after the call returned.
+        browser.refuse("no room");
+        backup.tick(2.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 1, "so the drawing is copied by the rules");
+        assert_eq!(
+            browser.stored.borrow()[0],
+            write_project(&editor.session.committed_snapshot())
+        );
+        browser.keep();
+        backup.tick(3.0 * INTERVAL, &editor, &browser);
+        assert_eq!(browser.stores(), 1, "kept: left alone");
     }
 
     #[test]

@@ -214,16 +214,21 @@ pub trait Browser {
     /// Empty when there is none or the browser's storage cannot be read.
     fn earlier_backups(&self) -> Vec<EarlierBackup>;
 
-    /// The text of the earlier copy `id`, a project file; `None` once it is gone, for instance
-    /// because another tab took it.
+    /// The text of the earlier copy `id`, a project file, as read when the page opened. `None`
+    /// only when this tab already adopted or discarded it, or when the page keeps no backup. It is
+    /// not told whether another tab took the same copy meanwhile: two tabs that opened together
+    /// can both recover it, and nothing is lost, since each one's adoption re-keys the text
+    /// under its own tab.
     fn earlier_backup_text(&self, id: &str) -> Option<String>;
 
-    /// Keeps `text`, a project file, as this tab's copy, replacing the one it kept before. When
-    /// the browser refuses it, the reason is `backup_problem` until a copy is kept.
+    /// Keeps `text`, a project file, as this tab's copy, replacing the one it kept before. The
+    /// call returns at once and the browser answers later, so a refusal may show in
+    /// `backup_problem` only after the call: the reason stays there until a copy is kept.
     fn store_backup(&self, text: &str);
 
     /// Makes the earlier copy `id` this tab's copy, replacing the one it kept before, then removes
-    /// it as an earlier one: the work is never without a copy.
+    /// it as an earlier one: the work is never without a copy. Like `store_backup`, it ends later,
+    /// and a failure shows in `backup_problem` after the call.
     fn adopt_backup(&self, id: &str);
 
     /// Removes this tab's copy, and forgets why a copy could not be kept: there is nothing left to

@@ -415,18 +415,20 @@ fn a_copy_that_cannot_be_kept_says_so_while_the_drawing_has_changes() {
     );
 }
 
+/// A browser that refuses within the call itself (the page's store settles later: see the next test).
 #[test]
-fn a_copy_the_browser_could_not_keep_is_tried_again_at_the_next_check() {
+fn a_copy_refused_within_the_call_is_tried_again_at_the_next_check() {
     let browser = FakeBrowser::new();
     *browser.problem.borrow_mut() = Some(NO_ROOM.to_owned());
     let mut window = window_in_browser(&browser);
     click(&mut window, 2, 2);
     past_the_interval(&mut window);
     assert_eq!(browser.stores.borrow().len(), 1);
-    // Room came back: the same drawing is tried again, and the message goes once it is kept.
-    *browser.problem.borrow_mut() = None;
+    // Still refused at the next check: the same drawing is tried again.
     past_the_interval(&mut window);
     assert_eq!(browser.stores.borrow().len(), 2);
+    // Room came back and the second try was kept: that is what makes the message go.
+    *browser.problem.borrow_mut() = None;
     past_the_interval(&mut window);
     assert_eq!(browser.stores.borrow().len(), 2, "kept: left alone");
     window.run();
@@ -435,6 +437,52 @@ fn a_copy_the_browser_could_not_keep_is_tried_again_at_the_next_check() {
             .query_by_label_contains("Automatic backup failed")
             .is_none()
     );
+}
+
+#[test]
+fn a_copy_the_browser_refuses_later_is_tried_again_without_a_new_edit() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    click(&mut window, 2, 2);
+    past_the_interval(&mut window);
+    assert_eq!(browser.stores.borrow().len(), 1);
+    assert!(
+        window
+            .query_by_label_contains("Automatic backup failed")
+            .is_none(),
+        "the call went well as far as the window could tell"
+    );
+    // The page's store is asynchronous: its refusal arrives after the frame that asked for the copy.
+    *browser.problem.borrow_mut() = Some(NO_ROOM.to_owned());
+    window.run();
+    window.get_by_label(&format!("Automatic backup failed: {NO_ROOM}"));
+    // The drawing was not touched, and the next check tries again.
+    past_the_interval(&mut window);
+    assert_eq!(browser.stores.borrow().len(), 2);
+    // Room came back and the second try was kept: the message goes and the copy is left alone.
+    *browser.problem.borrow_mut() = None;
+    past_the_interval(&mut window);
+    assert_eq!(browser.stores.borrow().len(), 2, "kept: left alone");
+    window.run();
+    assert!(
+        window
+            .query_by_label_contains("Automatic backup failed")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_recovered_drawing_whose_copy_the_browser_could_not_take_is_copied_at_the_next_check() {
+    let (browser, _, second) = browser_with_two_copies();
+    let mut window = window_in_browser(&browser);
+    press(&mut window, "Recover");
+    assert_eq!(*browser.backup.borrow(), Some(write_project(&second)));
+    past_the_interval(&mut window);
+    assert!(browser.stores.borrow().is_empty(), "taken over as it is");
+    // The page's transaction that takes the earlier copy over failed after the call returned.
+    *browser.problem.borrow_mut() = Some(NO_ROOM.to_owned());
+    past_the_interval(&mut window);
+    assert_eq!(*browser.stores.borrow(), [write_project(&second)]);
 }
 
 #[test]
@@ -460,16 +508,13 @@ fn a_failure_is_forgotten_once_the_drawing_has_nothing_to_save() {
 fn a_copy_gone_meanwhile_says_so() {
     let (browser, _, _) = browser_with_two_copies();
     let mut window = window_in_browser(&browser);
-    // Another tab took it between the offer and the answer.
+    // The browser lost the copy between the offer and the answer.
     browser
         .earlier
         .borrow_mut()
         .retain(|(copy, _)| copy.id != "tab-2");
     press(&mut window, "Recover");
-    assert_eq!(
-        error_of(&window),
-        "This backup is gone: another tab took it."
-    );
+    assert_eq!(error_of(&window), "This backup is no longer available.");
     assert!(
         !window.state().editor.is_modified(),
         "the drawing is left as it was"

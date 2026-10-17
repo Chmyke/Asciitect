@@ -166,7 +166,7 @@ impl App {
             return;
         };
         let Some(text) = browser.earlier_backup_text(id) else {
-            return self.fail("This backup is gone: another tab took it.".to_owned());
+            return self.fail("This backup is no longer available.".to_owned());
         };
         match read_project(&text) {
             Ok(doc) => {

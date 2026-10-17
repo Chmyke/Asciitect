@@ -14,7 +14,9 @@ const WIDTH: f32 = 480.0;
 /// What one step of the window says.
 struct Words {
     title: String,
-    /// The sentences under the title; the first is the question, the others are asides.
+    /// The sentences under the title, one under the other: the first is shown as it is, the
+    /// others as asides. In the offer the first says what the browser kept; in the question it
+    /// says what deleting costs.
     lines: Vec<String>,
 }
 

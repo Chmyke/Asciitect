@@ -167,6 +167,8 @@
       const opening = indexedDB.open(BACKUP_DATABASE, 1);
       opening.onupgradeneeded = () => opening.result.createObjectStore(BACKUP_STORE, { keyPath: 'id' });
       const db = await answer(opening);
+      // A future schema version must not be blocked by tabs of this version that are still open.
+      db.onversionchange = () => db.close();
       // This tab's lock comes before its first copy, so that no other tab ever sees a copy of this one without its lock.
       await new Promise((held, failed) => {
         navigator.locks.request(BACKUP_LOCK + id, () => { held(); return new Promise(() => {}); }).catch(failed);

@@ -302,4 +302,39 @@ export async function backupScenarios(kit) {
     silent(b);
   });
 
+  // The page's store is asynchronous: the browser's refusal of a copy settles after the call that gave it returned.
+  // The first put of a copy is refused (as a full browser does), every later one is accepted; each put of the
+  // tab's copy is noted, so that the scenario also counts the copies the program gave the page.
+  const refusingOnce = `(() => {
+    const put = IDBObjectStore.prototype.put;
+    globalThis.copyPuts = [];
+    IDBObjectStore.prototype.put = function (value, ...rest) {
+      if (typeof value?.text !== 'string') return put.call(this, value, ...rest);
+      if (globalThis.copyPuts.length === 0) { globalThis.copyPuts.push('refused'); throw new DOMException('refused once', 'QuotaExceededError'); }
+      globalThis.copyPuts.push('accepted');
+      return put.call(this, value, ...rest);
+    };
+  })()`;
+  await backupScenario('a copy refused after the call is tried again at the next check, without a new edit', { inject: [refusingOnce] }, async (page) => {
+    const { b } = page;
+    const problem = async (wanted, ms) => {
+      let seen;
+      for (const t0 = Date.now(); Date.now() - t0 < ms;) { seen = await b.eval('asciitectBackups.problem()'); if (seen === wanted) break; await sleep(200); }
+      return seen;
+    };
+    await stroke(b);
+    check('a stroke puts the star in the tab title', (await titleBecomes(b, STARRED)) === STARRED, await b.eval('document.title'));
+    // The first check of the program (10 s of page time) gives the copy to the page, which refuses it afterwards.
+    check('the first copy is refused, told as "no room left"', (await problem(NO_ROOM, COPY_WITHIN)) === NO_ROOM, await b.eval('asciitectBackups.problem()'));
+    check('the database holds none, and the page holds none', (await records(b)).length === 0 && (await b.eval('asciitectBackups.holds')) === false);
+    // Nothing is drawn any more: the next check, ten seconds on, gives the same drawing again.
+    const list = await recordsUntil(b, (found) => found.length === 1, COPY_WITHIN);
+    check('the next check puts a copy in the database without a new edit, a project file', list.length === 1 && /^asciitect \d+\n/.test(list[0].text), summary(list));
+    check('the problem goes once the copy is kept', (await problem(null, 3000)) === null, await b.eval('asciitectBackups.problem()'));
+    check('the page holds the copy', (await b.eval('asciitectBackups.holds')) === true);
+    check('the program gave the page two copies: the refused one and the kept one, no more', JSON.stringify(await b.eval('globalThis.copyPuts')) === '["refused","accepted"]', JSON.stringify(await b.eval('globalThis.copyPuts')));
+    check('the title still has its star', (await b.eval('document.title')) === STARRED, await b.eval('document.title'));
+    silent(b);
+  });
+
 }
