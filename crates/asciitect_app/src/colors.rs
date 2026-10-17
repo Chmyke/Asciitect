@@ -1,7 +1,7 @@
 //! The color column: the document palette, the brush preview, its two color wells and the
 //! color picker.
 
-use asciitect_core::{ColorId, Rgb, Session, Well};
+use asciitect_core::{Channel, ColorId, Rgb, Session, Tool, Well};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Rect, Response, RichText, Sense, Stroke, StrokeKind,
     TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
@@ -35,6 +35,41 @@ pub const WELL_GLYPH: &str = "Glyph color";
 
 /// Name of the row that makes the background color the one the palette changes.
 pub const WELL_BACKGROUND: &str = "Background color";
+
+/// Gap between two of the Writes toggles, in points.
+const TOGGLE_GAP: f32 = 3.0;
+
+/// Name of the label above the Writes toggles.
+pub const WRITES: &str = "Writes";
+
+/// Name of the toggle that lets the painting tools write the glyph.
+pub const WRITES_GLYPH: &str = "Writes glyph";
+
+/// Name of the toggle that lets the painting tools write the glyph color.
+pub const WRITES_COLOR: &str = "Writes color";
+
+/// Name of the toggle that lets the painting tools write the background.
+pub const WRITES_BACKGROUND: &str = "Writes background";
+
+/// Name of the Fill choice that fills the cells touching the pressed one.
+pub const FILL_TOUCHING: &str = "Touching cells";
+
+/// Name of the Fill choice that fills every matching cell of the image.
+pub const FILL_EVERYWHERE: &str = "Everywhere";
+
+/// Name of the Fill option that reaches every frame of the layer too.
+pub const FILL_ALL_FRAMES: &str = "All frames";
+
+/// What the Glyph toggle says when the pointer rests on it.
+const TIP_GLYPH: &str =
+    "Writes glyph: the painting tools write the glyph. At least one Writes toggle stays on";
+
+/// What the Color toggle says when the pointer rests on it.
+const TIP_COLOR: &str =
+    "Writes color: the painting tools write the glyph color. At least one Writes toggle stays on";
+
+/// What the Background toggle says when the pointer rests on it.
+const TIP_BACKGROUND: &str = "Writes background: the painting tools write the background. At least one Writes toggle stays on";
 
 /// Name of the block that makes the brush background transparent.
 pub const NO_BACKGROUND: &str = "No background";
@@ -114,6 +149,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
                     }
                 });
             });
+            writes(ui, &mut editor.session);
+            if editor.session.tool == Tool::Fill || editor.session.right_tool() == Tool::Fill {
+                fill_block(ui, &mut editor.session);
+            }
             if editor.session.palette_edit().is_none() {
                 let entry = editor.session.brush_entry(panel.active);
                 if ui
@@ -417,6 +456,71 @@ fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, 
     }
 }
 
+/// The label `Writes` and the three toggles under it: the channels the painting tools write.
+fn writes(ui: &mut Ui, session: &mut Session) {
+    ui.weak(WRITES);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
+        let width = (ui.available_width() - 2.0 * TOGGLE_GAP) / 3.0;
+        for (channel, name, word, tip) in [
+            (Channel::Glyph, WRITES_GLYPH, "Glyph", TIP_GLYPH),
+            (Channel::Color, WRITES_COLOR, "Color", TIP_COLOR),
+            (
+                Channel::Background,
+                WRITES_BACKGROUND,
+                "Backgr.",
+                TIP_BACKGROUND,
+            ),
+        ] {
+            let on = session.mask().has(channel);
+            if toggle(ui, name, word, tip, on, width).clicked() {
+                // Refused for the last channel on: nothing changes then.
+                session.toggle_channel(channel);
+            }
+        }
+    });
+}
+
+/// One Writes toggle: lit blue when its channel is on, grey when it is off.
+fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, width: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+    if ui.is_rect_visible(rect) {
+        let (fill, edge, text) = if on {
+            (theme::CARD2, theme::BLUE, theme::TEXT)
+        } else {
+            (theme::CARD, theme::LINE, theme::DIM)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, fill);
+        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            word,
+            TextStyle::Body.resolve(ui.style()),
+            text,
+        );
+    }
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip)
+}
+
+/// How far the fill reaches: the cells touching the pressed one or every matching cell, and
+/// with the second, the other frames of the layer too.
+fn fill_block(ui: &mut Ui, session: &mut Session) {
+    ui.weak("Fill");
+    let fill = &mut session.fill;
+    ui.radio_value(&mut fill.everywhere, false, FILL_TOUCHING);
+    ui.radio_value(&mut fill.everywhere, true, FILL_EVERYWHERE);
+    let everywhere = fill.everywhere;
+    ui.add_enabled(
+        everywhere,
+        egui::Checkbox::new(&mut fill.all_frames, FILL_ALL_FRAMES),
+    );
+}
+
 /// The block that makes the brush background transparent.
 fn no_background_block(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BLOCK, BLOCK), Sense::click());
@@ -464,5 +568,24 @@ mod tests {
         for bad in ["abc", "##abcdef", "12345g", "", "#", "# abcdef"] {
             assert_eq!(parse_hex(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_writes_labels_fit_their_toggles() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut width = 0.0;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = TextStyle::Body.resolve(ui.style());
+            for word in ["Glyph", "Color", "Backgr."] {
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(word.into(), font.clone(), theme::TEXT);
+                width = f32::max(width, galley.size().x);
+            }
+        });
+        output.drop_without_applying_deltas();
+        let toggle = (147.0 - 2.0 * TOGGLE_GAP) / 3.0;
+        assert!(width + 2.0 * 2.0 <= toggle, "{width} in {toggle}");
     }
 }

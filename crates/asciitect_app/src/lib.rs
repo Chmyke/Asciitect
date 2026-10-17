@@ -3,7 +3,7 @@
 
 pub mod animation;
 mod app;
-mod bars;
+pub mod bars;
 pub mod browser;
 pub mod canvas;
 mod canvas_overlay;

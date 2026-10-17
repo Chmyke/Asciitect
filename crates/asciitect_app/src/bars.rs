@@ -1,5 +1,6 @@
 //! The bar above the canvas and the status line below it.
 
+use asciitect_core::{Session, Tool};
 use eframe::egui::{self, Ui};
 
 use crate::editor::Editor;
@@ -7,6 +8,9 @@ use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
 use crate::theme;
+
+/// Tells that Color alone has nothing to erase; shown while an eraser or the text tool is in play.
+pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
 
 /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
 pub fn action_button(
@@ -90,9 +94,24 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
             ui.separator();
             ui.weak(format!("{x}, {y}"));
         }
+        if erase_notice(&editor.session) {
+            ui.separator();
+            ui.weak(ERASES_NOTHING);
+        }
         if let Some(notice) = notice {
             ui.separator();
             ui.colored_label(theme::RED, notice);
         }
     });
+}
+
+/// Whether the session's refused erasure is still worth a word: the session clears its flag
+/// on a press, a keystroke or a mask toggle only, so the notice also waits for a tool that
+/// erases (the eraser on either button, or the text cursor) rather than lingering after an
+/// undo, a layer switch or a change to a drawing tool.
+fn erase_notice(session: &Session) -> bool {
+    session.erased_nothing()
+        && (session.tool == Tool::Eraser
+            || session.right_tool() == Tool::Eraser
+            || session.tool == Tool::Text)
 }

@@ -16,6 +16,7 @@ mod font_library;
 mod gif_export;
 mod glyphs;
 mod layout;
+mod masks;
 mod onion;
 mod playback;
 mod preferences;

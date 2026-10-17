@@ -156,6 +156,7 @@ pub fn show(
                 } else {
                     ui.weak(crate::canvas_overlay::hint(
                         editor.session.tool,
+                        editor.session.fill,
                         crate::shortcuts::Keyboard::of(ui.ctx()),
                     ));
                 }

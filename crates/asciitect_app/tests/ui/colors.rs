@@ -45,8 +45,19 @@ fn double_click(window: &mut Window, label: &str) {
     );
 }
 
-/// Replaces the text of the hex field.
+/// A window tall enough for the column to show the palette and the hex field during a swatch
+/// edit, without scrolling.
+fn tall_window() -> Window {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    window_sized(app, vec2(1240.0, 1100.0))
+}
+
+/// Replaces the text of the hex field. While a swatch is edited the field may lie below the
+/// foot of the column, which then scrolls.
 fn type_hex(window: &mut Window, hex: &str) {
+    window.get_by_role(Role::TextInput).scroll_to_me();
+    window.run();
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
@@ -365,7 +376,7 @@ fn the_plus_block_finishes_a_swatch_edit_and_keeps_its_color() {
 
 #[test]
 fn a_right_click_on_another_block_finishes_a_swatch_edit_and_keeps_its_color() {
-    let mut window = window();
+    let mut window = tall_window();
     let white = brush(&window, Well::Glyph).unwrap();
     double_click(&mut window, &swatch_name(white));
     type_hex(&mut window, "123456");
@@ -402,7 +413,7 @@ fn escape_cancelling_a_swatch_edit_keeps_the_selection() {
 
 #[test]
 fn clicking_another_swatch_keeps_the_edit_then_acts_as_a_click() {
-    let mut window = window();
+    let mut window = tall_window();
     let white = brush(&window, Well::Glyph).unwrap();
     double_click(&mut window, &swatch_name(white));
     type_hex(&mut window, "ff0000");
