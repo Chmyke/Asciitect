@@ -45,6 +45,22 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
 }
 
 #[test]
+fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
+    let mut window = window();
+    for tool in TOOLS {
+        window.state_mut().perform(tool);
+        window.run();
+        let grid = window.get_by_role_and_label(Role::Button, "Grid").rect();
+        let canvas = window.get_by_label("Canvas").rect();
+        assert!(
+            canvas.top() - grid.bottom() < grid.height(),
+            "{tool:?}: {} px between the bar and the canvas",
+            canvas.top() - grid.bottom()
+        );
+    }
+}
+
+#[test]
 fn the_smallest_window_keeps_a_usable_canvas() {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();

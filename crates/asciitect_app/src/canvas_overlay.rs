@@ -5,7 +5,6 @@ use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
-use crate::shortcuts::{Action, Keyboard};
 use crate::{theme, view};
 
 pub fn tool_name(tool: Tool) -> &'static str {
@@ -18,32 +17,6 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Picker => "Picker",
         Tool::Select => "Selection",
         Tool::Text => "Text",
-    }
-}
-
-/// The line of help under the canvas for `tool`. The keys it names are those of the shortcut
-/// table as `keys` writes them, so a Mac reads Cmd where Windows reads Ctrl.
-pub fn hint(tool: Tool, keys: Keyboard) -> String {
-    let key = |action| {
-        keys.binding(action)
-            .map(|binding| keys.describe(binding))
-            .unwrap_or_default()
-    };
-    match tool {
-        Tool::Line | Tool::Rect => "Drag to draw · Esc cancels · Space + drag pans".into(),
-        Tool::Select => format!(
-            "Drag to select · Drag inside to move · {} / {}",
-            key(Action::Copy),
-            key(Action::Paste)
-        ),
-        Tool::Text => "Click to type · Enter starts a line · Esc ends text".into(),
-        Tool::Picker => "Click to pick the glyph and both colors".into(),
-        Tool::Fill => format!(
-            "Click to fill connected cells · {} undoes",
-            key(Action::Undo)
-        ),
-        Tool::Eraser => "Drag to erase · Space + drag pans · Wheel zooms".into(),
-        Tool::Pencil => "Drag to draw · Space + drag pans · Wheel zooms".into(),
     }
 }
 
@@ -346,60 +319,5 @@ mod tests {
             brush_composite(&session, 0, 0),
             (None, session.doc().palette.get(ColorId(2)))
         );
-    }
-
-    #[test]
-    fn on_the_desktop_every_hint_reads_as_it_always_did() {
-        let desktop = Keyboard::DESKTOP;
-        for (tool, text) in [
-            (Tool::Line, "Drag to draw · Esc cancels · Space + drag pans"),
-            (Tool::Rect, "Drag to draw · Esc cancels · Space + drag pans"),
-            (
-                Tool::Select,
-                "Drag to select · Drag inside to move · Ctrl+C / Ctrl+V",
-            ),
-            (
-                Tool::Text,
-                "Click to type · Enter starts a line · Esc ends text",
-            ),
-            (Tool::Picker, "Click to pick the glyph and both colors"),
-            (Tool::Fill, "Click to fill connected cells · Ctrl+Z undoes"),
-            (
-                Tool::Eraser,
-                "Drag to erase · Space + drag pans · Wheel zooms",
-            ),
-            (
-                Tool::Pencil,
-                "Drag to draw · Space + drag pans · Wheel zooms",
-            ),
-        ] {
-            assert_eq!(hint(tool, desktop), text, "{tool:?}");
-        }
-    }
-
-    #[test]
-    fn on_a_mac_only_the_hints_that_name_a_key_change() {
-        let mac = Keyboard {
-            browser: false,
-            mac: true,
-        };
-        assert_eq!(
-            hint(Tool::Select, mac),
-            "Drag to select · Drag inside to move · Cmd+C / Cmd+V"
-        );
-        assert_eq!(
-            hint(Tool::Fill, mac),
-            "Click to fill connected cells · Cmd+Z undoes"
-        );
-        for tool in [
-            Tool::Line,
-            Tool::Rect,
-            Tool::Text,
-            Tool::Picker,
-            Tool::Eraser,
-            Tool::Pencil,
-        ] {
-            assert_eq!(hint(tool, mac), hint(tool, Keyboard::DESKTOP), "{tool:?}");
-        }
     }
 }
