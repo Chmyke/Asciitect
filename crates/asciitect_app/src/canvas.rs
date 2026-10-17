@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Dirty, ViewId};
+use asciitect_core::{Button, Dirty, ViewId};
 use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
@@ -254,7 +254,19 @@ fn zoom_and_pan(
     panning
 }
 
-/// Left-button press, drag and release become `pointer_down`, `pointer_drag` and `pointer_up`.
+/// The egui button of a session button.
+fn egui_button(button: Button) -> PointerButton {
+    match button {
+        Button::Left => PointerButton::Primary,
+        Button::Right => PointerButton::Secondary,
+    }
+}
+
+/// Left- and right-button presses on the canvas start `pointer_down_by` gestures; the button
+/// that leads one drags and ends it, followed through the pointer itself rather than egui's
+/// widget drag, which any release ends. A release the canvas did not see (while it panned, or
+/// was not editable) ends the gesture where the pointer is; when the button is pressed again in
+/// the frame that finds it, the old gesture is cancelled instead, never stretched to the press.
 fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     let pos: Option<Pos2> = response
         .interact_pointer_pos()
@@ -265,19 +277,31 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     let doc = editor.session.doc();
     let (x, y) = view::cell_at(image, doc.cols(), doc.rows(), pos);
     let session = &mut editor.session;
-    if response.drag_started_by(PointerButton::Primary) {
-        session.pointer_down(x, y);
-    } else if response.dragged_by(PointerButton::Primary) {
-        session.pointer_drag(x, y);
+    let pointer = ui.input(|i| i.pointer.clone());
+    if let Some(lead) = session.gesture_button() {
+        let button = egui_button(lead);
+        if pointer.button_pressed(button) {
+            // Its release came before this press, at a point the canvas never saw.
+            session.cancel_pointer_gesture();
+        } else if pointer.button_down(button) {
+            session.pointer_drag(x, y);
+        } else {
+            session.pointer_up_by(lead, x, y);
+        }
     }
-    if response.drag_stopped_by(PointerButton::Primary) {
-        session.pointer_up(x, y);
-    } else if response.hovered()
-        && ui.input(|i| i.pointer.primary_pressed() && i.pointer.primary_released())
-    {
-        // A press and release inside one frame: egui reports no drag at all.
-        session.pointer_down(x, y);
-        session.pointer_up(x, y);
+    // The session ignores a press while the other button leads.
+    for button in [Button::Left, Button::Right] {
+        let pressed = egui_button(button);
+        if response.drag_started_by(pressed) {
+            session.pointer_down_by(button, x, y);
+        } else if response.hovered()
+            && pointer.button_pressed(pressed)
+            && pointer.button_released(pressed)
+        {
+            // A press and release inside one frame: egui reports no drag at all.
+            session.pointer_down_by(button, x, y);
+            session.pointer_up_by(button, x, y);
+        }
     }
 }
 

@@ -94,14 +94,30 @@ pub fn drag(window: &mut Window, path: &[(i32, i32)]) {
 
 /// The same gesture with screen positions, which may lie outside the canvas.
 pub fn drag_points(window: &mut Window, points: &[Pos2]) {
+    drag_points_with(window, PointerButton::Primary, points);
+}
+
+/// Presses `which` on the first cell, moves through the others, releases on the last.
+pub fn drag_with(window: &mut Window, which: PointerButton, path: &[(i32, i32)]) {
+    let points: Vec<Pos2> = path
+        .iter()
+        .map(|&(x, y)| cell_center(window, x, y))
+        .collect();
+    drag_points_with(window, which, &points);
+}
+
+/// The gesture of `which` with screen positions, which may lie outside the canvas.
+fn drag_points_with(window: &mut Window, which: PointerButton, points: &[Pos2]) {
     let (first, last) = (points[0], points[points.len() - 1]);
-    let mut events = vec![
-        Event::PointerMoved(first),
-        button(first, PointerButton::Primary, true),
-    ];
+    let mut events = vec![Event::PointerMoved(first), button(first, which, true)];
     events.extend(points[1..].iter().map(|&pos| Event::PointerMoved(pos)));
-    events.push(button(last, PointerButton::Primary, false));
+    events.push(button(last, which, false));
     send(window, events);
+}
+
+/// A click of the right button on a cell.
+pub fn right_click(window: &mut Window, x: i32, y: i32) {
+    drag_with(window, PointerButton::Secondary, &[(x, y)]);
 }
 
 pub fn click(window: &mut Window, x: i32, y: i32) {

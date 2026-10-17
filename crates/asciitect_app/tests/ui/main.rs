@@ -21,6 +21,7 @@ mod playback;
 mod preferences;
 mod recovery;
 mod resize;
+mod right_click;
 mod savepoints;
 mod selection;
 mod startup;

@@ -1,6 +1,6 @@
 //! View-only helpers: transparent ground, cell grid and the actual brush gesture.
 
-use asciitect_core::{GlyphId, Rgb, Session, Tool, Well};
+use asciitect_core::{GlyphId, Rgb, Session, Tool};
 use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
@@ -90,7 +90,14 @@ fn color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.r, rgb.g, rgb.b)
 }
 
-/// A shape preview uses the real bitmap and brush colors, including unsaved free colors.
+/// The tool whose result the preview shows: the one of the gesture in progress, which may be
+/// the right button's, or else the active tool.
+fn preview_tool(session: &Session) -> Tool {
+    session.gesture_tool().unwrap_or(session.tool)
+}
+
+/// A shape preview uses the real bitmap and brush colors, including unsaved free colors, and
+/// shows each cell as the mask will write it.
 pub fn gesture(
     ui: &Ui,
     painter: &Painter,
@@ -101,9 +108,10 @@ pub fn gesture(
 ) {
     let session = &editor.session;
     let doc = session.doc();
+    let tool = preview_tool(session);
     let mut points = session.preview();
     if points.is_empty()
-        && matches!(session.tool, Tool::Pencil | Tool::Eraser)
+        && matches!(tool, Tool::Pencil | Tool::Eraser)
         && let Some(at) = editor.hover
         && !doc.layers()[session.layer()].locked
     {
@@ -117,7 +125,7 @@ pub fn gesture(
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
-        let (ink, bg) = brush_composite(session, x, y);
+        let (ink, bg) = brush_composite(session, tool, x, y);
         painter.rect_filled(rect, 0.0, theme::CARD);
         if transparency && bg.is_none() {
             checkerboard(painter, rect.intersect(painter.clip_rect()));
@@ -219,9 +227,14 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
     }
 }
 
-/// Same top-to-bottom composition as Document::flatten_cell, with the brush in place
-/// of the active cell. Free brush colors can preview without entering the palette.
-fn brush_composite(session: &Session, x: i32, y: i32) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
+/// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
+/// would write it through the mask. Free brush colors can preview without entering the palette.
+fn brush_composite(
+    session: &Session,
+    tool: Tool,
+    x: i32,
+    y: i32,
+) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
     let doc = session.doc();
     let mut ink = None;
     for (layer, info) in doc.layers().iter().enumerate().rev() {
@@ -229,14 +242,9 @@ fn brush_composite(session: &Session, x: i32, y: i32) -> (Option<(GlyphId, Rgb)>
             continue;
         }
         let (above, bg) = if layer == session.layer() {
-            if session.tool == Tool::Eraser {
-                (None, None)
-            } else {
-                (
-                    session.brush.glyph.zip(session.brush_rgb(Well::Glyph)),
-                    session.brush_rgb(Well::Background),
-                )
-            }
+            session
+                .painted_preview(tool, x, y)
+                .map_or((None, None), |look| (look.ink, look.bg))
         } else {
             let cell = doc
                 .cel(layer, session.frame())
@@ -259,7 +267,7 @@ fn brush_composite(session: &Session, x: i32, y: i32) -> (Option<(GlyphId, Rgb)>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Cell, ColorId, Document, Ink};
+    use asciitect_core::{Button, Cell, Channel, ColorId, Document, Ink, Well};
     use asciitect_io::default_font;
 
     #[test]
@@ -291,7 +299,7 @@ mod tests {
         session.brush.glyph = None;
         session.clear_background();
         assert_eq!(
-            brush_composite(&session, 0, 0),
+            brush_composite(&session, Tool::Pencil, 0, 0),
             (
                 Some((glyph, session.doc().palette.get(ColorId(1)).unwrap())),
                 session.doc().palette.get(ColorId(2))
@@ -299,7 +307,10 @@ mod tests {
         );
         let free = Rgb::new(1, 9, 7);
         session.set_free_color(Well::Background, free);
-        assert_eq!(brush_composite(&session, 0, 0), (None, Some(free)));
+        assert_eq!(
+            brush_composite(&session, Tool::Pencil, 0, 0),
+            (None, Some(free))
+        );
     }
 
     /// A drawing of two layers: on the lower one, cell (0, 0) has background color 2.
@@ -325,7 +336,7 @@ mod tests {
         let mut session = over_a_colored_cell();
         let below = session.doc().palette.get(ColorId(2));
         assert_eq!(
-            brush_composite(&session, 0, 0).1,
+            brush_composite(&session, Tool::Pencil, 0, 0).1,
             below,
             "visible, it shows"
         );
@@ -334,17 +345,70 @@ mod tests {
         lower.visible = false;
         session.update_layer(lower);
         session.set_layer(1);
-        assert_eq!(brush_composite(&session, 0, 0).1, None);
+        assert_eq!(brush_composite(&session, Tool::Pencil, 0, 0).1, None);
     }
 
     #[test]
     fn the_eraser_shows_what_lies_under_the_cell_it_clears() {
         let mut session = over_a_colored_cell();
         session.set_free_color(Well::Background, Rgb::new(1, 9, 7));
-        session.tool = Tool::Eraser;
         assert_eq!(
-            brush_composite(&session, 0, 0),
+            brush_composite(&session, Tool::Eraser, 0, 0),
             (None, session.doc().palette.get(ColorId(2)))
+        );
+    }
+
+    #[test]
+    fn the_hover_preview_follows_the_gesture_in_progress() {
+        let mut session = Session::new(Document::new(4, 1, default_font()).unwrap());
+        assert_eq!(session.tool, Tool::Pencil);
+        for x in 0..4 {
+            session.pointer_down(x, 0);
+            session.pointer_up(x, 0);
+        }
+        assert_eq!(preview_tool(&session), Tool::Pencil, "without a gesture");
+        session.pointer_down_by(Button::Right, 0, 0);
+        assert_eq!(preview_tool(&session), Tool::Eraser);
+        assert_eq!(
+            brush_composite(&session, preview_tool(&session), 2, 0),
+            (None, None)
+        );
+        assert!(
+            session
+                .doc()
+                .cel(0, 0)
+                .unwrap()
+                .get(2, 0)
+                .unwrap()
+                .ink
+                .is_some(),
+            "the document still holds the cell"
+        );
+    }
+
+    #[test]
+    fn a_masked_preview_keeps_the_channels_that_are_off() {
+        let mut doc = Document::new(2, 1, default_font()).unwrap();
+        let a = doc.font.by_char('A').unwrap();
+        doc.cel_mut(0, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: Some(Ink {
+                    glyph: a,
+                    fg: ColorId(1),
+                }),
+                bg: Some(ColorId(2)),
+            },
+        );
+        let mut session = Session::new(doc);
+        assert!(session.toggle_channel(Channel::Glyph));
+        assert!(session.toggle_channel(Channel::Background));
+        let brush = session.brush_rgb(Well::Glyph).unwrap();
+        assert_ne!(Some(brush), session.doc().palette.get(ColorId(1)));
+        assert_eq!(
+            brush_composite(&session, Tool::Pencil, 0, 0),
+            (Some((a, brush)), session.doc().palette.get(ColorId(2)))
         );
     }
 
