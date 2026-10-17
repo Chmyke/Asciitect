@@ -282,6 +282,7 @@ impl Document {
     }
 
     /// Appends an empty frame and returns its index.
+    #[cfg(any(test, feature = "testing"))]
     pub fn add_frame(&mut self, duration_ms: u32) -> usize {
         for _ in 0..self.layers.len() {
             self.cels.push(Grid::new(self.cols, self.rows));
