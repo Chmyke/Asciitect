@@ -772,3 +772,76 @@ branche `claude/laughing-wright-c60ff4`). Avant toute fusion :
      besoin, sans perdre ce qu'il prouve.
 2. Relancer `verify.ps1` sur l'arbre fusionné : `PASS`.
 3. Demander à Mickaël avant d'avancer `main` et avant de pousser.
+
+## État
+
+**Verdict, 2026-10-17 :** `verify.ps1` passe sur `a88fe1d`, c'est-à-dire la branche remise à jour
+sur `main` `21c0705` (bibliothèque de polices, travaux des sites) :
+- 1 223 tests, aucun échec ;
+- banc Edge entièrement vert, 197 contrôles, dont le nouveau scénario du collage.
+
+`main` n'avait pas bougé depuis la remise à jour au moment du verdict.
+
+**Déroulé :**
+- Sept tâches de code, chacune faite puis relue par un sous-agent (sonnet), les re-relectures
+  ciblées par haiku.
+- Rondes de correction :
+  - tâche 3, une ronde : aucun test ne fixait le sens du quart de tour ;
+  - tâche 4, une ronde : le message « Nothing » doit durer jusqu'au geste suivant, et un texte
+    dont tout le dessin tombe hors de la limite ne doit rien faire flotter ;
+  - tâche 6, deux rondes : les quatre boutons ne se séparent plus en passant à la ligne, et le
+    passage à la ligne ne dépend plus que de la largeur, jamais d'un survol.
+- Relecture d'ensemble : « prête avec corrections ». Une vague de cinq retouches, relue.
+- Remise à jour sur `main` : deux conflits d'imports seulement. Le test de pixels lit désormais
+  Font8x8 par `default_font()`, car `builtin_fonts()` a changé de forme avec la bibliothèque.
+- La tâche 8 (ce compte rendu et `verify.ps1`) a été faite après la relecture d'ensemble, pour
+  que le verdict porte sur le code final.
+
+**Arbitrages pris en route** (chacun : le choix, la raison, ce qu'il coûte s'il est faux) :
+- **La bande définitive tout de suite.** Plus de nom d'outil, Apply et Cancel dans la même rangée,
+  toujours présents. La spec 5.8 décrivait l'ancienne bande de `main` comme un état d'attente ;
+  `lot5-sites` fait le même retrait. Coût : le nom de l'outil quitte `main` un peu plus tôt.
+- **Passage à la ligne par groupes.** À 880 px, la première ligne a Grid et Transparency, la
+  seconde les quatre boutons puis Apply et Cancel, comme la maquette les groupe. Coût : une autre
+  coupure, une fonction de `layout.rs` (`group_breaks`).
+- **Le survol ne décide d'aucune ligne.** Un interrupteur éteint (Grid, Transparency) grandit
+  de 2 points au survol ; c'est le défaut que tu avais vu, déjà corrigé sur `lot5-sites`. Cette
+  branche ne retouche pas les interrupteurs : elle calcule seulement ses coupures sur la largeur,
+  pour qu'un survol ne fasse jamais sauter un groupe de ligne. Le décalage horizontal de 2 points
+  reste jusqu'à la fusion des sites.
+- **Pivoter une zone entièrement vide ne crée pas d'étape d'annulation**, comme déplacer une
+  zone vide aujourd'hui : l'historique ne garde pas une étape qui ne change aucune case. Coût :
+  après avoir pivoté une zone vide, Ctrl+Z annule la modification d'avant (Ctrl+Y la rend).
+- **Une couleur libre rejoint la palette au collage d'un texte**, même si le collage est ensuite
+  annulé, comme pour le crayon et l'outil texte.
+- **Un collage refusé ne touche à rien.** Un texte sans rien à dessiner, ou un calque verrouillé,
+  laisse en place le collage qui flotte déjà et son message.
+- **Le test « un seul collage » en ligne vérifie aussi que le compteur du flottant n'avance que
+  d'un**, sans quoi il ne prouvait rien.
+- **Les commits des sous-agents portent la ligne Co-Authored-By du modèle qui les a écrits**
+  (Sonnet ou Haiku 5.5), et non celle d'Opus que demandait le plan.
+
+**Reports, sans gravité, relevés par les relectures :**
+- Le message d'un texte collé compte aussi les caractères absents que le recadrage ou la coupe
+  ont retirés : il peut en annoncer plus qu'il n'en manque dans ce qui flotte.
+- La table met en exception quatre pointillés (`┈┉┊┋`) pour le test de pixels, parce que
+  font8x8 décale leurs tirets. Les paires sont justes et testées par ailleurs.
+- Quelques trous de tests sans risque à l'usage :
+  - l'effacement d'un message vide dans la barre d'état ;
+  - le refus d'un texte étranger sur calque verrouillé pendant un collage ;
+  - un balayage de la bande à 125 % et 150 % d'échelle d'écran ;
+  - le survol dans le test « rien ne bouge ».
+- Le test de la lecture pendant l'animation lit des libellés du panneau Animation, que le lot B
+  réécrit : à relancer après sa fusion.
+- `layout.rs` porte maintenant la bande (environ 110 lignes) ; la sortir dans un `strip.rs`
+  réduirait les conflits avec `lot5-sites` et le lot B.
+- Quatorze fichiers de tests passent par l'aide `live_button`, parce qu'Apply et Cancel sont
+  toujours présents. Deux d'entre eux (`colors.rs`, `files.rs`) seront aussi touchés par le
+  lot B : petit conflit possible.
+
+**À regarder à l'œil par Mickaël :**
+- Les quatre icônes de la bande, grisées sans sélection, puis actives.
+- Un dessin copié dans le Bloc-notes, collé par Ctrl+V, retourné par Shift+H, posé par Entrée.
+- Le même collage dans Edge, depuis une autre page.
+- La bande sur deux lignes dans une fenêtre étroite, sur une seule en plein écran.
+- Ctrl+Z après un quart de tour : les cases et le rectangle reviennent.

@@ -20,7 +20,7 @@ l'un après l'autre, comme le lot 5. Ordre choisi par Mickaël : **5 → 1 → 2
 | 5 | Message quand la fenêtre ne peut pas s'ouvrir, ou quand le programme plante | codé (section 2) |
 | 1 | Masques de canaux, outil du clic droit, remplissage enrichi | codé (section 3) |
 | 2 | Pas carré (`CLAUDE.md` 8 a) | codé (section 4) |
-| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | cadré (section 5) |
+| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | codé (section 5) |
 | 4 | Ellipse, rectangle plein, symétrie avec axe visible | à cadrer |
 
 La conversion d'image (`docs/superpowers/specs/2026-10-17-conversion-image-design.md`) dépend des
