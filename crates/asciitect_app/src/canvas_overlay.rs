@@ -1,11 +1,10 @@
 //! View-only helpers: transparent ground, cell grid and the actual brush gesture.
 
-use asciitect_core::{FillMode, GlyphId, Rgb, Session, Tool};
+use asciitect_core::{GlyphId, Rgb, Session, Tool};
 use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
-use crate::shortcuts::{Action, Keyboard};
 use crate::{theme, view};
 
 pub fn tool_name(tool: Tool) -> &'static str {
@@ -18,48 +17,6 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Picker => "Picker",
         Tool::Select => "Selection",
         Tool::Text => "Text",
-    }
-}
-
-/// Help line of the fill that stays with the cells touching the pressed one; `{undo}` stands for
-/// the key that undoes.
-const HINT_FILL_TOUCHING: &str = "Click to fill connected cells · {undo} undoes";
-
-/// Help line of the fill that replaces every matching cell of the image.
-const HINT_FILL_EVERYWHERE: &str = "Click to replace every matching cell · {undo} undoes";
-
-/// Help line of the fill that replaces every matching cell of every frame of the layer.
-const HINT_FILL_EVERY_FRAME: &str =
-    "Click to replace every matching cell in every frame · {undo} undoes";
-
-/// The line of help under the canvas for `tool`, the fill saying how far it reaches. The keys it
-/// names are those of the shortcut table as `keys` writes them, so a Mac reads Cmd where
-/// Windows reads Ctrl.
-pub fn hint(tool: Tool, fill: FillMode, keys: Keyboard) -> String {
-    let key = |action| {
-        keys.binding(action)
-            .map(|binding| keys.describe(binding))
-            .unwrap_or_default()
-    };
-    match tool {
-        Tool::Line | Tool::Rect => "Drag to draw · Esc cancels · Space + drag pans".into(),
-        Tool::Select => format!(
-            "Drag to select · Drag inside to move · {} / {}",
-            key(Action::Copy),
-            key(Action::Paste)
-        ),
-        Tool::Text => "Click to type · Enter starts a line · Esc ends text".into(),
-        Tool::Picker => "Click to pick the glyph and both colors".into(),
-        Tool::Fill => {
-            let line = match (fill.everywhere, fill.all_frames) {
-                (false, _) => HINT_FILL_TOUCHING,
-                (true, false) => HINT_FILL_EVERYWHERE,
-                (true, true) => HINT_FILL_EVERY_FRAME,
-            };
-            line.replace("{undo}", &key(Action::Undo))
-        }
-        Tool::Eraser => "Drag to erase · Space + drag pans · Wheel zooms".into(),
-        Tool::Pencil => "Drag to draw · Space + drag pans · Wheel zooms".into(),
     }
 }
 
@@ -442,92 +399,6 @@ mod tests {
         assert_eq!(
             brush_composite(&session, Tool::Pencil, 0, 0),
             (None, session.doc().palette.get(ColorId(2)))
-        );
-    }
-
-    #[test]
-    fn on_the_desktop_every_hint_reads_as_it_always_did() {
-        let desktop = Keyboard::DESKTOP;
-        for (tool, text) in [
-            (Tool::Line, "Drag to draw · Esc cancels · Space + drag pans"),
-            (Tool::Rect, "Drag to draw · Esc cancels · Space + drag pans"),
-            (
-                Tool::Select,
-                "Drag to select · Drag inside to move · Ctrl+C / Ctrl+V",
-            ),
-            (
-                Tool::Text,
-                "Click to type · Enter starts a line · Esc ends text",
-            ),
-            (Tool::Picker, "Click to pick the glyph and both colors"),
-            (Tool::Fill, "Click to fill connected cells · Ctrl+Z undoes"),
-            (
-                Tool::Eraser,
-                "Drag to erase · Space + drag pans · Wheel zooms",
-            ),
-            (
-                Tool::Pencil,
-                "Drag to draw · Space + drag pans · Wheel zooms",
-            ),
-        ] {
-            assert_eq!(hint(tool, FillMode::default(), desktop), text, "{tool:?}");
-        }
-    }
-
-    #[test]
-    fn on_a_mac_only_the_hints_that_name_a_key_change() {
-        let mac = Keyboard {
-            browser: false,
-            mac: true,
-        };
-        assert_eq!(
-            hint(Tool::Select, FillMode::default(), mac),
-            "Drag to select · Drag inside to move · Cmd+C / Cmd+V"
-        );
-        assert_eq!(
-            hint(Tool::Fill, FillMode::default(), mac),
-            "Click to fill connected cells · Cmd+Z undoes"
-        );
-        for tool in [
-            Tool::Line,
-            Tool::Rect,
-            Tool::Text,
-            Tool::Picker,
-            Tool::Eraser,
-            Tool::Pencil,
-        ] {
-            assert_eq!(
-                hint(tool, FillMode::default(), mac),
-                hint(tool, FillMode::default(), Keyboard::DESKTOP),
-                "{tool:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_fill_hint_names_how_far_the_fill_goes() {
-        let desktop = Keyboard::DESKTOP;
-        let hint = |everywhere, all_frames| {
-            hint(
-                Tool::Fill,
-                FillMode {
-                    everywhere,
-                    all_frames,
-                },
-                desktop,
-            )
-        };
-        assert_eq!(
-            hint(false, false),
-            "Click to fill connected cells · Ctrl+Z undoes"
-        );
-        assert_eq!(
-            hint(true, false),
-            "Click to replace every matching cell · Ctrl+Z undoes"
-        );
-        assert_eq!(
-            hint(true, true),
-            "Click to replace every matching cell in every frame · Ctrl+Z undoes"
         );
     }
 }

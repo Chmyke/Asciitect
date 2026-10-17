@@ -106,28 +106,3 @@ fn the_save_as_action_in_a_page_is_the_same_window_as_save() {
         Some(Dialog::SaveDrawing { .. })
     ));
 }
-
-#[test]
-fn on_a_mac_the_hints_under_the_canvas_say_cmd_too() {
-    let browser = FakeBrowser::new();
-    let mut window = window_in_browser(&browser);
-    window.ctx.set_os(OperatingSystem::Mac);
-    window.state_mut().perform(Action::Select);
-    window.run();
-    window.get_by_label("Drag to select · Drag inside to move · Cmd+C / Cmd+V");
-    window.state_mut().perform(Action::Fill);
-    window.run();
-    window.get_by_label("Click to fill connected cells · Cmd+Z undoes");
-    assert!(window.query_by_label_contains("Ctrl+").is_none());
-}
-
-#[test]
-fn on_the_desktop_the_hints_under_the_canvas_are_the_same_words_as_ever() {
-    let mut window = window();
-    window.state_mut().perform(Action::Select);
-    window.run();
-    window.get_by_label("Drag to select · Drag inside to move · Ctrl+C / Ctrl+V");
-    window.state_mut().perform(Action::Fill);
-    window.run();
-    window.get_by_label("Click to fill connected cells · Ctrl+Z undoes");
-}

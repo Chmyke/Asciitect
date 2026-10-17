@@ -1,5 +1,6 @@
-# Films the editor for the showcase page. One command, four files in -Out:
-#   editor.gif, editor-poster.png (drawing a stroke), frames.gif, frames-poster.png (timeline).
+# Films the editor for the showcase page. One command, six files in -Out:
+#   editor.gif, editor-poster.png (drawing a stroke), frames.gif, frames-poster.png (timeline),
+#   timelapse.gif, timelapse-poster.png (a koi pond painted from an empty canvas).
 # The real interface is drawn off screen by the GPU renderer: it needs a graphics adapter (any
 # Windows machine with a display driver has one), no window opens and no input is taken.
 # The clips come from the ignored tests of crates/asciitect_app/tests/ui/film.rs.
@@ -21,7 +22,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The film tests failed.' }
     python (Join-Path $PSScriptRoot 'make_gif.py') $work $Out
     if ($LASTEXITCODE -ne 0) { throw 'make_gif.py failed.' }
-    foreach ($name in 'editor.gif', 'editor-poster.png', 'frames.gif', 'frames-poster.png') {
+    foreach ($name in 'editor.gif', 'editor-poster.png', 'frames.gif', 'frames-poster.png', 'timelapse.gif', 'timelapse-poster.png') {
         if (-not (Test-Path (Join-Path $Out $name))) { throw "Missing $name in $Out." }
     }
 } catch {

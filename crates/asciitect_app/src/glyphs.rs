@@ -20,6 +20,9 @@ const ATLAS_ROWS: u32 = 16;
 /// Side of a glyph button, in points.
 const TILE: u32 = 30;
 
+/// Space between two glyph buttons, and between the last column and the scroll bar, in points.
+const GAP: f32 = 2.0;
+
 /// Name of the button that clears the brush glyph.
 pub const NO_GLYPH: &str = "No glyph";
 
@@ -124,26 +127,13 @@ impl AtlasPage {
 }
 
 /// Bitmap pages and labels for the current and previous frame, independent of font size.
+#[derive(Default)]
 pub struct GlyphSheet {
-    pub tile_size: u32,
     font: Option<Font>,
     layout: Option<AtlasLayout>,
     pages: BTreeMap<usize, AtlasPage>,
     frame: u64,
     heading: String,
-}
-
-impl Default for GlyphSheet {
-    fn default() -> Self {
-        Self {
-            tile_size: TILE,
-            font: None,
-            layout: None,
-            pages: BTreeMap::new(),
-            frame: 0,
-            heading: String::new(),
-        }
-    }
 }
 
 impl GlyphSheet {
@@ -291,16 +281,16 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     let font = &editor.session.doc().font;
     sheet.sync(ui.ctx(), font);
     ui.weak(&sheet.heading);
-    ui.add(egui::Slider::new(&mut sheet.tile_size, 24..=64).text("Glyph size"));
-    let size = sheet.tile_size.clamp(24, 64) as f32;
+    let size = TILE as f32;
     let current = editor.session.brush.glyph;
     // `Some(None)` is a click on "No glyph".
     let mut chosen = None;
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-        let columns = ((ui.available_width() + 2.0) / (size + 2.0))
-            .floor()
-            .max(1.0) as usize;
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        show_scroll_bar(ui);
+        // The bar takes its own lane: the columns fit beside it.
+        let width = ui.available_width() - ui.spacing().scroll.allocated_width();
+        let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
         let count = font.glyphs().len() + 1;
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
@@ -373,6 +363,21 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     if let Some(glyph) = chosen {
         editor.session.brush.glyph = glyph;
     }
+}
+
+/// A font rarely fits the sheet: its scroll bar stays drawn, beside the tiles rather than over
+/// them, so the glyphs below are never a secret. It keeps to one gap from the tiles, so the
+/// panel loses no column to it.
+fn show_scroll_bar(ui: &mut Ui) {
+    ui.spacing_mut().scroll = egui::style::ScrollStyle {
+        bar_inner_margin: GAP,
+        ..egui::style::ScrollStyle::solid()
+    };
+    let visuals = ui.visuals_mut();
+    visuals.extreme_bg_color = theme::CARD;
+    visuals.widgets.inactive.bg_fill = theme::DIM;
+    visuals.widgets.hovered.bg_fill = theme::TEXT;
+    visuals.widgets.active.bg_fill = theme::TEXT;
 }
 
 /// A square button; the selected one gets the accent outline.

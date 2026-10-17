@@ -8,10 +8,13 @@
 // Fonts come from the application itself: the built-in font (crates/asciitect_io/assets), and
 // for the campfire the font saved in docs/maquettes/site/campfire.asciitect. The only glyph
 // redrawn here is `#` in walls-after: that picture is about redrawing one glyph.
+// koi-timelapse is not a picture of the page but the script of the creation timelapse: one frame
+// per pass of paint, filmed by crates/asciitect_app/tests/ui/film/timelapse.rs (koi.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Canvas, glyphBits, readFontFile, readProject, withGlyph, writeProject } from './project-text.mjs';
+import { koiTimelapse } from './koi.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -739,6 +742,7 @@ const PROJECTS = {
   crypt,
   rooftops,
   layers,
+  'koi-timelapse': () => koiTimelapse(FONT),
 };
 
 const args = process.argv.slice(2);
