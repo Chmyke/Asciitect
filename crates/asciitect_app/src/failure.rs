@@ -21,6 +21,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
 
+use eframe::egui::os::OperatingSystem;
+
 use crate::App;
 
 /// What a message box shows.
@@ -33,14 +35,39 @@ pub struct Message {
 const CANNOT_START: &str = "Asciitect can't start";
 const STOPPED: &str = "Asciitect stopped";
 
-/// The message for a window that could not be opened. Only the errors that come from the
-/// graphics stack (no matching pixel format, no OpenGL) blame the graphics driver.
+/// The message for a window that could not be opened on this system (see `startup_message_for`).
 pub fn startup_message(error: &eframe::Error) -> Message {
+    startup_message_for(error, OperatingSystem::from_target_os())
+}
+
+/// The message for a window that could not be opened on `os`. Only the errors that come from the
+/// graphics stack (no matching pixel format, no OpenGL) blame the graphics driver. On Linux the
+/// window system is a second suspect: with no graphical session, or one that cannot be reached
+/// (over SSH, say), winit fails before any graphics driver is asked, so those errors say so too.
+pub fn startup_message_for(error: &eframe::Error, os: OperatingSystem) -> Message {
     let details = error.to_string();
-    if matches!(
+    let graphics = matches!(
         error,
         eframe::Error::NoGlutinConfigs(..) | eframe::Error::Glutin(_) | eframe::Error::OpenGL(_)
-    ) {
+    );
+    let window_system = matches!(
+        error,
+        eframe::Error::Winit(_) | eframe::Error::WinitEventLoop(_)
+    );
+    if os == OperatingSystem::Nix && (graphics || window_system) {
+        Message {
+            title: CANNOT_START.to_owned(),
+            body: format!(
+                "Asciitect could not open its window.\n\
+                 \u{2022} Start it inside a graphical session: WAYLAND_DISPLAY or DISPLAY must be \
+                 set. Over SSH, use the computer's own screen, or forward the display with \
+                 ssh -X.\n\
+                 \u{2022} Check the graphics drivers: it needs OpenGL 2.0 or later. Install or \
+                 update Mesa (the open-source drivers) or the driver of your graphics card.\n\n\
+                 Details: {details}"
+            ),
+        }
+    } else if graphics {
         Message {
             title: CANNOT_START.to_owned(),
             body: format!(
@@ -234,6 +261,8 @@ impl eframe::App for PanicsAtFirstFrame {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::os::OperatingSystem;
+
     use super::*;
 
     fn opengl_error() -> eframe::Error {
@@ -246,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_graphics_error_blames_the_driver() {
-        let message = startup_message(&opengl_error());
+        let message = startup_message_for(&opengl_error(), OperatingSystem::Windows);
         assert_eq!(message.title, "Asciitect can't start");
         assert_eq!(
             message.body,
@@ -260,12 +289,50 @@ mod tests {
 
     #[test]
     fn another_error_does_not_blame_the_driver() {
-        let message = startup_message(&other_error());
+        for os in [OperatingSystem::Windows, OperatingSystem::Nix] {
+            let message = startup_message_for(&other_error(), os);
+            assert_eq!(message.title, "Asciitect can't start");
+            assert_eq!(
+                message.body,
+                "Asciitect could not open its window.\n\nDetails: app creation error: no icon"
+            );
+        }
+    }
+
+    const ON_LINUX: &str = "Asciitect could not open its window.\n\
+         \u{2022} Start it inside a graphical session: WAYLAND_DISPLAY or DISPLAY must be set. \
+         Over SSH, use the computer's own screen, or forward the display with ssh -X.\n\
+         \u{2022} Check the graphics drivers: it needs OpenGL 2.0 or later. Install or update \
+         Mesa (the open-source drivers) or the driver of your graphics card.\n\n\
+         Details: ";
+
+    #[test]
+    fn on_linux_a_window_that_cannot_open_speaks_of_the_session_and_the_drivers() {
+        let message = startup_message_for(&opengl_error(), OperatingSystem::Nix);
         assert_eq!(message.title, "Asciitect can't start");
         assert_eq!(
             message.body,
-            "Asciitect could not open its window.\n\nDetails: app creation error: no icon"
+            format!("{ON_LINUX}egui_glow: OpenGL: no OpenGL 2.0")
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn here_a_window_that_cannot_open_speaks_of_the_session_and_the_drivers() {
+        let message = startup_message(&opengl_error());
+        assert!(message.body.starts_with(ON_LINUX), "{}", message.body);
+        // Without a display, winit cannot even build its event loop.
+        let no_display =
+            eframe::Error::WinitEventLoop(winit::error::EventLoopError::ExitFailure(1));
+        let message = startup_message(&no_display);
+        assert!(message.body.starts_with(ON_LINUX), "{}", message.body);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn here_a_graphics_error_blames_the_graphics_card_driver() {
+        let message = startup_message(&opengl_error());
+        assert!(message.body.contains("Update your graphics card driver."));
     }
 
     fn crash_body(payload: &(dyn Any + Send), location: Option<&str>) -> String {
