@@ -1,8 +1,12 @@
 # Single authoritative verification command for Asciitect.
 # It builds the browser folder and tries it in a headless Edge (needs wasm-bindgen, Node 22+, Edge).
-# With -Installer, also builds the release program and its installer, and tests it for real.
-param([switch]$Installer)
+# With -Linux, also cross-builds the workspace tests for Linux ARM64 and runs them on the
+# Raspberry Pi over SSH (scripts/check-linux.ps1; needs Zig, cargo-zigbuild and the Pi).
+# With -Installer, also builds the release program and its installer, and tests it for real;
+# -Installer implies -Linux, since the program that gets approved must also pass on Linux.
+param([switch]$Installer, [switch]$Linux)
 $ErrorActionPreference = 'Stop'
+if ($Installer) { $Linux = $true }
 
 # -Installer approves a commit: a modified tracked file would put into the program something
 # that no commit holds. Untracked files do not count, as in build-installer.ps1.
@@ -31,8 +35,13 @@ try {
     # Linux code is linted on every run, as Shotoshot does; linking it needs Zig and runs only with -Linux.
     cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # On the PC the crash tests must find a window, so not finding one is a failure here. On the
+    # Pi they skip, which is why scripts/linux/run-tests.sh never sets this.
+    $env:ASCIITECT_REQUIRE_WINDOW = '1'
     cargo test --workspace --locked
-    if ($LASTEXITCODE -ne 0) { exit 1 }
+    $testExit = $LASTEXITCODE
+    Remove-Item Env:ASCIITECT_REQUIRE_WINDOW
+    if ($testExit -ne 0) { exit 1 }
     # What Windows shows for the program, read on the binary the tests just built.
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
@@ -54,6 +63,8 @@ try {
     & (Join-Path $PSScriptRoot 'packaging/build-web.ps1')
     # The folder is tried for real in a headless Edge.
     & (Join-Path $PSScriptRoot 'packaging/test-web.ps1')
+    # The workspace tests, cross-built for Linux ARM64 and run on the Raspberry Pi.
+    if ($Linux) { & (Join-Path $PSScriptRoot 'scripts/check-linux.ps1') }
     if ($Installer) {
         Assert-Committed
         $reports = Join-Path $PSScriptRoot 'target/reports'
@@ -75,5 +86,6 @@ try {
         # online only the program of this commit with this hash.
         [IO.File]::WriteAllText($passed, "$commit`n$hash`n", (New-Object Text.UTF8Encoding($false)))
     }
+    if (-not $Linux) { Write-Output 'Linux: not run on the Pi (verify.ps1 -Linux runs it)' }
     Write-Output 'PASS'
 } finally { Pop-Location }
