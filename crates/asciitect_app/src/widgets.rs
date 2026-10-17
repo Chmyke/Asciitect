@@ -13,8 +13,13 @@ pub fn steady_button(ui: &mut Ui, label: &str, labels: &[impl AsRef<str>]) -> Re
 }
 
 /// A label whose text follows a state, like the zoom: always as wide as the widest of
-/// `texts`, so a change never moves the widgets beside it.
-pub fn steady_label(ui: &mut Ui, text: &str, texts: &[impl AsRef<str>]) -> Response {
+/// `texts`, so a change never moves the widgets beside it. `text` may be empty or styled: the
+/// width comes from `texts` alone.
+pub fn steady_label(
+    ui: &mut Ui,
+    text: impl Into<WidgetText>,
+    texts: &[impl AsRef<str>],
+) -> Response {
     let size = widest(ui, texts, TextStyle::Body);
     ui.add_sized(size, egui::Label::new(text))
 }

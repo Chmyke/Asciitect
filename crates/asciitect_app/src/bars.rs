@@ -1,6 +1,6 @@
 //! The bar above the canvas and the status line below it.
 
-use asciitect_core::{Channel, FillMode, Mask, Tool};
+use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, Tool};
 use eframe::egui::{self, Ui};
 
 use crate::editor::Editor;
@@ -8,6 +8,10 @@ use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
 use crate::{theme, view, widgets};
+
+/// The room the top bar keeps for the document name, in points: a longer name is cut to fit, a
+/// shorter one leaves the rest empty, so the widgets after the name never move with it.
+pub const NAME_WIDTH: f32 = 220.0;
 
 /// Tells that Color alone has nothing to erase; shown while the session says an erasure was refused.
 pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
@@ -109,7 +113,12 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new(editor.name()).strong());
+        // The name has a place of its own: a longer one is cut (and shows whole on hover), so
+        // neither it nor a rename moves the widgets after it.
+        ui.add_sized(
+            [NAME_WIDTH, ui.spacing().interact_size.y],
+            egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate(),
+        );
         // The unsaved mark keeps its room once saved, so the size button never moves.
         ui.add_visible(
             editor.is_modified(),
@@ -129,7 +138,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
             // As wide as the widest zoom, so the button left of it never moves.
             let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
-            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
+            widgets::steady_label(ui, view::zoom_label(editor.view.zoom), &zooms);
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }
@@ -138,12 +147,28 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     clicked
 }
 
-/// Canvas size, a swatch being edited, the cell under the pointer, and a problem worth knowing,
-/// if any.
+/// Canvas size, the cell under the pointer, what the settings change (see `reminders`), a
+/// crop, a swatch being edited, and a problem worth knowing, if any.
+///
+/// The size and the cell have a place of their own, as wide as the largest they can be, so that
+/// the pointer coming and going, or a bigger canvas, never moves what follows.
 pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
-        ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
+        widgets::steady_label(
+            ui,
+            egui::RichText::new(format!("{} × {} cells", doc.cols(), doc.rows())).weak(),
+            &[format!("{MAX_CANVAS} × {MAX_CANVAS} cells")],
+        );
+        ui.separator();
+        let cell = editor
+            .hover
+            .map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
+        widgets::steady_label(
+            ui,
+            egui::RichText::new(cell).weak(),
+            &[format!("-{MAX_CANVAS}, -{MAX_CANVAS}")],
+        );
         let session = &editor.session;
         for text in reminders(
             session.mask(),
@@ -167,10 +192,6 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
         if let Some(editing) = editing {
             ui.separator();
             ui.colored_label(theme::AMBER, editing);
-        }
-        if let Some((x, y)) = editor.hover {
-            ui.separator();
-            ui.weak(format!("{x}, {y}"));
         }
         if editor.session.erased_nothing() {
             ui.separator();

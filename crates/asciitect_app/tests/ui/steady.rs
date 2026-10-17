@@ -6,16 +6,18 @@ use std::collections::BTreeMap;
 use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::colors::{ADD_COLOR, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH};
+use asciitect_app::colors::{ADD_COLOR, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH, swatch_name};
 use asciitect_app::dialogs::{Dialog, Pending};
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
+use asciitect_app::picker::SV_SQUARE;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
-use asciitect_core::{Document, Font, GlyphId, Palette, Rgb, Tool};
+use asciitect_app::{ERASES_NOTHING, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_AND_BACKGROUND};
+use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -951,4 +953,193 @@ fn starting_and_ending_a_shared_swatch_edit_moves_nothing() {
         assert!(window.state().editor.session.palette_edit().is_none());
         assert_still(&found);
     }
+}
+
+/// Makes `change` with the pointer resting on the cell (5, 5), and lists what it moved. The
+/// pointer stays on the canvas, so the coordinates keep their text and are followed like any
+/// other widget.
+fn change_moves_over_the_canvas(
+    window: &mut Window,
+    change: impl FnOnce(&mut Window),
+) -> Vec<String> {
+    let at = cell_center(window, 5, 5);
+    send(window, [Event::PointerMoved(at)]);
+    window.get_by_label("5, 5");
+    let before = places(window);
+    change(window);
+    send(window, [Event::PointerMoved(at)]);
+    window.get_by_label("5, 5");
+    moves(&before, &places(window))
+}
+
+/// Turns the Glyph channel of the mask on or off.
+fn toggle_glyph(window: &mut Window) {
+    window
+        .state_mut()
+        .editor
+        .session
+        .toggle_channel(Channel::Glyph);
+}
+
+#[test]
+fn the_coordinates_hold_still_while_reminders_come_and_go() {
+    let mut window = window();
+    // A reminder comes with the mask, another with a fill that reaches far; they go the same way.
+    type Change = fn(&mut Window);
+    let changes: [(&str, Change, Option<&str>); 5] = [
+        ("Glyph cut", toggle_glyph, Some(WRITES_COLOR_AND_BACKGROUND)),
+        (
+            "Fill chosen",
+            |window| window.state_mut().perform(Action::Fill),
+            None,
+        ),
+        (
+            "Everywhere",
+            |window| window.state_mut().editor.session.fill.everywhere = true,
+            Some(FILL_EVERYWHERE_IN_FRAME),
+        ),
+        (
+            "Pencil chosen",
+            |window| window.state_mut().perform(Action::Pencil),
+            None,
+        ),
+        ("Glyph back", toggle_glyph, None),
+    ];
+    for (what, change, shown) in changes {
+        let found = change_moves_over_the_canvas(&mut window, |window| {
+            change(window);
+            window.run();
+        });
+        if let Some(shown) = shown {
+            window.get_by_label(shown);
+        }
+        assert!(
+            found.is_empty(),
+            "{what}: {}",
+            found.join(
+                "
+"
+            )
+        );
+    }
+    assert!(window.query_by_label(WRITES_COLOR_AND_BACKGROUND).is_none());
+    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_none());
+}
+
+#[test]
+fn moving_the_pointer_from_cell_to_cell_moves_nothing_in_the_status_bar() {
+    // First a reminder, then the eraser notice, which sits further along the status bar than any
+    // reminder: whatever follows the coordinates must not move when they come or go.
+    for (what, shown) in [
+        ("a reminder", WRITES_COLOR_AND_BACKGROUND),
+        ("the eraser notice", ERASES_NOTHING),
+    ] {
+        let mut window = window();
+        let session = &mut window.state_mut().editor.session;
+        session.toggle_channel(Channel::Glyph);
+        if shown == ERASES_NOTHING {
+            session.toggle_channel(Channel::Background);
+            window.state_mut().perform(Action::Eraser);
+            window.run();
+            click(&mut window, 1, 1);
+        }
+        window.run();
+        window.get_by_label(shown);
+        send(&mut window, [Event::PointerGone]);
+        let cells = [(5, 5), (12, 5)].map(|(x, y)| cell_center(&window, x, y));
+        for target in [Some(cells[0]), Some(cells[1]), None] {
+            let before = places(&window);
+            send(
+                &mut window,
+                [target.map_or(Event::PointerGone, Event::PointerMoved)],
+            );
+            let found = moves(&before, &places(&window));
+            assert!(
+                found.is_empty(),
+                "{what}, {target:?}: {}",
+                found.join(
+                    "
+"
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
+    let mut window = window();
+    window
+        .state_mut()
+        .editor
+        .session
+        .toggle_channel(Channel::Glyph);
+    window.run();
+    let found = change_moves(&mut window, |window| {
+        window
+            .state_mut()
+            .editor
+            .resize(1024, 1024, Anchor::CENTER)
+            .unwrap();
+        window.run();
+    });
+    window.get_by_label("1024 × 1024 cells");
+    assert_still(&found);
+}
+
+/// Two quick clicks on the swatch called `label`.
+fn double_click_swatch(window: &mut Window, label: &str) {
+    let pos = window.get_by_label(label).rect().center();
+    send(
+        window,
+        [
+            Event::PointerMoved(pos),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+        ],
+    );
+}
+
+#[test]
+fn editing_a_swatch_by_double_click_and_picker_moves_nothing() {
+    let mut window = window();
+    // Each step is judged against the one before; the status bar tells the edit in amber, a text
+    // that changes with the color, so the banner is followed by nothing.
+    let found = change_moves(&mut window, |window| {
+        double_click_swatch(window, &swatch_name(ColorId(2)))
+    });
+    assert!(window.state().editor.session.palette_edit().is_some());
+    assert_still(&found);
+    let found = change_moves(&mut window, |window| {
+        let square = window.get_by_label(SV_SQUARE).rect();
+        drag_points(
+            window,
+            &[
+                square.center(),
+                square.center() + vec2(square.width() * 0.2, 0.0),
+            ],
+        );
+    });
+    assert_still(&found);
+    let found = change_moves(&mut window, |window| {
+        window.get_by_role(Role::TextInput).click();
+        window.run();
+        window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        send(window, [Event::Text("1256ab".into())]);
+    });
+    assert_eq!(
+        window.state().editor.session.brush_rgb(Well::Glyph),
+        Some(Rgb::new(0x12, 0x56, 0xab))
+    );
+    assert_still(&found);
+    let found = change_moves(&mut window, |window| {
+        window
+            .get_by_role_and_label(Role::Button, EDIT_DONE)
+            .click();
+        window.run();
+    });
+    assert!(window.state().editor.session.palette_edit().is_none());
+    assert_still(&found);
 }
