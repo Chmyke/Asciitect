@@ -7,7 +7,7 @@ use asciitect_io::{
     BuiltinFont, FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts,
 };
 use eframe::egui::{
-    self, Align2, CursorIcon, Rect, StrokeKind, TextStyle, Ui, WidgetInfo, WidgetType,
+    self, Align2, CursorIcon, Rect, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType,
     emath::GuiRounding, pos2, vec2,
 };
 
@@ -473,12 +473,41 @@ fn dotted_cell(ui: &Ui, rect: Rect) {
     ui.painter().extend(dashes);
 }
 
-/// The height, in points, a font's name is written at: its cells are multiplied by the largest
-/// whole number that keeps them within it, so that the pixels stay square and sharp. A cell
-/// taller than this is written as it is.
+/// The height, in points, a font's name is written at: each pixel of the font is drawn with the
+/// largest whole number of screen pixels that keeps its cells within it, so that the pixels stay
+/// square and sharp. A cell taller than this is written with one screen pixel per font pixel.
 const NAME_HEIGHT: u32 = 20;
 /// Between the edge of a row and what it holds, in points.
 const ROW_PADDING: f32 = 4.0;
+
+/// The size, in points, of one letter of a font's name on a screen of `pixels_per_point`. It is
+/// counted in screen pixels, as `glyphs::drawn_size` draws, so the letter fills its box and the
+/// step to the next one is its width: at 125 % or 150 % the letters still touch.
+fn name_cell(font: &Font, pixels_per_point: f32) -> Vec2 {
+    let scale = (NAME_HEIGHT as f32 * pixels_per_point / font.cell_h() as f32)
+        .floor()
+        .max(1.0);
+    vec2(font.cell_w() as f32, font.cell_h() as f32) * scale / pixels_per_point
+}
+
+/// The box of each letter of `name`, left to right from `left`, centered on `center_y`. The first
+/// box starts on a whole screen pixel and the others follow by whole pixels.
+fn name_boxes(
+    font: &Font,
+    name: &str,
+    left: f32,
+    center_y: f32,
+    pixels_per_point: f32,
+) -> Vec<Rect> {
+    let cell = name_cell(font, pixels_per_point);
+    let start = pos2(left, center_y - cell.y / 2.0).round_to_pixels(pixels_per_point);
+    (0..name.chars().count())
+        .map(|index| {
+            let origin = pos2(start.x + cell.x * index as f32, start.y);
+            Rect::from_min_size(origin, cell)
+        })
+        .collect()
+}
 
 /// A font of the library: its name written with its own glyphs on the left, what it holds in
 /// grey on the right, highlighted when it is the one shown.
@@ -489,9 +518,8 @@ fn library_row(
     selected: bool,
 ) -> egui::Response {
     let font = &entry.font;
-    let scale = (NAME_HEIGHT / font.cell_h()).max(1) as f32;
-    let cell = vec2(font.cell_w() as f32, font.cell_h() as f32) * scale;
-    let height = cell.y.max(NAME_HEIGHT as f32) + 2.0 * ROW_PADDING;
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let height = name_cell(font, pixels_per_point).y.max(NAME_HEIGHT as f32) + 2.0 * ROW_PADDING;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
     // The name is drawn, not written: this is what a screen reader and a test read.
@@ -513,17 +541,17 @@ fn library_row(
             ui.painter()
                 .rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
         }
-        let mut origin = pos2(
+        let boxes = name_boxes(
+            font,
+            entry.name,
             rect.left() + 2.0 * ROW_PADDING,
-            rect.center().y - cell.y / 2.0,
-        )
-        .round_to_pixels(ui.pixels_per_point());
-        for ch in entry.name.chars() {
+            rect.center().y,
+            pixels_per_point,
+        );
+        for (ch, at) in entry.name.chars().zip(boxes) {
             if let Some(id) = font.by_char(ch) {
-                let at = Rect::from_min_size(origin, cell);
                 glyphs::paint_glyph(ui, sheet, font, id, at, crate::theme::TEXT);
             }
-            origin.x += cell.x;
         }
         ui.painter().text(
             pos2(rect.right() - 2.0 * ROW_PADDING, rect.center().y),
@@ -1200,6 +1228,97 @@ mod tests {
                 .filter(|&ch| entry.font.by_char(ch).is_none())
                 .collect();
             assert!(missing.is_empty(), "{} lacks {missing:?}", entry.name);
+        }
+    }
+
+    /// The display scales of Windows (100 %, 125 %, 150 %, 175 %, 200 %, 300 %).
+    const SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+
+    #[test]
+    fn the_boxes_of_a_name_touch_and_are_the_size_the_glyphs_are_drawn_at_any_display_scale() {
+        for entry in builtin_fonts() {
+            let font = &entry.font;
+            for ppp in SCALES {
+                let boxes = name_boxes(font, entry.name, 10.3, 40.7, ppp);
+                let context = format!("{} at {ppp}", entry.name);
+                assert_eq!(boxes.len(), entry.name.chars().count(), "{context}");
+                let on_a_pixel = |points: f32| (points * ppp - (points * ppp).round()).abs() < 1e-3;
+                assert!(
+                    on_a_pixel(boxes[0].min.x) && on_a_pixel(boxes[0].min.y),
+                    "{context}"
+                );
+                for pair in boxes.windows(2) {
+                    assert!(
+                        (pair[1].min.x - pair[0].max.x).abs() < 1e-3,
+                        "{context}: {pair:?}"
+                    );
+                    assert_eq!(pair[0].min.y, pair[1].min.y, "{context}");
+                }
+                for at in &boxes {
+                    // The size `paint_glyph` gives a glyph in this box is the box: no gap, no overlap.
+                    let drawn = glyphs::drawn_size(font, at.size(), ppp);
+                    assert!((drawn - at.size()).abs().max_elem() < 1e-3, "{context}");
+                    // And it is a whole number of screen pixels per pixel of the font.
+                    let scale = at.height() * ppp / font.cell_h() as f32;
+                    assert!(
+                        scale.round() >= 1.0 && (scale - scale.round()).abs() < 1e-3,
+                        "{context}: {scale}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// What a row really paints, not only what it plans: the letters at 125 % and 150 %.
+    #[test]
+    fn a_row_paints_the_letters_of_its_name_side_by_side_on_a_scaled_screen() {
+        for name in ["Unscii 8", "VGA 8×16", "Cozette", "Spleen 12×24"] {
+            let entry = builtin_fonts()
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap();
+            for ppp in [1.25, 1.5] {
+                let ctx = egui::Context::default();
+                let mut input = egui::RawInput::default();
+                input.viewports.insert(
+                    input.viewport_id,
+                    egui::ViewportInfo {
+                        native_pixels_per_point: Some(ppp),
+                        ..Default::default()
+                    },
+                );
+                let mut sheet = GlyphSheet::default();
+                let output = ctx.run_ui(input, |ui| {
+                    assert_eq!(ui.ctx().pixels_per_point(), ppp);
+                    library_row(ui, entry, &mut sheet, false);
+                });
+                let mut letters: Vec<Rect> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Mesh(mesh)
+                            if mesh.texture_id != egui::TextureId::default() =>
+                        {
+                            Some(mesh.calc_bounds())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                output.drop_without_applying_deltas();
+                letters.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+                let context = format!("{name} at {ppp}");
+                assert_eq!(letters.len(), name.chars().count(), "{context}");
+                let cell = name_cell(&entry.font, ppp);
+                for letter in &letters {
+                    assert!((letter.size() - cell).abs().max_elem() < 1e-3, "{context}");
+                }
+                for pair in letters.windows(2) {
+                    assert!(
+                        (pair[1].min.x - pair[0].max.x).abs() < 1e-3,
+                        "{context}: {pair:?}"
+                    );
+                }
+            }
         }
     }
 
