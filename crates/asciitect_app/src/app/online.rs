@@ -17,7 +17,7 @@ impl App {
     /// cancelled chooser sends nothing.
     pub(super) fn ask_for_file(&mut self, kind: FileKind) {
         if let Some(browser) = &self.browser {
-            browser.request_file(kind, kind.limit());
+            browser.request_file(kind);
             self.awaiting = Some(kind);
         }
     }
@@ -35,10 +35,10 @@ impl App {
             match arrival {
                 Arrival::File(file) => match kind {
                     FileKind::Project => self.open_picked(file),
-                    FileKind::Font | FileKind::OutlineFont => self.font_picked(kind, file),
+                    FileKind::Font => self.font_picked(file),
                 },
                 Arrival::TooLarge { name, .. } => {
-                    self.refuse(kind, format!("{name}: {}", kind.too_large()))
+                    self.refuse(kind, format!("{name}: {}", kind.too_large(&name)))
                 }
                 Arrival::Unreadable { name, reason } => {
                     self.refuse(kind, format!("{name}: {reason}"));
@@ -101,27 +101,20 @@ impl App {
     fn refuse(&mut self, kind: FileKind, message: String) {
         match kind {
             FileKind::Project => self.fail(message),
-            FileKind::Font | FileKind::OutlineFont => self.panels.fonts.arrival_failed(message),
+            FileKind::Font => self.panels.fonts.arrival_failed(message),
         }
     }
 
     /// Hands the font file the person chose to the font panel, which previews it.
-    fn font_picked(&mut self, kind: FileKind, file: PickedFile) {
-        let label = std::path::Path::new(&file.name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let outline = kind == FileKind::OutlineFont;
-        self.panels.fonts.arrived(label, file.bytes, outline);
+    fn font_picked(&mut self, file: PickedFile) {
+        self.panels.fonts.arrived(&file.name, file.bytes);
     }
 
-    /// What the font panel asked for, in a page: the browser's chooser for the two ways to open
-    /// a font, a download for the document's font.
+    /// What the font panel asked for, in a page: the browser's chooser for any font, a download
+    /// for the document's font.
     pub(super) fn font_request_online(&mut self, request: Request) {
         match request {
             Request::Open => self.ask_for_file(FileKind::Font),
-            Request::Import => self.ask_for_file(FileKind::OutlineFont),
             Request::Export => {
                 self.editor.session.finish_glyph_stroke();
                 let text = asciitect_io::write_font_file(&self.editor.session.doc().font);

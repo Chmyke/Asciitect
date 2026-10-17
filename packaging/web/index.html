@@ -8,8 +8,20 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1117; color: #e6edf3;
                  font: 16px/1.4 system-ui, sans-serif; }
-    canvas { display: block; width: 100%; height: 100%; }
-    .panel { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    body { display: flex; flex-direction: column; }
+    /* The banner never closes: it is the way back to the showcase, and it stays on every screen. */
+    #banner { flex: none; box-sizing: border-box; height: 30px; padding: 0 12px; display: flex;
+              align-items: center; justify-content: space-between; gap: 12px; font-size: 13px;
+              background: #161b22; border-bottom: 1px solid #283039; }
+    a { color: inherit; text-decoration: none; white-space: nowrap; }
+    a:hover { text-decoration: underline; }
+    a.download { color: #58a6ff; }
+    #banner .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    /* The brand square is drawn here, not loaded: after its files the page contacts nobody. */
+    #banner .mark { width: 12px; height: 12px; border-radius: 2px; background: #58a6ff; }
+    #banner .tag { font: 11px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; color: #8b949e; }
+    canvas { display: block; flex: 1 1 0; min-height: 0; width: 100%; }
+    .panel { position: fixed; inset: 30px 0 0 0; display: none; flex-direction: column; align-items: center;
              justify-content: center; gap: 16px; padding: 16px; text-align: center; }
     button { font: inherit; color: inherit; background: #1c232c; border: 1px solid #3d4856;
              border-radius: 6px; padding: 8px 20px; cursor: pointer; }
@@ -28,14 +40,49 @@
   </noscript>
 </head>
 <body data-state="loading">
+  <!-- Every text carries data-i18n: its English is written here (what a page without script shows),
+       the script replaces it from the table below. A link leaves the page in a new tab, never over a drawing. -->
+  <header id="banner">
+    <a class="brand" href="../" target="_blank" rel="noopener"><span class="mark"></span><span>Asciitect</span><span class="tag">ONLINE</span></a>
+    <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="banner.get">Get the desktop app →</a>
+  </header>
   <canvas id="asciitect_canvas"></canvas>
-  <div id="loading" class="panel">Loading Asciitect…</div>
-  <div id="unsupported" class="panel">This browser cannot run Asciitect. The desktop app can.</div>
-  <div id="stopped" class="panel">
-    <div>Asciitect stopped. Unsaved changes are lost.</div>
-    <button type="button" id="reload">Reload</button>
+  <div id="loading" class="panel"><div data-i18n="screen.loading">Loading Asciitect…</div></div>
+  <div id="unsupported" class="panel">
+    <div data-i18n="screen.unsupported">This browser cannot run Asciitect. The desktop app can.</div>
+    <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
+  <div id="stopped" class="panel">
+    <div data-i18n="screen.stopped">Asciitect stopped. Unsaved changes are lost.</div>
+    <button type="button" id="reload" data-i18n="screen.reload">Reload</button>
+    <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
+  </div>
+  <script id="texts" type="application/json">
+  {
+    "en": {
+      "banner.get": "Get the desktop app →",
+      "screen.loading": "Loading Asciitect…",
+      "screen.unsupported": "This browser cannot run Asciitect. The desktop app can.",
+      "screen.stopped": "Asciitect stopped. Unsaved changes are lost.",
+      "screen.reload": "Reload",
+      "screen.download": "Download the desktop app →"
+    },
+    "fr": {
+      "banner.get": "Télécharger l'application →",
+      "screen.loading": "Chargement d'Asciitect…",
+      "screen.unsupported": "Ce navigateur ne peut pas faire tourner Asciitect. L'application de bureau, si.",
+      "screen.stopped": "Asciitect s'est arrêté. Les modifications non enregistrées sont perdues.",
+      "screen.reload": "Recharger",
+      "screen.download": "Télécharger l'application de bureau →"
+    }
+  }
+  </script>
   <script type="module">
+    // French when the browser's language starts with "fr", English otherwise. Done first, before the program loads.
+    const texts = JSON.parse(document.getElementById('texts').textContent);
+    const lang = (navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+    document.documentElement.lang = lang;
+    for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = texts[lang][element.dataset.i18n];
     document.getElementById('reload').addEventListener('click', () => location.reload());
     // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
     // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.

@@ -24,13 +24,30 @@ $markers = [ordered]@{
     '0BSD'            = 'Permission to use, copy, modify'
 }
 # Crates that ship no license text of their own (their repository holds it at the workspace
-# root). They rely on the standard texts present elsewhere in the notices. A text-less crate
-# missing here stops the script until someone has read its license; an entry that is no
-# longer needed stops it too, so the list cannot rot.
-$textless = @(
-    'accesskit', 'clipboard-win', 'ecolor', 'eframe', 'egui', 'egui_glow', 'egui-wgpu',
-    'egui-winit', 'emath', 'epaint', 'gl_generator', 'khronos_api', 'profiling'
-)
+# root), with the copyright notice taken from their Cargo.toml authors (khronos_api: from the
+# header of the registry files it embeds). MIT, Apache-2.0 and BSL-1.0 all ask for that notice
+# to travel with the work, so it is printed in the crate's entry. They rely on the standard
+# texts present elsewhere in the notices. A text-less crate missing here stops the script until
+# someone has read its license and found its holders; an entry that is no longer needed stops
+# it too, so the table cannot rot.
+$copyright = [ordered]@{
+    'accesskit'     = @('Copyright (c) The AccessKit contributors')
+    'clipboard-win' = @('Copyright (c) Douman')
+    'ecolor'        = @('Copyright (c) Emil Ernerfeldt, Andreas Reich')
+    'eframe'        = @('Copyright (c) Emil Ernerfeldt')
+    'egui'          = @('Copyright (c) Emil Ernerfeldt')
+    'egui_glow'     = @('Copyright (c) Emil Ernerfeldt')
+    'egui-winit'    = @('Copyright (c) Emil Ernerfeldt')
+    'emath'         = @('Copyright (c) Emil Ernerfeldt')
+    'epaint'        = @('Copyright (c) Emil Ernerfeldt')
+    'gl_generator'  = @('Copyright (c) Brendan Zabarauskas, Corey Richardson, Arseny Kapoulkine')
+    'khronos_api'   = @(
+        'Copyright (c) Brendan Zabarauskas, Corey Richardson, Arseny Kapoulkine, Pierre Krieger',
+        'Copyright (c) 2013-2018 The Khronos Group Inc. (the API registry files it embeds)'
+    )
+    'profiling'     = @('Copyright (c) Philip Degarmo')
+}
+$textless = @($copyright.Keys)
 # Whether $script:haystack holds the texts a license expression asks for: every term of an AND,
 # one term of an OR. AND binds tighter than OR, "X WITH exception" counts as X, and a
 # reciprocal or unknown license is never the one relied on. The whole expression must be
@@ -134,6 +151,15 @@ try {
     foreach ($platform in 'x86_64-pc-windows-msvc', 'wasm32-unknown-unknown') {
         $metadata = cargo metadata --locked --format-version 1 --filter-platform $platform | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect dependency licenses' }
+        # What cargo builds for this platform without the dev-dependencies. cargo metadata alone is not
+        # enough: it also counts the features that a dev-dependency turns on (the renderer of the film
+        # tests asks eframe for wgpu), and crates only the tests build would be credited.
+        $tree = cargo tree --locked -p asciitect_app -e normal,build --target $platform --prefix none --format '{p}'
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot list the crates that are built' }
+        $built = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($line in $tree) {
+            if ($line -match '^(\S+) v(\S+)') { [void]$built.Add($Matches[1] + ' ' + $Matches[2]) }
+        }
         $nodes = @{}
         foreach ($package in $metadata.packages) { $packages[$package.id] = $package }
         foreach ($node in $metadata.resolve.nodes) { $nodes[$node.id] = $node }
@@ -146,7 +172,10 @@ try {
             if (-not $reached.Add($id)) { continue }
             [void]$visited.Add($id)
             foreach ($dep in $nodes[$id].deps) {
-                if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0) { $queue.Enqueue($dep.pkg) }
+                $crate = $packages[$dep.pkg]
+                if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0 -and $built.Contains($crate.name + ' ' + $crate.version)) {
+                    $queue.Enqueue($dep.pkg)
+                }
             }
         }
     }
@@ -182,6 +211,9 @@ try {
         }
         $relative = @($licenses | ForEach-Object { $_.FullName.Substring($directory.Length + 1).Replace('\', '/') })
         [Array]::Sort($relative, [StringComparer]::Ordinal)
+        if ($relative.Count -eq 0 -and $copyright.Contains($p.name)) {
+            foreach ($line in $copyright[$p.name]) { [void]$text.Append("$line`n") }
+        }
         $own = New-Object Text.StringBuilder
         foreach ($name in $relative) {
             $body = [IO.File]::ReadAllText((Join-Path $directory $name)).Replace("`r`n", "`n").TrimEnd()
@@ -196,12 +228,12 @@ try {
     foreach ($p in $ordered) {
         if ($crateTexts[$p.id].Length -eq 0 -and $textless -cnotcontains $p.name) {
             throw ('Crate ships no license text: ' + $p.name + ' ' + $p.version + ' - ' + $p.license +
-                '. Read its license, then add ''' + $p.name + ''' to $textless in scripts/notices.ps1.')
+                '. Read its license, find its copyright holders, then add ''' + $p.name + ''' to $copyright in scripts/notices.ps1.')
         }
     }
     foreach ($entry in $textless) {
         if ($textlessFound -cnotcontains $entry) {
-            throw ('Stale entry in $textless: ''' + $entry + ''' is not in the dependency tree or now ships a license text. Remove it from scripts/notices.ps1.')
+            throw ('Stale entry in $copyright: ''' + $entry + ''' is not in the dependency tree or now ships a license text. Remove it from scripts/notices.ps1.')
         }
     }
     foreach ($p in $ordered) {

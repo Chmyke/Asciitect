@@ -45,9 +45,10 @@ fn ctrl_o_asks_for_a_project_with_the_size_limit_and_changes_nothing_until_it_ar
     let mut window = window_in_browser(&browser);
     let before = window.state().editor.session.doc().clone();
     ctrl(&mut window, Key::O);
+    assert_eq!(*browser.requests.borrow(), [FileKind::Project]);
     assert_eq!(
-        *browser.requests.borrow(),
-        [(FileKind::Project, 64 * 1024 * 1024)]
+        FileKind::Project.limit("drawing.asciitect"),
+        64 * 1024 * 1024
     );
     assert_eq!(MAX_FILE_BYTES, 64 * 1024 * 1024);
     window.run_steps(10);

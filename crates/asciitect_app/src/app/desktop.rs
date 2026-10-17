@@ -16,15 +16,9 @@ impl App {
     pub(super) fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
         use crate::fonts::Request;
         match request {
-            Request::Open | Request::Import => {
-                let outline = matches!(request, Request::Import);
-                let path = if outline {
-                    self.picker.import_font()
-                } else {
-                    self.picker.open_font()
-                };
-                if let Some(path) = path
-                    && let Err(error) = self.panels.fonts.load(&path, outline)
+            Request::Open => {
+                if let Some(path) = self.picker.open_font()
+                    && let Err(error) = self.panels.fonts.load(&path)
                 {
                     self.panels.fonts.error(error);
                 }

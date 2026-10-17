@@ -1,5 +1,5 @@
 # Builds packaging/out/Asciitect-Setup-<version>.exe from the release program that
-# verify.ps1 -Installer just approved.
+# verify.ps1 -Installer approved on the commit now checked out (HEAD).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 # Untracked files do not count: only what git follows goes into the program.
@@ -8,9 +8,16 @@ $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'Cargo.toml'))
 if (-not $version) { throw 'No version found in Cargo.toml' }
 $exe = Join-Path $root 'target/release/asciitect.exe'
 $verified = Join-Path $root 'target/reports/verified-sha256.txt'
+$verifiedCommit = Join-Path $root 'target/reports/verified-commit.txt'
 if (-not (Test-Path -LiteralPath $exe) -or -not (Test-Path -LiteralPath $verified) -or
     (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne ([IO.File]::ReadAllText($verified)).Trim()) {
     throw 'This release program was not approved: run verify.ps1 -Installer.'
+}
+# The approval is for one commit: a program approved before HEAD moved is not the one of HEAD.
+$head = (git -C $root rev-parse HEAD)
+if ($LASTEXITCODE -ne 0 -or -not $head) { throw 'Cannot read HEAD.' }
+if (-not (Test-Path -LiteralPath $verifiedCommit) -or ([IO.File]::ReadAllText($verifiedCommit)).Trim() -ne $head) {
+    throw "This release program was approved on another commit than HEAD ($head): run verify.ps1 -Installer."
 }
 # Nothing in the installer may tell where its author keeps things.
 & (Join-Path $root 'scripts/check-no-profile-path.ps1') -Path $exe

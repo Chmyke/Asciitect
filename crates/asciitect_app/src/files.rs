@@ -21,10 +21,8 @@ pub trait Picker {
     fn save_text(&self, _suggested_name: &str) -> Option<PathBuf> {
         None
     }
+    /// A font file of any kind: a bitmap font or an outline font.
     fn open_font(&self) -> Option<PathBuf> {
-        None
-    }
-    fn import_font(&self) -> Option<PathBuf> {
         None
     }
     fn save_font(&self, _suggested_name: &str) -> Option<PathBuf> {
@@ -85,15 +83,7 @@ impl Picker for NativePicker {
     fn open_font(&self) -> Option<PathBuf> {
         self.noted(
             self.dialog()
-                .add_filter("Asciitect font", &[FONT_EXTENSION])
-                .pick_file(),
-        )
-    }
-
-    fn import_font(&self) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .add_filter("Outline font", &["ttf", "otf"])
+                .add_filter("Font", &[FONT_EXTENSION, "ttf", "otf"])
                 .pick_file(),
         )
     }

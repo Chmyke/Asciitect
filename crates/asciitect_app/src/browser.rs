@@ -18,10 +18,9 @@ pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum FileKind {
     /// A drawing, `.asciitect`.
     Project,
-    /// A bitmap font, `.asciifont`.
+    /// A font: a bitmap font, `.asciifont`, or an outline font to convert, `.ttf` or `.otf`
+    /// (see `is_outline_font`).
     Font,
-    /// An outline font to convert, `.ttf` or `.otf`.
-    OutlineFont,
 }
 
 impl FileKind {
@@ -29,8 +28,7 @@ impl FileKind {
     pub fn accept(self) -> &'static str {
         match self {
             Self::Project => ".asciitect",
-            Self::Font => ".asciifont",
-            Self::OutlineFont => ".ttf,.otf",
+            Self::Font => ".asciifont,.ttf,.otf",
         }
     }
 
@@ -38,30 +36,42 @@ impl FileKind {
     pub fn noun(self) -> &'static str {
         match self {
             Self::Project => "Project file",
-            Self::Font | Self::OutlineFont => "Font file",
+            Self::Font => "Font file",
         }
     }
 
-    /// The biggest file of this kind the editor takes, in bytes: a bigger one is refused before it
-    /// is read. An outline font is held to what the importer accepts, the others to
-    /// `MAX_FILE_BYTES`.
-    pub fn limit(self) -> u64 {
+    /// The biggest file of this kind called `name` the editor takes, in bytes: a bigger one is
+    /// refused before it is read. An outline font is held to what the importer accepts, every
+    /// other file to `MAX_FILE_BYTES`.
+    pub fn limit(self, name: &str) -> u64 {
         match self {
+            Self::Font if is_outline_font(name) => asciitect_io::MAX_IMPORT_BYTES as u64,
             Self::Project | Self::Font => MAX_FILE_BYTES,
-            Self::OutlineFont => asciitect_io::MAX_IMPORT_BYTES as u64,
         }
     }
 
-    /// The refusal of a file bigger than `limit()`; a message about a named file puts the name
-    /// and ": " before it. For a font these are the desktop's own limits and words; a project
-    /// has no size limit on the desktop, its 64 MiB is the page's own.
-    pub fn too_large(self) -> String {
+    /// The refusal of a file called `name` bigger than its `limit`; a message about the file
+    /// puts the name and ": " before it. For a font these are the desktop's own limits and
+    /// words; a project has no size limit on the desktop, its 64 MiB is the page's own.
+    pub fn too_large(self, name: &str) -> String {
         format!(
             "{} exceeds the {} MiB limit.",
             self.noun(),
-            self.limit() / 1024 / 1024
+            self.limit(name) / 1024 / 1024
         )
     }
+}
+
+/// Whether the font file called `name` is an outline font to convert, `.ttf` or `.otf` in any
+/// case, rather than an `.asciifont` read as it is. The name decides, not the content: it is
+/// known before the file is read, so an outline font above its own limit is refused unread.
+pub fn is_outline_font(name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")
+        })
 }
 
 /// Whether a file of `size` bytes, as the browser reports it (a floating-point number), is above
@@ -87,7 +97,7 @@ pub struct PickedFile {
 pub enum Arrival {
     /// The file was read whole.
     File(PickedFile),
-    /// The file is above the limit given with the request: it was not read.
+    /// The file is above the limit of its kind for its name: it was not read.
     TooLarge {
         /// The file's name as the browser gives it.
         name: String,
@@ -162,11 +172,11 @@ impl Requests {
 /// What the browser knows how to do. Every call returns at once: a file chosen arrives later,
 /// through `take_arrival`.
 pub trait Browser {
-    /// Opens the browser's chooser for files of `kind`. A file above `limit` bytes is not read:
-    /// it arrives as `Arrival::TooLarge`. A cancelled chooser sends nothing. A new request
-    /// discards any arrival of an earlier request that `take_arrival` has not handed over yet,
-    /// so a slow answer to one request is never taken as the answer to the next.
-    fn request_file(&self, kind: FileKind, limit: u64);
+    /// Opens the browser's chooser for files of `kind`. A file above `kind.limit` for its name is
+    /// not read: it arrives as `Arrival::TooLarge`. A cancelled chooser sends nothing. A new
+    /// request discards any arrival of an earlier request that `take_arrival` has not handed
+    /// over yet, so a slow answer to one request is never taken as the answer to the next.
+    fn request_file(&self, kind: FileKind);
 
     /// The oldest arrival not handed over yet, removing it, or `None` when nothing is waiting.
     /// Only answers to the latest request are kept (see `request_file`).
@@ -208,34 +218,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_kind_offers_its_own_extensions() {
+    fn each_kind_offers_its_own_extensions_and_one_chooser_takes_every_font() {
         assert_eq!(FileKind::Project.accept(), ".asciitect");
-        assert_eq!(FileKind::Font.accept(), ".asciifont");
-        assert_eq!(FileKind::OutlineFont.accept(), ".ttf,.otf");
+        assert_eq!(FileKind::Font.accept(), ".asciifont,.ttf,.otf");
         assert_eq!(FileKind::Project.noun(), "Project file");
         assert_eq!(FileKind::Font.noun(), "Font file");
-        assert_eq!(FileKind::OutlineFont.noun(), "Font file");
+    }
+
+    #[test]
+    fn an_outline_font_is_told_by_its_extension_in_any_case() {
+        for outline in [
+            "Abel.ttf",
+            "Abel.otf",
+            "ABEL.TTF",
+            "Abel.Otf",
+            "my font.v2.ttf",
+        ] {
+            assert!(is_outline_font(outline), "{outline}");
+        }
+        for bitmap in [
+            "tiny.asciifont",
+            "Abel.ttf.asciifont",
+            "ttf",
+            ".ttf",
+            "Abel.ttc",
+            "Abel",
+            "",
+        ] {
+            assert!(!is_outline_font(bitmap), "{bitmap}");
+        }
     }
 
     #[test]
     fn an_outline_font_is_held_to_what_the_importer_takes_and_the_refusal_says_so() {
-        assert_eq!(FileKind::Project.limit(), MAX_FILE_BYTES);
-        assert_eq!(FileKind::Font.limit(), MAX_FILE_BYTES);
-        assert_eq!(FileKind::OutlineFont.limit(), 16 * 1024 * 1024);
+        assert_eq!(FileKind::Project.limit("castle.asciitect"), MAX_FILE_BYTES);
+        assert_eq!(FileKind::Font.limit("tiny.asciifont"), MAX_FILE_BYTES);
+        assert_eq!(FileKind::Font.limit("Abel"), MAX_FILE_BYTES);
+        assert_eq!(FileKind::Font.limit("Abel.ttf"), 16 * 1024 * 1024);
         assert_eq!(
-            FileKind::OutlineFont.limit(),
+            FileKind::Font.limit("ABEL.OTF"),
             asciitect_io::MAX_IMPORT_BYTES as u64
         );
         assert_eq!(
-            FileKind::OutlineFont.too_large(),
+            FileKind::Font.too_large("Abel.ttf"),
             "Font file exceeds the 16 MiB limit."
         );
         assert_eq!(
-            FileKind::Font.too_large(),
+            FileKind::Font.too_large("tiny.asciifont"),
             "Font file exceeds the 64 MiB limit."
         );
         assert_eq!(
-            FileKind::Project.too_large(),
+            FileKind::Project.too_large("castle.asciitect"),
             "Project file exceeds the 64 MiB limit."
         );
     }

@@ -153,12 +153,6 @@ pub fn show(
                             editor.session.cancel_selection_gesture();
                         }
                     });
-                } else {
-                    ui.weak(crate::canvas_overlay::hint(
-                        editor.session.tool,
-                        editor.session.fill,
-                        crate::shortcuts::Keyboard::of(ui.ctx()),
-                    ));
                 }
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();

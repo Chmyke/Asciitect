@@ -42,6 +42,59 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    b. un gros lot à part, après la première version publique : images intermédiaires entre
       deux images, chaque case passant par des glyphes de forme voisine, calculés sur la police
       du document.
+8. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) sur les cases plus hautes que larges. Constaté
+   dans le code : une case a une largeur et une hauteur libres (`font.rs`, de 1 à 64) ; à
+   l'écran et à l'export, elle garde ses vraies proportions ; les outils comptent en cases, sans
+   compensation ; la conversion d'image n'existe pas.
+   a. **Pas carré, cadré avec le lot d'outils 7a** (même cadrage, même lot). C'est un
+      **réglage du dessin**, enregistré dans le fichier : « natif » (la case de la police) ou
+      « carré ». En carré, le glyphe n'est pas étiré : il est centré, et on ajoute de l'espace
+      sur le petit côté (8×16 devient 16×16) ; le fond de la case remplit l'espace ajouté. La
+      police reste intacte et le réglage est réversible. Un ancien fichier s'ouvre en natif.
+      Grille, outils, export PNG et GIF, version web : tout suit le pas. Le contraire a été
+      écarté : transformer la police, ou laisser le choix à l'import TTF seulement.
+   b. **Conversion d'une image en ASCII dans la première version.** Cela remplace la ligne
+      « hors v1 » de la spec (`docs/superpowers/specs/2026-10-02-asciitect-design.md:56`).
+      C'est un gros lot, à cadrer à part. Il découpe l'image selon le pas du dessin, natif ou
+      carré.
+   c. **Conversion vidéo en animation ASCII, dans la première version** (décisions de Mickaël,
+      2026-10-17, questions à choix). C'est une extension de 8b, à cadrer une fois la conversion
+      d'image posée, dans un lot qui la suit. Chaque image de la source passe par le même
+      convertisseur, avec la même précision ; chaque résultat devient une image de la timeline,
+      modifiable, puis s'exporte en GIF par l'export existant. Pour garder la modularité, le
+      convertisseur ignore d'où viennent les images : seul le lecteur de source change.
+      - **Sources** : suites d'images et GIF animés partout, version web comprise ; fichiers
+        vidéo (MP4, WebM…) sur le bureau seulement, par le FFmpeg déjà installé chez
+        l'utilisateur. On ne livre pas FFmpeg avec le logiciel (taille, licence, brevets
+        H.264). Écarté : livrer FFmpeg, ou n'accepter que des suites d'images et des GIF.
+      - **Résolution de sortie** : la largeur en cases ; la hauteur suit les proportions de la
+        source et le pas du dessin (8a). On choisit aussi la cadence, c'est-à-dire combien
+        d'images par seconde on garde. Écarté : colonnes et lignes libres, ou taille du GIF en
+        pixels.
+      - Le « vidéo » de la ligne 56 de la spec reste ambigu. Il est rangé parmi les formats
+        (`.ans`, `.xp`, HTML) et désigne sans doute un **export** vidéo (MP4). Celui-ci reste
+        hors v1 ; seule l'entrée vidéo y passe. À corriger dans la spec avec 8b.
+9. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) d'après la veille des reproches d'utilisateurs
+   (`reports/Reproches utilisateurs ASCII et pixel art.md`, parties 4 et 5) :
+   a. **Copie de secours en ligne** : le navigateur garde une copie du dessin (toutes les 10 s,
+      comme le bureau) et propose « Recover » au retour, en disant que c'est un filet et pas un
+      fichier. **Remplace** la décision du 2026-10-11 « avertissement seul, pas de copie de
+      secours en ligne ». Petit lot à part, avant la mise en ligne.
+   b. **Lot « timeline » entre 8b et 8c** : tenir 1 000 images sans ramer, durées affichées
+      aussi en images par seconde, modifier la durée de plusieurs images d'un coup, pelure
+      d'oignon réglable (nombre d'images avant et après).
+   c. **Lot d'outils 7a élargi** : en plus des masques, du clic droit, du remplissage et du pas
+      carré, ellipse, rectangle plein, symétrie, retourner et pivoter une sélection (avec
+      correspondance des glyphes), coller un dessin ASCII venu d'ailleurs comme sélection à
+      placer.
+   Proposé par moi, à valider au cadrage de chaque lot (pas encore décidé) : message clair si
+   la carte graphique ne suit pas (avec 9a) ; bouton « retirer les couleurs inutilisées » et
+   dézoom sous ¼ (avec 8b) ; Ctrl+Maj+Z, `+`, lecture, image suivante et précédente, test
+   AZERTY (avec 5d) ; police d'interface couvrant chaque langue, chemins accentués, canevas
+   gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
+   aide F1 complète, journal des versions public (avec 5c).
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à

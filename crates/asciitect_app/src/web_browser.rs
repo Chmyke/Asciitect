@@ -74,13 +74,8 @@ impl WebBrowser {
     }
 
     /// Puts a hidden file input for `kind` in the page and opens its chooser. Whatever it answers
-    /// carries `ticket` and is read only up to `limit` bytes.
-    fn open_chooser(
-        &self,
-        kind: FileKind,
-        limit: u64,
-        ticket: Ticket,
-    ) -> Result<HtmlInputElement, JsValue> {
+    /// carries `ticket` and is read only up to the limit of `kind` for its name.
+    fn open_chooser(&self, kind: FileKind, ticket: Ticket) -> Result<HtmlInputElement, JsValue> {
         let input: HtmlInputElement = self.document.create_element("input")?.dyn_into()?;
         input.set_type("file");
         input.set_hidden(true);
@@ -93,7 +88,7 @@ impl WebBrowser {
                     return;
                 };
                 input.remove();
-                read(file, limit, ticket, requests.clone(), ctx.clone());
+                read(file, kind, ticket, requests.clone(), ctx.clone());
             })
         };
         input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?;
@@ -112,18 +107,18 @@ fn deliver(requests: &RefCell<Requests>, ticket: Ticket, arrival: Arrival, ctx: 
     }
 }
 
-/// Reads `file` whole, unless the browser says it is above `limit` bytes, and delivers what came
-/// of it under `ticket`.
+/// Reads `file` whole, unless the browser says it is above the limit of `kind` for its name, and
+/// delivers what came of it under `ticket`.
 fn read(
     file: File,
-    limit: u64,
+    kind: FileKind,
     ticket: Ticket,
     requests: Rc<RefCell<Requests>>,
     ctx: egui::Context,
 ) {
     let name = file.name();
     let size = file.size();
-    if exceeds(size, limit) {
+    if exceeds(size, kind.limit(&name)) {
         let arrival = Arrival::TooLarge {
             name,
             size: size as u64,
@@ -181,13 +176,13 @@ fn start_download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
 }
 
 impl Browser for WebBrowser {
-    fn request_file(&self, kind: FileKind, limit: u64) {
+    fn request_file(&self, kind: FileKind) {
         // Beginning discards the arrivals of the earlier requests and the tickets they carry.
         let ticket = self.requests.borrow_mut().begin();
         if let Some(earlier) = self.chooser.borrow_mut().take() {
             earlier.remove();
         }
-        match self.open_chooser(kind, limit, ticket) {
+        match self.open_chooser(kind, ticket) {
             Ok(input) => *self.chooser.borrow_mut() = Some(input),
             Err(error) => log::warn!("Could not open the file chooser: {error:?}"),
         }

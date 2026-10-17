@@ -581,7 +581,8 @@ taille de fenêtre mémorisée, l'ouverture par double-clic, les raccourcis Ctrl
   `.asciifont` (la limite des polices du bureau ; le bureau, lui, n'en a pas pour un
   projet), 16 Mio pour une police TTF/OTF à importer, comme sur le bureau (précisé le
   2026-10-14 : appliquer 64 Mio à une TTF faisait lire le fichier en entier puis le refuser
-  avec un autre message).
+  avec un autre message). La sorte de police se lit à l'extension du nom, connue avant la
+  lecture (2026-10-17).
 
 **Enregistrer.**
 
@@ -602,10 +603,16 @@ taille de fenêtre mémorisée, l'ouverture par double-clic, les raccourcis Ctrl
 **Exporter.** Le dialogue d'export est celui du bureau. PNG, GIF et texte partent en
 téléchargement sous le nom du dessin (`<nom>.png`, `.gif`, `.txt`), sans demander de nom.
 
-**Polices.** Le panneau « Fonts… » garde la bibliothèque fournie, « Open .asciifont… »,
-« Import TTF / OTF… » avec ses réglages et son aperçu, et « Export .asciifont… », qui
-télécharge `<nom>.asciifont`. Les deux ouvertures passent par le sélecteur du navigateur et
-par les contrôles du bureau.
+**Polices.** Le panneau « Fonts… » garde la bibliothèque fournie, « Open font… » et
+« Export .asciifont… », qui télécharge `<nom>.asciifont`. « Open font… » passe par le
+sélecteur du navigateur et par les contrôles du bureau.
+
+**Un seul bouton pour ouvrir une police** (décision de Mickaël, 2026-10-17, sur le bureau
+comme en ligne). « Open font… » remplace « Open .asciifont… » et « Import TTF / OTF… ». Le
+sélecteur montre ensemble `.asciifont`, `.ttf` et `.otf`, rappelés en gris à côté du bouton.
+L'extension du fichier, en majuscules ou minuscules, décide : `.ttf` et `.otf` sont convertis
+avec les réglages et l'aperçu de l'import, tout autre fichier est lu comme une `.asciifont`.
+Le bouton est grisé pendant qu'une police est lue ou convertie : une police à la fois.
 
 **Avant de quitter.** Fermer l'onglet, le recharger ou partir ailleurs avec un dessin modifié
 (ou une sélection flottante : la condition du bureau) fait apparaître la confirmation standard

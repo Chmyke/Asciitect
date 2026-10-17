@@ -1,4 +1,4 @@
-//! Fonts in a page: bitmap fonts and outline fonts come through the browser's chooser, the
+//! Fonts in a page: bitmap fonts and outline fonts come through one browser chooser, the
 //! document's font leaves as a download, and there is no library of fonts kept on the computer.
 
 use std::rc::Rc;
@@ -55,26 +55,29 @@ fn apply_is_greyed(window: &Window) -> bool {
 }
 
 #[test]
-fn the_panel_in_a_page_has_the_three_font_buttons_and_no_library() {
+fn the_panel_in_a_page_has_one_button_to_open_any_font_one_to_export_and_no_library() {
     let (window, _browser) = with_panel();
     window.get_by_label("Built-in library");
-    window.get_by_label("Open .asciifont…");
-    window.get_by_label("Import TTF / OTF…");
+    window.get_by_label("Open font…");
+    window.get_by_label(".asciifont, .ttf, .otf");
     // The export button is right there, not behind the library's "Save document font".
     window.get_by_label("Export .asciifont…");
-    for gone in ["Your fonts", "Save document font", "Add to library"] {
+    for gone in [
+        "Your fonts",
+        "Save document font",
+        "Add to library",
+        "Open .asciifont…",
+        "Import TTF / OTF…",
+    ] {
         assert!(window.query_by_label(gone).is_none(), "{gone}");
     }
 }
 
 #[test]
-fn open_asciifont_asks_the_browser_and_previews_the_font_that_arrives() {
+fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open .asciifont…");
-    assert_eq!(
-        *browser.requests.borrow(),
-        [(FileKind::Font, MAX_FILE_BYTES)]
-    );
+    press(&mut window, "Open font…");
+    assert_eq!(*browser.requests.borrow(), [FileKind::Font]);
     let before = window.state().editor.session.doc().clone();
     browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
     window.run();
@@ -103,7 +106,7 @@ fn open_asciifont_asks_the_browser_and_previews_the_font_that_arrives() {
 #[test]
 fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Open font…");
     browser.deliver_file("junk.asciifont", &b"not a font"[..]);
     window.run();
     let desktop = read_font_file("not a font").unwrap_err().to_string();
@@ -120,13 +123,10 @@ fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() 
 }
 
 #[test]
-fn import_ttf_converts_the_font_that_arrives_and_applies_it() {
+fn open_font_converts_the_outline_font_that_arrives_and_applies_it() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Import TTF / OTF…");
-    assert_eq!(
-        *browser.requests.borrow(),
-        [(FileKind::OutlineFont, MAX_IMPORT_BYTES as u64)]
-    );
+    press(&mut window, "Open font…");
+    assert_eq!(*browser.requests.borrow(), [FileKind::Font]);
     browser.deliver_file("Abel-Regular.ttf", abel());
     window.run();
     // Converted between frames; the font is the importer's, byte for byte, with the panel's
@@ -177,11 +177,11 @@ fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() 
 #[test]
 fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_stays() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Open font…");
     browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
     window.run();
     window.get_by_label("1 glyphs · 2 × 2 pixels");
-    press(&mut window, "Import TTF / OTF…");
+    press(&mut window, "Open font…");
     // The desktop refuses an outline font at the importer's 16 MiB, with its own words.
     browser.deliver(Arrival::TooLarge {
         name: "huge.ttf".into(),
@@ -201,14 +201,14 @@ fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_s
 #[test]
 fn a_bitmap_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Open font…");
     browser.deliver(Arrival::TooLarge {
         name: "big.asciifont".into(),
         size: MAX_FILE_BYTES + 1,
     });
     window.run();
     window.get_by_label("big.asciifont: Font file exceeds the 64 MiB limit.");
-    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Open font…");
     browser.deliver(Arrival::Unreadable {
         name: "gone.asciifont".into(),
         reason: "the file could not be read".into(),
@@ -246,11 +246,18 @@ fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
         let bits = (0..256).map(|bit| (bit * 7 + n) % 5 == 0).collect();
         font.push(char::from_u32(0x4E00 + n), bits).unwrap();
     }
-    press(&mut window, "Open .asciifont…");
+    press(&mut window, "Open font…");
     browser.deliver_file("large.asciifont", write_font_file(&font));
     window.step();
     window.step();
     window.get_by_label("Reading font…");
+    // One font at a time: the button waits for the reading to end.
+    assert!(
+        window
+            .get_by_role_and_label(Role::Button, "Open font…")
+            .accesskit_node()
+            .is_disabled()
+    );
     for _ in 0..100 {
         window.step();
     }

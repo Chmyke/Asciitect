@@ -1,0 +1,103 @@
+# Asciitect — mémoire pour les sessions Codex
+
+## À faire en priorité : vérifier sur le PC Windows ce que le cloud n'a pas pu voir
+
+Les 31 questions du rapport de santé (`docs/sante/2026-10-cloud.md`) sont tranchées et
+appliquées. Le détail, décision par décision, est dans la **partie 9**.
+
+Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
+
+**Au début de la prochaine session avec Mickaël :**
+
+1. Rappelle-lui la liste « À vérifier sur ton PC Windows ». Elle est répartie en trois
+   endroits : la partie 9.5 d'abord, puis les parties 6 et 8.6.
+2. Le premier point est de lancer `verify.ps1` sur `main`, puis `verify.ps1 -Installer`. P7
+   efface maintenant le verrou d'une session finie, et le test de l'installateur cherche ce
+   verrou pendant que le programme tourne.
+3. Passe les points un à un avec lui. Note chaque résultat dans le rapport, sous le point.
+4. Corrige ce qui échoue, test d'abord.
+5. Quand tout est vérifié, supprime cette section (ou tout ce fichier s'il ne reste rien
+   d'autre).
+6. À faire, 2026-10-16 (hors vérification Windows : à garder si la section part au point 5) :
+   traduction et choix de la langue. Règle Méthode du 2026-10-16 (module
+   `langues-et-traduction`, pas encore redistribué). Plusieurs langues, au minimum anglais et
+   français ; choix à l'installation (installeur ou Steam), sinon au premier lancement préréglé
+   sur la langue du système, modifiable dans les réglages. Aucun texte affiché en dur : des clés
+   et une table par langue ; toute clé créée est traduite dans toutes les langues dans le même
+   lot. On traduit le sens, pas les mots ; un nom de fonction connu de tous (« screenshot ») peut
+   rester en anglais, les explications se traduisent. L'anglais est l'étalon de longueur : mot
+   plus court ou abréviation d'abord, sinon agrandir la zone, sinon réduire la police ; jamais de
+   texte coupé. Contrôle automatique rattaché à `verify.ps1` (clé présente dans chaque langue,
+   variables identiques, longueur maximale). Propre au projet : remplace « Langue de
+   l'interface : Anglais seulement » (`docs/superpowers/specs/2026-10-02-asciitect-design.md:33`)
+   et la mise de côté des traductions de l'installateur (même spec, ligne 495) ; vaut pour
+   l'application, la version web et l'installateur.
+7. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+   décision de Mickaël d'après le concurrent Thaum Painter
+   (`research_notes/Audit concurrentiel éditeurs ASCII/thaum_painter.md`) :
+   a. un petit lot d'outils, à cadrer, après la vérification Windows : masques de canaux
+      (choisir ce que l'outil écrit : glyphe, couleur, fond), clic droit qui porte son propre
+      outil (gomme par défaut), remplissage enrichi (« remplacer partout », comparaison selon
+      les masques) ;
+   b. un gros lot à part, après la première version publique : images intermédiaires entre
+      deux images, chaque case passant par des glyphes de forme voisine, calculés sur la police
+      du document.
+8. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) sur les cases plus hautes que larges. Constaté
+   dans le code : une case a une largeur et une hauteur libres (`font.rs`, de 1 à 64) ; à
+   l'écran et à l'export, elle garde ses vraies proportions ; les outils comptent en cases, sans
+   compensation ; la conversion d'image n'existe pas.
+   a. **Pas carré, cadré avec le lot d'outils 7a** (même cadrage, même lot). C'est un
+      **réglage du dessin**, enregistré dans le fichier : « natif » (la case de la police) ou
+      « carré ». En carré, le glyphe n'est pas étiré : il est centré, et on ajoute de l'espace
+      sur le petit côté (8×16 devient 16×16) ; le fond de la case remplit l'espace ajouté. La
+      police reste intacte et le réglage est réversible. Un ancien fichier s'ouvre en natif.
+      Grille, outils, export PNG et GIF, version web : tout suit le pas. Le contraire a été
+      écarté : transformer la police, ou laisser le choix à l'import TTF seulement.
+   b. **Conversion d'une image en ASCII dans la première version.** Cela remplace la ligne
+      « hors v1 » de la spec (`docs/superpowers/specs/2026-10-02-asciitect-design.md:56`).
+      C'est un gros lot, à cadrer à part. Il découpe l'image selon le pas du dessin, natif ou
+      carré.
+   c. **Conversion vidéo en animation ASCII, dans la première version** (décisions de Mickaël,
+      2026-10-17, questions à choix). C'est une extension de 8b, à cadrer une fois la conversion
+      d'image posée, dans un lot qui la suit. Chaque image de la source passe par le même
+      convertisseur, avec la même précision ; chaque résultat devient une image de la timeline,
+      modifiable, puis s'exporte en GIF par l'export existant. Pour garder la modularité, le
+      convertisseur ignore d'où viennent les images : seul le lecteur de source change.
+      - **Sources** : suites d'images et GIF animés partout, version web comprise ; fichiers
+        vidéo (MP4, WebM…) sur le bureau seulement, par le FFmpeg déjà installé chez
+        l'utilisateur. On ne livre pas FFmpeg avec le logiciel (taille, licence, brevets
+        H.264). Écarté : livrer FFmpeg, ou n'accepter que des suites d'images et des GIF.
+      - **Résolution de sortie** : la largeur en cases ; la hauteur suit les proportions de la
+        source et le pas du dessin (8a). On choisit aussi la cadence, c'est-à-dire combien
+        d'images par seconde on garde. Écarté : colonnes et lignes libres, ou taille du GIF en
+        pixels.
+      - Le « vidéo » de la ligne 56 de la spec reste ambigu. Il est rangé parmi les formats
+        (`.ans`, `.xp`, HTML) et désigne sans doute un **export** vidéo (MP4). Celui-ci reste
+        hors v1 ; seule l'entrée vidéo y passe. À corriger dans la spec avec 8b.
+9. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) d'après la veille des reproches d'utilisateurs
+   (`reports/Reproches utilisateurs ASCII et pixel art.md`, parties 4 et 5) :
+   a. **Copie de secours en ligne** : le navigateur garde une copie du dessin (toutes les 10 s,
+      comme le bureau) et propose « Recover » au retour, en disant que c'est un filet et pas un
+      fichier. **Remplace** la décision du 2026-10-11 « avertissement seul, pas de copie de
+      secours en ligne ». Petit lot à part, avant la mise en ligne.
+   b. **Lot « timeline » entre 8b et 8c** : tenir 1 000 images sans ramer, durées affichées
+      aussi en images par seconde, modifier la durée de plusieurs images d'un coup, pelure
+      d'oignon réglable (nombre d'images avant et après).
+   c. **Lot d'outils 7a élargi** : en plus des masques, du clic droit, du remplissage et du pas
+      carré, ellipse, rectangle plein, symétrie, retourner et pivoter une sélection (avec
+      correspondance des glyphes), coller un dessin ASCII venu d'ailleurs comme sélection à
+      placer.
+   Proposé par moi, à valider au cadrage de chaque lot (pas encore décidé) : message clair si
+   la carte graphique ne suit pas (avec 9a) ; bouton « retirer les couleurs inutilisées » et
+   dézoom sous ¼ (avec 8b) ; Ctrl+Maj+Z, `+`, lecture, image suivante et précédente, test
+   AZERTY (avec 5d) ; police d'interface couvrant chaque langue, chemins accentués, canevas
+   gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
+   aide F1 complète, journal des versions public (avec 5c).
+
+**P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
+des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
+100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
+reporté sur l'image suivante (`crates/asciitect_io/src/gif_export.rs`, `Encode::write`).
+`verify.ps1` passe. Le scénario Edge de 9.5, point 7, reste utile pour le voir de ses yeux.

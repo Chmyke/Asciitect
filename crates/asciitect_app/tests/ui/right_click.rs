@@ -178,11 +178,8 @@ fn a_press_elsewhere_after_a_lost_release_does_not_resume_the_old_stroke() {
     let session = &mut window.state_mut().editor.session;
     session.pointer_down(1, 1);
     session.pointer_drag(2, 1);
-    // Pressed on the line of help under the canvas, then dragged over the canvas.
-    let elsewhere = window
-        .get_by_label("Drag to draw · Space + drag pans · Wheel zooms")
-        .rect()
-        .center();
+    // Pressed on the size in the status bar, then dragged over the canvas.
+    let elsewhere = window.get_by_label("16 × 8 cells").rect().center();
     window
         .input_mut()
         .events
