@@ -158,7 +158,9 @@ fn each_view_reads_what_changed_since_it_last_looked() {
 }
 
 /// A 4 by 3 glyph shown at three cells of an 8 by 4 drawing with two layers and two frames,
-/// one of them on a hidden layer and one on the second frame.
+/// one of them on a hidden layer and one on the second frame. The cell of the second frame lies
+/// outside the rectangle of the two others, so a footprint that left it out would be a smaller
+/// rectangle.
 fn glyph_shown_in_three_places() -> (asciitect_core::Session, asciitect_core::GlyphId, Dirty) {
     use asciitect_core::{Cell, ColorId, Document, Font, GlyphId, Ink, Session};
     let glyph = GlyphId(7);
@@ -175,10 +177,10 @@ fn glyph_shown_in_three_places() -> (asciitect_core::Session, asciitect_core::Gl
         }),
         bg: None,
     };
-    for (layer, frame, x, y) in [(0, 0, 1, 0), (hidden, 0, 5, 3), (0, second, 2, 2)] {
+    for (layer, frame, x, y) in [(0, 0, 1, 0), (hidden, 0, 5, 3), (0, second, 7, 0)] {
         doc.cel_mut(layer, frame).unwrap().set(x, y, shows);
     }
-    let everywhere = cell(1, 0).union(cell(5, 3)).union(cell(2, 2));
+    let everywhere = cell(1, 0).union(cell(5, 3)).union(cell(7, 0));
     (Session::new(doc), glyph, everywhere)
 }
 
@@ -300,4 +302,48 @@ fn glyph_edits_replayed_around_other_edits_redraw_the_cells_of_their_own_time() 
     assert_eq!(s.take_dirty(), b, "the second cell, redone");
     s.redo();
     assert_eq!(s.take_dirty(), a.union(b), "the second stroke, redone");
+}
+
+#[test]
+fn glyph_edits_around_a_resize_redraw_the_cells_of_their_own_time() {
+    use asciitect_core::{Anchor, Document, Font, GlyphId, Session, Tool};
+    let glyph = GlyphId(7);
+    let mut font = Font::new(4, 3).unwrap();
+    font.insert(glyph, Some('A'), vec![false; 12]).unwrap();
+    let mut s = Session::new(Document::new(8, 4, font).unwrap());
+    s.set_tool(Tool::Pencil);
+    s.brush.glyph = Some(glyph);
+    // The glyph is shown at (1, 0); the first stroke edits it there.
+    s.pointer_down(1, 0);
+    s.pointer_up(1, 0);
+    s.begin_glyph_stroke(glyph, 0, 0, true);
+    s.finish_glyph_stroke();
+    // Growing the canvas around its middle moves the drawing by (2, 2): the glyph is shown at
+    // (3, 2) when the second stroke edits it.
+    assert_eq!(s.resize_canvas(12, 8, Anchor::CENTER), Ok(false));
+    s.begin_glyph_stroke(glyph, 1, 1, true);
+    s.finish_glyph_stroke();
+    let (before, after) = (cell(1, 0), cell(3, 2));
+    s.take_dirty();
+
+    s.undo();
+    assert_eq!(
+        s.take_dirty(),
+        after,
+        "the second stroke, on the grown canvas"
+    );
+    s.undo();
+    assert_eq!(s.take_dirty(), Dirty::All, "the resize, undone");
+    s.undo();
+    assert_eq!(
+        s.take_dirty(),
+        before,
+        "the first stroke, on the old canvas"
+    );
+    s.redo();
+    assert_eq!(s.take_dirty(), before, "the first stroke, redone");
+    s.redo();
+    assert_eq!(s.take_dirty(), Dirty::All, "the resize, redone");
+    s.redo();
+    assert_eq!(s.take_dirty(), after, "the second stroke, redone");
 }
