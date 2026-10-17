@@ -28,7 +28,7 @@ $markers = [ordered]@{
 # missing here stops the script until someone has read its license; an entry that is no
 # longer needed stops it too, so the list cannot rot.
 $textless = @(
-    'accesskit', 'clipboard-win', 'ecolor', 'eframe', 'egui', 'egui_glow', 'egui-wgpu',
+    'accesskit', 'clipboard-win', 'ecolor', 'eframe', 'egui', 'egui_glow',
     'egui-winit', 'emath', 'epaint', 'gl_generator', 'khronos_api', 'profiling'
 )
 # Whether $script:haystack holds the texts a license expression asks for: every term of an AND,
@@ -134,6 +134,15 @@ try {
     foreach ($platform in 'x86_64-pc-windows-msvc', 'wasm32-unknown-unknown') {
         $metadata = cargo metadata --locked --format-version 1 --filter-platform $platform | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect dependency licenses' }
+        # What cargo builds for this platform without the dev-dependencies. cargo metadata alone is not
+        # enough: it also counts the features that a dev-dependency turns on (the renderer of the film
+        # tests asks eframe for wgpu), and crates only the tests build would be credited.
+        $tree = cargo tree --locked -p asciitect_app -e normal,build --target $platform --prefix none --format '{p}'
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot list the crates that are built' }
+        $built = New-Object 'System.Collections.Generic.HashSet[string]'
+        foreach ($line in $tree) {
+            if ($line -match '^(\S+) v(\S+)') { [void]$built.Add($Matches[1] + ' ' + $Matches[2]) }
+        }
         $nodes = @{}
         foreach ($package in $metadata.packages) { $packages[$package.id] = $package }
         foreach ($node in $metadata.resolve.nodes) { $nodes[$node.id] = $node }
@@ -146,7 +155,10 @@ try {
             if (-not $reached.Add($id)) { continue }
             [void]$visited.Add($id)
             foreach ($dep in $nodes[$id].deps) {
-                if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0) { $queue.Enqueue($dep.pkg) }
+                $crate = $packages[$dep.pkg]
+                if (@($dep.dep_kinds | Where-Object { $_.kind -ne 'dev' }).Count -gt 0 -and $built.Contains($crate.name + ' ' + $crate.version)) {
+                    $queue.Enqueue($dep.pkg)
+                }
             }
         }
     }

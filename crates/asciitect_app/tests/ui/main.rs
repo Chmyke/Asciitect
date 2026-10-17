@@ -11,6 +11,7 @@ mod canvas;
 mod colors;
 mod commands;
 mod files;
+mod film;
 mod font_library;
 mod gif_export;
 mod glyphs;

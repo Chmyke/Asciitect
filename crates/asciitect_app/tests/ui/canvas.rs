@@ -316,6 +316,14 @@ impl egui_kittest::TestRenderer for Screen {
             textures.remove(&id);
         }
     }
+
+    fn render(
+        &mut self,
+        _: &egui::Context,
+        _: &egui::FullOutput,
+    ) -> Result<image::RgbaImage, String> {
+        Err("this stand-in keeps textures and draws nothing".to_owned())
+    }
 }
 
 impl Screen {

@@ -1,0 +1,28 @@
+# Films the editor for the showcase page. One command, four files in -Out:
+#   editor.gif, editor-poster.png (drawing a stroke), frames.gif, frames-poster.png (timeline).
+# The real interface is drawn off screen by the GPU renderer: it needs a graphics adapter (any
+# Windows machine with a display driver has one), no window opens and no input is taken.
+# The clips come from the ignored tests of crates/asciitect_app/tests/ui/film.rs.
+param([Parameter(Mandatory = $true)][string]$Out)
+$ErrorActionPreference = 'Stop'
+Push-Location (Join-Path $PSScriptRoot '../..')
+$work = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-film-' + [Guid]::NewGuid().ToString('N'))
+try {
+    . (Join-Path (Get-Location) 'scripts/toolchain.ps1')
+    [void](New-Item -ItemType Directory -Force $work)
+    $env:ASCIITECT_FILM_OUT = $work
+    cargo test --release --locked -p asciitect_app --test ui film:: -- --ignored --test-threads=1
+    if ($LASTEXITCODE -ne 0) { throw 'The film tests failed.' }
+    python (Join-Path $PSScriptRoot 'make_gif.py') $work $Out
+    if ($LASTEXITCODE -ne 0) { throw 'make_gif.py failed.' }
+    foreach ($name in 'editor.gif', 'editor-poster.png', 'frames.gif', 'frames-poster.png') {
+        if (-not (Test-Path (Join-Path $Out $name))) { throw "Missing $name in $Out." }
+    }
+} catch {
+    Write-Error $_
+    exit 1
+} finally {
+    Remove-Item Env:ASCIITECT_FILM_OUT -ErrorAction SilentlyContinue
+    Pop-Location
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+}
