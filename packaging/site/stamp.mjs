@@ -40,8 +40,8 @@ export function readRelease(exePath, sumsPath) {
   const hash = listedHash(fs.readFileSync(sumsPath, 'utf8'), name);
   const actual = crypto.createHash('sha256').update(bytes).digest('hex');
   if (actual !== hash) throw new Refusal(`SHA256 of ${name} is ${actual}, SHA256.txt says ${hash}.`, 2);
-  // Binary megabytes, the unit Windows shows for a file.
-  const size = `${(bytes.length / (1024 * 1024)).toFixed(1)} MB`;
+  // Decimal megabytes, as the site checker counts them.
+  const size = `${(bytes.length / 1e6).toFixed(1)} MB`;
   return { version, size, sha256: hash, href: `downloads/${name}` };
 }
 

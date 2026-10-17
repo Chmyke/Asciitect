@@ -1,8 +1,8 @@
 # Fills <Site>/asciitect/ from Asciitect's own outputs. One command; exit code 1 on any failure.
 #   build-site.ps1 -Site <path of the site repository>
-# It builds, fresh from HEAD: the installer (needs the release program approved by
-# "verify.ps1 -Installer"), the browser folder, the films and the artwork. Then, under
-# <Site>/asciitect/:
+# It builds the installer (build-installer.ps1 refuses unless "verify.ps1 -Installer" approved
+# the release program on this very commit, HEAD), the browser folder, the films and the artwork.
+# Then, under <Site>/asciitect/:
 #   downloads/  Asciitect-Setup-<version>.exe and SHA256.txt (copied byte for byte; any older
 #               Asciitect-Setup-*.exe is removed)
 #   app/        a mirror of packaging/out/web (extra files removed)

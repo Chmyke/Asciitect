@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const STAMP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'stamp.mjs');
 const NAME = 'Asciitect-Setup-1.2.3.exe';
-// 5 033 165 bytes = 4.8 MB (of 1 048 576 bytes), 5.0 in decimal megabytes: tells the unit apart.
-const BYTES = Buffer.alloc(5033165, 7);
+// 4 784 822 bytes = 4.8 MB (decimal megabytes, as the site checker counts); 4.6 in MiB would tell the unit apart.
+const BYTES = Buffer.alloc(4784822, 7);
 const PAGE =
   '<!doctype html>\r\n<html><body>\r\n' +
   '<p>Version <b data-release="version">0.0.0</b>, <span class="s" data-release="size">? MB</span></p>\r\n' +

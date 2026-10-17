@@ -43,6 +43,10 @@ try {
         [void](New-Item -ItemType Directory -Force $reports)
         $hash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/release/asciitect.exe') -Algorithm SHA256).Hash
         [IO.File]::WriteAllText((Join-Path $reports 'verified-sha256.txt'), $hash, (New-Object Text.UTF8Encoding($false)))
+        # The commit this approval is about: build-installer.ps1 refuses once HEAD has moved.
+        $commit = (git -C $PSScriptRoot rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0 -or -not $commit) { exit 1 }
+        [IO.File]::WriteAllText((Join-Path $reports 'verified-commit.txt'), $commit, (New-Object Text.UTF8Encoding($false)))
         & (Join-Path $PSScriptRoot 'packaging/build-installer.ps1')
         & (Join-Path $PSScriptRoot 'packaging/test-installer.ps1')
     }
