@@ -973,3 +973,89 @@ git commit -m "docs: record the verdict of lot 7a piece 1"
 
 ## État
 
+Verdict du lot (2026-10-17) : **le lot est livré et vérifié**.
+
+- `verify.ps1` : PASS sur `e0fd3b9` (958 tests, banc Edge compris). Après la revue finale et
+  ses corrections, `verify.ps1` rejoué sur `d60655d` : PASS (967 tests, banc Edge
+  compris).
+- Départ (`0f78ec5`) : cœur 137 unitaires, application 232 unitaires et 296 d'interface. Arrivée
+  (`d60655d`) : cœur 148 unitaires, application 245 unitaires et 325 d'interface.
+- Aucun changement du format `.asciitect` ; une seule clé de plus dans les préférences
+  (`right-tool`) ; aucune dépendance nouvelle.
+
+### Tâches et commits
+
+| Tâche | Sujet | Commits |
+|---|---|---|
+| 1 | règle d'écriture pure (`mask.rs`) | `454c6f3..db0ae05` |
+| 2 | tous les outils qui écrivent suivent la règle | `db0ae05..8cf11f4` |
+| 3 | remplissage par masques, « partout », « toutes les images » | `8cf11f4..e8420e2` |
+| 4 | bouton qui mène, outil du clic droit (session) | `e8420e2..d2212a8` |
+| 5 | le canevas route les deux boutons, aperçus masqués | `d2212a8..abc29b6` (1 tour de correction) |
+| 6 | interrupteurs « Writes », bloc « Fill », avis de la gomme | `abc29b6..6fd86a9` (1 tour de correction) |
+| 7 | choisir l'outil du clic droit, repère R, aide, préférences | `6fd86a9..390f599` |
+| 8 | banc Edge : clic droit sans menu | `390f599..e0fd3b9` |
+| revue finale | rappel dans la barre d'état, constantes, test du remplissage, `RIGHT_BADGE`, D7 | `e0fd3b9..d60655d` |
+
+### Arbitrages du contrôleur (journal `progress.md`)
+
+- Les tâches 6 et 7 lancent le banc Edge une fois avant de valider : les nouveaux éléments
+  focalisables pouvaient décaler la désignation des boutons par Tab ; un échec se corrige dans la
+  tâche. Coût si faux : environ 3 minutes par tâche.
+- D1 à D8 du plan tiennent : Mickaël a choisi d'exécuter le plan sans le relire. Coût si faux :
+  reprise visible dans cette liste.
+- Tâche 5 : un relâchement manqué par le canevas, sans nouvel appui, termine le geste avec
+  `pointer_up_by` à la case du pointeur (pose la ligne, le rectangle ou le déplacement en attente)
+  au lieu de l'abandonner, car l'abandon ferait aussi perdre un collage déplacé ; une forme
+  inattendue est une étape annulable.
+- Tâche 5 : un relâchement perdu suivi d'un appui du même bouton dans la même image annule
+  l'ancien geste (`cancel_pointer_gesture`), ce qui abandonne un collage en cours de déplacement ;
+  accepté comme rare (il faut d'abord un relâchement manqué), le presse-papiers garde le collage.
+- Tâche 6 : le champ hexadécimal sortait de la vue pendant l'édition d'une couleur à
+  1240 × 820 ; on garde la disposition de la maquette (libellé « Writes ») et on fait défiler la
+  zone d'édition dans la vue quand l'édition commence, avec un test de visibilité à la taille par
+  défaut. Coût si faux : la colonne saute au début d'une édition.
+- Tâche 6 : l'avis de la gomme périmé est réglé dans le cœur par un cachet de refus (révision,
+  calque, image, outils, masque) ; l'interface n'affiche que `session.erased_nothing()`. Petite
+  modification du cœur hors de la liste de fichiers de la tâche.
+- Revue finale (décision A1 de Mickaël, 2026-10-17) : à 880 × 560 « Writes » et « Fill » sont sous
+  le pied visible de la colonne ; on ajoute un rappel dans la barre d'état (spec 3.10).
+
+### Mineurs reportés, acceptés par la revue finale
+
+- Tâche 1 : le test `takes_brush_fg` est faible dans sa branche `else` ; la table de vérité n'a
+  pas « fond visé absent, fond du pinceau présent, Background éteint » ; `same` et `takes_brush_fg`
+  prennent des `Cell` quand `paint` et `erase` prennent des `Look<C>` (mélange voulu par le plan).
+- Tâche 2 : l'avis de la gomme est posé d'après le masque seul (calque verrouillé ou hors canevas,
+  il accuse le masque) ; `mask.has(Background)` est répété dans `resolve_brush` et `can_fill` ;
+  tests manquants (remplissage sans effet avec couleur libre en attente sous masque partiel,
+  geste multi-cases en une étape sous masque partiel, calques verrouillés) ; un appui de
+  remplissage sans effet laisse un avis précédent.
+- Tâche 3 : le test du remplissage sans effet ne distingue pas `can_fill` de la branche
+  `edits.is_empty()` ; commentaire « written alike » imprécis ; pas de test « Everywhere » avec
+  Background seul sur cases vides.
+- Tâche 4 : un test ne vérifie pas que les cases intermédiaires sont vides ; pas de test « appui
+  droit avec curseur Texte actif et remplissage refusé ».
+- Tâche 5 : un relâchement perdu pendant que le pointeur est hors de la fenêtre termine le geste à
+  la rentrée (couvert par l'arbitrage).
+- Tâche 6 : pendant l'édition d'un nuancier à 1240 × 820 la palette sort de la vue ; `session.tool`
+  est public et une affectation directe contourne l'effacement du cachet (documenté) ; la zone
+  d'édition peut dépasser la fenêtre petite et couper la bannière ; les boutons radio et la case du
+  bloc « Fill » sont des widgets egui par défaut, non comparés à la maquette ; le refus du dernier
+  interrupteur n'est dit que par l'infobulle.
+- Tâche 7 : le repère utilise un identifiant global et pourrait voler l'infobulle du bouton dans
+  son coin de 12 pt (non vérifié) ; `tool_name` range Select et Text sous la gomme sans le dire
+  (inatteignable) ; l'infobulle n'est jamais survolée sur un vrai bouton ; le test d'aide utilise
+  `get_by_label` ; pas de test « clic droit sur Select laisse la barre d'état intacte ».
+- Tâche 8 : le contrôle `strays()` n'apporte rien sur le menu ; l'enregistreur ne capte pas
+  `isTrusted` ni la cible ; le point fixe (330, 250) dépend de la disposition.
+
+### À regarder à l'œil (Mickaël)
+
+1. Le repère « R » orange sur le bouton d'outil actif : lisible, sans cacher l'icône.
+2. Le bloc « Fill » : boutons radio et case « All frames » par rapport à la maquette
+   (`docs/maquettes/7a/maquette-7a.png`).
+3. Le rappel dans la barre d'état : éteindre un interrupteur, régler « Everywhere » avec le
+   remplissage, rétrécir la fenêtre à 880 × 560 ; le texte reste visible et lisible, en gris.
+4. Le clic droit dans Edge (et Firefox) : il gomme sans ouvrir le menu du navigateur ; le bouton
+   du stylet sous Windows se comporte comme un clic droit.
