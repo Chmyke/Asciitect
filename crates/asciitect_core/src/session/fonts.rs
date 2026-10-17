@@ -14,7 +14,7 @@ pub(super) struct GlyphStroke {
     /// The cells that show the glyph, priced once when the stroke begins. No edit can change a
     /// cell during a stroke: a pointer press and every other editing call end it first
     /// (`finish_glyph_stroke`, `begin_gesture`), and a committed edit does too (`one_step`).
-    footprint: Box<Dirty>,
+    footprint: Dirty,
 }
 
 impl Session {
@@ -25,14 +25,14 @@ impl Session {
         }
         self.finish_palette_edit();
         self.cancel_pointer_gesture();
-        let footprint = Box::new(glyph_dirty(&self.doc, id));
+        let footprint = glyph_dirty(&self.doc, id);
         self.begin_gesture(Gesture::Glyph(GlyphStroke {
             id,
             last: (x, y),
             ink,
-            footprint: footprint.clone(),
+            footprint,
         }));
-        self.paint_glyph_segment(id, footprint, (x, y), (x, y), ink);
+        self.paint_glyph_segment(id, &footprint, (x, y), (x, y), ink);
         true
     }
 
@@ -42,9 +42,9 @@ impl Session {
         let Some(Gesture::Glyph(stroke)) = &mut self.gesture else {
             return;
         };
-        let (id, ink, footprint) = (stroke.id, stroke.ink, stroke.footprint.clone());
+        let (id, ink, footprint) = (stroke.id, stroke.ink, stroke.footprint);
         let previous = std::mem::replace(&mut stroke.last, point);
-        self.paint_glyph_segment(id, footprint, previous, point, ink);
+        self.paint_glyph_segment(id, &footprint, previous, point, ink);
     }
 
     /// Closes the undo step of the glyph stroke; its pixels already belong to committed
@@ -183,7 +183,7 @@ impl Session {
     fn paint_glyph_segment(
         &mut self,
         id: GlyphId,
-        footprint: Box<Dirty>,
+        footprint: &Dirty,
         from: (i32, i32),
         to: (i32, i32),
         ink: bool,
@@ -194,11 +194,13 @@ impl Session {
                 self.glyph_pixel_inside(x, y) && self.doc.font.pixel(id, x as u32, y as u32) != ink
             })
             .map(|(x, y)| (y as u32 * self.doc.font.cell_w() + x as u32, ink))
-            .collect();
+            .collect::<Vec<_>>();
+        // A segment over pixels already as they should be changes nothing: it is not boxed.
+        let footprint = (!changes.is_empty()).then(|| Box::new(*footprint));
         self.record(Op::SetGlyphPixels {
             id,
             changes,
-            footprint: Some(footprint),
+            footprint,
         });
     }
 }

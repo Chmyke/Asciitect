@@ -71,8 +71,13 @@ impl Op {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
             Self::SetPaletteColor { .. } => 0,
-            Self::SetGlyphPixels { changes, .. } => {
+            Self::SetGlyphPixels {
+                changes, footprint, ..
+            } => {
                 changes.capacity() * std::mem::size_of::<(u32, bool)>()
+                    + footprint
+                        .as_ref()
+                        .map_or(0, |_| std::mem::size_of::<Dirty>())
             }
             Self::ReplaceFont { font } => font.retained_bytes(),
             Self::ReplaceCanvas { cels, .. } => {
@@ -324,14 +329,27 @@ mod tests {
     #[test]
     fn an_op_stays_as_small_as_it_was_before_glyph_edits_carried_a_footprint() {
         // WHY: every step of the history holds its operations by value, so the largest variant
-        // sets the size of each one. 72 bytes is what an `Op` weighed before `SetGlyphPixels`
-        // carried a footprint (measured at commit a29b5e4); an inline `Dirty` is 132 bytes
-        // (its tile bitmap) and took every `Op` to about 160. The footprint is boxed instead.
+        // sets the size of each one. 72 bytes is what an `Op` weighed before glyph edits carried
+        // a footprint; an inline `Dirty` is 132 bytes (its tile bitmap) and took every `Op` to
+        // about 160. The footprint is boxed instead, and counted in `retained_bytes`.
         assert!(
             std::mem::size_of::<Op>() <= 72,
             "an Op weighs {} bytes",
             std::mem::size_of::<Op>()
         );
+    }
+
+    #[test]
+    fn a_boxed_footprint_is_counted_in_the_bytes_a_glyph_edit_retains() {
+        // The history sums these to know when to forget its oldest steps: the box is heap too.
+        let edit = |footprint| Op::SetGlyphPixels {
+            id: GlyphId(1),
+            changes: vec![(0, false), (1, true)],
+            footprint,
+        };
+        let without = edit(None).retained_bytes();
+        let with = edit(Some(Box::new(Dirty::All))).retained_bytes();
+        assert_eq!(with - without, std::mem::size_of::<Dirty>());
     }
 
     #[test]

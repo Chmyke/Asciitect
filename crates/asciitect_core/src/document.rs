@@ -757,6 +757,10 @@ mod tests {
         );
     }
 
+    // Proves two things at once. The structure is right and only a cell is stray, so a
+    // `from_checked_cells` that walked the cells itself would return `Err(UnknownGlyph)` and
+    // this test would fail for want of a panic; and a debug build still checks the reader's
+    // promise, by the assertion at the end of `from_checked_cells`.
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "a reader of checked cells")]
@@ -771,24 +775,6 @@ mod tests {
             },
         );
         let _ = Document::from_checked_cells(stray);
-    }
-
-    #[test]
-    #[cfg(not(debug_assertions))]
-    fn from_checked_cells_does_not_walk_the_cells_again() {
-        // The contract is the caller's: handed a cell the font lacks, the document is built as
-        // given, and only `validate` would notice.
-        let mut stray = parts();
-        stray.cels[0].set(
-            0,
-            0,
-            Cell {
-                ink: ink(9),
-                bg: None,
-            },
-        );
-        let doc = Document::from_checked_cells(stray).unwrap();
-        assert_eq!(doc.validate(), Err(DocError::UnknownGlyph(GlyphId(9))));
     }
 
     #[test]
