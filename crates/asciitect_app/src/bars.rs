@@ -168,6 +168,7 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
             ui.separator();
             ui.colored_label(theme::RED, notice);
         }
+        crate::refusals::show(ui, &editor.session);
     });
 }
 
