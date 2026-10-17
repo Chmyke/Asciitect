@@ -1,0 +1,484 @@
+//! ROLE: Samples a decoded picture over the pixel grid of a drawing: one straight linear-light
+//! colour and one coverage per drawing pixel.
+//! INVARIANTS: Every drawing pixel is the exact box average of the source pixels it covers,
+//! weighted by integer overlaps, so the result depends on nothing but the inputs. Colours are
+//! averaged in linear light and weighted by alpha, so a transparent pixel never tints its
+//! neighbours. A pixel the picture does not cover has coverage 0 and the colour black. A source
+//! whose buffer is shorter than `width * height * 4` bytes is read as empty. The caller keeps the
+//! drawing to a size it can hold in memory (at most `MAX_CANVAS` cells a side).
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the engine stages that read the samples come in the next tasks of the plan"
+    )
+)]
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::math::srgb_to_linear;
+
+/// A decoded picture: `width * height` RGBA pixels, 8 bits per channel, top row first.
+#[derive(Clone)]
+pub struct Source {
+    /// Width, in pixels.
+    pub width: u32,
+    /// Height, in pixels.
+    pub height: u32,
+    /// The pixels, four bytes each, straight (not premultiplied) alpha.
+    pub rgba: Arc<[u8]>,
+}
+
+/// Where a source lies over the drawing, in drawing pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    /// Left edge; negative when the picture starts left of the drawing.
+    pub x: i32,
+    /// Top edge; negative when the picture starts above the drawing.
+    pub y: i32,
+    /// Width the whole picture is stretched to.
+    pub width: u32,
+    /// Height the whole picture is stretched to.
+    pub height: u32,
+}
+
+/// A source resampled on the pixels of a drawing.
+pub(crate) struct Samples {
+    /// Columns of cells.
+    pub cols: u32,
+    /// Rows of cells.
+    pub rows: u32,
+    /// Width of a cell, in pixels.
+    pub cell_w: u32,
+    /// Height of a cell, in pixels.
+    pub cell_h: u32,
+    /// Straight linear RGB per drawing pixel, row-major over the whole drawing.
+    pub linear: Vec<[f32; 3]>,
+    /// Coverage per drawing pixel, from 0 (nothing of the picture) to 1.
+    pub alpha: Vec<f32>,
+}
+
+/// A source row or column that a drawing row or column covers, and by how much.
+struct Tap {
+    /// Index of the source row or column.
+    index: u32,
+    /// Overlap, in units of `1 / area_extent` of a source pixel (see `Axis::new`).
+    weight: u64,
+}
+
+/// What each row (or column) of the drawing covers in the source, along one axis.
+struct Axis {
+    taps: Vec<Tap>,
+    /// For each drawing row (or column), its range in `taps`; empty outside the area.
+    spans: Vec<Range<usize>>,
+}
+
+impl Axis {
+    /// The taps of `drawing_len` drawing pixels along one axis, with the picture of
+    /// `source_len` pixels stretched over `extent` drawing pixels from `origin`.
+    ///
+    /// WHY: exact integer arithmetic. The drawing pixel at distance `d` from `origin` covers
+    /// `[d * source_len, (d + 1) * source_len)` and the source pixel `i` covers
+    /// `[i * extent, (i + 1) * extent)`, both in units of `1 / extent` of a source pixel; the
+    /// weight of a tap is the length of the overlap. The weights of a covered pixel sum to
+    /// `source_len`, and no product overflows a `u64` because `d < extent`.
+    fn new(origin: i32, extent: u32, source_len: u32, drawing_len: usize) -> Self {
+        let (extent, source_len) = (u64::from(extent), u64::from(source_len));
+        let mut taps = Vec::new();
+        let mut spans = Vec::with_capacity(drawing_len);
+        for position in 0..drawing_len {
+            let start = taps.len();
+            let distance = position as i64 - i64::from(origin);
+            if extent > 0 && source_len > 0 && (0..extent as i64).contains(&distance) {
+                let low = distance as u64 * source_len;
+                let high = low + source_len;
+                let mut index = low / extent;
+                while index * extent < high {
+                    let from = low.max(index * extent);
+                    let to = high.min((index + 1) * extent);
+                    taps.push(Tap {
+                        index: index as u32,
+                        weight: to - from,
+                    });
+                    index += 1;
+                }
+            }
+            spans.push(start..taps.len());
+        }
+        Self { taps, spans }
+    }
+}
+
+/// Resamples `source` stretched over `area` onto a drawing of `cols` by `rows` cells of
+/// `cell_w` by `cell_h` pixels.
+///
+/// The colour of a pixel is `sum(w * a * linear) / sum(w * a)` over the source pixels it
+/// covers, with weights `w` along both axes multiplied and alpha `a` in `0..=255`; its coverage
+/// is `sum(w * a) / (255 * sum(w))`, where `sum(w)` is the whole footprint of a pixel. The
+/// colour sums are `f64`, added rows top to bottom then columns left to right: a fixed order, so
+/// the result is the same on every platform.
+pub(crate) fn sample(
+    source: &Source,
+    area: Area,
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+) -> Samples {
+    let width = cols as usize * cell_w as usize;
+    let height = rows as usize * cell_h as usize;
+    let mut samples = Samples {
+        cols,
+        rows,
+        cell_w,
+        cell_h,
+        linear: vec![[0.0; 3]; width * height],
+        alpha: vec![0.0; width * height],
+    };
+
+    let pixels = u128::from(source.width) * u128::from(source.height);
+    if pixels == 0 || (source.rgba.len() as u128) < pixels * 4 {
+        return samples;
+    }
+    let across = Axis::new(area.x, area.width, source.width, width);
+    let down = Axis::new(area.y, area.height, source.height, height);
+    // The weights of a covered pixel sum to the source size on each axis, so this is the whole
+    // footprint of a drawing pixel; it fits a `u64` since both sizes fit a `u32`.
+    let footprint = u64::from(source.width) * u64::from(source.height);
+    // The buffer holds `pixels * 4` bytes, so a row is far smaller than the address space.
+    let stride = source.width as usize * 4;
+
+    for (y, rows_covered) in down.spans.iter().enumerate() {
+        let y_taps = &down.taps[rows_covered.clone()];
+        if y_taps.is_empty() {
+            continue;
+        }
+        for (x, columns_covered) in across.spans.iter().enumerate() {
+            let x_taps = &across.taps[columns_covered.clone()];
+            if x_taps.is_empty() {
+                continue;
+            }
+            // `covered` is the exact sum of weight times alpha; `weighed` is the same sum as a
+            // float, the divisor of the colour so that a 1:1 copy divides by what it multiplied.
+            let mut covered = 0_u128;
+            let mut weighed = 0.0_f64;
+            let mut sum = [0.0_f64; 3];
+            for y_tap in y_taps {
+                let line = &source.rgba[y_tap.index as usize * stride..][..stride];
+                for x_tap in x_taps {
+                    let pixel = &line[x_tap.index as usize * 4..][..4];
+                    let alpha = pixel[3];
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let weight = x_tap.weight * y_tap.weight;
+                    covered += u128::from(weight) * u128::from(alpha);
+                    let w = weight as f64 * f64::from(alpha);
+                    weighed += w;
+                    for (total, &byte) in sum.iter_mut().zip(pixel) {
+                        *total += w * f64::from(srgb_to_linear(byte));
+                    }
+                }
+            }
+            if covered == 0 {
+                continue;
+            }
+            let i = y * width + x;
+            samples.alpha[i] = (covered as f64 / (255.0 * footprint as f64)).min(1.0) as f32;
+            samples.linear[i] = sum.map(|total| (total / weighed) as f32);
+        }
+    }
+    samples
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::srgb_to_linear;
+
+    /// A picture whose pixel (`x`, `y`) is `pixel(x, y)`.
+    fn picture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Source {
+        let mut rgba = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                rgba.extend_from_slice(&pixel(x, y));
+            }
+        }
+        Source {
+            width,
+            height,
+            rgba: rgba.into(),
+        }
+    }
+
+    fn gradient(x: u32, y: u32) -> [u8; 4] {
+        [(x * 16) as u8, (y * 16) as u8, ((x + y) * 8) as u8, 255]
+    }
+
+    fn ulps_apart(a: f32, b: f32) -> u32 {
+        a.to_bits().abs_diff(b.to_bits())
+    }
+
+    fn assert_pixel(samples: &Samples, x: usize, y: usize, want: [f32; 3], alpha: f32) {
+        let width = (samples.cols * samples.cell_w) as usize;
+        let i = y * width + x;
+        for c in 0..3 {
+            assert!(
+                (samples.linear[i][c] - want[c]).abs() <= 1e-6,
+                "pixel ({x}, {y}) channel {c}: got {:?}, want {want:?}",
+                samples.linear[i]
+            );
+        }
+        assert!(
+            (samples.alpha[i] - alpha).abs() <= 1e-6,
+            "pixel ({x}, {y}) alpha: got {}, want {alpha}",
+            samples.alpha[i]
+        );
+    }
+
+    #[test]
+    fn a_one_to_one_area_copies_the_pixels() {
+        let source = picture(16, 16, gradient);
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+        };
+        let samples = sample(&source, area, 2, 1, 8, 16);
+        assert_eq!((samples.cols, samples.rows), (2, 1));
+        assert_eq!((samples.cell_w, samples.cell_h), (8, 16));
+        assert_eq!(samples.linear.len(), 16 * 16);
+        assert_eq!(samples.alpha.len(), 16 * 16);
+        for y in 0..16 {
+            for x in 0..16 {
+                let [r, g, b, _] = gradient(x, y);
+                let i = (y * 16 + x) as usize;
+                for (got, byte) in samples.linear[i].into_iter().zip([r, g, b]) {
+                    let want = srgb_to_linear(byte);
+                    assert!(
+                        ulps_apart(got, want) <= 1,
+                        "pixel ({x}, {y}): got {got}, want {want}"
+                    );
+                }
+                assert_eq!(samples.alpha[i], 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn pixels_outside_the_picture_are_transparent() {
+        let source = picture(16, 16, gradient);
+        let shifted = Area {
+            x: 8,
+            y: 0,
+            width: 16,
+            height: 16,
+        };
+        let samples = sample(&source, shifted, 2, 1, 8, 16);
+        for y in 0..16_u32 {
+            for x in 0..16_u32 {
+                let i = (y * 16 + x) as usize;
+                if x < 8 {
+                    assert_eq!(
+                        samples.alpha[i], 0.0,
+                        "pixel ({x}, {y}) is left of the picture"
+                    );
+                    assert_eq!(samples.linear[i], [0.0; 3]);
+                } else {
+                    let [r, g, b, _] = gradient(x - 8, y);
+                    let want = [r, g, b].map(srgb_to_linear);
+                    assert_pixel(&samples, x as usize, y as usize, want, 1.0);
+                }
+            }
+        }
+        let below = Area {
+            x: 0,
+            y: 16,
+            width: 16,
+            height: 16,
+        };
+        let samples = sample(&source, below, 2, 1, 8, 16);
+        assert!(samples.alpha.iter().all(|&a| a == 0.0));
+    }
+
+    #[test]
+    fn a_halved_picture_averages_four_pixels_in_linear_light() {
+        let checker = |x: u32, y: u32| {
+            let v = if (x + y).is_multiple_of(2) { 0 } else { 255 };
+            [v, v, v, 255]
+        };
+        let source = picture(16, 16, checker);
+        let half = Area {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        };
+        let samples = sample(&source, half, 1, 1, 8, 8);
+        // Half black, half white in light is 0.5; the average of the sRGB bytes (127.5) would
+        // be far darker, 0.21.
+        for y in 0..8 {
+            for x in 0..8 {
+                assert_pixel(&samples, x, y, [0.5; 3], 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_ratio_that_is_not_whole_weighs_the_source_pixels_by_their_overlap() {
+        let source = picture(3, 1, |x, _| {
+            let v = if x == 1 { 255 } else { 0 };
+            [v, v, v, 255]
+        });
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 1,
+        };
+        let samples = sample(&source, area, 1, 1, 2, 1);
+        // Each drawing pixel sees 1.5 source pixels: 1 of one and 0.5 of the middle one.
+        assert_pixel(&samples, 0, 0, [1.0 / 3.0; 3], 1.0);
+        assert_pixel(&samples, 1, 0, [1.0 / 3.0; 3], 1.0);
+    }
+
+    #[test]
+    fn a_transparent_pixel_does_not_tint_its_neighbours() {
+        let one_pixel = Area {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let source = picture(2, 1, |x, _| {
+            if x == 0 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 255, 0, 0]
+            }
+        });
+        let samples = sample(&source, one_pixel, 1, 1, 1, 1);
+        assert_pixel(&samples, 0, 0, [1.0, 0.0, 0.0], 0.5);
+
+        // A third-opaque blue next to an opaque red weighs a third as much in the colour.
+        let source = picture(2, 1, |x, _| {
+            if x == 0 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 85]
+            }
+        });
+        let samples = sample(&source, one_pixel, 1, 1, 1, 1);
+        assert_pixel(&samples, 0, 0, [0.75, 0.0, 0.25], 2.0 / 3.0);
+
+        let clear = picture(2, 2, |_, _| [200, 100, 50, 0]);
+        let samples = sample(&clear, one_pixel, 1, 1, 1, 1);
+        assert_pixel(&samples, 0, 0, [0.0; 3], 0.0);
+    }
+
+    #[test]
+    fn an_area_of_any_size_or_place_never_panics() {
+        let empty = Source {
+            width: 0,
+            height: 0,
+            rgba: Arc::from(Vec::new()),
+        };
+        let flat = Source {
+            width: 3,
+            height: 0,
+            rgba: Arc::from(Vec::new()),
+        };
+        let short = Source {
+            width: 4,
+            height: 4,
+            rgba: Arc::from(vec![255; 5]),
+        };
+        let liar = Source {
+            width: u32::MAX,
+            height: u32::MAX,
+            rgba: Arc::from(vec![255; 8]),
+        };
+        let sources = [
+            picture(1, 1, |_, _| [9, 99, 199, 255]),
+            picture(16, 16, gradient),
+            empty,
+            flat,
+            short,
+            liar,
+        ];
+        let areas = [
+            (0, 0, 1, 1),
+            (0, 0, 0, 0),
+            (0, 0, 0, 40),
+            (0, 0, 1, 1000),
+            (-5, -5, 1, 1000),
+            (-100, -100, 50, 50),
+            (3, -7, u32::MAX, 1),
+            (i32::MIN, i32::MIN, u32::MAX, u32::MAX),
+            (i32::MAX, i32::MAX, u32::MAX, u32::MAX),
+            (i32::MIN, 0, 7, 7),
+            (0, i32::MAX, 7, 7),
+        ]
+        .map(|(x, y, width, height)| Area {
+            x,
+            y,
+            width,
+            height,
+        });
+        let drawings = [
+            (2, 2, 8, 16),
+            (0, 3, 8, 16),
+            (3, 0, 8, 16),
+            (1, 1, 1, 1),
+            (2, 2, 0, 0),
+        ];
+        for source in &sources {
+            for area in areas {
+                for (cols, rows, cell_w, cell_h) in drawings {
+                    let samples = sample(source, area, cols, rows, cell_w, cell_h);
+                    let pixels = (cols * cell_w * rows * cell_h) as usize;
+                    assert_eq!(samples.linear.len(), pixels);
+                    assert_eq!(samples.alpha.len(), pixels);
+                    for (colour, alpha) in samples.linear.iter().zip(&samples.alpha) {
+                        assert!((0.0..=1.0).contains(alpha), "alpha {alpha}");
+                        assert!(
+                            colour.iter().all(|c| (0.0..=1.000_001).contains(c)),
+                            "colour {colour:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_inputs_give_bit_identical_samples() {
+        let source = picture(37, 23, |x, y| {
+            [
+                (x * 7) as u8,
+                (y * 11) as u8,
+                (x * y) as u8,
+                (x + 200) as u8,
+            ]
+        });
+        let area = Area {
+            x: -3,
+            y: 2,
+            width: 41,
+            height: 17,
+        };
+        let a = sample(&source, area, 3, 2, 8, 16);
+        let b = sample(&source, area, 3, 2, 8, 16);
+        let bits = |s: &Samples| -> Vec<u32> {
+            s.linear
+                .iter()
+                .flat_map(|c| c.iter().map(|v| v.to_bits()))
+                .chain(s.alpha.iter().map(|v| v.to_bits()))
+                .collect()
+        };
+        assert_eq!(bits(&a), bits(&b));
+    }
+}
