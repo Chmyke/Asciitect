@@ -1,8 +1,8 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::{
-    ADD_COLOR, BRUSH_PREVIEW, EDIT_CANCEL, EDIT_DONE, NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH,
-    swatch_name,
+    ADD_COLOR, BRUSH_PREVIEW, EDIT_BANNER, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH, NO_BACKGROUND,
+    WELL_BACKGROUND, WELL_GLYPH, swatch_name,
 };
 use asciitect_app::editor::Editor;
 use asciitect_app::glyphs::NO_GLYPH;
@@ -12,7 +12,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, Rgb, Tool, Well};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 fn press(window: &mut Window, label: &str) {
     window.get_by_role_and_label(Role::Button, label).click();
@@ -80,7 +80,7 @@ fn shared_color_edit_is_available_without_a_double_click() {
     let mut window = window();
     let id = brush(&window, Well::Glyph).unwrap();
     let original = color(&window, id.0);
-    press(&mut window, "Edit shared swatch");
+    press(&mut window, EDIT_SWATCH);
     assert_eq!(window.state().editor.session.palette_edit(), Some(id));
     type_hex(&mut window, "1256ab");
     assert_eq!(color(&window, id.0), Rgb::new(0x12, 0x56, 0xab));
@@ -416,15 +416,15 @@ fn clicking_another_swatch_keeps_the_edit_then_acts_as_a_click() {
 fn the_picker_fits_the_color_column() {
     let window = window();
     let first = window.get_by_label(&swatch_name(ColorId(0))).rect();
-    let (left, right) = (first.left(), first.left() + 148.0);
+    // The column is the width of the palette and the lane of its scroll bar.
+    let (left, right) = (first.left(), first.left() + 152.0);
     let hex = window.get_by_role(Role::TextInput).rect();
     assert!(hex.right() <= right + 0.5, "hex field: {}", hex.right());
     for (name, height) in [(SV_SQUARE, SQUARE_HEIGHT), (HUE_STRIP, STRIP_HEIGHT)] {
         let rect = window.get_by_label(name).rect();
         assert!(rect.left() >= left - 0.5, "{name}: {rect:?}");
         assert!(rect.right() <= right + 0.5, "{name}: {rect:?}");
-        // The column's scroll area leaves 147 of its 148 points to its content.
-        assert!(rect.width() >= 146.5, "{name} fills the column: {rect:?}");
+        assert!(rect.width() >= 151.5, "{name} fills the column: {rect:?}");
         assert!((rect.height() - height).abs() < 0.5, "{name}: {rect:?}");
     }
 }
@@ -563,4 +563,91 @@ fn the_glyph_sheet_puts_a_glyph_on_the_brush() {
         (None, Some(ColorId(2))),
         "a background without a glyph"
     );
+}
+
+/// Whether `rect` lies within the color column: from its heading to the canvas.
+fn in_color_column(window: &Window, rect: Rect) -> bool {
+    let left = window.get_by_label("Colors").rect().left();
+    let right = window.get_by_label("Canvas").rect().left();
+    (left..right).contains(&rect.center().x)
+}
+
+/// The scroll bars of the color column: its own, and the palette's when it has one.
+fn column_scroll_bars(window: &Window) -> Vec<Rect> {
+    window
+        .query_all_by_role(Role::ScrollBar)
+        .map(|node| node.rect())
+        .filter(|&rect| in_color_column(window, rect))
+        .collect()
+}
+
+/// A column taller than the smallest window, and a palette longer than the default one: both
+/// scroll.
+fn column_and_palette_scroll() -> Window {
+    let mut window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    for value in 0..60u8 {
+        let session = &mut window.state_mut().editor.session;
+        session.add_color(Rgb::new(1, 2, value));
+    }
+    window.run();
+    assert_eq!(
+        column_scroll_bars(&window).len(),
+        2,
+        "the column and the palette both scroll"
+    );
+    window
+}
+
+#[test]
+fn no_widget_of_the_color_column_lies_under_a_scroll_bar() {
+    let window = column_and_palette_scroll();
+    let bars = column_scroll_bars(&window);
+    let named = [SV_SQUARE, HUE_STRIP, BRUSH_PREVIEW];
+    let covered: Vec<String> = window
+        .query_all(By::new())
+        .filter(|node| {
+            let ak = node.accesskit_node();
+            matches!(ak.role(), Role::Button | Role::TextInput)
+                || ak
+                    .label()
+                    .is_some_and(|label| named.contains(&label.as_str()))
+        })
+        .filter(|node| node.accesskit_node().bounding_box().is_some())
+        .filter(|node| in_color_column(&window, node.rect()))
+        .filter(|node| {
+            let rect = node.rect();
+            bars.iter().any(|bar| rect.intersect(*bar).is_positive())
+        })
+        .map(|node| format!("{:?} {:?}", node.accesskit_node().label(), node.rect()))
+        .collect();
+    assert!(covered.is_empty(), "under a scroll bar: {covered:#?}");
+}
+
+#[test]
+fn no_background_takes_the_click_while_the_column_scrolls() {
+    let mut window = column_and_palette_scroll();
+    right_click(&mut window, &swatch_name(ColorId(1)));
+    assert_eq!(brush(&window, Well::Background), Some(ColorId(1)));
+    window.get_by_label(NO_BACKGROUND).scroll_to_me();
+    window.run();
+    click_label(&mut window, NO_BACKGROUND);
+    assert_eq!(brush(&window, Well::Background), None);
+}
+
+#[test]
+fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    press(&mut window, EDIT_SWATCH);
+    let told = window.get_by_label_contains(EDIT_BANNER);
+    let ak = told.accesskit_node();
+    let text = ak.label().or_else(|| ak.value()).unwrap_or_default();
+    assert!(text.contains("1 cell uses this swatch"), "{text}");
+    assert!(
+        told.rect().top() > window.get_by_label("Add frame").rect().bottom(),
+        "in the status bar, under the timeline: {:?}",
+        told.rect()
+    );
+    press(&mut window, EDIT_DONE);
+    assert!(window.query_by_label_contains(EDIT_BANNER).is_none());
 }

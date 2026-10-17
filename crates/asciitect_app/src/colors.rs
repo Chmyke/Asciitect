@@ -3,8 +3,8 @@
 
 use asciitect_core::{ColorId, Rgb, Session, Well};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Key, Rect, Response, RichText, Sense, Stroke, StrokeKind,
-    TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
+    self, Align2, Color32, CursorIcon, Key, Rect, Response, Sense, Stroke, StrokeKind, TextEdit,
+    TextStyle, Ui, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::bars::action_button;
@@ -21,8 +21,9 @@ const BLOCK: f32 = 18.0;
 /// Blocks per row of the palette.
 const COLUMNS: usize = 8;
 
-/// The palette scrolls beyond this many rows.
-const MAX_ROWS: f32 = 12.0;
+/// Rows of the default palette with its "+" block. The palette keeps their height whatever its
+/// length, and scrolls beyond: a new color never moves what lies below it.
+const PALETTE_ROWS: usize = 9;
 
 /// Side of the brush preview, in points.
 const PREVIEW: f32 = 48.0;
@@ -48,13 +49,16 @@ pub const HEX_FIELD: &str = "Hex";
 /// Name of the block that adds the picker's color to the palette.
 pub const ADD_COLOR: &str = "Add color";
 
+/// Name of the button that starts editing the swatch of the active well.
+pub const EDIT_SWATCH: &str = "Edit shared swatch";
+
 /// Name of the button that keeps the swatch being edited.
 pub const EDIT_DONE: &str = "Done";
 
 /// Name of the button that gives the swatch being edited its color back.
 pub const EDIT_CANCEL: &str = "Cancel";
 
-/// Tells that a swatch is being edited, and what that does to the drawing.
+/// Tells, in the status bar, that a swatch is being edited and what that does to the drawing.
 pub const EDIT_BANNER: &str = "Editing swatch — every cell using it changes";
 
 /// What the color column keeps from one frame to the next.
@@ -86,48 +90,38 @@ pub fn parse_hex(text: &str) -> Option<Rgb> {
     Rgb::from_hex(text.strip_prefix('#').unwrap_or(text))
 }
 
-/// The palette, the brush preview with the swap button, the two wells, then the picker. In a
-/// window too short for all of it, the column scrolls.
+/// The palette, the brush preview with the swap button, the two wells, the button that edits a
+/// shared swatch, then the picker. In a window too short for all of it, the column scrolls; its
+/// bar keeps to the lane the panel leaves it on the right (`layout::COLORS_WIDTH`).
 pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
-    egui::ScrollArea::vertical()
+    let column = egui::ScrollArea::vertical()
         .id_salt("color_column")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.weak("Colors");
-            palette(ui, &mut editor.session, panel);
-            ui.horizontal(|ui| {
-                brush_preview(ui, editor, sheet);
-                if action_button(ui, Icon::Swap, Action::SwapColors, false, true) {
-                    editor.session.swap_brush_colors();
-                }
-            });
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-                let session = &mut editor.session;
-                let full = ui.available_width();
-                well_row(ui, session, panel, Well::Glyph, full);
-                ui.horizontal(|ui| {
-                    let width = full - BLOCK - ui.spacing().item_spacing.x;
-                    well_row(ui, session, panel, Well::Background, width);
-                    if no_background_block(ui).clicked() {
-                        session.clear_background();
-                    }
-                });
-            });
-            if editor.session.palette_edit().is_none() {
-                let entry = editor.session.brush_entry(panel.active);
-                if ui
-                    .add_enabled(entry.is_some(), egui::Button::new("Edit shared swatch"))
-                    .on_hover_text("Change this palette color everywhere it is used")
-                    .clicked()
-                    && let Some(id) = entry
-                {
-                    editor.session.begin_palette_edit(id);
-                }
+        .auto_shrink([false, false]);
+    theme::scroll_in_lane(ui, column, |ui| {
+        ui.weak("Colors");
+        palette(ui, &mut editor.session, panel);
+        ui.horizontal(|ui| {
+            brush_preview(ui, editor, sheet);
+            if action_button(ui, Icon::Swap, Action::SwapColors, false, true) {
+                editor.session.swap_brush_colors();
             }
-            editing(ui, &mut editor.session, panel);
-            picker(ui, &mut editor.session, panel);
         });
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            let session = &mut editor.session;
+            let full = ui.available_width();
+            well_row(ui, session, panel, Well::Glyph, full);
+            ui.horizontal(|ui| {
+                let width = full - BLOCK - ui.spacing().item_spacing.x;
+                well_row(ui, session, panel, Well::Background, width);
+                if no_background_block(ui).clicked() {
+                    session.clear_background();
+                }
+            });
+        });
+        edit_row(ui, &mut editor.session, panel);
+        picker(ui, &mut editor.session, panel);
+    });
 }
 
 /// The palette as a table of touching blocks: click paints the active well, right-click the
@@ -138,39 +132,41 @@ fn palette(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
     let glyph_entry = session.brush_entry(Well::Glyph);
     let background_entry = session.brush_entry(Well::Background);
     let blocks = colors.len() + 1;
-    egui::ScrollArea::vertical()
+    let height = PALETTE_ROWS as f32 * BLOCK;
+    let area = egui::ScrollArea::vertical()
         .id_salt("palette")
-        .max_height(MAX_ROWS * BLOCK)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            for first in (0..blocks).step_by(COLUMNS) {
-                ui.horizontal(|ui| {
-                    for index in first..(first + COLUMNS).min(blocks) {
-                        let Some(&rgb) = colors.get(index) else {
-                            if add_block(ui).clicked() {
-                                session.finish_palette_edit();
-                                let id = session.add_color(panel.hsv.to_rgb());
-                                session.set_brush_color(active, id);
-                            }
-                            continue;
-                        };
-                        let id = ColorId(index as u32);
-                        let response = swatch(ui, rgb, id, glyph_entry, background_entry);
-                        // Two quick clicks soon after another one count as three for egui.
-                        if response.double_clicked() || response.triple_clicked() {
-                            session.begin_palette_edit(id);
-                        } else if response.clicked() {
+        .min_scrolled_height(height)
+        .max_height(height)
+        .auto_shrink([false, false]);
+    theme::scroll_in_lane(ui, area, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        for first in (0..blocks).step_by(COLUMNS) {
+            ui.horizontal(|ui| {
+                for index in first..(first + COLUMNS).min(blocks) {
+                    let Some(&rgb) = colors.get(index) else {
+                        if add_block(ui).clicked() {
                             session.finish_palette_edit();
+                            let id = session.add_color(panel.hsv.to_rgb());
                             session.set_brush_color(active, id);
-                        } else if response.secondary_clicked() {
-                            session.finish_palette_edit();
-                            session.set_brush_color(Well::Background, id);
                         }
+                        continue;
+                    };
+                    let id = ColorId(index as u32);
+                    let response = swatch(ui, rgb, id, glyph_entry, background_entry);
+                    // Two quick clicks soon after another one count as three for egui.
+                    if response.double_clicked() || response.triple_clicked() {
+                        session.begin_palette_edit(id);
+                    } else if response.clicked() {
+                        session.finish_palette_edit();
+                        session.set_brush_color(active, id);
+                    } else if response.secondary_clicked() {
+                        session.finish_palette_edit();
+                        session.set_brush_color(Well::Background, id);
                     }
-                });
-            }
-        });
+                }
+            });
+        }
+    });
 }
 
 /// One palette block. The color of the glyph gets a blue inner outline, the background
@@ -237,37 +233,61 @@ fn add_block(ui: &mut Ui) -> Response {
         .on_hover_text(ADD_COLOR)
 }
 
-/// While a swatch is edited: what is going on, the buttons that end it, and Escape.
-fn editing(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
-    let Some(id) = session.palette_edit() else {
-        panel.usage = None;
-        return;
-    };
-    if panel.usage.is_none_or(|(cached, _)| cached != id) {
-        let count = session
-            .doc()
-            .cels()
-            .iter()
-            .flat_map(|grid| grid.cells())
-            .filter(|cell| cell.bg == Some(id) || cell.ink.is_some_and(|ink| ink.fg == id))
-            .count();
-        panel.usage = Some((id, count));
-    }
-    ui.label(RichText::new(EDIT_BANNER).color(theme::AMBER));
-    if let Some((_, count)) = panel.usage {
-        ui.weak(format!("{count} cells use this swatch"));
-    }
+/// The button that starts editing the swatch of the active well. While a swatch is edited, the
+/// buttons that end it take its row, so the picker below stays where it is; the status bar
+/// tells what the edit does (`edit_status`). Escape cancels it.
+fn edit_row(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
     ui.horizontal(|ui| {
-        if ui.button(EDIT_DONE).clicked() {
-            session.finish_palette_edit();
+        if session.palette_edit().is_some() {
+            if ui.button(EDIT_DONE).clicked() {
+                session.finish_palette_edit();
+            }
+            if ui.button(EDIT_CANCEL).clicked() {
+                session.cancel_palette_edit();
+            }
+            return;
         }
-        if ui.button(EDIT_CANCEL).clicked() {
-            session.cancel_palette_edit();
+        let entry = session.brush_entry(panel.active);
+        if ui
+            .add_enabled(entry.is_some(), egui::Button::new(EDIT_SWATCH))
+            .on_hover_text("Change this palette color everywhere it is used")
+            .clicked()
+            && let Some(id) = entry
+        {
+            session.begin_palette_edit(id);
         }
     });
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    if session.palette_edit().is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
         session.cancel_palette_edit();
     }
+}
+
+/// What the status bar tells while a swatch is edited: what the edit does, and to how many
+/// cells. The cells are counted once per swatch edited.
+pub fn edit_status(panel: &mut ColorPanel, session: &Session) -> Option<String> {
+    let Some(id) = session.palette_edit() else {
+        panel.usage = None;
+        return None;
+    };
+    let count = match panel.usage {
+        Some((cached, count)) if cached == id => count,
+        _ => {
+            let count = session
+                .doc()
+                .cels()
+                .iter()
+                .flat_map(|grid| grid.cells())
+                .filter(|cell| cell.bg == Some(id) || cell.ink.is_some_and(|ink| ink.fg == id))
+                .count();
+            panel.usage = Some((id, count));
+            count
+        }
+    };
+    let cells = match count {
+        1 => "1 cell uses this swatch".to_owned(),
+        _ => format!("{count} cells use this swatch"),
+    };
+    Some(format!("{EDIT_BANNER} · {cells}"))
 }
 
 /// The color picker and its hex field. They show the swatch being edited, else the color of
@@ -451,6 +471,12 @@ fn to_color(rgb: Rgb) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_palette_keeps_the_rows_of_the_default_palette() {
+        let blocks = asciitect_core::Palette::resurrect_64().len() + 1;
+        assert_eq!(PALETTE_ROWS, blocks.div_ceil(COLUMNS));
+    }
 
     #[test]
     fn parse_hex_takes_six_digits_with_an_optional_hash() {

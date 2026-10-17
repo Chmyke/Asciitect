@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
+use asciitect_app::colors::{ADD_COLOR, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH};
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
-use asciitect_core::{Document, Font, GlyphId, Tool};
+use asciitect_core::{Document, Font, GlyphId, Palette, Rgb, Tool};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
@@ -29,7 +30,8 @@ const POINTED: [Role; 8] = [
     Role::TextInput,
 ];
 
-/// Where every widget of the window sits, with a name to tell which one moved.
+/// Where every widget of the window sits, with a name to tell which one moved: its role,
+/// then its label or value, `""` when it has neither.
 fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
     window
         .query_all(By::new())
@@ -45,37 +47,47 @@ fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
         .collect()
 }
 
-/// What moved or changed size between two pictures of the window. A widget is found again by
-/// its id or, when a widget that came or went before it changed the ids egui counts, by its
-/// name if no other widget has it. A widget whose text changed may change size, as may one
-/// that appeared or left (a tooltip, the row of a floating selection): every other widget must
-/// stay where it was.
+/// The places of the widgets whose name no other widget has, leaving out those that have no
+/// label or value: their name only gives their role.
+fn by_unique_name(places: &BTreeMap<NodeId, (String, Rect)>) -> BTreeMap<&str, Rect> {
+    let mut seen: BTreeMap<&str, Option<Rect>> = BTreeMap::new();
+    for (name, rect) in places.values().filter(|(name, _)| !name.ends_with(" \"\"")) {
+        seen.entry(name)
+            .and_modify(|twice| *twice = None)
+            .or_insert(Some(*rect));
+    }
+    seen.into_iter()
+        .filter_map(|(name, rect)| Some((name, rect?)))
+        .collect()
+}
+
+/// What moved or changed size between two pictures of the window. A widget whose text
+/// changed may change size, as may one that appeared or left (a tooltip, the row of a
+/// floating selection): every other widget must stay where it was.
+///
+/// A widget is followed by its id, and else by its name when no other widget has it: egui
+/// numbers a widget without an id of its own after the widgets before it, so one that comes
+/// or goes above it changes its id.
 fn moves(
     before: &BTreeMap<NodeId, (String, Rect)>,
     after: &BTreeMap<NodeId, (String, Rect)>,
 ) -> Vec<String> {
+    let (unique_before, unique_after) = (by_unique_name(before), by_unique_name(after));
     before
         .iter()
         .filter_map(|(id, (name, rect))| {
             let now = match after.get(id) {
                 Some((now_name, now)) if now_name == name => *now,
-                _ => {
-                    alone(before, name)?;
-                    alone(after, name)?
+                _ if unique_before.contains_key(name.as_str()) => {
+                    *unique_after.get(name.as_str())?
                 }
+                _ => return None,
             };
             let moved =
                 (now.min - rect.min).length() > 0.01 || (now.max - rect.max).length() > 0.01;
             moved.then(|| format!("{name} went from {rect:?} to {now:?}"))
         })
         .collect()
-}
-
-/// Where the only widget called `name` sits; `None` when there is none, or more than one.
-fn alone(places: &BTreeMap<NodeId, (String, Rect)>, name: &str) -> Option<Rect> {
-    let mut same = places.values().filter(|(other, _)| other == name);
-    let (_, rect) = same.next()?;
-    same.next().is_none().then_some(*rect)
 }
 
 /// Lists what `change` moved in the window, the pointer away from it before and after.
@@ -179,13 +191,13 @@ fn assert_still(found: &[String]) {
 
 #[test]
 fn hovering_a_button_of_the_window_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     assert_still(&hover_moves(&mut window));
 }
 
 #[test]
 fn hovering_a_button_of_the_animation_tab_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     window.get_by_label("Animation").click();
     window.run();
     assert_still(&hover_moves(&mut window));
@@ -193,7 +205,7 @@ fn hovering_a_button_of_the_animation_tab_moves_nothing() {
 
 #[test]
 fn choosing_another_tool_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     for tool in TOOLS {
         let found = change_moves(&mut window, |window| {
             window.state_mut().perform(tool);
@@ -205,7 +217,7 @@ fn choosing_another_tool_moves_nothing() {
 
 #[test]
 fn turning_the_grid_and_the_transparency_on_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     for toggle in ["Grid", "Transparency"] {
         let found = change_moves(&mut window, |window| {
             window.get_by_role_and_label(Role::Button, toggle).click();
@@ -230,7 +242,7 @@ fn float_a_paste(window: &mut Window) {
 
 #[test]
 fn a_floating_selection_leaves_the_canvas_where_it_was() {
-    let mut window = styled_window();
+    let mut window = window();
     let found = change_moves(&mut window, float_a_paste);
     assert!(window.state().editor.session.has_floating_selection());
     assert_still(&found);
@@ -238,7 +250,7 @@ fn a_floating_selection_leaves_the_canvas_where_it_was() {
 
 #[test]
 fn a_floating_selection_leaves_the_canvas_where_it_was_in_the_smallest_window() {
-    let mut window = styled_window_sized(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    let mut window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let found = change_moves(&mut window, float_a_paste);
     assert!(window.state().editor.session.has_floating_selection());
     assert_still(&found);
@@ -246,7 +258,7 @@ fn a_floating_selection_leaves_the_canvas_where_it_was_in_the_smallest_window() 
 
 #[test]
 fn drawing_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     let found = change_moves(&mut window, |window| click(window, 1, 1));
     assert_eq!(painted(&window), 1);
     assert_still(&found);
@@ -254,7 +266,7 @@ fn drawing_moves_nothing() {
 
 #[test]
 fn playing_moves_nothing() {
-    let mut window = styled_window();
+    let mut window = window();
     window
         .get_by_role_and_label(Role::Button, "Add frame")
         .click();
@@ -270,7 +282,7 @@ fn playing_moves_nothing() {
 #[test]
 fn hovering_a_button_of_a_dialog_moves_nothing() {
     fn sweep(open: impl FnOnce(&mut Window)) -> Vec<String> {
-        let mut window = styled_window();
+        let mut window = window();
         let behind = places(&window);
         open(&mut window);
         window.run();
@@ -302,7 +314,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
 
 #[test]
 fn zooming_moves_no_button() {
-    let mut window = styled_window();
+    let mut window = window();
     let buttons = |window: &Window| {
         let mut places = places(window);
         places.retain(|_, (name, _)| name.starts_with("Button "));
@@ -327,7 +339,7 @@ fn a_new_glyph_moves_nothing_while_every_glyph_fits_the_sheet() {
     }
     let mut app = App::new();
     app.editor = Editor::new(Document::new(16, 8, font).unwrap());
-    let mut window = styled(window_of(app));
+    let mut window = window_of(app);
     let found = change_moves(&mut window, |window| {
         for _ in 0..12 {
             window.state_mut().editor.session.add_glyph(None).unwrap();
@@ -337,11 +349,11 @@ fn a_new_glyph_moves_nothing_while_every_glyph_fits_the_sheet() {
     assert_still(&found);
 }
 
-/// A styled window on a blank document of `cols` × `rows` cells.
-fn styled_window_on(cols: u32, rows: u32) -> Window {
+/// A window on a blank document of `cols` × `rows` cells.
+fn window_on(cols: u32, rows: u32) -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(cols, rows).unwrap();
-    styled(window_of(app))
+    window_of(app)
 }
 
 /// Opens the export dialog of `window`; it shows the PNG page first.
@@ -381,7 +393,7 @@ fn settle_export(window: &mut Window, tab: &str) {
 fn a_scale_past_the_limit_moves_nothing_in_the_export_dialog() {
     // 136 × 128 pixels in the built-in font: small enough for the preview to grow with the
     // scale, large enough to pass the limit at the largest scale.
-    let mut window = styled_window_on(17, 16);
+    let mut window = window_on(17, 16);
     open_export(&mut window);
     set_export_scale(&mut window, 1);
     window.run();
@@ -401,7 +413,7 @@ fn animation_window() -> Window {
     doc.add_frame(125);
     let mut app = App::new();
     app.editor = Editor::new(doc);
-    styled(window_of(app))
+    window_of(app)
 }
 
 #[test]
@@ -425,7 +437,7 @@ fn switching_the_page_of_the_export_dialog_moves_nothing() {
 
 #[test]
 fn turning_the_loop_off_and_on_moves_nothing_while_the_gif_is_prepared_again() {
-    let mut window = styled_window();
+    let mut window = window();
     open_export(&mut window);
     export_page(&mut window, "GIF");
     for _ in 0..2 {
@@ -441,7 +453,7 @@ fn turning_the_loop_off_and_on_moves_nothing_while_the_gif_is_prepared_again() {
 #[test]
 fn showing_the_gif_at_its_own_size_moves_nothing_but_the_gif() {
     // 2048 × 256 pixels at the scale of 4: much wider than tall.
-    let mut window = styled_window_on(64, 8);
+    let mut window = window_on(64, 8);
     open_export(&mut window);
     export_page(&mut window, "GIF");
     for _ in 0..2 {
@@ -463,7 +475,7 @@ fn showing_the_gif_at_its_own_size_moves_nothing_but_the_gif() {
 
 #[test]
 fn a_character_that_cannot_be_used_moves_nothing_in_the_new_glyph_window() {
-    let mut window = styled_window();
+    let mut window = window();
     window.get_by_label("New glyph").click();
     window.run();
     window
@@ -487,9 +499,9 @@ fn abel() -> std::sync::Arc<[u8]> {
     std::sync::Arc::from(std::fs::read(path).unwrap())
 }
 
-/// The font panel of a styled window, converting Abel at `budget` work units a frame.
+/// The font panel of a window, converting Abel at `budget` work units a frame.
 fn converting_abel(budget: u64) -> Window {
-    let mut window = styled_window();
+    let mut window = window();
     window.get_by_role_and_label(Role::Button, "Fonts…").click();
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
@@ -537,7 +549,7 @@ fn converting_a_font_moves_nothing_in_the_font_panel() {
 #[test]
 fn a_name_that_cannot_be_used_moves_nothing_in_the_save_drawing_window() {
     let browser = FakeBrowser::new();
-    let mut window = styled(window_in_browser(&browser));
+    let mut window = window_in_browser(&browser);
     window.key_press_modifiers(Modifiers::COMMAND, Key::S);
     window.run();
     window.get_by_label("Save drawing");
@@ -563,14 +575,14 @@ fn a_label_sits_level_with_the_value_it_names() {
     };
     let spin =
         |window: &Window, name: &str| window.get_by_role_and_label(Role::SpinButton, name).rect();
-    let mut window = styled_window();
+    let mut window = window();
     window.state_mut().perform(Action::New);
     window.run();
     level("New document", &window, "Columns", spin(&window, "Columns"));
-    let mut window = styled_window();
+    let mut window = crate::common::window();
     open_export(&mut window);
     level("Export", &window, "Scale", spin(&window, "Scale"));
-    let mut window = styled_window();
+    let mut window = crate::common::window();
     window.get_by_role_and_label(Role::Button, "16 × 8").click();
     window.run();
     level("Canvas size", &window, "Rows", spin(&window, "Rows"));
@@ -583,7 +595,7 @@ fn a_label_sits_level_with_the_value_it_names() {
         .rect();
     level("Fonts, saving", &window, "Name", name);
     let browser = FakeBrowser::new();
-    let mut window = styled(window_in_browser(&browser));
+    let mut window = window_in_browser(&browser);
     window.key_press_modifiers(Modifiers::COMMAND, Key::S);
     window.run();
     let field = window.get_by_role_and_label(Role::TextInput, "Name").rect();
@@ -618,18 +630,16 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
     let mut found = Vec::new();
     for action in [Action::New, Action::Export, Action::Help] {
         found.extend(
-            still(styled_window(), |window| window.state_mut().perform(action))
+            still(window(), |window| window.state_mut().perform(action))
                 .into_iter()
                 .map(|moved| format!("{action:?}: {moved}")),
         );
     }
     for button in ["Fonts…", "New glyph"] {
         found.extend(
-            still(styled_window(), |window| {
-                window.get_by_label(button).click()
-            })
-            .into_iter()
-            .map(|moved| format!("{button}: {moved}")),
+            still(window(), |window| window.get_by_label(button).click())
+                .into_iter()
+                .map(|moved| format!("{button}: {moved}")),
         );
     }
     // In a page the font panel holds less: its list has room to spare.
@@ -642,4 +652,66 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         .map(|moved| format!("Fonts… in a page: {moved}")),
     );
     assert_still(&found);
+}
+
+/// Adds `count` colors the palette lacks, as the "+" block or a first stroke with a picked color
+/// would.
+fn add_colors(window: &mut Window, count: u8) {
+    for value in 0..count {
+        let session = &mut window.state_mut().editor.session;
+        session.add_color(Rgb::new(1, 2, value));
+    }
+    window.run();
+}
+
+/// What moved, leaving out the "+" block, which follows the last color of the palette.
+fn moves_but_the_plus_block(found: Vec<String>) -> Vec<String> {
+    let plus = format!("{:?} {ADD_COLOR:?}", Role::Button);
+    found
+        .into_iter()
+        .filter(|moved| !moved.starts_with(&plus))
+        .collect()
+}
+
+#[test]
+fn colors_beyond_the_default_palette_move_nothing() {
+    let mut window = window();
+    // The default palette fills nine rows with its "+" block: eight more colors start a tenth.
+    for count in [8, 30] {
+        let found = change_moves(&mut window, |window| add_colors(window, count));
+        assert_still(&moves_but_the_plus_block(found));
+    }
+}
+
+#[test]
+fn a_short_palette_keeps_the_height_of_the_default_one() {
+    let font = Editor::blank(16, 8).unwrap().session.doc().font.clone();
+    let mut doc = Document::new(16, 8, font).unwrap();
+    doc.palette = Palette::vga_16();
+    let mut app = App::new();
+    app.editor = Editor::new(doc);
+    let mut window = window_of(app);
+    let found = change_moves(&mut window, |window| add_colors(window, 70));
+    assert_still(&moves_but_the_plus_block(found));
+}
+
+#[test]
+fn starting_and_ending_a_shared_swatch_edit_moves_nothing() {
+    let mut window = window();
+    for end in [EDIT_DONE, EDIT_CANCEL] {
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, EDIT_SWATCH)
+                .click();
+            window.run();
+        });
+        assert!(window.state().editor.session.palette_edit().is_some());
+        assert_still(&found);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_role_and_label(Role::Button, end).click();
+            window.run();
+        });
+        assert!(window.state().editor.session.palette_edit().is_none());
+        assert_still(&found);
+    }
 }
