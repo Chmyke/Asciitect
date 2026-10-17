@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use asciitect_core::Font;
-use asciitect_io::{FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts};
+use asciitect_io::{
+    BuiltinFont, FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts,
+};
 use eframe::egui::{self, Ui, vec2};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,7 +27,7 @@ pub struct FontPanel {
     pub is_open: bool,
     preview: Option<Font>,
     label: String,
-    builtins: Vec<(&'static str, Font)>,
+    builtins: &'static [BuiltinFont],
     sheet: GlyphSheet,
     options: ImportOptions,
     message: Option<String>,
@@ -57,7 +59,7 @@ impl Default for FontPanel {
             is_open: false,
             preview: None,
             label: String::new(),
-            builtins: Vec::new(),
+            builtins: &[],
             sheet: GlyphSheet::default(),
             options: ImportOptions::default(),
             message: None,
@@ -126,10 +128,10 @@ impl FontPanel {
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 110.0).max(220.0)).show(ui, |ui| {
                 ui.label("Built-in library");
                 ui.horizontal_wrapped(|ui| {
-                    for (label, font) in &self.builtins {
-                        if ui.selectable_label(self.label == *label, *label).clicked() {
-                            self.preview = Some(font.clone());
-                            self.label = (*label).into();
+                    for entry in self.builtins {
+                        if ui.selectable_label(self.label == entry.name, entry.name).clicked() {
+                            self.preview = Some(entry.font.clone());
+                            self.label = entry.name.into();
                             self.message = None;
                             self.bytes = None;
                             self.job = None;

@@ -432,14 +432,14 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     let mut window = converting(1);
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
-    let builtin = asciitect_io::builtin_fonts().remove(0);
-    assert_ne!(describe(&builtin.1), "248 glyphs · 8 × 16 pixels");
-    window.get_by_label(builtin.0).click();
+    let builtin = &asciitect_io::builtin_fonts()[0];
+    assert_ne!(describe(&builtin.font), "248 glyphs · 8 × 16 pixels");
+    window.get_by_label(builtin.name).click();
     // Far more frames than the conversion needed, had it been kept.
     window.run_steps(needed + 20);
     assert!(window.query_by_label("Converting font…").is_none());
     assert!(
-        window.query_by_label(&describe(&builtin.1)).is_some(),
+        window.query_by_label(&describe(&builtin.font)).is_some(),
         "the built-in font is still the one shown"
     );
     assert!(
