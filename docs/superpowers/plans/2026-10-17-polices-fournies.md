@@ -535,10 +535,15 @@ si possible le panneau à 125 % ou 150 % d'affichage.
   d'avant. Un clic à côté du panneau ne le ferme plus. Le banc Edge a dû apprendre la nouvelle
   ligne (`files.mjs`) et a trouvé un défaut : la ligne qui a le focus clavier ne se voyait pas
   quand elle était aussi la ligne montrée ; elle a maintenant son contour.
-  Verdict de Mickaël sur le nouveau panneau : à venir.
-- **Un même dessin, Font8x8 → VGA 8×16 → Spleen 12×24** : à refaire par Mickaël avec l'aperçu en
-  direct.
+  **Verdict de Mickaël : conforme**, sur le bureau et dans Edge.
+- **Un même dessin, Font8x8 → VGA 8×16 → Spleen 12×24**, avec l'aperçu en direct : **conforme**
+  (Mickaël).
 - **L'aide (F1) jusqu'aux crédits.** Premier passage par Claude : six phrases sur les polices puis
   la palette. Remarque : la première phrase dit « The built-in 8×8 font » alors que trois polices
-  intégrées sont en 8×8 ; elle devrait nommer Font8x8. Verdict de Mickaël : à venir.
-- **Le panneau à 125 %** (Edge, Ctrl et « + » deux fois) : à faire par Mickaël.
+  intégrées sont en 8×8 ; elle devrait nommer Font8x8. **Verdict de Mickaël : conforme** ; sur
+  son choix (A1), la phrase nomme maintenant Font8x8, dans l'aide et dans les mentions, et le test
+  des crédits exige le nom exact de chaque police.
+- **Le panneau à 125 %** (Edge, Ctrl et « + » deux fois) : **conforme** (Mickaël).
+
+**Recette terminée le 2026-10-17.** Restent ouverts, sans demande de Mickaël : le nom « Cozette »
+plus petit que les autres (signalé, pas retenu).
