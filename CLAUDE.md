@@ -96,6 +96,13 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
    aide F1 complète, journal des versions public (avec 5c).
 
+10. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5) :
+   **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
+   Spec validée par Mickaël (`docs/superpowers/specs/2026-10-17-polices-fournies-design.md`),
+   plan écrit (`docs/superpowers/plans/2026-10-17-polices-fournies.md`), recherche des licences
+   dans `research_notes/Polices fournies/candidats.md`. Branche à partir de `main`. Les
+   téléchargements des sources demandent son accord.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
