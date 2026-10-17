@@ -35,6 +35,15 @@ pub enum Op {
         id: GlyphId,
         /// Pairs of a row-major pixel index and whether that pixel is lit.
         changes: Vec<(u32, bool)>,
+        /// Where the cells that show the glyph lie, when already known. The edit leaves every
+        /// cell alone, and history replays edits in order, so the inverse, undo and redo keep it.
+        ///
+        /// WHY: finding them scans every cell of every frame, and a stroke edits the glyph once
+        /// per pointer move. Every cell edit is an `Op` in the linear `History`, and a glyph edit
+        /// or its inverse is only ever (re)applied once the edits made after it are undone, so
+        /// the cells are then exactly as they were when it was first applied: what was priced
+        /// then still holds. `None` scans.
+        footprint: Option<Dirty>,
     },
     /// Replaces a font while keeping every glyph referred to by the drawing available.
     ReplaceFont {
@@ -175,7 +184,11 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 },
             })
         }
-        Op::SetGlyphPixels { id, mut changes } => {
+        Op::SetGlyphPixels {
+            id,
+            mut changes,
+            footprint,
+        } => {
             let glyph = doc.font.get(id).ok_or(OpError::UnknownGlyph(id))?;
             if changes
                 .iter()
@@ -192,6 +205,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                     inverse: Op::SetGlyphPixels {
                         id,
                         changes: Vec::new(),
+                        footprint,
                     },
                     dirty: Dirty::None,
                 });
@@ -201,10 +215,15 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 std::mem::swap(&mut bits[*index as usize], ink);
             }
             changes.reverse();
+            let dirty = footprint.unwrap_or_else(|| glyph_dirty(doc, id));
             Ok(Applied {
                 changed: true,
-                inverse: Op::SetGlyphPixels { id, changes },
-                dirty: glyph_dirty(doc, id),
+                inverse: Op::SetGlyphPixels {
+                    id,
+                    changes,
+                    footprint: Some(dirty),
+                },
+                dirty,
             })
         }
         Op::ReplaceFont { font } => {
@@ -257,7 +276,8 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
 }
 
 /// Every reference can affect rendering, including other frames and occluded layers.
-fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
+/// Scans every cell of every frame: price it once and carry it in `Op::SetGlyphPixels`.
+pub(crate) fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
     let mut dirty = Dirty::None;
     for grid in doc.cels() {
         for (index, cell) in grid.cells().iter().enumerate() {
@@ -305,7 +325,8 @@ mod tests {
                 &mut doc,
                 &Op::SetGlyphPixels {
                     id: GlyphId(1),
-                    changes: vec![(0, false), (1, false)]
+                    changes: vec![(0, false), (1, false)],
+                    footprint: None,
                 }
             )
             .unwrap_err(),
@@ -317,12 +338,82 @@ mod tests {
             &Op::SetGlyphPixels {
                 id: GlyphId(1),
                 changes: vec![(0, false), (0, true), (0, false)],
+                footprint: None,
             },
         )
         .unwrap();
         assert!(!doc.font.pixel(GlyphId(1), 0, 0));
         apply(&mut doc, &applied.inverse).unwrap();
         assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn a_glyph_edit_uses_the_footprint_it_carries() {
+        let mut doc = doc();
+        // The glyph is shown at (2, 1); the footprint names (0, 0), so it can only come from
+        // the op: nothing was scanned.
+        doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1));
+        let known = Dirty::Cells(CellRect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        });
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(1),
+                changes: vec![(0, false)],
+                footprint: Some(known),
+            },
+        )
+        .unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.dirty, known);
+        let Op::SetGlyphPixels {
+            footprint, changes, ..
+        } = &applied.inverse
+        else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(*footprint, Some(known), "the inverse keeps it");
+        assert_eq!(changes, &[(0, true)]);
+        let redone = apply(&mut doc, &applied.inverse).unwrap();
+        assert_eq!(redone.dirty, known);
+        let Op::SetGlyphPixels { footprint, .. } = redone.inverse else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(
+            footprint,
+            Some(known),
+            "and so does the inverse of the inverse"
+        );
+    }
+
+    #[test]
+    fn a_glyph_edit_without_a_footprint_finds_every_cell_that_shows_the_glyph() {
+        let mut doc = doc();
+        doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1));
+        let shown = Dirty::Cells(CellRect {
+            x: 2,
+            y: 1,
+            w: 1,
+            h: 1,
+        });
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(1),
+                changes: vec![(0, false)],
+                footprint: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(applied.dirty, shown);
+        let Op::SetGlyphPixels { footprint, .. } = applied.inverse else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(footprint, Some(shown), "the scan is kept for the inverse");
     }
 
     #[test]

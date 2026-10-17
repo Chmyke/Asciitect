@@ -79,6 +79,8 @@ impl TimelineEdit {
 
     pub(crate) fn apply(self, doc: &mut Document) -> Result<Applied, OpError> {
         let mut changed = true;
+        // What the canvas shows: only the edits that move or add cels, or hide a layer, change it.
+        let mut dirty = Dirty::All;
         let inverse = match self {
             Self::Frame {
                 index,
@@ -193,6 +195,7 @@ impl TimelineEdit {
             Self::Duration { index, ms } => {
                 let frame = doc.frames.get_mut(index).ok_or(OpError::NoSuchCel)?;
                 changed = ms != frame.duration_ms;
+                dirty = Dirty::None;
                 Self::Duration {
                     index,
                     ms: std::mem::replace(&mut frame.duration_ms, ms),
@@ -201,6 +204,10 @@ impl TimelineEdit {
             Self::LayerProperties { index, value } => {
                 let layer = doc.layers.get_mut(index).ok_or(OpError::NoSuchCel)?;
                 changed = *layer != value;
+                // A name and a lock leave every pixel as it was; showing or hiding does not.
+                if layer.visible == value.visible {
+                    dirty = Dirty::None;
+                }
                 Self::LayerProperties {
                     index,
                     value: std::mem::replace(layer, value),
@@ -210,7 +217,7 @@ impl TimelineEdit {
         Ok(Applied {
             inverse: Op::Timeline(inverse),
             changed,
-            dirty: if changed { Dirty::All } else { Dirty::None },
+            dirty: if changed { dirty } else { Dirty::None },
         })
     }
 }
