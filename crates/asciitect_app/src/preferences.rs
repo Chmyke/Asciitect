@@ -218,10 +218,7 @@ fn flag(on: bool) -> &'static str {
 
 /// A count of onion skin frames, within what the timeline offers.
 fn onion_count(value: &str) -> Option<u8> {
-    value
-        .parse()
-        .ok()
-        .filter(|count| *count <= OnionSpan::MAX)
+    value.parse().ok().filter(|count| *count <= OnionSpan::MAX)
 }
 
 fn flag_of(value: &str) -> Option<bool> {

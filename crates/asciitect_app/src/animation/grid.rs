@@ -6,9 +6,9 @@ use eframe::egui::text::TextWrapping;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, Rect,
-    Response, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2,
-    WidgetInfo, WidgetText, WidgetType, vec2,
+    self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, Rect, Response,
+    Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo,
+    WidgetText, WidgetType, vec2,
 };
 
 use super::selection::FrameSelection;
@@ -97,7 +97,9 @@ impl Placement {
     /// The frames whose columns are in view, if any.
     fn columns(&self) -> std::ops::Range<usize> {
         let first = (self.viewport.min.x / self.column).floor().max(0.0) as usize;
-        let last = ((self.viewport.max.x - NAMES_WIDTH) / self.column).ceil().max(0.0) as usize;
+        let last = ((self.viewport.max.x - NAMES_WIDTH) / self.column)
+            .ceil()
+            .max(0.0) as usize;
         first.min(self.frames)..last.min(self.frames)
     }
 
@@ -266,9 +268,16 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
             if picked.contains(&f) && !current_frame && current_layer {
                 painter.rect_filled(rect, 0.0, PICKED);
             }
-            painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
+            painter.hline(
+                rect.x_range(),
+                rect.bottom() - 0.5,
+                Stroke::new(1.0, theme::LINE),
+            );
             painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, faint));
-            let drawn = session.doc().cel(layer, f).is_some_and(|cel| !cel.is_blank());
+            let drawn = session
+                .doc()
+                .cel(layer, f)
+                .is_some_and(|cel| !cel.is_blank());
             let visible = session.doc().layers()[layer].visible;
             let center = rect.center();
             if drawn {
@@ -280,7 +289,11 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
                 painter.circle_filled(center, 4.5, color);
             } else {
                 let fade = if visible { 0.7 } else { 0.35 };
-                painter.circle_stroke(center, 4.5, Stroke::new(1.5, theme::DIM.gamma_multiply(fade)));
+                painter.circle_stroke(
+                    center,
+                    4.5,
+                    Stroke::new(1.5, theme::DIM.gamma_multiply(fade)),
+                );
             }
             if current_layer && current_frame {
                 painter.rect_stroke(
@@ -328,8 +341,16 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         let properties = session.doc().layers()[layer].clone();
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, if current { theme::CARD2 } else { theme::BG });
-        painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
-        painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, theme::LINE));
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, theme::LINE),
+        );
+        painter.vline(
+            rect.right() - 0.5,
+            rect.y_range(),
+            Stroke::new(1.0, theme::LINE),
+        );
         let toggle = |i: f32| {
             Rect::from_center_size(
                 egui::pos2(
@@ -383,8 +404,14 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             panel.playback.stop();
             editor.session.update_layer_at(layer, changed);
         }
-        let name_rect = Rect::from_x_y_ranges(lock.right() + 8.0..=rect.right() - 6.0, rect.y_range());
-        if panel.grid.rename.as_ref().is_some_and(|rename| rename.layer == layer) {
+        let name_rect =
+            Rect::from_x_y_ranges(lock.right() + 8.0..=rect.right() - 6.0, rect.y_range());
+        if panel
+            .grid
+            .rename
+            .as_ref()
+            .is_some_and(|rename| rename.layer == layer)
+        {
             name_field(ui, editor, panel, name_rect);
         } else {
             layer_name(ui, editor, panel, name_rect, layer, &properties, current);
@@ -518,10 +545,7 @@ fn name_field(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, rect
 
 fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     let picked = picked(editor, &panel.selection);
-    let strip = Rect::from_min_size(
-        place.view().min,
-        vec2(place.view().width(), HEADER_HEIGHT),
-    );
+    let strip = Rect::from_min_size(place.view().min, vec2(place.view().width(), HEADER_HEIGHT));
     ui.painter().rect_filled(strip, 0.0, theme::BG);
     for f in place.columns() {
         let rect = place.header(f);
@@ -536,7 +560,11 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         } else if picked.contains(&f) {
             painter.rect_filled(rect, 0.0, PICKED);
         }
-        painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, LINE_FAINT));
+        painter.vline(
+            rect.right() - 0.5,
+            rect.y_range(),
+            Stroke::new(1.0, LINE_FAINT),
+        );
         painter.text(
             egui::pos2(rect.center().x, rect.top() + 15.0),
             Align2::CENTER_CENTER,
@@ -558,7 +586,12 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             Sense::click_and_drag(),
         );
         response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::SelectableLabel, true, picked.contains(&f), &name)
+            WidgetInfo::selected(
+                WidgetType::SelectableLabel,
+                true,
+                picked.contains(&f),
+                &name,
+            )
         });
         if response.hovered() {
             hover_outline(ui, rect);
@@ -605,8 +638,16 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
     let rect = place.corner();
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, theme::BG);
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::LINE));
-    painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, theme::LINE));
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme::LINE),
+    );
+    painter.vline(
+        rect.right() - 0.5,
+        rect.y_range(),
+        Stroke::new(1.0, theme::LINE),
+    );
     let inside = rect.shrink2(vec2(8.0, 0.0));
     ui.scope_builder(
         UiBuilder::new()
@@ -620,7 +661,14 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             let layer = session.layer();
             let count = session.doc().layers().len();
             let locked = session.doc().layers()[layer].locked;
-            let add = icons::button(ui, Icon::AddLayer, "Add layer", "Add a layer above", false, true);
+            let add = icons::button(
+                ui,
+                Icon::AddLayer,
+                "Add layer",
+                "Add a layer above",
+                false,
+                true,
+            );
             let delete_tip = if count == 1 {
                 "A drawing keeps at least one layer"
             } else if locked {
@@ -729,7 +777,10 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
         ui.close();
     }
     if ui
-        .add_enabled(picked.end() + 1 < count, egui::Button::new("Move frame right"))
+        .add_enabled(
+            picked.end() + 1 < count,
+            egui::Button::new("Move frame right"),
+        )
         .clicked()
     {
         transport::move_frames(editor, panel, true);
@@ -745,7 +796,11 @@ fn layer_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let locked = session.doc().layers()[layer].locked;
     let entries = [
         ("Add layer", true, Some(LayerAction::Add)),
-        ("Delete layer", count > 1 && !locked, Some(LayerAction::Delete)),
+        (
+            "Delete layer",
+            count > 1 && !locked,
+            Some(LayerAction::Delete),
+        ),
         ("Move layer up", layer + 1 < count, Some(LayerAction::Up)),
         ("Move layer down", layer > 0, Some(LayerAction::Down)),
         ("Rename layer", true, None),
@@ -789,7 +844,8 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             drop_frames(editor, panel, drag.0.clone(), gap as usize);
         }
     } else if let Some(drag) = DragAndDrop::payload::<LayerDrag>(&ctx) {
-        let rows = Rect::from_x_y_ranges(view.x_range(), view.top() + HEADER_HEIGHT..=view.bottom());
+        let rows =
+            Rect::from_x_y_ranges(view.x_range(), view.top() + HEADER_HEIGHT..=view.bottom());
         if !rows.contains(pointer) {
             return;
         }

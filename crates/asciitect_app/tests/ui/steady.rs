@@ -382,7 +382,10 @@ fn duration_field(window: &Window) -> Rect {
 fn open_layer_name(window: &mut Window) {
     let session = &window.state().editor.session;
     let old = session.doc().layers()[session.layer()].name.clone();
-    let pos = window.get_by_role_and_label(Role::Button, &old).rect().center();
+    let pos = window
+        .get_by_role_and_label(Role::Button, &old)
+        .rect()
+        .center();
     send(
         window,
         [
@@ -924,7 +927,11 @@ fn toggling_loop_and_onion_moves_nothing() {
                 window.get_by_label(label).click();
                 window.run();
             });
-            assert!(found.is_empty(), "{label} at {size:?}:\n{}", found.join("\n"));
+            assert!(
+                found.is_empty(),
+                "{label} at {size:?}:\n{}",
+                found.join("\n")
+            );
         }
     }
 }
@@ -987,7 +994,9 @@ fn a_drag_in_progress_moves_nothing() {
                 button(from, PointerButton::Primary, true),
             ];
             for step in 1..=6 {
-                events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 6.0)));
+                events.push(Event::PointerMoved(
+                    from + (to - from) * (step as f32 / 6.0),
+                ));
             }
             send(window, events);
         });

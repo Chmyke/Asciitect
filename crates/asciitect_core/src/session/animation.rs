@@ -239,7 +239,12 @@ impl Session {
     /// Replaces the name and flags of the layer at `index` as one undoable edit, without making
     /// it current: hiding or locking another layer leaves the edited one alone.
     pub fn update_layer_at(&mut self, index: usize, value: Layer) {
-        if self.doc.layers().get(index).is_none_or(|layer| *layer == value) {
+        if self
+            .doc
+            .layers()
+            .get(index)
+            .is_none_or(|layer| *layer == value)
+        {
             return;
         }
         self.finish_cel_edit();

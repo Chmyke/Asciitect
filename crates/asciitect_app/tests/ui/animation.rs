@@ -92,14 +92,18 @@ fn the_grid_marks_drawn_cels_and_names_each_one() {
     click(&mut w, 1, 1);
     assert_eq!(mark(&w, "Layer 1, frame 1"), "drawn");
     assert_eq!(
-        w.get_by_label("Layer 1, frame 1").accesskit_node().toggled(),
+        w.get_by_label("Layer 1, frame 1")
+            .accesskit_node()
+            .toggled(),
         Some(Toggled::True),
         "the current cel"
     );
     press(&mut w, "Add frame");
     assert_eq!(mark(&w, "Layer 1, frame 2"), "empty");
     assert_eq!(
-        w.get_by_label("Layer 1, frame 1").accesskit_node().toggled(),
+        w.get_by_label("Layer 1, frame 1")
+            .accesskit_node()
+            .toggled(),
         Some(Toggled::False)
     );
 }
@@ -144,10 +148,16 @@ fn the_eye_and_the_lock_leave_the_current_layer_alone() {
     press(&mut w, "Layer 1 locked");
     assert!(w.state().editor.session.doc().layers()[0].locked);
     assert_eq!(w.state().editor.session.layer(), 1);
-    assert!(!w.get_by_label("Delete layer").accesskit_node().is_disabled());
+    assert!(
+        !w.get_by_label("Delete layer")
+            .accesskit_node()
+            .is_disabled()
+    );
     press(&mut w, "Layer 2 locked");
     assert!(
-        w.get_by_label("Delete layer").accesskit_node().is_disabled(),
+        w.get_by_label("Delete layer")
+            .accesskit_node()
+            .is_disabled(),
         "a locked current layer cannot be deleted"
     );
 }
@@ -237,7 +247,10 @@ fn a_thousand_frames_build_only_the_visible_columns() {
     };
     assert!(headers(&w) < 60, "{} headers built", headers(&w));
     press(&mut w, "Last frame");
-    assert!(w.query_by_label("Frame 1000").is_some(), "the last frame is brought into view");
+    assert!(
+        w.query_by_label("Frame 1000").is_some(),
+        "the last frame is brought into view"
+    );
     assert!(w.query_by_label("Frame 1").is_none());
     assert!(headers(&w) < 60);
 }
@@ -384,7 +397,11 @@ fn group_actions_follow_the_selection() {
     assert_eq!(picked(&w), 3..=4);
     assert_eq!(frame(&w), 3);
     press(&mut w, "Move frame left");
-    assert_eq!(picked(&w), 2..=3, "the group moved together and stays picked");
+    assert_eq!(
+        picked(&w),
+        2..=3,
+        "the group moved together and stays picked"
+    );
     press(&mut w, "Delete frame");
     assert_eq!(count(&w), 6);
     assert_eq!(picked(&w), frame(&w)..=frame(&w));
@@ -394,14 +411,21 @@ fn group_actions_follow_the_selection() {
 fn one_frame_greys_what_cannot_be_done() {
     let mut w = window();
     for label in ["Delete frame", "Move frame left", "Move frame right"] {
-        assert!(w.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+        assert!(
+            w.get_by_label(label).accesskit_node().is_disabled(),
+            "{label}"
+        );
     }
     for label in ["First frame", "Last frame", "Previous frame", "Next frame"] {
         press(&mut w, label);
         assert_eq!(frame(&w), 0, "{label}");
     }
     pick(&mut w, 1, 1);
-    assert!(w.get_by_label("Delete frame").accesskit_node().is_disabled());
+    assert!(
+        w.get_by_label("Delete frame")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 #[test]
@@ -562,8 +586,10 @@ fn layers_move_up_and_down_and_are_chosen_by_name_or_by_cel() {
 fn drawing_while_a_layer_is_renamed_closes_the_name_field() {
     let mut w = window();
     let field = |w: &Window| {
-        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
-            .is_some()
+        w.query_by(|node| {
+            node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+        })
+        .is_some()
     };
     double_click(&mut w, "Layer 1");
     assert!(field(&w));
@@ -635,8 +661,10 @@ fn a_right_click_on_a_layer_offers_rename() {
     assert_eq!(w.state().editor.session.layer(), 0);
     menu_entry(&mut w, "Rename layer");
     assert!(
-        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
-            .is_some()
+        w.query_by(
+            |node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+        )
+        .is_some()
     );
 }
 
@@ -667,7 +695,9 @@ fn drag_to(w: &mut Window, from: Pos2, to: Pos2) {
         button(from, PointerButton::Primary, true),
     ];
     for step in 1..=8 {
-        events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 8.0)));
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
     }
     events.push(button(to, PointerButton::Primary, false));
     send(w, events);
@@ -732,7 +762,9 @@ fn esc_cancels_a_drag() {
         button(from, PointerButton::Primary, true),
     ];
     for step in 1..=8 {
-        events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 8.0)));
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
     }
     send(&mut w, events);
     w.key_press(Key::Escape);

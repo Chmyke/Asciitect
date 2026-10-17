@@ -190,7 +190,10 @@ mod tests {
         let copy = Grid::from_cells(1, 2, vec![Cell::EMPTY, background]);
         assert!(!copy.is_blank());
         assert!(!copy.resized(2, 2, 1, 0).is_blank());
-        assert!(copy.resized(1, 1, 0, 0).is_blank(), "the drawn cell fell outside");
+        assert!(
+            copy.resized(1, 1, 0, 0).is_blank(),
+            "the drawn cell fell outside"
+        );
     }
 
     #[test]

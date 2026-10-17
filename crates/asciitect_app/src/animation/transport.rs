@@ -61,7 +61,16 @@ pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<
 fn playback(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let count = editor.session.doc().frames().len();
     let current = editor.session.frame();
-    if icons::button(ui, Icon::FirstFrame, "First frame", "First frame", false, true).clicked() {
+    if icons::button(
+        ui,
+        Icon::FirstFrame,
+        "First frame",
+        "First frame",
+        false,
+        true,
+    )
+    .clicked()
+    {
         go_to(editor, panel, 0);
     }
     if icons::button(
@@ -185,13 +194,9 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
         widgets::button_size(ui, &[LONGEST_DURATION]),
         Sense::hover(),
     );
-    let mut field = ui.new_child(
-        UiBuilder::new()
-            .max_rect(place)
-            .layout(egui::Layout::centered_and_justified(
-                egui::Direction::LeftToRight,
-            )),
-    );
+    let mut field = ui.new_child(UiBuilder::new().max_rect(place).layout(
+        egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+    ));
     field.set_clip_rect(place.intersect(ui.clip_rect()));
     let response = field.add(
         egui::DragValue::new(&mut ms)

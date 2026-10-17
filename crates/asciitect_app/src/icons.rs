@@ -393,7 +393,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::DuplicateFrame => {
             // The copy behind, hidden where the one in front covers it.
-            line(&[(-3.0, 4.0), (-8.0, 4.0), (-8.0, -9.0), (2.0, -9.0), (2.0, -4.0)]);
+            line(&[
+                (-3.0, 4.0),
+                (-8.0, 4.0),
+                (-8.0, -9.0),
+                (2.0, -9.0),
+                (2.0, -4.0),
+            ]);
             let front = Rect::from_min_size(at(-3.0, -4.0), vec2(10.0, 13.0));
             painter.rect_stroke(front, 1.5, stroke, StrokeKind::Middle);
         }
@@ -418,7 +424,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(side * 7.0, -3.0), (side * 10.0, 0.0), (side * 7.0, 3.0)]);
         }
         Icon::AddLayer => {
-            line(&[(-9.0, -2.0), (-2.0, -6.0), (5.0, -2.0), (-2.0, 2.0), (-9.0, -2.0)]);
+            line(&[
+                (-9.0, -2.0),
+                (-2.0, -6.0),
+                (5.0, -2.0),
+                (-2.0, 2.0),
+                (-9.0, -2.0),
+            ]);
             line(&[(-9.0, 3.0), (-2.0, 7.0), (5.0, 3.0)]);
             line(&[(7.0, -9.0), (7.0, -3.0)]);
             line(&[(4.0, -6.0), (10.0, -6.0)]);
@@ -433,7 +445,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Eye | Icon::EyeClosed => {
             let mut almond = quad((-10.0, 0.0), (0.0, -9.0), (10.0, 0.0));
-            almond.extend(quad((10.0, 0.0), (0.0, 9.0), (-10.0, 0.0)).into_iter().skip(1));
+            almond.extend(
+                quad((10.0, 0.0), (0.0, 9.0), (-10.0, 0.0))
+                    .into_iter()
+                    .skip(1),
+            );
             line(&almond);
             if icon == Icon::Eye {
                 painter.circle_stroke(center, 3.0, stroke);
@@ -536,8 +552,14 @@ mod tests {
             (Icon::FirstFrame, Icon::LastFrame),
         ] {
             let (left, right) = (covered(left), covered(right));
-            assert!((left.width() - right.width()).abs() < 0.5, "{left:?} {right:?}");
-            assert!((left.left() - (32.0 - right.right())).abs() < 0.5, "{left:?} {right:?}");
+            assert!(
+                (left.width() - right.width()).abs() < 0.5,
+                "{left:?} {right:?}"
+            );
+            assert!(
+                (left.left() - (32.0 - right.right())).abs() < 0.5,
+                "{left:?} {right:?}"
+            );
         }
     }
 
