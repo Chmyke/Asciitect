@@ -411,10 +411,8 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             } else {
                 -1.0
             };
-            let frame = Rect::from_x_y_ranges(
-                center.x + side * -9.0..=center.x + side * -1.0,
-                center.y - 7.0..=center.y + 7.0,
-            );
+            let (a, b) = (center.x - side * 9.0, center.x - side * 1.0);
+            let frame = Rect::from_x_y_ranges(a.min(b)..=a.max(b), center.y - 7.0..=center.y + 7.0);
             painter.rect_stroke(frame, 1.5, stroke, StrokeKind::Middle);
             line(&[(side * 3.0, 0.0), (side * 10.0, 0.0)]);
             line(&[(side * 7.0, -3.0), (side * 10.0, 0.0), (side * 7.0, 3.0)]);
@@ -507,6 +505,39 @@ mod tests {
             // Nothing goes to a graphics card here: drop the texture changes explicitly.
             output.drop_without_applying_deltas();
             assert!(drawn > 0, "{icon:?} is blank");
+        }
+    }
+
+    /// The area an icon covers, drawn in a 32-point square at the origin.
+    fn covered(icon: Icon) -> Rect {
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint(
+                ui.painter(),
+                Rect::from_min_size(Pos2::ZERO, vec2(32.0, 32.0)),
+                icon,
+                theme::TEXT,
+            );
+        });
+        let area = output
+            .shapes
+            .iter()
+            .map(|shape| shape.shape.visual_bounding_rect())
+            .fold(Rect::NOTHING, |all, one| all.union(one));
+        output.drop_without_applying_deltas();
+        area
+    }
+
+    #[test]
+    fn mirrored_icons_cover_mirrored_areas() {
+        for (left, right) in [
+            (Icon::MoveFrameLeft, Icon::MoveFrameRight),
+            (Icon::PreviousFrame, Icon::NextFrame),
+            (Icon::FirstFrame, Icon::LastFrame),
+        ] {
+            let (left, right) = (covered(left), covered(right));
+            assert!((left.width() - right.width()).abs() < 0.5, "{left:?} {right:?}");
+            assert!((left.left() - (32.0 - right.right())).abs() < 0.5, "{left:?} {right:?}");
         }
     }
 

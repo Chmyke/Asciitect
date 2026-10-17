@@ -3,13 +3,16 @@
 //! animation costs no more to show than a short one; the names and the frame numbers stay in
 //! place while the cels scroll under them.
 use eframe::egui::text::TextWrapping;
+use std::ops::RangeInclusive;
+
 use eframe::egui::{
-    self, Align, Align2, Color32, Id, Key, Layout, Rect, Response, Sense, Stroke, StrokeKind,
-    TextStyle, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, WidgetType, vec2,
+    self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, Rect,
+    Response, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetText, WidgetType, vec2,
 };
 
-use super::AnimationPanel;
 use super::selection::FrameSelection;
+use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
@@ -42,6 +45,18 @@ const CURRENT_HEADER: Color32 = Color32::from_rgba_premultiplied(14, 27, 41, 41)
 
 /// The current cel: where the current frame's column and the current layer's row cross.
 const CURRENT_BOTH: Color32 = Color32::from_rgb(36, 46, 60);
+
+/// How near an edge of the view a drag makes the grid scroll, in points.
+const EDGE: f32 = 24.0;
+
+/// How far the grid scrolls at each frame of the screen while a drag is at its edge.
+const EDGE_STEP: f32 = 8.0;
+
+/// Frames being dragged by their numbers: one, or the run they belong to.
+struct FrameDrag(RangeInclusive<usize>);
+
+/// A layer being dragged by its name.
+struct LayerDrag(usize);
 
 /// What the grid keeps from one frame of the screen to the next.
 #[derive(Default)]
@@ -181,6 +196,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
                 names(ui, editor, panel, &place);
                 headers(ui, editor, panel, &place);
                 corner(ui, editor, panel, &place);
+                drops(ui, editor, panel, &place);
             })
         })
         .inner;
@@ -408,7 +424,11 @@ fn layer_name(
     properties: &asciitect_core::Layer,
     current: bool,
 ) {
-    let response = ui.interact(rect, Id::new(("timeline-name", layer)), Sense::click());
+    let response = ui.interact(
+        rect,
+        Id::new(("timeline-name", layer)),
+        Sense::click_and_drag(),
+    );
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, true, current, &properties.name)
     });
@@ -443,18 +463,28 @@ fn layer_name(
         response
     };
     if response.double_clicked() {
-        panel.grid.rename = Some(Rename {
-            layer,
-            revision: editor.session.revision(),
-            layers: editor.session.doc().layers().len(),
-            name: properties.name.clone(),
-            focused: false,
-        });
-    } else if response.clicked() {
+        open_rename(editor, panel, layer);
+    } else if response.clicked() || response.drag_started() || response.secondary_clicked() {
         panel.playback.stop();
         panel.grid.rename = None;
         editor.session.set_layer(layer);
     }
+    if response.drag_started() {
+        DragAndDrop::set_payload(ui.ctx(), LayerDrag(layer));
+    }
+    response.context_menu(|ui| layer_menu(ui, editor, panel));
+}
+
+/// Opens the name field of `layer` where its name is.
+fn open_rename(editor: &Editor, panel: &mut AnimationPanel, layer: usize) {
+    let session = &editor.session;
+    panel.grid.rename = Some(Rename {
+        layer,
+        revision: session.revision(),
+        layers: session.doc().layers().len(),
+        name: session.doc().layers()[layer].name.clone(),
+        focused: false,
+    });
 }
 
 /// The field a layer's name is typed in, where the name was. Enter or a click elsewhere keeps
@@ -522,7 +552,11 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             theme::DIM,
         );
         let name = format!("Frame {}", f + 1);
-        let response = ui.interact(rect, Id::new(("timeline-frame", f)), Sense::click());
+        let response = ui.interact(
+            rect,
+            Id::new(("timeline-frame", f)),
+            Sense::click_and_drag(),
+        );
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, picked.contains(&f), &name)
         });
@@ -543,6 +577,21 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             }
             session.set_frame(f);
         }
+        if (response.drag_started() || response.secondary_clicked()) && !picked.contains(&f) {
+            panel.playback.stop();
+            panel.grid.rename = None;
+            panel.selection = FrameSelection::single();
+            editor.session.set_frame(f);
+        }
+        if response.drag_started() {
+            let frames = if picked.contains(&f) {
+                picked.clone()
+            } else {
+                f..=f
+            };
+            DragAndDrop::set_payload(ui.ctx(), FrameDrag(frames));
+        }
+        response.context_menu(|ui| frame_menu(ui, editor, panel));
     }
     ui.painter().hline(
         strip.x_range(),
@@ -603,20 +652,14 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                 false,
                 layer > 0,
             );
-            let session = &mut editor.session;
-            let acted = add.clicked() || delete.clicked() || up.clicked() || down.clicked();
             if add.clicked() {
-                session.insert_layer();
+                layer_action(editor, panel, LayerAction::Add);
             } else if delete.clicked() {
-                session.delete_layer();
+                layer_action(editor, panel, LayerAction::Delete);
             } else if up.clicked() {
-                session.move_layer(layer + 1);
+                layer_action(editor, panel, LayerAction::Up);
             } else if down.clicked() {
-                session.move_layer(layer - 1);
-            }
-            if acted {
-                panel.playback.stop();
-                panel.grid.rename = None;
+                layer_action(editor, panel, LayerAction::Down);
             }
         },
     );
@@ -630,4 +673,196 @@ fn hover_outline(ui: &Ui, rect: Rect) {
         Stroke::new(1.0, theme::BLUE),
         StrokeKind::Inside,
     );
+}
+
+/// What the layer icons and the layer menu do to the current layer.
+#[derive(Clone, Copy)]
+enum LayerAction {
+    Add,
+    Delete,
+    Up,
+    Down,
+}
+
+fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
+    panel.playback.stop();
+    panel.grid.rename = None;
+    let session = &mut editor.session;
+    let layer = session.layer();
+    match action {
+        LayerAction::Add => session.insert_layer(),
+        LayerAction::Delete => session.delete_layer(),
+        LayerAction::Up => session.move_layer(layer + 1),
+        LayerAction::Down => {
+            if let Some(below) = layer.checked_sub(1) {
+                session.move_layer(below);
+            }
+        }
+    }
+}
+
+/// The menu of a frame number: the actions of the bar on the frames the timeline acts on.
+fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
+    let picked = transport::picked(editor, panel);
+    let count = editor.session.doc().frames().len();
+    let all = picked.end() - picked.start() + 1 == count;
+    if ui.button("Add frame").clicked() {
+        transport::add_frame(editor, panel);
+        ui.close();
+    }
+    if ui.button("Duplicate frame").clicked() {
+        transport::duplicate_frames(editor, panel);
+        ui.close();
+    }
+    if ui
+        .add_enabled(!all, egui::Button::new("Delete frame"))
+        .clicked()
+    {
+        transport::delete_frames(editor, panel);
+        ui.close();
+    }
+    if ui
+        .add_enabled(*picked.start() > 0, egui::Button::new("Move frame left"))
+        .clicked()
+    {
+        transport::move_frames(editor, panel, false);
+        ui.close();
+    }
+    if ui
+        .add_enabled(picked.end() + 1 < count, egui::Button::new("Move frame right"))
+        .clicked()
+    {
+        transport::move_frames(editor, panel, true);
+        ui.close();
+    }
+}
+
+/// The menu of a layer name: the actions of the layer icons, and renaming.
+fn layer_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
+    let session = &editor.session;
+    let layer = session.layer();
+    let count = session.doc().layers().len();
+    let locked = session.doc().layers()[layer].locked;
+    let entries = [
+        ("Add layer", true, Some(LayerAction::Add)),
+        ("Delete layer", count > 1 && !locked, Some(LayerAction::Delete)),
+        ("Move layer up", layer + 1 < count, Some(LayerAction::Up)),
+        ("Move layer down", layer > 0, Some(LayerAction::Down)),
+        ("Rename layer", true, None),
+    ];
+    for (label, enabled, action) in entries {
+        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+            match action {
+                Some(action) => layer_action(editor, panel, action),
+                None => open_rename(editor, panel, layer),
+            }
+            ui.close();
+        }
+    }
+}
+
+/// Where a drag of frames or of a layer would land, shown by a line; on release, the move.
+/// A drag near an edge of the view scrolls the grid; a drop outside the grid does nothing.
+fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
+    let ctx = ui.ctx().clone();
+    let Some(pointer) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    let view = place.view();
+    let released = ctx.input(|i| i.pointer.primary_released());
+    let painter = ctx
+        .layer_painter(LayerId::new(Order::Foreground, Id::new("timeline-drop")))
+        .with_clip_rect(view);
+    let line = Stroke::new(2.0, theme::BLUE);
+    if let Some(drag) = DragAndDrop::payload::<FrameDrag>(&ctx) {
+        let cels = Rect::from_x_y_ranges(view.left() + NAMES_WIDTH..=view.right(), view.y_range());
+        if !cels.contains(pointer) {
+            return;
+        }
+        scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
+        let gap = ((pointer.x - place.origin.x - NAMES_WIDTH) / place.column)
+            .round()
+            .clamp(0.0, place.frames as f32);
+        let x = place.origin.x + NAMES_WIDTH + gap * place.column;
+        painter.vline(x, view.y_range(), line);
+        if released {
+            drop_frames(editor, panel, drag.0.clone(), gap as usize);
+        }
+    } else if let Some(drag) = DragAndDrop::payload::<LayerDrag>(&ctx) {
+        let rows = Rect::from_x_y_ranges(view.x_range(), view.top() + HEADER_HEIGHT..=view.bottom());
+        if !rows.contains(pointer) {
+            return;
+        }
+        scroll_at_edge(ui, pointer.y, rows.y_range(), vec2(0.0, 1.0));
+        let gap = ((pointer.y - place.origin.y - HEADER_HEIGHT) / ROW_HEIGHT)
+            .round()
+            .clamp(0.0, place.layers as f32);
+        let y = place.origin.y + HEADER_HEIGHT + gap * ROW_HEIGHT;
+        painter.hline(view.x_range(), y, line);
+        if released {
+            drop_layer(editor, panel, drag.0, place.layers, gap as usize);
+        }
+    }
+}
+
+/// Scrolls the grid along `axis` while the pointer at `at` is near an end of `span`.
+fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
+    let step = if at < span.min + EDGE {
+        EDGE_STEP
+    } else if at > span.max - EDGE {
+        -EDGE_STEP
+    } else {
+        return;
+    };
+    ui.scroll_with_delta(axis * step);
+    ui.ctx().request_repaint();
+}
+
+/// Moves `frames` to the gap before frame `gap`; a gap inside them or at their ends changes
+/// nothing. The frames stay picked and the current one stays current.
+fn drop_frames(
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    frames: RangeInclusive<usize>,
+    gap: usize,
+) {
+    let (start, end) = (*frames.start(), *frames.end());
+    let length = end - start + 1;
+    let to = if gap <= start {
+        gap
+    } else if gap > end + 1 {
+        gap - length
+    } else {
+        return;
+    };
+    panel.playback.stop();
+    editor.session.move_frames(frames, to);
+    let session = &editor.session;
+    if length > 1 {
+        panel
+            .selection
+            .set(to..=to + length - 1, session.frame(), session.revision());
+    } else {
+        panel.selection = FrameSelection::single();
+    }
+}
+
+/// Moves `layer` to the gap before row `gap`, the top row being 0; a gap at its own row's
+/// edges changes nothing.
+fn drop_layer(
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    layer: usize,
+    layers: usize,
+    gap: usize,
+) {
+    let row = layers - 1 - layer;
+    if gap == row || gap == row + 1 {
+        return;
+    }
+    let landing = if gap > row { gap - 1 } else { gap };
+    panel.playback.stop();
+    panel.grid.rename = None;
+    editor.session.set_layer(layer);
+    editor.session.move_layer(layers - 1 - landing);
 }

@@ -1,7 +1,7 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -601,4 +601,151 @@ fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
         .query_all_by_label(asciitect_app::canvas::CANNOT_DISPLAY)
         .count();
     assert_eq!(notes, 0);
+}
+
+/// The menu entry named `label`: the menu's own button, wider than the icon of the same name.
+fn menu_entry(w: &mut Window, label: &str) {
+    let entry = w
+        .query_all_by_label(label)
+        .find(|node| node.rect().width() > 40.0)
+        .unwrap_or_else(|| panic!("no menu entry {label}"));
+    entry.click();
+    w.run();
+}
+
+#[test]
+fn a_right_click_on_a_frame_offers_its_actions() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    press(&mut w, "Frame 1");
+    w.get_by_label("Frame 2").click_secondary();
+    w.run();
+    assert_eq!(frame(&w), 1, "the frame clicked becomes current");
+    menu_entry(&mut w, "Duplicate frame");
+    assert_eq!(w.state().editor.session.doc().frames().len(), 3);
+    assert_eq!(frame(&w), 2);
+}
+
+#[test]
+fn a_right_click_on_a_layer_offers_rename() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    w.get_by_label("Layer 1").click_secondary();
+    w.run();
+    assert_eq!(w.state().editor.session.layer(), 0);
+    menu_entry(&mut w, "Rename layer");
+    assert!(
+        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
+            .is_some()
+    );
+}
+
+/// A window with one frame per duration, in order: the durations tell the frames apart.
+fn frames_lasting(durations: &[u32]) -> Window {
+    let mut w = window();
+    for _ in 1..durations.len() {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    for (f, ms) in durations.iter().enumerate() {
+        w.state_mut().editor.session.set_frame(f);
+        w.state_mut().editor.session.set_frame_duration(*ms);
+    }
+    w.state_mut().editor.session.set_frame(0);
+    w.run();
+    w
+}
+
+fn durations(w: &Window) -> Vec<u32> {
+    let doc = w.state().editor.session.doc();
+    doc.frames().iter().map(|f| f.duration_ms).collect()
+}
+
+/// Presses on `from`, moves in small steps to `to`, then releases, one event a frame.
+fn drag_to(w: &mut Window, from: Pos2, to: Pos2) {
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 8.0)));
+    }
+    events.push(button(to, PointerButton::Primary, false));
+    send(w, events);
+}
+
+/// A point in the right half of the widget named `label`.
+fn right_half(w: &Window, label: &str) -> Pos2 {
+    let rect = w.get_by_label(label).rect();
+    pos2(rect.right() - rect.width() / 4.0, rect.center().y)
+}
+
+#[test]
+fn dragging_a_frame_moves_it() {
+    let mut w = frames_lasting(&[100, 200, 300, 400]);
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = right_half(&w, "Frame 3");
+    drag_to(&mut w, from, to);
+    assert_eq!(durations(&w), [200, 300, 100, 400]);
+    assert_eq!(frame(&w), 2, "the frame dragged stays current");
+    w.state_mut().editor.session.undo();
+    assert_eq!(durations(&w), [100, 200, 300, 400]);
+}
+
+#[test]
+fn dragging_a_picked_frame_moves_the_group() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    pick(&mut w, 2, 3);
+    let from = w.get_by_label("Frame 2").rect().center();
+    let to = right_half(&w, "Frame 5");
+    drag_to(&mut w, from, to);
+    assert_eq!(durations(&w), [100, 400, 500, 200, 300, 600]);
+}
+
+#[test]
+fn dragging_a_layer_moves_it() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    press(&mut w, "Add layer");
+    let from = w.get_by_label("Layer 3").rect().center();
+    let bottom = w.get_by_label("Layer 1").rect();
+    let to = pos2(bottom.center().x, bottom.bottom() - bottom.height() / 4.0);
+    drag_to(&mut w, from, to);
+    let names: Vec<String> = w
+        .state()
+        .editor
+        .session
+        .doc()
+        .layers()
+        .iter()
+        .map(|layer| layer.name.clone())
+        .collect();
+    assert_eq!(names, ["Layer 3", "Layer 1", "Layer 2"]);
+}
+
+#[test]
+fn esc_cancels_a_drag() {
+    let mut w = frames_lasting(&[100, 200, 300]);
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = right_half(&w, "Frame 3");
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 8.0)));
+    }
+    send(&mut w, events);
+    w.key_press(Key::Escape);
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(durations(&w), [100, 200, 300]);
+}
+
+#[test]
+fn a_drop_outside_the_grid_changes_nothing() {
+    let mut w = frames_lasting(&[100, 200, 300]);
+    let before = w.state().editor.session.doc().clone();
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = cell_center(&w, 2, 2);
+    drag_to(&mut w, from, to);
+    assert_eq!(w.state().editor.session.doc(), &before);
 }
