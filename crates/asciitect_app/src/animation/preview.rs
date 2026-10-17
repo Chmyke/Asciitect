@@ -1,8 +1,7 @@
 //! Pixel-exact preview, independent of the canvas zoom and editing overlays.
 use crate::editor::Editor;
-use crate::frame::{Display, Update, display, update_for};
+use crate::frame::{Display, Update, color_image, display, update_for};
 use asciitect_core::{Dirty, ViewId};
-use asciitect_render::Image;
 use eframe::egui::{self, TextureHandle, TextureOptions, Ui};
 
 /// The preview's own account of the session's changes.
@@ -13,13 +12,6 @@ pub struct Preview {
     texture: Option<TextureHandle>,
     /// How the frame was shown when the texture was last filled.
     shown: Option<Display>,
-}
-
-fn color_image(image: &Image) -> egui::ColorImage {
-    egui::ColorImage::from_rgba_unmultiplied(
-        [image.width as usize, image.height as usize],
-        &image.rgba,
-    )
 }
 
 impl Preview {

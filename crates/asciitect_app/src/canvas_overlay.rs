@@ -1,20 +1,19 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture and the floating
 //! selection.
 
-use asciitect_core::{
-    CellGeometry, CellRect, Dirty, Document, Font, GlyphId, Outline, Rgb, Session, Tool, ViewId,
-};
-use asciitect_render::{Image, render_reduced};
+use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
 };
 
-use crate::canvas::color_image;
 use crate::editor::Editor;
-use crate::frame::Display;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
+
+mod floating;
+
+pub use floating::Floating;
 
 /// Side of a tile of the transparency checkerboard, in points.
 const TILE: f32 = 8.0;
@@ -145,216 +144,6 @@ pub fn gesture(
     }
 }
 
-/// The floating selection's own account of the session's changes. The interface numbers the
-/// views: 1 is the canvas's onion skin, 2 the animation preview.
-const FLOATING_VIEW: ViewId = ViewId(3);
-
-/// A font compared by its data, which is shared until someone edits it.
-#[derive(Clone)]
-struct SameFont(Font);
-
-impl PartialEq for SameFont {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.same_data(&other.0)
-    }
-}
-
-/// What the textures of the floating selection were drawn for: they are drawn again for any
-/// other. The changes the session reports are not part of it, `Floating` keeps them apart.
-#[derive(PartialEq)]
-struct FloatingKey {
-    outline: Outline,
-    source: Option<Outline>,
-    /// The cells of the destination and of the source that are in sight, whole blocks of the
-    /// texture each, or `None` where none is.
-    visible: [Option<CellRect>; 2],
-    layer: usize,
-    frame: usize,
-    display: Display,
-    options: TextureOptions,
-    font: SameFont,
-}
-
-struct Drawn {
-    key: FloatingKey,
-    /// The textures of the destination and of the source, as `key.visible` has them.
-    textures: [Option<TextureHandle>; 2],
-}
-
-/// The floating selection, drawn into textures that stay as they are until what they show
-/// changes. Moving it never draws a cell at a time: the part of the canvas under the destination
-/// and under the source is drawn as the canvas draws it, with the floating cells in place.
-#[derive(Default)]
-pub struct Floating {
-    /// The session reported a change since the textures were drawn.
-    stale: bool,
-    drawn: Option<Drawn>,
-}
-
-impl Floating {
-    /// Takes the changes of the session since the last frame. Moving the selection reports
-    /// none, but an edit under it does: call it every frame.
-    pub fn sync(&mut self, session: &mut Session) {
-        self.stale |= session.take_changes(FLOATING_VIEW) != Dirty::None;
-    }
-
-    /// Draws the floating selection over the canvas texture, in the cells of `display` and with
-    /// the filters of `options`, those of the canvas texture.
-    pub fn paint(
-        &mut self,
-        painter: &Painter,
-        image: Rect,
-        session: &Session,
-        (display, options): (Display, TextureOptions),
-        transparency: bool,
-    ) {
-        let Some(outline) = session
-            .selection_outline()
-            .filter(|_| session.has_floating_selection())
-        else {
-            self.drawn = None;
-            return;
-        };
-        let doc = session.doc();
-        let (cols, rows) = (doc.cols(), doc.rows());
-        let in_sight = image.intersect(painter.clip_rect());
-        let source = session.selection_source_outline();
-        let visible = [Some(outline), source].map(|outline| {
-            let outline = outline?;
-            let place = view::cells_rect(
-                image, cols, rows, outline.x, outline.y, outline.w, outline.h,
-            );
-            visible_cells(image, (cols, rows), in_sight.intersect(place), display.step)
-        });
-        let key = FloatingKey {
-            outline,
-            source,
-            visible,
-            layer: session.layer(),
-            frame: session.frame(),
-            display,
-            options,
-            font: SameFont(session.selection_preview_font().clone()),
-        };
-        if self.stale || self.drawn.as_ref().is_none_or(|drawn| drawn.key != key) {
-            self.refresh(painter.ctx(), session, key);
-        }
-        let Some(drawn) = &self.drawn else {
-            return;
-        };
-        for (texture, cells) in drawn.textures.iter().zip(drawn.key.visible) {
-            let (Some(texture), Some(cells)) = (texture, cells) else {
-                continue;
-            };
-            let (x, y) = (cells.x as i32, cells.y as i32);
-            let place = view::cells_rect(image, cols, rows, x, y, cells.w, cells.h);
-            // The canvas texture under it is covered whatever the cells hold: what is transparent
-            // shows the ground, as it does on the canvas.
-            if transparency {
-                checkerboard(painter, place);
-            } else {
-                painter.rect_filled(place, 0.0, theme::CARD);
-            }
-            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            painter.image(texture.id(), place, whole, Color32::WHITE);
-        }
-    }
-
-    /// Draws the textures again for `key`, in the same handles where there are some.
-    fn refresh(&mut self, ctx: &Context, session: &Session, key: FloatingKey) {
-        let mut textures = self
-            .drawn
-            .take()
-            .map(|drawn| drawn.textures)
-            .unwrap_or_default();
-        for (texture, cells) in textures.iter_mut().zip(key.visible) {
-            let image = cells.and_then(|cells| piece(session, cells, key.display));
-            *texture = upload(ctx, texture.take(), image, key.options);
-        }
-        self.drawn = Some(Drawn { key, textures });
-        self.stale = false;
-    }
-}
-
-/// Puts `image` in `texture`, loading it if there is none yet. No image, no texture.
-fn upload(
-    ctx: &Context,
-    texture: Option<TextureHandle>,
-    image: Option<Image>,
-    options: TextureOptions,
-) -> Option<TextureHandle> {
-    let image = color_image(&image?);
-    match texture {
-        Some(mut texture) => {
-            texture.set(image, options);
-            Some(texture)
-        }
-        None => Some(ctx.load_texture("floating-selection", image, options)),
-    }
-}
-
-/// The cells of `shown`, a part of the screen, that are in sight, widened to whole blocks of a
-/// texture reduced by `step` so that a piece has the pixels the canvas texture has there. `None`
-/// where none is.
-fn visible_cells(
-    image: Rect,
-    (cols, rows): (u32, u32),
-    shown: Rect,
-    step: u32,
-) -> Option<CellRect> {
-    if !shown.is_positive() {
-        return None;
-    }
-    let cell = image.size() / vec2(cols as f32, rows as f32);
-    let first = ((shown.min - image.min) / cell).floor();
-    let end = ((shown.max - image.min) / cell).ceil();
-    // A block of the texture starts at a pixel that is a multiple of `step`, which the pixel of
-    // a cell is when its number is.
-    let blocks = |first: f32, end: f32, count: u32| {
-        let first = first.max(0.0) as u32 / step * step;
-        let end = (end.max(0.0) as u32).div_ceil(step).saturating_mul(step);
-        (first, end.min(count))
-    };
-    let (x0, x1) = blocks(first.x, end.x, cols);
-    let (y0, y1) = blocks(first.y, end.y, rows);
-    (x1 > x0 && y1 > y0).then_some(CellRect {
-        x: x0,
-        y: y0,
-        w: x1 - x0,
-        h: y1 - y0,
-    })
-}
-
-/// The cells of `cells` as the canvas will show them once the floating selection is placed,
-/// drawn as the canvas draws its texture. `None` when they cannot be drawn.
-fn piece(session: &Session, cells: CellRect, display: Display) -> Option<Image> {
-    let doc = session.doc();
-    let mut grid = doc.flatten_rect(session.frame(), cells)?;
-    for y in 0..cells.h {
-        for x in 0..cells.w {
-            let (at_x, at_y) = ((cells.x + x) as i32, (cells.y + y) as i32);
-            if let Some(cell) = session.selection_preview_at(at_x, at_y) {
-                grid.set(x as i32, y as i32, cell);
-            }
-        }
-    }
-    // The renderer draws documents: this one holds the piece alone, with the font that the
-    // floating cells need.
-    let font = session.selection_preview_font().clone();
-    let mut shown = Document::new(cells.w, cells.h, font).ok()?;
-    shown.palette = doc.palette.clone();
-    *shown.cel_mut(0, 0)? = grid;
-    let whole = CellRect {
-        x: 0,
-        y: 0,
-        w: cells.w,
-        h: cells.h,
-    };
-    render_reduced(&shown, 0, whole, display.shape, display.step)
-        .ok()
-        .map(|(_, _, image)| image)
-}
-
 pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
     let overlap = image.intersect(kept);
     let shade = Color32::from_black_alpha(150);
@@ -421,13 +210,9 @@ fn brush_composite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::{Surface, show};
-    use asciitect_core::{
-        Button, Cell, CellRect, CellShape, Channel, ColorId, Document, Ink, Well,
-    };
+    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Well};
     use asciitect_io::default_font;
-    use asciitect_render::{render_reduced, render_region_as};
-    use eframe::egui::{self, Pos2};
+    use eframe::egui;
 
     #[test]
     fn the_checkerboard_is_one_shape() {
@@ -439,6 +224,43 @@ mod tests {
         let shapes = output.shapes.len();
         output.drop_without_applying_deltas();
         assert_eq!(shapes, 1);
+    }
+
+    #[test]
+    fn the_checker_texture_repeats_and_is_loaded_once() {
+        let ctx = egui::Context::default();
+        let uploaded = (0..3)
+            .map(|_| {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    checkerboard(
+                        ui.painter(),
+                        Rect::from_min_size(Pos2::ZERO, vec2(40.0, 40.0)),
+                    );
+                });
+                let sent: Vec<_> = output
+                    .textures_delta
+                    .set
+                    .drain()
+                    .flat_map(|(_, deltas)| deltas)
+                    .filter(|delta| delta.image.size() == [2, 2])
+                    .collect();
+                output.drop_without_applying_deltas();
+                sent
+            })
+            .collect::<Vec<_>>();
+        let [first, later @ ..] = uploaded.as_slice() else {
+            unreachable!("three frames");
+        };
+        let [sent] = first.as_slice() else {
+            panic!(
+                "the texture is sent once, with the first checkerboard: {}",
+                first.len()
+            );
+        };
+        assert_eq!(sent.options, TextureOptions::NEAREST_REPEAT);
+        let egui::ImageData::Color(image) = &sent.image;
+        assert_eq!(image.pixels, checker_image().pixels);
+        assert!(later.iter().all(Vec::is_empty), "and kept");
     }
 
     /// The color of the tile under `point` as the checkerboard drew it when it filled one
@@ -572,250 +394,6 @@ mod tests {
         // Of an odd margin, the pixel that is left goes to the right: 4 before the glyph, 5 after.
         let odd = hovering_over_a_cell(odd_font(), CellShape::Square);
         assert_eq!(painted_glyph_boxes(&odd), [rect(50.0, 42.0, 64.0, 74.0)]);
-    }
-
-    /// What one frame of the canvas drew and sent to the graphics card.
-    struct Frame {
-        shapes: Vec<egui::epaint::ClippedShape>,
-        uploads: Vec<(egui::TextureId, egui::epaint::ImageDelta)>,
-    }
-
-    impl Frame {
-        /// The images the frame drew: the texture and where it lies on the screen.
-        fn images(&self) -> Vec<(egui::TextureId, Rect)> {
-            self.shapes
-                .iter()
-                .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
-                        Some((mesh.texture_id, mesh.calc_bounds()))
-                    }
-                    _ => None,
-                })
-                .collect()
-        }
-
-        /// The textures the frame sent whole, of `size` pixels.
-        fn uploaded(&self, size: [usize; 2]) -> Vec<(egui::TextureId, egui::ColorImage)> {
-            self.uploads
-                .iter()
-                .filter(|(_, delta)| delta.pos.is_none() && delta.image.size() == size)
-                .map(|(id, delta)| {
-                    let egui::ImageData::Color(image) = &delta.image;
-                    (*id, (**image).clone())
-                })
-                .collect()
-        }
-    }
-
-    /// Runs one frame of the canvas of `editor` at its real size, in a window of 600 x 400
-    /// points.
-    fn run_frame(ctx: &egui::Context, editor: &mut Editor, surface: &mut Surface) -> Frame {
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
-            ..egui::RawInput::default()
-        };
-        editor.fit_pending = false;
-        let mut output = ctx.run_ui(input, |ui| show(ui, editor, surface, true));
-        let frame = Frame {
-            shapes: std::mem::take(&mut output.shapes),
-            uploads: output
-                .textures_delta
-                .set
-                .drain()
-                .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
-                .collect(),
-        };
-        output.drop_without_applying_deltas();
-        frame
-    }
-
-    /// The pixels of `image` as the graphics card gets them.
-    fn pixels_of(image: &asciitect_render::Image) -> Vec<Color32> {
-        let size = [image.width as usize, image.height as usize];
-        egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba).pixels
-    }
-
-    /// A drawing of 12 x 6 cells with a glyph in its first cell, copied and pasted to float over
-    /// cell (4, 2).
-    fn floating_cell() -> Editor {
-        let mut editor = Editor::blank(12, 6).unwrap();
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(0, 0);
-        editor.session.tool = Tool::Select;
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(0, 0);
-        editor.session.copy();
-        editor.session.paste(4, 2);
-        assert!(editor.session.has_floating_selection());
-        editor
-    }
-
-    /// How many pieces of 8 x 8 pixels `frames` frames of the canvas send to the graphics card.
-    fn renders(
-        ctx: &egui::Context,
-        editor: &mut Editor,
-        surface: &mut Surface,
-        frames: usize,
-    ) -> usize {
-        (0..frames)
-            .map(|_| run_frame(ctx, editor, surface).uploaded([8, 8]).len())
-            .sum()
-    }
-
-    #[test]
-    fn a_floating_selection_is_rendered_once_until_it_changes() {
-        let ctx = egui::Context::default();
-        let mut editor = floating_cell();
-        let mut surface = Surface::default();
-        // Its piece of the drawing is the cell it covers: 8 x 8 pixels.
-        assert_eq!(
-            renders(&ctx, &mut editor, &mut surface, 5),
-            1,
-            "five frames of the same selection"
-        );
-        editor.session.move_selection(1, 0);
-        assert_eq!(
-            renders(&ctx, &mut editor, &mut surface, 5),
-            1,
-            "one cell further, once more"
-        );
-        editor
-            .session
-            .set_palette_color(ColorId(1), Rgb::new(9, 9, 9));
-        assert!(editor.session.has_floating_selection());
-        assert_eq!(
-            renders(&ctx, &mut editor, &mut surface, 5),
-            1,
-            "a color of the drawing changed under it"
-        );
-    }
-
-    /// The shapes of a frame that shows a floating selection of `w` x `h` cells, pasted in a
-    /// drawing of 30 x 12 cells.
-    fn shapes_with_a_selection(w: u32, h: u32) -> usize {
-        let mut editor = Editor::blank(30, 12).unwrap();
-        for y in 0..h as i32 {
-            for x in 0..w as i32 {
-                editor.session.pointer_down(x, y);
-                editor.session.pointer_up(x, y);
-            }
-        }
-        editor.session.tool = Tool::Select;
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_drag(w as i32 - 1, h as i32 - 1);
-        editor.session.pointer_up(w as i32 - 1, h as i32 - 1);
-        editor.session.copy();
-        editor.session.paste(5, 3);
-        assert!(editor.session.has_floating_selection());
-        let ctx = egui::Context::default();
-        let mut surface = Surface::default();
-        run_frame(&ctx, &mut editor, &mut surface);
-        run_frame(&ctx, &mut editor, &mut surface).shapes.len()
-    }
-
-    #[test]
-    fn the_shapes_of_a_floating_selection_do_not_depend_on_its_size() {
-        assert_eq!(
-            shapes_with_a_selection(2, 1),
-            shapes_with_a_selection(20, 10)
-        );
-    }
-
-    /// A drawing of 6 x 4 square cells of the odd font, a glyph in its first cell, copied whole
-    /// and pasted to float from cell (1, 1).
-    fn floating_square_drawing() -> Editor {
-        let mut editor = Editor::new(Document::new(6, 4, odd_font()).unwrap());
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(0, 0);
-        editor.session.set_cell_shape(CellShape::Square);
-        editor.session.select_all();
-        editor.session.copy();
-        editor.session.paste(1, 1);
-        assert!(editor.session.has_floating_selection());
-        editor
-    }
-
-    #[test]
-    fn a_floating_selection_puts_its_glyphs_where_the_render_does() {
-        let ctx = egui::Context::default();
-        let mut editor = floating_square_drawing();
-        let mut committed = floating_square_drawing();
-        committed.session.commit_floating();
-        let frame = run_frame(&ctx, &mut editor, &mut Surface::default());
-        // Square cells of 16 pixels: the drawing is 96 x 64, and the selection shows the 5 x 3
-        // cells from (1, 1) that the canvas holds of it.
-        let piece = CellRect {
-            x: 1,
-            y: 1,
-            w: 5,
-            h: 3,
-        };
-        let expected =
-            render_region_as(committed.session.doc(), 0, piece, CellShape::Square, 1).unwrap();
-        let [(texture, sent)] = frame.uploaded([80, 48]).try_into().expect("one piece");
-        assert_eq!(sent.pixels, pixels_of(&expected));
-        let [(_, canvas)] = frame.uploaded([96, 64]).try_into().expect("the canvas");
-        assert_eq!(canvas.size, [96, 64]);
-        let drawn: Vec<_> = frame.images();
-        let image = drawn
-            .iter()
-            .find(|(_, rect)| rect.size() == vec2(96.0, 64.0))
-            .expect("the canvas is drawn")
-            .1;
-        let (_, at) = drawn.iter().find(|(id, _)| *id == texture).unwrap();
-        assert_eq!(*at, view::cells_rect(image, 6, 4, 1, 1, 5, 3));
-    }
-
-    #[test]
-    fn a_reduced_canvas_draws_the_selection_in_the_blocks_of_the_canvas() {
-        // 257 columns of 8 pixels are wider than the 2048 pixels a texture is assumed to hold:
-        // the canvas is shown reduced by 2.
-        let floating = || {
-            let mut editor = Editor::blank(257, 4).unwrap();
-            editor.session.pointer_down(0, 0);
-            editor.session.pointer_up(0, 0);
-            editor.session.tool = Tool::Select;
-            editor.session.pointer_down(0, 0);
-            editor.session.pointer_up(0, 0);
-            editor.session.copy();
-            editor.session.paste(101, 1);
-            editor
-        };
-        let ctx = egui::Context::default();
-        let mut editor = floating();
-        let mut committed = floating();
-        committed.session.commit_floating();
-        let frame = run_frame(&ctx, &mut editor, &mut Surface::default());
-        assert_eq!(frame.uploaded([1028, 16]).len(), 1, "the canvas, reduced");
-        // The cell is in the middle of a block of 2 by 2 cells: the piece takes the whole block,
-        // so that its pixels are those the canvas has there.
-        let block = CellRect {
-            x: 100,
-            y: 0,
-            w: 2,
-            h: 2,
-        };
-        let (_, _, expected) =
-            render_reduced(committed.session.doc(), 0, block, CellShape::Native, 2).unwrap();
-        let [(_, sent)] = frame.uploaded([8, 8]).try_into().expect("one piece");
-        assert_eq!(sent.pixels, pixels_of(&expected));
-    }
-
-    #[test]
-    fn a_transparent_selection_shows_the_checkerboard_under_it() {
-        let ctx = egui::Context::default();
-        let mut editor = floating_cell();
-        let mut surface = Surface::default();
-        surface.transparency = true;
-        let frame = run_frame(&ctx, &mut editor, &mut surface);
-        let [(checker, _)] = frame.uploaded([2, 2]).try_into().expect("the checkerboard");
-        let [(piece, _)] = frame.uploaded([8, 8]).try_into().expect("one piece");
-        let drawn = frame.images();
-        let cell = drawn.iter().find(|(id, _)| *id == piece).unwrap().1;
-        assert!(
-            drawn.contains(&(checker, cell)),
-            "one checkerboard under the whole piece"
-        );
     }
 
     #[test]

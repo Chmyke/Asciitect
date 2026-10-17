@@ -1,7 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
 use asciitect_core::{Button, Dirty, ViewId};
-use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
@@ -9,7 +8,7 @@ use eframe::egui::{
 };
 
 use crate::editor::Editor;
-use crate::frame::{Display, Update, display, update_for};
+use crate::frame::{Display, Update, color_image, display, update_for};
 use crate::view::{self, View};
 use crate::{resize, theme};
 
@@ -152,11 +151,6 @@ impl Surface {
         self.shown
             .is_some_and(|filled| filled.options != canvas_texture(zoom, filled.display.step))
     }
-}
-
-pub(crate) fn color_image(image: &Image) -> egui::ColorImage {
-    let size = [image.width as usize, image.height as usize];
-    egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
 }
 
 /// Shows the canvas in the rest of `ui` and forwards gestures to the session, unless
@@ -376,13 +370,6 @@ fn paint(
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
     }
-    // Under the onion skin, which tints what the frame holds, the floating cells too.
-    if let Some(filled) = surface.shown {
-        let shown = (filled.display, filled.options);
-        surface
-            .floating
-            .paint(painter, image, &editor.session, shown, surface.transparency);
-    }
     if let Some(texture) = &surface.onion_texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
@@ -406,6 +393,17 @@ fn paint(
         &mut surface.preview_sheet,
         surface.transparency,
     );
+    // Over the onion skin and the brush preview, which it covers where it changes cells.
+    if let Some(filled) = surface.shown {
+        surface.floating.paint(
+            painter,
+            image,
+            session,
+            filled.display,
+            filled.options,
+            surface.transparency,
+        );
+    }
     if surface.grid {
         crate::canvas_overlay::grid(painter, image, cols, rows);
     }
@@ -744,6 +742,87 @@ mod tests {
         editor = Editor::blank(3, 2).unwrap();
         assert_eq!(surface.sync(&ctx, &mut editor), Some((24, 16)));
         assert_eq!(uploads(&ctx), vec![(None, [24, 16])]);
+    }
+
+    #[test]
+    fn the_floating_selection_covers_the_onion_skin_only_where_it_changes_cells() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(12, 6).unwrap();
+        editor.fit_pending = false;
+        // A glyph in the first and the third cell of a row, none in the second.
+        paint_cell(&mut editor, 0, 0);
+        paint_cell(&mut editor, 2, 0);
+        editor.session.tool = asciitect_core::Tool::Select;
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_drag(2, 0);
+        editor.session.pointer_up(2, 0);
+        editor.session.copy();
+        editor.session.paste(4, 2);
+        assert!(editor.session.has_floating_selection());
+        let mut surface = Surface {
+            onion: true,
+            ..Surface::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| show(ui, &mut editor, &mut surface, true));
+        let meshes: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh.clone()),
+                _ => None,
+            })
+            .collect();
+        let sent: Vec<_> = output
+            .textures_delta
+            .set
+            .drain()
+            .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
+            .collect();
+        output.drop_without_applying_deltas();
+        let drawn = |size: Vec2| {
+            meshes
+                .iter()
+                .enumerate()
+                .filter(|(_, mesh)| {
+                    mesh.texture_id != egui::TextureId::default()
+                        && mesh.calc_bounds().size() == size
+                })
+                .map(|(index, mesh)| (index, mesh.calc_bounds()))
+                .collect::<Vec<_>>()
+        };
+        // The canvas texture, then the onion skin, both the size of the drawing: 12 x 6 cells.
+        let [(_, image), (onion, _)] = drawn(Vec2::new(96.0, 48.0)).try_into().expect("two");
+        // The selection comes after both, with the ground under what it changes right ahead.
+        let [(piece, rect)] = drawn(Vec2::new(24.0, 8.0))
+            .try_into()
+            .expect("the selection");
+        assert_eq!(rect.min, image.min + Vec2::new(32.0, 16.0));
+        let ground = &meshes[piece - 1];
+        assert_eq!(ground.texture_id, egui::TextureId::default());
+        assert!(onion < piece - 1, "the onion skin is under both");
+        // The ground is a rectangle for each of the two cells the selection changes, and none
+        // for the cell between them, where the onion skin shows.
+        assert_eq!(ground.vertices.len(), 8);
+        let covered = ground.calc_bounds();
+        assert_eq!(covered.min, rect.min);
+        assert_eq!(covered.max, rect.max);
+        let (_, delta) = sent
+            .iter()
+            .find(|(_, delta)| delta.image.size() == [24, 8])
+            .expect("the selection is sent");
+        let egui::ImageData::Color(pixels) = &delta.image;
+        let clear = |cell: usize| {
+            (0..8).all(|row| {
+                (0..8).all(|column| pixels.pixels[row * 24 + cell * 8 + column].a() == 0)
+            })
+        };
+        assert!(!clear(0), "the first cell is drawn");
+        assert!(clear(1), "the middle cell is left to the canvas");
+        assert!(!clear(2), "the third cell is drawn");
     }
 
     fn wheel(unit: MouseWheelUnit, y: f32) -> Event {
