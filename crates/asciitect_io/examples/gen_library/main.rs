@@ -8,6 +8,7 @@
 
 mod bdf;
 mod hex;
+mod otb;
 
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ enum Kind {
     Hex {
         cell_h: u32,
     },
+    /// Bitmap OpenType: the only binary kind.
+    Otb,
 }
 
 /// One generated font and where it comes from.
@@ -76,6 +79,33 @@ const RECIPES: &[Recipe] = &[
         file: "spleen-12x24.asciifont",
         source: "spleen/spleen-12x24.bdf",
         kind: Kind::Bdf,
+        subset: false,
+    },
+    // The four fonts of VileR's pack keep every glyph they have (754: the "Plus" character set
+    // without the controls): they are under CC BY-SA, so no subset, which would have to be
+    // declared, and no retouched glyph, which would be an adaptation.
+    Recipe {
+        file: "cga-thin-8x8.asciifont",
+        source: "viler/BmPlus_IBM_CGAthin.otb",
+        kind: Kind::Otb,
+        subset: false,
+    },
+    Recipe {
+        file: "ega-8x14.asciifont",
+        source: "viler/BmPlus_IBM_EGA_8x14.otb",
+        kind: Kind::Otb,
+        subset: false,
+    },
+    Recipe {
+        file: "vga-8x16.asciifont",
+        source: "viler/BmPlus_IBM_VGA_8x16.otb",
+        kind: Kind::Otb,
+        subset: false,
+    },
+    Recipe {
+        file: "vga-9x16.asciifont",
+        source: "viler/BmPlus_IBM_VGA_9x16.otb",
+        kind: Kind::Otb,
         subset: false,
     },
 ];
@@ -158,27 +188,37 @@ fn check_notice(source: &str, text: &str) -> Result<(), String> {
     match bdf::copyright(text) {
         Some(notice) if notice.contains(required) => Ok(()),
         found => Err(format!(
-            "{source} must carry \"{required}\" in its COPYRIGHT property, which is {found:?}: \
+            "the file must carry \"{required}\" in its COPYRIGHT property, which is {found:?}: \
              its licence is no longer established"
         )),
+    }
+}
+
+/// Reads the content of the source of `recipe`: the text kinds also have to be UTF-8 and to carry
+/// the notice that `REQUIRED_NOTICES` asks of them, which the binary kind cannot.
+fn read_source(recipe: &Recipe, bytes: &[u8]) -> Result<Converted, String> {
+    let source_text = || {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8 text: {e}"))?;
+        check_notice(recipe.source, text)?;
+        Ok::<_, String>(text)
+    };
+    match recipe.kind {
+        Kind::Bdf => bdf::read(source_text()?),
+        Kind::Hex { cell_h } => hex::read(source_text()?, cell_h),
+        Kind::Otb => otb::read(bytes),
     }
 }
 
 /// Reads the source of `recipe` and applies its subset.
 fn convert(recipe: &Recipe) -> Result<Converted, String> {
     let path = source_path(recipe.source);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    convert_text(recipe, &text)
+    let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    convert_bytes(recipe, &bytes)
 }
 
-/// `convert`, from the text of the source.
-fn convert_text(recipe: &Recipe, text: &str) -> Result<Converted, String> {
-    check_notice(recipe.source, text)?;
-    let converted = match recipe.kind {
-        Kind::Bdf => bdf::read(text),
-        Kind::Hex { cell_h } => hex::read(text, cell_h),
-    }
-    .map_err(|e| format!("{}: {e}", recipe.source))?;
+/// `convert`, from the content of the source.
+fn convert_bytes(recipe: &Recipe, bytes: &[u8]) -> Result<Converted, String> {
+    let converted = read_source(recipe, bytes).map_err(|e| format!("{}: {e}", recipe.source))?;
     if !recipe.subset {
         return Ok(converted);
     }
@@ -336,6 +376,41 @@ mod tests {
                 "............",
             ],
         ),
+        // BmPlus_IBM_CGAthin.otb (EBDT, bit-packed rows): 'A' is an 8x8 picture, bearing (0, 7)
+        // with an ascent of 7 (hhea 700 of 800 units at 8 pixels per em), so it starts at row
+        // 7 - 7 = 0. Its bytes: 18 24 42 42 7E 42 42 00
+        (
+            "cga-thin-8x8.asciifont",
+            'A',
+            &[
+                "...##...", "..#..#..", ".#....#.", ".#....#.", ".######.", ".#....#.", ".#....#.",
+                "........",
+            ],
+        ),
+        // BmPlus_IBM_VGA_8x16.otb, U+2581: an 8x2 picture, bytes FF FF, whose top edge is one
+        // pixel below the baseline (bearing -1) and the ascent is 12 (hhea 1200 of 1600 units at
+        // 16 pixels per em): it starts at row 12 + 1 = 13.
+        (
+            "vga-8x16.asciifont",
+            '\u{2581}',
+            &[
+                "........", "........", "........", "........", "........", "........", "........",
+                "........", "........", "........", "........", "........", "........", "########",
+                "########", "........",
+            ],
+        ),
+        // BmPlus_IBM_VGA_8x16.otb, U+013D: a 7x11 picture (77 bits, packed in 10 bytes: 07 ED
+        // B3 06 0C 18 30 62 CF F8), bearing (0, 11): it starts at row 12 - 11 = 1 and is 7 pixels
+        // wide in an 8-pixel cell.
+        (
+            "vga-8x16.asciifont",
+            '\u{13D}',
+            &[
+                "........", ".....##.", "####.##.", ".##.##..", ".##.....", ".##.....", ".##.....",
+                ".##.....", ".##.....", ".##...#.", ".##..##.", "#######.", "........", "........",
+                "........", "........",
+            ],
+        ),
     ];
 
     #[test]
@@ -382,6 +457,10 @@ mod tests {
             ("fixed-5x8.asciifont", (5, 8)),
             ("cozette-6x13.asciifont", (6, 13)),
             ("spleen-12x24.asciifont", (12, 24)),
+            ("cga-thin-8x8.asciifont", (8, 8)),
+            ("ega-8x14.asciifont", (8, 14)),
+            ("vga-8x16.asciifont", (8, 16)),
+            ("vga-9x16.asciifont", (9, 16)),
         ] {
             let font = committed(file);
             assert_eq!((font.cell_w(), font.cell_h()), cell, "{file}");
@@ -425,6 +504,46 @@ mod tests {
         }
     }
 
+    /// The 'A' of the IBM VGA ROM font (8x16). The rows are the ones the plan gives, not read
+    /// back from the generated file.
+    const VGA_A: [&str; 16] = [
+        "........", "........", "...#....", "..###...", ".##.##..", "##...##.", "##...##.",
+        "#######.", "##...##.", "##...##.", "##...##.", "##...##.", "........", "........",
+        "........", "........",
+    ];
+
+    #[test]
+    fn the_vga_a_is_the_rom_a() {
+        let vga = committed("vga-8x16.asciifont");
+        assert_eq!((vga.cell_w(), vga.cell_h()), (8, 16));
+        assert_eq!(rows(&vga, 'A'), VGA_A);
+        let nine = committed("vga-9x16.asciifont");
+        assert_eq!((nine.cell_w(), nine.cell_h()), (9, 16));
+        let with_ninth: Vec<String> = VGA_A.iter().map(|row| format!("{row}.")).collect();
+        assert_eq!(rows(&nine, 'A'), with_ninth);
+    }
+
+    #[test]
+    fn the_nine_dot_vga_draws_box_lines_through_its_ninth_column() {
+        let lit: Vec<usize> = rows(&committed("vga-9x16.asciifont"), '─')
+            .iter()
+            .map(|row| row.matches('#').count())
+            .collect();
+        assert_eq!(lit.iter().filter(|&&n| n == 9).count(), 1);
+        assert_eq!(lit.iter().sum::<usize>(), 9);
+    }
+
+    #[test]
+    fn the_ega_a_is_the_rom_a() {
+        assert_eq!(
+            rows(&committed("ega-8x14.asciifont"), 'A'),
+            [
+                "........", "........", "...#....", "..###...", ".##.##..", "##...##.", "##...##.",
+                "#######.", "##...##.", "##...##.", "##...##.", "........", "........", "........",
+            ]
+        );
+    }
+
     #[test]
     fn fixed_is_converted_only_while_its_file_says_public_domain() {
         let free = "STARTFONT 2.1\nCOPYRIGHT \"Public domain font.  Share and enjoy.\"\n";
@@ -443,9 +562,9 @@ mod tests {
             .find(|recipe| recipe.source == "fixed/5x8.bdf")
             .unwrap();
         let source = std::fs::read_to_string(source_path(fixed.source)).unwrap();
-        assert!(convert_text(fixed, &source).is_ok());
+        assert!(convert_bytes(fixed, source.as_bytes()).is_ok());
         let altered = source.replace("Public domain", "Some rights reserved");
-        let error = convert_text(fixed, &altered).err().unwrap();
+        let error = convert_bytes(fixed, altered.as_bytes()).err().unwrap();
         assert!(error.contains("COPYRIGHT"), "{error}");
     }
 }
