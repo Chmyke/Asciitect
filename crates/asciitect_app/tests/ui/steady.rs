@@ -7,7 +7,7 @@ use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::{ADD_COLOR, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH, swatch_name};
-use asciitect_app::dialogs::{Dialog, Pending};
+use asciitect_app::dialogs::{Choosing, Dialog, Pending, Purpose};
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::SV_SQUARE;
@@ -867,8 +867,9 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         .into_iter()
         .map(|moved| format!("Fonts… in a page: {moved}")),
     );
-    // The dialogs the window opens by itself: the work an earlier run left, an error, and the
-    // question about unsaved changes.
+    // The dialogs the window opens by itself: the work an earlier run left, an error, the
+    // question about unsaved changes, and the wait for a file dialog (which no one answers here).
+    let (_unanswered, answer) = std::sync::mpsc::channel();
     let backups = vec![
         std::path::PathBuf::from("session-one.asciitect"),
         std::path::PathBuf::from("session-two.asciitect"),
@@ -885,6 +886,10 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
                 name: "castle".into(),
                 then: Pending::Close,
             },
+        ),
+        (
+            "Choosing",
+            Dialog::Choosing(Box::new(Choosing::new(Purpose::OpenProject, answer))),
         ),
     ] {
         found.extend(

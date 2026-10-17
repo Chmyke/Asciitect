@@ -12,11 +12,15 @@ use crate::exchange::{FILE_NAME_PROBLEMS, file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
 use crate::widgets;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod choosing;
 mod export_preview;
 mod gif_export;
 mod gif_preview;
 mod text_export;
 mod working;
+#[cfg(not(target_arch = "wasm32"))]
+pub use choosing::Choosing;
 use export_preview::ExportPreview;
 pub use gif_export::GifExportDialog;
 pub use text_export::TextExportDialog;
@@ -34,6 +38,25 @@ pub enum Pending {
     #[cfg(not(target_arch = "wasm32"))]
     OpenPath(PathBuf),
     Close,
+}
+
+/// What a file chosen in the system's dialog is for. It travels with the question, which may be
+/// answered a while later (see `Choosing`), so the window knows what to do with the answer.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    OpenProject,
+    /// Where to write the project; `then` goes on once it is written.
+    SaveProject {
+        then: Option<Pending>,
+    },
+    ExportPng {
+        scale: u32,
+    },
+    ExportGif(std::sync::Arc<[u8]>),
+    ExportText(std::sync::Arc<str>),
+    OpenFont,
+    SaveFont,
 }
 
 /// The file format chosen in the export dialog.
@@ -97,6 +120,9 @@ pub enum Dialog {
     Recover(Vec<PathBuf>),
     /// Every shortcut, and where the built-in font comes from.
     Help,
+    /// The system's file dialog is open beside the window; this one waits for its answer.
+    #[cfg(not(target_arch = "wasm32"))]
+    Choosing(Box<Choosing>),
     /// A long piece of work the window waits for, with its progress and Cancel.
     Working(Box<Work>),
 }
@@ -154,6 +180,23 @@ impl Dialog {
         }
     }
 
+    /// Whether the dialog waits for a file dialog opened beside the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_choosing(&self) -> bool {
+        matches!(self, Self::Choosing(_))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn is_choosing(&self) -> bool {
+        false
+    }
+
+    /// Whether the dialog waits for something that ends by itself, which a window asked to
+    /// close lets end first.
+    pub(crate) fn is_waiting(&self) -> bool {
+        matches!(self, Self::Working(_)) || self.is_choosing()
+    }
+
     /// The export dialog's current choices; `None` for any other dialog.
     pub fn export_settings(&self) -> Option<ExportSettings> {
         match self {
@@ -204,6 +247,13 @@ pub enum Answer {
     },
     /// The work waited for failed, with its message.
     Failed(String),
+    /// The system's file dialog ended: with the file chosen for `purpose`, or `None` when it was
+    /// closed without a choice.
+    #[cfg(not(target_arch = "wasm32"))]
+    Chosen {
+        purpose: Purpose,
+        path: Option<PathBuf>,
+    },
     /// A project was read: the window shows it, as saved at `path`.
     Opened {
         doc: Box<Document>,
@@ -219,7 +269,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     let steady = matches!(
         dialog,
         Dialog::Export { .. } | Dialog::SaveDrawing { .. } | Dialog::Recover(_)
-    );
+    ) || dialog.is_choosing();
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
         if steady {
             widgets::keep_dialog_width(ui);
@@ -253,10 +303,14 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui, Keyboard::of(ctx)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
         };
     });
-    if answer.is_none() && response.should_close() {
+    // Escape and a click outside end every dialog but the one that waits for a file dialog
+    // beside the window: the answer of that one is the file dialog's alone.
+    if answer.is_none() && response.should_close() && !dialog.is_choosing() {
         answer = Some(Answer::Cancel);
     }
     answer

@@ -131,6 +131,7 @@ dependencies = [
  "js-sys",
  "log",
  "png",
+ "raw-window-handle",
  "rfd",
  "tempfile",
  "wasm-bindgen",

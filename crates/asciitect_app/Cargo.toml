@@ -20,9 +20,12 @@ eframe = { version = "0.36.2", default-features = false, features = ["default_fo
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.36.2", default-features = false, features = ["x11", "wayland"] }
 
-# Native file dialogs; the browser build has none (lot 5).
+# Native file dialogs; the browser build has none (lot 5). The dialogs are parented to the
+# window, whose handle `raw-window-handle` names (already in Cargo.lock through eframe and rfd,
+# which neither re-exports it).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.17.2"
+raw-window-handle = "0.6"
 
 # The browser build (lot 5 b): talks to the page through the browser's own interfaces.
 # All five are already in Cargo.lock through eframe.

@@ -67,7 +67,10 @@ fn run(
                     panic!("ASCIITECT_TEST_CRASH=start");
                 }
                 asciitect_app::theme::apply(&cc.egui_ctx);
-                let app = asciitect_app::App::new().with_preferences(prefs, file);
+                let mut app = asciitect_app::App::new();
+                // Before the preferences, which tell the picker the folder of the last run.
+                app.picker = Box::new(asciitect_app::files::NativePicker::with_parent(cc));
+                let app = app.with_preferences(prefs, file);
                 // After the preferences: the folder of a drawing opened this way wins.
                 let app = match &document {
                     Some(path) => app.with_document(path),

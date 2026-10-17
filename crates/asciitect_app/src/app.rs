@@ -12,6 +12,8 @@ use std::rc::Rc;
 use eframe::egui::{self, Ui, ViewportCommand};
 
 use crate::browser::{Browser, BrowserStore, FileKind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::dialogs::Purpose;
 use crate::dialogs::{self, Answer, Destination, Dialog, ExportSettings, Pending, Work};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -237,9 +239,10 @@ impl App {
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if ctx.input(|i| i.viewport().close_requested()) {
-            if matches!(self.dialog, Some(Dialog::Working(_))) {
-                // Work in progress finishes, or is cancelled, before the window goes: then the
-                // question about changes, or none when nothing is left to lose (see `show`).
+            if self.dialog.as_ref().is_some_and(Dialog::is_waiting) {
+                // Work in progress finishes, or is cancelled, before the window goes, and so
+                // does a file dialog beside the window: then the question about changes, or
+                // none when nothing is left to lose (see `show`).
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.queued = Some(self.unsaved(Pending::Close));
             } else if self.has_unsaved_work() {
@@ -379,6 +382,8 @@ impl App {
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
             Answer::PngReady { bytes, to } => self.deliver(&bytes, to),
             Answer::Failed(message) => self.fail(message),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::Chosen { purpose, path } => self.chosen(purpose, path),
             Answer::Opened { doc, path } => {
                 let mut editor = Editor::new(*doc);
                 editor.mark_saved(path);
@@ -418,7 +423,7 @@ impl App {
         match self.browser {
             Some(_) => self.ask_for_file(FileKind::Project),
             #[cfg(not(target_arch = "wasm32"))]
-            None => self.open_with_picker(),
+            None => self.choose(Purpose::OpenProject),
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
@@ -498,11 +503,11 @@ impl App {
         match self.browser {
             Some(_) => self.download_export(what),
             #[cfg(not(target_arch = "wasm32"))]
-            None => match what {
-                Output::Png { scale } => self.export_png_to_disk(scale),
-                Output::Gif(bytes) => self.export_gif_to_disk(&bytes),
-                Output::Text(text) => self.export_text_to_disk(&text),
-            },
+            None => self.choose(match what {
+                Output::Png { scale } => Purpose::ExportPng { scale },
+                Output::Gif(bytes) => Purpose::ExportGif(bytes),
+                Output::Text(text) => Purpose::ExportText(text),
+            }),
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
@@ -511,8 +516,9 @@ impl App {
 
     /// Starts saving the drawing: in a page, by opening the window that asks for a name, which
     /// carries `then` to go on once the drawing is downloaded; on the desktop, by writing the
-    /// file (asking for one when `choose` or when it has none). Returns whether the drawing is
-    /// saved by now, which is never the case in a page.
+    /// file (asking for one when `choose` or when it has none, which carries `then` as well).
+    /// Returns whether the drawing is saved by now: never in a page, and not once a file is asked
+    /// for, where `then` goes on after the answer.
     fn begin_save(&mut self, choose: bool, then: Option<Pending>) -> bool {
         match self.browser {
             Some(_) => {
@@ -520,7 +526,7 @@ impl App {
                 false
             }
             #[cfg(not(target_arch = "wasm32"))]
-            None => self.save_with_picker(choose),
+            None => self.save_with_picker(choose, then),
             #[cfg(target_arch = "wasm32")]
             None => {
                 let _ = choose;

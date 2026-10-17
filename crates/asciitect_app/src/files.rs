@@ -3,12 +3,41 @@
 //! downloads through `browser::Browser` (see `exchange` for what both worlds share).
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 
 use asciitect_io::{save_atomic, save_bytes_atomic};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 pub use crate::exchange::{PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION};
+
+/// A file the window needs, as a dialog is asked for it. The text of a file to write is the name
+/// proposed for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    OpenProject,
+    SaveProject(String),
+    SavePng(String),
+    SaveGif(String),
+    SaveText(String),
+    /// A font file of any kind: a bitmap font or an outline font.
+    OpenFont,
+    SaveFont(String),
+}
+
+/// Puts `ask` to the method of `picker` that answers it, and waits for the answer.
+pub fn answer_now(picker: &dyn Picker, ask: &Ask) -> Option<PathBuf> {
+    match ask {
+        Ask::OpenProject => picker.open_project(),
+        Ask::SaveProject(name) => picker.save_project(name),
+        Ask::SavePng(name) => picker.save_png(name),
+        Ask::SaveGif(name) => picker.save_gif(name),
+        Ask::SaveText(name) => picker.save_text(name),
+        Ask::OpenFont => picker.open_font(),
+        Ask::SaveFont(name) => picker.save_font(name),
+    }
+}
 
 /// Where files are chosen. The desktop asks with system dialogs; tests answer directly.
 pub trait Picker {
@@ -34,31 +63,129 @@ pub trait Picker {
     }
     /// Opens the next dialogs in `dir`.
     fn remember_directory(&self, _dir: &Path) {}
+    /// Opens the dialog for `ask` beside the window, and returns where the choice will arrive:
+    /// `None` is a dialog closed without a choice, and a sender that went without answering
+    /// counts as one. A picker that answers at once, through the methods above, returns `None`
+    /// here, and the window asks those instead.
+    fn ask_apart(&self, _ask: &Ask) -> Option<Receiver<Option<PathBuf>>> {
+        None
+    }
 }
 
-/// The system file dialogs, opened in the folder of the last chosen file.
+/// Whether the system's dialogs open beside the window. On Linux a dialog is a request to a
+/// service of the desktop, answered when the person has chosen; asked on the window's own thread
+/// it freezes the window until then, and the desktop may offer to force it to quit. Windows and
+/// macOS pump the window's messages while their dialog is open (and macOS wants the main thread
+/// for it), so they keep the dialog on the window's thread.
+fn asks_apart() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// Runs `work` on a thread of its own. Its result arrives on the receiver, which sees a thread
+/// that died as a closed channel. `None` when the system gives no thread: the caller does the
+/// work itself.
+fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
+    let (sender, receiver) = channel();
+    std::thread::Builder::new()
+        .name("file dialog".to_owned())
+        .spawn(move || {
+            // A window that no longer waits has nothing to be told.
+            let _ = sender.send(work());
+        })
+        .ok()?;
+    Some(receiver)
+}
+
+/// The folder a chosen file is in, where the next dialogs open. A bare name has none.
+pub fn folder_of(chosen: &Path) -> Option<&Path> {
+    chosen.parent().filter(|dir| !dir.as_os_str().is_empty())
+}
+
+/// A system dialog ready to open, and whether it saves a file rather than picks one.
+#[derive(Debug)]
+struct Opening {
+    dialog: rfd::FileDialog,
+    saves: bool,
+}
+
+impl Opening {
+    fn open(self) -> Option<PathBuf> {
+        if self.saves {
+            self.dialog.save_file()
+        } else {
+            self.dialog.pick_file()
+        }
+    }
+}
+
+/// The system file dialogs, attached to the window and opened in the folder of the last chosen
+/// file.
 #[derive(Default)]
 pub struct NativePicker {
     dir: std::cell::RefCell<Option<PathBuf>>,
+    /// The dialog every other one starts from: nothing chosen yet, but the window it belongs to.
+    base: rfd::FileDialog,
 }
 
 impl NativePicker {
-    /// A dialog that opens in the remembered folder.
-    fn dialog(&self) -> rfd::FileDialog {
-        match self.dir.borrow().as_ref() {
-            Some(dir) => rfd::FileDialog::new().set_directory(dir),
-            None => rfd::FileDialog::new(),
+    /// Dialogs attached to `window`: the system keeps them in front of it, and a dialog opened
+    /// beside the window knows which window it is beside.
+    pub fn with_parent(window: &(impl HasWindowHandle + HasDisplayHandle)) -> Self {
+        Self {
+            base: rfd::FileDialog::new().set_parent(window),
+            ..Self::default()
         }
     }
 
-    /// Remembers the folder of a chosen file, and hands the choice back.
-    fn noted(&self, picked: Option<PathBuf>) -> Option<PathBuf> {
-        if let Some(parent) = picked.as_deref().and_then(Path::parent)
-            && !parent.as_os_str().is_empty()
-        {
-            *self.dir.borrow_mut() = Some(parent.to_path_buf());
+    /// A dialog that opens in the remembered folder.
+    fn dialog(&self) -> rfd::FileDialog {
+        match self.dir.borrow().as_ref() {
+            Some(dir) => self.base.clone().set_directory(dir),
+            None => self.base.clone(),
         }
-        picked
+    }
+
+    /// The dialog that asks for `ask`: the files it shows and the name it proposes. Built on the
+    /// window's thread, so that the one that opens it needs nothing of the picker.
+    fn opening(&self, ask: &Ask) -> Opening {
+        let dialog = self.dialog();
+        let proposing = |dialog: rfd::FileDialog, name: &str, extension: &str| {
+            dialog.set_file_name(format!("{name}.{extension}"))
+        };
+        let (dialog, saves) = match ask {
+            Ask::OpenProject => (
+                dialog.add_filter("Asciitect project", &[PROJECT_EXTENSION]),
+                false,
+            ),
+            Ask::SaveProject(name) => (
+                proposing(dialog, name, PROJECT_EXTENSION)
+                    .add_filter("Asciitect project", &[PROJECT_EXTENSION]),
+                true,
+            ),
+            Ask::SavePng(name) => (
+                proposing(dialog, name, PNG_EXTENSION).add_filter("PNG image", &[PNG_EXTENSION]),
+                true,
+            ),
+            Ask::SaveGif(name) => (
+                proposing(dialog, name, GIF_EXTENSION)
+                    .add_filter("GIF animation", &[GIF_EXTENSION]),
+                true,
+            ),
+            Ask::SaveText(name) => (
+                proposing(dialog, name, TEXT_EXTENSION).add_filter("Plain text", &[TEXT_EXTENSION]),
+                true,
+            ),
+            Ask::OpenFont => (
+                dialog.add_filter("Font", &[FONT_EXTENSION, "ttf", "otf"]),
+                false,
+            ),
+            Ask::SaveFont(name) => (
+                proposing(dialog, name, FONT_EXTENSION)
+                    .add_filter("Asciitect font", &[FONT_EXTENSION]),
+                true,
+            ),
+        };
+        Opening { dialog, saves }
     }
 }
 
@@ -71,65 +198,45 @@ impl Picker for NativePicker {
         *self.dir.borrow_mut() = Some(dir.to_path_buf());
     }
 
-    fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .set_file_name(format!("{suggested_name}.{GIF_EXTENSION}"))
-                .add_filter("GIF animation", &[GIF_EXTENSION])
-                .save_file(),
-        )
-    }
-
-    fn open_font(&self) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .add_filter("Font", &[FONT_EXTENSION, "ttf", "otf"])
-                .pick_file(),
-        )
-    }
-
-    fn save_font(&self, suggested_name: &str) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .set_file_name(format!("{suggested_name}.{FONT_EXTENSION}"))
-                .add_filter("Asciitect font", &[FONT_EXTENSION])
-                .save_file(),
-        )
-    }
-
     fn open_project(&self) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .add_filter("Asciitect project", &[PROJECT_EXTENSION])
-                .pick_file(),
-        )
+        self.opening(&Ask::OpenProject).open()
     }
 
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .set_file_name(format!("{suggested_name}.{PROJECT_EXTENSION}"))
-                .add_filter("Asciitect project", &[PROJECT_EXTENSION])
-                .save_file(),
-        )
+        self.opening(&Ask::SaveProject(suggested_name.to_owned()))
+            .open()
     }
 
     fn save_png(&self, suggested_name: &str) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .set_file_name(format!("{suggested_name}.{PNG_EXTENSION}"))
-                .add_filter("PNG image", &[PNG_EXTENSION])
-                .save_file(),
-        )
+        self.opening(&Ask::SavePng(suggested_name.to_owned()))
+            .open()
+    }
+
+    fn save_gif(&self, suggested_name: &str) -> Option<PathBuf> {
+        self.opening(&Ask::SaveGif(suggested_name.to_owned()))
+            .open()
     }
 
     fn save_text(&self, suggested_name: &str) -> Option<PathBuf> {
-        self.noted(
-            self.dialog()
-                .set_file_name(format!("{suggested_name}.{TEXT_EXTENSION}"))
-                .add_filter("Plain text", &[TEXT_EXTENSION])
-                .save_file(),
-        )
+        self.opening(&Ask::SaveText(suggested_name.to_owned()))
+            .open()
+    }
+
+    fn open_font(&self) -> Option<PathBuf> {
+        self.opening(&Ask::OpenFont).open()
+    }
+
+    fn save_font(&self, suggested_name: &str) -> Option<PathBuf> {
+        self.opening(&Ask::SaveFont(suggested_name.to_owned()))
+            .open()
+    }
+
+    fn ask_apart(&self, ask: &Ask) -> Option<Receiver<Option<PathBuf>>> {
+        if !asks_apart() {
+            return None;
+        }
+        let opening = self.opening(ask);
+        apart(move || opening.open())
     }
 }
 
@@ -200,8 +307,14 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroIsize;
+
     use super::*;
     use asciitect_io::export_png;
+    use raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
+        Win32WindowHandle, WindowHandle,
+    };
 
     #[test]
     fn a_saved_project_opens_as_the_same_document() {
@@ -324,26 +437,196 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_remembers_the_folder_of_the_last_chosen_file() {
+    fn the_picker_opens_in_the_folder_it_was_told() {
         let picker = NativePicker::default();
         assert_eq!(picker.directory(), None);
-        assert_eq!(picker.noted(None), None);
-        assert_eq!(
-            picker.directory(),
-            None,
-            "a cancelled dialog changes nothing"
-        );
-        let chosen = PathBuf::from("art").join("fire.asciitect");
-        assert_eq!(picker.noted(Some(chosen.clone())), Some(chosen.clone()));
-        assert_eq!(picker.directory().as_deref(), chosen.parent());
         picker.remember_directory(Path::new("elsewhere"));
         assert_eq!(picker.directory().as_deref(), Some(Path::new("elsewhere")));
-        let bare = PathBuf::from("bare.png");
-        assert_eq!(picker.noted(Some(bare.clone())), Some(bare));
+    }
+
+    #[test]
+    fn the_folder_of_a_chosen_file_is_the_one_it_is_in() {
+        let chosen = PathBuf::from("art").join("fire.asciitect");
+        assert_eq!(folder_of(&chosen), Some(Path::new("art")));
         assert_eq!(
-            picker.directory().as_deref(),
-            Some(Path::new("elsewhere")),
-            "a bare name has no folder"
+            folder_of(Path::new("bare.png")),
+            None,
+            "a bare name has none"
+        );
+    }
+
+    /// A window that is not one: a Win32 handle that points at nothing, enough to be a parent.
+    struct FakeWindow;
+
+    impl HasWindowHandle for FakeWindow {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            let handle = Win32WindowHandle::new(NonZeroIsize::new(1).unwrap());
+            // Safety: the handle is never used, only carried by the dialog's description.
+            Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(handle)) })
+        }
+    }
+
+    impl HasDisplayHandle for FakeWindow {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(DisplayHandle::windows())
+        }
+    }
+
+    fn every_ask() -> [Ask; 7] {
+        let name = || "art".to_owned();
+        [
+            Ask::OpenProject,
+            Ask::SaveProject(name()),
+            Ask::SavePng(name()),
+            Ask::SaveGif(name()),
+            Ask::SaveText(name()),
+            Ask::OpenFont,
+            Ask::SaveFont(name()),
+        ]
+    }
+
+    #[test]
+    fn a_native_picker_has_its_window_as_parent() {
+        let picker = NativePicker::with_parent(&FakeWindow);
+        assert!(format!("{:?}", picker.dialog()).contains("parent: Some("));
+        assert!(format!("{:?}", NativePicker::default().dialog()).contains("parent: None"));
+        for ask in every_ask() {
+            let opening = format!("{:?}", picker.opening(&ask));
+            assert!(opening.contains("parent: Some("), "{ask:?}: {opening}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_proposes_the_folder_the_name_and_the_files_it_is_about() {
+        let picker = NativePicker::default();
+        picker.remember_directory(Path::new("drawings"));
+        for (ask, saves, name, filter) in [
+            (Ask::OpenProject, false, None, "Asciitect project"),
+            (
+                Ask::SaveProject("art".into()),
+                true,
+                Some("art.asciitect"),
+                "Asciitect project",
+            ),
+            (
+                Ask::SavePng("art".into()),
+                true,
+                Some("art.png"),
+                "PNG image",
+            ),
+            (
+                Ask::SaveGif("art".into()),
+                true,
+                Some("art.gif"),
+                "GIF animation",
+            ),
+            (
+                Ask::SaveText("art".into()),
+                true,
+                Some("art.txt"),
+                "Plain text",
+            ),
+            (Ask::OpenFont, false, None, "Font"),
+            (
+                Ask::SaveFont("art".into()),
+                true,
+                Some("art.asciifont"),
+                "Asciitect font",
+            ),
+        ] {
+            let opening = picker.opening(&ask);
+            assert_eq!(opening.saves, saves, "{ask:?}");
+            let shown = format!("{opening:?}");
+            assert!(
+                shown.contains(r#"starting_directory: Some("drawings")"#),
+                "{shown}"
+            );
+            assert!(shown.contains(&format!("file_name: {name:?}")), "{shown}");
+            assert!(shown.contains(&format!("name: {filter:?}")), "{shown}");
+        }
+    }
+
+    /// Answers each question with the method that was called and the name it was given.
+    struct Echo;
+
+    impl Echo {
+        fn says(method: &str, name: &str) -> Option<PathBuf> {
+            Some(PathBuf::from(format!("{method} {name}")))
+        }
+    }
+
+    impl Picker for Echo {
+        fn open_project(&self) -> Option<PathBuf> {
+            Echo::says("open_project", "")
+        }
+        fn save_project(&self, name: &str) -> Option<PathBuf> {
+            Echo::says("save_project", name)
+        }
+        fn save_png(&self, name: &str) -> Option<PathBuf> {
+            Echo::says("save_png", name)
+        }
+        fn save_gif(&self, name: &str) -> Option<PathBuf> {
+            Echo::says("save_gif", name)
+        }
+        fn save_text(&self, name: &str) -> Option<PathBuf> {
+            Echo::says("save_text", name)
+        }
+        fn open_font(&self) -> Option<PathBuf> {
+            Echo::says("open_font", "")
+        }
+        fn save_font(&self, name: &str) -> Option<PathBuf> {
+            Echo::says("save_font", name)
+        }
+    }
+
+    #[test]
+    fn a_question_is_put_to_the_method_that_answers_it() {
+        let answers: Vec<_> = every_ask()
+            .iter()
+            .map(|ask| answer_now(&Echo, ask).unwrap())
+            .collect();
+        assert_eq!(
+            answers,
+            [
+                "open_project ",
+                "save_project art",
+                "save_png art",
+                "save_gif art",
+                "save_text art",
+                "open_font ",
+                "save_font art",
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn work_done_apart_answers_through_a_channel() {
+        let receiver = apart(|| Some(PathBuf::from("art"))).unwrap();
+        assert_eq!(receiver.recv().unwrap(), Some(PathBuf::from("art")));
+    }
+
+    #[test]
+    fn work_done_apart_that_dies_never_answers() {
+        let receiver = apart::<Option<PathBuf>>(|| panic!("the thread of a dialog died")).unwrap();
+        assert!(receiver.recv().is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_native_picker_asks_apart_on_linux() {
+        assert!(asks_apart());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn the_native_picker_answers_at_once_elsewhere() {
+        assert!(!asks_apart());
+        // Nothing opens: the window gets no receiver, and asks the dialog itself.
+        assert!(
+            NativePicker::default()
+                .ask_apart(&Ask::OpenProject)
+                .is_none()
         );
     }
 }
