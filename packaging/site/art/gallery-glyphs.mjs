@@ -261,7 +261,8 @@ const MOON_SMALL = art(String.raw`
  * A ringed planet turning once, lit from the upper left. Only the density of the characters
  * shades it: . - ~ for the seas, . : + x * for the lands, the night side lit by its cities.
  * The edges of the ring and the rim are drawn as lines of characters that follow the curve.
- * A moon goes round it, in front and then behind; the ring's dust drifts. 48 frames.
+ * A moon goes round it, in front and then behind; the ring's dust drifts and a single star
+ * twinkles. 48 frames.
  */
 export function planet(font) {
   const F = 48;
@@ -276,7 +277,13 @@ export function planet(font) {
     return v.map((c) => c / n);
   })();
   const tilt = 0.35;
-  const stars = Array.from({ length: 90 }, () => ({ x: Math.floor(r() * W), y: Math.floor(r() * H), p: Math.floor(r() * F), big: r() < 0.15 }));
+  const stars = Array.from({ length: 90 }, () => {
+    const [x, y] = [Math.floor(r() * W), Math.floor(r() * H)];
+    r(); // a third draw per star, so that the sky keeps the stars it was laid out with
+    return { x, y, big: r() < 0.15 };
+  });
+  // The one star that twinkles, high on the right, where neither the ring nor the moon pass.
+  const twinkler = { x: 52, y: 4 };
   const seaRamp = [['.', '#123e6b'], ['-', '#1a5591'], ['-', '#1f6feb'], ['~', '#388bfd'], ['~', '#79c0ff']];
   const landRamp = [['.', '#2d5a27'], [':', '#3f7d33'], ['+', '#56a33f'], ['x', '#8cc152'], ['*', '#c3d977']];
   const iceRamp = [['.', '#484f58'], [':', '#8b949e'], ['+', '#c9d1d9'], ['*', '#ffffff']];
@@ -293,9 +300,17 @@ export function planet(font) {
   for (let f = 0; f < F; f++) {
     const spin = (TAU * f) / F;
     const space = new Canvas(W, H, BG);
-    for (const s of stars) {
-      const t = (f + s.p) % 24;
-      space.set(s.x, s.y, t === 0 ? '*' : s.big ? '+' : '.', t === 0 ? '#ffffff' : s.big ? '#8b949e' : '#484f58');
+    for (const s of stars) space.set(s.x, s.y, s.big ? '+' : '.', s.big ? '#8b949e' : '#484f58');
+    // Twice per turn the twinkler brightens, flashes with four rays, and fades back.
+    const t = f % 24;
+    const flash = t === 1 || t === 2;
+    space.set(twinkler.x, twinkler.y, flash ? '*' : '+', flash ? '#ffffff' : t === 0 || t === 3 ? '#c9d1d9' : '#8b949e');
+    if (flash) {
+      const ray = t === 1 ? '#8b949e' : '#484f58';
+      space.set(twinkler.x - 1, twinkler.y, '-', ray);
+      space.set(twinkler.x + 1, twinkler.y, '-', ray);
+      space.set(twinkler.x, twinkler.y - 1, '|', ray);
+      space.set(twinkler.x, twinkler.y + 1, '|', ray);
     }
     // A shooting star once per turn, high on the left.
     if (f >= 30 && f < 36) {
