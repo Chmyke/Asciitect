@@ -1,4 +1,4 @@
-# Builds packaging/THIRD-PARTY-NOTICES.txt from what the Windows program and the browser build embed.
+# Builds packaging/THIRD-PARTY-NOTICES.txt from what the Windows program, the Linux programs and the browser build embed.
 # With -Check, writes nothing and fails when the committed file is out of date.
 param([switch]$Check)
 $ErrorActionPreference = 'Stop'
@@ -145,10 +145,10 @@ foreach ($case in $cases) {
 }
 Push-Location $root
 try {
-    # One list for the two programs that are published: a crate built into either is credited.
+    # One list for the programs that are published: a crate built into any of them is credited.
     $packages = @{}
     $visited = New-Object 'System.Collections.Generic.HashSet[string]'
-    foreach ($platform in 'x86_64-pc-windows-msvc', 'wasm32-unknown-unknown') {
+    foreach ($platform in 'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu', 'wasm32-unknown-unknown') {
         $metadata = cargo metadata --locked --format-version 1 --filter-platform $platform | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect dependency licenses' }
         # What cargo builds for this platform without the dev-dependencies. cargo metadata alone is not
@@ -186,7 +186,7 @@ try {
     [void]$text.Append("  Marcel Sondaar. Public domain. https://github.com/dhepper/font8x8`n")
     [void]$text.Append("- Default palette: Resurrect 64 by Kerrie Lake. Free to use.`n")
     [void]$text.Append("  https://lospec.com/palette-list/resurrect-64`n`n")
-    [void]$text.Append("Rust crates built into the Windows program or into the browser build`n")
+    [void]$text.Append("Rust crates built into the Windows program, the Linux programs or the browser build`n")
     # Ordinal order, so the file does not depend on the culture of the machine.
     $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($p in @($visited | ForEach-Object { $packages[$_] } | Where-Object { $_.source })) {
