@@ -46,6 +46,8 @@ rouge, je préfère un V rouge, ou un A orange ». Le but est quelque chose de t
 | Disposition de l'atelier | Celle de la maquette, mais l'aperçu se fait **sur le vrai dessin** : réglages dans un panneau collé à gauche, nuance et remplacements dans un panneau collé à droite, Cancel et Apply en bas (2026-10-17, question à choix, après sa règle d'aperçu en direct des polices) | [Mickaël] |
 | Forme et ton | Un curseur « Détail ↔ Texture » | [Mickaël] |
 | Bandes dans les dégradés | Trame entre cases réglable, plus variantes tirées par la graine | [Mickaël] |
+| Image trop grande pour le fichier | Réduite à l'import, proportions gardées, avec un message ; le fichier d'origine n'est pas touché (2026-10-17, question à choix) | [Mickaël] |
+| Couleurs à l'annulation | Annuler une conversion retire aussi les couleurs qu'elle a ajoutées à la palette (2026-10-17, question à choix) | [Mickaël] |
 | Cadrage | Par la référence : on la place et l'agrandit sur le dessin, puis « Convert reference » convertit ce qui est sous le dessin. Pas d'outil de cadrage dans l'atelier | [Mickaël] |
 
 ## 3. Buts, non-buts, anti-buts
@@ -105,7 +107,9 @@ base64 dans un bloc à part, quel que soit son format d'origine : le fichier res
 seul format à relire, et la règle « écrire puis relire redonne exactement le même document »
 tient. La version du format augmente ; un ancien fichier s'ouvre sans référence. Une image très
 grande alourdit le fichier et les copies de secours. [constructeur] Fixer une taille maximale
-claire (un message, rien d'écrasé), cohérente avec la limite de 16 Mio des polices.
+claire (un message, rien d'écrasé), cohérente avec la limite de 16 Mio des polices. [Mickaël,
+2026-10-17] Une image qui dépasse est **réduite** à l'import, avec un message, plutôt que
+refusée.
 
 ## 5. L'atelier de conversion
 
@@ -211,7 +215,8 @@ règle désigne l'entrée de la palette.
 
 - Le résultat devient des cases ordinaires sur un **nouveau calque** nommé d'après l'image. Les
   nouvelles couleurs entrent dans la palette.
-- Le tout forme **une seule étape d'annulation**.
+- Le tout forme **une seule étape d'annulation**, couleurs comprises : annuler retire le calque
+  et les couleurs ajoutées [Mickaël, 2026-10-17].
 - Cancel ne change rien au document.
 - L'atelier ne se rouvre pas sur une conversion appliquée : on reconvertit, à partir de la
   référence si on l'a gardée.
