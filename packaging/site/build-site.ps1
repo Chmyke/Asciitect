@@ -1,12 +1,13 @@
 # Fills <Site>/asciitect/ from Asciitect's own outputs. One command; exit code 1 on any failure.
 #   build-site.ps1 -Site <path of the site repository>
 # It builds the installer (build-installer.ps1 refuses unless "verify.ps1 -Installer" approved
-# the release program on this very commit, HEAD), the browser folder, the films and the artwork.
+# the release program on this very commit, HEAD), the browser folder, the films, the artwork
+# and a capture of the online application (capture-online.mjs, in Edge).
 # Then, under <Site>/asciitect/:
 #   downloads/  Asciitect-Setup-<version>.exe and SHA256.txt (copied byte for byte; any older
 #               Asciitect-Setup-*.exe is removed)
 #   app/        a mirror of packaging/out/web (extra files removed)
-#   assets/     the films and the artwork
+#   assets/     the films, the artwork and online.png (the online application, filmed in Edge)
 # and stamps <Site>/asciitect/index.html (version, size, hash, download link) with stamp.mjs.
 # While that page does not exist yet, the files are copied and the stamping is skipped.
 # The site repository must have no change in tracked files outside asciitect/; nothing is
@@ -48,6 +49,10 @@ try {
     $art = Join-Path $work 'art'
     Invoke-Step 'Films' (Join-Path $PSScriptRoot 'film.ps1') @('-Out', $films)
     Invoke-Step 'Artwork' (Join-Path $PSScriptRoot 'render-art.ps1') @('-Out', $art)
+    # The online application as a visitor sees it, opened on the campfire drawing.
+    Write-Output '== Online capture'
+    node (Join-Path $PSScriptRoot 'capture-online.mjs') (Join-Path $root 'packaging/out/web') (Join-Path $PSScriptRoot 'art/campfire.asciitect') (Join-Path $art 'online.png')
+    if ($LASTEXITCODE -ne 0) { throw "Online capture failed (exit code $LASTEXITCODE)." }
 
     # The installer must be the one of this version, and SHA256.txt must tell its hash.
     $out = Join-Path $root 'packaging/out'
