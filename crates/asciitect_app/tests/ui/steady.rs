@@ -299,6 +299,21 @@ fn drawing_moves_nothing() {
 }
 
 #[test]
+fn adding_a_second_frame_moves_nothing() {
+    let mut window = window();
+    assert!(window.get_by_label("Play").accesskit_node().is_disabled());
+    let found = change_moves(&mut window, |window| {
+        window
+            .get_by_role_and_label(Role::Button, "Add frame")
+            .click();
+        window.run();
+    });
+    // Play is the same button, greyed before and ready now, in the same place.
+    assert!(!window.get_by_label("Play").accesskit_node().is_disabled());
+    assert_still(&found);
+}
+
+#[test]
 fn playing_moves_nothing() {
     let mut window = window();
     window

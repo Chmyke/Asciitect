@@ -1,8 +1,9 @@
 use crate::common::*;
+use asciitect_app::view::MIN_ZOOM;
 use asciitect_app::{App, dialogs::Dialog, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton, ViewportEvent, ViewportId};
+use eframe::egui::{Event, Key, PointerButton, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 
@@ -155,4 +156,51 @@ fn the_apply_button_places_a_floating_paste() {
     assert!(!window.state().editor.session.has_floating_selection());
     assert_eq!(char_at(&window, 2, 1), Some('#'));
     assert_eq!(painted(&window), 2);
+}
+
+/// Copies the painted cell (1, 1) and zooms right out, so the image has a margin around it.
+fn copy_a_cell_and_leave_a_margin(window: &mut Window) {
+    click(window, 1, 1);
+    window.state_mut().editor.session.tool = Tool::Select;
+    click(window, 1, 1);
+    window.state_mut().perform(Action::Copy);
+    window.state_mut().editor.view.zoom = MIN_ZOOM;
+    window.run();
+}
+
+#[test]
+fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
+    let mut window = window();
+    copy_a_cell_and_leave_a_margin(&mut window);
+    let (cols, rows) = {
+        let doc = window.state().editor.session.doc();
+        (doc.cols() as i32, doc.rows() as i32)
+    };
+    // Above and left of the image, then below and right of it.
+    let corners = [
+        (cell_rect(&window, 0, 0).min - vec2(20.0, 20.0), (0, 0)),
+        (
+            cell_rect(&window, cols - 1, rows - 1).max + vec2(20.0, 20.0),
+            (cols - 1, rows - 1),
+        ),
+    ];
+    for (pointer, expected) in corners {
+        send(&mut window, [Event::PointerMoved(pointer)]);
+        let (x, y) = window
+            .state()
+            .editor
+            .hover
+            .expect("the pointer is over the canvas");
+        assert!(
+            x < 0 || y < 0 || x >= cols || y >= rows,
+            "the pointer is in the margin, over the cell ({x}, {y})"
+        );
+        send(&mut window, [Event::Paste("x".into())]);
+        let outline = window.state().editor.session.selection_outline();
+        let outline = outline.expect("the paste floats");
+        assert_eq!((outline.x, outline.y), expected);
+        window.key_press(Key::Escape);
+        window.run();
+        assert!(!window.state().editor.session.has_floating_selection());
+    }
 }

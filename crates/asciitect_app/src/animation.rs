@@ -89,7 +89,15 @@ impl AnimationPanel {
             } else {
                 "Play"
             };
-            if widgets::steady_button(ui, label, &["Play", "Pause"]).clicked() {
+            // One frame has nothing to play, and playing it would freeze the canvas for good:
+            // the button stays in its place, greyed, until a second frame comes.
+            let playable = editor.session.doc().frames().len() > 1;
+            let play = ui
+                .add_enabled_ui(playable, |ui| {
+                    widgets::steady_button(ui, label, &["Play", "Pause"])
+                })
+                .inner;
+            if play.clicked() {
                 if self.playback.is_playing() {
                     self.playback.stop();
                 } else {

@@ -303,9 +303,13 @@ impl App {
             Action::Cut => session.cut(),
             Action::Copy => session.copy(),
             Action::Paste => {
-                // Under the pointer, else where the selection is, else the top-left corner.
+                // Under the pointer, brought back into the image when it is in the margin (the
+                // paste would float out of sight there); else where the selection is, else the
+                // top-left corner.
+                let (cols, rows) = (session.doc().cols() as i32, session.doc().rows() as i32);
                 let at = editor
                     .hover
+                    .map(|(x, y)| (x.clamp(0, cols - 1), y.clamp(0, rows - 1)))
                     .or_else(|| {
                         session
                             .selection()

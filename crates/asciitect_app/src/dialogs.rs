@@ -524,6 +524,7 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
         });
     ui.separator();
     ui.heading("Credits");
+    ui.label(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
     ui.label(DEFAULT_FONT_CREDIT);
     ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
@@ -636,6 +637,19 @@ mod tests {
                 },
                 dialog,
             )
+    }
+
+    #[test]
+    fn the_credits_tell_the_version() {
+        let page = Harness::builder()
+            .with_size(egui::vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui, dialog: &mut Dialog| {
+                    show(ui.ctx(), dialog);
+                },
+                Dialog::Help,
+            );
+        page.get_by_label(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
     }
 
     fn gif<'a>(page: &'a Harness<'static, Dialog>) -> &'a GifExportDialog {

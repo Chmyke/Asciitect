@@ -2,7 +2,7 @@ use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -138,6 +138,22 @@ fn frame(w: &Window) -> usize {
 fn press(w: &mut Window, label: &str) {
     w.get_by_label(label).click();
     w.run();
+}
+
+#[test]
+fn play_is_greyed_with_one_frame_and_the_canvas_stays_editable() {
+    let mut w = window();
+    assert_eq!(w.state().editor.session.doc().frames().len(), 1);
+    assert!(w.get_by_label("Play").accesskit_node().is_disabled());
+    // A click on the greyed button starts nothing: the canvas keeps taking the pencil.
+    w.get_by_label("Play").click();
+    w.run();
+    assert!(!w.state().panels.animation.playback.is_playing());
+    click(&mut w, 1, 1);
+    assert_eq!(painted(&w), 1);
+    // A second frame gives the button back.
+    press(&mut w, "Add frame");
+    assert!(!w.get_by_label("Play").accesskit_node().is_disabled());
 }
 
 #[test]

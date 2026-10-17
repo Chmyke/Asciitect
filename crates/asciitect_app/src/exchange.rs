@@ -34,16 +34,57 @@ pub fn file_name_problem(name: &str) -> Option<&'static str> {
         Some(NO_NAME)
     } else if stem.contains(FORBIDDEN) {
         Some(FORBIDDEN_IN_NAME)
+    } else if reserved_on_windows(stem) {
+        Some(RESERVED_ON_WINDOWS)
     } else {
         None
     }
 }
 
+/// Whether Windows keeps `stem` for one of its devices: CON, PRN, AUX, NUL, COM0 to COM9 and
+/// LPT0 to LPT9, the last two with the superscript digits too, in any letter case. Windows
+/// reads the part before the first dot, without the spaces that end it, so `aux.v2` and `nul `
+/// are as lost as `AUX`. A file travels from any system to Windows, so every platform refuses
+/// these names.
+pub fn reserved_on_windows(stem: &str) -> bool {
+    let base = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ');
+    DEVICES
+        .iter()
+        .any(|device| base.eq_ignore_ascii_case(device))
+        || numbered_device(base)
+}
+
+/// The devices that have no number.
+const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+
+/// The devices that come with a number, from 0 to 9.
+const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
+
+/// Whether `base` is one of `NUMBERED_DEVICES` followed by one digit, `¹` `²` `³` included.
+fn numbered_device(base: &str) -> bool {
+    let Some((name, number)) = base.split_at_checked(3) else {
+        return false;
+    };
+    let mut digits = number.chars();
+    let one_digit = matches!(digits.next(), Some('0'..='9' | '¹' | '²' | '³'));
+    one_digit
+        && digits.next().is_none()
+        && NUMBERED_DEVICES
+            .iter()
+            .any(|device| name.eq_ignore_ascii_case(device))
+}
+
 const NO_NAME: &str = "Enter a name.";
 const FORBIDDEN_IN_NAME: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
+/// Also the reason the font library gives for a font name Windows keeps.
+pub(crate) const RESERVED_ON_WINDOWS: &str = "This name is reserved by Windows: choose another.";
 
 /// Every reason `file_name_problem` gives: the window that shows one keeps the room for any.
-pub const FILE_NAME_PROBLEMS: [&str; 2] = [NO_NAME, FORBIDDEN_IN_NAME];
+pub const FILE_NAME_PROBLEMS: [&str; 3] = [NO_NAME, FORBIDDEN_IN_NAME, RESERVED_ON_WINDOWS];
 
 /// What a person typed as the name of a drawing, without the spaces around it and without any
 /// trailing `.asciitect` (in any letter case), which the download adds itself: the name a
@@ -172,6 +213,38 @@ mod tests {
         ] {
             assert_eq!(file_name_problem(fine), None, "{fine}");
         }
+    }
+
+    #[test]
+    fn reserved_windows_names_are_refused() {
+        for reserved in [
+            "CON", "con", "Nul", "COM1", "lpt9", "COM¹", "aux.v2", "nul ", "COM0", "prn.txt",
+            "LPT³",
+        ] {
+            assert!(reserved_on_windows(reserved), "{reserved:?}");
+            assert_eq!(
+                file_name_problem(reserved),
+                Some(RESERVED_ON_WINDOWS),
+                "{reserved:?}"
+            );
+        }
+        for fine in [
+            "CONSOLE",
+            "com10",
+            "NULL",
+            "Common",
+            "console.txt",
+            "co",
+            "COM",
+        ] {
+            assert!(!reserved_on_windows(fine), "{fine:?}");
+            assert_eq!(file_name_problem(fine), None, "{fine:?}");
+        }
+        assert!(FILE_NAME_PROBLEMS.contains(&RESERVED_ON_WINDOWS));
+        assert_eq!(
+            RESERVED_ON_WINDOWS,
+            "This name is reserved by Windows: choose another."
+        );
     }
 
     #[test]

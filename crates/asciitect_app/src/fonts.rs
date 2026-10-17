@@ -611,6 +611,10 @@ fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(
             "Use a short font name with letters, numbers, spaces, dashes or underscores.".into(),
         );
     }
+    // The font file is named after the font, and a file can travel to Windows.
+    if crate::exchange::reserved_on_windows(name) {
+        return Err(crate::exchange::RESERVED_ON_WINDOWS.into());
+    }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let text = asciitect_io::write_font_file(font);
     // Keep earlier variants. Reserving the name also handles simultaneous windows.
@@ -684,6 +688,23 @@ mod tests {
             Err("Choose a different name for this font.".into())
         );
         assert!(save_library_font(dir.path(), "Other", &font).is_ok());
+    }
+
+    #[test]
+    fn a_reserved_font_name_is_refused_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let font = asciitect_io::default_font();
+        // Windows cannot create a file under these names; `COM¹` passes the letters-and-numbers
+        // rule, since `¹` is a digit for `char::is_alphanumeric`.
+        for reserved in ["CON", "nul", " Aux ", "LPT3", "COM¹"] {
+            assert_eq!(
+                save_library_font(dir.path(), reserved, &font),
+                Err(crate::exchange::RESERVED_ON_WINDOWS.into()),
+                "{reserved:?}"
+            );
+        }
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        assert!(save_library_font(dir.path(), "Console", &font).is_ok());
     }
 
     #[test]
