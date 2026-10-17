@@ -73,6 +73,10 @@ section 3 de la spec principale). Les tags présents dans les
 fichiers restent valides après modification de la séquence et sont restaurés par undo.
 Pas de nouvelle dépendance ni de modification du format de projet.
 
+La timeline a été refaite le 2026-10-17 : icônes, colonne des calques, grille de points,
+clic droit, glisser-déposer, plusieurs images à la fois, pelure réglable. Voir
+`docs/superpowers/specs/2026-10-17-timeline-ergonomie-design.md`.
+
 ## Vérification de l'Atelier
 
 Tests de contrats avant correction, scénarios egui pour les gestes, références de rendu,

@@ -749,3 +749,16 @@ fn a_drop_outside_the_grid_changes_nothing() {
     drag_to(&mut w, from, to);
     assert_eq!(w.state().editor.session.doc(), &before);
 }
+
+#[test]
+fn the_help_lists_the_timeline_gestures() {
+    let mut w = window();
+    w.state_mut()
+        .perform(asciitect_app::shortcuts::Action::Help);
+    w.run();
+    for (what, how) in asciitect_app::animation::GESTURES {
+        assert!(w.query_by_label(what).is_some(), "{what}");
+        assert!(w.query_by_label(how).is_some(), "{how}");
+    }
+    assert!(w.query_by_label("Double-click its name").is_some());
+}

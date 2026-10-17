@@ -901,3 +901,122 @@ fn starting_and_ending_a_shared_swatch_edit_moves_nothing() {
         assert_still(&found);
     }
 }
+
+/// A window at `size` with three frames and three layers, the second frame current.
+fn three_by_three(size: eframe::egui::Vec2) -> Window {
+    let mut window = window_at(size);
+    let session = &mut window.state_mut().editor.session;
+    session.insert_frame(false);
+    session.insert_frame(false);
+    session.insert_layer();
+    session.insert_layer();
+    session.set_frame(1);
+    window.run();
+    window
+}
+
+#[test]
+fn toggling_loop_and_onion_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        for label in ["Loop playback", "Onion skin", "Onion skin", "Loop playback"] {
+            let found = change_moves(&mut window, |window| {
+                window.get_by_label(label).click();
+                window.run();
+            });
+            assert!(found.is_empty(), "{label} at {size:?}:\n{}", found.join("\n"));
+        }
+    }
+}
+
+#[test]
+fn opening_the_onion_settings_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let found = change_moves_in_every_frame(
+            &mut window,
+            |window| window.get_by_label("Onion skin settings").click(),
+            |window| {
+                window.run();
+            },
+        );
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+        assert!(window.query_by_label("Onion frames before").is_some());
+    }
+}
+
+#[test]
+fn picking_frames_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label("Frame 1").click();
+            window.run();
+            window
+                .get_by_label("Frame 3")
+                .click_modifiers(Modifiers::SHIFT);
+            window.run();
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+    }
+}
+
+#[test]
+fn a_greyed_button_turning_active_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        window.get_by_label("Frame 1").click();
+        window.run();
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label("Frame 2").click();
+            window.run();
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+    }
+}
+
+#[test]
+fn a_drag_in_progress_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let from = window.get_by_label("Frame 1").rect().center();
+        let to = window.get_by_label("Frame 3").rect().center();
+        let found = change_moves(&mut window, |window| {
+            let mut events = vec![
+                Event::PointerMoved(from),
+                button(from, PointerButton::Primary, true),
+            ];
+            for step in 1..=6 {
+                events.push(Event::PointerMoved(from + (to - from) * (step as f32 / 6.0)));
+            }
+            send(window, events);
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+        send(&mut window, [button(to, PointerButton::Primary, false)]);
+    }
+}
+
+#[test]
+fn hovering_the_timeline_moves_nothing() {
+    let mut window = three_by_three(USUAL_SIZE);
+    window.get_by_label("Animation").click();
+    window.run();
+    assert_still(&hover_moves(&mut window));
+}
+
+#[test]
+fn a_huge_duration_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .state_mut()
+                .editor
+                .session
+                .set_frame_duration(4_000_000_000);
+            window.run();
+        });
+        assert_still(&found);
+        assert!(window.query_by_label("< 0.01 fps").is_some());
+    }
+}

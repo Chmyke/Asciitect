@@ -3,7 +3,7 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Popup, PopupCloseBehavior, RectAlign, RichText, Sense, Ui, WidgetInfo, vec2,
+    self, Popup, PopupCloseBehavior, RectAlign, RichText, Sense, Ui, UiBuilder, WidgetInfo, vec2,
 };
 
 use super::selection::FrameSelection;
@@ -180,21 +180,24 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
     let mut ms = editor.session.doc().frames()[editor.session.frame()].duration_ms;
     // As wide as the longest duration the timeline holds, shown or typed in: a longer one is
-    // cut rather than widening the field.
-    let response = ui
-        .allocate_ui_with_layout(
-            widgets::button_size(ui, &[LONGEST_DURATION]),
-            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
-            |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                ui.add(
-                    egui::DragValue::new(&mut ms)
-                        .range(1..=u32::MAX)
-                        .suffix(" ms"),
-                )
-            },
-        )
-        .inner;
+    // cut by the edges of its place rather than widening the field.
+    let (place, _) = ui.allocate_exact_size(
+        widgets::button_size(ui, &[LONGEST_DURATION]),
+        Sense::hover(),
+    );
+    let mut field = ui.new_child(
+        UiBuilder::new()
+            .max_rect(place)
+            .layout(egui::Layout::centered_and_justified(
+                egui::Direction::LeftToRight,
+            )),
+    );
+    field.set_clip_rect(place.intersect(ui.clip_rect()));
+    let response = field.add(
+        egui::DragValue::new(&mut ms)
+            .range(1..=u32::MAX)
+            .suffix(" ms"),
+    );
     let count = picked.end() - picked.start() + 1;
     let response = if count > 1 {
         response.on_hover_text(format!("Duration of each of the {count} picked frames"))
