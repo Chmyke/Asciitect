@@ -5,7 +5,7 @@ Bundled resources
 Built-in fonts
 
 Font8x8
-The built-in 8×8 font comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.
+Font8x8 comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.
 Source: https://github.com/dhepper/font8x8
 
 Fixed 5×8
