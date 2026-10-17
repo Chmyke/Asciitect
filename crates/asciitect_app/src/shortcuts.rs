@@ -271,19 +271,29 @@ impl Keyboard {
     }
 
     /// The action bound to a key press here. Ctrl and Shift must match exactly; Alt never
-    /// matches.
+    /// matches. A bare Backspace that has no action of its own does what the Delete key does:
+    /// the key a Mac calls "delete" sends Backspace, and a Mac has no other Delete.
     pub fn resolve(self, key: Key, modifiers: Modifiers) -> Option<Action> {
         if modifiers.alt {
             return None;
         }
-        let pressed = Binding {
-            key,
-            command: modifiers.command,
-            shift: modifiers.shift,
+        let action_of = |key| {
+            let pressed = Binding {
+                key,
+                command: modifiers.command,
+                shift: modifiers.shift,
+            };
+            Action::ALL
+                .into_iter()
+                .find(|action| self.binding(*action) == Some(pressed))
         };
-        Action::ALL
-            .into_iter()
-            .find(|action| self.binding(*action) == Some(pressed))
+        action_of(key).or_else(|| {
+            if key == Key::Backspace && !modifiers.command && !modifiers.shift {
+                action_of(Key::Delete)
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -428,6 +438,48 @@ mod tests {
     }
 
     #[test]
+    fn backspace_resolves_to_delete_when_nothing_else_uses_it() {
+        for browser in [false, true] {
+            for mac in [false, true] {
+                let keyboard = Keyboard { browser, mac };
+                assert_eq!(
+                    keyboard.resolve(Key::Backspace, Modifiers::NONE),
+                    Some(Action::Delete),
+                    "{keyboard:?}"
+                );
+                // Only the bare key is the Delete key of a Mac; Ctrl+Backspace is not Delete.
+                for modifiers in [
+                    Modifiers::COMMAND,
+                    Modifiers::SHIFT,
+                    Modifiers::COMMAND | Modifiers::SHIFT,
+                    Modifiers::ALT,
+                ] {
+                    assert_eq!(
+                        keyboard.resolve(Key::Backspace, modifiers),
+                        None,
+                        "{keyboard:?} {modifiers:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn backspace_follows_a_key_of_its_own_before_it_falls_back_to_delete() {
+        assert_eq!(rebind(Action::Pencil, plain(Key::Backspace)), Ok(()));
+        assert_eq!(
+            resolve(Key::Backspace, Modifiers::NONE),
+            Some(Action::Pencil)
+        );
+        assert_eq!(resolve(Key::Delete, Modifiers::NONE), Some(Action::Delete));
+        reset_bindings();
+        assert_eq!(
+            resolve(Key::Backspace, Modifiers::NONE),
+            Some(Action::Delete)
+        );
+    }
+
+    #[test]
     fn tooltips_name_the_action_and_its_key() {
         assert_eq!(Action::Undo.tip(), "Undo · Ctrl+Z");
         assert_eq!(Action::Pencil.tip(), "Pencil · B");
@@ -457,6 +509,9 @@ mod tests {
         // Named keys of the table without a modifier.
         assert!(belongs_to_page(Key::Delete, Modifiers::NONE, false));
         assert!(belongs_to_page(Key::Escape, Modifiers::NONE, false));
+        // Backspace erases like Delete, so the browser does not also go back a page.
+        assert!(belongs_to_page(Key::Backspace, Modifiers::NONE, false));
+        assert!(!belongs_to_page(Key::Backspace, Modifiers::COMMAND, false));
         // Clipboard keys stay with the browser so that copy, cut and paste events are born.
         for key in [Key::C, Key::X, Key::V] {
             assert!(!belongs_to_page(key, Modifiers::COMMAND, true), "{key:?}");

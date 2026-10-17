@@ -170,6 +170,78 @@ fn delete_and_escape_act_on_the_selection() {
 }
 
 #[test]
+fn backspace_erases_the_selection() {
+    let mut window = window();
+    click(&mut window, 1, 1);
+    ctrl(&mut window, Key::A);
+    key(&mut window, Key::Backspace);
+    assert_eq!(painted(&window), 0);
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the selection stays, as after Delete"
+    );
+}
+
+/// Presses Tab until a widget has the focus, as a person reaches a button without the mouse.
+fn tab_to_a_widget(window: &mut Window) {
+    for _ in 0..5 {
+        key(window, Key::Tab);
+        if window.ctx.memory(|memory| memory.focused()).is_some() {
+            return;
+        }
+    }
+    panic!("five Tab presses did not focus a widget");
+}
+
+#[test]
+fn after_tab_gives_a_button_the_focus_the_shortcuts_still_work() {
+    let mut window = window();
+    tab_to_a_widget(&mut window);
+    key(&mut window, Key::G);
+    assert_eq!(tool(&window), Tool::Fill);
+    key(&mut window, Key::B);
+    assert_eq!(tool(&window), Tool::Pencil);
+}
+
+#[test]
+fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
+    let mut window = window();
+    click(&mut window, 1, 1);
+    ctrl(&mut window, Key::A);
+    send(&mut window, [Event::Copy]);
+    let target = cell_center(&window, 5, 3);
+    send(
+        &mut window,
+        [Event::PointerMoved(target), Event::Paste("x".into())],
+    );
+    assert!(window.state().editor.session.has_floating_selection());
+    tab_to_a_widget(&mut window);
+    key(&mut window, Key::Enter);
+    assert!(
+        window.state().editor.session.has_floating_selection(),
+        "Enter went to the focused button"
+    );
+}
+
+#[test]
+fn typing_in_a_layer_name_fires_no_shortcut() {
+    let mut window = window();
+    click(&mut window, 1, 1);
+    ctrl(&mut window, Key::A);
+    press(&mut window, "Rename layer");
+    window
+        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
+        .click();
+    window.run();
+    // G picks the fill, Backspace and Delete erase the selection: not while a name is typed.
+    for shortcut in [Key::G, Key::Backspace, Key::Delete] {
+        key(&mut window, shortcut);
+    }
+    assert_eq!(tool(&window), Tool::Pencil);
+    assert_eq!(painted(&window), 1);
+}
+
+#[test]
 fn the_zoom_follows_its_buttons_and_keys() {
     let mut window = window();
     let fitted = window.state().editor.view.zoom;

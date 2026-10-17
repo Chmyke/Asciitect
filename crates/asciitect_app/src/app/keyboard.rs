@@ -25,10 +25,13 @@ impl App {
     }
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
+    /// A text field takes every key. Any other widget that has the focus (a button reached by
+    /// Tab) leaves the shortcuts alone, but keeps Enter and Space: egui gives those to it.
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
-        if self.modal_open() || ctx.egui_wants_keyboard_input() {
+        if self.modal_open() || ctx.text_edit_focused() {
             return;
         }
+        let widget_has_focus = ctx.memory(|memory| memory.focused()).is_some();
         let events = ctx.input(|i| i.events.clone());
         for event in events {
             let typing = self.editor.session.accepts_text();
@@ -53,6 +56,9 @@ impl App {
                     modifiers,
                     ..
                 } => {
+                    if widget_has_focus && matches!(key, Key::Enter | Key::Space) {
+                        continue;
+                    }
                     if key == Key::Escape && self.escape_is_taken() {
                         continue;
                     }
