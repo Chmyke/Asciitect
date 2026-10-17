@@ -52,6 +52,9 @@ pub struct Editor {
     pub hover: Option<(i32, i32)>,
     /// Fit the zoom to the canvas area on the next frame.
     pub fit_pending: bool,
+    /// The right edge, in points, of a panel lying over the left of the canvas: the drawing is
+    /// fitted into what it leaves visible.
+    pub overlay_right: Option<f32>,
     /// Smooth wheel travel, in points, not yet worth a zoom step.
     pub wheel: f32,
     /// The size the open size panel would give the canvas.
@@ -74,6 +77,7 @@ impl Editor {
             saved_state,
             hover: None,
             fit_pending: true,
+            overlay_right: None,
             wheel: 0.0,
             resize_preview: None,
             handle_drag: None,
@@ -100,11 +104,13 @@ impl Editor {
 
     /// Settles every edit still in progress: a glyph stroke, a floating selection and a color
     /// being adjusted each become part of the document, so that what is saved or exported holds
-    /// all of what the person sees.
+    /// all of what the person sees. A font only tried on the drawing is not kept: only "Apply
+    /// font" keeps one.
     pub fn settle(&mut self) {
         self.session.finish_glyph_stroke();
         self.session.commit_floating();
         self.session.finish_palette_edit();
+        self.session.cancel_font_trial();
     }
 
     /// Records that the document now matches the file at `path`.
@@ -182,6 +188,19 @@ impl Default for Editor {
 mod tests {
     use super::*;
     use asciitect_core::Anchor;
+
+    #[test]
+    fn settling_gives_the_drawing_its_own_font_back_so_a_font_only_tried_is_never_saved() {
+        let mut editor = Editor::blank(4, 2).unwrap();
+        let own = editor.session.doc().font.clone();
+        editor.session.begin_font_trial();
+        let spleen = asciitect_io::builtin_fonts().last().unwrap();
+        editor.session.try_font(&spleen.font).unwrap();
+        assert_ne!(editor.session.doc().font, own);
+        editor.settle();
+        assert_eq!(editor.session.doc().font, own);
+        assert!(!editor.session.font_trial());
+    }
 
     #[test]
     fn the_shown_shape_is_the_previewed_one_while_a_panel_asks_for_it() {

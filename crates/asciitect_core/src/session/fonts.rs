@@ -206,6 +206,11 @@ impl Session {
         self.trial.as_ref().map(|trial| &trial.original)
     }
 
+    /// The drawing's own font, never one being tried on it: what is saved or exported.
+    pub fn drawing_font(&self) -> &Font {
+        self.untried_font().unwrap_or(&self.doc.font)
+    }
+
     /// Counts every reference across all layers and frames, including hidden content.
     pub fn glyph_usage(&self, id: GlyphId) -> usize {
         self.doc
@@ -701,8 +706,15 @@ mod tests {
         assert_eq!(s.doc().font.get(A).unwrap().bits(), &[true; 8]);
         assert_eq!(s.take_dirty(), Dirty::All);
         assert_eq!(s.committed_snapshot(), original);
+        assert_eq!(
+            s.drawing_font(),
+            &original.font,
+            "what is saved or exported"
+        );
         assert_eq!(s.state_id(), state);
         assert!(!s.can_undo());
+        s.cancel_font_trial();
+        assert_eq!(s.drawing_font(), &s.doc().font);
     }
 
     #[test]
@@ -763,7 +775,11 @@ mod tests {
         let state = s.state_id();
         s.finish_font_trial().unwrap();
         assert_eq!(s.doc().font, original);
-        assert_eq!(s.state_id(), state, "keeping the drawing's own font records nothing");
+        assert_eq!(
+            s.state_id(),
+            state,
+            "keeping the drawing's own font records nothing"
+        );
     }
 
     #[test]
@@ -775,7 +791,11 @@ mod tests {
         s.try_font(&tall()).unwrap();
         s.undo();
         assert!(!s.font_trial());
-        assert_eq!(s.doc().font.by_char('Z'), None, "the undo reverts the added glyph");
+        assert_eq!(
+            s.doc().font.by_char('Z'),
+            None,
+            "the undo reverts the added glyph"
+        );
         assert_eq!(s.doc().font.cell_h(), 3, "and the tried font is gone");
         s.redo();
         assert_eq!(s.doc().font, with_z);
@@ -784,7 +804,11 @@ mod tests {
         s.pointer_down(0, 0);
         s.pointer_up(0, 0);
         assert!(!s.font_trial());
-        assert_eq!(s.doc().font, with_z, "the drawn cell is recorded over the drawing's font");
+        assert_eq!(
+            s.doc().font,
+            with_z,
+            "the drawn cell is recorded over the drawing's font"
+        );
         s.undo();
         assert_eq!(s.doc().font, with_z);
     }

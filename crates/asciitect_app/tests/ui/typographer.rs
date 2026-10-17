@@ -182,10 +182,11 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     window.get_by_label("Open font…").click();
     window.run();
     assert_eq!(
-        window.state().editor.session.doc(),
-        &before,
-        "opening only previews"
+        window.state().editor.session.committed_snapshot(),
+        before,
+        "opening shows the font on the drawing and keeps nothing"
     );
+    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     window.get_by_label("Apply font").click();
     window.run();
     assert_eq!(window.state().editor.session.doc().cels(), before.cels());
@@ -405,6 +406,35 @@ fn a_built_in_font_chosen_in_the_list_gives_the_drawing_its_cells() {
     );
     let font = &window.state().editor.session.doc().font;
     assert_eq!((font.cell_w(), font.cell_h()), (12, 24));
+}
+
+/// The panel lies over the left of the window: the whole drawing is shown beside it, and stays
+/// beside it as the fonts tried change the size of its cells.
+#[test]
+fn the_whole_drawing_is_shown_beside_the_font_panel() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    let (cols, rows) = {
+        let doc = window.state().editor.session.doc();
+        (doc.cols() as i32, doc.rows() as i32)
+    };
+    for font in ["Font8x8", "Spleen 12×24", "Fixed 5×8"] {
+        window.get_by_role_and_label(Role::Button, font).click();
+        window.run();
+        let edge = window.state().editor.overlay_right.unwrap();
+        let canvas = window.get_by_label("Canvas").rect();
+        let first = cell_rect(&window, 0, 0);
+        let last = cell_rect(&window, cols - 1, rows - 1);
+        assert!(
+            first.left() >= edge,
+            "{font}: {first:?} under the panel ending at {edge}"
+        );
+        assert!(
+            last.right() <= canvas.right() && last.bottom() <= canvas.bottom(),
+            "{font}"
+        );
+    }
 }
 
 #[test]
