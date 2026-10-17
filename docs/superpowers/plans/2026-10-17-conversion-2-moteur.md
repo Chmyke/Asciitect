@@ -1,0 +1,588 @@
+# Conversion d'image, morceau 2 : le moteur — plan de réalisation
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**But :** une crate pure, `asciitect_convert`, transforme des images RGBA en cases : glyphe,
+couleur de trait, couleur de fond. Elle calcule sur la police du dessin et au pas du dessin, natif
+ou carré. Elle offre quatre méthodes (Shape, Density, Edges, Blocks), les réglages de la spec, les
+couleurs de la palette ou tirées de l'image, une trame entre cases, des variantes tirées par une
+graine, les glyphes interdits ou favoris et les règles de remplacement. Le calcul avance pas à pas,
+sans horloge ni fil ; à mêmes entrées, il donne les mêmes cases sur le bureau et dans le
+navigateur. Ce morceau n'a pas d'interface ; l'atelier (morceau 3) le branchera.
+
+**Architecture :**
+- `crates/asciitect_convert`, qui ne dépend que de `asciitect_core`. Il ne lit aucun fichier et ne
+  connaît pas egui. Il reçoit les images déjà décodées (`Source`, indépendant du `Picture` du
+  morceau 1 : les deux morceaux se construisent l'un sans l'autre).
+- Une chaîne d'étages mis en cache (recherche 8.3) : E1 échantillonnage → E2 réglages d'image
+  (OKLab) → couleurs → E4 classement (les 8 meilleurs candidats par case) → sélection et règles.
+  `Engine::set` ne refait que les étages dont une entrée a changé. La sélection est synchrone et
+  bon marché ; le reste avance par `Engine::step`, dont l'application fera un `Job`.
+- Calculs en `f32`, dans un ordre fixe, avec seulement `+ − × ÷` et `sqrt`, qui sont exacts au
+  sens IEEE sur x86_64 comme en wasm32. Les puissances et la racine cubique sont écrites à la main
+  (spec 6, déterminisme). Aucune table de hachage.
+
+**Outils :** Rust 1.98. Aucune dépendance de production. En dev : `asciitect_core` (feature
+`testing`), `asciitect_render` (rendus des tests d'aller-retour), `asciitect_io` (police VGA 8×16
+de la bibliothèque, pour la sonde).
+
+**Spec :** `docs/superpowers/specs/2026-10-17-conversion-image-design.md`, parties 5.2, 5.3, 6 et 7
+(points 1 à 6 et 9). Recherche : `research_notes/Conversion image vers ASCII/recherche.md`,
+parties 4, 8 et 9.
+
+**Branche :** `conversion-image`, worktree
+`C:\Users\micka\Desktop\Asciitect\.claude\worktrees\conversion-image`. Mêmes règles que le
+morceau 1 : ne jamais toucher au dépôt principal, ne rien pousser ni fusionner. Ce morceau ne
+touche que `crates/asciitect_convert`, `Cargo.lock` (le paquet nouveau) et ce plan.
+
+## Global Constraints
+
+- **Frontières** : `asciitect_convert` dépend de `asciitect_core` seul. Aucune entrée-sortie,
+  aucun fil, aucune horloge, aucune `HashMap`/`HashSet` (`BTreeMap`/`BTreeSet` ou vecteurs triés).
+- **Déterminisme** : pas de `powf`, `powi`, `exp`, `ln`, `cbrt`, `mul_add`, ni d'intrinsèque ;
+  `sqrt` est permis. Sommes dans un ordre fixe (pixels dans l'ordre des lignes). Tout ex aequo
+  se départage par un ordre total écrit (coût, puis rang du glyphe, puis fg, puis bg).
+- **Couleurs** : moyennes en lumière linéaire (sRGB → linéaire par table de 256), comparaisons en
+  OKLab. Une couleur générée se ramène en sRGB 8 bits par la table inverse.
+- **Pas** : la case comparée est celle de `CellGeometry::of(font, shape)` ; en carré, le masque
+  est complété de fond par `CellGeometry::glyph_pixel`, **exactement** la règle du rendu.
+- **Case vide** : une case dont la couverture moyenne (alpha × part couverte par l'image) est
+  sous 0,5 reste vide (`None`). Toute case non vide a un fond : `Cell { ink, bg: Some(_) }`.
+- **Candidats** : chaque case garde ses 8 meilleurs candidats (`TOP = 8`), plus le meilleur de
+  chaque glyphe favori. Le candidat « aplat » (pas de glyphe, fond seul) est toujours évalué. En
+  Shape, Blocks et Edges, les glyphes au masque vide ou plein (dans la case complétée) ne sont pas
+  candidats : ils doublent l'aplat.
+- **Réglages et défauts** (spec 5.2, recherche 9.3) :
+
+  | Réglage | Champ | Bornes | Défaut |
+  |---|---|---|---|
+  | Méthode | `method` | Shape, Density, Edges, Blocks | Shape |
+  | Luminosité | `brightness: i8` | −100..=100 | 0 |
+  | Contraste | `contrast: i8` | −100..=100 | 0 |
+  | Gamma (dixièmes) | `gamma: u8` | 2..=50 | 10 |
+  | Netteté | `sharpen: u8` | 0..=100 | 0 |
+  | Détail ↔ Texture | `texture: u8` | 0..=100 | 50 |
+  | Couleurs | `colours` | `Drawing`, `FromImage(n)` avec n de 2 à 64 | `FromImage(16)` |
+  | Trame | `dither: u8` | 0..=100 | 0 |
+  | Variantes | `variants: u8` | 0..=100 | 0 |
+  | Seuil des contours | `edge_threshold: u8` | 0..=100 | 30 |
+  | Graine | `seed: u32` | tout | 0 |
+
+- **Cadenas** : par section, comme la maquette : Method (méthode et seuil des contours), Image
+  (luminosité, contraste, gamma, netteté, détail ↔ texture), Colours, Dither (trame et
+  variantes). Le dé tire les sections non verrouillées.
+- **« From image »** : au plus n couleurs, rangées par clarté OKLab croissante ; une règle désigne
+  une couleur par ce rang. À la sortie, seules les couleurs **utilisées** et **absentes** de la
+  palette du dessin s'ajoutent, dans cet ordre : jamais plus de n entrées (spec 7, point 6).
+- **Unités de coût** : calibrées par la sonde (tâche 4) pour qu'un million d'unités prenne
+  environ 8,5 ms sur le bureau, comme le reste du projet (`work.rs`). `STEP_UNITS = 600_000` :
+  un pas s'arrête dès qu'il l'atteint, donc un pas coûte au plus `STEP_UNITS` plus le coût d'une
+  seule case.
+- Code et commentaires en anglais (`//! ROLE:`, `WHY:`), documentation en français. Cargo
+  depuis l'outil PowerShell seulement. Un commit par tâche, terminé par
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `cargo fmt --all` et
+  `cargo clippy --workspace --all-targets -- -D warnings` propres à chaque commit.
+
+## Review Focus
+
+1. **Une image entièrement transparente, ou plus petite qu'une case** : aucune case, aucune
+   couleur, aucune division par zéro, aucune panique. Tâches 2 et 5.
+2. **Une police dont aucun glyphe n'est utilisable** (tous vides ou pleins) ou **sans glyphe de
+   bloc** pour Blocks : le résultat n'a que des aplats ; `has_blocks()` le dit. Tâches 3 et 5.
+3. **Une palette du dessin d'une seule couleur, ou de milliers** : la liste courte de couleurs
+   d'une case reste correcte ; le temps reste borné (la sonde mesure 1 000 couleurs). Tâches 3
+   et 4.
+4. **Une case de couleur unie au milieu d'un dégradé** (le piège des aplats et des bandes) :
+   les tests de la tâche 3 et de la tâche 6 le fixent.
+5. **Un GIF de nombreuses images avec « From image »** : une seule palette pour toutes les
+   images, et une case identique dans deux images reçoit la même nuance. Tâches 5 et 8.
+
+---
+
+### Tâche 1 : la crate, les maths déterministes et l'échantillonnage
+
+**Files:**
+- Create: `crates/asciitect_convert/Cargo.toml`, `src/lib.rs`, `src/math.rs`, `src/sample.rs`
+- Modify: `Cargo.lock` (le paquet nouveau)
+- Test: modules `tests` de `math.rs` et `sample.rs`
+
+**Interfaces:**
+- Produces :
+  ```rust
+  // math.rs (pub(crate) sauf mention)
+  pub fn srgb_to_linear(v: u8) -> f32;               // table de 256, construite avec `pow`
+  pub fn linear_to_srgb(v: f32) -> u8;               // inverse exacte sur la table (recherche dichotomique des milieux)
+  pub fn pow(x: f32, y: f32) -> f32;                 // x ≥ 0 ; exp2(y·log2 x) écrits à la main
+  pub fn cbrt(x: f32) -> f32;                        // signe gardé ; estimation par les bits puis Newton
+  pub fn to_oklab(linear: [f32; 3]) -> [f32; 3];
+  pub fn from_oklab(lab: [f32; 3]) -> [f32; 3];      // vers linéaire, non borné
+  // sample.rs
+  #[derive(Clone)] pub struct Source { pub width: u32, pub height: u32, pub rgba: std::sync::Arc<[u8]> }
+  /// Where a source lies over the drawing, in drawing pixels.
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Area { pub x: i32, pub y: i32, pub width: u32, pub height: u32 }
+  pub(crate) struct Samples { pub cols: u32, pub rows: u32, pub cell_w: u32, pub cell_h: u32,
+      /// Straight linear RGB per drawing pixel, row-major over the whole drawing.
+      pub linear: Vec<[f32; 3]>, pub alpha: Vec<f32> }
+  pub(crate) fn sample(source: &Source, area: Area, cols: u32, rows: u32, cell_w: u32, cell_h: u32) -> Samples;
+  ```
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `math.rs` : `pow_matches_the_standard_library` (x de 0 à 1 par 1/1000, y ∈ {0,1 ; 0,4167 ;
+    1 ; 2,4 ; 5} : écart ≤ 2e-6 en relatif, `pow(0, y) == 0`) ;
+    `cbrt_matches_the_standard_library` (−8 à 8, écart ≤ 1e-6 relatif) ;
+    `srgb_round_trips_exactly` (`linear_to_srgb(srgb_to_linear(v)) == v` pour les 256 valeurs) ;
+    `oklab_matches_the_reference_values` (blanc → (1, 0, 0) à 1e-4 ; les valeurs publiées
+    d'Ottosson pour le rouge, le vert et le bleu sRGB purs à 1e-3) ;
+    `oklab_round_trips` (`from_oklab(to_oklab(c))` à 1e-5 sur 1 000 couleurs).
+  - `sample.rs` : `a_one_to_one_area_copies_the_pixels` (source 16×16, aire (0, 0, 16, 16),
+    2×1 cases de 8×16 → linéaire égal à `srgb_to_linear` de chaque pixel, à 1 ulp) ;
+    `pixels_outside_the_picture_are_transparent` (aire décalée de (8, 0)) ;
+    `a_halved_picture_averages_four_pixels_in_linear_light` ;
+    `a_transparent_pixel_does_not_tint_its_neighbours` (moyenne pondérée par alpha) ;
+    `an_area_of_any_size_or_place_never_panics` (aires de largeur 1, très grandes, négatives).
+
+- [ ] **Step 2 : lancer et voir échouer** — `cargo test -p asciitect_convert`.
+
+- [ ] **Step 3 : écrire la crate**
+  - `Cargo.toml` : `[dependencies] asciitect_core = { path = "../asciitect_core" }` ; dev :
+    `asciitect_core` (feature `testing`), `asciitect_render`, `asciitect_io`.
+  - `log2` : mantisse et exposant tirés des bits (`to_bits`), polynôme sur [1, 2) ; `exp2` :
+    partie entière par les bits, polynôme sur [0, 1). Degrés choisis pour tenir 2e-6.
+  - Échantillonnage séparable, filtre « boîte » exact : pour chaque colonne du dessin, la liste
+    des colonnes de la source qu'elle recouvre avec leur poids, en entiers (`u64`) ; idem pour
+    les lignes. Couleur = Σ w·a·lin / Σ w·a ; alpha = Σ w·a / Σ w ; hors de l'image, poids nul.
+
+- [ ] **Step 4 : lancer et voir passer** — `cargo test -p asciitect_convert`.
+
+- [ ] **Step 5 : commit** — `feat(convert): a pure crate samples a picture over the drawing in linear light, with deterministic color math`
+
+---
+
+### Tâche 2 : la table des glyphes et les réglages d'image (E2)
+
+**Files:**
+- Create: `crates/asciitect_convert/src/glyphs.rs`, `src/adjust.rs`, `src/settings.rs`
+- Test: leurs modules `tests`
+
+**Interfaces:**
+- Consumes: tâche 1.
+- Produces :
+  ```rust
+  // glyphs.rs
+  #[derive(Clone, Debug, PartialEq, Eq)] pub struct GlyphInfo { pub id: GlyphId, pub ch: Option<char>, /** Lit pixels in the cell. */ pub ink: u32 }
+  pub(crate) struct GlyphTable { /* cell_w, cell_h, pixels, words, entries */ }
+  impl GlyphTable {
+      pub fn new(font: &Font, shape: CellShape) -> Self;   // tous les glyphes, dans l'ordre de la police
+      pub fn infos(&self) -> &[GlyphInfo];
+      pub fn bits(&self, index: usize) -> &[u64];           // masque complété, ligne par ligne
+      pub fn quarter_cover(&self, index: usize) -> [f32; 4];// part allumée de chaque quart
+      pub fn quarter_pixels(&self) -> [u32; 4];
+      pub fn is_block(&self, index: usize) -> bool;         // `ch` dans BLOCK_CHARS
+  }
+  pub const BLOCK_CHARS: &str = "█▀▄▌▐▖▗▘▙▚▛▜▝▞▟";
+  // settings.rs
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Method { Shape, Density, Edges, Blocks }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum ColourSource { Drawing, FromImage(u8) }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Settings { pub method: Method, pub brightness: i8,
+      pub contrast: i8, pub gamma: u8, pub sharpen: u8, pub texture: u8, pub colours: ColourSource,
+      pub dither: u8, pub variants: u8, pub edge_threshold: u8, pub seed: u32 }
+  impl Default for Settings  // la table des Global Constraints
+  impl Settings { /** Clamps every field to its bounds. */ pub fn clamped(self) -> Self; }
+  #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Locks { pub method: bool, pub image: bool, pub colours: bool, pub dither: bool }
+  // adjust.rs
+  pub(crate) struct Adjusted { pub lab: Vec<[f32; 3]>, pub alpha: Vec<f32> }   // même découpage que Samples
+  pub(crate) fn adjust(samples: &Samples, settings: &Settings) -> Adjusted;
+  ```
+  Quarts : colonnes `[0, cell_w/2)` et `[cell_w/2, cell_w)`, lignes de même ; ordre haut-gauche,
+  haut-droit, bas-gauche, bas-droit.
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `glyphs.rs` : `a_native_mask_is_the_glyph` ; `a_square_mask_is_padded_like_the_render`
+    (police 7×16 → case 16×16, colonnes 0 à 3 et 11 à 15 éteintes, comme
+    `CellGeometry::glyph_pixel`) ; `quarters_cover_what_they_hold` (`▀` en 8×16 →
+    `[1, 1, 0, 0]`) ; `block_glyphs_are_found_by_their_character`.
+  - `adjust.rs` : `neutral_settings_change_nothing` (L, a, b égaux à `to_oklab` des pixels) ;
+    `brightness_moves_lightness` (+100 → L + 0,5, borné à 1) ;
+    `contrast_spreads_around_the_middle` ; `gamma_brightens_above_one`
+    (gamma 20 → `L' = pow(L, 0.5)`) ; `sharpen_raises_an_edge` (un échelon gagne en écart
+    après netteté 100).
+  - `settings.rs` : `defaults_are_those_of_the_spec` ; `clamped_keeps_every_field_in_bounds`.
+
+- [ ] **Step 2 : lancer et voir échouer** — `cargo test -p asciitect_convert`.
+
+- [ ] **Step 3 : écrire les trois modules**
+  - Ordre des réglages, sur L seulement (a et b inchangés) : netteté
+    `L' = L + (sharpen/100)·1,5·(L − moyenne 3×3 de L)` (bords répétés, sur toute l'image du
+    dessin), puis luminosité `L += brightness/200`, contraste `L = 0,5 + (L − 0,5)·(1 +
+    contrast/100)`, gamma `L = pow(L, 10/gamma)`, chaque fois borné à [0, 1].
+
+- [ ] **Step 4 : lancer et voir passer**.
+
+- [ ] **Step 5 : commit** — `feat(convert): the glyph table follows the cell pitch and image settings act on OKLab lightness`
+
+---
+
+### Tâche 3 : le classement Shape, en formule fermée
+
+**Files:**
+- Create: `crates/asciitect_convert/src/colours.rs` (type `Colours`, palette du dessin,
+  recherches du plus proche), `src/rank.rs` (statistiques de case, coût, classement)
+- Create: `crates/asciitect_convert/tests/round_trip.rs`
+- Test: modules `tests` de `rank.rs`
+
+**Interfaces:**
+- Consumes: tâches 1 et 2.
+- Produces :
+  ```rust
+  // colours.rs
+  #[derive(Clone, Debug, PartialEq)] pub struct Colours { /* rgb: Vec<Rgb>, lab: Vec<[f32; 3]> */ }
+  impl Colours {
+      pub fn drawing(palette: &[Rgb]) -> Self;
+      pub fn rgb(&self) -> &[Rgb];
+      pub fn len(&self) -> usize;
+      /// The `count` entries nearest to entry `of` in OKLab, `of` first.
+      pub fn nearest_to(&self, of: u16, count: usize) -> Vec<u16>;
+  }
+  // rank.rs
+  #[derive(Clone, Copy, Debug, PartialEq)] pub struct Candidate {
+      /// `None` is the flat candidate: no glyph, background only (then `fg == bg`).
+      pub glyph: Option<GlyphId>, pub fg: u16, pub bg: u16, pub cost: f32 }
+  pub const TOP: usize = 8;
+  pub(crate) struct CellRank { pub candidates: Vec<Candidate> /* best first */, pub flat: u16 }
+  pub(crate) fn rank_cell_shape(cell: &CellPixels, table: &GlyphTable, glyphs: &[usize],
+      favourites: &[usize], colours: &Colours, texture: u8) -> CellRank;
+  pub(crate) fn direct_cost(cell: &CellPixels, mask: &[bool], fg: [f32; 3], bg: [f32; 3], texture: u8) -> f32; // tests seulement
+  ```
+  `CellPixels` : les pixels OKLab d'une case, en ordre de lignes, et ses quarts.
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `rank.rs`, `the_closed_form_cost_is_the_direct_cost` (spec 7, point 2) : 200 tirages (case
+    8×16 et 16×16 aléatoires, glyphe aléatoire, deux couleurs, texture 0, 50, 100) → le coût du
+    classement égale `direct_cost` à 1e-4 près en relatif.
+  - `the_free_colours_are_the_best_ones` : pour 200 tirages, écarter l'optimum libre F* ou B* de
+    ±0,01 sur l'un des trois axes n'abaisse jamais `direct_cost`.
+  - `round_trip.rs`, `a_rendered_drawing_converts_back_to_the_same_pixels` (spec 7, point 1) :
+    polices inventées 8×16 et 7×9 (masques aléatoires, glyphes doubles et complémentaires
+    compris), dessin 12×6 aléatoire dont chaque case a un fond, palette du dessin de 6 couleurs,
+    natif puis carré ; `asciitect_render::render_grid` → `Source` ; aire 1:1 ; classement de
+    tous les glyphes, texture 50 ; meilleur candidat de chaque case → grille → `render_grid` →
+    **mêmes octets RGBA**.
+  - `a_gradient_is_drawn_with_letters_not_flats` (anti-but « aplats ») : dégradé horizontal
+    noir → blanc sur 40×4 cases 8×16, palette du dessin `[noir, blanc]`, texture 50 : dans les 20
+    colonnes du milieu, moins de 20 % d'aplats ; à texture 0, plus de 80 % (c'est la raison du
+    curseur).
+  - `a_one_colour_palette_gives_flats_only` et `a_font_without_usable_glyph_gives_flats_only`.
+
+- [ ] **Step 2 : lancer et voir échouer**.
+
+- [ ] **Step 3 : écrire le classement**
+
+  Pour une case de N pixels `x_i` (OKLab), quarts `Q_k` de `n_k` pixels, `τ = texture/100`,
+  `wd = 1 − τ`, `wt = τ` :
+  ```
+  S = Σx_i ; Qs = Σ|x_i|² ; S_k = Σ_{i∈Q_k} x_i ; μ = S/N
+  coût(F, B) = [ wd·Σ_i |x_i − (B + (F−B)·m_i)|² + wt·Σ_k n_k·|S_k/n_k − (B + (F−B)·p_k)|² ] / N
+  ```
+  C'est un problème de moindres carrés en (F, B), le même pour chaque canal :
+  ```
+  a11 = wd·n_m + wt·Σ n_k p_k²      a12 = wt·Σ n_k p_k (1−p_k)      a22 = wd·(N−n_m) + wt·Σ n_k (1−p_k)²
+  S_m = Σ_{m_i=1} x_i  (seule somme qui dépend du glyphe et des pixels)
+  T_F = Σ_k p_k·S_k     b_F = wd·S_m + wt·T_F     b_B = wd·(S − S_m) + wt·(S − T_F)
+  c   = wd·Qs + wt·Σ_k |S_k|²/n_k
+  coût(F, B) = ( Σ_canaux [a11·F² + 2·a12·F·B + a22·B² − 2·(b_F·F + b_B·B)] + c ) / N
+  optimum libre : det = a11·a22 − a12² ; si det ≤ 1e-9·(a11+a22)², F* = B* = μ ;
+                  sinon F* = (a22·b_F − a12·b_B)/det, B* = (a11·b_B − a12·b_F)/det
+  ```
+  - Liste courte de la case : sépare les pixels en deux groupes (pixel le plus loin de `x_0`,
+    puis le plus loin de celui-là : chaque pixel va au plus proche des deux) ; liste = 4 couleurs
+    les plus proches de μ ∪ 2 les plus proches de la moyenne de chaque groupe, sans doublon.
+  - Pour chaque glyphe : F ∈ les 2 couleurs de la liste les plus proches de F*, B ∈ les 2 les
+    plus proches de B* ; garder la paire de coût le plus bas. Si F = B, le candidat devient
+    l'aplat de cette couleur. `flat` = la couleur la plus proche de μ.
+  - Candidats triés par (coût, rang du glyphe, aplat d'abord, fg, bg) ; garder `TOP`, plus le
+    meilleur de chaque favori absent.
+  - Somme masquée par les bits allumés (`trailing_zeros` sur les mots), trois canaux.
+
+- [ ] **Step 4 : lancer et voir passer** — `cargo test -p asciitect_convert`.
+
+- [ ] **Step 5 : commit** — `feat(convert): the Shape ranking weighs detail and texture in closed form and converts a rendering back exactly`
+
+---
+
+### Tâche 4 : la sonde de mesure et la présélection
+
+**Files:**
+- Create: `crates/asciitect_convert/examples/probe.rs`
+- Create: `crates/asciitect_convert/src/preselect.rs`
+- Modify: `crates/asciitect_convert/src/rank.rs` (unités de coût), ce plan (section « État » :
+  les mesures et les valeurs retenues)
+
+**Interfaces:**
+- Consumes: tâches 1 à 3.
+- Produces :
+  ```rust
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Effort { Preview, Full }
+  pub const PREVIEW_GLYPHS: usize;          // décidé par la sonde
+  pub const FULL_GLYPHS: Option<usize>;     // None = tous les glyphes ; décidé par la sonde
+  pub(crate) fn preselect(cell: &CellPixels, table: &GlyphTable, allowed: &[usize], colours: &Colours, texture: u8, keep: usize) -> Vec<usize>;
+  /// Units charged for one cell ranked with `glyphs` glyphs, of which `exact` are evaluated
+  /// exactly; calibrated by the probe.
+  pub(crate) fn cell_units(pixels: u32, glyphs: usize, exact: usize) -> u64;
+  ```
+
+- [ ] **Step 1 : écrire la sonde** `examples/probe.rs` : police « VGA 8×16 » de
+  `asciitect_io::builtin_fonts()`, image synthétique 960×960 déterministe (dégradés, disques,
+  bruit d'un LCG), 120×60 cases. Elle imprime, en millisecondes, la médiane de 5 passages :
+  échantillonnage, réglages, k-means 16 (tâche 5 : laisser la ligne vide d'ici là),
+  classement avec 8, 16, 32, 64 glyphes exacts présélectionnés, classement de tous les glyphes,
+  et classement de tous les glyphes avec une palette du dessin de 1 000 couleurs.
+- [ ] **Step 2 : lancer** `cargo run --release -p asciitect_convert --example probe` et recopier
+  les mesures dans « État ».
+- [ ] **Step 3 : fixer les valeurs**, et les écrire dans « État » avec leur raison :
+  - `PREVIEW_GLYPHS` : le plus grand de 8, 16, 32 dont le classement tient en 15 ms ;
+  - `FULL_GLYPHS` : `None` si le classement de tous les glyphes tient en 120 ms, sinon le plus
+    grand de 32, 64, 128 qui y tient ;
+  - `cell_units` : coefficients tels qu'un million d'unités dure 8,5 ms (± 30 %) sur les mesures.
+- [ ] **Step 4 : écrire les tests qui échouent** :
+  - `preselection_keeps_the_glyph_of_a_rendered_cell` : sur le dessin aléatoire du test
+    d'aller-retour, `preselect(.., keep = PREVIEW_GLYPHS)` contient un glyphe de même rendu que
+    celui d'origine, dans chaque case non unie.
+  - `the_round_trip_holds_with_the_full_effort` : `round_trip.rs` refait avec `Effort::Full`.
+  - `cell_units_grow_with_the_work`.
+- [ ] **Step 5 : écrire `preselect.rs`** : bits de la case = groupe de chaque pixel (la séparation
+  en deux groupes de la tâche 3) ; `forme = min(h, N − h)/N` avec `h = popcount(bits XOR
+  masque)` ; `densité = min(|p_g − t|, |p_g − (1 − t)|)` avec `p_g = ink/N` et `t` la position de
+  μ entre ses deux couleurs les plus proches (projection bornée à [0, 1]) ; score `wd·forme +
+  wt·densité` ; garder les `keep` plus bas (ex aequo par rang du glyphe).
+- [ ] **Step 6 : lancer et voir passer**, puis commit — `perf(convert): a measured preselection keeps the live preview within its budget`
+
+---
+
+### Tâche 5 : couleurs tirées de l'image et méthodes Density, Edges, Blocks
+
+**Files:**
+- Modify: `crates/asciitect_convert/src/colours.rs` (k-means)
+- Create: `crates/asciitect_convert/src/methods.rs` (Density, Edges ; Blocks est Shape restreint)
+- Modify: `examples/probe.rs` (ligne k-means)
+- Test: modules `tests`
+
+**Interfaces:**
+- Consumes: tâches 1 à 4.
+- Produces :
+  ```rust
+  impl Colours {
+      /// At most `n` colours drawn from the opaque pixels of every frame, sorted by OKLab
+      /// lightness (then a, then b), no two equal once in sRGB.
+      pub(crate) fn from_image(frames: &[&Adjusted], n: u8) -> Self;
+  }
+  pub(crate) fn rank_cell_density(cell: &CellPixels, ramp: &[usize], table: &GlyphTable, colours: &Colours) -> CellRank;
+  pub(crate) fn rank_cell_edges(cell: &CellPixels, edges: &[f32], threshold: u8, table: &GlyphTable, glyphs: &[usize], colours: &Colours) -> CellRank;
+  pub(crate) fn edge_map(adjusted: &Adjusted, width: u32, height: u32) -> Vec<f32>;
+  ```
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `from_image_never_gives_more_than_n_colours` (spec 7, point 6 ; n = 2, 16, 64 ; image de 3
+    couleurs → 3 couleurs pour n = 16) ; `from_image_is_sorted_by_lightness` ;
+    `a_transparent_image_gives_no_colour` ; `the_colours_of_an_animation_come_from_all_its_frames`
+    (deux images, l'une rouge, l'autre bleue, n = 2 → rouge et bleu).
+  - `density_inks_more_as_the_image_lightens` (spec 7, point 5) : dégradé horizontal → encre du
+    glyphe choisi non décroissante le long de la ligne.
+  - `edges_draw_a_vertical_line_with_a_vertical_glyph` : trait vertical clair sur fond sombre,
+    police VGA 8×16 → le glyphe choisi sur le trait a son encre dans une seule colonne de
+    largeur ≤ 2 ; les cases sans bord sont des aplats de la couleur la plus sombre.
+  - `blocks_only_use_block_glyphs` et `blocks_are_unavailable_without_block_glyphs`.
+- [ ] **Step 2 : lancer et voir échouer**.
+- [ ] **Step 3 : écrire**
+  - k-means en OKLab : échantillons = pixels d'alpha ≥ 0,5 de toutes les images, un sur
+    `ceil(total / 65 536)` dans l'ordre (image, ligne, colonne) ; départ = échantillons triés par
+    L (stable) pris aux rangs `⌊(j + 0,5)·len/n⌋` ; 12 itérations de Lloyd, sommes en `f64`,
+    ex aequo vers l'indice le plus bas, un groupe vide garde son centre ; puis conversion en
+    sRGB, doublons retirés (le premier reste), tri par clarté.
+  - Density : rampe = glyphes permis triés par encre croissante (aplat en tête) ; fond = la
+    couleur la plus sombre ; trait = la plus proche de μ ; rang visé
+    `round(clamp((L_μ − L_fond)/(1 − L_fond)) × (len − 1))` ; candidats = les 8 glyphes de la
+    rampe les plus proches de ce rang, coût = écart d'encre au rang visé.
+  - Edges : Sobel sur L (bords répétés), `e = clamp(|∇L| / 0,25, 0, 1)` ; case dont le max de `e`
+    est sous `threshold/100` → aplat de la couleur la plus sombre ; sinon coût
+    `Σ (e_i − m_i)²` (même somme masquée, un canal), trait = couleur la plus proche de la moyenne
+    des pixels pondérée par `e`, fond = la plus sombre.
+  - Blocks : Shape sur les seuls glyphes `is_block`.
+- [ ] **Step 4 : lancer et voir passer** ; relancer la sonde et noter la ligne k-means dans
+  « État ».
+- [ ] **Step 5 : commit** — `feat(convert): colors drawn from the image and the Density, Edges and Blocks methods`
+
+---
+
+### Tâche 6 : la trame entre cases, les variantes et le dé
+
+**Files:**
+- Create: `crates/asciitect_convert/src/dither.rs`, `src/seed.rs`
+- Modify: `crates/asciitect_convert/src/settings.rs` (`shuffled`)
+- Test: modules `tests`
+
+**Interfaces:**
+- Produces :
+  ```rust
+  /// Lightness added to every pixel of cell (x, y) before it is ranked: an ordered 4×4 Bayer
+  /// pattern, the same in every frame of an animation.
+  pub(crate) fn offset(dither: u8, x: u32, y: u32) -> f32;   // (dither/100)·0,12·((B4[y&3][x&3] + 0,5)/16 − 0,5)
+  pub(crate) struct SplitMix64(u64);                          // next_u64, below(n)
+  pub(crate) fn cell_hash(seed: u32, x: u32, y: u32) -> u64;
+  impl Settings {
+      /// Draws every section not locked from `seed`; locked sections keep their values. Each
+      /// section is drawn even when locked, so a lock never changes what the others get.
+      pub fn shuffled(&self, seed: u32, locks: Locks, has_blocks: bool) -> Settings;
+  }
+  ```
+  Tirages, dans cet ordre : méthode (uniforme parmi celles offertes) et seuil des contours
+  10..=60 ; luminosité −30..=30, contraste −20..=60, gamma 7..=15, netteté 0..=60, texture
+  20..=90 ; couleurs : `Drawing` une fois sur quatre, sinon `FromImage(n)` avec n parmi
+  4, 6, 8, 12, 16, 24, 32 ; trame 0..=100, variantes 0..=50. `seed` reçoit la graine.
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `the_same_seed_draws_the_same_settings` et `a_lock_keeps_its_section_and_leaves_the_others_as_drawn`
+    (mêmes valeurs pour les sections libres avec et sans le cadenas d'une autre).
+  - `the_dither_offset_averages_to_zero_over_a_tile` et `the_dither_is_the_same_in_every_frame`.
+  - `dither_breaks_the_bands_of_a_gradient` (anti-but « bandes ») : une ligne de 64 cases en
+    dégradé lent, palette `[noir, gris, blanc]`, Shape : à trame 100, la plus longue suite de
+    nuances identiques est plus courte qu'à trame 0, et la clarté moyenne par groupe de 8 cases
+    suit mieux le dégradé.
+  - `cell_hash_is_stable` (valeurs fixées par le test pour trois entrées).
+- [ ] **Step 2 : lancer et voir échouer**.
+- [ ] **Step 3 : écrire** ; la trame s'applique aux statistiques de la case (L de S, S_k, S_m
+  décalés de `n·δ`, Qs de `2δ·S_L + N·δ²`), sans recopier les pixels.
+- [ ] **Step 4 : lancer et voir passer**.
+- [ ] **Step 5 : commit** — `feat(convert): an ordered dither between cells, seeded variants and a dice with locks`
+
+---
+
+### Tâche 7 : la sélection, les glyphes interdits ou favoris et les règles
+
+**Files:**
+- Create: `crates/asciitect_convert/src/select.rs`, `src/output.rs`
+- Test: modules `tests`
+
+**Interfaces:**
+- Consumes: tâches 3, 5, 6.
+- Produces :
+  ```rust
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+  pub struct Shade { pub glyph: Option<GlyphId>, pub fg: u16, pub bg: u16 }  // aplat : glyph None et fg == bg
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Rule { pub from: Shade, pub to: Shade }
+  #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct GlyphChoices { /* banned, favourite: BTreeSet<GlyphId> */ }
+  impl GlyphChoices { pub fn ban(&mut self, id: GlyphId); pub fn favour(&mut self, id: GlyphId);
+      pub fn allow(&mut self, id: GlyphId); pub fn is_banned(&self, id: GlyphId) -> bool; pub fn is_favourite(&self, id: GlyphId) -> bool; }
+  pub struct Choices<'a> { pub glyphs: &'a GlyphChoices, pub rules: &'a [Rule], pub variants: u8, pub seed: u32 }
+  pub const FAVOURITE_TOLERANCE: f32 = 0.15;
+  pub struct Ranked { /* cols, rows, cells: Vec<Option<CellRank>> */ }
+  impl Ranked { pub fn candidates(&self, x: u32, y: u32) -> &[Candidate]; }
+  pub struct Selection { /* cols, rows, shades: Vec<Option<Shade>>, rule_cells: Vec<u32> */ }
+  impl Selection {
+      pub fn shade(&self, x: u32, y: u32) -> Option<Shade>;
+      pub fn cells_with(&self, shade: Shade) -> Vec<(u32, u32)>;
+      /// Cells each rule changed, in the order of the rules.
+      pub fn rule_cells(&self) -> &[u32];
+  }
+  pub fn select(ranked: &Ranked, choices: &Choices) -> Selection;
+  /// A rule list where `rule` replaces any rule with the same `from`.
+  pub fn with_rule(rules: &[Rule], rule: Rule) -> Vec<Rule>;
+  pub struct Converted { pub colors: Vec<Rgb>, pub grids: Vec<Grid> }
+  /// One grid per selection; colours of `colours` used and absent from `palette` are
+  /// appended after it, in the order of `colours`.
+  pub fn converted(selections: &[&Selection], colours: &Colours, palette: &[Rgb]) -> Converted;
+  ```
+
+- [ ] **Step 1 : écrire les tests qui échouent**
+  - `a_banned_glyph_gives_way_to_the_next_candidate` et
+    `a_cell_whose_candidates_are_all_banned_becomes_its_flat`.
+  - `banning_then_allowing_gives_the_first_result_back` et
+    `adding_then_removing_a_rule_gives_the_first_result_back` (spec 7, point 4, côté sélection).
+  - `a_favourite_wins_when_nearly_as_good` (coût ≤ meilleur × 1,15 → choisi ; au-delà → non).
+  - `variants_zero_takes_the_best_and_a_seed_always_gives_the_same_variants`.
+  - `a_rule_replaces_its_shade_everywhere_and_counts_its_cells` ; `a_new_rule_for_the_same_shade_replaces_the_old`.
+  - `converted_appends_only_the_colours_used_and_missing` (une couleur déjà dans la palette du
+    dessin n'est pas ajoutée ; ordre gardé) ; `every_filled_cell_has_a_background`.
+- [ ] **Step 2 : lancer et voir échouer**.
+- [ ] **Step 3 : écrire** : pour chaque case, candidats sans les glyphes interdits ; aucun →
+  aplat `flat` ; favori de coût ≤ `meilleur × (1 + FAVOURITE_TOLERANCE) + 1e-4` → le moins cher
+  de ces favoris ; sinon, avec `v = variants/100`, éligibles = coût ≤ `meilleur × (1 + 0,5·v) +
+  1e-3·v`, choisi = `éligibles[cell_hash(seed, x, y) % len]` ; puis la règle dont `from` est la
+  nuance obtenue, s'il y en a une.
+- [ ] **Step 4 : lancer et voir passer**.
+- [ ] **Step 5 : commit** — `feat(convert): selection with banned and favourite glyphs, seeded variants and replacement rules`
+
+---
+
+### Tâche 8 : le moteur pas à pas
+
+**Files:**
+- Create: `crates/asciitect_convert/src/engine.rs`
+- Modify: `crates/asciitect_convert/src/lib.rs` (API publique finale, exports)
+- Test: `crates/asciitect_convert/tests/engine.rs`
+
+**Interfaces:**
+- Consumes: tout le morceau.
+- Produces (ce que le morceau 3 utilisera) :
+  ```rust
+  pub struct Input { pub frames: Vec<Source>, pub area: Area, pub cols: u32, pub rows: u32,
+      pub font: Font, pub shape: CellShape, pub palette: Vec<Rgb> }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Frames { One(usize), All }
+  #[derive(Clone, Debug, PartialEq)] pub struct Plan { pub settings: Settings, pub glyphs: GlyphChoices, pub effort: Effort, pub frames: Frames }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stepped { pub cost: u64, pub done: bool }
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum ConvertError { NoFrame, FrameSize, EmptyGrid }
+  pub const STEP_UNITS: u64 = 600_000;
+  pub struct Engine { /* … */ }   // Send
+  impl Engine {
+      pub fn new(input: Input) -> Result<Self, ConvertError>;
+      pub fn glyphs(&self) -> &[GlyphInfo];
+      pub fn has_blocks(&self) -> bool;
+      pub fn frame_count(&self) -> usize;
+      /// What to compute next; every stage whose inputs are unchanged is kept.
+      pub fn set(&mut self, plan: &Plan);
+      pub fn step(&mut self) -> Stepped;
+      /// Work done and to do, in steps, for the plan in force.
+      pub fn progress(&self) -> (u32, u32);
+      /// The latest complete ranking of `frame` and the colours it uses; it may be that of an
+      /// earlier plan while `step` catches up.
+      pub fn ranked(&self, frame: usize) -> Option<(&Ranked, &Colours)>;
+  }
+  ```
+  Étages et clés : échantillons (par image, une fois) ; réglages d'image (par image ; luminosité,
+  contraste, gamma, netteté) ; couleurs (source des couleurs + clé des réglages ; toujours sur
+  **toutes** les images) ; classement (par image ; méthode, texture, trame, seuil, effort, choix
+  des glyphes, couleurs). `set` avec `Frames::One(i)` ne classe que l'image i ; `Frames::All`
+  les classe toutes (Apply).
+
+- [ ] **Step 1 : écrire les tests qui échouent** (`tests/engine.rs`)
+  - `the_same_inputs_and_seed_give_the_same_cells` (spec 7, point 3) : deux moteurs, même plan →
+    `select` identique.
+  - `the_pace_changes_nothing` : avancer pas à pas jusqu'au bout, ou par paquets de 1 et de
+    `u64::MAX` unités avec `step` en boucle → `Ranked` identiques (règle « la façon du navigateur
+    est compilée partout »).
+  - `no_step_costs_more_than_its_share` (spec 7, point 9) : sur 120×60 cases VGA 8×16, chaque
+    `Stepped::cost` ≤ `STEP_UNITS` + le coût d'une case (`cell_units` de la plus chère), et chaque
+    pas avance `progress`.
+  - `a_slider_change_keeps_the_stages_before_it` : changer `dither` ne refait ni échantillons ni
+    réglages ni couleurs (compteur interne exposé en `cfg(test)`) ; changer `brightness` refait
+    tout sauf les échantillons.
+  - `banning_then_allowing_ranks_back_to_the_same_result` (spec 7, point 4, côté classement).
+  - `a_cell_that_does_not_change_between_frames_keeps_its_shade` (deux images identiques sauf un
+    coin → mêmes nuances hors du coin, palette « From image » commune).
+  - `an_empty_or_transparent_input_gives_empty_cells` ; `new` refuse une image dont `rgba.len()`
+    ne vaut pas `width × height × 4` (`FrameSize`) et une liste vide (`NoFrame`).
+- [ ] **Step 2 : lancer et voir échouer**.
+- [ ] **Step 3 : écrire `engine.rs`** : une file de travaux (réglages d'une image par bandes de
+  lignes, une itération de k-means, un paquet de cases à classer), chacun coûté en unités ; un
+  pas enchaîne les travaux jusqu'à `STEP_UNITS`. Une case se classe entièrement dans un pas.
+- [ ] **Step 4 : lancer et voir passer** ; `cargo test --workspace` ; clippy wasm32 :
+  `cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_convert -- -D warnings`.
+- [ ] **Step 5 : vérification complète** (`verify.ps1`, commande du morceau 1), fin du fichier :
+  `PASS`. Remplir « État » : verdict, nombre de tests, mesures, valeurs retenues, écarts, et les
+  décisions prises seul.
+- [ ] **Step 6 : commit** — `feat(convert): the engine computes step by step and keeps what a change leaves valid`
+
+---
+
+## État
+
+(À remplir à l'exécution. La tâche 4 y écrit ses mesures et ses valeurs.)
