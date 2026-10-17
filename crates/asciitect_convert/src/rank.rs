@@ -9,7 +9,7 @@
 //! whose mask is empty or full in the cell is never a candidate: the flat draws the same. A
 //! favourite glyph always keeps its best way of two different colours, even when the flat would
 //! draw the cell better. The dither of a cell is an offset to its mean (`with_offset`): a cell
-//! with an offset ranks exactly as the cell whose every pixel is that much lighter.
+//! with an offset ranks, up to rounding, as the cell whose every pixel is that much lighter.
 
 #![cfg_attr(
     not(test),
@@ -220,6 +220,18 @@ impl CellPixels {
     /// lighter by the offset of the cell.
     pub fn mean(&self) -> [f32; 3] {
         [self.mean[0] + self.offset, self.mean[1], self.mean[2]]
+    }
+
+    /// The mean colour of the pixels of the cell, in OKLab, before the dither moves it: what the
+    /// size of the offset is measured on.
+    pub fn plain_mean(&self) -> [f32; 3] {
+        self.mean
+    }
+
+    /// The lightness the dither adds to every pixel of the cell: 0 for a cell that is not
+    /// dithered.
+    pub fn offset(&self) -> f32 {
+        self.offset
     }
 
     /// The two groups the pixels split into.

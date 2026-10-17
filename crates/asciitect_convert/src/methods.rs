@@ -281,7 +281,7 @@ pub(crate) fn cell_edges(
 ///
 /// The dither does not reach this ranking: the edges are a gradient, which a lightness added to
 /// a whole cell would not change, and the cell is read for the colour of its ink alone. Give it
-/// a cell with no offset.
+/// a cell with no offset; a debug build asserts it.
 ///
 /// WHY: the sum is `sum(edge^2) - 2 * (edges under the ink) + (pixels of ink)`: one pass over
 /// the lit pixels of a glyph rather than over the cell, for a font of hundreds of glyphs.
@@ -299,6 +299,11 @@ pub(crate) fn rank_cell_edges(
         "the table fits the cell"
     );
     debug_assert_eq!(edges.len(), cell.lab().len(), "one edge a pixel");
+    debug_assert!(
+        cell.offset() == 0.0,
+        "Edges is not dithered: its cell must carry no offset, or it reads a mean the picture \
+         does not have"
+    );
     debug_assert!(
         !colours.is_empty(),
         "a cell cannot be ranked without a colour: the engine refuses an empty colour set"
@@ -1430,6 +1435,31 @@ mod tests {
         let table = GlyphTable::new(&vga_8x16(), CellShape::Native);
         let cell = CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128]).unwrap();
         let _ = rank_cell_density(&cell, &[], &table, &Colours::drawing(&[]));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Edges is not dithered")]
+    fn edges_refuse_a_dithered_cell() {
+        let table = GlyphTable::new(&vga_8x16(), CellShape::Native);
+        let colours = Colours::drawing(&[BLACK, WHITE]);
+        let cell = CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128])
+            .unwrap()
+            .with_offset(0.02);
+        let _ = rank_cell_edges(&cell, &[0.0; 128], 30, &table, &[], &colours);
+    }
+
+    #[test]
+    fn edges_take_a_cell_whose_offset_was_taken_off() {
+        // A cell that was dithered and then given 0 is a cell without an offset: Edges takes it.
+        let table = GlyphTable::new(&vga_8x16(), CellShape::Native);
+        let colours = Colours::drawing(&[BLACK, WHITE]);
+        let cell = CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128])
+            .unwrap()
+            .with_offset(0.02)
+            .with_offset(0.0);
+        let rank = rank_cell_edges(&cell, &[0.0; 128], 30, &table, &[], &colours);
+        assert_eq!(rank.candidates.len(), 1);
     }
 
     #[test]

@@ -24,6 +24,16 @@ use crate::math::{from_oklab, linear_to_srgb, srgb_to_linear, to_oklab};
 /// The most entries a `Colours` holds: a place is a `u16`.
 pub(crate) const MAX_COLOURS: usize = 1 << 16;
 
+/// How near a lightness is to the lightness of a colour to count as being on it.
+///
+/// WHY: a cell that is exactly a colour of the palette reaches that colour's OKLab through the
+/// sums of the sampling, not through the colour's own conversion, and can read a few millionths
+/// off it, on either side. Between two colours the step of a cell is the gap that holds it, and
+/// the gaps on the two sides of a colour differ, so noise alone would give such a cell the
+/// larger gap and swing it far enough to read as the next colour. 1e-4 is a hundred times that
+/// noise, and a tenth of the finest step between two 8-bit greys.
+pub(crate) const ON_A_TONE: f32 = 1e-4;
+
 /// The colours of a conversion. The candidates name a colour by its place here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Colours {
@@ -35,6 +45,8 @@ pub struct Colours {
     fingerprint: u64,
     /// The place of the darkest colour, the lowest place of them on a tie; `None` with no colour.
     darkest: Option<u16>,
+    /// The lightnesses of the colours in OKLab, each once, from the darkest to the lightest.
+    tones: Vec<f32>,
 }
 
 impl Colours {
@@ -64,11 +76,15 @@ impl Colours {
                 }
             })
             .map(|(place, _)| place as u16);
+        let mut tones: Vec<f32> = lab.iter().map(|colour| colour[0]).collect();
+        tones.sort_by(f32::total_cmp);
+        tones.dedup();
         Self {
             rgb,
             lab,
             fingerprint,
             darkest,
+            tones,
         }
     }
 
@@ -108,6 +124,52 @@ impl Colours {
     /// The OKLab of each colour, in the order of their places.
     pub(crate) fn lab(&self) -> &[[f32; 3]] {
         &self.lab
+    }
+
+    /// The size of one step of tone around a cell of this OKLab `lightness`: the gap between the
+    /// lightnesses of the colours just below it and just above it. A cell on a colour's
+    /// lightness (within `ON_A_TONE`), or outside the lightnesses of all the colours, has no
+    /// such pair: its step is the gap from that colour to its nearest neighbour in lightness. 0
+    /// when the colours have fewer than two different lightnesses (the same colour twice, or
+    /// two colours as light as each other, count once).
+    ///
+    /// WHY: how far a dither may move a cell without making it another colour is the distance to
+    /// the next colour, not a fixed amount: two colours are 0.5 or more apart, thirty are
+    /// 0.03. The lightnesses are sorted once, when the colours are made, so a cell asks in
+    /// logarithmic time.
+    pub(crate) fn tone_step(&self, lightness: f32) -> f32 {
+        let tones = &self.tones;
+        // `tones[..at_or_below]` are at or below the lightness, `tones[above_from..]` at or above.
+        let at_or_below = tones.partition_point(|&tone| tone <= lightness);
+        let above_from = tones.partition_point(|&tone| tone < lightness);
+        // The lowest tone the cell is on, if any (see `ON_A_TONE`).
+        let on = tones.partition_point(|&tone| tone < lightness - ON_A_TONE);
+        if tones
+            .get(on)
+            .is_some_and(|&tone| tone <= lightness + ON_A_TONE)
+        {
+            return self.gap_beside(on);
+        }
+        let below = at_or_below.checked_sub(1);
+        let above = (above_from < tones.len()).then_some(above_from);
+        match (below, above) {
+            // Both sides: the cell lies between two tones, since it is on none.
+            (Some(below), Some(above)) => tones[above] - tones[below],
+            (Some(only), None) | (None, Some(only)) => self.gap_beside(only),
+            (None, None) => 0.0,
+        }
+    }
+
+    /// The gap from tone `at` to its nearest neighbour; 0 when it has none.
+    fn gap_beside(&self, at: usize) -> f32 {
+        let tones = &self.tones;
+        let down = at.checked_sub(1).map(|lower| tones[at] - tones[lower]);
+        let up = tones.get(at + 1).map(|&upper| upper - tones[at]);
+        match (down, up) {
+            (Some(down), Some(up)) => down.min(up),
+            (Some(gap), None) | (None, Some(gap)) => gap,
+            (None, None) => 0.0,
+        }
     }
 
     /// A number that tells these colours, in this order, from other colours: what a cell keeps
@@ -374,6 +436,134 @@ mod tests {
             assert_eq!(adjusted.lab[0], colours.lab()[place], "{colour:?}");
         }
         assert!(Colours::drawing(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_tone_step_is_the_gap_between_the_lightnesses_that_hold_a_cell() {
+        // Out of order, with the same grey twice: three tones.
+        let colours = Colours::drawing(&[GREY, WHITE, BLACK, GREY]);
+        let (black, grey, white) = (
+            colours.lab()[2][0],
+            colours.lab()[0][0],
+            colours.lab()[1][0],
+        );
+        // Between two tones: the gap between them, wherever the cell lies between.
+        for share in [0.01, 0.25, 0.5, 0.99] {
+            assert_eq!(
+                colours.tone_step(black + share * (grey - black)),
+                grey - black
+            );
+            assert_eq!(
+                colours.tone_step(grey + share * (white - grey)),
+                white - grey
+            );
+        }
+        // On a tone: the gap to its nearest neighbour; the grey is nearer white than black.
+        assert_eq!(colours.tone_step(black), grey - black);
+        assert_eq!(colours.tone_step(grey), white - grey);
+        assert_eq!(colours.tone_step(white), white - grey);
+        // Outside the tones: the gap between the tone nearest to the cell and its neighbour.
+        assert_eq!(colours.tone_step(black - 0.3), grey - black);
+        assert_eq!(colours.tone_step(white + 0.3), white - grey);
+    }
+
+    #[test]
+    fn a_cell_a_rounding_off_a_tone_is_on_it() {
+        // The gaps on the two sides of the grey differ: a cell on it that reads a millionth too
+        // low or too high must not be swung by the wider gap.
+        let colours = Colours::drawing(&[BLACK, GREY, WHITE]);
+        let (black, grey, white) = (
+            colours.lab()[0][0],
+            colours.lab()[1][0],
+            colours.lab()[2][0],
+        );
+        assert!(grey - black > white - grey + 0.1, "the gaps differ");
+        for off in [-5e-5, -1e-6, 0.0, 1e-6, 5e-5] {
+            assert_eq!(colours.tone_step(grey + off), white - grey, "{off}");
+            assert_eq!(colours.tone_step(black + off.abs()), grey - black, "{off}");
+            assert_eq!(colours.tone_step(white - off.abs()), white - grey, "{off}");
+        }
+        // A tenth of a thousandth further, it is a shade between two tones.
+        assert_eq!(colours.tone_step(grey - 1e-3), grey - black);
+        assert_eq!(colours.tone_step(grey + 1e-3), white - grey);
+    }
+
+    #[test]
+    fn a_tone_step_needs_two_tones() {
+        assert_eq!(Colours::drawing(&[]).tone_step(0.5), 0.0);
+        for lightness in [-1.0, 0.0, 0.6, 5.0] {
+            assert_eq!(Colours::drawing(&[GREY]).tone_step(lightness), 0.0);
+            // The same colour twice is one tone.
+            assert_eq!(Colours::drawing(&[GREY, GREY]).tone_step(lightness), 0.0);
+        }
+        // A tone twice does not make a gap of 0 in the others.
+        let pair = Colours::drawing(&[BLACK, WHITE, WHITE]);
+        assert_eq!(pair.tone_step(0.5), pair.lab()[1][0] - pair.lab()[0][0]);
+    }
+
+    /// The step of `lightness` among `lightnesses`, written the plain way: the gap between the
+    /// nearest tone at or below and the nearest at or above if the cell lies between two tones
+    /// and is on neither; else, on a tone or outside them all, the gap from the tone nearest to
+    /// the cell to the tone nearest to that one.
+    fn plain_tone_step(lightnesses: &[f32], lightness: f32) -> f32 {
+        let mut tones = lightnesses.to_vec();
+        tones.sort_by(f32::total_cmp);
+        tones.dedup();
+        let gap = |t: f32| (t - lightness).abs();
+        let on_one = tones.iter().any(|&t| gap(t) <= ON_A_TONE);
+        let below = tones.iter().copied().rev().find(|&t| t <= lightness);
+        let above = tones.iter().copied().find(|&t| t >= lightness);
+        match (below, above) {
+            (Some(below), Some(above)) if !on_one && below < above => above - below,
+            _ => {
+                // The nearest tone; the lowest of those on the cell when several are.
+                let Some(nearest) = tones
+                    .iter()
+                    .copied()
+                    .min_by(|&a, &b| gap(a).total_cmp(&gap(b)))
+                else {
+                    return 0.0;
+                };
+                let nearest = tones
+                    .iter()
+                    .copied()
+                    .find(|&t| gap(t) <= ON_A_TONE)
+                    .unwrap_or(nearest);
+                tones
+                    .iter()
+                    .filter(|&&t| t != nearest)
+                    .map(|&t| (t - nearest).abs())
+                    .reduce(f32::min)
+                    .unwrap_or(0.0)
+            }
+        }
+    }
+
+    #[test]
+    fn a_tone_step_is_the_plain_one_for_any_colours_and_lightness() {
+        // Colours of every hue: only the lightness counts, and two colours as light as each
+        // other are one tone.
+        let mut rng = Lcg::new(77);
+        for draw in 0..300 {
+            let count = 1 + rng.below(12) as usize;
+            let palette: Vec<Rgb> = (0..count)
+                .map(|_| Rgb::new(rng.byte(), rng.byte(), rng.byte()))
+                .collect();
+            let colours = Colours::drawing(&palette);
+            let lightnesses: Vec<f32> = colours.lab().iter().map(|colour| colour[0]).collect();
+            // Cells between, on and outside the tones.
+            let mut asked: Vec<f32> = (0..8)
+                .map(|_| rng.below(1400) as f32 / 1000.0 - 0.2)
+                .collect();
+            asked.extend(lightnesses.iter().copied());
+            for lightness in asked {
+                assert_eq!(
+                    colours.tone_step(lightness),
+                    plain_tone_step(&lightnesses, lightness),
+                    "draw {draw}, {palette:?}, lightness {lightness}"
+                );
+            }
+        }
     }
 
     #[test]

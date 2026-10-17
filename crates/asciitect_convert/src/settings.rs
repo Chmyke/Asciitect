@@ -46,7 +46,8 @@ pub struct Settings {
     pub texture: u8,
     /// Where the colours come from.
     pub colours: ColourSource,
-    /// How much of the tone error of a cell is passed on to its neighbours: 0 to 100.
+    /// How far a cell is read toward the tones next to it, as a share of one tone step of the
+    /// colours, in an ordered pattern between cells: 0 to 100.
     pub dither: u8,
     /// How much chance picks among nearly-as-good glyphs: 0 to 100.
     pub variants: u8,
