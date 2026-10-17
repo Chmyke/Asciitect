@@ -50,8 +50,10 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
  * Serves `dir` on 127.0.0.1 under `prefix` only: a page that asks for an absolute path gets a 404,
  * as it would in a sub-folder of a real site. `hidden` is a Set of the names of the files that answer
  * 404; it is returned with the server, so that a scenario can empty it (the network comes back).
+ * `replaced` maps the name of a file to the bytes the server answers instead of its content, with the
+ * content type of its extension (a program file that is not WebAssembly, for instance).
  */
-function serve(dir, { prefix = '', hidden = new Set() } = {}) {
+function serve(dir, { prefix = '', hidden = new Set(), replaced = new Map() } = {}) {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     const inside = path.startsWith(prefix + '/') ? path.slice(prefix.length + 1) : null;
@@ -60,7 +62,7 @@ function serve(dir, { prefix = '', hidden = new Set() } = {}) {
       res.writeHead(404); res.end('not found'); return;
     }
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-    res.end(readFileSync(file));
+    res.end(replaced.has(inside) ? replaced.get(inside) : readFileSync(file));
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => {
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -150,6 +152,8 @@ export const main = await serve(site, { prefix: '/some/sub-folder' });
 /** These two answer 404 for the program, and for the glue script, until a scenario empties their `hidden`. */
 const withoutProgram = await serve(site, { prefix: '/some/sub-folder', hidden: new Set([program.wasm]) });
 const withoutGlue = await serve(site, { prefix: '/some/sub-folder', hidden: new Set([program.glue]) });
+/** This one answers the program file with a few bytes that are not WebAssembly (the right content type, a broken file). */
+const withBrokenProgram = await serve(site, { prefix: '/some/sub-folder', replaced: new Map([[program.wasm, Buffer.from('this is not WebAssembly')]]) });
 
 // The names of the two files are the fingerprint of their bytes (the glue first, then the program),
 // and the page names both of them, once each: a page that names another file loads another build.
@@ -315,6 +319,14 @@ async function failedThenReloaded(b, server) {
 await scenario('the program file is missing: the panel shows, Reload starts once it is back', { server: withoutProgram }, (b) => failedThenReloaded(b, withoutProgram));
 
 await scenario('the glue script is missing: the panel shows, Reload starts once it is back', { server: withoutGlue }, (b) => failedThenReloaded(b, withoutGlue));
+
+// The file arrives, but the browser cannot compile it: that is not the network (Reload would give the
+// same file again), the browser cannot run Asciitect, and the page says so.
+await scenario('a program the browser cannot compile', { server: withBrokenProgram }, async (b) => {
+  await waitState(b, 'unsupported');
+  await unsupported(b);
+  check('the broken program file was fetched: the failure is the compiling, not the network', b.requests.some((url) => url.endsWith('/' + program.wasm)));
+});
 
 // No input makes the shipped program fail. Its glue does hand over the module's exports when
 // init() is called again: an impossible allocation (4 GiB) then aborts it. That is a trap, not a
@@ -507,7 +519,7 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
 
 await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 
-main.close(); withoutProgram.close(); withoutGlue.close();
+main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();
 if (scenariosRun === 0) check(`some scenario matches --only "${only}"`, false, 'none ran');
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);

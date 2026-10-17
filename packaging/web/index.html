@@ -114,9 +114,10 @@
         // the current one of wasm-bindgen: the string form logs a deprecation warning in the console.
         await init({ module_or_path: './asciitect_bg.wasm' });
       } catch (error) {
-        // A file of the program could not be fetched (network, missing file) or started: Reload tries again.
         console.warn('Asciitect could not be loaded:', error);
-        giveUp('failed');
+        // The browser has WebAssembly but cannot compile or link the program: it cannot run Asciitect, and
+        // Reload would fetch the same file again. Any other failure (network, missing file) is worth a Reload.
+        giveUp(error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError ? 'unsupported' : 'failed');
       }
     }
   </script>
