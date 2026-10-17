@@ -4,9 +4,11 @@
 //!
 //! The tests are ignored because they need a graphics adapter and write files. Each clip goes
 //! to `$ASCIITECT_FILM_OUT/<clip>/`: `fNN.png` and `frames.log`, one line per image, whose tag
-//! tells `make_gif.py` how long the image stays (`hold`, `settled`, `down`, or `@<ms>`).
+//! tells `make_gif.py` how long the image stays (`hold`, `settled`, `down`, or `@<ms>`) and
+//! which image is the poster (`poster`, else the first `settled`).
 //! `film_is_deterministic` proves that filming twice gives the same bytes. The third clip, the
-//! creation timelapse, is in `film/timelapse.rs`.
+//! creation timelapse, is in `film/timelapse.rs`; the fourth, a glyph redrawn while the drawing
+//! follows, in `film/glyph.rs`.
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +19,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 
+mod glyph;
 mod timelapse;
 
 /// The document shown in both clips of the editor, and the animation of the second clip.
@@ -330,7 +333,12 @@ fn film_the_frames() {
 #[test]
 #[ignore = "renders off screen: needs a graphics adapter"]
 fn film_is_deterministic() {
-    for clip in [editor_clip, frames_clip, timelapse::timelapse_clip] {
+    for clip in [
+        editor_clip,
+        frames_clip,
+        timelapse::timelapse_clip,
+        glyph::glyph_clip,
+    ] {
         let (first, second) = (clip(5), clip(5));
         assert_eq!(first.images.len(), 5);
         assert!(

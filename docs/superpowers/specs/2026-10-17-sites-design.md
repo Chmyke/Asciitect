@@ -68,7 +68,11 @@ Ordre dicté par Mickaël le 2026-10-10 sur les planches de `docs/maquettes/site
    2026-10-10).
 3. **« And underneath, a complete editor »** : le logiciel avec le coucher de soleil
    (`campfire.asciitect`, un vrai projet).
-4. **« Change one glyph »** : avant / après.
+4. **« Change one glyph »** : un GIF du logiciel, à la place de l'avant / après (Mickaël,
+   2026-10-17 : « comme ça, on comprend, et on voit sur quel bouton faire »). On y clique sur
+   `#` dans la planche de glyphes, puis on le redessine en briques dans l'éditeur de glyphe ;
+   les murs du donjon suivent à chaque pixel. Le film part de `walls-before.asciitect` et doit
+   finir sur `walls-after.asciitect` (`crates/asciitect_app/tests/ui/film/glyph.rs`).
 5. **« Made in Asciitect »** : la galerie d'œuvres. Chacune est un vrai projet
    `.asciitect`, généré par un script (précédent : `docs/maquettes/site/make-sample.js`), puis
    retouché par Mickaël dans le logiciel ; l'image publiée sort de l'export du logiciel, sans

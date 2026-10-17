@@ -6,9 +6,10 @@
 //   node make-art.mjs [--force] [name ...]     (no name: every project)
 //
 // The font is the application's own built-in font (crates/asciitect_io/assets). The only glyph
-// redrawn here is `#` in walls-after: that picture is about redrawing one glyph. The campfire,
-// the gallery (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn with
-// characters on one plain background (check-glyph-art.mjs).
+// redrawn here is `#` in walls-after: the glyph film opens walls-before, redraws `#` in the
+// glyph editor and must end on walls-after (crates/asciitect_app/tests/ui/film/glyph.rs).
+// The campfire, the gallery (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn
+// with characters on one plain background (check-glyph-art.mjs).
 // koi-timelapse is not a picture of the page but the script of the creation timelapse: one frame
 // per pass of paint, filmed by crates/asciitect_app/tests/ui/film/timelapse.rs (koi.mjs).
 import fs from 'node:fs';
