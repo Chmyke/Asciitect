@@ -4,55 +4,64 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     use asciitect_app::failure;
+    use asciitect_app::startup::{self, Launch};
+    use std::io::Write as _;
+    use std::process::ExitCode;
+    // What the program answers by itself comes first: it needs no window, no backup and no
+    // setting.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let document = match startup::parse(std::env::args_os().skip(1), &cwd) {
+        Launch::Open(document) => document,
+        Launch::Help => return say(startup::HELP),
+        Launch::Version => return say(startup::VERSION),
+        Launch::Unknown(argument) => {
+            let _ = writeln!(std::io::stderr(), "{}", startup::unknown_message(&argument));
+            return ExitCode::from(2);
+        }
+    };
+    #[cfg(target_os = "linux")]
+    asciitect_app::files::watch_dialogs();
     // A release build has no console: a window that cannot open, or dies, is told in a box.
     // The two variables let the end-to-end test provoke that and read the message (see `failure`).
     let test_crash =
         failure::TestCrash::parse(std::env::var("ASCIITECT_TEST_CRASH").ok().as_deref());
     let report = std::env::var_os("ASCIITECT_TEST_REPORT").map(std::path::PathBuf::from);
-    match failure::supervise(|created| run(created, test_crash)) {
-        None => std::process::ExitCode::SUCCESS,
+    match failure::supervise(|created| run(created, test_crash, document)) {
+        None => ExitCode::SUCCESS,
         Some(message) => {
             match report {
                 Some(path) => failure::write_report(&message, &path),
                 None => failure::announce(&message),
             }
-            std::process::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
+}
+
+/// Prints `text` for a person or a script that asked a question, and ends the program well. A
+/// release build on Windows has no console: what it says reaches a pipe or a file, not a
+/// terminal.
+#[cfg(not(target_arch = "wasm32"))]
+fn say(text: &str) -> std::process::ExitCode {
+    use std::io::Write as _;
+    // A reader that has gone (`asciitect --help | head -0`) is no reason to panic, as `println!`
+    // would.
+    let _ = writeln!(std::io::stdout(), "{text}");
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run(
     created: &asciitect_app::failure::AppCreated,
     test_crash: Option<asciitect_app::failure::TestCrash>,
+    document: Option<std::path::PathBuf>,
 ) -> eframe::Result {
     use asciitect_app::failure::{PanicsAtFirstFrame, TestCrash};
-    use asciitect_app::preferences::{self, DEFAULT_WINDOW_SIZE};
+    use asciitect_app::preferences;
     let file = preferences::file();
     let prefs = file.as_deref().map(preferences::load).unwrap_or_default();
-    let placement = prefs.window;
-    let document = asciitect_app::startup::document(
-        std::env::args_os().skip(1),
-        &std::env::current_dir().unwrap_or_default(),
-    );
-    let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title("Asciitect")
-        .with_icon(std::sync::Arc::new(eframe::egui::IconData {
-            rgba: asciitect_app::icon::rgba(256),
-            width: 256,
-            height: 256,
-        }))
-        .with_inner_size(placement.map_or(DEFAULT_WINDOW_SIZE, |placement| placement.size))
-        .with_min_inner_size(asciitect_app::layout::MIN_WINDOW);
-    // The position is recorded but not restored: a screen unplugged since would leave the
-    // window out of sight with no visible way back, so the system places it.
-    if let Some(placement) = placement {
-        viewport = viewport.with_maximized(placement.maximized);
-    }
-    if test_crash.is_some() {
-        // The test needs no window to look at.
-        viewport = viewport.with_visible(false);
-    }
+    // The test needs no window to look at.
+    let viewport = asciitect_app::startup::viewport(prefs.window, test_crash.is_some());
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

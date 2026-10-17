@@ -30,6 +30,7 @@ pub mod preferences;
 pub mod recovery;
 pub mod resize;
 pub mod shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
 pub mod theme;
 pub mod tool_options;
