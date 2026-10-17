@@ -384,8 +384,9 @@ la reçoivent en argument ; l'atlas de la planche de glyphes passe le natif.
   case obtenue avec l'état coché ou non : `Each cell: 16 × 16 pixels (glyphs stay 8 × 16,
   centered)` en carré, `Each cell: 8 × 16 pixels` en natif.
 - **Police déjà carrée** (8 × 8, par exemple) : la ligne dit `Your font's cells are already
-  square`, et la case est grisée tant qu'elle n'est pas cochée (on ne peut pas poser un réglage
-  qui ne change rien, voir 4.7). Cochée, elle reste active pour pouvoir la décocher.
+  square`, et la case est grisée sur un dessin natif (on ne peut pas poser un réglage qui ne
+  change rien, voir 4.7). Sur un dessin déjà en carré, elle reste active, pour pouvoir la
+  décocher et la recocher sans rouvrir le panneau (précisé à l'exécution, 2026-10-17).
 - **Prévisualisation** : tant que le panneau est ouvert, le canevas est **redessiné** avec le
   pas coché (pelure d'oignon comprise) ; la taille demandée garde son contour pointillé. C'est
   un mécanisme nouveau : aujourd'hui rien n'est recalculé pendant la prévisualisation. Fermer le
@@ -481,7 +482,7 @@ natif puis en carré (calculé avec la vraie police).
 |---|---|---|
 | Le nombre de cases ne change pas ; l'image grandit | Le dessin reste intact ; c'est le sens de 8 a | Recadrer à la main, ou changer de décision |
 | Format 2 seulement pour un dessin carré | Les dessins natifs restent lisibles par toutes les versions | Écrire le format 2 partout |
-| Case grisée avec une police déjà carrée | Sinon un réglage sans effet visible rendrait le fichier illisible par une ancienne version | Laisser la case toujours active |
+| Case grisée avec une police déjà carrée, sauf sur un dessin déjà en carré | Sinon un réglage sans effet visible rendrait le fichier illisible par une ancienne version | Laisser la case toujours active |
 | Un dessin en carré qui reçoit une police carrée reste en carré, et en format 2 | Aller-retour exact du fichier ; l'intention survit si une police haute revient | Repasser en natif à l'« Apply font » d'une police carrée |
 | La vue s'ajuste après un Apply qui change le pas, pas après Ctrl+Z | L'image change de largeur, comme après « Apply font » | Garder le zoom |
 | Sélection et curseur de texte gardés | Les cases ne bougent pas | Les effacer comme au redimensionnement |
