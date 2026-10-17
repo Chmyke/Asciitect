@@ -1,6 +1,8 @@
 //! ROLE: The shape of a drawing's cells, and the pixel geometry of one cell that follows from it.
 //! INVARIANTS: The glyph box always lies inside the cell; a native cell is exactly the glyph box.
 
+use crate::Font;
+
 /// How a drawing's cells relate to the glyphs they hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CellShape {
@@ -30,6 +32,12 @@ pub struct CellGeometry {
 }
 
 impl CellGeometry {
+    /// The cell of `font`'s glyphs if the cells were of `shape`: the single place that reads the
+    /// glyph size off a font.
+    pub fn of(font: &Font, shape: CellShape) -> Self {
+        Self::new(font.cell_w(), font.cell_h(), shape)
+    }
+
     /// The cell of a font whose glyphs measure `glyph_w` by `glyph_h` pixels. When the padding
     /// of a square cell is odd, the extra pixel goes to the right or the bottom.
     pub fn new(glyph_w: u32, glyph_h: u32, shape: CellShape) -> Self {

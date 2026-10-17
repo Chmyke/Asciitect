@@ -107,7 +107,7 @@ pub fn render_grid(
     if !(1..=MAX_SCALE).contains(&scale) {
         return Err(RenderError::BadScale);
     }
-    let geometry = CellGeometry::new(font.cell_w(), font.cell_h(), shape);
+    let geometry = CellGeometry::of(font, shape);
     let (width, height) = geometry.image_size(grid.cols(), grid.rows());
     let (width, height) = (width * u64::from(scale), height * u64::from(scale));
     if width == 0 || height == 0 {

@@ -4,7 +4,6 @@ use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
 use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
-use crate::frame::cell_geometry;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
 
@@ -92,7 +91,7 @@ pub fn gesture(
 ) {
     let session = &editor.session;
     let doc = session.doc();
-    let geometry = cell_geometry(doc, editor.shown_shape());
+    let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
     let tool = preview_tool(session);
     let mut points = session.preview();
     if points.is_empty()

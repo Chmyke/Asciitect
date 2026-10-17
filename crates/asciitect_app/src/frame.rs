@@ -50,16 +50,10 @@ impl Display {
     }
 }
 
-/// The pixel geometry of the cells of `doc` if they were of `shape`: the shape the drawing has,
-/// or the one a panel previews.
-pub fn cell_geometry(doc: &Document, shape: CellShape) -> CellGeometry {
-    CellGeometry::new(doc.font.cell_w(), doc.font.cell_h(), shape)
-}
-
 /// How `doc` is shown with cells of `shape`: whole when it fits `DISPLAY_PIXELS` and a texture
 /// side of `max_side`, reduced by the smallest step that makes it fit otherwise.
 pub fn display(doc: &Document, shape: CellShape, max_side: u32) -> Display {
-    let (width, height) = cell_geometry(doc, shape).image_size(doc.cols(), doc.rows());
+    let (width, height) = CellGeometry::of(&doc.font, shape).image_size(doc.cols(), doc.rows());
     // At most 1024 cells of 64 pixels a side: it fits.
     let size = (width as u32, height as u32);
     let max_side = max_side.max(1);
@@ -89,7 +83,7 @@ pub fn update_for(
     if step > 1 {
         return reduced_update(doc, shape, frame, dirty, step);
     }
-    let geometry = cell_geometry(doc, shape);
+    let geometry = CellGeometry::of(&doc.font, shape);
     let patch = |rect: CellRect| {
         Some(Patch {
             x: rect.x * geometry.cell_w,

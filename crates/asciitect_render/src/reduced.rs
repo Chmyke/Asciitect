@@ -22,7 +22,7 @@ pub fn render_reduced(
     if step == 0 {
         return Err(RenderError::BadScale);
     }
-    let geometry = CellGeometry::new(doc.font.cell_w(), doc.font.cell_h(), shape);
+    let geometry = CellGeometry::of(&doc.font, shape);
     let (cw, ch) = (geometry.cell_w, geometry.cell_h);
     if step == 1 {
         // The same pixels, by the renderer that paints each glyph row once.

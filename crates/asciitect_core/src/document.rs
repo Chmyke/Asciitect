@@ -191,7 +191,7 @@ impl Document {
     /// The size of a cell in pixels and the place of the glyph in it, from the font and the
     /// cell shape.
     pub fn geometry(&self) -> CellGeometry {
-        CellGeometry::new(self.font.cell_w(), self.font.cell_h(), self.cell_shape)
+        CellGeometry::of(&self.font, self.cell_shape)
     }
 
     /// Gives the cells another shape and returns the previous one.
