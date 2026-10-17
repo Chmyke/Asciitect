@@ -17,6 +17,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Picker => "Picker",
         Tool::Select => "Selection",
         Tool::Text => "Text",
+        Tool::Reference => "Reference",
     }
 }
 

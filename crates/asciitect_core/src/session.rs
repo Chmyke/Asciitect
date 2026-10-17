@@ -1,6 +1,7 @@
 mod animation;
 mod colors;
 mod fonts;
+mod reference;
 mod resize;
 mod selection;
 mod text;
@@ -38,6 +39,8 @@ pub enum Tool {
     Select,
     /// Puts the text cursor on the pressed cell.
     Text,
+    /// Moves or scales the reference picture; writes no cell.
+    Reference,
 }
 
 /// A mouse button that can lead a pointer gesture.
@@ -94,8 +97,9 @@ impl Brush<ColorId> {
 }
 
 /// What the person is doing over several calls. While a pencil or eraser stroke, a glyph
-/// stroke or a run of duration changes lasts, its edits gather into one undo step: the group
-/// is opened by `begin_gesture` and closed by `end_gesture`, nowhere else.
+/// stroke, a run of duration changes or a drag of the reference lasts, its edits gather into
+/// one undo step: the group is opened by `begin_gesture` and closed by `end_gesture`, nowhere
+/// else.
 enum Gesture {
     /// A gesture of the active tool on the canvas.
     Pointer(Drag),
@@ -103,6 +107,8 @@ enum Gesture {
     Glyph(fonts::GlyphStroke),
     /// Duration changes, e.g. while a field is being dragged.
     Durations,
+    /// A drag of the reference picture: it moves or scales it.
+    Reference,
 }
 
 impl Gesture {
@@ -110,7 +116,7 @@ impl Gesture {
     fn groups(&self) -> bool {
         match self {
             Self::Pointer(drag) => matches!(drag.tool, Tool::Pencil | Tool::Eraser),
-            Self::Glyph(_) | Self::Durations => true,
+            Self::Glyph(_) | Self::Durations | Self::Reference => true,
         }
     }
 }
@@ -396,6 +402,11 @@ impl Session {
                 self.right_tool
             }
         };
+        // The reference tool writes no cell and holds no button: its drag is the reference
+        // gesture, begun by `begin_reference_gesture`.
+        if tool == Tool::Reference {
+            return;
+        }
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
@@ -448,7 +459,7 @@ impl Session {
                     home_x: point.0,
                 });
             }
-            Tool::Line | Tool::Rect => {}
+            Tool::Line | Tool::Rect | Tool::Reference => {}
         }
     }
 
@@ -470,13 +481,16 @@ impl Session {
     }
 
     /// Ends a pointer gesture without applying its pending shape or selection.
-    /// Pencil and eraser marks already drawn remain one undoable edit.
+    /// Pencil and eraser marks already drawn, and the placements of a reference drag, remain
+    /// one undoable edit.
     pub fn cancel_pointer_gesture(&mut self) -> bool {
         if self.cancel_selection_gesture() {
             return true;
         }
         match self.gesture {
-            Some(Gesture::Pointer(_) | Gesture::Glyph(_)) => self.end_gesture().is_some(),
+            Some(Gesture::Pointer(_) | Gesture::Glyph(_) | Gesture::Reference) => {
+                self.end_gesture().is_some()
+            }
             _ => false,
         }
     }
@@ -581,9 +595,10 @@ impl Session {
     }
 
     /// Makes `tool` the tool of the right button. Returns false, changing nothing, for `Select`
-    /// and `Text`, which need more than one click.
+    /// and `Text`, which need more than one click, and for `Reference`, which is not a way to
+    /// write cells.
     pub fn set_right_tool(&mut self, tool: Tool) -> bool {
-        let valid = !matches!(tool, Tool::Select | Tool::Text);
+        let valid = !matches!(tool, Tool::Select | Tool::Text | Tool::Reference);
         if valid {
             self.erase_refused = None;
             self.right_tool = tool;
@@ -639,7 +654,7 @@ impl Session {
                 };
                 Some(self.mask.paint(shown, brush))
             }
-            Tool::Picker | Tool::Select | Tool::Text => None,
+            Tool::Picker | Tool::Select | Tool::Text | Tool::Reference => None,
         }
     }
 

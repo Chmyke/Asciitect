@@ -235,11 +235,12 @@ fn pair(value: &str) -> Option<[f32; 2]> {
     Some([number(a)?, number(b)?])
 }
 
-/// The file name of a right-click tool. Select and Text cannot be one and are never stored.
+/// The file name of a right-click tool. Select, Text and Reference cannot be one and are never
+/// stored.
 fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Pencil => "pencil",
-        Tool::Eraser | Tool::Select | Tool::Text => "eraser",
+        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference => "eraser",
         Tool::Line => "line",
         Tool::Rect => "rect",
         Tool::Fill => "fill",
@@ -247,7 +248,8 @@ fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
-/// The right-click tool a file name designates; anything else, Select and Text included, none.
+/// The right-click tool a file name designates; anything else, Select, Text and Reference
+/// included, none.
 fn tool_of(value: &str) -> Option<Tool> {
     match value {
         "pencil" => Some(Tool::Pencil),
@@ -492,6 +494,7 @@ mod tests {
             timeline-height NaN\n\
             right-tool select\n\
             right-tool text\n\
+            right-tool reference\n\
             right-tool brush\n\
             export-format bmp\n\
             window-size 10 abc\n\
