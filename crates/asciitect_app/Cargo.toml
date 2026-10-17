@@ -6,6 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Hooks for the end-to-end tests of what the program does when it dies (see `failure`): two
+# environment variables that make it panic and write its message to a file. Never on in the
+# program that is shipped; `cargo test` turns it on through the dev-dependency below.
+test-hooks = []
+
 [[bin]]
 name = "asciitect"
 path = "src/main.rs"
@@ -47,6 +53,9 @@ web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPrope
 winresource = "0.1"
 
 [dev-dependencies]
+# The package asks the feature of itself: it is on whenever the tests are built (the binary the
+# end-to-end tests start included) and in no build that is not for tests.
+asciitect_app = { path = ".", features = ["test-hooks"] }
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 egui_kittest = { version = "0.36.2", features = ["wgpu"] }
 # Names the image type that egui_kittest hands back when it renders a window (feature wgpu).

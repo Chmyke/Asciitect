@@ -21,18 +21,14 @@ fn main() -> std::process::ExitCode {
     };
     #[cfg(target_os = "linux")]
     asciitect_app::files::watch_dialogs();
-    // A release build has no console: a window that cannot open, or dies, is told in a box.
-    // The two variables let the end-to-end test provoke that and read the message (see `failure`).
-    let test_crash =
-        failure::TestCrash::parse(std::env::var("ASCIITECT_TEST_CRASH").ok().as_deref());
-    let report = std::env::var_os("ASCIITECT_TEST_REPORT").map(std::path::PathBuf::from);
-    match failure::supervise(|created| run(created, test_crash, document)) {
+    // A release build has no console: a window that cannot open, or dies, is told in a box. The
+    // hooks let the end-to-end test provoke that and read the message (see `failure`); the program
+    // to ship has none.
+    let hooks = failure::Hooks::from_env();
+    match failure::supervise(|created| run(created, hooks.clone(), document)) {
         None => ExitCode::SUCCESS,
         Some(message) => {
-            match report {
-                Some(path) => failure::write_report(&message, &path),
-                None => failure::announce(&message),
-            }
+            hooks.tell(&message);
             ExitCode::FAILURE
         }
     }
@@ -53,15 +49,14 @@ fn say(text: &str) -> std::process::ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 fn run(
     created: &asciitect_app::failure::AppCreated,
-    test_crash: Option<asciitect_app::failure::TestCrash>,
+    hooks: asciitect_app::failure::Hooks,
     document: Option<std::path::PathBuf>,
 ) -> eframe::Result {
-    use asciitect_app::failure::{PanicsAtFirstFrame, TestCrash};
     use asciitect_app::preferences;
     let file = preferences::file();
     let prefs = file.as_deref().map(preferences::load).unwrap_or_default();
     // The test needs no window to look at.
-    let viewport = asciitect_app::startup::viewport(prefs.window, test_crash.is_some());
+    let viewport = asciitect_app::startup::viewport(prefs.window, hooks.hides_the_window());
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -72,9 +67,7 @@ fn run(
         Box::new({
             let created = created.clone();
             move |cc| {
-                if test_crash == Some(TestCrash::Start) {
-                    panic!("ASCIITECT_TEST_CRASH=start");
-                }
+                hooks.at_start();
                 asciitect_app::theme::apply(&cc.egui_ctx);
                 let mut app = asciitect_app::App::new();
                 // Before the preferences, which tell the picker the folder of the last run.
@@ -94,10 +87,7 @@ fn run(
                     None => app,
                 };
                 created.mark();
-                if test_crash == Some(TestCrash::Frame) {
-                    return Ok(Box::new(PanicsAtFirstFrame::new(app)));
-                }
-                Ok(Box::new(app))
+                Ok(hooks.app(app))
             }
         }),
     )
