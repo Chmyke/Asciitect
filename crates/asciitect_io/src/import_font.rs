@@ -10,8 +10,12 @@ use ttf_parser::Face;
 
 use crate::job::{Job, Progress, Step};
 
+mod charstrings;
 mod components;
 mod outline;
+#[cfg(test)]
+mod test_fonts;
+use charstrings::Charstrings;
 use components::Components;
 use outline::Outline;
 
@@ -32,6 +36,12 @@ const MAX_TOTAL_COMMANDS: usize = 4 * 1024 * 1024;
 // they would let through.
 const MAX_GLYPH_WALK: usize = 4 * MAX_OUTLINE_COMMANDS;
 const MAX_TOTAL_WALK: usize = 4 * MAX_TOTAL_COMMANDS;
+// The parser's walk through a CFF glyph, in operators and operands read and charstrings entered
+// (see `charstrings`). A curve costs about seven of them, its six operands and its share of an
+// operator, and a subroutine call a few more: eight times the command limits only refuses what
+// they would let through.
+const MAX_CFF_GLYPH_WALK: usize = 8 * MAX_OUTLINE_COMMANDS;
+const MAX_CFF_TOTAL_WALK: usize = 8 * MAX_TOTAL_COMMANDS;
 const MAX_CMAP_TABLES: u16 = 64;
 
 /// How an outline font is converted.
@@ -104,7 +114,7 @@ impl fmt::Display for ImportError {
             ),
             Self::ResourceLimit => write!(
                 f,
-                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts walked per glyph, 16 Mi in total, or 64 character maps). Try smaller cells or a smaller pixel height."
+                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts walked per glyph, 16 Mi in total, 64 Ki charstring operations per glyph, 32 Mi in total, or 64 character maps). Try smaller cells or a smaller pixel height."
             ),
             Self::Finished => write!(f, "This import already finished."),
         }
@@ -271,7 +281,13 @@ impl FontImportJob {
                     budget: Budget {
                         pixels: MAX_RASTER_PIXELS,
                         commands: MAX_TOTAL_COMMANDS,
-                        walk: MAX_TOTAL_WALK,
+                        // The parser outlines a font with TrueType outlines from them, whatever
+                        // else the font holds, and walks CFF charstrings otherwise.
+                        walk: if source.tables().glyf.is_none() {
+                            MAX_CFF_TOTAL_WALK
+                        } else {
+                            MAX_TOTAL_WALK
+                        },
                     },
                     scale,
                     baseline,
@@ -285,13 +301,13 @@ impl FontImportJob {
                     .min(draw.characters.len());
                 let mut cost = 0u64;
                 // Found once per step: the table directory can hold 65 535 records.
-                let components = Components::new(&source);
+                let pricing = Pricing::new(&source);
                 for index in draw.next..end {
                     let (ch, id) = draw.characters[index];
                     let before = (draw.budget.pixels, draw.budget.commands);
                     let bits = rasterize(
                         &source,
-                        components.as_ref(),
+                        &pricing,
                         id,
                         draw.scale,
                         draw.baseline,
@@ -368,9 +384,51 @@ struct Budget {
     walk: usize,
 }
 
+/// What prices the walk of the parser through a glyph before the parser makes it: the composite
+/// glyphs of a TrueType font, the charstrings of a CFF font.
+struct Pricing<'a> {
+    components: Option<Components<'a>>,
+    charstrings: Option<Charstrings<'a>>,
+}
+
+impl<'a> Pricing<'a> {
+    fn new(source: &Face<'a>) -> Self {
+        Self {
+            components: Components::new(source),
+            charstrings: Charstrings::new(source),
+        }
+    }
+
+    /// The work the parser does to outline `id`, which the caller takes from its budget before
+    /// the parser does it.
+    fn walk(&self, source: &Face<'_>, id: ttf_parser::GlyphId) -> Result<usize, ImportError> {
+        if let Some(components) = &self.components {
+            let walk = components.cost(id, MAX_GLYPH_WALK);
+            return if walk > MAX_GLYPH_WALK {
+                Err(ImportError::ResourceLimit)
+            } else {
+                Ok(walk)
+            };
+        }
+        if source.tables().cff.is_none() {
+            return Ok(0);
+        }
+        // A CFF font whose charstrings cannot be read here cannot be priced: it is refused.
+        let charstrings = self
+            .charstrings
+            .as_ref()
+            .ok_or(ImportError::ResourceLimit)?;
+        let walk = charstrings.walk(id, MAX_CFF_GLYPH_WALK).cost;
+        if walk > MAX_CFF_GLYPH_WALK {
+            return Err(ImportError::ResourceLimit);
+        }
+        Ok(walk)
+    }
+}
+
 fn rasterize(
     source: &Face<'_>,
-    components: Option<&Components<'_>>,
+    pricing: &Pricing<'_>,
     id: ttf_parser::GlyphId,
     scale: f32,
     baseline: f32,
@@ -379,16 +437,11 @@ fn rasterize(
 ) -> Result<Vec<bool>, ImportError> {
     let mut bits = vec![false; (options.cell_w * options.cell_h) as usize];
     // The parser's walk is priced before it is made.
-    if let Some(components) = components {
-        let walk = components.cost(id, MAX_GLYPH_WALK);
-        if walk > MAX_GLYPH_WALK {
-            return Err(ImportError::ResourceLimit);
-        }
-        budget.walk = budget
-            .walk
-            .checked_sub(walk)
-            .ok_or(ImportError::ResourceLimit)?;
-    }
+    let walk = pricing.walk(source, id)?;
+    budget.walk = budget
+        .walk
+        .checked_sub(walk)
+        .ok_or(ImportError::ResourceLimit)?;
     let mut outline = Outline::default();
     let bounds = source.outline_glyph(id, &mut outline);
     if outline.exceeded() {
@@ -438,6 +491,7 @@ mod tests {
         assert_eq!(options.threshold, 128);
     }
 
+    use super::test_fonts::Cff;
     use super::*;
     use crate::{read_font_file, write_font_file};
 
@@ -846,8 +900,8 @@ mod tests {
                 ImportError::ResourceLimit,
                 "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster \
                  side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts \
-                 walked per glyph, 16 Mi in total, or 64 character maps). Try smaller cells or a \
-                 smaller pixel height.",
+                 walked per glyph, 16 Mi in total, 64 Ki charstring operations per glyph, 32 Mi \
+                 in total, or 64 character maps). Try smaller cells or a smaller pixel height.",
             ),
             (ImportError::Finished, "This import already finished."),
         ] {
@@ -863,10 +917,31 @@ mod tests {
                 MAX_TOTAL_COMMANDS >> 20,
                 MAX_GLYPH_WALK >> 10,
                 MAX_TOTAL_WALK >> 20,
+                MAX_CFF_GLYPH_WALK >> 10,
+                MAX_CFF_TOTAL_WALK >> 20,
                 MAX_CMAP_TABLES,
             ),
-            (64, 64, 1024, 8192, 4, 32, 16, 64)
+            (64, 64, 1024, 8192, 4, 32, 16, 64, 32, 64)
         );
+    }
+
+    #[test]
+    fn a_font_starts_with_the_walk_budget_of_the_outlines_it_has() {
+        let walk_budget = |bytes: &[u8]| {
+            let mut job = FontImportJob::new(Arc::from(bytes), options()).unwrap();
+            loop {
+                job.step().unwrap();
+                if let ImportState::Draw(draw) = &job.state {
+                    return draw.budget.walk;
+                }
+            }
+        };
+        let cff = Cff {
+            charstrings: vec![vec![14], vec![14]],
+            ..Cff::default()
+        };
+        assert_eq!(walk_budget(&cff.otf(&[('A', 1)])), MAX_CFF_TOTAL_WALK);
+        assert_eq!(walk_budget(TEST_FONT), MAX_TOTAL_WALK);
     }
 
     #[test]
