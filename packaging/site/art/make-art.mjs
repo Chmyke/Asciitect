@@ -53,17 +53,6 @@ function title() {
   };
 }
 
-// --- Glyph sheet ---------------------------------------------------------------------------
-
-/** One glyph per feature of the page: Draw, Live glyphs, Frames, Layers, Free color, Your own
- * fonts, Lossless GIF, Readable files. Rendered at scale 8: one 64 px square each. */
-function glyphSheet() {
-  const glyphs = 'D#FL%TG{';
-  const cv = new Canvas(glyphs.length, 1);
-  [...glyphs].forEach((ch, x) => cv.set(x, 0, ch, '#58a6ff'));
-  return { cols: cv.cols, rows: 1, font: FONT, layers: [{ name: 'Glyphs' }], frames: [{ ms: 100, cels: [cv] }] };
-}
-
 // --- Walls: one dungeon, two fonts ---------------------------------------------------------
 
 /** `#` redrawn as bricks: mortar lines in the glyph color, the bricks in the cell background.
@@ -166,7 +155,6 @@ function wallsAfter() {
 
 const PROJECTS = {
   title,
-  'glyph-sheet': glyphSheet,
   'walls-before': wallsBefore,
   'walls-after': wallsAfter,
   campfire: () => campfire(FONT),
