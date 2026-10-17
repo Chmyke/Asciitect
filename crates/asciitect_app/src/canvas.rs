@@ -397,6 +397,7 @@ fn paint(
 mod tests {
     use super::*;
     use crate::editor::ResizePreview;
+    use crate::test_fonts::tall_font;
     use asciitect_core::{Anchor, CellShape};
 
     /// Takes the canvas texture changes egui would send to the graphics card, with the
@@ -454,10 +455,6 @@ mod tests {
         let mut sizes: Vec<_> = uploads(ctx).into_iter().map(|(_, size)| size).collect();
         sizes.sort();
         sizes
-    }
-
-    fn tall_font() -> asciitect_core::Font {
-        asciitect_io::builtin_fonts().remove(1).1
     }
 
     #[test]

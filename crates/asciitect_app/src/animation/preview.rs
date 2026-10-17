@@ -122,13 +122,13 @@ impl Preview {
 mod tests {
     use super::*;
     use crate::editor::ResizePreview;
+    use crate::test_fonts::tall_font;
     use asciitect_core::Rgb;
 
     #[test]
     fn the_preview_shows_the_cells_the_size_panel_asks_for() {
         let ctx = egui::Context::default();
-        let font = asciitect_io::builtin_fonts().remove(1).1;
-        let mut editor = Editor::new(asciitect_core::Document::new(6, 4, font).unwrap());
+        let mut editor = Editor::new(asciitect_core::Document::new(6, 4, tall_font()).unwrap());
         let mut preview = Preview::default();
         let mut draw = |editor: &mut Editor| {
             ctx.run_ui(egui::RawInput::default(), |ui| preview.show(ui, editor))
