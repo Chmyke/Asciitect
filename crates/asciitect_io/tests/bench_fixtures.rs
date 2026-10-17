@@ -1,5 +1,6 @@
-//! The drawings the Edge bench opens (`packaging/web-bench`): each one must be exactly what the
-//! program writes, or the bench's byte for byte comparison would test the file, not the program.
+//! The square drawing the Edge bench opens (`packaging/web-bench/square.asciitect`): it must be
+//! exactly what the program writes, or the bench's byte for byte comparison would test the file,
+//! not the program.
 
 use asciitect_core::CellShape;
 use asciitect_io::{read_project, write_project};

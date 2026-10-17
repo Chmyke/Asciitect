@@ -222,11 +222,11 @@ fn pin_width(ui: &mut Ui) {
 /// false where the box could not change anything: the font's cells are square and the drawing's
 /// are not. `glyph` is the width and height of the font's glyphs, in pixels. Returns the box.
 fn square_cells(ui: &mut Ui, checked: &mut bool, enabled: bool, glyph: (u32, u32)) -> Response {
-    let square_cells = ui
+    let checkbox = ui
         .add_enabled(enabled, Checkbox::new(checked, SQUARE_CELLS))
         .on_hover_text(SQUARE_CELLS_TIP);
     ui.weak(cell_line(glyph.0, glyph.1, shape_of(*checked)));
-    square_cells
+    checkbox
 }
 
 /// The button showing the canvas size; a click opens or closes the panel under it.
@@ -256,12 +256,11 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
             pin_width(ui);
             number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
             number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
-            let square_cells = square_cells(ui, &mut panel.square, can_change_shape, glyph);
+            let square_box = square_cells(ui, &mut panel.square, can_change_shape, glyph);
             ui.weak(BORDER_HINT);
             // The Enter that opened the panel is not an Apply, and on the box it only toggles it.
-            let enter = !just_opened
-                && !square_cells.has_focus()
-                && ui.input(|i| i.key_pressed(Key::Enter));
+            let enter =
+                !just_opened && !square_box.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.button(APPLY).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);

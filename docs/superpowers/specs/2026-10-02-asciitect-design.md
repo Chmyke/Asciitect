@@ -121,7 +121,8 @@ redessinées. L'effet en direct vient de la structure, sans mécanisme à part.
 - Une police seule s'enregistre dans un fichier `.asciifont`, qui reprend le bloc police.
 - Écrire puis relire un document redonne exactement le même document.
 - Format 2 (lot 7 a, morceau 2) : seulement pour un dessin en cases carrées, une ligne
-  `cells square` juste après celle du canevas ; un dessin natif reste au format 1.
+  `cells square` juste après celle du canevas ; un dessin natif reste au format 1. La lecture du
+  format 2 exige la ligne `cells` et accepte aussi `cells native`.
 
 La grammaire exacte est fixée dans le plan du lot 1.
 
