@@ -45,6 +45,9 @@ struct Group {
     state: u64,
     /// What the operations hold, in bytes; counted when the group is closed.
     bytes: usize,
+    /// Where an undo or a redo of the group shows the editor, when it is not where the group
+    /// wrote first.
+    home: Option<Spot>,
 }
 
 impl Group {
@@ -53,6 +56,7 @@ impl Group {
             operations,
             state,
             bytes: 0,
+            home: None,
         }
     }
 
@@ -81,8 +85,13 @@ pub(crate) enum Spot {
 }
 
 impl Group {
-    /// Where the group writes first when replayed (operations replay last-recorded-first).
+    /// Where the group is shown when replayed: its home, else where it writes first
+    /// (operations replay last-recorded-first).
     fn spot(&self) -> Option<Spot> {
+        self.home.or_else(|| self.written_spot())
+    }
+
+    fn written_spot(&self) -> Option<Spot> {
         self.operations.iter().rev().find_map(|op| match op {
             Op::SetCells { layer, frame, .. } => Some(Spot::Cel {
                 layer: *layer,
@@ -127,6 +136,14 @@ impl History {
     pub fn begin_group(&mut self) {
         if self.open.is_none() {
             self.open = Some(Group::new(Vec::new(), self.state));
+        }
+    }
+
+    /// Sets the place the open group shows when undone or redone, instead of the first one it
+    /// writes; does nothing without an open group.
+    pub(crate) fn set_home(&mut self, spot: Spot) {
+        if let Some(group) = &mut self.open {
+            group.home = Some(spot);
         }
     }
 
@@ -249,7 +266,8 @@ impl History {
         if reverse.is_empty() {
             return (None, dirty);
         }
-        let reversed = Group::new(reverse, self.state).closed();
+        let mut reversed = Group::new(reverse, self.state).closed();
+        reversed.home = group.home;
         self.state = group.state;
         (Some(reversed), dirty)
     }
@@ -525,5 +543,48 @@ mod tests {
         let mut history = History::new();
         assert!(history.apply(&mut doc, &put(9)).is_err());
         assert!(!history.can_undo());
+    }
+
+    #[test]
+    fn a_group_shows_its_home_when_undone_and_redone() {
+        let write = |frame, x| Op::SetCells {
+            layer: 0,
+            frame,
+            changes: vec![CellChange {
+                x,
+                y: 0,
+                cell: Cell {
+                    ink: Some(Ink {
+                        glyph: GlyphId(1),
+                        fg: ColorId(15),
+                    }),
+                    bg: None,
+                },
+            }],
+        };
+        let mut doc = doc();
+        doc.add_frame(100);
+        let mut history = History::new();
+        let home = Spot::Cel { layer: 0, frame: 1 };
+        history.begin_group();
+        history.set_home(home);
+        history.apply(&mut doc, &write(1, 0)).unwrap();
+        history.apply(&mut doc, &write(0, 0)).unwrap();
+        history.end_group();
+        assert_eq!(history.undo_spot(), Some(home));
+        history.undo(&mut doc);
+        assert_eq!(history.redo_spot(), Some(home));
+        history.redo(&mut doc);
+        assert_eq!(history.undo_spot(), Some(home));
+
+        history.begin_group();
+        history.apply(&mut doc, &write(1, 1)).unwrap();
+        history.apply(&mut doc, &write(0, 1)).unwrap();
+        history.end_group();
+        // Without a home, a group shows the last cel it writes when replayed, so the redo shows
+        // the first cel the group wrote.
+        assert_eq!(history.undo_spot(), Some(Spot::Cel { layer: 0, frame: 0 }));
+        history.undo(&mut doc);
+        assert_eq!(history.redo_spot(), Some(Spot::Cel { layer: 0, frame: 1 }));
     }
 }

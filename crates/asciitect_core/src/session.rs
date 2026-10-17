@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use crate::history::Spot;
 use crate::{
     Cell, CellChange, CellRect, Channel, ColorId, Dirty, Document, GlyphId, History, Ink, Look,
-    Mask, Op, Rgb, flood_cells, line_cells, rect_cells,
+    Mask, Op, Rgb, flood_cells, line_cells, matching_cells, rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -38,6 +38,16 @@ pub enum Tool {
     Select,
     /// Puts the text cursor on the pressed cell.
     Text,
+}
+
+/// How far the fill reaches, beyond the cells touching the pressed one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FillMode {
+    /// Fills every matching cell of the cel, touching or not.
+    pub everywhere: bool,
+    /// Fills the matching cells of every frame of the layer too; it counts only with
+    /// `everywhere`.
+    pub all_frames: bool,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -173,6 +183,8 @@ pub struct Session {
     free_bg: Option<Rgb>,
     /// The channels the painting tools write; never empty. Not part of the document.
     mask: Mask,
+    /// How far the fill reaches. Not part of the document.
+    pub fill: FillMode,
     /// An eraser gesture or a backspace did nothing because only Color was on, and nothing
     /// else has happened since.
     erase_refused: bool,
@@ -235,6 +247,7 @@ impl Session {
             free_fg: None,
             free_bg: None,
             mask: Mask::ALL,
+            fill: FillMode::default(),
             erase_refused: false,
             palette_edit: None,
             gesture: None,
@@ -719,17 +732,22 @@ impl Session {
     /// Writes cells on the current layer and frame as one edit.
     /// Out-of-canvas positions are dropped; a later change to the same cell wins.
     fn write(&mut self, changes: impl IntoIterator<Item = (i32, i32, Cell)>) {
-        if let Some(op) = self.cell_edit(changes) {
+        if let Some(op) = self.cell_edit(self.frame, changes) {
             self.commit(op);
         }
     }
 
-    /// The edit that writes `changes` on the current layer and frame, if it changes a cell.
-    fn cell_edit(&self, changes: impl IntoIterator<Item = (i32, i32, Cell)>) -> Option<Op> {
+    /// The edit that writes `changes` on the current layer and the frame `frame`, if it changes
+    /// a cell.
+    fn cell_edit(
+        &self,
+        frame: usize,
+        changes: impl IntoIterator<Item = (i32, i32, Cell)>,
+    ) -> Option<Op> {
         if self.locked() {
             return None;
         }
-        let grid = self.doc.cel(self.layer, self.frame)?;
+        let grid = self.doc.cel(self.layer, frame)?;
         let mut merged: BTreeMap<(u32, u32), Cell> = BTreeMap::new();
         for (x, y, cell) in changes {
             if grid.in_bounds(x, y) {
@@ -743,16 +761,22 @@ impl Session {
             .collect();
         (!changes.is_empty()).then_some(Op::SetCells {
             layer: self.layer,
-            frame: self.frame,
+            frame,
             changes,
         })
     }
 
-    /// The edit that gives each cell at `points` the cell `rule` makes of it: the one place
-    /// where a painting tool reads the cells it aims at.
-    fn rule_edit(&self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) -> Option<Op> {
-        let grid = self.doc.cel(self.layer, self.frame)?;
+    /// The edit that gives each cell at `points` of the frame `frame` the cell `rule` makes of
+    /// it: the one place where a painting tool reads the cells it aims at.
+    fn rule_edit(
+        &self,
+        frame: usize,
+        points: &[(i32, i32)],
+        rule: impl Fn(Cell) -> Cell,
+    ) -> Option<Op> {
+        let grid = self.doc.cel(self.layer, frame)?;
         self.cell_edit(
+            frame,
             points
                 .iter()
                 .filter_map(|&(x, y)| grid.get(x, y).map(|target| (x, y, rule(target)))),
@@ -761,14 +785,14 @@ impl Session {
 
     /// Applies `rule` to the cells at `points` as one edit.
     fn write_with(&mut self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) {
-        if let Some(op) = self.rule_edit(points, rule) {
+        if let Some(op) = self.rule_edit(self.frame, points, rule) {
             self.commit(op);
         }
     }
 
     /// `write_with`, for the pencil or eraser stroke in progress: the cells join its step.
     fn stroke_with(&mut self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) {
-        if let Some(op) = self.rule_edit(points, rule) {
+        if let Some(op) = self.rule_edit(self.frame, points, rule) {
             self.record(op);
         }
     }
@@ -823,13 +847,48 @@ impl Session {
         Cell::from(self.mask.paint(Look::from(target), Brush { glyph, fg, bg })) != target
     }
 
+    /// Fills at `point`: the cells equal to the pressed one on the channels of the mask, touching
+    /// it or, with `fill.everywhere`, anywhere in the cel, and with `fill.all_frames` in every
+    /// frame of the layer. One undo step, which returns to the layer and frame it started on.
+    /// `can_fill` has said the pressed cell changes, and cells equal on the masked channels are
+    /// written alike, so the free colors are resolved on the pressed cell alone.
     fn fill(&mut self, point: (i32, i32)) {
-        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+        let (layer, home) = (self.layer, self.frame);
+        let Some(model) = self
+            .doc
+            .cel(layer, home)
+            .and_then(|grid| grid.get(point.0, point.1))
+        else {
             return;
         };
-        let region = flood_cells(grid, point);
-        let brush = self.resolve_brush(&region, self.brush.glyph);
-        self.write_with(&region, painted(self.mask, brush));
+        let brush = self.resolve_brush(&[point], self.brush.glyph);
+        let rule = painted(self.mask, brush);
+        let frames = if self.fill.everywhere && self.fill.all_frames {
+            0..self.doc.frames().len()
+        } else {
+            home..home + 1
+        };
+        let mut edits = Vec::new();
+        for frame in frames {
+            let Some(grid) = self.doc.cel(layer, frame) else {
+                continue;
+            };
+            let region = if self.fill.everywhere {
+                matching_cells(grid, model, self.mask)
+            } else {
+                flood_cells(grid, point, self.mask)
+            };
+            edits.extend(self.rule_edit(frame, &region, &rule));
+        }
+        if edits.is_empty() {
+            return;
+        }
+        self.one_step(|session| {
+            session.history.set_home(Spot::Cel { layer, frame: home });
+            for edit in edits {
+                session.record(edit);
+            }
+        });
     }
 
     fn pick(&mut self, point: (i32, i32)) {
