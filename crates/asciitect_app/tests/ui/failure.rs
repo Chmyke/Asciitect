@@ -27,6 +27,7 @@ fn crash(mode: &str, appdata: &Path) -> Run {
     let mut child = Command::new(env!("CARGO_BIN_EXE_asciitect"))
         .env("APPDATA", appdata)
         .env("XDG_DATA_HOME", appdata)
+        .env("HOME", appdata)
         .env("ASCIITECT_TEST_CRASH", mode)
         .env("ASCIITECT_TEST_REPORT", &report)
         .stdin(Stdio::null())
@@ -51,21 +52,28 @@ fn crash(mode: &str, appdata: &Path) -> Run {
 }
 
 /// True (after saying so) when the machine could not open a window, so that the crash was
-/// never reached.
+/// never reached: the start-up message of a window that does not open, whatever the cause.
 fn no_window(run: &Run) -> bool {
-    let none = run.report.contains("needs a graphics driver");
+    let none = run.report.contains("needs a graphics driver")
+        || run.report.contains("could not open its window");
     if none {
         eprintln!(
-            "no window on this machine, the crash was not reached: {}",
+            "SKIPPED: no window can be opened on this machine, the crash was not reached: {}",
             run.report
         );
     }
     none
 }
 
-/// A backup an earlier run left, as it would be offered at the next launch.
+/// A backup another session left, as it would be offered at the next launch. The program finds
+/// its data folder through the variables `crash` sets, wherever the platform puts it.
 fn leftover_backup(appdata: &Path) -> (PathBuf, Vec<u8>) {
-    let dir = appdata.join("Asciitect").join("recovery");
+    let dir = asciitect_app::recovery::data_dir(|name| match name {
+        "APPDATA" | "XDG_DATA_HOME" | "HOME" => Some(appdata.to_string_lossy().into_owned()),
+        _ => None,
+    })
+    .unwrap()
+    .join("recovery");
     let doc = Editor::blank(5, 2).unwrap().session.into_document();
     Recovery::new(&dir)
         .store("session-earlier", &write_project(&doc))
@@ -76,7 +84,7 @@ fn leftover_backup(appdata: &Path) -> (PathBuf, Vec<u8>) {
 }
 
 #[test]
-fn a_panic_at_the_first_frame_ends_the_program_with_a_message_and_keeps_the_backups() {
+fn a_panic_at_the_first_frame_ends_the_program_with_a_message_and_leaves_other_sessions_backups() {
     let appdata = tempfile::tempdir().unwrap();
     let (backup, bytes) = leftover_backup(appdata.path());
     let run = crash("frame", appdata.path());
@@ -96,6 +104,8 @@ fn a_panic_at_the_first_frame_ends_the_program_with_a_message_and_keeps_the_back
         details.starts_with("ASCIITECT_TEST_CRASH=frame at ") && details.contains("failure.rs:"),
         "{details}"
     );
+    // Not a proof that the crashed session's own work survives (it had none): that is
+    // `recovery::a_panic_of_the_window_keeps_the_unsaved_work_for_the_next_launch`.
     assert_eq!(std::fs::read(backup).unwrap(), bytes);
 }
 
@@ -109,7 +119,7 @@ fn a_panic_before_the_app_exists_is_told_as_a_start_failure() {
     assert!(!run.status.success());
     assert!(
         run.report
-            .starts_with("Asciitect can't start\n\nAsciitect could not open its window."),
+            .starts_with("Asciitect can't start\n\nAsciitect could not start."),
         "{}",
         run.report
     );

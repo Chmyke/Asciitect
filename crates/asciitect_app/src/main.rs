@@ -12,7 +12,10 @@ fn main() -> std::process::ExitCode {
     match failure::supervise(|created| run(created, test_crash)) {
         None => std::process::ExitCode::SUCCESS,
         Some(message) => {
-            failure::announce(&message, report.as_deref());
+            match report {
+                Some(path) => failure::write_report(&message, &path),
+                None => failure::announce(&message),
+            }
             std::process::ExitCode::FAILURE
         }
     }
