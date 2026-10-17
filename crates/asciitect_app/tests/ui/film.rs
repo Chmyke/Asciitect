@@ -49,7 +49,7 @@ fn film_window(project: &str) -> Window {
 }
 
 /// Doubles the zoom, which fitting the whole drawing leaves at 1x, so the drawing fills the
-/// canvas: the lower edge of the shore is cut, the sky, the mountains and the sun stay in sight.
+/// canvas: the lower edge of the water is cut, the sky, the sun and the hills stay in sight.
 fn zoom_on_the_sky(window: &mut Window) {
     let area = window.get_by_label("Canvas").rect();
     let editor = &window.state().editor;

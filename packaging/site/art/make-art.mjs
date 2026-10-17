@@ -5,19 +5,22 @@
 //
 //   node make-art.mjs [--force] [name ...]     (no name: every project)
 //
-// The font is the application's own built-in font (crates/asciitect_io/assets). The only glyph
-// redrawn here is `#` in walls-after: that picture is about redrawing one glyph. The campfire,
-// the gallery (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn with
-// characters on one plain background (check-glyph-art.mjs). The famous paintings of the
-// gallery (classics.mjs) keep colored grounds, each cell painted with a glyph (classics.test.mjs).
+// The font is the application's own built-in font (crates/asciitect_io/assets), and for the
+// campfire the font saved in docs/maquettes/site/campfire.asciitect. The only glyph redrawn
+// here is `#` in walls-after: that picture is about redrawing one glyph. The gallery
+// (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn with characters on one
+// plain background (check-glyph-art.mjs); the campfire the films open keeps the colored cell
+// backgrounds of the mockup (campfire.mjs). The famous paintings of the gallery (classics.mjs)
+// keep colored grounds, each cell painted with a glyph (classics.test.mjs).
 // koi-timelapse is not a picture of the page but the script of the creation timelapse: one frame
 // per pass of paint, filmed by crates/asciitect_app/tests/ui/film/timelapse.rs (koi.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slime } from './animations.mjs';
+import { campfire } from './campfire.mjs';
 import { PIECES as CLASSICS, build } from './classics.mjs';
-import { aquarium, campfire, lighthouse, planet } from './gallery-glyphs.mjs';
+import { aquarium, lighthouse, planet } from './gallery-glyphs.mjs';
 import { clamp } from './glyph-kit.mjs';
 import { koiTimelapse } from './koi.mjs';
 import { Canvas, glyphBits, readFontFile, withGlyph, writeProject } from './project-text.mjs';
@@ -159,7 +162,7 @@ const PROJECTS = {
   title,
   'walls-before': wallsBefore,
   'walls-after': wallsAfter,
-  campfire: () => campfire(FONT),
+  campfire,
   aquarium: () => aquarium(FONT),
   lighthouse: () => lighthouse(FONT),
   planet: () => planet(FONT),

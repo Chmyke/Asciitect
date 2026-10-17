@@ -27,8 +27,8 @@ $renders = @(
     @('layers', 'export-gif', 'layers.gif', 1)
 )
 # The pieces drawn with characters only: one plain background, no block glyphs
-# (check-glyph-art.mjs). The campfire is not rendered here: the films open it.
-$glyphArt = @('campfire', 'aquarium', 'lighthouse', 'planet', 'layers')
+# (check-glyph-art.mjs). The campfire the films open keeps the colored cells of the mockup.
+$glyphArt = @('aquarium', 'lighthouse', 'planet', 'layers')
 # The koi pond keeps colored cells, each with a glyph of another shade (check-glyph-art.mjs
 # --on-color). It is not rendered here either: the timelapse film paints it.
 $glyphOnColor = @('koi-timelapse')
