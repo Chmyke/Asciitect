@@ -1,5 +1,6 @@
 //! Reading and writing Asciitect files, and exporting images.
 
+pub mod base64;
 mod builtin;
 mod export;
 mod export_text;
@@ -8,8 +9,10 @@ mod fontfile;
 mod gif_export;
 mod import_font;
 mod job;
+pub mod picture;
 mod project;
 mod reading;
+mod referenceblock;
 mod text;
 
 pub use builtin::{BuiltinFont, DEFAULT_FONT_CREDIT, builtin_fonts, default_font, font_credits};
@@ -24,6 +27,10 @@ pub use import_font::{
     MAX_PIXEL_HEIGHT, import_ttf,
 };
 pub use job::{Job, Progress, Step, advance};
+pub use picture::{
+    ImageError, MAX_IMAGE_FILE_BYTES, MAX_PICTURE_PIXELS, MAX_PICTURE_PNG_BYTES, MAX_PICTURE_SIDE,
+    picture_from_rgba, reduced_rgba,
+};
 pub use project::{PROJECT_EXTENSION, is_project_path, read_project, write_project};
 pub use reading::{FontFileJob, ProjectJob};
 pub use text::FormatError;

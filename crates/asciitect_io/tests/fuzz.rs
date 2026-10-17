@@ -4,10 +4,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use asciitect_core::{Cell, ColorId, Document, Font, GlyphId, Ink, Palette, Rgb, Tag};
+use asciitect_core::{
+    Cell, ColorId, Document, Font, GlyphId, Ink, Palette, Placement, Reference, Rgb, Tag,
+};
 use asciitect_io::{
-    GifOptions, GifPlayback, export_gif, read_font_file, read_project, write_font_file,
-    write_project,
+    GifOptions, GifPlayback, export_gif, picture_from_rgba, read_font_file, read_project,
+    write_font_file, write_project,
 };
 
 /// Xorshift: the same seed gives the same cases everywhere.
@@ -184,6 +186,31 @@ fn damaged_projects_are_refused_or_read_back_unchanged() {
     let text = write_project(&drawing());
     assert_eq!(read_project(&text), Ok(drawing()));
     for input in inputs(&text, 0x5eed_0001, 20000) {
+        if let Ok(doc) = survives(&input, read_project) {
+            assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
+        }
+    }
+}
+
+#[test]
+fn damaged_projects_with_a_reference_are_refused_or_read_back_unchanged() {
+    // A picture of 7 by 5 pixels: a PNG of a few dozen bytes, a base64 line or two.
+    let rgba: Vec<u8> = (0..7 * 5 * 4).map(|n| (n * 53 % 256) as u8).collect();
+    let reference = Reference {
+        picture: picture_from_rgba(7, 5, rgba).unwrap(),
+        placement: Placement {
+            x: -2,
+            y: 9,
+            width: 14,
+            opacity: 40,
+            visible: true,
+        },
+    };
+    let doc = drawing().with_reference(Some(reference)).unwrap();
+    let text = write_project(&doc);
+    assert!(text.starts_with("asciitect 3\n"));
+    assert_eq!(read_project(&text), Ok(doc));
+    for input in inputs(&text, 0x5eed_0004, 20000) {
         if let Ok(doc) = survives(&input, read_project) {
             assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
         }
