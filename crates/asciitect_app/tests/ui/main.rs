@@ -12,6 +12,7 @@ mod colors;
 mod commands;
 mod failure;
 mod files;
+mod film;
 mod font_library;
 mod gif_export;
 mod glyphs;

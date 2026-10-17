@@ -24,7 +24,8 @@ export class Browser {
     const profile = mkdtempSync(join(tmpdir(), 'asciitect-bench-'));
     const args = [
       '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-      '--no-first-run', '--no-default-browser-check', '--window-size=1280,800', ...flags, 'about:blank',
+      // English whatever the language of the machine: the page chooses its texts from navigator.language.
+      '--no-first-run', '--no-default-browser-check', '--window-size=1280,800', '--lang=en-US', ...flags, 'about:blank',
     ];
     const browser = new Browser(spawn(exe, args, { stdio: 'ignore' }), profile);
     try {

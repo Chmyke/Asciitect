@@ -3,8 +3,21 @@
 # With -Installer, also builds the release program and its installer, and tests it for real.
 param([switch]$Installer)
 $ErrorActionPreference = 'Stop'
+
+# -Installer approves a commit: a modified tracked file would put into the program something
+# that no commit holds. Untracked files do not count, as in build-installer.ps1.
+function Assert-Committed {
+    $changes = @(git -C $PSScriptRoot status --porcelain --untracked-files=no)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read git status.' }
+    if ($changes.Count -gt 0) {
+        throw "verify.ps1 -Installer approves a commit: commit or discard these changes first:`n  $($changes -join "`n  ")"
+    }
+}
+
 Push-Location $PSScriptRoot
 try {
+    # Checked before the long run, and again before the release build.
+    if ($Installer) { Assert-Committed }
     # PITFALL: never run cargo from Git Bash on Windows; its link.exe shadows MSVC.
     . (Join-Path $PSScriptRoot 'scripts/toolchain.ps1')
     # Never let a stray bless flag rewrite the golden reference during verification.
@@ -19,6 +32,16 @@ try {
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
     & (Join-Path $PSScriptRoot 'scripts/notices.ps1') -Check
+    # The tools that fill the site folder (packaging/site/*.test.mjs).
+    node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The artwork of the showcase: every project still opens, renders, and walls-after still
+    # differs from walls-before by the glyph # alone. Rendered with the CLI the tests built.
+    $art = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-art-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        & (Join-Path $PSScriptRoot 'packaging/site/render-art.ps1') -Out $art -Cli (Join-Path $PSScriptRoot 'target/debug/asciitect-cli.exe')
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    } finally { Remove-Item -Recurse -Force $art -ErrorAction SilentlyContinue }
     # The browser build: its own code is linted for its own target, then the folder that goes
     # online is built (packaging/out/web).
     cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_app -- -D warnings
@@ -27,14 +50,25 @@ try {
     # The folder is tried for real in a headless Edge.
     & (Join-Path $PSScriptRoot 'packaging/test-web.ps1')
     if ($Installer) {
+        Assert-Committed
+        $reports = Join-Path $PSScriptRoot 'target/reports'
+        # A former pass says nothing about this run: it is written again only once the test passes.
+        $passed = Join-Path $reports 'installer-passed.txt'
+        if (Test-Path -LiteralPath $passed) { Remove-Item -LiteralPath $passed -Force }
         cargo build --release --locked -p asciitect_app
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        $reports = Join-Path $PSScriptRoot 'target/reports'
         [void](New-Item -ItemType Directory -Force $reports)
         $hash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/release/asciitect.exe') -Algorithm SHA256).Hash
         [IO.File]::WriteAllText((Join-Path $reports 'verified-sha256.txt'), $hash, (New-Object Text.UTF8Encoding($false)))
+        # The commit this approval is about: build-installer.ps1 refuses once HEAD has moved.
+        $commit = (git -C $PSScriptRoot rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0 -or -not $commit) { exit 1 }
+        [IO.File]::WriteAllText((Join-Path $reports 'verified-commit.txt'), $commit, (New-Object Text.UTF8Encoding($false)))
         & (Join-Path $PSScriptRoot 'packaging/build-installer.ps1')
         & (Join-Path $PSScriptRoot 'packaging/test-installer.ps1')
+        # Reached only if the installer test passed (it throws otherwise): build-site.ps1 puts
+        # online only the program of this commit with this hash.
+        [IO.File]::WriteAllText($passed, "$commit`n$hash`n", (New-Object Text.UTF8Encoding($false)))
     }
     Write-Output 'PASS'
 } finally { Pop-Location }
