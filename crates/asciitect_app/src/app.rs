@@ -303,16 +303,8 @@ impl App {
             Action::Cut => session.cut(),
             Action::Copy => session.copy(),
             Action::Paste => {
-                // Under the pointer, else where the selection is, else the top-left corner.
-                let at = editor
-                    .hover
-                    .or_else(|| {
-                        session
-                            .selection()
-                            .map(|rect| (rect.x as i32, rect.y as i32))
-                    })
-                    .unwrap_or((0, 0));
-                session.paste(at.0, at.1);
+                let (x, y) = self.paste_point();
+                self.editor.session.paste(x, y);
             }
             Action::Delete => session.delete_selection(),
             Action::SelectAll => session.select_all(),
@@ -341,6 +333,21 @@ impl App {
             | Action::Select
             | Action::Text => {}
         }
+    }
+
+    /// Where a paste floats: under the pointer, else where the selection is, else the top-left
+    /// corner.
+    fn paste_point(&self) -> (i32, i32) {
+        let editor = &self.editor;
+        editor
+            .hover
+            .or_else(|| {
+                editor
+                    .session
+                    .selection()
+                    .map(|rect| (rect.x as i32, rect.y as i32))
+            })
+            .unwrap_or((0, 0))
     }
 
     fn unsaved(&self, then: Pending) -> Dialog {

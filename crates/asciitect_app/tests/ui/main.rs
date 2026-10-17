@@ -19,6 +19,7 @@ mod glyphs;
 mod layout;
 mod masks;
 mod onion;
+mod paste_text;
 mod playback;
 mod preferences;
 mod recovery;

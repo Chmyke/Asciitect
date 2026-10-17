@@ -9,7 +9,7 @@ use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::{frame, view};
-use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -125,6 +125,28 @@ pub fn right_click(window: &mut Window, x: i32, y: i32) {
 
 pub fn click(window: &mut Window, x: i32, y: i32) {
     drag(window, &[(x, y)]);
+}
+
+/// Sends `events`, then runs until the window is idle, and returns the texts the window asked
+/// the system clipboard to hold in the frame that handled them. A test never writes the real
+/// clipboard: it reads these commands instead.
+pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>) -> Vec<String> {
+    for event in events {
+        window.event(event);
+    }
+    window.step();
+    let copied = window
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    window.run();
+    copied
 }
 
 /// The character of the glyph drawn in a cell of the first layer and frame.
