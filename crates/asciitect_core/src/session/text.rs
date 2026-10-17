@@ -18,31 +18,19 @@ impl Session {
         self.text_cursor = None;
     }
 
-    /// Writes the glyph standing for `ch` at the cursor and advances.
+    /// Writes the glyph standing for `ch` at the cursor, through the mask, and advances.
     /// Characters the font does not have are skipped.
     pub fn type_char(&mut self, ch: char) {
         let Some(cursor) = self.text_cursor else {
             return;
         };
+        self.erase_refused = false;
         let Some(glyph) = self.doc.font.by_char(ch) else {
             return;
         };
-        let writable = !self.locked()
-            && self
-                .doc
-                .cel(self.layer, self.frame)
-                .is_some_and(|grid| grid.in_bounds(cursor.x, cursor.y));
-        if writable {
-            self.resolve_free_colors(true);
-            let cell = Cell {
-                ink: Some(Ink {
-                    glyph,
-                    fg: self.brush.fg,
-                }),
-                bg: self.brush.bg,
-            };
-            self.write([(cursor.x, cursor.y, cell)]);
-        }
+        let at = [(cursor.x, cursor.y)];
+        let brush = self.resolve_brush(&at, Some(glyph));
+        self.write_with(&at, painted(self.mask, brush));
         self.text_cursor = Some(TextCursor {
             x: cursor.x.saturating_add(1),
             ..cursor
@@ -57,8 +45,8 @@ impl Session {
         }
     }
 
-    /// Moves the cursor back one column and erases the cell there unless the layer is locked; does
-    /// nothing in the first column.
+    /// Moves the cursor back one column and erases the cell there as the eraser would, unless the
+    /// layer is locked; does nothing in the first column.
     pub fn text_backspace(&mut self) {
         let Some(cursor) = self.text_cursor else {
             return;
@@ -70,7 +58,8 @@ impl Session {
             x: cursor.x - 1,
             ..cursor
         };
-        self.write([(cursor.x, cursor.y, Cell::EMPTY)]);
+        self.erase_refused = self.mask.erases_nothing();
+        self.write_with(&[(cursor.x, cursor.y)], erased(self.mask));
         self.text_cursor = Some(cursor);
     }
 

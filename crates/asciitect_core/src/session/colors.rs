@@ -1,6 +1,6 @@
 //! The brush colors: palette entries, colors not in the palette yet, and editing an entry.
 
-use crate::{Cell, ColorId, Dirty, Document, Ink, Rgb};
+use crate::{Brush, Channel, ColorId, Dirty, Document, GlyphId, Rgb};
 
 use super::Session;
 
@@ -101,43 +101,35 @@ impl Session {
         self.free_bg = fg_free;
     }
 
-    /// What the painting tools write, once the free colors they use have palette entries.
-    pub(super) fn brush_cell(&mut self) -> Cell {
-        self.resolve_free_colors(self.brush.glyph.is_some());
-        self.brush.cell()
-    }
-
-    /// The next painted cell, if all colors it uses already exist. Looking does not
-    /// register a free color: a no-op fill must leave the document and history alone.
-    pub(super) fn existing_brush_cell(&self) -> Option<Cell> {
-        let ink = match self.brush.glyph {
-            Some(glyph) => {
-                let fg = match self.free_fg {
-                    Some(rgb) => self.doc.palette.find(rgb)?,
-                    None => self.brush.fg,
-                };
-                Some(Ink { glyph, fg })
+    /// The brush with `glyph`, once the free colors the cells at `points` take have palette
+    /// entries. A free color that no cell takes stays pending: the palette cannot lose an entry,
+    /// so one that ends up unused must not join it.
+    pub(super) fn resolve_brush(&mut self, points: &[(i32, i32)], glyph: Option<GlyphId>) -> Brush {
+        let mask = self.mask;
+        let (mut on_canvas, mut fg) = (false, false);
+        if let Some(grid) = self.doc.cel(self.layer, self.frame) {
+            for target in points.iter().filter_map(|&(x, y)| grid.get(x, y)) {
+                on_canvas = true;
+                fg |= mask.takes_brush_fg(target, glyph.is_some());
             }
-            None => None,
-        };
-        let bg = match self.free_bg {
-            Some(rgb) => Some(self.doc.palette.find(rgb)?),
-            None => self.brush.bg,
-        };
-        Some(Cell { ink, bg })
+        }
+        self.resolve_free_colors(fg, on_canvas && mask.has(Channel::Background));
+        Brush {
+            glyph,
+            ..self.brush
+        }
     }
 
-    /// Gives the free colors a stroke is about to use their palette entries; the palette
-    /// cannot lose one, so a color that ends up unused must not join it. Nothing is painted on
-    /// a locked layer, and the glyph color is used only when `glyph` is.
-    pub(super) fn resolve_free_colors(&mut self, glyph: bool) {
+    /// Gives the free colors a write is about to use their palette entries: `fg` the glyph
+    /// color, `bg` the background. Nothing is written on a locked layer.
+    pub(super) fn resolve_free_colors(&mut self, fg: bool, bg: bool) {
         if self.locked() {
             return;
         }
-        if glyph && let Some(rgb) = self.free_fg.take() {
+        if fg && let Some(rgb) = self.free_fg.take() {
             self.brush.fg = self.add_color(rgb);
         }
-        if let Some(rgb) = self.free_bg.take() {
+        if bg && let Some(rgb) = self.free_bg.take() {
             self.brush.bg = Some(self.add_color(rgb));
         }
     }

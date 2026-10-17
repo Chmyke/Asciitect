@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use crate::history::Spot;
 use crate::{
-    Cell, CellChange, CellRect, ColorId, Dirty, Document, GlyphId, History, Ink, Op, Rgb,
-    flood_cells, line_cells, rect_cells,
+    Cell, CellChange, CellRect, Channel, ColorId, Dirty, Document, GlyphId, History, Ink, Look,
+    Mask, Op, Rgb, flood_cells, line_cells, rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -171,6 +171,11 @@ pub struct Session {
     /// Colors chosen for the brush that are not in the palette yet.
     free_fg: Option<Rgb>,
     free_bg: Option<Rgb>,
+    /// The channels the painting tools write; never empty. Not part of the document.
+    mask: Mask,
+    /// An eraser gesture or a backspace did nothing because only Color was on, and nothing
+    /// else has happened since.
+    erase_refused: bool,
     palette_edit: Option<colors::PaletteEdit>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
@@ -185,6 +190,16 @@ pub struct Session {
     external_epoch: u64,
     /// What each view has not seen yet, by `ViewId` number.
     unseen: Vec<Dirty>,
+}
+
+/// The rule of a painting tool: what `brush` writes over a cell under `mask`.
+fn painted(mask: Mask, brush: Brush) -> impl Fn(Cell) -> Cell {
+    move |target| Cell::from(mask.paint(Look::from(target), brush))
+}
+
+/// The rule of the eraser: what is left of a cell under `mask`.
+fn erased(mask: Mask) -> impl Fn(Cell) -> Cell {
+    move |target| Cell::from(mask.erase(Look::from(target)))
 }
 
 fn clamp(x: i32, y: i32) -> (i32, i32) {
@@ -219,6 +234,8 @@ impl Session {
             },
             free_fg: None,
             free_bg: None,
+            mask: Mask::ALL,
+            erase_refused: false,
             palette_edit: None,
             gesture: None,
             in_step: false,
@@ -311,6 +328,7 @@ impl Session {
             return;
         }
         self.finish_palette_edit();
+        self.erase_refused = false;
         // A previous gesture whose release was lost ends here.
         self.end_gesture();
         let moving = self.tool == Tool::Select
@@ -327,7 +345,10 @@ impl Session {
         }));
         match self.tool {
             Tool::Pencil => self.stroke_brush(&[point]),
-            Tool::Eraser => self.stroke(&[point], Cell::EMPTY),
+            Tool::Eraser => {
+                self.erase_refused = self.mask.erases_nothing();
+                self.stroke_with(&[point], erased(self.mask));
+            }
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
             Tool::Select => {
@@ -361,7 +382,7 @@ impl Session {
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
             Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
-            Tool::Eraser => self.stroke(&line_cells(previous, point), Cell::EMPTY),
+            Tool::Eraser => self.stroke_with(&line_cells(previous, point), erased(self.mask)),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
@@ -418,6 +439,63 @@ impl Session {
             Some((drag, Tool::Line)) => line_cells(drag.start, drag.last),
             Some((drag, Tool::Rect)) => rect_cells(drag.start, drag.last),
             _ => Vec::new(),
+        }
+    }
+
+    /// The channels the painting tools write.
+    pub fn mask(&self) -> Mask {
+        self.mask
+    }
+
+    /// Flips one channel of the mask. Returns false, changing nothing, when it is the last one
+    /// on: a mask is never empty.
+    pub fn toggle_channel(&mut self, channel: Channel) -> bool {
+        let Some(mask) = self.mask.toggled(channel) else {
+            return false;
+        };
+        self.mask = mask;
+        self.erase_refused = false;
+        true
+    }
+
+    /// Whether an eraser gesture or a backspace has just done nothing because only Color is on,
+    /// and nothing else has happened since: the person is owed an explanation.
+    pub fn erased_nothing(&self) -> bool {
+        self.erase_refused && self.mask.erases_nothing()
+    }
+
+    /// The tool of the pointer gesture in progress, which a tool change does not alter.
+    pub fn gesture_tool(&self) -> Option<Tool> {
+        self.drag().map(|drag| drag.tool)
+    }
+
+    /// What cell (`x`, `y`) of the current layer would become under `tool`, in screen colors: a
+    /// free color shows before it joins the palette. `None` outside the canvas, and for the
+    /// tools that do not write through the mask.
+    pub fn painted_preview(&self, tool: Tool, x: i32, y: i32) -> Option<Look<Rgb>> {
+        let palette = &self.doc.palette;
+        let target = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
+        let shown = Look {
+            ink: match target.ink {
+                Some(ink) => Some((ink.glyph, palette.get(ink.fg)?)),
+                None => None,
+            },
+            bg: match target.bg {
+                Some(id) => Some(palette.get(id)?),
+                None => None,
+            },
+        };
+        match tool {
+            Tool::Eraser => Some(self.mask.erase(shown)),
+            Tool::Pencil | Tool::Line | Tool::Rect | Tool::Fill => {
+                let brush = Brush {
+                    glyph: self.brush.glyph,
+                    fg: self.brush_rgb(Well::Glyph)?,
+                    bg: self.brush_rgb(Well::Background),
+                };
+                Some(self.mask.paint(shown, brush))
+            }
+            Tool::Picker | Tool::Select | Tool::Text => None,
         }
     }
 
@@ -646,13 +724,6 @@ impl Session {
         }
     }
 
-    /// `write`, for the pencil or eraser stroke in progress: the cells join its step.
-    fn stroke(&mut self, points: &[(i32, i32)], cell: Cell) {
-        if let Some(op) = self.cell_edit(points.iter().map(|&(x, y)| (x, y, cell))) {
-            self.record(op);
-        }
-    }
-
     /// The edit that writes `changes` on the current layer and frame, if it changes a cell.
     fn cell_edit(&self, changes: impl IntoIterator<Item = (i32, i32, Cell)>) -> Option<Op> {
         if self.locked() {
@@ -677,44 +748,79 @@ impl Session {
         })
     }
 
-    fn paint(&mut self, points: &[(i32, i32)], cell: Cell) {
-        self.write(points.iter().map(|&(x, y)| (x, y, cell)));
+    /// The edit that gives each cell at `points` the cell `rule` makes of it: the one place
+    /// where a painting tool reads the cells it aims at.
+    fn rule_edit(&self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) -> Option<Op> {
+        let grid = self.doc.cel(self.layer, self.frame)?;
+        self.cell_edit(
+            points
+                .iter()
+                .filter_map(|&(x, y)| grid.get(x, y).map(|target| (x, y, rule(target)))),
+        )
     }
 
-    /// Paints with the brush. Its free colors join the palette only when a point is on the
-    /// canvas: a stroke that misses it changes nothing.
-    fn paint_brush(&mut self, points: &[(i32, i32)]) {
-        if let Some(cell) = self.brush_on(points) {
-            self.paint(points, cell);
+    /// Applies `rule` to the cells at `points` as one edit.
+    fn write_with(&mut self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) {
+        if let Some(op) = self.rule_edit(points, rule) {
+            self.commit(op);
         }
+    }
+
+    /// `write_with`, for the pencil or eraser stroke in progress: the cells join its step.
+    fn stroke_with(&mut self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) {
+        if let Some(op) = self.rule_edit(points, rule) {
+            self.record(op);
+        }
+    }
+
+    /// Paints with the brush. Its free colors join the palette only when a cell takes them: a
+    /// stroke that misses the canvas changes nothing.
+    fn paint_brush(&mut self, points: &[(i32, i32)]) {
+        let brush = self.resolve_brush(points, self.brush.glyph);
+        self.write_with(points, painted(self.mask, brush));
     }
 
     /// `paint_brush`, for the pencil stroke in progress.
     fn stroke_brush(&mut self, points: &[(i32, i32)]) {
-        if let Some(cell) = self.brush_on(points) {
-            self.stroke(points, cell);
-        }
+        let brush = self.resolve_brush(points, self.brush.glyph);
+        self.stroke_with(points, painted(self.mask, brush));
     }
 
-    /// The cell the brush paints at `points`, once its free colors have palette entries; `None`
-    /// when no point is on the canvas.
-    fn brush_on(&mut self, points: &[(i32, i32)]) -> Option<Cell> {
-        let on_canvas = self
-            .doc
-            .cel(self.layer, self.frame)
-            .is_some_and(|grid| points.iter().any(|&(x, y)| grid.in_bounds(x, y)));
-        on_canvas.then(|| self.brush_cell())
-    }
-
+    /// Whether filling at `point` would change the pressed cell, a free color the result takes
+    /// counting as a change. Looking does not register a free color: a no-op fill must leave
+    /// the document and history alone.
     fn can_fill(&self, point: (i32, i32)) -> bool {
         if self.locked() {
             return false;
         }
-        let target = self
+        let Some(target) = self
             .doc
             .cel(self.layer, self.frame)
-            .and_then(|grid| grid.get(point.0, point.1));
-        target.is_some_and(|cell| self.existing_brush_cell() != Some(cell))
+            .and_then(|grid| grid.get(point.0, point.1))
+        else {
+            return false;
+        };
+        let glyph = self.brush.glyph;
+        let free_fg = self
+            .free_fg
+            .filter(|_| self.mask.takes_brush_fg(target, glyph.is_some()));
+        let free_bg = self.free_bg.filter(|_| self.mask.has(Channel::Background));
+        let palette = &self.doc.palette;
+        let fg = match free_fg {
+            Some(rgb) => match palette.find(rgb) {
+                Some(id) => id,
+                None => return true,
+            },
+            None => self.brush.fg,
+        };
+        let bg = match free_bg {
+            Some(rgb) => match palette.find(rgb) {
+                Some(id) => Some(id),
+                None => return true,
+            },
+            None => self.brush.bg,
+        };
+        Cell::from(self.mask.paint(Look::from(target), Brush { glyph, fg, bg })) != target
     }
 
     fn fill(&mut self, point: (i32, i32)) {
@@ -722,8 +828,8 @@ impl Session {
             return;
         };
         let region = flood_cells(grid, point);
-        let cell = self.brush_cell();
-        self.paint(&region, cell);
+        let brush = self.resolve_brush(&region, self.brush.glyph);
+        self.write_with(&region, painted(self.mask, brush));
     }
 
     fn pick(&mut self, point: (i32, i32)) {
