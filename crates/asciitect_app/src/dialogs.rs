@@ -131,13 +131,12 @@ impl Dialog {
     ) -> Self {
         let mut gif = GifExportDialog::new(doc);
         gif.looping = settings.looping;
+        let (width, height) = doc.geometry().image_size(doc.cols(), doc.rows());
         Self::Export {
             format: settings.format,
             scale: settings.scale,
-            frame_px: (
-                doc.cols() * doc.font.cell_w(),
-                doc.rows() * doc.font.cell_h(),
-            ),
+            // At most 1024 cells of 64 pixels a side: it fits.
+            frame_px: (width as u32, height as u32),
             preview: ExportPreview::new(doc, frame),
             gif: Box::new(gif),
             text: TextExportDialog::new(doc, frame),

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
-use asciitect_app::view;
-use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
+use asciitect_app::{frame, view};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
@@ -68,19 +68,22 @@ pub fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
     }
 }
 
-/// Screen center of a cell, from where the window drew the canvas.
-pub fn cell_center(window: &Window, x: i32, y: i32) -> Pos2 {
+/// Screen rectangle of a cell, from where the window drew the canvas.
+pub fn cell_rect(window: &Window, x: i32, y: i32) -> Rect {
     let area = window.get_by_label("Canvas").rect();
     let editor = &window.state().editor;
     let doc = editor.session.doc();
-    let image_px = Vec2::new(
-        (doc.cols() * doc.font.cell_w()) as f32,
-        (doc.rows() * doc.font.cell_h()) as f32,
-    );
+    let (width, height) = frame::display(doc, editor.shown_shape(), u32::MAX).size;
+    let image_px = Vec2::new(width as f32, height as f32);
     let image = editor
         .view
         .image_rect(area, image_px, window.ctx.pixels_per_point());
-    view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1).center()
+    view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1)
+}
+
+/// Screen center of a cell, from where the window drew the canvas.
+pub fn cell_center(window: &Window, x: i32, y: i32) -> Pos2 {
+    cell_rect(window, x, y).center()
 }
 
 /// Presses the left button on the first cell, moves through the others, releases on the last.

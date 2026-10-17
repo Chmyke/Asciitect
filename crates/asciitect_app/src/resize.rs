@@ -205,6 +205,7 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
             cols: panel.cols,
             rows: panel.rows,
             anchor: panel.anchor,
+            shape: editor.session.doc().cell_shape(),
         });
     } else if editor.handle_drag.is_none() {
         editor.resize_preview = None;
@@ -293,6 +294,7 @@ fn follow_drag(ui: &Ui, editor: &mut Editor, image: Rect, finished: bool) {
             cols: size.0,
             rows: size.1,
             anchor: drag.handle.anchor(),
+            shape: editor.session.doc().cell_shape(),
         });
     }
 }
