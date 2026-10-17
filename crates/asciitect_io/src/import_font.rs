@@ -10,6 +10,7 @@ use ttf_parser::Face;
 
 use crate::job::{Job, Progress, Step};
 
+mod cff_table;
 mod charstrings;
 mod components;
 mod outline;
