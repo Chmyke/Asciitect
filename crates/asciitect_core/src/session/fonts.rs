@@ -3,50 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::op::glyph_dirty;
-use crate::{Dirty, Font, FontError, Glyph, GlyphId, Op, line_cells};
+use crate::{Dirty, Font, FontError, GlyphId, Op, line_cells};
 
 use super::{Gesture, Session, clamp};
-
-/// Glyphs of a target font found by what they look like: the character they stand for (or none)
-/// and their drawing, both exactly.
-///
-/// ROLE: the one place that says when a glyph already exists in a font. Replacing the font
-/// (`Session::use_font`) and pasting cells copied under another font (`Clip::remap_font`) both
-/// resample a glyph of the other font to the cell size of the target (`Font::resampled_bits`) and
-/// ask this index which target glyph looks like it. WHY it stops there: what each does with the
-/// answer differs on purpose. A paste reuses the first match every time (`first`); a replacement
-/// lets each match answer once (`take_last`).
-pub(super) struct GlyphIndex<'a>(BTreeMap<Option<char>, BTreeMap<&'a [bool], Vec<GlyphId>>>);
-
-impl<'a> GlyphIndex<'a> {
-    /// Indexes `glyphs`, which must come from the target font so that their drawings are already
-    /// at its cell size. Glyphs that look alike are kept in the order given.
-    pub(super) fn new(glyphs: impl IntoIterator<Item = &'a Glyph>) -> Self {
-        let mut index: BTreeMap<_, BTreeMap<_, Vec<GlyphId>>> = BTreeMap::new();
-        for glyph in glyphs {
-            index
-                .entry(glyph.ch())
-                .or_default()
-                .entry(glyph.bits())
-                .or_default()
-                .push(glyph.id());
-        }
-        Self(index)
-    }
-
-    /// The first indexed glyph standing for `ch` and drawn as `bits`. It answers the same every
-    /// time.
-    pub(super) fn first(&self, ch: Option<char>, bits: &[bool]) -> Option<GlyphId> {
-        self.0.get(&ch)?.get(bits)?.first().copied()
-    }
-
-    /// The last indexed glyph standing for `ch` and drawn as `bits` that no earlier call took,
-    /// which it takes: each glyph answers once. Taking the last leaves the earlier equal ones
-    /// untaken, which the caller then finds in their own order.
-    pub(super) fn take_last(&mut self, ch: Option<char>, bits: &[bool]) -> Option<GlyphId> {
-        self.0.get_mut(&ch)?.get_mut(bits)?.pop()
-    }
-}
 
 pub(super) struct GlyphStroke {
     id: GlyphId,
@@ -144,9 +103,10 @@ impl Session {
         let old = &self.doc.font;
         let mut replacement = Font::new(font.cell_w(), font.cell_h())?;
         let mut used = BTreeSet::new();
-        // Only the incoming anonymous glyphs are matched by their drawing; a named one is matched
-        // by its character, below.
-        let mut custom = GlyphIndex::new(font.glyphs().iter().filter(|glyph| glyph.ch().is_none()));
+        let mut custom: BTreeMap<&[bool], Vec<GlyphId>> = BTreeMap::new();
+        for glyph in font.glyphs().iter().filter(|glyph| glyph.ch().is_none()) {
+            custom.entry(glyph.bits()).or_default().push(glyph.id());
+        }
         for glyph in old.glyphs() {
             let matched = glyph.ch().and_then(|ch| font.by_char(ch));
             let bits = if let Some(id) = matched {
@@ -159,7 +119,7 @@ impl Session {
                 old.resampled_bits(glyph.id(), font.cell_w(), font.cell_h())
             };
             if glyph.ch().is_none()
-                && let Some(id) = custom.take_last(None, &bits)
+                && let Some(id) = custom.get_mut(bits.as_slice()).and_then(Vec::pop)
             {
                 used.insert(id);
             }
@@ -247,7 +207,6 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::GlyphIndex;
     use crate::{
         Cell, CellRect, ColorId, Dirty, Document, Font, FontError, GlyphId, Ink, Rgb, Session, Tool,
     };
@@ -702,70 +661,5 @@ mod tests {
         assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[false; 4]);
         s.undo();
         assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[true; 4]);
-    }
-
-    /// A one-row font whose glyphs are listed as (id, character, drawing), in sheet order.
-    fn font_of(glyphs: &[(u32, Option<char>, [bool; 2])]) -> Font {
-        let mut font = Font::new(2, 1).unwrap();
-        for &(id, ch, bits) in glyphs {
-            font.insert(GlyphId(id), ch, bits.to_vec()).unwrap();
-        }
-        font
-    }
-
-    #[test]
-    fn the_glyph_index_tells_glyphs_apart_by_character_and_by_drawing() {
-        let font = font_of(&[
-            (4, Some('a'), [true, false]),
-            (2, Some('a'), [true, false]),
-            (9, Some('b'), [true, false]),
-            (6, None, [true, false]),
-            (3, Some('a'), [false, true]),
-        ]);
-        let index = GlyphIndex::new(font.glyphs());
-        assert_eq!(
-            index.first(Some('a'), &[true, false]),
-            Some(GlyphId(4)),
-            "the first in sheet order, not the lowest id"
-        );
-        assert_eq!(index.first(Some('b'), &[true, false]), Some(GlyphId(9)));
-        assert_eq!(index.first(None, &[true, false]), Some(GlyphId(6)));
-        assert_eq!(index.first(Some('a'), &[false, true]), Some(GlyphId(3)));
-        assert_eq!(index.first(Some('a'), &[true, true]), None);
-        assert_eq!(index.first(Some('c'), &[true, false]), None);
-        assert_eq!(index.first(None, &[false, true]), None);
-        assert_eq!(
-            index.first(Some('a'), &[true, false]),
-            Some(GlyphId(4)),
-            "asking again changes nothing"
-        );
-    }
-
-    #[test]
-    fn the_glyph_index_lets_each_glyph_answer_once_from_the_last() {
-        let font = font_of(&[
-            (4, None, [true, false]),
-            (2, None, [true, false]),
-            (9, None, [true, false]),
-            (3, None, [false, true]),
-        ]);
-        let mut index = GlyphIndex::new(font.glyphs());
-        let alike = |index: &mut GlyphIndex| index.take_last(None, &[true, false]);
-        assert_eq!(alike(&mut index), Some(GlyphId(9)));
-        assert_eq!(alike(&mut index), Some(GlyphId(2)));
-        assert_eq!(index.first(None, &[true, false]), Some(GlyphId(4)));
-        assert_eq!(alike(&mut index), Some(GlyphId(4)));
-        assert_eq!(alike(&mut index), None);
-        assert_eq!(index.first(None, &[true, false]), None);
-        assert_eq!(index.take_last(None, &[false, true]), Some(GlyphId(3)));
-        assert_eq!(index.take_last(Some('a'), &[false, true]), None);
-    }
-
-    #[test]
-    fn the_glyph_index_holds_only_the_glyphs_it_is_given() {
-        let font = font_of(&[(1, Some('a'), [true, false]), (2, None, [true, false])]);
-        let anonymous = GlyphIndex::new(font.glyphs().iter().filter(|glyph| glyph.ch().is_none()));
-        assert_eq!(anonymous.first(Some('a'), &[true, false]), None);
-        assert_eq!(anonymous.first(None, &[true, false]), Some(GlyphId(2)));
     }
 }
