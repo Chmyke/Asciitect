@@ -74,6 +74,34 @@ fn timeline_is_usable_at_the_minimum_window_size() {
 }
 
 #[test]
+fn the_first_row_of_the_timeline_stands_on_one_center_line() {
+    let w = window();
+    let middle = |role: Role, text: &str| {
+        w.get_by(|node| {
+            node.role() == role
+                && (node.label().as_deref() == Some(text) || node.value().as_deref() == Some(text))
+        })
+        .rect()
+        .center()
+        .y
+    };
+    let play = middle(Role::Button, "Play");
+    for (role, text) in [
+        (Role::Label, "Timeline"),
+        (Role::Button, "Next frame"),
+        (Role::CheckBox, "Onion skin"),
+        (Role::Label, "Duration"),
+        (Role::SpinButton, "100 ms"),
+    ] {
+        let y = middle(role, text);
+        assert!(
+            (y - play).abs() < 0.5,
+            "{text} centered at {y}, Play at {play}"
+        );
+    }
+}
+
+#[test]
 fn timeline_animation_round_trips_project_and_exact_gif() {
     let mut w = window();
     click(&mut w, 1, 1);

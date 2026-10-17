@@ -72,6 +72,15 @@ fn moves(
     before: &BTreeMap<NodeId, (String, Rect)>,
     after: &BTreeMap<NodeId, (String, Rect)>,
 ) -> Vec<String> {
+    moves_by(before, after, |_, was, now| apart(was, now))
+}
+
+/// `moves`, where `moved` tells whether the widget called `name` moved from `was` to `now`.
+fn moves_by(
+    before: &BTreeMap<NodeId, (String, Rect)>,
+    after: &BTreeMap<NodeId, (String, Rect)>,
+    moved: impl Fn(&str, Rect, Rect) -> bool,
+) -> Vec<String> {
     let (unique_before, unique_after) = (by_unique_name(before), by_unique_name(after));
     before
         .iter()
@@ -83,11 +92,19 @@ fn moves(
                 }
                 _ => return None,
             };
-            let moved =
-                (now.min - rect.min).length() > 0.01 || (now.max - rect.max).length() > 0.01;
-            moved.then(|| format!("{name} went from {rect:?} to {now:?}"))
+            moved(name, *rect, now).then(|| format!("{name} went from {rect:?} to {now:?}"))
         })
         .collect()
+}
+
+/// Whether a widget moved or changed size from `was` to `now`.
+fn apart(was: Rect, now: Rect) -> bool {
+    (now.min - was.min).length() > 0.01 || (now.max - was.max).length() > 0.01
+}
+
+/// Whether a widget moved or changed size sideways from `was` to `now`.
+fn sideways(was: Rect, now: Rect) -> bool {
+    (now.min.x - was.min.x).abs() > 0.01 || (now.max.x - was.max.x).abs() > 0.01
 }
 
 /// Lists what `change` moved in the window, the pointer away from it before and after.
@@ -329,6 +346,173 @@ fn zooming_moves_no_button() {
         found.extend(moves(&before, &buttons(&window)));
     }
     assert_still(&found);
+}
+
+/// The usual window and the smallest one, where a row of the timeline that wraps would
+/// grow the panel and shrink the canvas.
+fn both_sizes() -> [eframe::egui::Vec2; 2] {
+    [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])]
+}
+
+/// A window at `size` with two frames, so a column of the timeline that widens
+/// moves the one after it.
+fn two_frames(size: eframe::egui::Vec2) -> Window {
+    let mut window = window_at(size);
+    window.state_mut().editor.session.insert_frame(false);
+    window.state_mut().editor.session.set_frame(0);
+    window.run();
+    window
+}
+
+/// Where the duration field is, shown or typed in: its text follows the value, so `moves`
+/// leaves it out.
+fn duration_field(window: &Window) -> Rect {
+    let session = &window.state().editor.session;
+    let ms = session.doc().frames()[session.frame()].duration_ms;
+    let texts = [format!("{ms} ms"), ms.to_string()];
+    window
+        .get_by(|node| {
+            matches!(node.role(), Role::SpinButton | Role::TextInput)
+                && node.value().is_some_and(|value| texts.contains(&value))
+        })
+        .rect()
+}
+
+/// Renames the current layer through the timeline, as a person types it.
+fn rename_layer(window: &mut Window, name: &str) {
+    let old = window.state().editor.session.doc().layers()[window.state().editor.session.layer()]
+        .name
+        .clone();
+    window
+        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(&old))
+        .click();
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(window, [Event::Text(name.into())]);
+    window
+        .get_by_role_and_label(Role::Button, "Apply name")
+        .click();
+    window.run();
+}
+
+#[test]
+fn a_longer_duration_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let field = duration_field(&window);
+        for ms in [1_000, 99_999] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().editor.session.set_frame_duration(ms);
+                window.run();
+            });
+            assert_still(&found);
+            assert_eq!(duration_field(&window), field, "{ms} ms at {size:?}");
+        }
+    }
+}
+
+#[test]
+fn editing_the_duration_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        window.state_mut().editor.session.set_frame_duration(99_999);
+        window.run();
+        let field = duration_field(&window);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_value("99999 ms").click();
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(duration_field(&window), field, "at {size:?}");
+    }
+}
+
+#[test]
+fn a_long_layer_name_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let found = change_moves(&mut window, |window| {
+            let session = &mut window.state_mut().editor.session;
+            let mut layer = session.doc().layers()[0].clone();
+            layer.name = "The far mountains behind the clouds".into();
+            session.update_layer(layer);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn a_cut_layer_name_shows_whole_on_hover() {
+    let name = "The far mountains behind the clouds";
+    let mut window = two_frames(USUAL_SIZE);
+    let session = &mut window.state_mut().editor.session;
+    let mut layer = session.doc().layers()[0].clone();
+    layer.name = name.into();
+    session.update_layer(layer);
+    window.run();
+    window.get_by_role_and_label(Role::Button, name).hover();
+    // The tooltip waits for the pointer to rest.
+    window.run_steps(60);
+    assert!(
+        window
+            .query_all(By::new())
+            .any(|node| node.accesskit_node().role() == Role::Label
+                && node.accesskit_node().value().as_deref() == Some(name)),
+        "no tooltip names the layer whole"
+    );
+}
+
+#[test]
+fn ten_layers_move_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        for count in 2..=10 {
+            // A new layer takes the top row: the rows of the others go down one, as asked,
+            // but no column may widen, and nothing else may move.
+            let layer_row =
+                |name: &str| name.starts_with("Button \"Layer ") || name.contains(" · F");
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            window.state_mut().editor.session.insert_layer();
+            window.run();
+            let found = moves_by(&before, &places(&window), |name, was, now| {
+                if layer_row(name) {
+                    sideways(was, now)
+                } else {
+                    apart(was, now)
+                }
+            });
+            assert!(
+                found.is_empty(),
+                "layer {count} at {size:?}:\n{}",
+                found.join("\n")
+            );
+        }
+        assert!(window.query_by_label("L10 · F2").is_some());
+    }
+}
+
+#[test]
+fn renaming_a_layer_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, "Rename layer")
+                .click();
+            window.run();
+        });
+        assert_still(&found);
+        let found = change_moves(&mut window, |window| {
+            rename_layer(window, "The far mountains behind the clouds")
+        });
+        assert_still(&found);
+        assert_eq!(
+            window.state().editor.session.doc().layers()[0].name,
+            "The far mountains behind the clouds"
+        );
+    }
 }
 
 #[test]
