@@ -1,6 +1,8 @@
 //! Timeline commands end transient gestures before changing cel addresses.
+use std::ops::RangeInclusive;
+
 use super::{Gesture, Session};
-use crate::{Dirty, Grid, Layer, Op, TimelineEdit};
+use crate::{Dirty, Frame, Grid, Layer, Op, TimelineEdit};
 
 impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
@@ -30,22 +32,27 @@ impl Session {
                 }
             })
             .collect();
-        let mut tags = self.doc.tags.clone();
-        for tag in &mut tags {
-            if tag.from >= index {
-                tag.from += 1;
-            }
-            if tag.to >= index {
-                tag.to += 1;
-            }
-        }
-        self.commit(Op::Timeline(TimelineEdit::Frame {
-            index,
-            value: Some(value),
-            cels,
-            tags,
-        }));
+        self.insert_frame_at(index, value, cels);
         self.frame = index;
+    }
+
+    /// Copies the frames of `frames` right after them, in one undo step, and makes the first
+    /// copy current; a range outside the frames changes nothing.
+    pub fn duplicate_frames(&mut self, frames: RangeInclusive<usize>) {
+        let Some((start, end)) = self.frame_bounds(&frames) else {
+            return;
+        };
+        self.finish_cel_edit();
+        self.one_step(|session| {
+            for (i, from) in (start..=end).enumerate() {
+                let value = session.doc.frames()[from];
+                let cels = (0..session.doc.layers().len())
+                    .map(|l| session.doc.cel(l, from).unwrap().clone())
+                    .collect();
+                session.insert_frame_at(end + 1 + i, value, cels);
+            }
+        });
+        self.frame = end + 1;
     }
 
     /// Deletes the current frame unless it is the only one; a tag covering only that frame goes
@@ -55,31 +62,26 @@ impl Session {
             return;
         }
         self.finish_cel_edit();
-        let index = self.frame;
-        let tags = self
-            .doc
-            .tags
-            .iter()
-            .filter_map(|t| {
-                if t.from == index && t.to == index {
-                    return None;
-                }
-                let mut t = t.clone();
-                if t.from > index {
-                    t.from -= 1;
-                }
-                if t.to >= index {
-                    t.to -= 1;
-                }
-                Some(t)
-            })
-            .collect();
-        self.commit(Op::Timeline(TimelineEdit::Frame {
-            index,
-            value: None,
-            cels: vec![],
-            tags,
-        }));
+        self.remove_frame_at(self.frame);
+        self.clamp_active_cel();
+    }
+
+    /// Deletes the frames of `frames` in one undo step, unless they are every frame; the frame
+    /// that followed them becomes current, or the last one.
+    pub fn delete_frames(&mut self, frames: RangeInclusive<usize>) {
+        let Some((start, end)) = self.frame_bounds(&frames) else {
+            return;
+        };
+        if end - start + 1 == self.doc.frames().len() {
+            return;
+        }
+        self.finish_cel_edit();
+        self.one_step(|session| {
+            for _ in start..=end {
+                session.remove_frame_at(start);
+            }
+        });
+        self.frame = start;
         self.clamp_active_cel();
     }
 
@@ -90,47 +92,79 @@ impl Session {
             return;
         }
         self.finish_cel_edit();
-        let from = self.frame;
-        // A tag stays a contiguous range containing all its original frames.
-        let remap = |i| {
-            if i == from {
-                to
-            } else if from < to && i > from && i <= to {
-                i - 1
-            } else if to < from && i >= to && i < from {
-                i + 1
-            } else {
-                i
-            }
-        };
-        let tags = self
-            .doc
-            .tags
-            .iter()
-            .map(|t| {
-                let mut out = t.clone();
-                let mapped = (t.from..=t.to).map(remap);
-                out.from = mapped.clone().min().unwrap();
-                out.to = mapped.max().unwrap();
-                out
-            })
-            .collect();
-        self.commit(Op::Timeline(TimelineEdit::MoveFrame { from, to, tags }));
+        self.move_frame_from(self.frame, to);
         self.frame = to;
+    }
+
+    /// Moves the frames of `frames`, in their order, so that the first lands at index `to`, in
+    /// one undo step. The current frame stays the same frame wherever it goes. A range outside
+    /// the frames, or a block that would not fit from `to`, changes nothing.
+    pub fn move_frames(&mut self, frames: RangeInclusive<usize>, to: usize) {
+        let Some((start, end)) = self.frame_bounds(&frames) else {
+            return;
+        };
+        let length = end - start + 1;
+        if to == start || to + length > self.doc.frames().len() {
+            return;
+        }
+        self.finish_cel_edit();
+        self.one_step(|session| {
+            // Each frame goes to its place in turn, the one nearest the destination first, so
+            // the frames still to move keep their indices.
+            if to < start {
+                for i in 0..length {
+                    session.move_frame_from(start + i, to + i);
+                }
+            } else {
+                for i in (0..length).rev() {
+                    session.move_frame_from(start + i, to + i);
+                }
+            }
+        });
+        let current = self.frame;
+        self.frame = if (start..=end).contains(&current) {
+            to + (current - start)
+        } else if to < start && (to..start).contains(&current) {
+            current + length
+        } else if to > start && (end + 1..to + length).contains(&current) {
+            current - length
+        } else {
+            current
+        };
     }
 
     /// Sets the current frame's duration in milliseconds; 0, or the current value, changes nothing.
     pub fn set_frame_duration(&mut self, ms: u32) {
-        if ms == 0 || ms == self.doc.frames()[self.frame].duration_ms {
+        self.set_frames_duration(self.frame..=self.frame, ms);
+    }
+
+    /// Sets the duration of every frame of `frames` in milliseconds, in one undo step, or in the
+    /// run that `begin_duration_edit` opened. 0, a range outside the frames, or a duration they
+    /// all have already changes nothing.
+    pub fn set_frames_duration(&mut self, frames: RangeInclusive<usize>, ms: u32) {
+        let Some((start, end)) = self.frame_bounds(&frames) else {
+            return;
+        };
+        let edits: Vec<Op> = (start..=end)
+            .filter(|&index| self.doc.frames()[index].duration_ms != ms)
+            .map(|index| Op::Timeline(TimelineEdit::Duration { index, ms }))
+            .collect();
+        if ms == 0 || edits.is_empty() {
             return;
         }
-        if !matches!(self.gesture, Some(Gesture::Durations)) {
+        if matches!(self.gesture, Some(Gesture::Durations)) {
+            // Each edit joins the run's own undo step.
+            for op in edits {
+                self.commit(op);
+            }
+        } else {
             self.finish_cel_edit();
+            self.one_step(|session| {
+                for op in edits {
+                    session.commit(op);
+                }
+            });
         }
-        self.commit(Op::Timeline(TimelineEdit::Duration {
-            index: self.frame,
-            ms,
-        }));
     }
 
     /// Adds an empty layer above the current one and makes it current.
@@ -199,14 +233,22 @@ impl Session {
 
     /// Replaces the current layer's name and flags as one undoable edit.
     pub fn update_layer(&mut self, value: Layer) {
-        if self.doc.layers()[self.layer] == value {
+        self.update_layer_at(self.layer, value);
+    }
+
+    /// Replaces the name and flags of the layer at `index` as one undoable edit, without making
+    /// it current: hiding or locking another layer leaves the edited one alone.
+    pub fn update_layer_at(&mut self, index: usize, value: Layer) {
+        if self
+            .doc
+            .layers()
+            .get(index)
+            .is_none_or(|layer| *layer == value)
+        {
             return;
         }
         self.finish_cel_edit();
-        self.commit(Op::Timeline(TimelineEdit::LayerProperties {
-            index: self.layer,
-            value,
-        }));
+        self.commit(Op::Timeline(TimelineEdit::LayerProperties { index, value }));
     }
 
     pub(super) fn clamp_active_cel(&mut self) {
@@ -218,5 +260,87 @@ impl Session {
             self.text_cursor = None;
             self.mark(Dirty::All);
         }
+    }
+
+    /// The ends of `frames` if it is a range of existing frames.
+    fn frame_bounds(&self, frames: &RangeInclusive<usize>) -> Option<(usize, usize)> {
+        let (start, end) = (*frames.start(), *frames.end());
+        (start <= end && end < self.doc.frames().len()).then_some((start, end))
+    }
+
+    /// Inserts `value` with its `cels`, one per layer, at `index`; the tags after it shift.
+    fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<Grid>) {
+        let mut tags = self.doc.tags.clone();
+        for tag in &mut tags {
+            if tag.from >= index {
+                tag.from += 1;
+            }
+            if tag.to >= index {
+                tag.to += 1;
+            }
+        }
+        self.commit(Op::Timeline(TimelineEdit::Frame {
+            index,
+            value: Some(value),
+            cels,
+            tags,
+        }));
+    }
+
+    /// Removes the frame at `index`; a tag covering only that frame goes with it.
+    fn remove_frame_at(&mut self, index: usize) {
+        let tags = self
+            .doc
+            .tags
+            .iter()
+            .filter_map(|t| {
+                if t.from == index && t.to == index {
+                    return None;
+                }
+                let mut t = t.clone();
+                if t.from > index {
+                    t.from -= 1;
+                }
+                if t.to >= index {
+                    t.to -= 1;
+                }
+                Some(t)
+            })
+            .collect();
+        self.commit(Op::Timeline(TimelineEdit::Frame {
+            index,
+            value: None,
+            cels: vec![],
+            tags,
+        }));
+    }
+
+    /// Moves the frame at `from` to index `to`, shifting the frames between.
+    fn move_frame_from(&mut self, from: usize, to: usize) {
+        // A tag stays a contiguous range containing all its original frames.
+        let remap = |i| {
+            if i == from {
+                to
+            } else if from < to && i > from && i <= to {
+                i - 1
+            } else if to < from && i >= to && i < from {
+                i + 1
+            } else {
+                i
+            }
+        };
+        let tags = self
+            .doc
+            .tags
+            .iter()
+            .map(|t| {
+                let mut out = t.clone();
+                let mapped = (t.from..=t.to).map(remap);
+                out.from = mapped.clone().min().unwrap();
+                out.to = mapped.max().unwrap();
+                out
+            })
+            .collect();
+        self.commit(Op::Timeline(TimelineEdit::MoveFrame { from, to, tags }));
     }
 }

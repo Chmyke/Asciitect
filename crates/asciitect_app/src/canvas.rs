@@ -31,10 +31,12 @@ const ONION_VIEW: ViewId = ViewId(1);
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
 pub struct Surface {
-    pub onion: bool,
+    /// The frames the onion skin shows, or `None` when it is off.
+    pub onion: Option<crate::animation::OnionSpan>,
     onion_texture: Option<TextureHandle>,
-    /// How the frame was shown when the onion texture was last filled.
-    onion_display: Option<Display>,
+    /// How the frame was shown, and which frames the onion skin showed, when the onion
+    /// texture was last filled.
+    onion_display: Option<(Display, crate::animation::OnionSpan)>,
     texture: Option<TextureHandle>,
     /// How the frame was shown when the texture was last filled.
     shown: Option<Display>,
@@ -44,6 +46,40 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Brings the onion texture of `frame` in step with the document, shown and spanned as
+    /// `display` says: all of it after a change of either, else only the cells that changed.
+    fn sync_onion(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &asciitect_core::Document,
+        frame: usize,
+        display: (Display, crate::animation::OnionSpan),
+        changes: Dirty,
+    ) {
+        let (shown, span) = display;
+        if self.onion_texture.is_none()
+            || self.onion_display != Some(display)
+            || changes == Dirty::All
+        {
+            self.onion_display = Some(display);
+            self.onion_texture = crate::animation::onion_image(doc, frame, shown.step, span)
+                .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
+        } else if let Some(texture) = &mut self.onion_texture {
+            // Only the cells that changed: the overlay of a region depends on that region alone.
+            for rect in changes.regions(doc.cols(), doc.rows()) {
+                if let Some((x, y, image)) =
+                    crate::animation::onion_region(doc, frame, rect, shown.step, span)
+                {
+                    texture.set_partial(
+                        [x as usize, y as usize],
+                        color_image(&image),
+                        CANVAS_TEXTURE,
+                    );
+                }
+            }
+        }
+    }
+
     /// Uploads what changed since the last call. Returns the image size in pixels at scale 1;
     /// the texture may hold it reduced (see `frame::display`).
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
@@ -60,28 +96,10 @@ impl Surface {
         };
         self.shown = Some(shown);
         let frame = editor.session.frame();
-        if !self.onion {
+        if let Some(span) = self.onion {
+            self.sync_onion(ctx, doc, frame, (shown, span), onion_changes);
+        } else {
             self.onion_texture = None;
-        } else if self.onion_texture.is_none()
-            || self.onion_display != Some(shown)
-            || onion_changes == Dirty::All
-        {
-            self.onion_display = Some(shown);
-            self.onion_texture = crate::animation::onion_image(doc, frame, shown.step)
-                .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
-        } else if let Some(texture) = &mut self.onion_texture {
-            // Only the cells that changed: the overlay of a region depends on that region alone.
-            for rect in onion_changes.regions(doc.cols(), doc.rows()) {
-                if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shown.step)
-                {
-                    texture.set_partial(
-                        [x as usize, y as usize],
-                        color_image(&image),
-                        CANVAS_TEXTURE,
-                    );
-                }
-            }
         }
         match update_for(doc, frame, dirty, shown.step) {
             Some(Update::Full(image)) => match &mut self.texture {

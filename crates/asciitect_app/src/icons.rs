@@ -28,10 +28,32 @@ pub enum Icon {
     Text,
     Keyboard,
     Swap,
+    FirstFrame,
+    PreviousFrame,
+    Play,
+    Pause,
+    NextFrame,
+    LastFrame,
+    Loop,
+    Onion,
+    Chevron,
+    Clock,
+    AddFrame,
+    DuplicateFrame,
+    Trash,
+    MoveFrameLeft,
+    MoveFrameRight,
+    AddLayer,
+    MoveLayerUp,
+    MoveLayerDown,
+    Eye,
+    EyeClosed,
+    Lock,
+    Unlock,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 19] = [
+    pub const ALL: [Icon; 41] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -51,6 +73,28 @@ impl Icon {
         Self::Text,
         Self::Keyboard,
         Self::Swap,
+        Self::FirstFrame,
+        Self::PreviousFrame,
+        Self::Play,
+        Self::Pause,
+        Self::NextFrame,
+        Self::LastFrame,
+        Self::Loop,
+        Self::Onion,
+        Self::Chevron,
+        Self::Clock,
+        Self::AddFrame,
+        Self::DuplicateFrame,
+        Self::Trash,
+        Self::MoveFrameLeft,
+        Self::MoveFrameRight,
+        Self::AddLayer,
+        Self::MoveLayerUp,
+        Self::MoveLayerDown,
+        Self::Eye,
+        Self::EyeClosed,
+        Self::Lock,
+        Self::Unlock,
     ];
 }
 
@@ -64,12 +108,26 @@ pub fn button(
     selected: bool,
     enabled: bool,
 ) -> Response {
+    button_sized(ui, icon, 32.0, name, tip, selected, enabled)
+}
+
+/// `button` in a square of `size` points, like the smaller buttons of a timeline row. The
+/// icon keeps its own size: below about 24 points it would touch the edges.
+pub fn button_sized(
+    ui: &mut Ui,
+    icon: Icon,
+    size: f32,
+    name: &str,
+    tip: &str,
+    selected: bool,
+    enabled: bool,
+) -> Response {
     let sense = if enabled {
         Sense::click()
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(32.0, 32.0), sense);
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), sense);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
     if ui.is_rect_visible(rect) {
         if selected || response.hovered() {
@@ -100,6 +158,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let line = |points: &[(f32, f32)]| {
         let points: Vec<Pos2> = points.iter().map(|&(x, y)| at(x, y)).collect();
         painter.add(egui::Shape::line(points, stroke));
+    };
+    let fill = |points: &[(f32, f32)]| {
+        let points: Vec<Pos2> = points.iter().map(|&(x, y)| at(x, y)).collect();
+        painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     };
     match icon {
         Icon::New => {
@@ -269,7 +331,174 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(0.0, -8.0), (0.0, 8.0)]);
             line(&[(-3.0, 8.0), (3.0, 8.0)]);
         }
+        // Playback: a filled triangle plays, an outlined one steps by one frame.
+        Icon::FirstFrame => {
+            line(&[(-7.0, -7.0), (-7.0, 7.0)]);
+            fill(&[(6.0, -7.0), (-4.0, 0.0), (6.0, 7.0)]);
+        }
+        Icon::PreviousFrame => {
+            line(&[(4.0, -7.0), (-6.0, 0.0), (4.0, 7.0), (4.0, -7.0)]);
+            line(&[(8.0, -7.0), (8.0, 7.0)]);
+        }
+        Icon::Play => fill(&[(-5.0, -8.0), (8.0, 0.0), (-5.0, 8.0)]),
+        Icon::Pause => {
+            for x in [-6.0, 2.0] {
+                let bar = Rect::from_min_size(at(x, -7.0), vec2(4.0, 14.0));
+                painter.rect_filled(bar, 1.0, color);
+            }
+        }
+        Icon::NextFrame => {
+            line(&[(-4.0, -7.0), (6.0, 0.0), (-4.0, 7.0), (-4.0, -7.0)]);
+            line(&[(-8.0, -7.0), (-8.0, 7.0)]);
+        }
+        Icon::LastFrame => {
+            line(&[(7.0, -7.0), (7.0, 7.0)]);
+            fill(&[(-6.0, -7.0), (4.0, 0.0), (-6.0, 7.0)]);
+        }
+        Icon::Loop => {
+            let mut top = quad((-8.0, -2.0), (-8.0, -5.0), (-5.0, -5.0));
+            top.insert(0, (-8.0, 2.0));
+            top.push((7.0, -5.0));
+            line(&top);
+            line(&[(4.0, -8.0), (7.0, -5.0), (4.0, -2.0)]);
+            let mut bottom = quad((8.0, 2.0), (8.0, 5.0), (5.0, 5.0));
+            bottom.insert(0, (8.0, -2.0));
+            bottom.push((-7.0, 5.0));
+            line(&bottom);
+            line(&[(-4.0, 8.0), (-7.0, 5.0), (-4.0, 2.0)]);
+        }
+        Icon::Onion => {
+            // The frame behind shows through, dashed; the current one stands in front.
+            let behind = [
+                at(-9.0, -9.0),
+                at(3.0, -9.0),
+                at(3.0, 3.0),
+                at(-9.0, 3.0),
+                at(-9.0, -9.0),
+            ];
+            painter.extend(egui::Shape::dashed_line(&behind, stroke, 2.5, 2.0));
+            let front = Rect::from_min_size(at(-3.0, -3.0), vec2(12.0, 12.0));
+            painter.rect_stroke(front, 2.0, stroke, StrokeKind::Middle);
+        }
+        Icon::Chevron => line(&[(-3.0, -1.5), (0.0, 1.5), (3.0, -1.5)]),
+        Icon::Clock => {
+            painter.circle_stroke(center, 8.5, stroke);
+            line(&[(0.0, -5.0), (0.0, 0.0), (4.0, 3.0)]);
+        }
+        Icon::AddFrame => {
+            let frame = Rect::from_min_size(at(-9.0, -8.0), vec2(11.0, 15.0));
+            painter.rect_stroke(frame, 1.5, stroke, StrokeKind::Middle);
+            line(&[(6.0, -4.0), (6.0, 4.0)]);
+            line(&[(2.0, 0.0), (10.0, 0.0)]);
+        }
+        Icon::DuplicateFrame => {
+            // The copy behind, hidden where the one in front covers it.
+            line(&[
+                (-3.0, 4.0),
+                (-8.0, 4.0),
+                (-8.0, -9.0),
+                (2.0, -9.0),
+                (2.0, -4.0),
+            ]);
+            let front = Rect::from_min_size(at(-3.0, -4.0), vec2(10.0, 13.0));
+            painter.rect_stroke(front, 1.5, stroke, StrokeKind::Middle);
+        }
+        Icon::Trash => {
+            line(&[(-8.0, -5.0), (8.0, -5.0)]);
+            line(&[(-3.0, -5.0), (-3.0, -8.0), (3.0, -8.0), (3.0, -5.0)]);
+            line(&[(-6.0, -5.0), (-5.0, 8.0), (5.0, 8.0), (6.0, -5.0)]);
+            line(&[(-2.0, -1.0), (-2.0, 5.0)]);
+            line(&[(2.0, -1.0), (2.0, 5.0)]);
+        }
+        Icon::MoveFrameLeft | Icon::MoveFrameRight => {
+            // Drawn for the right, mirrored for the left.
+            let side = if icon == Icon::MoveFrameRight {
+                1.0
+            } else {
+                -1.0
+            };
+            let (a, b) = (center.x - side * 9.0, center.x - side * 1.0);
+            let frame = Rect::from_x_y_ranges(a.min(b)..=a.max(b), center.y - 7.0..=center.y + 7.0);
+            painter.rect_stroke(frame, 1.5, stroke, StrokeKind::Middle);
+            line(&[(side * 3.0, 0.0), (side * 10.0, 0.0)]);
+            line(&[(side * 7.0, -3.0), (side * 10.0, 0.0), (side * 7.0, 3.0)]);
+        }
+        Icon::AddLayer => {
+            line(&[
+                (-9.0, -2.0),
+                (-2.0, -6.0),
+                (5.0, -2.0),
+                (-2.0, 2.0),
+                (-9.0, -2.0),
+            ]);
+            line(&[(-9.0, 3.0), (-2.0, 7.0), (5.0, 3.0)]);
+            line(&[(7.0, -9.0), (7.0, -3.0)]);
+            line(&[(4.0, -6.0), (10.0, -6.0)]);
+        }
+        Icon::MoveLayerUp => {
+            line(&[(0.0, 8.0), (0.0, -8.0)]);
+            line(&[(-5.0, -3.0), (0.0, -8.0), (5.0, -3.0)]);
+        }
+        Icon::MoveLayerDown => {
+            line(&[(0.0, -8.0), (0.0, 8.0)]);
+            line(&[(-5.0, 3.0), (0.0, 8.0), (5.0, 3.0)]);
+        }
+        Icon::Eye | Icon::EyeClosed => {
+            let mut almond = quad((-10.0, 0.0), (0.0, -9.0), (10.0, 0.0));
+            almond.extend(
+                quad((10.0, 0.0), (0.0, 9.0), (-10.0, 0.0))
+                    .into_iter()
+                    .skip(1),
+            );
+            line(&almond);
+            if icon == Icon::Eye {
+                painter.circle_stroke(center, 3.0, stroke);
+            } else {
+                line(&[(-8.0, 8.0), (8.0, -8.0)]);
+            }
+        }
+        Icon::Lock => {
+            let body = Rect::from_min_size(at(-6.0, -1.0), vec2(12.0, 9.0));
+            painter.rect_filled(body, 1.5, color);
+            line(&[
+                (-3.5, -1.0),
+                (-3.5, -4.0),
+                (-2.5, -6.6),
+                (0.0, -8.0),
+                (2.5, -6.6),
+                (3.5, -4.0),
+                (3.5, -1.0),
+            ]);
+        }
+        Icon::Unlock => {
+            let body = Rect::from_min_size(at(-6.0, -1.0), vec2(12.0, 9.0));
+            painter.rect_stroke(body, 1.5, stroke, StrokeKind::Middle);
+            line(&[
+                (-3.5, -1.0),
+                (-3.5, -4.0),
+                (-2.5, -6.6),
+                (0.0, -8.0),
+                (2.5, -6.6),
+                (3.5, -5.0),
+            ]);
+        }
     }
+}
+
+/// Points along the quadratic curve from `a` to `b` pulled toward `control`, both ends
+/// included: enough of them for a smooth line at icon size.
+fn quad(a: (f32, f32), control: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
+    const STEPS: usize = 8;
+    (0..=STEPS)
+        .map(|i| {
+            let t = i as f32 / STEPS as f32;
+            let u = 1.0 - t;
+            (
+                u * u * a.0 + 2.0 * u * t * control.0 + t * t * b.0,
+                u * u * a.1 + 2.0 * u * t * control.1 + t * t * b.1,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -293,5 +522,55 @@ mod tests {
             output.drop_without_applying_deltas();
             assert!(drawn > 0, "{icon:?} is blank");
         }
+    }
+
+    /// The area an icon covers, drawn in a 32-point square at the origin.
+    fn covered(icon: Icon) -> Rect {
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            paint(
+                ui.painter(),
+                Rect::from_min_size(Pos2::ZERO, vec2(32.0, 32.0)),
+                icon,
+                theme::TEXT,
+            );
+        });
+        let area = output
+            .shapes
+            .iter()
+            .map(|shape| shape.shape.visual_bounding_rect())
+            .fold(Rect::NOTHING, |all, one| all.union(one));
+        output.drop_without_applying_deltas();
+        area
+    }
+
+    #[test]
+    fn mirrored_icons_cover_mirrored_areas() {
+        for (left, right) in [
+            (Icon::MoveFrameLeft, Icon::MoveFrameRight),
+            (Icon::PreviousFrame, Icon::NextFrame),
+            (Icon::FirstFrame, Icon::LastFrame),
+        ] {
+            let (left, right) = (covered(left), covered(right));
+            assert!(
+                (left.width() - right.width()).abs() < 0.5,
+                "{left:?} {right:?}"
+            );
+            assert!(
+                (left.left() - (32.0 - right.right())).abs() < 0.5,
+                "{left:?} {right:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sized_button_takes_exactly_its_size() {
+        let ctx = egui::Context::default();
+        let mut rect = Rect::NOTHING;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            rect = button_sized(ui, Icon::Eye, 24.0, "Eye", "Eye", false, true).rect;
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(rect.size(), vec2(24.0, 24.0));
     }
 }

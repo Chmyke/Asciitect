@@ -82,9 +82,11 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       comme le bureau) et propose « Recover » au retour, en disant que c'est un filet et pas un
       fichier. **Remplace** la décision du 2026-10-11 « avertissement seul, pas de copie de
       secours en ligne ». Petit lot à part, avant la mise en ligne.
-   b. **Lot « timeline » entre 8b et 8c** : tenir 1 000 images sans ramer, durées affichées
-      aussi en images par seconde, modifier la durée de plusieurs images d'un coup, pelure
-      d'oignon réglable (nombre d'images avant et après).
+   b. **Lot « timeline »** : fait le 2026-10-17, avancé avant 8b et intégré à la refonte de la
+      timeline (branche `timeline-ergonomie`, spec
+      `docs/superpowers/specs/2026-10-17-timeline-ergonomie-design.md`). Il couvre : 1 000
+      images, durées en images par seconde, durée de plusieurs images d'un coup, pelure
+      d'oignon réglable.
    c. **Lot d'outils 7a élargi** : en plus des masques, du clic droit, du remplissage et du pas
       carré, ellipse, rectangle plein, symétrie, retourner et pivoter une sélection (avec
       correspondance des glyphes), coller un dessin ASCII venu d'ailleurs comme sélection à

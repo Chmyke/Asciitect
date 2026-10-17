@@ -504,6 +504,14 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                     ui.weak(how);
                     ui.end_row();
                 }
+                ui.end_row();
+                ui.strong("Timeline");
+                ui.end_row();
+                for (what, how) in crate::animation::GESTURES {
+                    ui.label(what);
+                    ui.weak(how);
+                    ui.end_row();
+                }
             });
         });
     ui.separator();

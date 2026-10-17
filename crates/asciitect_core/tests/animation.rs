@@ -1,5 +1,6 @@
 use asciitect_core::{
-    Document, Font, Frame, GlyphId, Grid, Layer, Op, OpError, Session, Tag, TimelineEdit, apply,
+    Cell, ColorId, Document, Font, Frame, GlyphId, Grid, Ink, Layer, Op, OpError, Session, Tag,
+    TimelineEdit, apply,
 };
 
 fn session() -> Session {
@@ -366,4 +367,154 @@ fn the_only_frame_and_the_only_layer_cannot_be_removed() {
         OpError::NoSuchCel
     );
     assert_eq!(doc, original);
+}
+
+/// `frames` frames of a 3 × 2 drawing; frame `f` holds the glyph in cell `f` alone, read
+/// row by row, so `order` tells the frames apart after they move.
+fn marked(frames: usize) -> Session {
+    let mut d = session().into_document();
+    for _ in 1..frames {
+        d.add_frame(100);
+    }
+    let cell = Cell {
+        ink: Some(Ink {
+            glyph: GlyphId(1),
+            fg: ColorId(1),
+        }),
+        bg: None,
+    };
+    for f in 0..frames {
+        d.cel_mut(0, f)
+            .unwrap()
+            .set(f as i32 % 3, f as i32 / 3, cell);
+    }
+    Session::new(d)
+}
+
+/// For each frame, the cell that holds its glyph.
+fn order(s: &Session) -> Vec<usize> {
+    (0..s.doc().frames().len())
+        .map(|f| {
+            s.doc()
+                .cel(0, f)
+                .unwrap()
+                .cells()
+                .iter()
+                .position(|c| !c.is_empty())
+                .unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_of_frames_takes_one_duration_in_one_undo_step() {
+    let mut s = marked(4);
+    s.set_frames_duration(1..=2, 250);
+    let ms: Vec<u32> = s.doc().frames().iter().map(|f| f.duration_ms).collect();
+    assert_eq!(ms, [100, 250, 250, 100]);
+    s.undo();
+    assert!(s.doc().frames().iter().all(|f| f.duration_ms == 100));
+    s.begin_duration_edit();
+    s.set_frames_duration(0..=3, 120);
+    s.set_frames_duration(0..=3, 130);
+    s.finish_duration_edit();
+    s.undo();
+    assert!(
+        s.doc().frames().iter().all(|f| f.duration_ms == 100),
+        "one step for the run"
+    );
+}
+
+#[test]
+fn duplicating_a_group_inserts_the_copies_after_it() {
+    let mut s = marked(4);
+    let before = s.doc().clone();
+    s.duplicate_frames(1..=2);
+    assert_eq!(order(&s), [0, 1, 2, 1, 2, 3]);
+    assert_eq!(s.frame(), 3);
+    s.undo();
+    assert_eq!(s.doc(), &before);
+}
+
+#[test]
+fn deleting_a_group_keeps_at_least_one_frame() {
+    let mut s = marked(4);
+    let before = s.doc().clone();
+    s.delete_frames(0..=3);
+    assert_eq!(s.doc(), &before, "every frame: refused");
+    s.set_frame(2);
+    s.delete_frames(1..=2);
+    assert_eq!(order(&s), [0, 3]);
+    assert_eq!(s.frame(), 1);
+    s.undo();
+    assert_eq!(s.doc(), &before);
+}
+
+#[test]
+fn moving_a_group_keeps_its_order_and_the_current_frame_in_it() {
+    let mut s = marked(5);
+    let before = s.doc().clone();
+    s.set_frame(2);
+    s.move_frames(1..=2, 3);
+    assert_eq!(order(&s), [0, 3, 4, 1, 2]);
+    assert_eq!(s.frame(), 4);
+    s.undo();
+    assert_eq!(s.doc(), &before);
+    s.move_frames(3..=4, 0);
+    assert_eq!(order(&s), [3, 4, 0, 1, 2]);
+    s.undo();
+    s.move_frames(1..=2, 4);
+    assert_eq!(s.doc(), &before, "a block that would not fit: refused");
+}
+
+#[test]
+fn group_edits_keep_tags_valid_and_undo_restores_them() {
+    for edit in 0..3 {
+        let mut s = tagged(1, 2);
+        let before = s.doc().clone();
+        match edit {
+            0 => s.duplicate_frames(0..=1),
+            1 => s.delete_frames(0..=1),
+            _ => s.move_frames(1..=2, 0),
+        }
+        assert_ne!(s.doc(), &before, "edit {edit} changed the drawing");
+        assert!(s.doc().validate().is_ok(), "edit {edit}");
+        s.undo();
+        assert_eq!(s.doc(), &before, "edit {edit}");
+    }
+}
+
+#[test]
+fn a_layer_changes_its_flags_without_becoming_current() {
+    let mut s = session();
+    s.insert_layer();
+    let mut bottom = s.doc().layers()[0].clone();
+    bottom.visible = false;
+    s.update_layer_at(0, bottom);
+    assert_eq!(s.layer(), 1);
+    assert!(!s.doc().layers()[0].visible);
+    s.undo();
+    assert!(s.doc().layers()[0].visible);
+}
+
+#[test]
+fn the_frames_revision_moves_with_the_frames_and_at_each_undo_only() {
+    let mut s = marked(3);
+    let start = s.frames_revision();
+    let mut bottom = s.doc().layers()[0].clone();
+    bottom.visible = false;
+    s.update_layer_at(0, bottom);
+    s.insert_layer();
+    assert_eq!(s.frames_revision(), start, "layers leave the frames alone");
+    s.move_frames(0..=0, 2);
+    let moved = s.frames_revision();
+    assert!(moved > start);
+    s.set_frames_duration(0..=1, 250);
+    let timed = s.frames_revision();
+    assert!(timed > moved);
+    s.undo();
+    let undone = s.frames_revision();
+    assert!(undone > timed, "an undo may change the frames");
+    s.redo();
+    assert!(s.frames_revision() > undone);
 }
