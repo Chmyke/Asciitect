@@ -134,6 +134,30 @@ pub(super) fn number(out: &mut Vec<u8>, value: i32) {
     }
 }
 
+/// `values` as operands of a charstring, then the one-byte `operator`.
+pub(super) fn op(values: &[i32], operator: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &value in values {
+        number(&mut out, value);
+    }
+    out.push(operator);
+    out
+}
+
+/// The charstring operators that the tests write, by their codes.
+pub(super) mod operator {
+    pub const HSTEM: u8 = 1;
+    pub const RLINETO: u8 = 5;
+    pub const CALLSUBR: u8 = 10;
+    pub const RETURN: u8 = 11;
+    pub const ENDCHAR: u8 = 14;
+    pub const HSTEMHM: u8 = 18;
+    pub const HINTMASK: u8 = 19;
+    pub const RMOVETO: u8 = 21;
+    pub const VSTEMHM: u8 = 23;
+    pub const CALLGSUBR: u8 = 29;
+}
+
 /// An OpenType font whose CFF outlines are `charstrings`, glyph 0 first.
 pub(super) fn cff_font(charstrings: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> {
     let index = |items: &[Vec<u8>]| {
@@ -176,105 +200,100 @@ pub(super) fn cff_font(charstrings: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> 
 }
 
 /// How a CID-keyed font tells which Font DICT, and so which local subroutines, a glyph uses.
-/// Every glyph uses the one Font DICT the font has.
 #[derive(Clone, Copy)]
 pub(super) enum FdSelect {
     /// Format 0: one byte for each glyph.
     Format0,
-    /// Format 3 with a single range.
+    /// Format 3 with a range for each run of glyphs that use the same Font DICT: a single range
+    /// when they all do.
     Format3,
     /// Format 3 with this many ranges of the same size, at least one and at most one for each
-    /// glyph.
+    /// glyph. A range uses the Font DICT of its first glyph.
     Format3Ranges(usize),
 }
 
 impl FdSelect {
-    /// The FDSelect of a font of `glyphs` glyphs.
-    fn bytes(self, glyphs: usize) -> Vec<u8> {
-        match self {
-            Self::Format0 => vec![0; 1 + glyphs],
-            Self::Format3 => Self::Format3Ranges(1).bytes(glyphs),
+    /// The FDSelect of a font of `glyphs` glyphs, where `fonts` tells the Font DICT of each glyph
+    /// it lists: the others use the first.
+    fn bytes(self, glyphs: usize, fonts: &[u8]) -> Vec<u8> {
+        let font_of = |glyph: usize| fonts.get(glyph).copied().unwrap_or(0);
+        let firsts: Vec<usize> = match self {
+            Self::Format0 => {
+                let mut out = vec![0];
+                out.extend((0..glyphs).map(font_of));
+                return out;
+            }
+            Self::Format3 => (0..glyphs)
+                .filter(|&glyph| glyph == 0 || font_of(glyph) != font_of(glyph - 1))
+                .collect(),
             Self::Format3Ranges(ranges) => {
                 assert!((1..=glyphs).contains(&ranges));
-                let mut out = vec![3];
-                word(&mut out, ranges as u16);
-                for range in 0..ranges {
-                    word(&mut out, (range * glyphs.div_ceil(ranges)) as u16);
-                    out.push(0); // the Font DICT
-                }
-                // The sentinel that ends the last range.
-                word(&mut out, glyphs as u16);
-                out
+                (0..ranges)
+                    .map(|range| range * glyphs.div_ceil(ranges))
+                    .collect()
             }
+        };
+        let mut out = vec![3];
+        word(&mut out, firsts.len() as u16);
+        for first in firsts {
+            word(&mut out, first as u16);
+            out.push(font_of(first));
         }
+        // The sentinel that ends the last range.
+        word(&mut out, glyphs as u16);
+        out
     }
 }
 
 /// The parts of a CFF table, laid out by [`Cff::otf`]: the Top DICT holds every offset and size
-/// as a five byte integer, so where each part lies never depends on the values.
+/// as an operand of a fixed length (five bytes, whether an integer or a real number), so where
+/// each part lies never depends on the values. The fields after `cid` change how the table is
+/// written, not what it says: left at their defaults they write the plainest table.
 #[derive(Default)]
 pub(super) struct Cff {
     /// The charstrings, glyph 0 (the missing glyph) first.
     pub charstrings: Vec<Vec<u8>>,
     pub global_subrs: Vec<Vec<u8>>,
-    /// The local subroutines, in a Private DICT; none, and no Private DICT, when `None`.
+    /// The local subroutines, in a Private DICT; none, and no Private DICT, when `None`. A
+    /// CID-keyed font gives them to its first Font DICT.
     pub local_subrs: Option<Vec<Vec<u8>>>,
     /// Entries (operands, then operator) that the Private DICT holds in front of the one that
     /// locates the local subroutines: the parser passes over them.
     pub private_prefix: Vec<u8>,
-    /// Entries that the one Font DICT of a CID-keyed font holds after its `Private` entry.
+    /// Entries that the Font DICTs of a CID-keyed font hold after their `Private` entry.
     pub font_dict_suffix: Vec<u8>,
-    /// The string ID of each glyph but the first, in a format 0 charset; the predefined ISO
-    /// Adobe charset when `None`. A CID-keyed font has no predefined charset: it gets the
-    /// identity (the glyph number is the CID) when this is `None`.
+    /// The string ID of each glyph but the first, in a charset of the format `charset_format`;
+    /// the predefined ISO Adobe charset when `None`. A CID-keyed font has no predefined charset:
+    /// it gets the identity (the glyph number is the CID) when this is `None`.
     pub charset: Option<Vec<u16>>,
-    /// Makes the font CID-keyed: the FDSelect that it writes. Its one Font DICT holds the Private
-    /// DICT, when there are local subroutines, and none otherwise.
+    /// Makes the font CID-keyed: the FDSelect that it writes. Its first Font DICT holds the
+    /// Private DICT, when there are local subroutines, and none otherwise.
     pub cid: Option<FdSelect>,
-}
-
-/// An INDEX of `items` with four byte offsets.
-fn index(items: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    word(&mut out, items.len() as u16);
-    if items.is_empty() {
-        return out;
-    }
-    out.push(4);
-    let mut offset = 1;
-    long(&mut out, offset);
-    for item in items {
-        offset += item.len() as u32;
-        long(&mut out, offset);
-    }
-    for item in items {
-        out.extend_from_slice(item);
-    }
-    out
-}
-
-/// A DICT entry: `operands` as five byte integers, then the `operator`, of one byte or, from
-/// 1200, of two (12 and the byte that follows).
-fn entry(operands: &[usize], operator: u16) -> Vec<u8> {
-    let mut out = Vec::new();
-    for &operand in operands {
-        out.push(29);
-        long(&mut out, operand as u32);
-    }
-    match operator {
-        1200.. => out.extend([12, (operator - 1200) as u8]),
-        _ => out.push(operator as u8),
-    }
-    out
-}
-
-/// A format 0 charset: the string ID of each glyph but the first.
-fn charset(sids: &[u16]) -> Vec<u8> {
-    let mut out = vec![0];
-    for &sid in sids {
-        word(&mut out, sid);
-    }
-    out
+    /// The bytes of the offsets of every INDEX, from 1 to 4: 4 when `None`. An offset that does
+    /// not fit them stops the test.
+    pub offset_size: Option<u8>,
+    /// The bytes that the header size tells the parser to pass over between the header and the
+    /// Name INDEX.
+    pub header_padding: usize,
+    /// The format of the charset: 0 (a string ID for each glyph), 1 or 2 (ranges, with a count of
+    /// one byte or of two).
+    pub charset_format: u8,
+    /// The number the Top DICT gives as charset instead of an offset: 0 (ISO Adobe), 1 (Expert)
+    /// or 2 (Expert Subset). Not with a `charset`, and not in a CID-keyed font.
+    pub predefined_charset: Option<u16>,
+    /// Writes the operands of the DICTs as real numbers (operator 30, seven digits) instead of
+    /// integers.
+    pub real_operands: bool,
+    /// Entries that the Top DICT holds first, and entries it holds last: when an operator is
+    /// repeated, the parser keeps the last one.
+    pub top_dict_front: Vec<u8>,
+    pub top_dict_back: Vec<u8>,
+    /// The local subroutines of the Font DICTs after the first, which a CID-keyed font has when
+    /// this is not empty.
+    pub more_local_subrs: Vec<Vec<Vec<u8>>>,
+    /// The Font DICT of each glyph of a CID-keyed font, glyph 0 first; the first for the glyphs
+    /// not listed.
+    pub fonts_of_glyphs: Vec<u8>,
 }
 
 impl Cff {
@@ -287,98 +306,223 @@ impl Cff {
         }
     }
 
+    /// The header, and the bytes of padding that its size tells the parser to pass over.
+    fn header(&self) -> Vec<u8> {
+        let mut header = vec![1, 0, 4 + self.header_padding as u8, 1];
+        header.resize(4 + self.header_padding, 0);
+        header
+    }
+
+    /// An INDEX of `items`.
+    fn index(&self, items: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        word(&mut out, items.len() as u16);
+        if items.is_empty() {
+            return out;
+        }
+        let size = usize::from(self.offset_size.unwrap_or(4));
+        assert!((1..=4).contains(&size));
+        out.push(size as u8);
+        let put = |out: &mut Vec<u8>, offset: u64| {
+            assert!(
+                offset < 1 << (8 * size),
+                "{offset} does not fit {size} bytes"
+            );
+            out.extend_from_slice(&(offset as u32).to_be_bytes()[4 - size..]);
+        };
+        let mut offset = 1;
+        put(&mut out, offset);
+        for item in items {
+            offset += item.len() as u64;
+            put(&mut out, offset);
+        }
+        for item in items {
+            out.extend_from_slice(item);
+        }
+        out
+    }
+
+    /// A DICT entry: `operands` as five byte numbers, then the `operator`, of one byte or, from
+    /// 1200, of two (12 and the byte that follows).
+    fn entry(&self, operands: &[usize], operator: u16) -> Vec<u8> {
+        let mut out = Vec::new();
+        for &operand in operands {
+            if self.real_operands {
+                // Seven digits, two to a byte, then the nibble that ends the number.
+                assert!(operand < 10_000_000);
+                out.push(30);
+                for digits in format!("{operand:07}").as_bytes().chunks(2) {
+                    let low = digits.get(1).map_or(0xF, |digit| digit - b'0');
+                    out.push((digits[0] - b'0') << 4 | low);
+                }
+            } else {
+                out.push(29);
+                long(&mut out, operand as u32);
+            }
+        }
+        match operator {
+            1200.. => out.extend([12, (operator - 1200) as u8]),
+            _ => out.push(operator as u8),
+        }
+        out
+    }
+
+    /// A charset of the string IDs `sids`, in the format `charset_format`.
+    fn charset_bytes(&self, sids: &[u16]) -> Vec<u8> {
+        let mut out = vec![self.charset_format];
+        if self.charset_format == 0 {
+            for &sid in sids {
+                word(&mut out, sid);
+            }
+            return out;
+        }
+        // A range for each run of consecutive string IDs: its first, and how many follow it.
+        let longest = if self.charset_format == 1 {
+            255
+        } else {
+            65_535
+        };
+        let mut ranges: Vec<(u16, u16)> = Vec::new();
+        for &sid in sids {
+            match ranges.last_mut() {
+                Some((first, left))
+                    if u32::from(*first) + u32::from(*left) + 1 == u32::from(sid)
+                        && *left < longest =>
+                {
+                    *left += 1;
+                }
+                _ => ranges.push((sid, 0)),
+            }
+        }
+        for (first, left) in ranges {
+            word(&mut out, first);
+            if self.charset_format == 1 {
+                out.push(left as u8);
+            } else {
+                word(&mut out, left);
+            }
+        }
+        out
+    }
+
     fn sid_table(&self) -> Vec<u8> {
-        // After the header: no names, the Top DICT, no strings, the global subroutines. The
-        // Top DICT holds the charstrings, the charset when there is one and the Private DICT
-        // when there are local subroutines, each entry of a fixed length.
-        let top_len = 6
-            + 6 * usize::from(self.charset.is_some())
-            + 11 * usize::from(self.local_subrs.is_some());
-        let global_subrs = index(&self.global_subrs);
-        let charstrings = index(&self.charstrings);
-        let charset = self.charset.as_deref().map(charset);
-        let private = self.private();
-        let charstrings_at =
-            4 + index(&[]).len() + (3 + 8 + top_len) + index(&[]).len() + global_subrs.len();
+        let header = self.header();
+        let global_subrs = self.index(&self.global_subrs);
+        let charstrings = self.index(&self.charstrings);
+        let charset = self.charset.as_deref().map(|sids| self.charset_bytes(sids));
+        let private = self.local_subrs.is_some().then(|| self.private());
+        let local_subrs = self.local_subrs.as_deref().map(|subrs| self.index(subrs));
+        // The Top DICT, in an INDEX, with the places of the parts that follow it.
+        let top = |charstrings_at, charset_at, private_at| {
+            let mut top = self.top_dict_front.clone();
+            top.extend(self.entry(&[charstrings_at], 17));
+            match (&charset, self.predefined_charset) {
+                (Some(_), None) => top.extend(self.entry(&[charset_at], 15)),
+                (None, Some(number)) => top.extend(self.entry(&[usize::from(number)], 15)),
+                (None, None) => {}
+                (Some(_), Some(_)) => panic!("a charset and a predefined charset"),
+            }
+            if let Some(private) = &private {
+                top.extend(self.entry(&[private.len(), private_at], 18));
+            }
+            top.extend(&self.top_dict_back);
+            self.index(&[top])
+        };
+        // The fixed length of its operands means that measuring it with offsets of 0 is enough.
+        let charstrings_at = header.len()
+            + self.index(&[]).len()
+            + top(0, 0, 0).len()
+            + self.index(&[]).len()
+            + global_subrs.len();
         let charset_at = charstrings_at + charstrings.len();
         let private_at = charset_at + charset.as_ref().map_or(0, Vec::len);
-        let mut top = entry(&[charstrings_at], 17);
-        if charset.is_some() {
-            top.extend(entry(&[charset_at], 15));
-        }
-        if let Some(private) = &private {
-            top.extend(entry(&[private.len(), private_at], 18));
-        }
-        assert_eq!(top.len(), top_len);
-        let mut cff = vec![1, 0, 4, 1];
-        cff.extend(index(&[]));
-        cff.extend(index(&[top]));
-        cff.extend(index(&[]));
+        let mut cff = header;
+        cff.extend(self.index(&[]));
+        cff.extend(top(charstrings_at, charset_at, private_at));
+        cff.extend(self.index(&[]));
         cff.extend(global_subrs);
         assert_eq!(cff.len(), charstrings_at);
         cff.extend(charstrings);
         cff.extend(charset.into_iter().flatten());
         cff.extend(private.into_iter().flatten());
-        cff.extend(self.local_subrs.as_deref().map(index).into_iter().flatten());
+        cff.extend(local_subrs.into_iter().flatten());
         cff
     }
 
     /// A CID-keyed font: the Top DICT names the registry, the charset, the charstrings, the
-    /// FDArray and the FDSelect; the Private DICT and the local subroutines sit between the
-    /// FDSelect and the FDArray.
+    /// FDArray and the FDSelect; the Private DICTs and the local subroutines, for each Font DICT
+    /// that has some, sit between the FDSelect and the FDArray.
     fn cid_table(&self, fd_select: FdSelect) -> Vec<u8> {
+        assert!(self.predefined_charset.is_none());
         let glyphs = self.charstrings.len();
-        // The registry, the ordering and the supplement, then four entries of a fixed length.
-        let top_len = 17 + 6 + 6 + 7 + 7;
-        let global_subrs = index(&self.global_subrs);
-        let charstrings = index(&self.charstrings);
+        let header = self.header();
+        let global_subrs = self.index(&self.global_subrs);
+        let charstrings = self.index(&self.charstrings);
         let identity: Vec<u16> = (1..glyphs as u16).collect();
-        let charset = charset(self.charset.as_deref().unwrap_or(&identity));
-        let fd_select = fd_select.bytes(glyphs);
-        let private = self.private();
-        let local_subrs = self.local_subrs.as_deref().map(index);
-        let charstrings_at =
-            4 + index(&[]).len() + (3 + 8 + top_len) + index(&[]).len() + global_subrs.len();
+        let charset = self.charset_bytes(self.charset.as_deref().unwrap_or(&identity));
+        let fd_select = fd_select.bytes(glyphs, &self.fonts_of_glyphs);
+        let top = |charset_at, charstrings_at, fd_array_at, fd_select_at| {
+            let mut top = self.top_dict_front.clone();
+            // The registry, the ordering and the supplement.
+            top.extend(self.entry(&[391, 392, 0], 1230));
+            top.extend(self.entry(&[charset_at], 15));
+            top.extend(self.entry(&[charstrings_at], 17));
+            top.extend(self.entry(&[fd_array_at], 1236));
+            top.extend(self.entry(&[fd_select_at], 1237));
+            top.extend(&self.top_dict_back);
+            self.index(&[top])
+        };
+        let charstrings_at = header.len()
+            + self.index(&[]).len()
+            + top(0, 0, 0, 0).len()
+            + self.index(&[]).len()
+            + global_subrs.len();
         let charset_at = charstrings_at + charstrings.len();
         let fd_select_at = charset_at + charset.len();
-        let private_at = fd_select_at + fd_select.len();
-        let fd_array_at = private_at
-            + private.as_ref().map_or(0, Vec::len)
-            + local_subrs.as_ref().map_or(0, Vec::len);
-        let mut font_dict = private
-            .as_ref()
-            .map(|private| entry(&[private.len(), private_at], 18))
-            .unwrap_or_default();
-        font_dict.extend(&self.font_dict_suffix);
-        let mut top = entry(&[391, 392, 0], 1230);
-        top.extend(entry(&[charset_at], 15));
-        top.extend(entry(&[charstrings_at], 17));
-        top.extend(entry(&[fd_array_at], 1236));
-        top.extend(entry(&[fd_select_at], 1237));
-        assert_eq!(top.len(), top_len);
-        let mut cff = vec![1, 0, 4, 1];
-        cff.extend(index(&[]));
-        cff.extend(index(&[top]));
-        cff.extend(index(&[]));
+        // Each Font DICT locates its Private DICT, which locates the local subroutines that
+        // follow it.
+        let mut after = fd_select_at + fd_select.len();
+        let mut privates = Vec::new();
+        let mut font_dicts = Vec::new();
+        let local_subrs = std::iter::once(self.local_subrs.as_deref()).chain(
+            self.more_local_subrs
+                .iter()
+                .map(|subrs| Some(subrs.as_slice())),
+        );
+        for subrs in local_subrs {
+            let mut font_dict = Vec::new();
+            if let Some(subrs) = subrs {
+                let private = self.private();
+                font_dict.extend(self.entry(&[private.len(), after], 18));
+                let subrs = self.index(subrs);
+                after += private.len() + subrs.len();
+                privates.extend(private);
+                privates.extend(subrs);
+            }
+            font_dict.extend(&self.font_dict_suffix);
+            font_dicts.push(font_dict);
+        }
+        let fd_array_at = after;
+        let mut cff = header;
+        cff.extend(self.index(&[]));
+        cff.extend(top(charset_at, charstrings_at, fd_array_at, fd_select_at));
+        cff.extend(self.index(&[]));
         cff.extend(global_subrs);
         assert_eq!(cff.len(), charstrings_at);
         cff.extend(charstrings);
         cff.extend(charset);
         cff.extend(fd_select);
-        cff.extend(private.into_iter().flatten());
-        cff.extend(local_subrs.into_iter().flatten());
+        cff.extend(privates);
         assert_eq!(cff.len(), fd_array_at);
-        cff.extend(index(&[font_dict]));
+        cff.extend(self.index(&font_dicts));
         cff
     }
 
     /// The Private DICT, which only locates the local subroutines, and they follow it at once.
-    fn private(&self) -> Option<Vec<u8>> {
-        self.local_subrs.as_ref().map(|_| {
-            let mut private = self.private_prefix.clone();
-            private.extend(entry(&[self.private_prefix.len() + 6], 19));
-            private
-        })
+    fn private(&self) -> Vec<u8> {
+        let mut private = self.private_prefix.clone();
+        private.extend(self.entry(&[self.private_prefix.len() + 6], 19));
+        private
     }
 
     /// A complete OpenType font, `OTTO`, drawn by this table, where each `(character, glyph)`

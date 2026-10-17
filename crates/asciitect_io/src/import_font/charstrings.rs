@@ -359,22 +359,12 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::import_font::test_fonts::{Cff, FdSelect, biased, font, number, sfnt, within};
+    use crate::import_font::test_fonts::operator::*;
+    use crate::import_font::test_fonts::{Cff, FdSelect, biased, font, number, op, sfnt, within};
     use crate::import_font::{
         Budget, FontImportJob, MAX_CFF_GLYPH_WALK, MAX_TOTAL_COMMANDS, Outlines, Pricing, rasterize,
     };
     use crate::{ImportError, ImportOptions, import_ttf};
-
-    const HSTEM: u8 = 1;
-    const RLINETO: u8 = 5;
-    const CALLSUBR: u8 = 10;
-    const RETURN: u8 = 11;
-    const ENDCHAR: u8 = 14;
-    const HSTEMHM: u8 = 18;
-    const HINTMASK: u8 = 19;
-    const RMOVETO: u8 = 21;
-    const VSTEMHM: u8 = 23;
-    const CALLGSUBR: u8 = 29;
 
     fn options() -> ImportOptions {
         ImportOptions {
@@ -383,16 +373,6 @@ mod tests {
             pixel_height: 8.0,
             threshold: 128,
         }
-    }
-
-    /// `values` as operands, then the one-byte `operator`.
-    fn op(values: &[i32], operator: u8) -> Vec<u8> {
-        let mut out = Vec::new();
-        for &value in values {
-            number(&mut out, value);
-        }
-        out.push(operator);
-        out
     }
 
     /// Glyph 0, the missing glyph: it only ends.
@@ -687,6 +667,44 @@ mod tests {
                 end: End::Failed
             }
         );
+    }
+
+    #[test]
+    fn the_walk_goes_on_past_a_drawing_operator_that_the_parser_fails_on() {
+        // The mirror does not check the drawing operators (see SOUNDNESS): it empties the stack
+        // and goes on, so it counts what comes after, as the parser would not. Each glyph here
+        // fails in the parser at its first operator, before it calls a global subroutine that
+        // draws a triangle; the walk counts that subroutine all the same.
+        let subroutine = [triangle(), vec![RETURN]].concat();
+        let call = op(&[biased(0, 1)], CALLGSUBR);
+        for (name, refused, turns) in [
+            ("a line before any move", op(&[500, 0], RLINETO), 3),
+            ("a move of four numbers", op(&[1, 2, 3, 4], RMOVETO), 5),
+            (
+                "a line of an odd number of numbers",
+                [op(&[10, 10], RMOVETO), op(&[500], RLINETO)].concat(),
+                5,
+            ),
+        ] {
+            let glyph = [refused, call.clone(), vec![ENDCHAR]].concat();
+            let cff = Cff {
+                global_subrs: vec![subroutine.clone()],
+                charstrings: vec![missing(), glyph],
+                ..Cff::default()
+            };
+            // The glyph (1), the operator that the parser refuses (`turns`), the call (2), the
+            // subroutine (1), the triangle (3 + 5), its `return` (1) and `endchar` (1).
+            assert_eq!(
+                walk_of(&cff, 1000),
+                Walk {
+                    cost: 1 + turns + 2 + 1 + 8 + 1 + 1,
+                    end: End::Finished
+                },
+                "{name}"
+            );
+            // The parser draws nothing.
+            assert!(!has_ink(&bits_of(&bytes_of(&cff), 'A')), "{name}");
+        }
     }
 
     #[test]
