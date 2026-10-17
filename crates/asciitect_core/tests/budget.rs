@@ -120,6 +120,14 @@ fn cells_are_counted_without_overflow() {
     );
     assert_eq!(cell_count(0, 5, 1024, 1024), 0);
     assert_eq!(check_cells(1, 1, 5000, 10_000, 50_000_000), Ok(()));
+    // One cell over is already too many.
+    assert_eq!(
+        check_cells(50_000_001, 1, 1, 1, 50_000_000),
+        Err(DocError::TooManyCells {
+            cells: 50_000_001,
+            limit: 50_000_000
+        })
+    );
     assert_eq!(
         check_cells(1, 1, 5000, 10_001, 50_000_000),
         Err(DocError::TooManyCells {
