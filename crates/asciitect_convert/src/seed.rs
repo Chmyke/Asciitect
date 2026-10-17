@@ -9,7 +9,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "the selection that reads the hash of a cell comes in the next task of the plan"
+        reason = "the engine that calls the selection, which reads the hash of a cell, comes in the next task of the plan"
     )
 )]
 

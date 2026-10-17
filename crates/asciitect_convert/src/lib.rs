@@ -11,10 +11,12 @@ mod dither;
 mod glyphs;
 mod math;
 mod methods;
+mod output;
 mod preselect;
 mod rank;
 mod sample;
 mod seed;
+mod select;
 mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

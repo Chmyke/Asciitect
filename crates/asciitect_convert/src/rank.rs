@@ -15,7 +15,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "the selection and the engine that read the ranking come in the next tasks of the plan"
+        reason = "the engine that builds and reads the ranking comes in the next task of the plan"
     )
 )]
 
