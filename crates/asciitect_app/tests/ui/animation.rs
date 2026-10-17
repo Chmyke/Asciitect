@@ -236,8 +236,7 @@ fn a_thousand_frames_build_only_the_visible_columns() {
             .count()
     };
     assert!(headers(&w) < 60, "{} headers built", headers(&w));
-    w.state_mut().editor.session.set_frame(999);
-    w.run();
+    press(&mut w, "Last frame");
     assert!(w.query_by_label("Frame 1000").is_some(), "the last frame is brought into view");
     assert!(w.query_by_label("Frame 1").is_none());
     assert!(headers(&w) < 60);
@@ -248,19 +247,40 @@ fn timeline_is_usable_at_the_minimum_window_size() {
     let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
     assert!(canvas.height() >= 100.0, "{canvas:?}");
-    for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {
+    let middle = w.get_by_label("Play").rect().center().y;
+    for label in BAR {
         let rect = w.get_by_label(label).rect();
         assert!(
             rect.right() <= MIN_WINDOW[0] && rect.bottom() <= MIN_WINDOW[1],
             "{label}: {rect:?}"
         );
+        assert_eq!(rect.center().y, middle, "{label} on the row of Play");
     }
+    let rect = w.get_by_label("Add layer").rect();
+    assert!(rect.right() <= MIN_WINDOW[0] && rect.bottom() <= MIN_WINDOW[1]);
     let pixels = w.get_by_label("Glyph pixels").rect();
     assert!(pixels.bottom() <= MIN_WINDOW[1], "glyph editor: {pixels:?}");
 }
 
+/// The buttons of the bar of the timeline, from left to right.
+const BAR: [&str; 13] = [
+    "First frame",
+    "Previous frame",
+    "Play",
+    "Next frame",
+    "Last frame",
+    "Loop playback",
+    "Onion skin",
+    "Onion skin settings",
+    "Add frame",
+    "Duplicate frame",
+    "Delete frame",
+    "Move frame left",
+    "Move frame right",
+];
+
 #[test]
-fn the_first_row_of_the_timeline_stands_on_one_center_line() {
+fn the_bar_of_the_timeline_stands_on_one_center_line() {
     let w = window();
     let middle = |role: Role, text: &str| {
         w.get_by(|node| {
@@ -273,11 +293,11 @@ fn the_first_row_of_the_timeline_stands_on_one_center_line() {
     };
     let play = middle(Role::Button, "Play");
     for (role, text) in [
-        (Role::Label, "Timeline"),
         (Role::Button, "Next frame"),
-        (Role::CheckBox, "Onion skin"),
-        (Role::Label, "Duration"),
+        (Role::Button, "Onion skin"),
         (Role::SpinButton, "100 ms"),
+        (Role::Label, "10 fps"),
+        (Role::Button, "Move frame right"),
     ] {
         let y = middle(role, text);
         assert!(
@@ -285,6 +305,118 @@ fn the_first_row_of_the_timeline_stands_on_one_center_line() {
             "{text} centered at {y}, Play at {play}"
         );
     }
+}
+
+#[test]
+fn play_and_pause_share_one_button() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    let play = w.get_by_label("Play").rect();
+    press(&mut w, "Play");
+    assert_eq!(w.get_by_label("Pause").rect(), play);
+}
+
+#[test]
+fn first_and_last_frame_go_to_the_ends() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    press(&mut w, "Add frame");
+    press(&mut w, "Frame 2");
+    press(&mut w, "Last frame");
+    assert_eq!(frame(&w), 2);
+    press(&mut w, "First frame");
+    assert_eq!(frame(&w), 0);
+}
+
+/// Picks frames `from` to `to`, numbered from 1, as a click then a Shift + click do.
+fn pick(w: &mut Window, from: usize, to: usize) {
+    press(w, &format!("Frame {from}"));
+    w.get_by_label(&format!("Frame {to}"))
+        .click_modifiers(Modifiers::SHIFT);
+    w.run();
+}
+
+fn picked(w: &Window) -> std::ops::RangeInclusive<usize> {
+    let session = &w.state().editor.session;
+    w.state().panels.animation.selection.frames(
+        session.frame(),
+        session.revision(),
+        session.doc().frames().len(),
+    )
+}
+
+#[test]
+fn a_new_duration_applies_to_every_selected_frame() {
+    let mut w = window();
+    for _ in 1..4 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    pick(&mut w, 2, 3);
+    w.get_by_value("100 ms").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("250".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let durations = |w: &Window| -> Vec<u32> {
+        let doc = w.state().editor.session.doc();
+        doc.frames().iter().map(|f| f.duration_ms).collect()
+    };
+    assert_eq!(durations(&w), [100, 250, 250, 100]);
+    assert!(w.query_by_label("4 fps").is_some());
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(durations(&w), [100; 4], "one undo for the group");
+}
+
+#[test]
+fn group_actions_follow_the_selection() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    let count = |w: &Window| w.state().editor.session.doc().frames().len();
+    pick(&mut w, 2, 3);
+    press(&mut w, "Duplicate frame");
+    assert_eq!(count(&w), 8);
+    assert_eq!(picked(&w), 3..=4);
+    assert_eq!(frame(&w), 3);
+    press(&mut w, "Move frame left");
+    assert_eq!(picked(&w), 2..=3, "the group moved together and stays picked");
+    press(&mut w, "Delete frame");
+    assert_eq!(count(&w), 6);
+    assert_eq!(picked(&w), frame(&w)..=frame(&w));
+}
+
+#[test]
+fn one_frame_greys_what_cannot_be_done() {
+    let mut w = window();
+    for label in ["Delete frame", "Move frame left", "Move frame right"] {
+        assert!(w.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+    }
+    for label in ["First frame", "Last frame", "Previous frame", "Next frame"] {
+        press(&mut w, label);
+        assert_eq!(frame(&w), 0, "{label}");
+    }
+    pick(&mut w, 1, 1);
+    assert!(w.get_by_label("Delete frame").accesskit_node().is_disabled());
+}
+
+#[test]
+fn the_onion_settings_change_the_canvas_at_once() {
+    let mut w = window();
+    press(&mut w, "Onion skin settings");
+    let before = w.get_by_label("Onion frames before");
+    before.click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("2".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let span = w.state().panels.animation.onion_span;
+    assert_eq!((span.before, span.after), (2, 1));
 }
 
 #[test]

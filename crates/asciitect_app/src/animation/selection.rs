@@ -60,6 +60,16 @@ impl FrameSelection {
         });
     }
 
+    /// Keeps the run in hold through a change the timeline made to its own frames, from
+    /// revision `from` to `to`, such as a new duration for all of them.
+    pub fn carry(&mut self, from: u64, to: u64) {
+        if let Some(run) = &mut self.run
+            && run.revision == from
+        {
+            run.revision = to;
+        }
+    }
+
     /// The frames the timeline acts on when `current` is the current frame of a drawing at
     /// `revision` that has `count` frames.
     pub fn frames(&self, current: usize, revision: u64, count: usize) -> RangeInclusive<usize> {
@@ -99,5 +109,19 @@ mod tests {
         selection.set(3..=8, 4, r);
         assert_eq!(selection.frames(4, r, 10), 3..=8);
         assert_eq!(selection.frames(4, r, 5), 4..=4, "the run no longer fits");
+    }
+
+    #[test]
+    fn a_run_holds_through_a_change_made_to_it() {
+        let mut selection = FrameSelection::single();
+        selection.extend(2, 5, 7);
+        selection.carry(7, 8);
+        assert_eq!(selection.frames(5, 8, 10), 2..=5);
+        selection.carry(6, 9);
+        assert_eq!(
+            selection.frames(5, 9, 10),
+            5..=5,
+            "a run made before another change does not come back"
+        );
     }
 }
