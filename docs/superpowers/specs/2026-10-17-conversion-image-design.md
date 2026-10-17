@@ -1,6 +1,7 @@
 # Asciitect — calque de référence et conversion d'image
 
-Spec du lot, issue du brainstorm du 2026-10-17 avec Mickaël. Elle complète la spec principale
+Spec du lot, issue du brainstorm du 2026-10-17 avec Mickaël, **validée par lui le 2026-10-17**,
+choix marqués [mon choix] compris. Elle complète la spec principale
 (`2026-10-02-asciitect-design.md`) : la conversion d'image y était hors de la première version
 (section 3) ; Mickaël l'y a fait entrer le 2026-10-17 (`CLAUDE.md`, point 8 b).
 
@@ -42,7 +43,7 @@ rouge, je préfère un V rouge, ou un A orange ». Le but est quelque chose de t
 | Formats d'image | PNG, JPEG, GIF, et une image collée depuis le presse-papiers | [Mickaël] |
 | Animation | Référence fixe pour tout le dessin. Convertir un GIF animé crée une frame par image, avec ses durées | [Mickaël] |
 | Graine | Le dé tire un jeu de réglages ; un cadenas par réglage le protège ; le numéro de graine ramène un tirage | [Mickaël] |
-| Disposition de l'atelier | Celle de la maquette | [Mickaël] |
+| Disposition de l'atelier | Celle de la maquette, mais l'aperçu se fait **sur le vrai dessin** : réglages dans un panneau collé à gauche, nuance et remplacements dans un panneau collé à droite, Cancel et Apply en bas (2026-10-17, question à choix, après sa règle d'aperçu en direct des polices) | [Mickaël] |
 | Forme et ton | Un curseur « Détail ↔ Texture » | [Mickaël] |
 | Bandes dans les dégradés | Trame entre cases réglable, plus variantes tirées par la graine | [Mickaël] |
 | Cadrage | Par la référence : on la place et l'agrandit sur le dessin, puis « Convert reference » convertit ce qui est sous le dessin. Pas d'outil de cadrage dans l'atelier | [Mickaël] |
@@ -111,10 +112,18 @@ claire (un message, rien d'écrasé), cohérente avec la limite de 16 Mio des po
 ### 5.1 Entrée
 
 - Depuis une image (PNG, JPEG, GIF), depuis le presse-papiers, ou depuis la référence.
-- Une fenêtre modale s'ouvre, disposée comme la maquette : réglages à gauche, aperçu au centre,
-  nuance choisie et remplacements à droite, Cancel et Apply en bas.
-- L'aperçu est rendu avec la **police du document** et au **pas du dessin** (natif ou carré),
-  exactement comme les cases apparaîtront.
+- [Mickaël, 2026-10-17] L'atelier ne cache pas le dessin. Deux panneaux s'ouvrent, collés aux
+  bords du canevas comme celui des polices : réglages à gauche, nuance choisie et remplacements à
+  droite ; Cancel et Apply en bas. Le résultat s'affiche **sur le vrai dessin**, comme un calque
+  posé au-dessus des autres, avec le zoom et le défilement habituels ; la vue se recale dans la
+  partie que les panneaux laissent visible. C'est la règle de Mickaël pour tout réglage qui change
+  l'allure du dessin : aperçu en direct sur le dessin, une seule étape d'annulation, rien
+  d'enregistré ni d'exporté tant que ce n'est pas validé (la copie de secours non plus).
+- L'aperçu est donc rendu avec la **police du document** et au **pas du dessin** (natif ou
+  carré), exactement comme les cases apparaîtront.
+- Écarts assumés avec la maquette, qui précède ces décisions : pas de champs de taille (partie
+  5.2, point 2), pas de curseur « Edges » dans Image (la méthode Edges en tient lieu), un curseur
+  Détail ↔ Texture et une section Trame en plus.
 
 ### 5.2 Réglages
 
@@ -194,7 +203,9 @@ règle désigne l'entrée de la palette.
 - [mon choix] Une règle s'applique au trio, pas à des cases précises : si un curseur bouge, elle
   continue de s'appliquer aux cases qui portent ce trio.
 - Interdire un glyphe ou le mettre en favori se fait aussi depuis cette zone.
-- « Hold to compare » montre l'image d'origine à la place de l'aperçu tant qu'on appuie.
+- « Hold to compare » montre l'image d'origine à la place de l'aperçu, sur le dessin, tant qu'on
+  appuie.
+- Un clic sur le canevas pendant que l'atelier est ouvert choisit une nuance ; il ne dessine pas.
 
 ### 5.5 Apply
 
