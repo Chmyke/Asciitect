@@ -74,6 +74,16 @@ fn the_panel_in_a_page_has_one_button_to_open_any_font_one_to_export_and_no_libr
 }
 
 #[test]
+fn the_panel_in_a_page_lists_the_same_built_in_fonts_as_the_desktop() {
+    let (window, _browser) = with_panel();
+    let fonts = asciitect_io::builtin_fonts();
+    assert_eq!(fonts.len(), 10);
+    for entry in fonts {
+        window.get_by_role_and_label(Role::Button, entry.name);
+    }
+}
+
+#[test]
 fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
     let (mut window, browser) = with_panel();
     press(&mut window, "Open font…");

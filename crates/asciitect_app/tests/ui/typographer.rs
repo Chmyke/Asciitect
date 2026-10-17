@@ -1,4 +1,5 @@
 use crate::common::*;
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -386,6 +387,27 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
 }
 
 #[test]
+fn a_built_in_font_chosen_in_the_list_gives_the_drawing_its_cells() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Spleen 12×24")
+        .click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Apply font")
+        .click();
+    window.run();
+    assert!(
+        window.query_by_label("Apply font").is_none(),
+        "the panel closed"
+    );
+    let font = &window.state().editor.session.doc().font;
+    assert_eq!((font.cell_w(), font.cell_h()), (12, 24));
+}
+
+#[test]
 fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
     let mut window = window();
     window.get_by_label("Fonts…").click();
@@ -434,7 +456,9 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     assert!(window.query_by_label("Converting font…").is_some());
     let builtin = &asciitect_io::builtin_fonts()[0];
     assert_ne!(describe(&builtin.font), "248 glyphs · 8 × 16 pixels");
-    window.get_by_label(builtin.name).click();
+    window
+        .get_by_role_and_label(Role::Button, builtin.name)
+        .click();
     // Far more frames than the conversion needed, had it been kept.
     window.run_steps(needed + 20);
     assert!(window.query_by_label("Converting font…").is_none());

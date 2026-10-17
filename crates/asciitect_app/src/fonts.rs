@@ -6,7 +6,10 @@ use asciitect_core::Font;
 use asciitect_io::{
     BuiltinFont, FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts,
 };
-use eframe::egui::{self, Ui, vec2};
+use eframe::egui::{
+    self, Align2, CursorIcon, Rect, StrokeKind, TextStyle, Ui, WidgetInfo, WidgetType,
+    emath::GuiRounding, pos2, vec2,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::browser::FileKind;
@@ -28,7 +31,12 @@ pub struct FontPanel {
     preview: Option<Font>,
     label: String,
     builtins: &'static [BuiltinFont],
+    /// One sheet per font of the library: each name is written with its own font, and a sheet
+    /// holds one font only.
+    names: Vec<GlyphSheet>,
     sheet: GlyphSheet,
+    /// The size of the dialog when it was last drawn.
+    shown_size: egui::Vec2,
     options: ImportOptions,
     message: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -60,7 +68,9 @@ impl Default for FontPanel {
             preview: None,
             label: String::new(),
             builtins: &[],
+            names: Vec::new(),
             sheet: GlyphSheet::default(),
+            shown_size: egui::Vec2::ZERO,
             options: ImportOptions::default(),
             message: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -120,25 +130,20 @@ impl FontPanel {
             return None;
         }
         self.poll(ctx);
+        self.names
+            .resize_with(self.builtins.len(), GlyphSheet::default);
         let mut request = None;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("fonts")).show(ctx, |ui| {
             ui.set_width(460.0);
             ui.heading("Fonts");
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 110.0).max(220.0)).show(ui, |ui| {
-                ui.label("Built-in library");
-                ui.horizontal_wrapped(|ui| {
-                    for entry in self.builtins {
-                        if ui.selectable_label(self.label == entry.name, entry.name).clicked() {
-                            self.preview = Some(entry.font.clone());
-                            self.label = entry.name.into();
-                            self.message = None;
-                            self.bytes = None;
-                            self.job = None;
-                            self.reading = None;
-                        }
-                    }
-                });
+            // The viewport is as tall as the window allows, whatever room is left under the top
+            // of the dialog: the dialog is centred on its own height, and a viewport that
+            // followed that room would take several frames to settle, moving the rows under
+            // the pointer.
+            let height = (ctx.content_rect().height() - 110.0).max(220.0);
+            egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| {
+                self.library_list(ui);
                 self.file_controls(ui, &mut request);
                 self.import_controls(ui);
                 #[cfg(not(target_arch = "wasm32"))]
@@ -168,13 +173,45 @@ impl FontPanel {
                 }
                 if ui.button("Cancel").clicked() { close = true; }
             });
+            ui.min_rect().size()
         });
+        // The dialog is centred on a height it learns only by being drawn: it is drawn again
+        // when that height changes, so that it is never left a frame away from its place.
+        if self.shown_size != response.inner {
+            self.shown_size = response.inner;
+            ctx.request_repaint();
+        }
         if close || response.should_close() {
             self.is_open = false;
             self.job = None;
             self.reading = None;
         }
         request
+    }
+
+    /// The fonts of the library, a row each; clicking one previews it.
+    fn library_list(&mut self, ui: &mut Ui) {
+        ui.label("Built-in library");
+        let mut chosen = None;
+        egui::Frame::group(ui.style())
+            .fill(ui.visuals().extreme_bg_color)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (entry, sheet) in self.builtins.iter().zip(&mut self.names) {
+                    if library_row(ui, entry, sheet, self.label == entry.name).clicked() {
+                        chosen = Some(entry);
+                    }
+                }
+            });
+        if let Some(entry) = chosen {
+            self.preview = Some(entry.font.clone());
+            self.label = entry.name.into();
+            self.message = None;
+            self.bytes = None;
+            self.job = None;
+            self.reading = None;
+        }
     }
 
     fn busy(&self) -> bool {
@@ -386,22 +423,122 @@ impl FontPanel {
     }
 }
 
+/// What the preview writes: letters, digits and signs, then what a font for drawing may lack:
+/// frames of every kind, blocks, shades, quarters, a few accents.
+const SAMPLE: [&str; 4] = [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+    "0123456789 !?@#$%&+-=()[]",
+    "┌─┐╔═╗╭━╮░▒▓█▀▄▌▐▖▗▘▝ éàçü",
+];
+
+/// The characters of `SAMPLE`, in order, that `font` has no glyph for.
+fn absent(font: &Font) -> Vec<char> {
+    SAMPLE
+        .iter()
+        .flat_map(|line| line.chars())
+        .filter(|&ch| font.by_char(ch).is_none())
+        .collect()
+}
+
 fn sample(ui: &mut Ui, font: &Font, sheet: &mut GlyphSheet) {
-    for line in [
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-        "abcdefghijklmnopqrstuvwxyz",
-        "0123456789 !?@#$%&+-=()[]",
-    ] {
+    let missing = absent(font);
+    for line in SAMPLE {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
             for ch in line.chars() {
                 let (rect, _) = ui.allocate_exact_size(vec2(16.0, 32.0), egui::Sense::hover());
-                if let Some(id) = font.by_char(ch) {
+                if missing.contains(&ch) {
+                    dotted_cell(ui, rect);
+                } else if let Some(id) = font.by_char(ch) {
                     glyphs::paint_glyph(ui, sheet, font, id, rect, crate::theme::TEXT);
                 }
             }
         });
     }
+}
+
+/// The place of a character the font lacks: a dotted outline in the grey of secondary text, so
+/// that it is not mistaken for a space.
+fn dotted_cell(ui: &Ui, rect: Rect) {
+    let rect = rect.shrink(2.0);
+    let outline = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    let dashes = egui::Shape::dashed_line(&outline, (1.0, crate::theme::DIM), 2.0, 2.0);
+    ui.painter().extend(dashes);
+}
+
+/// The height, in points, a font's name is written at: its cells are multiplied by the largest
+/// whole number that keeps them within it, so that the pixels stay square and sharp. A cell
+/// taller than this is written as it is.
+const NAME_HEIGHT: u32 = 20;
+/// Between the edge of a row and what it holds, in points.
+const ROW_PADDING: f32 = 4.0;
+
+/// A font of the library: its name written with its own glyphs on the left, what it holds in
+/// grey on the right, highlighted when it is the one shown.
+fn library_row(
+    ui: &mut Ui,
+    entry: &BuiltinFont,
+    sheet: &mut GlyphSheet,
+    selected: bool,
+) -> egui::Response {
+    let font = &entry.font;
+    let scale = (NAME_HEIGHT / font.cell_h()).max(1) as f32;
+    let cell = vec2(font.cell_w() as f32, font.cell_h() as f32) * scale;
+    let height = cell.y.max(NAME_HEIGHT as f32) + 2.0 * ROW_PADDING;
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
+    // The name is drawn, not written: this is what a screen reader and a test read.
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, entry.name)
+    });
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.visuals();
+        let radius = visuals.widgets.inactive.corner_radius;
+        if selected {
+            ui.painter().rect(
+                rect,
+                radius,
+                visuals.selection.bg_fill,
+                visuals.selection.stroke,
+                StrokeKind::Inside,
+            );
+        } else if response.hovered() || response.has_focus() {
+            ui.painter()
+                .rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
+        }
+        let mut origin = pos2(
+            rect.left() + 2.0 * ROW_PADDING,
+            rect.center().y - cell.y / 2.0,
+        )
+        .round_to_pixels(ui.pixels_per_point());
+        for ch in entry.name.chars() {
+            if let Some(id) = font.by_char(ch) {
+                let at = Rect::from_min_size(origin, cell);
+                glyphs::paint_glyph(ui, sheet, font, id, at, crate::theme::TEXT);
+            }
+            origin.x += cell.x;
+        }
+        ui.painter().text(
+            pos2(rect.right() - 2.0 * ROW_PADDING, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!(
+                "{} × {} · {} glyphs",
+                font.cell_w(),
+                font.cell_h(),
+                font.glyphs().len()
+            ),
+            TextStyle::Body.resolve(ui.style()),
+            crate::theme::DIM,
+        );
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -975,5 +1112,179 @@ mod tests {
         panel.accept("large.asciifont", large).unwrap();
         panel.import("Abel".into(), abel());
         assert!(panel.reading.is_none(), "a conversion replaces it");
+    }
+
+    fn library_font(name: &str) -> &'static Font {
+        &builtin_fonts()
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap_or_else(|| panic!("no built-in font called {name}"))
+            .font
+    }
+
+    /// The open panel in a window of `size`, as the application dresses it. What a person keeps
+    /// on this computer is left out: the tests do not depend on the machine they run on.
+    fn open_panel(size: egui::Vec2) -> egui_kittest::Harness<'static, (FontPanel, Editor)> {
+        let editor = Editor::blank(8, 4).unwrap();
+        let mut panel = FontPanel::default();
+        panel.open(&editor.session.doc().font);
+        panel.library.clear();
+        let harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui_state(
+                |ui, (panel, editor): &mut (FontPanel, Editor)| {
+                    panel.show(ui.ctx(), editor);
+                },
+                (panel, editor),
+            );
+        crate::theme::apply(&harness.ctx);
+        harness
+    }
+
+    #[test]
+    fn the_preview_finds_exactly_the_rounded_heavy_and_quarter_characters_missing_from_a_pc_font() {
+        for pc in ["CGA Thin 8×8", "EGA 8×14", "VGA 8×16", "VGA 9×16"] {
+            assert_eq!(
+                absent(library_font(pc)),
+                ['╭', '━', '╮', '▖', '▗', '▘', '▝'],
+                "{pc}"
+            );
+        }
+        for full in [
+            "Font8x8",
+            "Fixed 5×8",
+            "Unscii 8",
+            "Cozette",
+            "Unscii 16",
+            "Spleen 12×24",
+        ] {
+            assert!(absent(library_font(full)).is_empty(), "{full}");
+        }
+    }
+
+    #[test]
+    fn what_a_font_lacks_is_drawn_as_dotted_cells_and_a_font_that_lacks_nothing_has_none() {
+        /// The dashes `sample` draws in the grey of a missing character.
+        fn dashes(font: &Font) -> usize {
+            let ctx = egui::Context::default();
+            let mut sheet = GlyphSheet::default();
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| sample(ui, font, &mut sheet));
+            let count = output
+                .shapes
+                .iter()
+                .filter(|clipped| {
+                    matches!(&clipped.shape, egui::Shape::LineSegment { stroke, .. }
+                        if stroke.color == crate::theme::DIM)
+                })
+                .count();
+            output.drop_without_applying_deltas();
+            count
+        }
+        assert_eq!(dashes(library_font("Unscii 16")), 0);
+        let pc = library_font("VGA 8×16");
+        let missing = absent(pc).len();
+        // Each missing character is an outline of its own, with at least a dash on each side.
+        assert!(
+            dashes(pc) >= 4 * missing,
+            "{} dashes for {missing} missing",
+            dashes(pc)
+        );
+    }
+
+    #[test]
+    fn every_built_in_font_can_write_its_own_name() {
+        for entry in builtin_fonts() {
+            let missing: Vec<char> = entry
+                .name
+                .chars()
+                .filter(|&ch| entry.font.by_char(ch).is_none())
+                .collect();
+            assert!(missing.is_empty(), "{} lacks {missing:?}", entry.name);
+        }
+    }
+
+    #[test]
+    fn the_library_lists_every_built_in_font_by_name() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = open_panel(vec2(800.0, 900.0));
+        harness.run();
+        harness.get_by_label("Built-in library");
+        let tops: Vec<f32> = builtin_fonts()
+            .iter()
+            .map(|entry| {
+                harness
+                    .get_by_role_and_label(egui::accesskit::Role::Button, entry.name)
+                    .rect()
+                    .top()
+            })
+            .collect();
+        assert_eq!(tops.len(), 10);
+        assert!(
+            tops.windows(2).all(|pair| pair[0] < pair[1]),
+            "one row under the other, in the order of the library: {tops:?}"
+        );
+    }
+
+    /// A dialog that moves after the window is idle puts the rows under the pointer out of place:
+    /// a click aimed at one lands on another.
+    #[test]
+    fn the_dialog_stands_still_once_the_window_is_idle() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        for size in [vec2(1240.0, 820.0), vec2(820.0, 560.0), vec2(800.0, 2000.0)] {
+            let mut harness = open_panel(size);
+            harness.run();
+            let places = |harness: &egui_kittest::Harness<'static, (FontPanel, Editor)>| {
+                ["Font8x8", "Spleen 12×24", "Apply font", "Cancel"]
+                    .map(|name| harness.get_by_role_and_label(Role::Button, name).rect())
+            };
+            let idle = places(&harness);
+            harness.run_steps(8);
+            assert_eq!(places(&harness), idle, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn clicking_a_row_previews_that_font() {
+        use egui::accesskit::{Role, Toggled};
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let mut harness = open_panel(vec2(800.0, 900.0));
+        harness.run();
+        let vga = library_font("VGA 8×16");
+        let row = |harness: &egui_kittest::Harness<'static, (FontPanel, Editor)>, name: &str| {
+            harness
+                .get_by_role_and_label(Role::Button, name)
+                .accesskit_node()
+                .toggled()
+        };
+        assert_eq!(row(&harness, "VGA 8×16"), Some(Toggled::False));
+        harness
+            .get_by_role_and_label(Role::Button, "VGA 8×16")
+            .click();
+        harness.run();
+        harness.get_by_label(&format!("{} glyphs · 8 × 16 pixels", vga.glyphs().len()));
+        assert_eq!(row(&harness, "VGA 8×16"), Some(Toggled::True));
+        assert_eq!(row(&harness, "Font8x8"), Some(Toggled::False));
+        assert_eq!(harness.state().0.preview.as_ref(), Some(vga));
+        assert_eq!(harness.state().0.label, "VGA 8×16");
+    }
+
+    #[test]
+    fn apply_stays_reachable_in_the_smallest_window() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, 560.0));
+        let mut harness = open_panel(screen.size());
+        {
+            let (panel, _) = harness.state_mut();
+            panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+            panel.import("Abel".into(), abel());
+        }
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Update preview");
+        for button in ["Apply font", "Cancel"] {
+            let rect = harness.get_by_role_and_label(Role::Button, button).rect();
+            assert!(screen.contains_rect(rect), "{button} at {rect:?}");
+        }
     }
 }
