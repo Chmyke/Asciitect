@@ -54,6 +54,9 @@ try {
     # The tools that fill the site folder (packaging/site/*.test.mjs).
     node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs')
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The tools of the browser bench (packaging/web-bench/*.test.mjs): how it finds the program in the web folder.
+    node --test (Join-Path $PSScriptRoot 'packaging/web-bench/*.test.mjs')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
     # The artwork of the showcase: every project still opens, renders, and walls-after still
     # differs from walls-before by the glyph # alone. Rendered with the CLI the tests built.
     $art = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-art-' + [Guid]::NewGuid().ToString('N'))

@@ -29,7 +29,8 @@
     body[data-state="loading"] #loading { display: flex; }
     body[data-state="unsupported"] #unsupported { display: flex; }
     body[data-state="stopped"] #stopped { display: flex; }
-    body[data-state="unsupported"] canvas, body[data-state="stopped"] canvas { display: none; }
+    body[data-state="failed"] #failed { display: flex; }
+    body[data-state="unsupported"] canvas, body[data-state="stopped"] canvas, body[data-state="failed"] canvas { display: none; }
   </style>
   <noscript>
     <style>
@@ -54,7 +55,12 @@
   </div>
   <div id="stopped" class="panel">
     <div data-i18n="screen.stopped">Asciitect stopped. Unsaved changes are lost.</div>
-    <button type="button" id="reload" data-i18n="screen.reload">Reload</button>
+    <button type="button" class="reload" data-i18n="screen.reload">Reload</button>
+    <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
+  </div>
+  <div id="failed" class="panel">
+    <div data-i18n="screen.failed">Asciitect could not be loaded. Check your connection, then reload.</div>
+    <button type="button" class="reload" data-i18n="screen.reload">Reload</button>
     <a class="download" href="../#download" target="_blank" rel="noopener" data-i18n="screen.download">Download the desktop app →</a>
   </div>
   <script id="texts" type="application/json">
@@ -64,6 +70,7 @@
       "screen.loading": "Loading Asciitect…",
       "screen.unsupported": "This browser cannot run Asciitect. The desktop app can.",
       "screen.stopped": "Asciitect stopped. Unsaved changes are lost.",
+      "screen.failed": "Asciitect could not be loaded. Check your connection, then reload.",
       "screen.reload": "Reload",
       "screen.download": "Download the desktop app →"
     },
@@ -72,6 +79,7 @@
       "screen.loading": "Chargement d'Asciitect…",
       "screen.unsupported": "Ce navigateur ne peut pas faire tourner Asciitect. L'application de bureau, si.",
       "screen.stopped": "Asciitect s'est arrêté. Les modifications non enregistrées sont perdues.",
+      "screen.failed": "Asciitect n'a pas pu se charger. Vérifiez votre connexion, puis rechargez.",
       "screen.reload": "Recharger",
       "screen.download": "Télécharger l'application de bureau →"
     }
@@ -83,22 +91,33 @@
     const lang = (navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
     document.documentElement.lang = lang;
     for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = texts[lang][element.dataset.i18n];
-    document.getElementById('reload').addEventListener('click', () => location.reload());
+    // Each panel that offers it carries its own Reload button.
+    for (const button of document.querySelectorAll('.reload')) button.addEventListener('click', () => location.reload());
+    // A browser can lack WebAssembly altogether (an old one, or one set up without it).
+    const hasWebAssembly = typeof WebAssembly === 'object';
     // A trap that is not a panic (abort, out of memory) never reaches the program's panic hook:
     // the browser reports it as an uncaught WebAssembly.RuntimeError, which stops the page too.
     const stop = () => { document.body.dataset.state = 'stopped'; };
-    addEventListener('error', (event) => { if (event.error instanceof WebAssembly.RuntimeError) stop(); });
-    addEventListener('unhandledrejection', (event) => { if (event.reason instanceof WebAssembly.RuntimeError) stop(); });
-    try {
-      // Imported here, not at the top: a script that cannot be loaded must end in the catch below,
-      // not leave the page on "Loading Asciitect..." because the module never ran.
-      const { default: init } = await import('./asciitect.js');
-      // Runs the program's main(): it starts the application and returns at once.
-      await init();
-    } catch (error) {
-      // The program could not even be loaded (script or program file missing, no WebAssembly), unless it stopped by itself.
-      console.warn('Asciitect could not be loaded:', error);
-      if (document.body.dataset.state === 'loading') document.body.dataset.state = 'unsupported';
+    addEventListener('error', (event) => { if (hasWebAssembly && event.error instanceof WebAssembly.RuntimeError) stop(); });
+    addEventListener('unhandledrejection', (event) => { if (hasWebAssembly && event.reason instanceof WebAssembly.RuntimeError) stop(); });
+    // Only the loading state gives way: the program may already have said what it is (WebGL 2 missing: unsupported).
+    const giveUp = (state) => { if (document.body.dataset.state === 'loading') document.body.dataset.state = state; };
+    if (!hasWebAssembly) {
+      giveUp('unsupported');
+    } else {
+      try {
+        // Imported here, not at the top: a script that cannot be loaded must end in the catch below,
+        // not leave the page on "Loading Asciitect..." because the module never ran.
+        // build-web.ps1 writes the fingerprinted names of the two files in place of the two below.
+        const { default: init } = await import('./asciitect.js');
+        // Runs the program's main(): it starts the application and returns at once. The object form is
+        // the current one of wasm-bindgen: the string form logs a deprecation warning in the console.
+        await init({ module_or_path: './asciitect_bg.wasm' });
+      } catch (error) {
+        // A file of the program could not be fetched (network, missing file) or started: Reload tries again.
+        console.warn('Asciitect could not be loaded:', error);
+        giveUp('failed');
+      }
     }
   </script>
 </body>
