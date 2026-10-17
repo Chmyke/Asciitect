@@ -3,6 +3,8 @@
 //! downloads through `browser::Browser` (see `exchange` for what both worlds share).
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use asciitect_io::{save_atomic, save_bytes_atomic};
@@ -64,6 +66,11 @@ pub trait Picker {
     }
     /// Opens the next dialogs in `dir`.
     fn remember_directory(&self, _dir: &Path) {}
+    /// Whether the system could not open a dialog at all since this was last asked, which looks
+    /// like a dialog closed without a choice and is not one. Asking clears it.
+    fn could_not_open(&self) -> bool {
+        false
+    }
     /// Opens the dialog for `ask` beside the window, and returns where the choice will arrive:
     /// `None` is a dialog closed without a choice, and a sender that went without answering
     /// counts as one. A picker that answers at once, through the methods above, returns `None`
@@ -95,6 +102,78 @@ fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option
         })
         .ok()?;
     Some(receiver)
+}
+
+/// What the window says when no system dialog could open (see `dialog_failed`).
+pub const NO_FILE_DIALOG: &str =
+    "No file dialog could open. Install xdg-desktop-portal or zenity, then try again.";
+
+/// Whether a system dialog could not open at all since this was last asked, which clears it.
+/// Only Linux can say so: its dialogs come from a service that may be missing, and the library
+/// that asks for them reports that by logging (see `watch_dialogs`), while its answer is the
+/// same `None` as for a dialog the person closed.
+pub fn dialog_failed() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        WATCH.take()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Starts noticing the failure of the system's dialogs. The program has no other use for the
+/// messages `log` carries, so this is its logger. A second call changes nothing.
+#[cfg(target_os = "linux")]
+pub fn watch_dialogs() {
+    if log::set_logger(&WATCH).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
+}
+
+#[cfg(target_os = "linux")]
+static WATCH: DialogWatch = DialogWatch::new();
+
+/// Raises a flag when the library of the dialogs logs that it has no way left to open one. That
+/// is the error of its last resort (zenity), logged from its own module: the errors logged
+/// before it, from deeper modules, are about the portal and are followed by a try with zenity,
+/// which may work.
+#[cfg(target_os = "linux")]
+struct DialogWatch {
+    failed: AtomicBool,
+}
+
+#[cfg(target_os = "linux")]
+impl DialogWatch {
+    /// The module of rfd that logs the failure of its last resort.
+    const LAST_RESORT: &'static str = "rfd::backend::xdg_desktop_portal";
+
+    const fn new() -> Self {
+        Self {
+            failed: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a failure was seen since this was last asked.
+    fn take(&self) -> bool {
+        self.failed.swap(false, Ordering::SeqCst)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl log::Log for DialogWatch {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() == log::Level::Error && metadata.target() == Self::LAST_RESORT
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            self.failed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 /// The folder a chosen file is in, where the next dialogs open. A bare name has none.
@@ -197,6 +276,10 @@ impl Picker for NativePicker {
 
     fn remember_directory(&self, dir: &Path) {
         *self.dir.borrow_mut() = Some(dir.to_path_buf());
+    }
+
+    fn could_not_open(&self) -> bool {
+        dialog_failed()
     }
 
     fn open_project(&self) -> Option<PathBuf> {
@@ -708,6 +791,58 @@ mod tests {
     #[test]
     fn the_native_picker_asks_apart_on_linux() {
         assert!(asks_apart());
+    }
+
+    /// Whether a watch that has seen nothing before notices a message of `level` from `target`.
+    #[cfg(target_os = "linux")]
+    fn notices(level: log::Level, target: &str) -> bool {
+        use log::Log as _;
+        let watch = DialogWatch::new();
+        watch.log(
+            &log::Record::builder()
+                .level(level)
+                .target(target)
+                .args(format_args!("a message"))
+                .build(),
+        );
+        watch.take()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_failure_of_the_last_resort_of_the_system_is_noticed() {
+        use log::Level::{Error, Warn};
+        // Neither the portal nor zenity could show the dialog.
+        assert!(notices(Error, "rfd::backend::xdg_desktop_portal"));
+        // The portal alone could not: zenity comes next, and may work.
+        assert!(!notices(
+            Error,
+            "rfd::backend::xdg_desktop_portal::portal::libdbus"
+        ));
+        assert!(!notices(Error, "rfd::backend::xdg_desktop_portal::portal"));
+        assert!(!notices(Warn, "rfd::backend::xdg_desktop_portal"));
+        assert!(!notices(Error, "asciitect_app::files"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_error_of_the_file_dialog_is_noticed_once() {
+        watch_dialogs();
+        watch_dialogs();
+        assert!(!dialog_failed());
+        log::error!(target: "rfd::backend::xdg_desktop_portal", "Failed to pick file with zenity");
+        assert!(dialog_failed());
+        assert!(!dialog_failed(), "reading it clears it");
+        log::error!(target: "rfd::backend::xdg_desktop_portal", "Failed to save file with zenity");
+        assert!(NativePicker::default().could_not_open());
+        assert!(!NativePicker::default().could_not_open());
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn elsewhere_a_dialog_never_fails_to_open() {
+        assert!(!dialog_failed());
+        assert!(!NativePicker::default().could_not_open());
     }
 
     #[cfg(not(target_os = "linux"))]

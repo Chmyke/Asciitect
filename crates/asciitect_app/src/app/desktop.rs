@@ -68,9 +68,15 @@ impl App {
 
     /// Does what the file chosen for `purpose` was chosen for, once it is known to be the right
     /// one. `None` is a dialog closed without a choice: nothing changes, and no folder is
-    /// remembered.
+    /// remembered. Unless the system had no dialog to open, and the person is told.
     pub(super) fn chosen(&mut self, purpose: Purpose, path: Option<PathBuf>) {
+        // Asked at every answer, so that a failure of the system that went on to serve a dialog
+        // is not held against the next one the person closes.
+        let could_not_open = self.picker.could_not_open();
         let Some(path) = path else {
+            if could_not_open {
+                self.fail(files::NO_FILE_DIALOG.to_owned());
+            }
             return;
         };
         if let Some(dir) = files::folder_of(&path) {

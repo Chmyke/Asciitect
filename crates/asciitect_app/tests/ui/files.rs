@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -1148,6 +1148,7 @@ struct Beside {
     asked: Rc<RefCell<Vec<Ask>>>,
     open: Rc<RefCell<Option<Sender<Option<PathBuf>>>>>,
     folder: Rc<RefCell<Option<PathBuf>>>,
+    failed: Rc<Cell<bool>>,
 }
 
 impl Beside {
@@ -1165,6 +1166,12 @@ impl Beside {
     /// Ends the dialog's thread without an answer.
     fn lose(&self) {
         drop(self.open.borrow_mut().take().expect("no dialog is open"));
+    }
+
+    /// The system could not open the dialog: the thread ends with nothing, and says why.
+    fn break_down(&self) {
+        self.failed.set(true);
+        self.answer(None);
     }
 }
 
@@ -1187,6 +1194,10 @@ impl Picker for Beside {
 
     fn remember_directory(&self, dir: &Path) {
         *self.folder.borrow_mut() = Some(dir.to_path_buf());
+    }
+
+    fn could_not_open(&self) -> bool {
+        self.failed.replace(false)
     }
 
     fn ask_apart(&self, ask: &Ask) -> Option<Receiver<Option<PathBuf>>> {
@@ -1297,6 +1308,62 @@ fn a_dialog_whose_thread_died_counts_as_cancelled() {
     beside.lose();
     window.run();
     assert_nothing_changed(&window, dir.path());
+}
+
+const NO_DIALOG: &str =
+    "No file dialog could open. Install xdg-desktop-portal or zenity, then try again.";
+
+fn error_is(window: &Window, expected: &str) -> bool {
+    matches!(&window.state().dialog, Some(Dialog::Error(message)) if message == expected)
+}
+
+#[test]
+fn a_file_dialog_that_could_not_open_says_what_to_install() {
+    let mut window = window();
+    let beside = open_beside(&mut window);
+    ctrl(&mut window, Key::O);
+    assert!(waiting(&window));
+    beside.break_down();
+    window.run();
+    assert!(error_is(&window, NO_DIALOG));
+    press(&mut window, "OK");
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_file_dialog_closed_by_the_person_says_nothing() {
+    let mut window = window();
+    let beside = open_beside(&mut window);
+    ctrl(&mut window, Key::O);
+    beside.answer(None);
+    window.run();
+    assert!(window.state().dialog.is_none());
+}
+
+#[test]
+fn a_dialog_that_did_open_is_not_blamed_for_an_earlier_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("art.asciitect");
+    std::fs::write(
+        &path,
+        write_project(Editor::blank(4, 3).unwrap().session.doc()),
+    )
+    .unwrap();
+    let mut window = window();
+    let beside = open_beside(&mut window);
+    // The system tried a service that is not there, logged it, and then served the dialog.
+    beside.failed.set(true);
+    ctrl(&mut window, Key::O);
+    beside.answer(Some(path));
+    window.run();
+    assert!(window.state().dialog.is_none());
+    ctrl(&mut window, Key::O);
+    beside.answer(None);
+    window.run();
+    assert!(
+        window.state().dialog.is_none(),
+        "the person closed this one, whatever the first one logged"
+    );
 }
 
 #[test]
