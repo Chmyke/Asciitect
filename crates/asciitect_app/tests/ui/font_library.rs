@@ -30,12 +30,13 @@ fn press(window: &mut Window, label: &str) {
     window.run();
 }
 
-/// Opens the font panel of a window that keeps its fonts in `library`, and its part that keeps
-/// the document's font.
+/// Opens the font panel of a window that keeps its fonts in `library`, and scrolls to its part
+/// that keeps the document's font, which lies under the list of the built-in library.
 fn font_panel(library: &Path) -> Window {
     let mut window = window_with_font_folder(library);
     press(&mut window, "Fonts…");
-    press(&mut window, "Save document font");
+    window.get_by_label("Export .asciifont…").scroll_to_me();
+    window.run();
     window
 }
 

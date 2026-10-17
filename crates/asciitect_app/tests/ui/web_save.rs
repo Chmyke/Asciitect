@@ -16,7 +16,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 const FORBIDDEN_REASON: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 

@@ -2,10 +2,87 @@ Asciitect - third-party notices
 
 Bundled resources
 
-- Built-in 8x8 font: font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of
-  Marcel Sondaar. Public domain. https://github.com/dhepper/font8x8
-- Default palette: Resurrect 64 by Kerrie Lake. Free to use.
-  https://lospec.com/palette-list/resurrect-64
+Built-in fonts
+
+Font8x8
+Font8x8 comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.
+Source: https://github.com/dhepper/font8x8
+
+Fixed 5×8
+Fixed 5×8 comes from the misc-fixed fonts of X11, in the public domain.
+Notice in the font file: "Public domain font.  Share and enjoy."
+Source: https://www.cl.cam.ac.uk/~mgk25/ucs-fonts.html (archive: https://www.cl.cam.ac.uk/~mgk25/download/ucs-fonts.tar.gz, file 5x8.bdf)
+
+Unscii 8 and Unscii 16
+Unscii 8 and Unscii 16 are by viznut, in the public domain.
+Source: http://viznut.fi/unscii/ (unscii-8.hex and unscii-16.hex, Unscii 2.1)
+
+CGA Thin 8×8, EGA 8×14, VGA 8×16 and VGA 9×16
+CGA Thin 8×8, EGA 8×14, VGA 8×16 and VGA 9×16 come from the Ultimate Oldschool PC Font Pack by VileR (int10h.org), after the fonts of IBM PCs, under the CC BY-SA 4.0 license; converted without changing a glyph.
+Copyright: (c) 2016-2020 VileR
+Source: https://int10h.org/oldschool-pc-fonts/ (Ultimate Oldschool PC Font Pack v2.2, 2020-11-21)
+License: Creative Commons Attribution-ShareAlike 4.0 International, https://creativecommons.org/licenses/by-sa/4.0/
+No warranty: the fonts are provided as is, without warranty of any kind; see section 5 of the license.
+
+Cozette
+Cozette is by Ines, under the MIT license.
+Source: https://github.com/the-moonwitch/Cozette (version 1.30.0)
+
+MIT License
+
+Copyright (c) 2020, Ines <ines@moonwit.ch>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Spleen 12×24
+Spleen 12×24 is by Frederic Cambus, under the BSD 2-Clause license.
+Source: https://github.com/fcambus/spleen (version 2.2.0)
+
+Copyright (c) 2018-2026, Frederic Cambus
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS
+BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+Default palette
+
+Resurrect 64 by Kerrie Lake. Free to use.
+https://lospec.com/palette-list/resurrect-64
 
 Rust crates built into the Windows program or into the browser build
 

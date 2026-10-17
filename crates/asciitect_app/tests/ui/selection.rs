@@ -205,6 +205,26 @@ fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
     }
 }
 
+/// The paste action does the same as the paste event: the menu and the toolbar ask for it.
+#[test]
+fn the_paste_action_with_the_pointer_in_the_margin_pastes_inside_the_image() {
+    let mut window = window();
+    copy_a_cell_and_leave_a_margin(&mut window);
+    let pointer = cell_rect(&window, 0, 0).min - vec2(20.0, 20.0);
+    send(&mut window, [Event::PointerMoved(pointer)]);
+    let (x, y) = window
+        .state()
+        .editor
+        .hover
+        .expect("the pointer is over the canvas");
+    assert!(x < 0 && y < 0, "the pointer is in the margin: ({x}, {y})");
+    window.state_mut().perform(Action::Paste);
+    window.run();
+    let outline = window.state().editor.session.selection_outline();
+    let outline = outline.expect("the paste floats");
+    assert_eq!((outline.x, outline.y), (0, 0));
+}
+
 /// The shapes of the last frame that lie inside `area`.
 fn shapes_inside(window: &Window, area: Rect) -> usize {
     let shapes = &window.output().shapes;

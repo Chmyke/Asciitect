@@ -267,6 +267,13 @@ impl App {
 
     /// Does what a button or a shortcut asks.
     pub fn perform(&mut self, action: Action) {
+        if let Some(turn) = action.turn() {
+            // A turn does nothing while the animation plays, and does not stop it either.
+            if !self.panels.animation.playback.is_playing() {
+                self.editor.session.turn_selection(turn);
+            }
+            return;
+        }
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             // A text cursor left behind would swallow the next shortcut letters.
@@ -306,20 +313,8 @@ impl App {
             Action::Cut => session.cut(),
             Action::Copy => session.copy(),
             Action::Paste => {
-                // Under the pointer, brought back into the image when it is in the margin (the
-                // paste would float out of sight there); else where the selection is, else the
-                // top-left corner.
-                let (cols, rows) = (session.doc().cols() as i32, session.doc().rows() as i32);
-                let at = editor
-                    .hover
-                    .map(|(x, y)| (x.clamp(0, cols - 1), y.clamp(0, rows - 1)))
-                    .or_else(|| {
-                        session
-                            .selection()
-                            .map(|rect| (rect.x as i32, rect.y as i32))
-                    })
-                    .unwrap_or((0, 0));
-                session.paste(at.0, at.1);
+                let (x, y) = self.paste_point();
+                self.editor.session.paste(x, y);
             }
             Action::Delete => session.delete_selection(),
             Action::SelectAll => session.select_all(),
@@ -332,8 +327,12 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
-            // Files, help and tools are handled by `perform`.
-            Action::New
+            // Files, help, tools and turns are handled by `perform`.
+            Action::FlipHorizontal
+            | Action::FlipVertical
+            | Action::RotateRight
+            | Action::RotateLeft
+            | Action::New
             | Action::Open
             | Action::Save
             | Action::SaveAs
@@ -348,6 +347,27 @@ impl App {
             | Action::Select
             | Action::Text => {}
         }
+    }
+
+    /// Where a paste floats: under the pointer, brought back into the image when it is in the
+    /// margin (the paste would float out of sight there); else where the selection is, else the
+    /// top-left corner.
+    fn paste_point(&self) -> (i32, i32) {
+        let editor = &self.editor;
+        let (cols, rows) = (
+            editor.session.doc().cols() as i32,
+            editor.session.doc().rows() as i32,
+        );
+        editor
+            .hover
+            .map(|(x, y)| (x.clamp(0, cols - 1), y.clamp(0, rows - 1)))
+            .or_else(|| {
+                editor
+                    .session
+                    .selection()
+                    .map(|rect| (rect.x as i32, rect.y as i32))
+            })
+            .unwrap_or((0, 0))
     }
 
     fn unsaved(&self, then: Pending) -> Dialog {

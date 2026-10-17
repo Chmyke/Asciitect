@@ -51,7 +51,10 @@ impl App {
                     if typing {
                         self.editor.session.paste_text(&text);
                     } else {
-                        self.perform(Action::Paste);
+                        // Like every action, a paste ends the playback.
+                        self.panels.animation.playback.stop();
+                        let (x, y) = self.paste_point();
+                        self.editor.session.paste_system_text(&text, x, y);
                     }
                 }
                 Event::Text(text) if typing => {
@@ -109,6 +112,9 @@ impl App {
                         };
                         self.editor.session.move_selection(dx, dy);
                     } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
+                        // A page sends the key and then the event for a cut, a copy or a paste:
+                        // the event alone acts, so that it acts once.
+                        && !matches!(action, Action::Cut | Action::Copy | Action::Paste)
                         && !(action == Action::Deselect && self.escape_is_taken())
                     {
                         self.perform(action);

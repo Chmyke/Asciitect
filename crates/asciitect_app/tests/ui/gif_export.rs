@@ -152,7 +152,11 @@ fn gif_controls_fit_the_smallest_window_and_new_settings_replace_the_bytes() {
     wait_for_the_gif(&mut window);
     window.run_steps(2);
     for label in ["Loop", "1:1", "Restart", "Export", "Cancel"] {
-        let rect = window.get_by_label(label).rect();
+        // The strip over the canvas has a greyed Cancel of its own: the dialog's is the live one.
+        let rect = match label {
+            "Cancel" => live_button(&window, label).rect(),
+            _ => window.get_by_label(label).rect(),
+        };
         assert!(
             rect.min.x >= 0.0
                 && rect.min.y >= 0.0
@@ -402,7 +406,7 @@ fn in_frames_closing_the_dialog_in_the_middle_of_the_work_leaves_nothing_to_fini
     let mut window = in_frames_window(animation(), 1);
     window.run_steps(3);
     assert!(window.query_by_label_contains("Preparing GIF…").is_some());
-    window.get_by_label("Cancel").click();
+    live_button(&window, "Cancel").click();
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(window.state().dialog.is_none());

@@ -156,8 +156,9 @@ fn whole(doc: &Document) -> CellRect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fonts::tall_font;
     use asciitect_core::{CellShape, ColorId, Font, Rgb, Session, Tool};
-    use asciitect_io::{builtin_fonts, default_font};
+    use asciitect_io::default_font;
     use asciitect_render::{render_frame, render_region_as};
 
     fn session() -> Session {
@@ -241,7 +242,7 @@ mod tests {
 
     /// An empty 6 x 4 drawing in the built-in 8 x 16 font, its cells of `shape`.
     fn tall_drawing(shape: CellShape) -> Session {
-        let mut session = Session::new(Document::new(6, 4, builtin_fonts().remove(1).1).unwrap());
+        let mut session = Session::new(Document::new(6, 4, tall_font()).unwrap());
         session.brush.bg = Some(ColorId(1));
         session.set_cell_shape(shape);
         session.take_dirty();
@@ -330,7 +331,7 @@ mod tests {
     #[test]
     fn a_huge_square_drawing_is_shown_reduced() {
         // 16 384 pixels a side as square cells; as native cells it would be 8192 by 16 384.
-        let doc = Document::new(1024, 1024, builtin_fonts().remove(1).1).unwrap();
+        let doc = Document::new(1024, 1024, tall_font()).unwrap();
         let shown = display(&doc, CellShape::Square, 16384);
         assert_eq!(shown.size, (16384, 16384));
         assert!(shown.step > 1);
@@ -396,7 +397,7 @@ mod tests {
     #[test]
     fn a_reduced_texture_follows_the_shown_shape_when_mended() {
         for shape in [CellShape::Native, CellShape::Square] {
-            mend_a_reduced_texture(builtin_fonts().remove(1).1, shape);
+            mend_a_reduced_texture(tall_font(), shape);
         }
     }
 

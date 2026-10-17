@@ -44,16 +44,19 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
     for tool in TOOLS {
         window.state_mut().perform(tool);
         window.run();
-        let grid = window.get_by_role_and_label(Role::Button, "Grid").rect();
+        // The tallest buttons of the strip are the four turns, 32 points high: they end its line.
+        let turn = window
+            .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
+            .rect();
         let options = window.get_by_label(WRITES_GLYPH).rect();
         let canvas = window.get_by_label("Canvas").rect();
         assert!(
-            options.top() - grid.bottom() < grid.height(),
+            options.top() - turn.bottom() < turn.height(),
             "{tool:?}: {} px between the bar and the tool options",
-            options.top() - grid.bottom()
+            options.top() - turn.bottom()
         );
         assert!(
-            canvas.top() - options.bottom() < grid.height(),
+            canvas.top() - options.bottom() < turn.height(),
             "{tool:?}: {} px between the tool options and the canvas",
             canvas.top() - options.bottom()
         );

@@ -13,6 +13,8 @@ mod op;
 mod plain_text;
 mod session;
 mod shape;
+mod text_art;
+mod turn;
 
 pub use anchor::{Align, Anchor};
 pub use cell_shape::{CellGeometry, CellShape};
@@ -25,7 +27,9 @@ pub use mask::{Channel, Look, Mask};
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
 pub use session::{
-    Brush, Button, FillMode, Outline, Session, StateId, TextCursor, Tool, ToolSettings, ViewId,
-    Well,
+    Brush, Button, FillMode, Outline, PasteNotice, Session, StateId, TextCursor, Tool,
+    ToolSettings, ViewId, Well,
 };
 pub use shape::{flood_cells, line_cells, matching_cells, rect_cells};
+pub use text_art::{TextArt, read_text_art};
+pub use turn::{Turn, turned_char};

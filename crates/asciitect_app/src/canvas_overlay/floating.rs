@@ -34,6 +34,9 @@ impl PartialEq for SameFont {
 struct FloatingKey {
     outline: Outline,
     source: Option<Outline>,
+    /// The session's count of changes of the floating content: a flip keeps the outline and
+    /// still changes what is in it.
+    revision: u64,
     /// The cells of the destination and of the source that are in sight, whole blocks of the
     /// texture each, or `None` where none is.
     visible: [Option<CellRect>; 2],
@@ -113,6 +116,7 @@ impl Floating {
         let key = FloatingKey {
             outline,
             source,
+            revision: session.floating_revision(),
             visible,
             layer: session.layer(),
             frame: session.frame(),
@@ -263,7 +267,7 @@ fn render_piece(session: &Session, cells: CellRect, display: Display) -> (Image,
 mod tests {
     use super::*;
     use crate::frame::display;
-    use asciitect_core::{CellGeometry, CellShape, ColorId, Rgb, Tool};
+    use asciitect_core::{CellGeometry, CellShape, ColorId, Rgb, Tool, Turn};
     use asciitect_io::default_font;
     use eframe::egui::{self, Pos2, epaint};
     use std::sync::Arc;
@@ -509,7 +513,7 @@ mod tests {
     /// A drawing of 6 x 4 square cells of the 8 x 16 font, a glyph in its first cell, copied
     /// whole and pasted to float from cell (1, 1).
     fn floating_square_drawing() -> Session {
-        let font = asciitect_io::builtin_fonts().remove(1).1;
+        let font = crate::test_fonts::tall_font();
         let mut session = Session::new(Document::new(6, 4, font).unwrap());
         paint_cell(&mut session, 0, 0);
         session.set_cell_shape(CellShape::Square);
@@ -530,6 +534,41 @@ mod tests {
         let (_, rect) = frame.images()[0];
         assert_eq!(rect.min, ORIGIN + vec2(16.0, 16.0));
         assert_eq!(rect.size(), vec2(5.0 * 16.0, 3.0 * 16.0));
+    }
+
+    /// A drawing of 12 x 6 cells with a slash in its first cell, the two cells from there copied
+    /// and pasted to float from cell (4, 2).
+    fn floating_slash() -> Session {
+        let mut session = Session::new(Document::new(12, 6, default_font()).unwrap());
+        let slash = session.doc().font.by_char('/').unwrap();
+        session.brush.glyph = Some(slash);
+        paint_cell(&mut session, 0, 0);
+        select(&mut session, (0, 0), (1, 0));
+        session.copy();
+        session.paste(4, 2);
+        assert!(session.has_floating_selection());
+        session
+    }
+
+    #[test]
+    fn turning_a_floating_selection_draws_it_again_as_the_turn_lays_it() {
+        let mut floating = floating_slash();
+        let mut committed = floating_slash();
+        let mut stage = Stage::new();
+        // Two cells of 8 x 8 pixels, the glyph in the left one.
+        let size = [16, 8];
+        assert_eq!(stage.renders(&mut floating, 3, size), 1);
+        floating.turn_selection(Turn::FlipHorizontal);
+        committed.turn_selection(Turn::FlipHorizontal);
+        committed.commit_floating();
+        assert!(
+            floating.has_floating_selection(),
+            "the turn leaves it floating"
+        );
+        let frame = stage.frame(&mut floating, false);
+        assert_eq!(frame.uploaded(size).len(), 1, "drawn again after the flip");
+        assert_pieces_match(&frame, &floating, &committed, 1);
+        assert_eq!(stage.renders(&mut floating, 3, size), 0, "and then kept");
     }
 
     /// A drawing of 12 x 6 cells with glyphs in (1, 1), (2, 1) and (1, 2), and the 2 x 2 cells

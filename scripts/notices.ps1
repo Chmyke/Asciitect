@@ -182,10 +182,13 @@ try {
     $text = New-Object Text.StringBuilder
     [void]$text.Append("Asciitect - third-party notices`n`n")
     [void]$text.Append("Bundled resources`n`n")
-    [void]$text.Append("- Built-in 8x8 font: font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of`n")
-    [void]$text.Append("  Marcel Sondaar. Public domain. https://github.com/dhepper/font8x8`n")
-    [void]$text.Append("- Default palette: Resurrect 64 by Kerrie Lake. Free to use.`n")
-    [void]$text.Append("  https://lospec.com/palette-list/resurrect-64`n`n")
+    # The credits and licenses of the built-in fonts are kept in one file, which the program's own
+    # tests hold to the credits it shows; it is UTF-8 (the names of the fonts hold a multiplication sign).
+    $fontNotices = [IO.File]::ReadAllText((Join-Path $root 'crates/asciitect_io/assets/library/NOTICES.txt'), $utf8).Replace("`r`n", "`n").TrimEnd()
+    [void]$text.Append("$fontNotices`n`n")
+    [void]$text.Append("Default palette`n`n")
+    [void]$text.Append("Resurrect 64 by Kerrie Lake. Free to use.`n")
+    [void]$text.Append("https://lospec.com/palette-list/resurrect-64`n`n")
     [void]$text.Append("Rust crates built into the Windows program or into the browser build`n")
     # Ordinal order, so the file does not depend on the culture of the machine.
     $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)

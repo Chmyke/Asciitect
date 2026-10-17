@@ -764,6 +764,57 @@ fn converting_a_font_moves_nothing_in_the_font_panel() {
     assert_still(&found);
 }
 
+/// A font picked in the list shows on the drawing at once. The drawing changes, which is the point
+/// of it, and so do the views of the font that lie on its side of the window (the resize handles,
+/// the glyph editor); nothing on the side of the panel moves, the cells changing size or not.
+#[test]
+fn trying_a_font_on_the_drawing_moves_nothing_in_the_font_panel() {
+    let mut window = window_with_font_folder(no_font_folder_yet());
+    window.get_by_role_and_label(Role::Button, "Fonts…").click();
+    window.run();
+    let panel_right = window
+        .state()
+        .editor
+        .overlay_right
+        .expect("the panel lies over the canvas");
+    let in_the_panel = |_: &str, was: Rect, now: Rect| was.max.x <= panel_right && apart(was, now);
+    let mut found = Vec::new();
+    // The cell of the blank drawing is 8 x 8: the first font changes its width, the third keeps
+    // the width of the second, and the last gives the drawing its own font back.
+    let fonts = [
+        ("Spleen 12×24", 12),
+        ("VGA 8×16", 8),
+        ("Unscii 16", 8),
+        ("Document font", 8),
+    ];
+    for (font, cell) in fonts {
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        window.get_by_role_and_label(Role::Button, font).click();
+        for frame in 1..=FRAMES_LOOKED_AT {
+            window.step();
+            found.extend(
+                moves_by(&before, &places(&window), in_the_panel)
+                    .into_iter()
+                    .map(|moved| format!("{font}, frame {frame}: {moved}")),
+            );
+        }
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        found.extend(
+            moves_by(&before, &places(&window), in_the_panel)
+                .into_iter()
+                .map(|moved| format!("{font}, at rest: {moved}")),
+        );
+        assert_eq!(
+            window.state().editor.session.doc().font.cell_w(),
+            cell,
+            "{font}"
+        );
+    }
+    assert_still(&found);
+}
+
 #[test]
 fn a_name_that_cannot_be_used_moves_nothing_in_the_save_drawing_window() {
     let browser = FakeBrowser::new();
@@ -1012,7 +1063,7 @@ fn starting_and_ending_a_shared_swatch_edit_moves_nothing() {
         assert!(window.state().editor.session.palette_edit().is_some());
         assert_still(&found);
         let found = change_moves(&mut window, |window| {
-            window.get_by_role_and_label(Role::Button, end).click();
+            live_button(window, end).click();
             window.run();
         });
         assert!(window.state().editor.session.palette_edit().is_none());

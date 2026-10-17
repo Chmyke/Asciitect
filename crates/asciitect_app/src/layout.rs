@@ -7,6 +7,7 @@ use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
+use crate::icons::{self, Icon};
 use crate::resize::ResizePanel;
 use crate::shortcuts::Action;
 use crate::{bars, tools};
@@ -41,6 +42,14 @@ impl Default for TimelineHeight {
     }
 }
 
+/// The buttons that flip and turn the selection, in the order of the strip over the canvas.
+const TURNS: [(Icon, Action); 4] = [
+    (Icon::FlipHorizontal, Action::FlipHorizontal),
+    (Icon::FlipVertical, Action::FlipVertical),
+    (Icon::RotateRight, Action::RotateRight),
+    (Icon::RotateLeft, Action::RotateLeft),
+];
+
 /// What the panels keep from one frame to the next.
 #[derive(Default)]
 pub struct Panels {
@@ -52,6 +61,105 @@ pub struct Panels {
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
     pub timeline_height: TimelineHeight,
+}
+
+/// The width of the vertical line between two groups of the strip, in points.
+const SEPARATOR_WIDTH: f32 = 6.0;
+
+/// The label of the toggle that shows the cell grid.
+const GRID: &str = "Grid";
+
+/// The label of the toggle that shows what is transparent.
+const TRANSPARENCY: &str = "Transparency";
+
+/// The label of the button that lays a floating paste, and the key that does the same.
+const APPLY: (&str, &str) = ("Apply", "Enter");
+
+/// The label of the button that drops a floating paste, and the key that does the same.
+const CANCEL: (&str, &str) = ("Cancel", "Esc");
+
+/// How wide a button that reads `text` is, framed, in points.
+fn button_width(ui: &Ui, text: &str) -> f32 {
+    let font = ui
+        .style()
+        .override_font_id
+        .clone()
+        .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER);
+    // Exact: egui's frame margin is integral (Margin is i8) and so is the padding of the theme.
+    galley.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
+/// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
+/// the first line are taken; a group is preceded by a separator, except at the start of a line.
+fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]) -> [bool; N] {
+    // `used` is where the next widget goes on its line, the gap after the last one included.
+    let mut used = first + gap;
+    widths.map(|width| {
+        let new_line = row - used < SEPARATOR_WIDTH + gap + width;
+        if new_line {
+            used = 0.0;
+        } else {
+            used += SEPARATOR_WIDTH + gap;
+        }
+        used += width + gap;
+        new_line
+    })
+}
+
+/// Starts a group, on the next line with no separator or after a separator on this one.
+fn begin_group(ui: &mut Ui, new_line: bool) {
+    if new_line {
+        ui.end_row();
+    } else {
+        ui.add(egui::Separator::default().spacing(SEPARATOR_WIDTH));
+    }
+}
+
+/// The strip over the canvas: the grid, the transparency, the four turns and Apply and Cancel,
+/// always all there and greyed when they cannot act; returns the turn that was asked for.
+fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool) -> Option<Action> {
+    let mut asked = None;
+    ui.horizontal_wrapped(|ui| {
+        // The lines break on the width of the strip and on widths worked out here, the toggles
+        // framed: where a widget ended up, framed or not, never moves a group to another line.
+        let gap = ui.spacing().item_spacing.x;
+        let turns = TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap;
+        let placing = button_width(ui, APPLY.0) + gap + button_width(ui, CANCEL.0);
+        let toggles = button_width(ui, GRID) + gap + button_width(ui, TRANSPARENCY);
+        let [turns_new_line, placing_new_line] =
+            group_breaks(ui.available_width(), gap, toggles, [turns, placing]);
+        ui.toggle_value(&mut surface.grid, GRID);
+        ui.toggle_value(&mut surface.transparency, TRANSPARENCY);
+        begin_group(ui, turns_new_line);
+        let turnable = editor.session.can_turn_selection() && !playing;
+        for (icon, action) in TURNS {
+            if bars::action_button(ui, icon, action, false, turnable) {
+                asked = Some(action);
+            }
+        }
+        begin_group(ui, placing_new_line);
+        let floating = editor.session.has_floating_selection();
+        let apply = ui.add_enabled(floating, egui::Button::new(APPLY.0));
+        if apply
+            .on_hover_text(APPLY.1)
+            .on_disabled_hover_text(APPLY.1)
+            .clicked()
+        {
+            editor.session.commit_floating();
+        }
+        let cancel = ui.add_enabled(floating, egui::Button::new(CANCEL.0));
+        if cancel
+            .on_hover_text(CANCEL.1)
+            .on_disabled_hover_text(CANCEL.1)
+            .clicked()
+        {
+            editor.session.cancel_selection_gesture();
+        }
+    });
+    asked
 }
 
 /// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
@@ -124,7 +232,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 if ui.button("Fonts…").clicked() {
                     editor.session.finish_glyph_stroke();
-                    panels.fonts.open(&editor.session.doc().font);
+                    panels.fonts.open(editor);
                 }
             });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
@@ -144,24 +252,8 @@ pub fn show(
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                // No tool name here: the tool column already shows the chosen one. A floating
-                // selection's buttons join this row, after the others, so neither they nor
-                // the canvas move anything when they come and go.
-                ui.horizontal_wrapped(|ui| {
-                    ui.toggle_value(&mut panels.surface.grid, "Grid");
-                    ui.toggle_value(&mut panels.surface.transparency, "Transparency");
-                    if editor.session.has_floating_selection() {
-                        ui.separator();
-                        // Short words, the keys in the tooltips: the row fits the smallest
-                        // window, where a wrap would push the canvas down.
-                        if ui.button("Apply").on_hover_text("Enter").clicked() {
-                            editor.session.commit_floating();
-                        }
-                        if ui.button("Cancel").on_hover_text("Esc").clicked() {
-                            editor.session.cancel_selection_gesture();
-                        }
-                    }
-                });
+                let playing = panels.animation.playback.is_playing();
+                asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
                 crate::tool_options::show(ui, &mut editor.session);
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
@@ -173,4 +265,38 @@ pub fn show(
         );
     });
     asked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_that_does_not_fit_starts_the_next_line_and_the_next_one_follows_it() {
+        // Lines of 400, gaps of 10, 100 taken by the toggles: 110 is used when the first group
+        // comes, and it needs a separator of 6 and a gap of 10 besides its 150.
+        assert_eq!(
+            group_breaks(400.0, 10.0, 100.0, [150.0, 120.0]),
+            [false, true]
+        );
+        assert_eq!(
+            group_breaks(900.0, 10.0, 100.0, [150.0, 120.0]),
+            [false, false]
+        );
+        assert_eq!(
+            group_breaks(250.0, 10.0, 100.0, [150.0, 120.0]),
+            [true, true]
+        );
+        // The group that breaks goes first on its line, where the next one may still fit.
+        assert_eq!(
+            group_breaks(300.0, 10.0, 100.0, [200.0, 50.0]),
+            [true, false]
+        );
+    }
+
+    #[test]
+    fn a_group_that_fits_exactly_stays_on_the_line() {
+        assert_eq!(group_breaks(276.0, 10.0, 100.0, [150.0]), [false]);
+        assert_eq!(group_breaks(275.9, 10.0, 100.0, [150.0]), [true]);
+    }
 }

@@ -139,7 +139,7 @@ impl App {
                 .error("Refusing to overwrite a project with a font.".into());
             return;
         }
-        let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
+        let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
         if let Err(error) = asciitect_io::save_atomic(&path, &text) {
             self.panels
                 .fonts

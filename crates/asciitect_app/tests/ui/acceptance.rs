@@ -8,8 +8,8 @@ use crate::common::*;
 use asciitect_app::colors::{NO_BACKGROUND, swatch_name};
 use asciitect_app::dialogs::MOUSE_HELP;
 use asciitect_app::files::Picker;
-use asciitect_core::ColorId;
-use asciitect_io::DEFAULT_FONT_CREDIT;
+use asciitect_core::{ColorId, DEFAULT_PALETTE_CREDIT};
+use asciitect_io::font_credits;
 use asciitect_render::render_frame;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
@@ -122,7 +122,10 @@ fn help_lists_the_shortcuts_and_credits_the_font() {
     let mut window = window();
     key(&mut window, Modifiers::NONE, Key::F1);
     window.get_by_label("Ctrl+Shift+S");
-    window.get_by_label(DEFAULT_FONT_CREDIT);
+    for credit in font_credits() {
+        window.get_by_label(credit);
+    }
+    window.get_by_label(DEFAULT_PALETTE_CREDIT);
     // At the usual size, and at the smallest size the window can be given.
     for size in [vec2(1240.0, 820.0), vec2(820.0, 560.0)] {
         window.set_size(size);

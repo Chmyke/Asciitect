@@ -7,16 +7,15 @@ use asciitect_app::editor::Editor;
 use asciitect_app::resize::{ALREADY_SQUARE, APPLY, BORDER_HINT, SQUARE_CELLS, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
-use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The usual window, a new 16 x 8 drawing in the 8 x 16 font with its cells native: taller than
 /// wide. Nothing was done to it yet, so there is nothing to undo.
 fn tall() -> Window {
-    let (_, font) = asciitect_io::builtin_fonts().remove(1);
     let mut app = App::new();
-    app.editor = Editor::new(Document::new(16, 8, font).unwrap());
+    app.editor = Editor::new(Document::new(16, 8, tall_font()).unwrap());
     window_of(app)
 }
 
@@ -43,7 +42,7 @@ fn zoom(window: &Window) -> f32 {
 }
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 
@@ -81,7 +80,7 @@ fn make_square(window: &mut Window) {
 
 /// Gives the drawing the built-in font whose glyphs are 8 pixels wide and 16 high.
 fn use_tall_font(window: &mut Window) {
-    let (_, tall) = asciitect_io::builtin_fonts().remove(1);
+    let tall = tall_font();
     window.state_mut().editor.session.use_font(tall).unwrap();
 }
 

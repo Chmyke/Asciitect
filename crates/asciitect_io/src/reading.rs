@@ -206,7 +206,12 @@ mod tests {
     fn a_square_drawing_read_step_by_step_is_the_same_drawing() {
         // Cut after every byte of the file in turn: the setting read at the start must survive
         // each pause, the font, the timeline and the cels that follow.
-        let (_, tall) = crate::builtin_fonts().remove(1);
+        let tall = crate::builtin_fonts()
+            .iter()
+            .find(|entry| entry.name == "VGA 8×16")
+            .expect("the library has the VGA 8×16 font")
+            .font
+            .clone();
         let mut doc = Document::new(6, 3, tall).unwrap();
         doc.add_layer("Shadow");
         doc.add_frame(250);

@@ -5,7 +5,6 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::{App, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::{Cell, ColorId, Document, Ink};
 use asciitect_io::default_font;
-use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2};
 use egui_kittest::kittest::Queryable;
 
@@ -59,7 +58,7 @@ fn window_exporting(doc: Document, destination: Option<PathBuf>) -> Window {
 }
 
 fn choose(window: &mut Window, format: &str) {
-    window.get_by_role_and_label(Role::Button, format).click();
+    live_button(window, format).click();
     window.run_steps(3);
 }
 
@@ -312,7 +311,7 @@ fn the_text_format_fits_the_smallest_window() {
     window.run();
     choose(&mut window, "TXT");
     for label in ["TXT", "Export", "Cancel"] {
-        let rect = window.get_by_role_and_label(Role::Button, label).rect();
+        let rect = live_button(&window, label).rect();
         assert!(
             rect.min.x >= 0.0
                 && rect.min.y >= 0.0

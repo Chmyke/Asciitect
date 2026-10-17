@@ -40,7 +40,7 @@ fn answer_with(window: &mut Window, answers: Answers) {
 }
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 
@@ -565,7 +565,7 @@ fn a_large_project_opens_a_slice_a_frame_and_can_be_cancelled() {
     assert!(dialog_is(&window, |d| matches!(d, Dialog::Working(_))));
     window.step();
     window.get_by_label("Opening project");
-    window.get_by_role_and_label(Role::Button, "Cancel").click();
+    live_button(&window, "Cancel").click();
     window.step();
     window.step();
     assert!(window.state().dialog.is_none());

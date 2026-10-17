@@ -32,6 +32,8 @@ pub mod resize;
 pub mod shortcuts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
+#[cfg(test)]
+mod test_fonts;
 pub mod theme;
 pub mod tool_options;
 mod tools;

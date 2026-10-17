@@ -107,12 +107,12 @@ fn copy_and_paste_follow_the_pointer() {
     let mut window = window();
     click(&mut window, 1, 1);
     ctrl(&mut window, Key::A);
-    send(&mut window, [Event::Copy]);
+    let copied = copied_texts(&mut window, [Event::Copy]);
     let target = cell_center(&window, 5, 3);
-    // egui-winit only sends a paste when the system clipboard holds text.
+    // egui-winit only sends a paste when the system clipboard holds text: the text of the copy.
     send(
         &mut window,
-        [Event::PointerMoved(target), Event::Paste("x".into())],
+        [Event::PointerMoved(target), Event::Paste(copied[0].clone())],
     );
     assert_eq!(painted(&window), 1, "paste is only a preview until Enter");
     key(&mut window, Key::Enter);
@@ -418,13 +418,13 @@ fn with_the_pointer_off_the_canvas_a_paste_lands_on_the_selection() {
     click(&mut window, 2, 2);
     key(&mut window, Key::M);
     drag(&mut window, &[(2, 2), (3, 3)]);
-    send(&mut window, [Event::Copy]);
+    let copied = copied_texts(&mut window, [Event::Copy]);
     // Over the menu bar, far from any cell.
     send(
         &mut window,
         [
             Event::PointerMoved(eframe::egui::pos2(4.0, 4.0)),
-            Event::Paste("x".into()),
+            Event::Paste(copied[0].clone()),
         ],
     );
     assert_eq!(window.state().editor.hover, None);

@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use asciitect_core::Tool;
+use asciitect_core::{Tool, Turn};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
@@ -34,6 +34,10 @@ pub enum Action {
     Select,
     Text,
     SwapColors,
+    FlipHorizontal,
+    FlipVertical,
+    RotateRight,
+    RotateLeft,
     Help,
 }
 
@@ -61,8 +65,16 @@ const fn ctrl(key: Key) -> Option<Binding> {
     })
 }
 
+const fn shift(key: Key) -> Option<Binding> {
+    Some(Binding {
+        key,
+        command: false,
+        shift: true,
+    })
+}
+
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 30] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -88,6 +100,10 @@ impl Action {
         Self::Select,
         Self::Text,
         Self::SwapColors,
+        Self::FlipHorizontal,
+        Self::FlipVertical,
+        Self::RotateRight,
+        Self::RotateLeft,
         Self::Help,
     ];
 
@@ -119,6 +135,10 @@ impl Action {
             Self::Select => "Select",
             Self::Text => "Text",
             Self::SwapColors => "Swap colors",
+            Self::FlipHorizontal => "Flip horizontally",
+            Self::FlipVertical => "Flip vertically",
+            Self::RotateRight => "Rotate right",
+            Self::RotateLeft => "Rotate left",
             Self::Help => "Shortcuts and credits",
         }
     }
@@ -160,6 +180,10 @@ impl Action {
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
             Self::SwapColors => plain(Key::X),
+            Self::FlipHorizontal => shift(Key::H),
+            Self::FlipVertical => shift(Key::V),
+            Self::RotateRight => shift(Key::R),
+            Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
         }
     }
@@ -174,6 +198,17 @@ impl Action {
             Self::Picker => Some(Tool::Picker),
             Self::Select => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
+            _ => None,
+        }
+    }
+
+    /// The flip or quarter turn of the selection the action asks for.
+    pub fn turn(self) -> Option<Turn> {
+        match self {
+            Self::FlipHorizontal => Some(Turn::FlipHorizontal),
+            Self::FlipVertical => Some(Turn::FlipVertical),
+            Self::RotateRight => Some(Turn::RotateRight),
+            Self::RotateLeft => Some(Turn::RotateLeft),
             _ => None,
         }
     }
@@ -582,6 +617,45 @@ mod tests {
         };
         assert_eq!(page.tip(Action::Export), "Export… · Cmd+E");
         assert_eq!(page.tip(Action::New), "New");
+    }
+
+    #[test]
+    fn the_turns_take_shift_and_leave_the_plain_letters_alone() {
+        for (key, action, turn) in [
+            (Key::H, Action::FlipHorizontal, Turn::FlipHorizontal),
+            (Key::V, Action::FlipVertical, Turn::FlipVertical),
+            (Key::R, Action::RotateRight, Turn::RotateRight),
+            (Key::L, Action::RotateLeft, Turn::RotateLeft),
+        ] {
+            assert_eq!(resolve(key, Modifiers::SHIFT), Some(action), "{key:?}");
+            assert_eq!(action.turn(), Some(turn), "{action:?}");
+        }
+        // Shift+L turns, L alone is the Line tool, and R alone is nothing.
+        assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
+        assert_eq!(resolve(Key::R, Modifiers::NONE), None);
+        assert_eq!(resolve(Key::H, Modifiers::NONE), None);
+        assert_eq!(resolve(Key::H, Modifiers::COMMAND | Modifiers::SHIFT), None);
+        assert_eq!(Action::FlipHorizontal.tip(), "Flip horizontally · Shift+H");
+        assert_eq!(Action::FlipVertical.tip(), "Flip vertically · Shift+V");
+        assert_eq!(Action::RotateRight.tip(), "Rotate right · Shift+R");
+        assert_eq!(Action::RotateLeft.tip(), "Rotate left · Shift+L");
+        assert_eq!(Action::Copy.turn(), None);
+        assert_eq!(Action::Line.turn(), None);
+        // A page leaves a Shift+letter to the browser, like every plain character.
+        assert!(!belongs_to_page(Key::H, Modifiers::SHIFT, true));
+    }
+
+    #[test]
+    fn the_four_turns_come_in_the_order_of_the_core_and_just_before_help() {
+        let turns: Vec<Turn> = Action::ALL.iter().filter_map(|a| a.turn()).collect();
+        assert_eq!(turns, Turn::ALL);
+        let position = |action| Action::ALL.iter().position(|a| *a == action).unwrap();
+        assert_eq!(
+            position(Action::FlipHorizontal) + 4,
+            position(Action::Help),
+            "the four turns stand right before Help"
+        );
+        assert_eq!(Action::ALL.len(), 30);
     }
 
     #[test]

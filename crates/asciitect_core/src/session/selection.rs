@@ -1,7 +1,8 @@
 //! Selection, clipboard and temporary placement.
 
 use super::*;
-use crate::{Font, FontError};
+use crate::history::Selections;
+use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
     clip: Clip,
@@ -10,7 +11,80 @@ pub(super) struct Floating {
     pending_font: Option<Font>,
 }
 
+/// What the status bar says about the last paste of a text, while it matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteNotice {
+    /// The paste floats, but `missing` characters were not in the font and became empty cells,
+    /// and `cut` tells whether what passed the largest canvas was dropped.
+    Lost { missing: usize, cut: bool },
+    /// The text had nothing to draw, so nothing floats.
+    Nothing,
+}
+
+/// A text with `\n` for every line end and none at its end: two texts that differ only by what a
+/// system clipboard changes in transit read the same.
+fn plain_lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end_matches('\n')
+        .to_owned()
+}
+
+/// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
+/// character, provided `id` has a character and is the glyph `by_char` gives for it; else `id`.
+fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
+    let Some(ch) = font.get(id).and_then(|glyph| glyph.ch()) else {
+        return id;
+    };
+    if font.by_char(ch) != Some(id) {
+        return id;
+    }
+    font.by_char(turned_char(ch, turn)).unwrap_or(id)
+}
+
+/// Where the top-left corner of a `w` by `h` block at `at` goes when it is turned: a flip keeps
+/// it, a quarter turn keeps the centre, with the half difference cut towards zero.
+fn turned_origin(at: (i32, i32), w: u32, h: u32, turn: Turn) -> (i32, i32) {
+    if !turn.swaps_sides() {
+        return at;
+    }
+    let half = (w as i32 - h as i32) / 2;
+    clamp(at.0.saturating_add(half), at.1.saturating_sub(half))
+}
+
 impl Clip {
+    /// The clip flipped or turned by `turn`; each glyph is replaced as `turned_glyph` says, in
+    /// the font of the clip, which holds the glyphs a paste is still waiting to bring.
+    fn turned(&self, turn: Turn) -> Clip {
+        let (w, h) = (self.w, self.h);
+        let (new_w, new_h) = if turn.swaps_sides() { (h, w) } else { (w, h) };
+        let mut glyphs: BTreeMap<GlyphId, GlyphId> = BTreeMap::new();
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for y in 0..new_h {
+            for x in 0..new_w {
+                let (from_x, from_y) = match turn {
+                    Turn::FlipHorizontal => (w - 1 - x, y),
+                    Turn::FlipVertical => (x, h - 1 - y),
+                    Turn::RotateRight => (y, h - 1 - x),
+                    Turn::RotateLeft => (w - 1 - y, x),
+                };
+                let mut cell = self.cells[(from_y * w + from_x) as usize];
+                if let Some(ink) = &mut cell.ink {
+                    ink.glyph = *glyphs
+                        .entry(ink.glyph)
+                        .or_insert_with(|| turned_glyph(&self.font, ink.glyph, turn));
+                }
+                cells.push(cell);
+            }
+        }
+        Clip {
+            w: new_w,
+            h: new_h,
+            cells,
+            font: self.font.clone(),
+        }
+    }
+
     /// Rebinds copied masks without changing any existing glyph in the destination font.
     fn remap_font(&mut self, target: &Font) -> Result<Option<Font>, FontError> {
         if self.font.same_data(target) {
@@ -121,9 +195,15 @@ impl Session {
         self.tool = tool;
     }
 
-    /// Cancels only the unfinished selection gesture, preserving its original selection.
+    /// Cancels only the unfinished selection gesture, preserving its original selection; it also
+    /// ends a paste notice (`Nothing` always, `Lost` with its floating paste).
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
+        // A notice about a floating paste ends with it; one about a paste that drew nothing, with
+        // the next gesture, of which this is one.
+        if floating || self.paste_notice == Some(PasteNotice::Nothing) {
+            self.paste_notice = None;
+        }
         let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
         if selecting && let Some(Gesture::Pointer(drag)) = self.end_gesture() {
             self.selection = drag.selection_before;
@@ -137,6 +217,7 @@ impl Session {
         if self.floating.is_none() {
             return;
         }
+        self.paste_notice = None;
         let changes = self.placement_changes();
         let Some(floating) = self.floating.take() else {
             return;
@@ -149,15 +230,23 @@ impl Session {
         }
         self.finish_glyph_stroke();
         self.finish_palette_edit();
-        self.one_step(|session| session.place(&floating, changes));
         let (x, y) = floating.at;
-        self.selection = self.clip_rect(
+        let after = self.clip_rect(
             (x, y),
             (
                 x + floating.clip.w as i32 - 1,
                 y + floating.clip.h as i32 - 1,
             ),
         );
+        let selections = Selections {
+            before: self.selection,
+            after,
+        };
+        self.one_step(|session| {
+            session.history.set_selections(selections);
+            session.place(&floating, changes);
+        });
+        self.selection = after;
     }
 
     /// Writes the floating cells, and the glyphs of the clipboard they use.
@@ -209,6 +298,7 @@ impl Session {
                 source: Some(rect),
                 pending_font: None,
             });
+            self.floating_revision += 1;
         }
     }
 
@@ -239,11 +329,11 @@ impl Session {
         let Some(floating) = &self.floating else {
             return changes;
         };
-        if let Some(source) = floating.source {
-            for (index, cell) in floating.clip.cells.iter().enumerate() {
-                if !cell.is_empty() {
-                    let x = source.x as i32 + (index as u32 % floating.clip.w) as i32;
-                    let y = source.y as i32 + (index as u32 / floating.clip.w) as i32;
+        let grid = self.doc.cel(self.layer, self.frame);
+        // The source rectangle is emptied whatever shape the clip has taken since it was lifted.
+        if let (Some(source), Some(grid)) = (floating.source, grid) {
+            for (x, y) in rect_points(source) {
+                if grid.get(x, y).is_some_and(|cell| !cell.is_empty()) {
                     changes.insert((x, y), Cell::EMPTY);
                 }
             }
@@ -257,7 +347,7 @@ impl Session {
                 }
             }
         }
-        if let Some(grid) = self.doc.cel(self.layer, self.frame) {
+        if let Some(grid) = grid {
             changes.retain(|&(x, y), cell| grid.get(x, y) != Some(*cell));
         }
         changes
@@ -373,6 +463,7 @@ impl Session {
     /// Empty clipboard cells leave the canvas untouched.
     pub fn paste(&mut self, x: i32, y: i32) {
         if self.locked() {
+            self.refuse_paste(None);
             return;
         }
         let Some(mut clip) = self
@@ -381,11 +472,75 @@ impl Session {
             .filter(|clip| clip.cells.iter().any(|cell| !cell.is_empty()))
             .cloned()
         else {
+            self.refuse_paste(None);
             return;
         };
         let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
+            self.refuse_paste(None);
             return;
         };
+        self.float_clip(clip, x, y, pending_font);
+    }
+
+    /// Pastes the text of the system clipboard: the clipboard of this session when the text is
+    /// its own, else the text read as a drawing; either floats at (`x`, `y`).
+    pub fn paste_system_text(&mut self, text: &str, x: i32, y: i32) {
+        if self
+            .clipboard_text()
+            .is_some_and(|own| plain_lines(&own) == plain_lines(text))
+        {
+            self.paste(x, y);
+            return;
+        }
+        if self.locked() {
+            self.refuse_paste(None);
+            return;
+        }
+        let mut art = read_text_art(text, &self.doc.font, self.brush.fg);
+        if art.cells.is_empty() {
+            self.refuse_paste(Some(PasteNotice::Nothing));
+            return;
+        }
+        // A free glyph color joins the palette now, and the brush takes it: the cells follow.
+        self.resolve_free_colors(true, false);
+        for ink in art.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
+            ink.fg = self.brush.fg;
+        }
+        let clip = Clip {
+            w: art.w,
+            h: art.h,
+            cells: art.cells,
+            font: self.doc.font.clone(),
+        };
+        self.float_clip(clip, x, y, None);
+        // Set after `float_clip`, which clears the notice when it drops the floating before.
+        if art.missing > 0 || art.cut {
+            self.paste_notice = Some(PasteNotice::Lost {
+                missing: art.missing,
+                cut: art.cut,
+            });
+        }
+    }
+
+    /// What the status bar says about the last paste of a text, while it matters: a lost
+    /// character or a cut lives as long as the paste floats, an empty one until the next gesture.
+    pub fn paste_notice(&self) -> Option<PasteNotice> {
+        self.paste_notice
+    }
+
+    /// Settles the notice of a paste that was refused: it becomes `notice`, unless a paste floats,
+    /// which a refused attempt leaves as it is, notice included.
+    fn refuse_paste(&mut self, notice: Option<PasteNotice>) {
+        if self.floating.is_none() {
+            self.paste_notice = notice;
+        }
+    }
+
+    /// Makes `clip` the floating paste with its corner at (`x`, `y`): any selection gesture
+    /// is cancelled (which ends the notice of the paste it replaces), a stroke and text entry end,
+    /// and the tool becomes Select. `pending_font` holds the glyphs the clip still has to bring
+    /// into the document.
+    fn float_clip(&mut self, clip: Clip, x: i32, y: i32, pending_font: Option<Font>) {
         self.cancel_selection_gesture();
         // A run of durations goes on around the paste; a stroke ends.
         if !matches!(self.gesture, Some(Gesture::Durations)) {
@@ -399,6 +554,50 @@ impl Session {
             source: None,
             pending_font,
         });
+        self.floating_revision += 1;
+    }
+
+    /// Counts the changes of the floating content (a new paste, a lift, a turn), so that a view
+    /// keeping a picture of it knows when to draw it again.
+    pub fn floating_revision(&self) -> u64 {
+        self.floating_revision
+    }
+
+    /// Whether `turn_selection` would act: a selection or a floating paste, on an unlocked
+    /// layer, with no pointer gesture under way and no text being typed.
+    pub fn can_turn_selection(&self) -> bool {
+        (self.selection.is_some() || self.floating.is_some())
+            && !self.locked()
+            && !matches!(self.gesture, Some(Gesture::Pointer(_)))
+            && !self.accepts_text()
+    }
+
+    /// Flips or turns the selected cells: a floating paste in place, without an undo step;
+    /// cells of the layer by lifting and laying them back at once, as one undo step.
+    pub fn turn_selection(&mut self, turn: Turn) {
+        if !self.can_turn_selection() {
+            return;
+        }
+        if let Some(floating) = &mut self.floating {
+            floating.at = turned_origin(floating.at, floating.clip.w, floating.clip.h, turn);
+            floating.clip = floating.clip.turned(turn);
+            self.floating_revision += 1;
+            return;
+        }
+        let Some(rect) = self.selection else {
+            return;
+        };
+        let Some(clip) = self.selected_clip() else {
+            return;
+        };
+        let at = turned_origin((rect.x as i32, rect.y as i32), rect.w, rect.h, turn);
+        self.floating = Some(Floating {
+            clip: clip.turned(turn),
+            at,
+            source: Some(rect),
+            pending_font: None,
+        });
+        self.commit_floating();
     }
 
     /// Moves the selected cells; what they leave behind becomes empty.
