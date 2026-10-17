@@ -1,3 +1,5 @@
 /target
-/.claude/worktrees/
+/.claude/
 /packaging/out/
+node_modules/
+__pycache__/

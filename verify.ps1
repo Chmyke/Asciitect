@@ -20,11 +20,16 @@ try {
     if ($Installer) { Assert-Committed }
     # PITFALL: never run cargo from Git Bash on Windows; its link.exe shadows MSVC.
     . (Join-Path $PSScriptRoot 'scripts/toolchain.ps1')
+    # The Rust that Cargo.toml asks for (rust-version): a newer Clippy would fail on warnings nobody has read.
+    & (Join-Path $PSScriptRoot 'scripts/check-rust-version.ps1')
     # Never let a stray bless flag rewrite the golden reference during verification.
     if (Test-Path Env:ASCIITECT_BLESS) { Remove-Item Env:ASCIITECT_BLESS }
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo clippy --workspace --all-targets --locked -- -D warnings
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # Linux code is linted on every run, as Shotoshot does; linking it needs Zig and runs only with -Linux.
+    cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo test --workspace --locked
     if ($LASTEXITCODE -ne 0) { exit 1 }

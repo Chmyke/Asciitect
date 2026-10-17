@@ -22,6 +22,11 @@ if (!existsSync(join(site, 'asciitect_bg.wasm')) || !existsSync(cli)) {
   console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1> <asciitect-cli.exe built by cargo>');
   process.exit(2);
 }
+// The export that allocates, as the shipped glue names it: the release program is stripped, and then
+// wasm-bindgen gives its internal exports numbered names (__wbindgen_export) instead of the
+// descriptive ones (__wbindgen_malloc). The glue always hands the allocator to passStringToWasm0.
+const allocator = /passStringToWasm0\(\w+, wasm\.(\w+), wasm\.\w+\)/.exec(readFileSync(join(site, 'asciitect.js'), 'utf8'))?.[1];
+if (!allocator) { console.error('FAIL the glue of the program does not name its allocator'); process.exit(2); }
 // A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
 // not end the browser it started.
 setTimeout(() => { console.error('FAIL the bench did not finish in 8 minutes'); abortAll(); process.exit(1); }, 480000).unref();
@@ -273,7 +278,7 @@ await scenario('the glue script is missing', { server: withoutGlue }, async (b) 
 // panic; the panic hook itself is proved once, by hand (plan, task 6).
 await scenario('the program stops: the panel shows, Reload starts again', { inject: [KEY_RECORDER] }, async (b) => {
   await waitState(b, 'running');
-  await b.eval(`import('./asciitect.js').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.__wbindgen_malloc(0xffffff00, 1); }, 0); return true; })`);
+  await b.eval(`import('./asciitect.js').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.${allocator}(0xffffff00, 1); }, 0); return true; })`);
   await waitState(b, 'stopped');
   check('the stop panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
   check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
