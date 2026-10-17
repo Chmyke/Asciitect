@@ -23,7 +23,7 @@ pub fn onion_region(
     rect: CellRect,
     step: u32,
 ) -> Option<(u32, u32, Image)> {
-    let (x, y, current) = render_reduced(doc, frame, rect, step).ok()?;
+    let (x, y, current) = render_reduced(doc, frame, rect, doc.cell_shape(), step).ok()?;
     let mut overlay = Image {
         width: current.width,
         height: current.height,
@@ -38,7 +38,7 @@ pub fn onion_region(
     ];
     for (index, tint) in neighbors {
         if let Some(index) = index {
-            let (_, _, neighbor) = render_reduced(doc, index, rect, step).ok()?;
+            let (_, _, neighbor) = render_reduced(doc, index, rect, doc.cell_shape(), step).ok()?;
             for ((out, before), now) in overlay
                 .rgba
                 .as_chunks_mut::<4>()

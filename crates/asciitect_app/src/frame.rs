@@ -107,14 +107,15 @@ fn reduced_update(doc: &Document, frame: usize, dirty: Dirty, step: u32) -> Opti
     };
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_reduced(doc, frame, whole, step)
+        Dirty::All => render_reduced(doc, frame, whole, doc.cell_shape(), step)
             .ok()
             .map(|(_, _, image)| Update::Full(image)),
         Dirty::Cells(_) | Dirty::Tiles(_) => {
             let patches = dirty
                 .regions(doc.cols(), doc.rows())
                 .map(|rect| {
-                    let (x, y, image) = render_reduced(doc, frame, rect, step).ok()?;
+                    let (x, y, image) =
+                        render_reduced(doc, frame, rect, doc.cell_shape(), step).ok()?;
                     Some(Patch { x, y, image })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -242,7 +243,11 @@ mod tests {
             w: 41,
             h: 23,
         };
-        let reduced = |s: &Session| render_reduced(s.doc(), 0, whole, 3).unwrap().2;
+        let reduced = |s: &Session| {
+            render_reduced(s.doc(), 0, whole, s.doc().cell_shape(), 3)
+                .unwrap()
+                .2
+        };
         let mut screen = reduced(&session);
         session.take_dirty();
         session.tool = Tool::Line;
