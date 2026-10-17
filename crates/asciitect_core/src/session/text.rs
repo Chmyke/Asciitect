@@ -61,8 +61,8 @@ impl Session {
             return;
         }
         if self.locked() {
-            // The lock is the one reason given, not also a mask that would erase nothing.
-            self.erase_refused = None;
+            // Returns before `note_erase_refusal`, so the lock is the one reason given, not also a
+            // mask that would erase nothing.
             self.refuse(Refused::LayerLocked);
             return;
         }

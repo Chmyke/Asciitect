@@ -155,6 +155,8 @@ fn typing_on_a_locked_layer_moves_nothing_and_says_why() {
 #[test]
 fn a_locked_backspace_blames_the_lock_and_not_the_mask() {
     let mut session = session(true);
+    // With only Color on, a backspace on an unlocked layer would erase nothing and say so; on a
+    // locked layer it gives the lock as the reason and no erase notice beside it.
     for channel in [Channel::Glyph, Channel::Background] {
         assert!(session.toggle_channel(channel));
     }
