@@ -6,9 +6,9 @@ use eframe::egui::text::TextWrapping;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, Rect, Response,
-    Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo,
-    WidgetText, WidgetType, vec2,
+    self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, PointerButton,
+    Rect, Response, Sense, Stroke, StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, Vec2,
+    WidgetInfo, WidgetText, WidgetType, vec2,
 };
 
 use super::selection::FrameSelection;
@@ -342,6 +342,18 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
 const LINE_FAINT: Color32 = Color32::from_rgba_premultiplied(22, 26, 31, 140);
 
 fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
+    // A field whose row scrolled out of view is not built, so it loses the keyboard: it keeps
+    // what was typed and closes, as on a click elsewhere, rather than coming back without a
+    // cursor.
+    if panel
+        .grid
+        .rename
+        .as_ref()
+        .is_some_and(|rename| !place.rows().contains(&(place.layers - 1 - rename.layer)))
+    {
+        panel.playback.stop();
+        commit_rename(editor, panel);
+    }
     for row in place.rows() {
         let layer = place.layers - 1 - row;
         let rect = place.name(row);
@@ -499,14 +511,15 @@ fn layer_name(
     } else {
         response
     };
+    let dragged = response.drag_started_by(PointerButton::Primary);
     if response.double_clicked() {
         open_rename(editor, panel, layer);
-    } else if response.clicked() || response.drag_started() || response.secondary_clicked() {
+    } else if response.clicked() || dragged || response.secondary_clicked() {
         panel.playback.stop();
         commit_rename(editor, panel);
         editor.session.set_layer(layer);
     }
-    if response.drag_started() {
+    if dragged {
         let revision = editor.session.revision();
         DragAndDrop::set_payload(ui.ctx(), LayerDrag { layer, revision });
     }
@@ -642,13 +655,14 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             }
             session.set_frame(f);
         }
-        if (response.drag_started() || response.secondary_clicked()) && !picked.contains(&f) {
+        let dragged = response.drag_started_by(PointerButton::Primary);
+        if (dragged || response.secondary_clicked()) && !picked.contains(&f) {
             panel.playback.stop();
             commit_rename(editor, panel);
             panel.selection = FrameSelection::single();
             editor.session.set_frame(f);
         }
-        if response.drag_started() {
+        if dragged {
             let frames = if picked.contains(&f) {
                 picked.clone()
             } else {

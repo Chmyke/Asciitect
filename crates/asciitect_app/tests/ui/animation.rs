@@ -1,7 +1,9 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
+use eframe::egui::{
+    DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -47,6 +49,7 @@ fn the_name_field_never_renames_another_layer() {
     double_click(&mut w, "Layer 2");
     w.key_press_modifiers(Modifiers::COMMAND, Key::A);
     send(&mut w, [Event::Text("X".into())]);
+    assert!(name_field_shows(&w, "X"));
     // The move undone: the place of the field now holds the other layer.
     w.state_mut().editor.session.undo();
     w.run();
@@ -135,8 +138,13 @@ fn an_undo_during_a_drag_drops_nothing() {
     assert_eq!(w.state().editor.session.doc(), &before);
 }
 
-/// Two clicks in a row on the widget named `label`, one frame each: a double-click.
+/// Two clicks in a row on the widget named `label`, one frame each: a double-click. Time
+/// passes first: egui counts a click within 0.6 s of the one before last as a triple click, so
+/// a button pressed just before would turn the double-click into one.
 fn double_click(w: &mut Window, label: &str) {
+    for _ in 0..40 {
+        w.step();
+    }
     let pos = w.get_by_label(label).rect().center();
     send(
         w,
@@ -842,6 +850,91 @@ fn esc_cancels_a_drag() {
     w.key_press(Key::Escape);
     send(&mut w, [button(to, PointerButton::Primary, false)]);
     assert_eq!(durations(&w), [100, 200, 300]);
+}
+
+/// Presses `pressed` on `from` and moves in small steps to `to`, without releasing.
+fn hold_and_move(w: &mut Window, pressed: PointerButton, from: Pos2, to: Pos2) {
+    let mut events = vec![Event::PointerMoved(from), button(from, pressed, true)];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
+    }
+    send(w, events);
+}
+
+#[test]
+fn only_the_left_button_drags_a_frame_or_a_layer() {
+    for (from, to) in [("Frame 1", "Frame 3"), ("Layer 2", "Layer 1")] {
+        for pressed in [PointerButton::Secondary, PointerButton::Middle] {
+            let mut w = frames_lasting(&[100, 200, 300]);
+            press(&mut w, "Add layer");
+            press(&mut w, "Frame 2");
+            let before = w.state().editor.session.doc().clone();
+            let (start, end) = (w.get_by_label(from).rect().center(), right_half(&w, to));
+            hold_and_move(&mut w, pressed, start, end);
+            assert!(
+                !DragAndDrop::has_any_payload(&w.ctx),
+                "{pressed:?} on {from} drags nothing"
+            );
+            assert_eq!(frame(&w), 1, "{pressed:?} on {from} leaves the frame");
+            send(&mut w, [button(end, pressed, false)]);
+            assert_eq!(w.state().editor.session.doc(), &before);
+        }
+        let mut w = frames_lasting(&[100, 200, 300]);
+        press(&mut w, "Add layer");
+        let (start, end) = (w.get_by_label(from).rect().center(), right_half(&w, to));
+        hold_and_move(&mut w, PointerButton::Primary, start, end);
+        assert!(
+            DragAndDrop::has_any_payload(&w.ctx),
+            "the left button drags {from}"
+        );
+    }
+}
+
+#[test]
+fn a_name_field_scrolled_out_of_view_keeps_the_typed_name_and_closes() {
+    let mut w = window();
+    for _ in 1..10 {
+        press(&mut w, "Add layer");
+    }
+    double_click(&mut w, "Layer 10");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sky".into())]);
+    assert!(name_field_shows(&w, "Sky"));
+    let over = w.get_by_label("Layer 10, frame 1").rect().center();
+    let wheel = |lines: f32| Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, lines),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    assert!(
+        w.query_by_label("Layer 1").is_none(),
+        "the bottom starts hidden"
+    );
+    send(&mut w, [Event::PointerMoved(over), wheel(-40.0)]);
+    assert!(
+        w.query_by_label("Layer 1").is_some(),
+        "scrolled to the bottom"
+    );
+    assert!(w.query_by_label("Layer 10, frame 1").is_none());
+    assert_eq!(w.state().editor.session.doc().layers()[9].name, "Sky");
+    send(&mut w, [wheel(40.0)]);
+    assert!(
+        w.query_by_label("Sky").is_some(),
+        "scrolled back to the top"
+    );
+    assert!(
+        !name_field_shows(&w, "Sky"),
+        "no field is left open without the keyboard"
+    );
+}
+
+/// A layer's name field is open and holds `name`.
+fn name_field_shows(w: &Window, name: &str) -> bool {
+    w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(name))
+        .is_some()
 }
 
 #[test]
