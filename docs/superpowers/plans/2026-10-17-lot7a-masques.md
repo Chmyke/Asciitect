@@ -947,7 +947,8 @@ git commit -m "docs: record the verdict of lot 7a piece 1"
   sans défiler à la taille par défaut (1240 × 820) ; à la taille minimale, ils tiennent en largeur
   mais demandent de faire défiler la colonne. Je lis « la fenêtre minimale doit tout montrer »
   comme « rien n'est coupé en largeur ». Autre choix possible : les mettre au-dessus de la
-  palette.
+  palette. *Suite (revue finale, décision A1 de Mickaël du 2026-10-17) : un rappel dans la barre
+  d'état, toujours visible, dit les réglages inhabituels (spec 3.10).*
 - **D4. Contradiction de la spec (3.4) : une ligne d'aide par outil existe** (sous le titre du
   canevas, `canvas_overlay::hint`). Celle du remplissage suit désormais le mode (« Click to
   replace every matching cell… ») pour que « Everywhere » ne reste pas silencieux. Pour annuler :
@@ -957,9 +958,14 @@ git commit -m "docs: record the verdict of lot 7a piece 1"
 - **D6. L'avis « Color alone erases nothing… » vaut aussi pour le retour arrière** avec Color seul
   ; il reste affiché jusqu'au prochain appui, à la prochaine frappe ou au changement de masque ;
   il est écrit en gris comme l'avis « Cropped » (pas en rouge, réservé aux problèmes).
-- **D7. Relâchement perdu du bouton qui mène** : appliqué à la lettre de la spec, un clic droit
-  reste ignoré tant qu'un geste gauche resté ouvert n'a pas été terminé par un nouvel appui
-  gauche.
+- **D7. Relâchement perdu du bouton qui mène** : la session applique la spec à la lettre (un
+  appui de l'autre bouton est ignoré tant que le geste du premier reste ouvert), mais, depuis la
+  tâche 5, c'est le canevas qui termine seul un geste dont le relâchement lui a échappé : il lit
+  l'état brut du pointeur, voit le bouton qui mène relevé et termine le geste (`pointer_up_by`
+  à la case du pointeur, ce qui pose une ligne, un rectangle ou un déplacement en attente) ; un
+  nouvel appui du même bouton dans la même image annule l'ancien geste. Un clic droit n'est donc
+  plus bloqué par un geste gauche resté ouvert. Pour annuler : revenir à la lettre de la spec,
+  sans la lecture de l'état brut dans le canevas.
 - **D8. Textes choisis** (spec 3.11) : `This is the right-click tool`, `Select and Text cannot be
   the right-click tool`, les deux lignes de `MOUSE_HELP`, les phrases de la ligne d'aide du
   remplissage, les noms accessibles `Writes glyph` / `Writes color` / `Writes background` et
