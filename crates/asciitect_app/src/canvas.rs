@@ -58,6 +58,7 @@ pub struct Surface {
     pub grid: bool,
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
+    floating: crate::canvas_overlay::Floating,
 }
 
 impl Surface {
@@ -69,6 +70,7 @@ impl Surface {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
         let onion_changes = editor.session.take_changes(ONION_VIEW);
+        self.floating.sync(&mut editor.session);
         let shape = editor.shown_shape();
         let doc = editor.session.doc();
         let shown = display(doc, shape, max_side);
@@ -152,7 +154,7 @@ impl Surface {
     }
 }
 
-fn color_image(image: &Image) -> egui::ColorImage {
+pub(crate) fn color_image(image: &Image) -> egui::ColorImage {
     let size = [image.width as usize, image.height as usize];
     egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
 }
@@ -373,6 +375,13 @@ fn paint(
     if let Some(texture) = &surface.texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
+    }
+    // Under the onion skin, which tints what the frame holds, the floating cells too.
+    if let Some(filled) = surface.shown {
+        let shown = (filled.display, filled.options);
+        surface
+            .floating
+            .paint(painter, image, &editor.session, shown, surface.transparency);
     }
     if let Some(texture) = &surface.onion_texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));

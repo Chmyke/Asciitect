@@ -3,7 +3,7 @@ use asciitect_app::view::MIN_ZOOM;
 use asciitect_app::{App, dialogs::Dialog, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton, ViewportEvent, ViewportId, vec2};
+use eframe::egui::{Event, Key, PointerButton, Rect, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 
@@ -203,4 +203,43 @@ fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
         window.run();
         assert!(!window.state().editor.session.has_floating_selection());
     }
+}
+
+/// The shapes of the last frame that lie inside `area`.
+fn shapes_inside(window: &Window, area: Rect) -> usize {
+    let shapes = &window.output().shapes;
+    let inside = |clipped: &&eframe::egui::epaint::ClippedShape| {
+        area.contains_rect(clipped.shape.visual_bounding_rect())
+    };
+    shapes.iter().filter(inside).count()
+}
+
+/// The shapes drawn over a paste of `w` by `h` cells, which floats over the cells from (1, 1).
+fn shapes_over_a_paste(w: i32, h: i32) -> usize {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let session = &mut app.editor.session;
+    for y in 0..h {
+        for x in 0..w {
+            session.pointer_down(x, y);
+            session.pointer_up(x, y);
+        }
+    }
+    session.tool = Tool::Select;
+    session.pointer_down(0, 0);
+    session.pointer_drag(w - 1, h - 1);
+    session.pointer_up(w - 1, h - 1);
+    session.copy();
+    session.paste(1, 1);
+    let window = window_of(app);
+    let area = cell_rect(&window, 1, 1).union(cell_rect(&window, w, h));
+    // The outline is drawn around the cells.
+    shapes_inside(&window, area.expand(2.0))
+}
+
+#[test]
+fn a_floating_paste_is_drawn_in_as_few_shapes_whatever_its_size() {
+    let small = shapes_over_a_paste(2, 1);
+    assert!(small > 0, "the paste is drawn");
+    assert_eq!(shapes_over_a_paste(14, 6), small);
 }
