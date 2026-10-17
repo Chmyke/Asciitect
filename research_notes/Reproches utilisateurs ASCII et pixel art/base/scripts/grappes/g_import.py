@@ -1,0 +1,17 @@
+G = {
+    "import ANSI : couleurs fausses (256 / 16, caractères larges)": "R1161 R1159 R1160",
+    "import ANSI sans SAUCE : largeur forcée ou fichier vide": "R0984 R0940 R0946 R0959",
+    "import de formats scène ou BBS (BBS, RIP, .c, UTF-8)": "R0927 R0998 R1040 R1455",
+    "import de sorties de convertisseurs (chafa, pixterm)": "R0924 R1035",
+    "convertir une image ou une vidéo en ASCII dans l'éditeur": "R1516 R1515 R1060 R1396 R1044",
+    "pilotage par agent IA (MCP) : état divergent ou aveugle": "R1090",
+    "importer une planche ou plusieurs images (découpe)": "R0521 R0754 R0859 R0170 R0169",
+    "import multicalque et PSD": "R0395 R0396 R0171",
+    "formats d'autres éditeurs non importés ou mal importés": "R0397 R0832 R0398 R0399 R0908 R0502",
+    "presse-papiers : échanger une image avec d'autres programmes": "R0581 R0483 R0529",
+    "coller du texte depuis le presse-papiers impossible": "R1021 R1112",
+    "convertir des diagrammes (Mermaid, draw.io)": "R1030 R1107",
+    "image de référence : déplacer, redimensionner, manipuler": "R0922 R1514",
+    "navigateur de fichiers : fichiers invisibles ou introuvables": "R0552",
+    "fonctions de base payantes ou retirées vers une version Pro": "R0827",
+}

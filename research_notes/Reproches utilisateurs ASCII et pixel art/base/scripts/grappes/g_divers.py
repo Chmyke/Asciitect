@@ -1,0 +1,37 @@
+G = {
+    # collaboration-partage
+    "compte et connexion en ligne défaillants": "R0722 R0800 R1113 R0778",
+    "œuvres enfermées dans le compte ou le stockage du service": "R0885 R0721 R0720",
+    "synchronisation entre appareils absente ou défaillante": "R0551 R0230 R0880 R0828 R0860",
+    "partage communautaire (galerie, atelier)": "R1527 R1094 R0452",
+    "IA entraînée sur les œuvres, télémétrie par défaut": "R0539 R0878 R0532",
+    "réseau social plus qu'éditeur": "R0804",
+    "collaboration en temps réel": "R1526 R0928",
+    "enregistrement terminal intégrable dans un README (GIF)": "R1409",
+    # extensibilite-scripts
+    "extensions : fragiles, disparues ou difficiles à trouver": "R0448 R0213 R0449 R0451",
+    "extensions : API limitée (widgets, événements, outils)": "R0211 R0209 R0214 R0212 R0215 R0210",
+    "fonctions de base laissées aux extensions": "R0450",
+    "pilotage par agent IA (MCP) : état divergent ou aveugle": "R1091 R1092 R1088 R1089",
+    "ligne de commande : export, rendu et pipelines": "R1064 R1137",
+    "scripts pour créer et modifier des dessins": "R1525",
+    "éditeur intégrable dans d'autres outils": "R0748",
+    # autre
+    "bandeau de mise à jour trompeur": "R0229",
+    "interpolation (tweening) et images clés absentes": "R0461",
+    "concurrent préféré pour l'interface ou l'ensemble": "R0460 R0455 R0457 R0456 R0458 R0459",
+    "traduction de l'interface absente ou médiocre": "R0571 R1051",
+    "jongler entre plusieurs éditeurs (aucun complet)": "R0454",
+    "IA intégrée souhaitée": "R0453",
+    "rejet des créations générées par IA": "R1194",
+    "saisie non validée qui fige l'affichage": "R0751",
+    "temps passé sur un dessin": "R0586",
+    # accessibilite
+    "panneaux : disposition fixe, docking, multi-écran": "R0242",
+    "thème sombre : contraste insuffisant": "R0008 R0009 R1020",
+    "échelle de l'interface HiDPI": "R0600 R0565 R0527 R1019",
+    "mouvement réduit non signalé": "R1080",
+    "pelure d'oignon : réglages": "R1387",
+    "stylet : pas d'équivalent au clic droit": "R0933 R0478",
+    "droite à gauche : texte et dessin inversés": "R1017",
+}

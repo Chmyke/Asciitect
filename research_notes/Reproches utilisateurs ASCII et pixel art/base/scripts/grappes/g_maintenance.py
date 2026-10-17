@@ -1,0 +1,16 @@
+G = {
+    "projet abandonné ou à l'arrêt": "R0602 R0674 R1218 R0572 R0573 R0683 R1444 R1185 R0757 R1442 R1443 R1081",
+    "correctifs non publiés en version": "R0929",
+    "code vieillissant, modernisation difficile": "R0597 R0749",
+    "développement jugé stagnant face à la concurrence": "R0444 R0443 R0446 R0489 R0491 R0490 R0574 R0588",
+    "demandes anciennes non traitées": "R0445 R0228",
+    "versions : notes absentes, numéros incohérents, nouveautés avant correctifs": "R0442 R0656 R1000",
+    "régression imposée par une mise à jour": "R0961",
+    "compilation depuis les sources laborieuse": "R1138 R1093 R1055",
+    "dépôts multiples, version officielle floue": "R1216",
+    "cache web qui bloque les mises à jour": "R0750",
+    "outil généraliste qui délaisse le pixel art ou l'animation": "R0603 R0645",
+    "support ou forum sans réponse": "R0670",
+    "offre manquante : pas d'éditeur ANSI moderne": "R1494",
+    "traduction de l'interface absente ou médiocre": "R0227",
+}

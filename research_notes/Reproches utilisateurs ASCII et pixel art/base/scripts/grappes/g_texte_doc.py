@@ -1,0 +1,32 @@
+G = {
+    # fidelite-texte
+    "copier-coller texte infidèle": "R1131 R1103 R1201 R1193",
+    "caractères parasites ou réinterprétés dans le texte": "R1111 R1117 R1141 R1129",
+    "rendu ailleurs : police non monospace casse l'art (courriel, web, Discord, thèmes)": "R1560 R1563 R1561 R1566 R1126 R1209",
+    "terminal : glyphes absents ou largeurs différentes": "R1562 R1032",
+    "ANSI : retour à la ligne et largeur de colonnes": "R1489 R1490 R1492 R0996",
+    "export texte : jeu de caractères de sortie confus": "R1128 R1151",
+    "aller-retour avec du texte pur (diagrammes)": "R1523",
+    "droite à gauche : texte et dessin inversés": "R0207",
+    "sélecteur de police qui plante": "R0208",
+    "lecteur web d'animations ASCII : rendu instable": "R1192 R1191",
+    "vidéo ASCII sans intérêt visuel": "R1197",
+    "curseur : précision et visibilité": "R1152",
+    "rendu en police 9 px faux": "R0973",
+    # decouverte-apprentissage
+    "fonction existante introuvable ou méconnue": "R1464 R1146 R1501 R1473 R1202 R0029 R0022 R0024 R0023 R0025",
+    "prise en main difficile, courbe d'apprentissage": "R0262 R0263 R0462 R0553 R0639 R1474 R0892 R0835 R0523 R0636",
+    "écart avec les conventions des éditeurs de référence": "R0554",
+    "notions non expliquées dans l'outil (fond, cadence, grille, jargon)": "R0019 R0020 R0021 R0026 R0916 R0646",
+    "palette de caractères : noms, sélection, ASCII strict": "R1153",
+    "animation ASCII générative : par où commencer": "R1203",
+    # documentation-aide
+    "documentation absente ou lacunaire": "R0769 R0447 R0652 R0747 R0659 R0915 R1013 R1475 R1465 R0817 R0519 R0555",
+    "documentation générée ou creuse (IA)": "R0522 R1199",
+    "documentation fausse ou périmée": "R1343 R1062 R1066 R1015",
+    "pas de documentation hors ligne": "R0027",
+    "dossiers de configuration introuvables": "R0028",
+    "démo et comparaison attendues à la présentation": "R1542 R1538",
+    "support ou forum sans réponse": "R0575",
+    "tutoriel intégré absent": "R0261",
+}

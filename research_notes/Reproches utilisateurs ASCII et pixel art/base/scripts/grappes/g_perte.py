@@ -1,0 +1,18 @@
+G = {
+    "perte de travail à la fermeture sans avertissement": "R1024 R0962 R1075 R0292 R0693 R0792",
+    "sauvegarde automatique et récupération absentes ou inopérantes": "R0177 R0178 R0291 R0508 R0689 R0691 R0986",
+    "sauvegardes versionnées ou cloud absentes": "R0293 R0297",
+    "stockage du navigateur volatil ou trompeur": "R0687 R0688 R0773 R0791 R0690",
+    "enregistrement qui corrompt, vide ou écrase le fichier": "R0180 R0181 R0289 R0295 R0650 R0785 R0617 R0557 R0582 R0851 R0464 R1158",
+    "aller-retour enregistrer / rouvrir infidèle": "R0944 R0941",
+    "projets ou calques qui disparaissent": "R0884 R0834 R0902 R0869 R0810 R0676 R0556 R0509 R0290 R0833",
+    "fichier illisible par le logiciel qui l'a créé": "R0669",
+    "mise à jour : anciens fichiers illisibles ou cassés": "R0852",
+    "historique d'annulation perdu à la fermeture ou par une opération": "R0294 R0179 R0948 R1073",
+    "annulation : actions non annulables ou mal annulées": "R0184 R0182 R0873 R0296 R0896 R0963",
+    "historique d'annulation : liste visible et jalons": "R0183",
+    "outil ou bouton qui efface par mégarde": "R0767 R1164 R1084 R0185 R0795",
+    "corbeille absente": "R0897",
+    "dossier d'enregistrement ou d'export imprévu ou non réglable": "R0186",
+    "version d'essai ou gratuite : limites bloquantes ou découvertes trop tard": "R0187 R0808",
+}
