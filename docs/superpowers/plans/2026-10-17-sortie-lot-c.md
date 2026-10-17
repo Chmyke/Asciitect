@@ -77,7 +77,7 @@
 | `crates/asciitect_app/src/browser/backup.rs` (nouveau) | règles de la copie en ligne (`OnlineBackup`) | 8 |
 | `crates/asciitect_app/src/web_browser.rs` | allocateur global, sortie sans confirmation après l'arrêt, liaisons vers la page | 7, 9 |
 | `crates/asciitect_app/src/app/online.rs` | branchement de la copie en ligne dans la fenêtre | 8 |
-| `crates/asciitect_app/src/app.rs` | ajouts : un champ, une ligne dans `show()`, deux bras dans `answer()`, une ligne dans `replace_editor` | 8 |
+| `crates/asciitect_app/src/app.rs` | ajouts : le champ `online_backup` et sa ligne dans `Default`, une ligne dans `show()`, deux bras dans `answer()` | 8 |
 | `crates/asciitect_app/src/dialogs.rs` + `dialogs/recover_online.rs` (nouveau) | la fenêtre « Recover » de la page | 8 |
 | `crates/asciitect_app/tests/ui/common/fake_browser.rs`, `tests/ui/web_backup.rs` (nouveau), `tests/ui/main.rs` | essais sur le bureau | 8 |
 
@@ -361,7 +361,7 @@ Une allocation refusée n'est pas toujours mortelle : les allocations faillibles
   - Les tests se partagent `REFUSALS` : les lancer sous un même verrou `Mutex`, ou bien chacun avec son allocateur et son compteur.
   - Lancer `cargo test -p asciitect_app --lib browser::memory` → échec de compilation. Écrire `memory.rs`. Relancer → PASS.
 - [ ] **Step 2: Écrire d'abord les contrôles du banc.**
-  - Le scénario « the program stops » existant commence par un trait (une étoile dans le titre). Puis il fait l'appel `__wbindgen_malloc(0xffffff00, 1)` par le `.js` à empreinte.
+  - Le scénario « the program stops » existant commence par un trait (une étoile dans le titre). Puis il appelle l'allocateur de wasm-bindgen, `wasm[allocator](0xffffff00, 1)`, par le `.js` à empreinte. `allocator` est le nom que `bench.mjs` lit dans le glue depuis la Tâche 1 : un programme dépouillé appelle `__wbindgen_export` ce qui s'appelait `__wbindgen_malloc`.
   - Il attend `out-of-memory` et le panneau `MEMORY = 'Asciitect ran out of memory: this drawing is too big for the browser. Unsaved changes are lost. Reload Download the desktop app →'`.
   - Ensuite, Recharger ne déclenche aucun `Page.javascriptDialogOpening` dans les 3 s, et la page recharge.
   - Un nouveau scénario, `a trap that is not about memory shows the stop panel`, évalue `setTimeout(() => { throw new WebAssembly.RuntimeError('unreachable'); })` et attend `stopped`, avec `STOPPED` inchangé.
@@ -382,11 +382,11 @@ Une allocation refusée n'est pas toujours mortelle : les allocations faillibles
 
 ### Task 8: Copie de secours en ligne — les règles, essayées sur le bureau (I6, décision 9 a)
 
-> **Fichiers des lots A et B touchés ici, par ajouts seulement.** L'accord a été demandé à la session principale le 2026-10-17. Sans réponse ou en cas de refus, la tâche s'arrête après le Step 3, et le reste va dans l'« État ». Les ajouts sont les suivants :
-> - `app.rs` : le champ `online_backup`, une ligne dans `show()`, deux bras dans `answer()`, une ligne dans `replace_editor()` ;
-> - `dialogs.rs` : une variante de `Dialog`, deux d'`Answer` et un bras dans `show()` ;
+> **Fichiers du lot B touchés ici, par ajouts seulement** (accord de la session principale, 2026-10-17). Ne rien déplacer, renommer ni reformater d'autre que ces lignes. Le lot B a reçu leur liste exacte :
+> - `app.rs`, hors code wasm32, et rien d'autre : le champ `online_backup` en fin de struct `App`, sa ligne en fin d'`impl Default`, `self.keep_online_copy(ui.ctx());` juste après `self.backup(ui.ctx());` dans `show()`, et deux derniers bras dans `answer()` après `Answer::Opened { … }` ;
+> - `dialogs.rs` : `mod recover_online;` après `mod working;`, `Dialog::RecoverOnline` en dernière variante, `Answer::RecoverOnline` et `Answer::DiscardOnlineBackups` en dernières variantes, un dernier bras dans `show()` ;
 > - `tests/ui/main.rs` : `mod web_backup;`.
-> Le lot B est prévenu des lignes concernées.
+> Il n'y a aucun ajout dans `replace_editor()` ni dans `with_browser()`. Un dessin non modifié remet `stored` à `None` à chaque image ; la proposition « Recover » part de `keep_online_copy`, à la première image sans fenêtre ouverte.
 
 Les règles copient celles du bureau (`recovery.rs`, `Autosave::check`) :
 - toutes les `INTERVAL` secondes, un dessin modifié dont la révision a changé est copié, avec le texte qu'écrit le bureau : `asciitect_io::write_project(&editor.session.committed_snapshot())` ;
@@ -415,7 +415,7 @@ Les règles copient celles du bureau (`recovery.rs`, `Autosave::check`) :
     fn discard_backups(&self, ids: &[String]);
     fn backup_problem(&self) -> Option<String>;                // why the last copy failed, until one is kept
     ```
-  - dans `browser/backup.rs` : `pub const INTERVAL: f64 = 10.0;` ; `#[derive(Default)] pub struct OnlineBackup` ; `pub fn tick(&mut self, now: f64, editor: &Editor, browser: &dyn Browser) -> f64` (secondes avant la prochaine vérification) ; `pub fn document_replaced(&mut self)` ; `pub fn recovered(&mut self, editor: &Editor)`.
+  - dans `browser/backup.rs` : `pub const INTERVAL: f64 = 10.0;` ; `#[derive(Default)] pub struct OnlineBackup` ; `pub fn tick(&mut self, now: f64, editor: &Editor, browser: &dyn Browser) -> f64` (secondes avant la prochaine vérification) ; `pub fn take_offer(&mut self, browser: &dyn Browser) -> Option<Vec<EarlierBackup>>` (la liste des copies anciennes, une seule fois, `None` si elle est vide) ; `pub fn recovered(&mut self, editor: &Editor)`.
   - dans `dialogs.rs` : `Dialog::RecoverOnline { backups: Vec<EarlierBackup>, confirming: bool }`, `Answer::RecoverOnline(String)` et `Answer::DiscardOnlineBackups(Vec<String>)`.
 
 - [ ] **Step 1: Étendre `FakeBrowser`.**
@@ -426,31 +426,30 @@ Les règles copient celles du bureau (`recovery.rs`, `Autosave::check`) :
     - `nothing_is_copied_before_ten_seconds`.
     - `a_downloaded_drawing_loses_its_copy_at_once` : après `Answer::Download`, `backup` est `None` dès l'image suivante.
     - `earlier_copies_are_offered_and_the_most_recent_opens` : deux copies anciennes → la fenêtre `RecoverOnline` est ouverte. Recover → le document affiché est celui de la seconde copie, il est modifié (étoile), et `adopted == [id2]`.
-    - `later_keeps_every_copy` (aucun `discarded`) et `discard_asks_then_deletes` : Discard → `confirming`. Back → retour, rien d'effacé. Delete → `discarded == [id1, id2]`.
+    - `later_keeps_every_copy` (aucun `discarded`) et `discard_asks_then_deletes` : Discard backups → `confirming`. Back (et Échap) → retour, rien d'effacé. Discard backups → `discarded == [id1, id2]`.
     - `a_copy_that_cannot_be_kept_says_so_while_the_drawing_has_changes` : `problem = Some("the browser has no room left for it")` → la barre d'état montre `Automatic backup failed: the browser has no room left for it`. Après un téléchargement, plus rien.
     - `a_copy_gone_meanwhile_says_so` : `earlier_backup_text` rend `None` → `Dialog::Error("This backup is gone: another tab took it.")`.
     - `an_unreadable_copy_says_why` : un texte invalide → l'erreur commence par `The browser's backup cannot be read: `.
     - `the_page_copies_at_the_desktop_rhythm` : `assert_eq!(asciitect_app::browser::backup::INTERVAL, asciitect_app::recovery::INTERVAL)`.
   - Lancer `cargo test -p asciitect_app --test ui web_backup` : attendu, échec de compilation.
 - [ ] **Step 2: Le trait et `browser/backup.rs`.** Écrire `OnlineBackup` :
-  - `stored: Option<u64>` (révision copiée), `holds: bool` et `next_at: f64` (vaut `INTERVAL` au départ).
-  - **À chaque image** : un dessin non modifié qui a une copie la perd (`drop_backup`, `holds = false`, `stored = None`).
+  - `stored: Option<u64>` (révision copiée), `holds: bool`, `offered: bool` et `next_at: f64` (vaut `INTERVAL` au départ).
+  - **À chaque image** : un dessin non modifié remet `stored = None` ; s'il a une copie, il la perd (`drop_backup`, `holds = false`). C'est ce qui rend inutile tout ajout dans `replace_editor()` : un document ouvert ou neuf n'est pas modifié à sa première image.
   - **Aux vérifications** (`now >= next_at`, puis `next_at = now + INTERVAL`) : un dessin modifié dont la révision diffère de `stored` est copié (`store_backup`, `stored`, `holds = true`).
   - Tests unitaires du module, avec un petit faux local : les deux règles et le rythme.
   - Dans `web_browser.rs`, les sept méthodes sont provisoires : `Vec::new()`, `None` ou rien, jusqu'à la Tâche 9.
-- [ ] **Step 3: La fenêtre (`dialogs/recover_online.rs`).** Titre : `Recover unsaved work`.
-  - Phrase pour une copie : `This browser kept a copy of a drawing that was not downloaded.`
-  - Pour n copies : `This browser kept {n} copies of drawings that were not downloaded; the most recent opens, the others wait.`
-  - Toujours ensuite : `A copy is a safety net, not a file: download the drawing to keep it.`
-  - Boutons : `Recover`, `Discard`, `Later`.
-  - En confirmation : `Delete this copy for good?` ou `Delete these {n} copies for good?`, avec les boutons `Delete` et `Back`.
+- [ ] **Step 3: La fenêtre (`dialogs/recover_online.rs`).** Mêmes mots que la fenêtre du bureau et que sa confirmation (M8, textes donnés par le lot B le 2026-10-17). Titre : `Recover unsaved work`.
+  - Phrase pour une copie : `This browser kept a backup of a drawing that was not downloaded.`
+  - Pour n copies : `This browser kept {n} backups of drawings that were not downloaded; the most recent opens, the others wait.`
+  - Toujours ensuite : `A backup is a safety net, not a file: download the drawing to keep it.`
+  - Boutons : `Recover`, `Discard backups`, `Later`.
+  - En confirmation : titre `Discard the backup?` ou `Discard {n} backups?`, phrase `It cannot be recovered afterwards.` ou `They cannot be recovered afterwards.`, boutons `Discard backups` et `Back`. `Back` et Échap reviennent à la fenêtre de récupération.
   - Les mots et les boutons s'écrivent avec `buttons()` et les styles de `dialogs.rs`. La fenêtre garde la même hauteur entre ses deux étapes : la règle « rien ne bouge » (une ligne vide réservée, ou deux lignes de même hauteur).
 - [ ] **Step 4: Le branchement.**
   - Dans `app/online.rs` :
-    - `keep_online_copy(&mut self, ctx)` fait `tick`, met la `notice` du problème tant que `has_unsaved_work()`, et demande `request_repaint_after(wait)` ;
+    - `keep_online_copy(&mut self, ctx)` : sans navigateur, rien. Sinon, quand aucune fenêtre n'est ouverte, `take_offer` ouvre `Dialog::RecoverOnline { backups, confirming: false }`. Ensuite `tick`, la `notice` du problème tant que `has_unsaved_work()`, et `request_repaint_after(wait)` ;
     - `recover_online(id)` lit la copie (`read_project`), puis fait `Editor::recovered`, `replace_editor`, `adopt_backup` et `online_backup.recovered` ;
     - `discard_online(ids)`.
-  - `App::with_browser` ouvre `Dialog::RecoverOnline` si `earlier_backups()` n'est pas vide.
   - Les ajouts dans `app.rs` et `dialogs.rs`, listés en tête de tâche.
 - [ ] **Step 5:** Lancer `cargo test -p asciitect_app --test ui web_backup` → PASS, puis `cargo clippy --locked --target wasm32-unknown-unknown -p asciitect_app -- -D warnings` → propre.
 - [ ] **Step 6: Commit** `feat(web): the rules of the browser's backup copy, offered with Recover, tried on the desktop`.
@@ -474,12 +473,12 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
   - `text(id) → string | undefined`, `store(text)`, `adopt(id)`, `drop()`, `discard(ids)` ;
   - `problem() → string | null`, et `holds: boolean`.
 
-- [ ] **Step 1: Écrire d'abord les scénarios (`backup.mjs`).** Ils lisent l'état par `window.asciitectBackups` et par IndexedDB, que le navigateur montre comme sa propre mémoire. Les boutons passent par le tableau `WINDOWS` de `files.mjs` : ajouter `recover: { Recover: start(0), Discard: start(1), Later: end(0) }` et `confirm: { Delete: start(0), Back: end(0) }`.
+- [ ] **Step 1: Écrire d'abord les scénarios (`backup.mjs`).** Ils lisent l'état par `window.asciitectBackups` et par IndexedDB, que le navigateur montre comme sa propre mémoire. Les boutons passent par le tableau `WINDOWS` de `files.mjs` : ajouter `recover: { Recover: start(0), 'Discard backups': start(1), Later: end(0) }` et `confirm: { 'Discard backups': start(0), Back: end(0) }`.
   1. `a drawing is copied and offered after a reload` : un trait, 11 s d'attente → une copie en base, qui commence comme un fichier `.asciitect`. Recharger, en acceptant la confirmation → la fenêtre Recover est là (`asciitectBackups.earlier.length === 1`). Recover → le titre porte une étoile, et la base n'a plus qu'une copie, sous le nouvel identifiant.
   2. `Later keeps the copy, Discard asks then removes it`.
   3. `a downloaded drawing leaves no copy` : un trait, 11 s, puis Ctrl+S et Download → base vide aussitôt.
   4. `a live tab's copy is not offered to a second tab` : un trait dans l'onglet 1, 11 s, puis l'onglet 2 s'ouvre (`Target.createTarget`) → `earlier` est vide dans l'onglet 2.
-  5. `a stopped page offers its drawing after Reload, without asking to leave` : un trait, 11 s, puis l'arrêt par `__wbindgen_malloc`. Le panneau dit `MEMORY_KEPT = 'Asciitect ran out of memory: this drawing is too big for the browser. Reload: your drawing will be offered from its last backup. Reload Download the desktop app →'`. Recharger → pas de confirmation, Recover est proposé.
+  5. `a stopped page offers its drawing after Reload, without asking to leave` : un trait, 11 s, puis l'arrêt par l'allocateur (`allocator`, Tâche 7). Le panneau dit `MEMORY_KEPT = 'Asciitect ran out of memory: this drawing is too big for the browser. Reload: your drawing will be offered from its last backup. Reload Download the desktop app →'`. Recharger → pas de confirmation, Recover est proposé.
   6. `a browser without IndexedDB still runs and says it keeps no copy` : on injecte `delete globalThis.indexedDB`, puis un trait → le programme tourne et la console reste muette. Pas d'image comparée, seulement l'état et la console.
   - Appeler `backupScenarios` depuis `bench.mjs`. Lancer le banc : attendu, échec.
 - [ ] **Step 2: La page.** Une fonction `openBackups()` attend au plus 2 s, ne lève jamais, et rend l'objet de l'Interfaces :
@@ -511,6 +510,12 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
 ## État
 
 *(à remplir en fin de lot)*
+
+### À faire au rassemblement (lot C fusionne en dernier, après A et B)
+
+Demandes du lot B (2026-10-17), impossibles avant que son travail soit dans `main` :
+- **Crédits** : régénérer `scripts/notices.ps1`, car le lot B ajoute `wayland-csd-adwaita` et ses 7 crates Linux (sctk-adwaita, ab_glyph, owned_ttf_parser, tiny-skia, tiny-skia-path, arrayref, strict-num). Ajouter aux « Bundled resources » la police Cantarell que sctk-adwaita embarque par `include_bytes` : texte OFL-1.1 et copyright de Cantarell, lus dans la crate.
+- **`verify.ps1 -Installer`** : échouer si la chaîne `ASCIITECT_TEST_CRASH` se trouve dans `target/release/asciitect.exe`. Le lot B met les crochets de test derrière une fonction `test-hooks`.
 
 ### Décisions prises seul (révisables)
 
