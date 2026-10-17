@@ -288,7 +288,7 @@ impl Keyboard {
                 .find(|action| self.binding(*action) == Some(pressed))
         };
         action_of(key).or_else(|| {
-            if key == Key::Backspace && !modifiers.command && !modifiers.shift {
+            if key == Key::Backspace && !modifiers.any() {
                 action_of(Key::Delete)
             } else {
                 None
@@ -450,6 +450,8 @@ mod tests {
                 // Only the bare key is the Delete key of a Mac; Ctrl+Backspace is not Delete.
                 for modifiers in [
                     Modifiers::COMMAND,
+                    // The real Ctrl key of a Mac, which `command` does not name there.
+                    Modifiers::CTRL,
                     Modifiers::SHIFT,
                     Modifiers::COMMAND | Modifiers::SHIFT,
                     Modifiers::ALT,

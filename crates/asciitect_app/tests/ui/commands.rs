@@ -1,11 +1,13 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
+use asciitect_app::shortcuts::{Action, Binding, rebind, reset_bindings};
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, OutputCommand};
-use egui_kittest::kittest::Queryable;
+use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, pos2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use std::collections::HashSet;
 
 fn press(window: &mut Window, label: &str) {
     window.get_by_role_and_label(Role::Button, label).click();
@@ -182,21 +184,53 @@ fn backspace_erases_the_selection() {
     );
 }
 
-/// Presses Tab until a widget has the focus, as a person reaches a button without the mouse.
-fn tab_to_a_widget(window: &mut Window) {
+/// The label of the button that has the focus; `None` when the focus is on nothing or on
+/// something that is not a button.
+fn focused_button(window: &Window) -> Option<String> {
+    let node = window.query_by(|node| node.is_focused() && node.role() == Role::Button)?;
+    node.accesskit_node().label()
+}
+
+/// Presses Tab until a widget has the focus, as a person reaches a button without the mouse,
+/// and says which button it is.
+fn tab_to_a_button(window: &mut Window) -> String {
     for _ in 0..5 {
         key(window, Key::Tab);
         if window.ctx.memory(|memory| memory.focused()).is_some() {
-            return;
+            return focused_button(window).expect("the first widget Tab reaches is a button");
         }
     }
     panic!("five Tab presses did not focus a widget");
 }
 
+/// Presses Tab until the button called `label` has the focus.
+fn tab_to(window: &mut Window, label: &str) {
+    for _ in 0..30 {
+        key(window, Key::Tab);
+        if focused_button(window).as_deref() == Some(label) {
+            return;
+        }
+    }
+    panic!("thirty Tab presses did not reach the button {label}");
+}
+
+/// Copies a painted cell and pastes it at the pointer: the paste floats until it is applied.
+fn float_a_paste_at_the_pointer(window: &mut Window) {
+    click(window, 1, 1);
+    ctrl(window, Key::A);
+    send(window, [Event::Copy]);
+    let target = cell_center(window, 5, 3);
+    send(
+        window,
+        [Event::PointerMoved(target), Event::Paste("x".into())],
+    );
+    assert!(window.state().editor.session.has_floating_selection());
+}
+
 #[test]
 fn after_tab_gives_a_button_the_focus_the_shortcuts_still_work() {
     let mut window = window();
-    tab_to_a_widget(&mut window);
+    tab_to_a_button(&mut window);
     key(&mut window, Key::G);
     assert_eq!(tool(&window), Tool::Fill);
     key(&mut window, Key::B);
@@ -206,21 +240,99 @@ fn after_tab_gives_a_button_the_focus_the_shortcuts_still_work() {
 #[test]
 fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
     let mut window = window();
-    click(&mut window, 1, 1);
-    ctrl(&mut window, Key::A);
-    send(&mut window, [Event::Copy]);
-    let target = cell_center(&window, 5, 3);
-    send(
-        &mut window,
-        [Event::PointerMoved(target), Event::Paste("x".into())],
-    );
-    assert!(window.state().editor.session.has_floating_selection());
-    tab_to_a_widget(&mut window);
+    float_a_paste_at_the_pointer(&mut window);
+    tab_to(&mut window, "Zoom in");
+    let zoom = window.state().editor.view.zoom;
     key(&mut window, Key::Enter);
     assert!(
-        window.state().editor.session.has_floating_selection(),
-        "Enter went to the focused button"
+        window.state().editor.view.zoom > zoom,
+        "Enter pressed the focused button"
     );
+    assert!(
+        window.state().editor.session.has_floating_selection(),
+        "and the window left it the key"
+    );
+}
+
+#[test]
+fn space_on_a_focused_button_is_not_a_shortcut() {
+    // No action has Space by default, but a key can be given to any action (`rebind`).
+    let space = Binding {
+        key: Key::Space,
+        command: false,
+        shift: false,
+    };
+    assert_eq!(rebind(Action::Eraser, Some(space)), Ok(()));
+    let mut window = window();
+    key(&mut window, Key::Space);
+    assert_eq!(
+        tool(&window),
+        Tool::Eraser,
+        "nothing has the focus: it acts"
+    );
+    key(&mut window, Key::B);
+    tab_to(&mut window, "Zoom in");
+    let zoom = window.state().editor.view.zoom;
+    key(&mut window, Key::Space);
+    assert!(
+        window.state().editor.view.zoom > zoom,
+        "Space pressed the focused button"
+    );
+    assert_eq!(tool(&window), Tool::Pencil, "and was not a shortcut");
+    reset_bindings();
+}
+
+#[test]
+fn an_arrow_on_a_focused_button_moves_the_focus_not_the_selection() {
+    let mut window = window();
+    click(&mut window, 2, 2);
+    key(&mut window, Key::M);
+    drag(&mut window, &[(2, 2), (3, 3)]);
+    let selection = |window: &Window| window.state().editor.session.selection().unwrap();
+    let before = selection(&window);
+    key(&mut window, Key::ArrowRight);
+    let nudged = selection(&window);
+    assert_eq!(nudged.x, before.x + 1, "nothing has the focus: it nudges");
+    tab_to_a_button(&mut window);
+    key(&mut window, Key::ArrowRight);
+    assert_eq!(
+        selection(&window),
+        nudged,
+        "a button has the focus: it is its"
+    );
+}
+
+#[test]
+fn tab_and_shift_tab_never_stop_on_the_canvas_so_enter_still_applies_a_floating_selection() {
+    let mut window = window();
+    float_a_paste_at_the_pointer(&mut window);
+    let on_canvas = |window: &Window| window.get_by_label("Canvas").is_focused();
+    // A whole turn of Tab, until the first stop comes round again.
+    let mut stops = HashSet::new();
+    let mut turned = false;
+    for _ in 0..400 {
+        key(&mut window, Key::Tab);
+        assert!(!on_canvas(&window), "Tab stopped on the canvas");
+        let stop = window.ctx.memory(|memory| memory.focused());
+        if !stops.insert(stop.expect("every Tab stops on a widget")) {
+            turned = true;
+            break;
+        }
+    }
+    assert!(turned && stops.len() > 50, "{} stops", stops.len());
+    for _ in 0..20 {
+        window.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+        window.run();
+        assert!(!on_canvas(&window), "Shift+Tab stopped on the canvas");
+    }
+    // A click on nothing takes the focus back; Enter then applies the paste.
+    let nothing = pos2(300.0, 26.0);
+    let press = button(nothing, PointerButton::Primary, true);
+    let release = button(nothing, PointerButton::Primary, false);
+    send(&mut window, [Event::PointerMoved(nothing), press, release]);
+    assert_eq!(window.ctx.memory(|memory| memory.focused()), None);
+    key(&mut window, Key::Enter);
+    assert!(!window.state().editor.session.has_floating_selection());
 }
 
 #[test]

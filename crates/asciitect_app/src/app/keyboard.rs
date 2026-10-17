@@ -5,6 +5,15 @@ use eframe::egui::{self, Event, Key};
 use super::App;
 use crate::shortcuts::{Action, Keyboard};
 
+/// The keys a focused widget that is not a text field takes for itself: egui presses the button
+/// on Enter and Space, and moves the focus on an arrow.
+fn focused_widget_owns(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Enter | Key::Space | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+    )
+}
+
 impl App {
     /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
     /// only receives a paste when that holds text.
@@ -25,8 +34,8 @@ impl App {
     }
 
     /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
-    /// A text field takes every key. Any other widget that has the focus (a button reached by
-    /// Tab) leaves the shortcuts alone, but keeps Enter and Space: egui gives those to it.
+    /// A text field takes every key. A button reached by Tab keeps the keys egui gives it (Enter
+    /// and Space press it, the arrows move the focus); every other key still runs its shortcut.
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
         if self.modal_open() || ctx.text_edit_focused() {
             return;
@@ -56,7 +65,7 @@ impl App {
                     modifiers,
                     ..
                 } => {
-                    if widget_has_focus && matches!(key, Key::Enter | Key::Space) {
+                    if widget_has_focus && focused_widget_owns(key) {
                         continue;
                     }
                     if key == Key::Escape && self.escape_is_taken() {

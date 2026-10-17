@@ -137,7 +137,9 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
         return;
     };
-    let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+    // Not focusable (`Sense::drag()` would be): a canvas that Tab stopped on would hold the
+    // focus, and with it Enter and the arrows, until something else took it.
+    let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
