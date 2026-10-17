@@ -13,7 +13,8 @@ const BLANK: GlyphId = GlyphId(5);
 const SLASH2: GlyphId = GlyphId(6);
 
 /// A 1 x 2 font: `/` and `\` swap, `(` has no `)`, `A` is a letter, `BLANK` has no character,
-/// and `SLASH2` stands for `/` after `SLASH` did.
+/// and `SLASH2` stands for `/` after `SLASH` did. The 1 x 2 bitmaps repeat (4 possible bitmaps
+/// for 6 glyphs); only ids and characters matter in the turn path.
 fn font() -> Font {
     let mut font = Font::new(1, 2).unwrap();
     font.insert(SLASH, Some('/'), vec![true, false]).unwrap();
@@ -102,6 +103,98 @@ fn flipping_mirrors_the_cells_and_their_glyphs() {
     );
     s.undo();
     assert_eq!(s.doc(), &before);
+}
+
+/// The cells of a `w` by `h` rectangle at (`x`, `y`), row by row.
+fn cells_in(s: &Session, x: i32, y: i32, w: i32, h: i32) -> Vec<Cell> {
+    (y..y + h)
+        .flat_map(|row| (x..x + w).map(move |col| (col, row)))
+        .map(|(col, row)| cell_at(s, col, row))
+        .collect()
+}
+
+#[test]
+fn each_turn_puts_the_cells_and_their_glyphs_where_they_belong() {
+    // An asymmetric 3 x 2 block at (1, 1), every cell with its own glyph and colour:
+    //   `/`(1)  A(2)     `(`(3)
+    //   `\`(4)  BLANK(5) SLASH2(6)
+    let block = [
+        (1, 1, ink(SLASH, 1)),
+        (2, 1, ink(A, 2)),
+        (3, 1, ink(OPEN, 3)),
+        (1, 2, ink(BACK, 4)),
+        (2, 2, ink(BLANK, 5)),
+        (3, 2, ink(SLASH2, 6)),
+    ];
+    // After the turn: the result rectangle (x, y, w, h), then its cells row by row as
+    // (glyph, colour). `/` and `\` swap under every turn; the other glyphs stay themselves.
+    let cases = [
+        (
+            FlipHorizontal,
+            (1, 1, 3, 2),
+            [
+                (OPEN, 3),
+                (A, 2),
+                (BACK, 1),
+                (SLASH2, 6),
+                (BLANK, 5),
+                (SLASH, 4),
+            ],
+        ),
+        (
+            FlipVertical,
+            (1, 1, 3, 2),
+            [
+                (SLASH, 4),
+                (BLANK, 5),
+                (SLASH2, 6),
+                (BACK, 1),
+                (A, 2),
+                (OPEN, 3),
+            ],
+        ),
+        (
+            // Clockwise: the top row ends in the right column, the bottom row in the left one.
+            RotateRight,
+            (1, 1, 2, 3),
+            [
+                (SLASH, 4),
+                (BACK, 1),
+                (BLANK, 5),
+                (A, 2),
+                (SLASH2, 6),
+                (OPEN, 3),
+            ],
+        ),
+        (
+            // Counterclockwise: the top row ends in the left column, read from the bottom up.
+            RotateLeft,
+            (1, 1, 2, 3),
+            [
+                (OPEN, 3),
+                (SLASH2, 6),
+                (A, 2),
+                (BLANK, 5),
+                (BACK, 1),
+                (SLASH, 4),
+            ],
+        ),
+    ];
+    for (turn, (x, y, w, h), expected) in cases {
+        let mut s = session(6, 5, &block);
+        select(&mut s, 1, 1, 3, 2);
+
+        s.turn_selection(turn);
+
+        let expected: Vec<Cell> = expected.iter().map(|&(g, fg)| ink(g, fg)).collect();
+        assert_eq!(cells_in(&s, x, y, w, h), expected, "{turn:?}");
+        assert_eq!(
+            s.selection(),
+            rect(x as u32, y as u32, w as u32, h as u32),
+            "{turn:?}"
+        );
+        assert_eq!(painted(&s).len(), 6, "{turn:?}: nothing is left behind");
+    }
 }
 
 #[test]
