@@ -87,10 +87,11 @@ pub(super) fn write(
     Ok(())
 }
 
-/// Whether the whole image can beat `region` (the area that changed) once both are compressed:
-/// only when the region covers half of it or more. A smaller one has far fewer pixels to
-/// compress, and the rest of the image only adds to them; at exactly half the two are close
-/// enough that the whole image can win a tie. A region that is the whole image is encoded once.
+/// Whether the whole image is worth encoding as well as `region` (the area that changed), to keep
+/// the smaller of the two. The half cut is a heuristic, not a proof: a region under half of the
+/// image has far fewer pixels to compress and compresses smaller almost always, but compression
+/// is not strictly monotone, so it is not certain. From half of the image the whole one can win,
+/// so both are tried. A region that is the whole image is encoded once.
 fn worth_trying_whole(region: (u32, u32, u32, u32), whole: (u32, u32, u32, u32)) -> bool {
     let area = |(_, _, width, height): (u32, u32, u32, u32)| u64::from(width) * u64::from(height);
     let (region, whole) = (area(region), area(whole));
