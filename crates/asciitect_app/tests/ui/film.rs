@@ -5,7 +5,8 @@
 //! The tests are ignored because they need a graphics adapter and write files. Each clip goes
 //! to `$ASCIITECT_FILM_OUT/<clip>/`: `fNN.png` and `frames.log`, one line per image, whose tag
 //! tells `make_gif.py` how long the image stays (`hold`, `settled`, `down`, or `@<ms>`).
-//! `film_is_deterministic` proves that filming twice gives the same bytes.
+//! `film_is_deterministic` proves that filming twice gives the same bytes. The third clip, the
+//! creation timelapse, is in `film/timelapse.rs`.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,8 @@ use asciitect_app::editor::Editor;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
+
+mod timelapse;
 
 /// The document shown in both clips of the editor, and the animation of the second clip.
 const CAMPFIRE: &str = "../../packaging/site/art/campfire.asciitect";
@@ -324,7 +327,7 @@ fn film_the_frames() {
 #[test]
 #[ignore = "renders off screen: needs a graphics adapter"]
 fn film_is_deterministic() {
-    for clip in [editor_clip, frames_clip] {
+    for clip in [editor_clip, frames_clip, timelapse::timelapse_clip] {
         let (first, second) = (clip(5), clip(5));
         assert_eq!(first.images.len(), 5);
         assert!(
