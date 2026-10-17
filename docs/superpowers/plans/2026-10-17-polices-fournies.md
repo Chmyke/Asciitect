@@ -468,4 +468,48 @@ test follows the file and the difference goes into "État".
 
 ## État
 
-*(À remplir à l'exécution.)*
+**Verdict (2026-10-17) : `verify.ps1` PASS** sur `9bd295f` (branche `polices-fournies`, partie de
+`main` `4cd7df0`) : 1 035 tests Rust (969 avant le lot), banc Edge 180 contrôles, notices à jour.
+Exécution par sous-agents : 5 tâches relues une à une (aucune ronde de correction), relecture
+d'ensemble « avec corrections » (une vague, 5 points, re-relue), puis une correction du banc Edge.
+
+**Poids en ligne.** `.wasm` : 6 140 440 → 7 516 959 octets ; gzip -9 : 2 280 897 → 2 384 982
+(+104 Ko, comme le test de poids : 104 295 octets pour les dix textes). Garde de 8 Mio respectée.
+
+**Les dix polices** (case, glyphes, cadres et blocs) : Font8x8 8×8 351 complets ; Fixed 5×8
+1 425 complets ; Unscii 8 8×8 850 complets ; CGA Thin 8×8 754 jeu du PC ; Cozette 6×13 977
+complets ; EGA 8×14 754 jeu du PC ; Unscii 16 8×16 847 complets ; VGA 8×16 754 jeu du PC ; VGA
+9×16 754 jeu du PC ; Spleen 12×24 925 complets. Les quatre polices de VileR ont aussi U+2581 et
+aucun de `╭━╮▖▗▘▝`. Lettres et chiffres différents (sur 62) entre polices de même case : 59 à 62.
+
+**Écarts au plan, décidés en cours de route** (détail dans le registre d'exécution) :
+- Le lecteur BDF coupe une seule colonne qui dépasse à droite au lieu d'écarter le glyphe :
+  Cozette dessine 233 glyphes une colonne au-delà de sa case de 6 (dont `4`, `q`, `█` et 95
+  cadres et blocs). Même règle que l'import TTF (pixels hors case coupés).
+- La hauteur de case d'un `.otb` vient de l'ascendant et du descendant `hhea`, pas de la taille
+  de la frappe (l'EGA 8×14 range ses images dans une frappe de 16).
+- Le lecteur `.otb` écarte, sans jamais couper, un glyphe qui déborde (couper retoucherait une
+  police CC BY-SA) ; aucun ne déborde.
+- Les polices de VileR donnent 754 glyphes imprimables (787 points de code moins les 33
+  contrôles, copies au pixel de glyphes gardés) ; la spec est corrigée (« 782 » était faux).
+- Source de Fixed : `https://www.cl.cam.ac.uk/~mgk25/download/ucs-fonts.tar.gz` (l'adresse du
+  plan répondait 404). Titulaire de Cozette : « Ines ». Copyright de VileR repris du README du
+  pack v2.2.
+- Deux corrections de mise en page dans le panneau : hauteur minimale de la zone qui défile (la
+  ligne suivante se trouvait cochée pendant que la fenêtre se calait) et nouvelle image demandée
+  quand la fenêtre change de taille (« Apply font » sous le bord à 820 × 560).
+- Les lettres des noms se touchent à 125 % et 150 % d'affichage (`glyphs::drawn_size`, testé à
+  six échelles).
+- Mentions : la phrase « sans garantie » de VileR ajoutée (CC BY-SA 4.0), la palette séparée des
+  licences de polices.
+- Banc Edge : il compte maintenant dix polices avant « Open font » (`files.mjs`).
+
+**Laissé en l'état (mineurs relevés, sans effet visible).** Spleen garde 7 glyphes Powerline en
+zone d'usage privé (pas de sous-ensemble pour elle) ; les crédits ne s'atteignent qu'en faisant
+défiler toute la liste des raccourcis dans l'aide ; un fichier de police nommé comme une police
+de la bibliothèque (`Cozette.ttf`) en surligne la ligne (déjà le cas avant).
+
+**À regarder à l'œil par Mickaël** : le panneau « Fonts… » sur le bureau et dans Edge (noms nets,
+écrits chacun avec sa police, ligne choisie surlignée, cases pointillées pour une police du PC) ;
+un même dessin passé de Font8x8 à VGA 8×16 puis à Spleen 12×24 ; l'aide (F1) jusqu'aux crédits ;
+si possible le panneau à 125 % ou 150 % d'affichage.

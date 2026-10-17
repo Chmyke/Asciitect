@@ -100,8 +100,10 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
    Spec validée par Mickaël (`docs/superpowers/specs/2026-10-17-polices-fournies-design.md`),
    plan écrit (`docs/superpowers/plans/2026-10-17-polices-fournies.md`), recherche des licences
-   dans `research_notes/Polices fournies/candidats.md`. Branche à partir de `main`. Les
-   téléchargements des sources demandent son accord.
+   dans `research_notes/Polices fournies/candidats.md`. **Codé le 2026-10-17** sur la branche
+   `polices-fournies` (`verify.ps1` PASS, 1 035 tests) ; bilan et liste à regarder à l'œil dans la
+   section « État » du plan. Reste : sa recette à l'œil, puis la fusion dans `main` sur sa
+   décision.
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
