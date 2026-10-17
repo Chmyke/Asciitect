@@ -28,24 +28,22 @@ pub struct GifExportDialog {
     /// whole frame.
     just_changed: bool,
     pilot: Pilot,
-    /// How many preparations were started, for the tests.
-    #[cfg(test)]
+    /// How many preparations were started: the tests tell by it whether a value that moved
+    /// started one.
     started: usize,
-    /// Holds the preparations it makes inside their steps, for the tests.
-    #[cfg(test)]
+    /// Holds the preparations it makes inside their steps. Only the tests give one: the program
+    /// leaves it empty.
     gate: Option<Arc<Gate>>,
 }
 
-/// A seam of the test builds, which hold a preparation inside a step until the test lets it go,
-/// so that a test decides which workers are alive whatever the speed of the machine. The shipped
-/// program has none of it.
-#[cfg(test)]
+/// A seam for the tests, which hold a preparation inside a step until the test lets it go, so
+/// that a test decides which workers are alive whatever the speed of the machine. The program
+/// never makes one, and a preparation without a gate is not held.
 struct Gate {
     state: std::sync::Mutex<GateState>,
     changed: std::sync::Condvar,
 }
 
-#[cfg(test)]
 #[derive(Default)]
 struct GateState {
     /// Steps entered so far, whether or not they were let through.
@@ -53,17 +51,9 @@ struct GateState {
     open: bool,
 }
 
-#[cfg(test)]
 impl Gate {
     /// How long a test or a held step waits before it calls it a failure: far above any machine.
     const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
-
-    fn closed() -> Arc<Self> {
-        Arc::new(Self {
-            state: std::sync::Mutex::default(),
-            changed: std::sync::Condvar::new(),
-        })
-    }
 
     /// Called at the start of each step: tells that it was entered, then waits for the gate.
     fn pass(&self) {
@@ -74,26 +64,6 @@ impl Gate {
             .changed
             .wait_timeout_while(state, Self::PATIENCE, |state| !state.open)
             .unwrap();
-    }
-
-    /// Lets every step through, now and later.
-    fn open(&self) {
-        self.state.lock().unwrap().open = true;
-        self.changed.notify_all();
-    }
-
-    /// Waits until `entered` steps have been entered.
-    fn wait_for_steps(&self, entered: u32) {
-        let state = self.state.lock().unwrap();
-        let (state, timeout) = self
-            .changed
-            .wait_timeout_while(state, Self::PATIENCE, |state| state.entered < entered)
-            .unwrap();
-        assert!(
-            !timeout.timed_out(),
-            "only {} steps entered out of {entered}",
-            state.entered
-        );
     }
 }
 
@@ -108,7 +78,6 @@ struct Prepare {
     stage: Stage,
     progress: Progress,
     /// Where a test holds this preparation inside its steps; its owners tell who is alive.
-    #[cfg(test)]
     gate: Option<Arc<Gate>>,
 }
 
@@ -119,20 +88,14 @@ enum Stage {
 }
 
 impl Prepare {
-    fn new(job: GifJob) -> Self {
+    /// The preparation of `job`, held inside its steps by `gate` when there is one.
+    fn new(job: GifJob, gate: Option<Arc<Gate>>) -> Self {
         let total = job.progress().total + 1;
         Self {
             stage: Stage::Encode(job),
             progress: Progress { done: 0, total },
-            #[cfg(test)]
-            gate: None,
+            gate,
         }
-    }
-
-    /// The same preparation, held inside its steps by `gate`.
-    #[cfg(test)]
-    fn held_by(self, gate: Option<Arc<Gate>>) -> Self {
-        Self { gate, ..self }
     }
 
     fn step_stage(&mut self) -> Result<Step<Prepared>, String> {
@@ -174,7 +137,6 @@ impl Job for Prepare {
     type Error = String;
 
     fn step(&mut self) -> Result<Step<Prepared>, String> {
-        #[cfg(test)]
         if let Some(gate) = &self.gate {
             gate.pass();
         }
@@ -201,21 +163,13 @@ impl GifExportDialog {
             retiring: None,
             just_changed: false,
             pilot: Pilot::default(),
-            #[cfg(test)]
             started: 0,
-            #[cfg(test)]
             gate: None,
         }
     }
 
-    #[cfg(not(test))]
     fn prepare(&self, job: GifJob) -> Prepare {
-        Prepare::new(job)
-    }
-
-    #[cfg(test)]
-    fn prepare(&self, job: GifJob) -> Prepare {
-        Prepare::new(job).held_by(self.gate.clone())
+        Prepare::new(job, self.gate.clone())
     }
 
     /// How the next preparations advance. The bytes never depend on it.
@@ -324,10 +278,7 @@ impl GifExportDialog {
                 Ok(job) => match Runner::start(self.prepare(job), self.pilot) {
                     Ok(work) => {
                         self.work = Some(work);
-                        #[cfg(test)]
-                        {
-                            self.started += 1;
-                        }
+                        self.started += 1;
                         ctx.request_repaint();
                     }
                     Err(error) => self.error = Some(format!("Could not start GIF export: {error}")),
@@ -376,6 +327,35 @@ mod tests {
     use super::*;
     use crate::work::FRAME_BUDGET;
 
+    impl Gate {
+        fn closed() -> Arc<Self> {
+            Arc::new(Self {
+                state: std::sync::Mutex::default(),
+                changed: std::sync::Condvar::new(),
+            })
+        }
+
+        /// Lets every step through, now and later.
+        fn open(&self) {
+            self.state.lock().unwrap().open = true;
+            self.changed.notify_all();
+        }
+
+        /// Waits until `entered` steps have been entered.
+        fn wait_for_steps(&self, entered: u32) {
+            let state = self.state.lock().unwrap();
+            let (state, timeout) = self
+                .changed
+                .wait_timeout_while(state, Self::PATIENCE, |state| state.entered < entered)
+                .unwrap();
+            assert!(
+                !timeout.timed_out(),
+                "only {} steps entered out of {entered}",
+                state.entered
+            );
+        }
+    }
+
     fn animation() -> Document {
         let mut doc = Document::new(3, 1, asciitect_core::Font::new(1, 1).unwrap()).unwrap();
         doc.add_frame(125);
@@ -418,7 +398,7 @@ mod tests {
     #[test]
     fn a_preparation_asked_for_a_step_after_its_result_refuses() {
         let job = GifJob::new(std::sync::Arc::new(animation()), settings(1, true)).unwrap();
-        let mut prepare = Prepare::new(job);
+        let mut prepare = Prepare::new(job, None);
         while !matches!(prepare.step(), Ok(Step::Done { .. })) {}
         assert_eq!(
             prepare.step().err().as_deref(),
