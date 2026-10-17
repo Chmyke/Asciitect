@@ -26,6 +26,9 @@ $renders = @(
 # The pieces drawn with characters only: one plain background, no block glyphs
 # (check-glyph-art.mjs). The campfire is not rendered here: the films open it.
 $glyphArt = @('campfire', 'aquarium', 'lighthouse', 'planet', 'layers')
+# The koi pond keeps colored cells, each with a glyph of another shade (check-glyph-art.mjs
+# --on-color). It is not rendered here either: the timelapse film paints it.
+$glyphOnColor = @('koi-timelapse')
 try {
     if (-not $Cli) {
         Push-Location $root
@@ -51,6 +54,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The walls check failed.' }
     node (Join-Path $art 'check-glyph-art.mjs') @($glyphArt | ForEach-Object { Join-Path $art "$_.asciitect" })
     if ($LASTEXITCODE -ne 0) { throw 'A piece meant to be drawn with characters uses cell backgrounds or block glyphs.' }
+    node (Join-Path $art 'check-glyph-art.mjs') --on-color @($glyphOnColor | ForEach-Object { Join-Path $art "$_.asciitect" })
+    if ($LASTEXITCODE -ne 0) { throw 'A piece drawn on colored cells has a bare cell, a hidden glyph or a block glyph.' }
 } catch {
     [Console]::Error.WriteLine("render-art: $_")
     exit 1
