@@ -213,11 +213,21 @@ export async function backupScenarios(kit) {
     // The same copy, once its tab is gone, is offered to the next tab that opens: the browser releases the lock of
     // a tab that dies, a crash included (the renderer of the first tab is crashed, nobody answers for it).
     b.send('Page.crash').catch(() => { /* a crashed page does not answer */ });
-    await sleep(1000);
-    const third = await open();
-    const orphan = await third.read('asciitectBackups.earlier');
+    // The browser takes its time to let go of the lock of a crashed page (writing the crash report, on a busy machine,
+    // can take seconds), and a tab lists the copies of dead tabs once, when it opens: a tab opened too early sees the
+    // lock still held. So a tab that is offered nothing is closed and another is opened a moment later, for up to 15 s.
+    let third;
+    let orphan = [];
+    for (let attempt = 0, t0 = Date.now(); attempt === 0 || Date.now() - t0 < 15000; attempt++) {
+      await sleep(1000);
+      third = await open();
+      orphan = await third.read('asciitectBackups.earlier');
+      if (Array.isArray(orphan) && orphan.length > 0) break;
+      await b.send('Target.closeTarget', { targetId: third.targetId }, null);
+      third = null;
+    }
     check('a third tab, after the first has crashed, is offered its copy', Array.isArray(orphan) && orphan.length === 1 && orphan[0].id === copy.id, JSON.stringify(orphan));
-    await b.send('Target.closeTarget', { targetId: third.targetId }, null);
+    if (third) await b.send('Target.closeTarget', { targetId: third.targetId }, null);
   });
 
   await backupScenario('a stopped page offers its drawing after Reload, without asking to leave', {}, async (page) => {
