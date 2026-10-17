@@ -216,7 +216,8 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 }
 
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
-/// Returns whether the pointer is panning.
+/// Space pans only while egui drags the left button: after a tap of the other button ended that
+/// drag, the stroke goes on and Space waits for the next press. Returns whether it pans.
 fn zoom_and_pan(
     ui: &Ui,
     response: &Response,
@@ -292,7 +293,9 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     // The session ignores a press while the other button leads.
     for button in [Button::Left, Button::Right] {
         let pressed = egui_button(button);
-        if response.drag_started_by(pressed) {
+        // egui restarts its drag at any press while a button is held, and `drag_started_by`
+        // only asks that `pressed` be down: only a press of this very button starts its gesture.
+        if response.drag_started_by(pressed) && pointer.button_pressed(pressed) {
             session.pointer_down_by(button, x, y);
         } else if response.hovered()
             && pointer.button_pressed(pressed)

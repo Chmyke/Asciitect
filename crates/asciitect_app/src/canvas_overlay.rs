@@ -241,11 +241,7 @@ fn brush_composite(
         if !info.visible {
             continue;
         }
-        let (above, bg) = if layer == session.layer() {
-            session
-                .painted_preview(tool, x, y)
-                .map_or((None, None), |look| (look.ink, look.bg))
-        } else {
+        let stored = || {
             let cell = doc
                 .cel(layer, session.frame())
                 .and_then(|grid| grid.get(x, y))
@@ -255,6 +251,15 @@ fn brush_composite(
                     .and_then(|i| doc.palette.get(i.fg).map(|rgb| (i.glyph, rgb))),
                 cell.bg.and_then(|id| doc.palette.get(id)),
             )
+        };
+        // A cell the tool would not write, like one under a brush without a color, shows as
+        // it is.
+        let (above, bg) = if layer == session.layer() {
+            session
+                .painted_preview(tool, x, y)
+                .map_or_else(stored, |look| (look.ink, look.bg))
+        } else {
+            stored()
         };
         ink = ink.or(above);
         if bg.is_some() {
@@ -409,6 +414,18 @@ mod tests {
         assert_eq!(
             brush_composite(&session, Tool::Pencil, 0, 0),
             (Some((a, brush)), session.doc().palette.get(ColorId(2)))
+        );
+    }
+
+    #[test]
+    fn a_brush_without_a_color_previews_the_cell_unchanged() {
+        let mut session = over_a_colored_cell();
+        session.set_layer(0);
+        session.brush.fg = ColorId(u32::MAX);
+        assert_eq!(session.brush_rgb(Well::Glyph), None);
+        assert_eq!(
+            brush_composite(&session, Tool::Pencil, 0, 0),
+            (None, session.doc().palette.get(ColorId(2)))
         );
     }
 

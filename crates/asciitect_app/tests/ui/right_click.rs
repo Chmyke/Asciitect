@@ -1,6 +1,6 @@
 use crate::common::*;
 use asciitect_core::{Button, Tool};
-use eframe::egui::{Event, Key, PointerButton};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
 
 #[test]
@@ -37,49 +37,67 @@ fn a_quick_right_click_in_one_frame_still_erases() {
     assert_eq!(char_at(&window, 7, 4), None);
 }
 
+/// The events of a gesture of `lead` from `start` to `end` that the other button taps twice
+/// on the way, at `taps`.
+fn tapped_twice(
+    lead: PointerButton,
+    other: PointerButton,
+    start: Pos2,
+    taps: [Pos2; 2],
+    end: Pos2,
+) -> Vec<Event> {
+    let mut events = vec![Event::PointerMoved(start), button(start, lead, true)];
+    for tap in taps {
+        events.extend([
+            Event::PointerMoved(tap),
+            button(tap, other, true),
+            button(tap, other, false),
+        ]);
+    }
+    events.extend([Event::PointerMoved(end), button(end, lead, false)]);
+    events
+}
+
 #[test]
 fn a_tap_of_the_other_button_does_not_end_the_gesture() {
     let mut window = window();
     window.state_mut().editor.session.tool = Tool::Line;
     let at = |window: &Window, x| cell_center(window, x, 1);
-    let (start, middle, end) = (at(&window, 1), at(&window, 3), at(&window, 5));
-    send(
-        &mut window,
-        [
-            Event::PointerMoved(start),
-            button(start, PointerButton::Primary, true),
-            Event::PointerMoved(middle),
-            button(middle, PointerButton::Secondary, true),
-            button(middle, PointerButton::Secondary, false),
-            Event::PointerMoved(end),
-            button(end, PointerButton::Primary, false),
-        ],
+    let (start, end) = (at(&window, 1), at(&window, 5));
+    let taps = [at(&window, 3), at(&window, 4)];
+    let events = tapped_twice(
+        PointerButton::Primary,
+        PointerButton::Secondary,
+        start,
+        taps,
+        end,
     );
+    send(&mut window, events);
     for x in 1..=5 {
         assert_eq!(char_at(&window, x, 1), Some('#'), "cell {x}, 1");
     }
     window.state_mut().editor.session.undo();
     window.run();
     assert_eq!(painted(&window), 0, "the line is one step");
+}
 
-    // The mirror: the right button leads, a tap of the left one is ignored.
+#[test]
+fn a_tap_of_the_left_button_does_not_end_a_right_gesture() {
+    let mut window = window();
     let session = &mut window.state_mut().editor.session;
     assert!(session.set_right_tool(Tool::Pencil));
     session.tool = Tool::Eraser;
     let at = |window: &Window, x| cell_center(window, x, 2);
-    let (start, middle, end) = (at(&window, 1), at(&window, 3), at(&window, 6));
-    send(
-        &mut window,
-        [
-            Event::PointerMoved(start),
-            button(start, PointerButton::Secondary, true),
-            Event::PointerMoved(middle),
-            button(middle, PointerButton::Primary, true),
-            button(middle, PointerButton::Primary, false),
-            Event::PointerMoved(end),
-            button(end, PointerButton::Secondary, false),
-        ],
+    let (start, end) = (at(&window, 1), at(&window, 6));
+    let taps = [at(&window, 3), at(&window, 4)];
+    let events = tapped_twice(
+        PointerButton::Secondary,
+        PointerButton::Primary,
+        start,
+        taps,
+        end,
     );
+    send(&mut window, events);
     for x in 1..=6 {
         assert_eq!(char_at(&window, x, 2), Some('#'), "cell {x}, 2");
     }
@@ -87,6 +105,36 @@ fn a_tap_of_the_other_button_does_not_end_the_gesture() {
     window.state_mut().editor.session.undo();
     window.run();
     assert_eq!(painted(&window), 0, "the stroke is one step");
+}
+
+#[test]
+fn after_escape_a_right_press_with_the_left_button_held_starts_no_left_gesture() {
+    let mut window = window();
+    window.state_mut().editor.session.tool = Tool::Line;
+    let (start, middle) = (cell_center(&window, 1, 1), cell_center(&window, 4, 1));
+    let escape = |pressed| Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(start),
+            button(start, PointerButton::Primary, true),
+            Event::PointerMoved(middle),
+            escape(true),
+            escape(false),
+            button(middle, PointerButton::Secondary, true),
+            button(middle, PointerButton::Secondary, false),
+            Event::PointerMoved(start),
+            button(start, PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(painted(&window), 0, "the cancelled line stays cancelled");
+    assert_eq!(window.state().editor.session.gesture_button(), None);
 }
 
 #[test]
