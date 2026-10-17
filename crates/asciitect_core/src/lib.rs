@@ -13,6 +13,7 @@ mod op;
 mod plain_text;
 mod session;
 mod shape;
+mod turn;
 
 pub use anchor::{Align, Anchor};
 pub use cell_shape::{CellGeometry, CellShape};
@@ -29,3 +30,4 @@ pub use session::{
     Well,
 };
 pub use shape::{flood_cells, line_cells, matching_cells, rect_cells};
+pub use turn::{Turn, turned_char};
