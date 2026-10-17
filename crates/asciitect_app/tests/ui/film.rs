@@ -49,7 +49,7 @@ fn film_window(project: &str) -> Window {
 }
 
 /// Doubles the zoom, which fitting the whole drawing leaves at 1x, so the drawing fills the
-/// canvas: the lower edge of the water is cut, the sky, the moon and the hills stay in sight.
+/// canvas: the lower edge of the shore is cut, the sky, the mountains and the sun stay in sight.
 fn zoom_on_the_sky(window: &mut Window) {
     let area = window.get_by_label("Canvas").rect();
     let editor = &window.state().editor;
@@ -250,6 +250,11 @@ fn frames_clip(reel_limit: usize) -> Reel {
     let mut window = film_window(ANIMATION);
     window.get_by_label("Animation").click();
     window.run();
+    // Twice the zoom that fitting leaves, so that the characters read: the drawing then just
+    // fills the canvas.
+    window.state_mut().editor.view.zoom_centered(2.0);
+    window.run();
+    assert!(window.state().editor.view.zoom >= 2.0);
     let frames = window.state().editor.session.doc().frames().len();
     assert!(frames >= 3, "the animation has frames to walk");
 
