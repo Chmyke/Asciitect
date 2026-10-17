@@ -9,6 +9,8 @@ pub mod canvas;
 mod canvas_overlay;
 pub mod colors;
 pub mod dialogs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod disk_stamp;
 pub mod editor;
 pub mod exchange;
 #[cfg(not(target_arch = "wasm32"))]

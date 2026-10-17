@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use asciitect_io::{save_atomic, save_bytes_atomic};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
+use crate::disk_stamp::DiskStamp;
 use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 pub use crate::exchange::{PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION};
@@ -240,12 +241,22 @@ impl Picker for NativePicker {
     }
 }
 
-/// Adds `extension` when the chosen name has none.
-pub fn with_extension(mut path: PathBuf, extension: &str) -> PathBuf {
-    if path.extension().is_none() {
+/// Adds `extension` when the chosen name has none, and says whether it did: the system's dialog
+/// asked about the name the person typed, and a name it was not asked about may be a file's.
+pub fn with_extension(mut path: PathBuf, extension: &str) -> (PathBuf, bool) {
+    let added = path.extension().is_none();
+    if added {
         path.set_extension(extension);
     }
-    path
+    (path, added)
+}
+
+/// The last part of `path`, as a folder lists it; the whole path when it has none.
+pub fn file_name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// Error messages name the file they are about.
@@ -283,6 +294,7 @@ impl Editor {
         let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;
         let mut editor = Editor::from_text(&path.display().to_string(), &text)?;
         editor.mark_saved(path.to_owned());
+        editor.disk = Some(DiskStamp::of(path, text.as_bytes()));
         Ok(editor)
     }
 
@@ -291,7 +303,18 @@ impl Editor {
         let text = self.project_text();
         save_atomic(path, &text).map_err(|e| about(path, e))?;
         self.mark_saved(path.to_owned());
+        self.disk = Some(DiskStamp::of(path, text.as_bytes()));
         Ok(())
+    }
+
+    /// Whether another program changed the document's file since it was opened or saved here.
+    /// A document that has no file, or whose file is not known to have been read or written by
+    /// this window, has nothing to compare: it is not changed.
+    pub fn changed_on_disk(&self) -> bool {
+        match (&self.path, &self.disk) {
+            (Some(path), Some(stamp)) => stamp.changed(path),
+            _ => false,
+        }
     }
 
     /// Saves the text shown by the export preview.
@@ -427,13 +450,39 @@ mod tests {
     #[test]
     fn names_without_an_extension_get_one() {
         assert_eq!(
-            with_extension(PathBuf::from("a/art"), PROJECT_EXTENSION),
+            with_extension(PathBuf::from("a/art"), PROJECT_EXTENSION).0,
             PathBuf::from("a/art.asciitect")
         );
         assert_eq!(
-            with_extension(PathBuf::from("a/art.txt"), PROJECT_EXTENSION),
+            with_extension(PathBuf::from("a/art.txt"), PROJECT_EXTENSION).0,
             PathBuf::from("a/art.txt")
         );
+    }
+
+    #[test]
+    fn with_extension_says_whether_it_added_one() {
+        assert_eq!(
+            with_extension(PathBuf::from("a/art"), PROJECT_EXTENSION),
+            (PathBuf::from("a/art.asciitect"), true)
+        );
+        assert_eq!(
+            with_extension(PathBuf::from("a/art.asciitect"), PROJECT_EXTENSION),
+            (PathBuf::from("a/art.asciitect"), false)
+        );
+        assert_eq!(
+            with_extension(PathBuf::from("a/art.txt"), PROJECT_EXTENSION),
+            (PathBuf::from("a/art.txt"), false),
+            "another extension is the person's choice"
+        );
+    }
+
+    #[test]
+    fn a_file_is_named_as_a_folder_lists_it() {
+        assert_eq!(
+            file_name_of(Path::new("art").join("castle.asciitect").as_path()),
+            "castle.asciitect"
+        );
+        assert_eq!(file_name_of(Path::new("")), "");
     }
 
     #[test]

@@ -379,14 +379,31 @@ impl App {
                 self.proceed(then);
             }
             Answer::Recover(path) => self.recover(&path),
+            Answer::AskToDiscard(paths) => self.dialog = Some(Dialog::ConfirmDiscard(paths)),
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
+            Answer::KeepBackups(paths) => self.dialog = Some(Dialog::Recover(paths)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::ReplaceChanged { then } => self.replace_changed(then),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::SaveElsewhere { then } => self.choose(Purpose::SaveProject { then }),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::ReplaceExisting { path, purpose } => self.act_on(purpose, path),
             Answer::PngReady { bytes, to } => self.deliver(&bytes, to),
             Answer::Failed(message) => self.fail(message),
             #[cfg(not(target_arch = "wasm32"))]
             Answer::Chosen { purpose, path } => self.chosen(purpose, path),
-            Answer::Opened { doc, path } => {
+            Answer::Opened {
+                doc,
+                path,
+                #[cfg(not(target_arch = "wasm32"))]
+                disk,
+            } => {
                 let mut editor = Editor::new(*doc);
                 editor.mark_saved(path);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    editor.disk = Some(disk);
+                }
                 self.replace_editor(editor);
             }
         }
@@ -457,12 +474,18 @@ impl App {
     /// dialog, and a file that is no project says so now.
     fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
         use asciitect_io::Job;
+        // Taken from the text just read, before the slices that turn it into a drawing take their
+        // time: a program that changes the file meanwhile is seen as one that changed it after.
+        #[cfg(not(target_arch = "wasm32"))]
+        let disk = crate::disk_stamp::DiskStamp::of(&path, text.as_bytes());
         let mut job = asciitect_io::ProjectJob::new(std::sync::Arc::from(text));
         match job.step() {
             Ok(asciitect_io::Step::Done { output, .. }) => {
                 return self.answer(Answer::Opened {
                     doc: Box::new(output),
                     path,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    disk,
                 });
             }
             Ok(asciitect_io::Step::Pending { .. }) => {}
@@ -470,7 +493,13 @@ impl App {
         }
         match crate::work::Runner::start(job, self.pilot) {
             Ok(runner) => {
-                let work = Work::Open { runner, name, path };
+                let work = Work::Open {
+                    runner,
+                    name,
+                    path,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    disk,
+                };
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
             Err(error) => self.fail(format!("Could not start reading {name}: {error}")),

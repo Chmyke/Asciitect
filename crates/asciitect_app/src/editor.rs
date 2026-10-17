@@ -6,6 +6,8 @@ use asciitect_core::{Anchor, CellShape, DocError, Document, Session, StateId};
 use asciitect_io::default_font;
 use eframe::egui::Pos2;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::disk_stamp::DiskStamp;
 use crate::resize::Handle;
 use crate::view::View;
 
@@ -46,6 +48,10 @@ pub struct Editor {
     pub view: View,
     /// The file the document was opened from or last saved to.
     pub path: Option<PathBuf>,
+    /// What that file looked like when this window read or wrote it, to tell whether another
+    /// program changed it since. `None` when the window did not read or write it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub disk: Option<DiskStamp>,
     /// The document state last saved; `None` if it has never been saved.
     saved_state: Option<StateId>,
     /// The cell under the pointer while it is over the canvas.
@@ -71,6 +77,8 @@ impl Editor {
             session,
             view: View::default(),
             path: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            disk: None,
             saved_state,
             hover: None,
             fit_pending: true,
@@ -107,11 +115,16 @@ impl Editor {
         self.session.finish_palette_edit();
     }
 
-    /// Records that the document now matches the file at `path`.
+    /// Records that the document now matches the file at `path`. What the file looked like is
+    /// not known: whoever read or wrote it says so (see `Editor::open`).
     pub fn mark_saved(&mut self, path: PathBuf) {
         self.session.finish_glyph_stroke();
         self.session.finish_palette_edit();
         self.path = Some(path);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.disk = None;
+        }
         self.saved_state = Some(self.session.state_id());
     }
 

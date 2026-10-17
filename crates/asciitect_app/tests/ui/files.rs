@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 use crate::common::*;
 use asciitect_app::dialogs::Dialog;
@@ -722,6 +723,299 @@ fn a_png_export_over_a_project_is_refused_before_it_starts() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "asciitect 1\n");
 }
 
+/// Makes the file what another program leaves behind: other bytes, and a modification time ten
+/// seconds on, so that no clock granularity can mistake it for the file Asciitect wrote.
+fn change_from_outside(path: &Path, bytes: &[u8]) {
+    let before = std::fs::metadata(path).unwrap().modified().unwrap();
+    std::fs::write(path, bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(before + Duration::from_secs(10))
+        .unwrap();
+}
+
+/// A window that saved its drawing in `dir` as `art.asciitect`, and was drawn on since.
+fn saved_then_drawn_on(dir: &Path) -> Window {
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.join("art")),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    assert!(dir.join("art.asciitect").exists());
+    click(&mut window, 3, 2);
+    window
+}
+
+#[test]
+fn ctrl_s_on_a_file_changed_on_disk_asks_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    change_from_outside(&saved, b"written by someone else");
+    ctrl(&mut window, Key::S);
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ChangedOnDisk { .. }
+    )));
+    window.get_by_label("The file changed on disk");
+    window.get_by_label(
+        "Another program changed art.asciitect after Asciitect last opened or saved it.",
+    );
+    press(&mut window, "Cancel");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"written by someone else");
+    assert_eq!(window.state().editor.title(), "art *");
+
+    // Replace writes over it, and asks nothing more.
+    ctrl(&mut window, Key::S);
+    press(&mut window, "Replace");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(&project(&saved), window.state().editor.session.doc());
+    assert_eq!(window.state().editor.title(), "art");
+
+    // Save as… keeps the other program's file and writes the drawing elsewhere.
+    click(&mut window, 4, 2);
+    change_from_outside(&saved, b"changed once more");
+    ctrl(&mut window, Key::S);
+    let other = dir.path().join("other.asciitect");
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.path().join("other")),
+            ..Answers::default()
+        },
+    );
+    press(&mut window, "Save as…");
+    assert_eq!(&project(&other), window.state().editor.session.doc());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"changed once more");
+    assert_eq!(window.state().editor.path.as_deref(), Some(other.as_path()));
+    assert!(!window.state().editor.is_modified());
+}
+
+#[test]
+fn a_touched_file_saves_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    // The same bytes under a later date: a backup tool or a sync client did that, not a person.
+    change_from_outside(&saved, &std::fs::read(&saved).unwrap());
+    ctrl(&mut window, Key::S);
+    assert!(window.state().dialog.is_none());
+    assert_eq!(&project(&saved), window.state().editor.session.doc());
+    assert!(!window.state().editor.is_modified());
+}
+
+#[test]
+fn a_file_removed_from_the_disk_is_saved_again_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    std::fs::remove_file(&saved).unwrap();
+    ctrl(&mut window, Key::S);
+    assert!(window.state().dialog.is_none());
+    assert_eq!(&project(&saved), window.state().editor.session.doc());
+}
+
+#[test]
+fn closing_with_a_file_changed_on_disk_asks_and_cancel_keeps_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    change_from_outside(&saved, b"written by someone else");
+    assert!(close_button(&mut window), "the request is refused");
+    press(&mut window, "Save changes");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ChangedOnDisk { .. }
+    )));
+    press(&mut window, "Cancel");
+    window.step();
+    window.step();
+    assert!(!sent(&window, &ViewportCommand::Close));
+    assert!(window.state().dialog.is_none());
+    assert!(window.state().editor.is_modified());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"written by someone else");
+
+    // Replace goes on with the close that was asked.
+    assert!(close_button(&mut window), "the request is refused");
+    press(&mut window, "Save changes");
+    window
+        .get_by_role_and_label(Role::Button, "Replace")
+        .click();
+    window.step();
+    window.step();
+    assert_eq!(&project(&saved), window.state().editor.session.doc());
+    assert!(sent(&window, &ViewportCommand::Close));
+}
+
+#[test]
+fn a_project_opened_step_by_step_knows_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, doc) = large_project(dir.path());
+    // Untouched since it was read, the file is saved without a question; changed, it asks.
+    for changed in [false, true] {
+        let mut window = window();
+        window.state_mut().pilot = asciitect_app::work::Pilot::InFrame { budget: 1 };
+        answer_with(
+            &mut window,
+            Answers {
+                open: Some(path.clone()),
+                ..Answers::default()
+            },
+        );
+        window.key_press_modifiers(Modifiers::COMMAND, Key::O);
+        window.step();
+        assert!(dialog_is(&window, |d| matches!(d, Dialog::Working(_))));
+        for _ in 0..100 {
+            if window.state().dialog.is_none() {
+                break;
+            }
+            window.step();
+        }
+        assert_eq!(window.state().editor.session.doc(), &doc);
+        if changed {
+            change_from_outside(&path, b"written by someone else");
+        }
+        ctrl(&mut window, Key::S);
+        assert_eq!(
+            dialog_is(&window, |d| matches!(d, Dialog::ChangedOnDisk { .. })),
+            changed
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"written by someone else");
+}
+
+#[test]
+fn a_name_typed_without_extension_asks_before_replacing() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.asciitect");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.path().join("castle")),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ReplaceExisting { .. }
+    )));
+    window.get_by_label("Replace castle.asciitect?");
+    window.get_by_label("A file with this name already exists in this folder.");
+    press(&mut window, "Cancel");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
+    assert!(window.state().editor.is_modified());
+
+    ctrl(&mut window, Key::S);
+    press(&mut window, "Replace");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(&project(&existing), window.state().editor.session.doc());
+    assert_eq!(window.state().editor.title(), "castle");
+}
+
+#[test]
+fn replacing_a_file_named_without_extension_goes_on_with_the_step_that_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.asciitect");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.path().join("castle")),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::N);
+    press(&mut window, "Save changes");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ReplaceExisting { .. }
+    )));
+    press(&mut window, "Cancel");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
+    assert!(window.state().dialog.is_none(), "the step is given up");
+    ctrl(&mut window, Key::N);
+    press(&mut window, "Save changes");
+    press(&mut window, "Replace");
+    assert_eq!(&project(&existing), window.state().editor.session.doc());
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::NewDocument { .. }
+    )));
+}
+
+#[test]
+fn a_png_named_without_extension_asks_before_replacing_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.png");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(dir.path().join("castle")),
+            ..Answers::default()
+        },
+    );
+    press(&mut window, "Export…");
+    press(&mut window, "Export");
+    window.get_by_label("Replace castle.png?");
+    press(&mut window, "Cancel");
+    assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
+    assert!(window.state().dialog.is_none());
+
+    press(&mut window, "Export…");
+    press(&mut window, "Export");
+    press(&mut window, "Replace");
+    assert!(std::fs::read(&existing).unwrap().starts_with(b"\x89PNG"));
+}
+
+#[test]
+fn a_full_name_or_a_new_name_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.asciitect");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    // The whole name was typed: the system's dialog asked about it already.
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(existing.clone()),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    assert!(window.state().dialog.is_none());
+    assert_eq!(&project(&existing), window.state().editor.session.doc());
+    // A name no file has once the extension is added.
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.path().join("fresh")),
+            ..Answers::default()
+        },
+    );
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    window.run();
+    assert!(window.state().dialog.is_none());
+    assert!(dir.path().join("fresh.asciitect").exists());
+}
+
 /// A picker whose dialogs open beside the window, as on Linux: each one waits for the test to
 /// answer it, and the test keeps what was asked.
 #[derive(Clone, Default)]
@@ -912,6 +1206,26 @@ fn the_folder_of_a_file_chosen_later_is_remembered() {
     beside.answer(Some(dir.path().join("art")));
     window.run();
     assert_eq!(beside.directory().as_deref(), Some(dir.path()));
+}
+
+#[test]
+fn a_name_chosen_later_without_extension_asks_before_replacing_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.asciitect");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    let beside = open_beside(&mut window);
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::S);
+    beside.answer(Some(dir.path().join("castle")));
+    window.run();
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ReplaceExisting { .. }
+    )));
+    assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
+    press(&mut window, "Replace");
+    assert_eq!(&project(&existing), window.state().editor.session.doc());
 }
 
 #[test]

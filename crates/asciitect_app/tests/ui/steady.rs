@@ -868,14 +868,49 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         .map(|moved| format!("Fonts… in a page: {moved}")),
     );
     // The dialogs the window opens by itself: the work an earlier run left, an error, the
-    // question about unsaved changes, and the wait for a file dialog (which no one answers here).
+    // question about unsaved changes, the wait for a file dialog (which no one answers here), and
+    // the questions before something is replaced or lost for good.
     let (_unanswered, answer) = std::sync::mpsc::channel();
     let backups = vec![
         std::path::PathBuf::from("session-one.asciitect"),
         std::path::PathBuf::from("session-two.asciitect"),
     ];
     for (name, dialog) in [
-        ("Recover", Dialog::Recover(backups)),
+        ("Recover", Dialog::Recover(backups.clone())),
+        ("Discard backups", Dialog::ConfirmDiscard(backups)),
+        (
+            "Discard the backup",
+            Dialog::ConfirmDiscard(vec![std::path::PathBuf::from("session-one.asciitect")]),
+        ),
+        (
+            "Changed on disk",
+            Dialog::ChangedOnDisk {
+                name: "castle.asciitect".into(),
+                then: Some(Pending::Close),
+            },
+        ),
+        (
+            "Changed on disk, a long name",
+            Dialog::ChangedOnDisk {
+                name: "the-castle-of-the-seven-towers-and-the-moat-around-it.asciitect".into(),
+                then: None,
+            },
+        ),
+        (
+            "Replace existing",
+            Dialog::ReplaceExisting {
+                path: std::path::PathBuf::from("drawings").join("castle.asciitect"),
+                purpose: Purpose::SaveProject { then: None },
+            },
+        ),
+        (
+            "Replace existing, a long name",
+            Dialog::ReplaceExisting {
+                path: std::path::PathBuf::from("drawings")
+                    .join("the-castle-of-the-seven-towers-and-the-moat-around-it.png"),
+                purpose: Purpose::ExportPng { scale: 4 },
+            },
+        ),
         (
             "Error",
             Dialog::Error("castle.asciitect: access is denied".into()),

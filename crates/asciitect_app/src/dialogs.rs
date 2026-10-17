@@ -14,6 +14,7 @@ use crate::widgets;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod choosing;
+mod confirm;
 mod export_preview;
 mod gif_export;
 mod gif_preview;
@@ -118,6 +119,24 @@ pub enum Dialog {
     Error(String),
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
+    /// The last question before these backups are deleted for good; Back, or Escape, returns to
+    /// `Recover`.
+    ConfirmDiscard(Vec<PathBuf>),
+    /// Another program changed the file named `name` after this window read or wrote it: a save
+    /// would erase that. `then` is what goes on once the drawing is saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    ChangedOnDisk {
+        name: String,
+        then: Option<Pending>,
+    },
+    /// The name the person typed had no extension and, with the one this window added, is a file
+    /// already, which the system's dialog could not know. `purpose` is what the file at `path`
+    /// is written for.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceExisting {
+        path: PathBuf,
+        purpose: Purpose,
+    },
     /// Every shortcut, and where the built-in font comes from.
     Help,
     /// The system's file dialog is open beside the window; this one waits for its answer.
@@ -191,6 +210,29 @@ impl Dialog {
         false
     }
 
+    /// Whether the dialog asks about a file of the desktop's disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn asks_about_a_file(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangedOnDisk { .. } | Self::ReplaceExisting { .. }
+        )
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn asks_about_a_file(&self) -> bool {
+        false
+    }
+
+    /// What closing the dialog, by Escape or a click outside it, answers: nothing, but for the
+    /// last question before backups are lost, which returns to the offer to recover them.
+    fn dismissal(&self) -> Answer {
+        match self {
+            Self::ConfirmDiscard(files) => Answer::KeepBackups(files.clone()),
+            _ => Answer::Cancel,
+        }
+    }
+
     /// Whether the dialog waits for something that ends by itself, which a window asked to
     /// close lets end first.
     pub(crate) fn is_waiting(&self) -> bool {
@@ -239,7 +281,28 @@ pub enum Answer {
     Discard(Pending),
     /// Opens this backup.
     Recover(PathBuf),
+    /// Asks once more before these backups are deleted.
+    AskToDiscard(Vec<PathBuf>),
+    /// Deletes these backups for good.
     DiscardBackups(Vec<PathBuf>),
+    /// Offers these backups again, which are kept.
+    KeepBackups(Vec<PathBuf>),
+    /// Writes the project over the file another program changed, and goes on with `then`.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceChanged {
+        then: Option<Pending>,
+    },
+    /// Chooses another file for the project, which goes on with `then` once it is written.
+    #[cfg(not(target_arch = "wasm32"))]
+    SaveElsewhere {
+        then: Option<Pending>,
+    },
+    /// Writes over the file at `path`, which `purpose` is about.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceExisting {
+        path: PathBuf,
+        purpose: Purpose,
+    },
     /// A PNG export is ready to go where it was meant to.
     PngReady {
         bytes: std::sync::Arc<[u8]>,
@@ -254,10 +317,13 @@ pub enum Answer {
         purpose: Purpose,
         path: Option<PathBuf>,
     },
-    /// A project was read: the window shows it, as saved at `path`.
+    /// A project was read: the window shows it, as saved at `path`, a file that looked as `disk`
+    /// says when its text was read.
     Opened {
         doc: Box<Document>,
         path: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))]
+        disk: crate::disk_stamp::DiskStamp,
     },
 }
 
@@ -268,8 +334,12 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     // one with a sentence long enough to make egui hesitate between two widths.
     let steady = matches!(
         dialog,
-        Dialog::Export { .. } | Dialog::SaveDrawing { .. } | Dialog::Recover(_)
-    ) || dialog.is_choosing();
+        Dialog::Export { .. }
+            | Dialog::SaveDrawing { .. }
+            | Dialog::Recover(_)
+            | Dialog::ConfirmDiscard(_)
+    ) || dialog.asks_about_a_file()
+        || dialog.is_choosing();
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
         if steady {
             widgets::keep_dialog_width(ui);
@@ -302,6 +372,15 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             }
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
+            Dialog::ConfirmDiscard(files) => confirm::discard_backups(ui, files),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ChangedOnDisk { name, then } => {
+                confirm::changed_on_disk(ui, name, then.clone())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ReplaceExisting { path, purpose } => {
+                confirm::replace_existing(ui, path, purpose)
+            }
             Dialog::Help => help(ui, Keyboard::of(ctx)),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
@@ -311,7 +390,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     // Escape and a click outside end every dialog but the one that waits for a file dialog
     // beside the window: the answer of that one is the file dialog's alone.
     if answer.is_none() && response.should_close() && !dialog.is_choosing() {
-        answer = Some(Answer::Cancel);
+        answer = Some(dialog.dismissal());
     }
     answer
 }
@@ -531,7 +610,7 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     }
     match buttons(ui, &["Recover", "Discard backups", "Later"])? {
         "Recover" => files.last().cloned().map(Answer::Recover),
-        "Discard backups" => Some(Answer::DiscardBackups(files.to_vec())),
+        "Discard backups" => Some(Answer::AskToDiscard(files.to_vec())),
         _ => Some(Answer::Cancel),
     }
 }

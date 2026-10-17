@@ -25,6 +25,19 @@ fn ask_for(purpose: &Purpose, name: String) -> Ask {
     }
 }
 
+/// The extension of the file written for `purpose`, which a name typed without one gets;
+/// `None` for the purposes that open a file.
+fn extension_of(purpose: &Purpose) -> Option<&'static str> {
+    match purpose {
+        Purpose::OpenProject | Purpose::OpenFont => None,
+        Purpose::SaveProject { .. } => Some(files::PROJECT_EXTENSION),
+        Purpose::ExportPng { .. } => Some(files::PNG_EXTENSION),
+        Purpose::ExportGif(_) => Some(GIF_EXTENSION),
+        Purpose::ExportText(_) => Some(files::TEXT_EXTENSION),
+        Purpose::SaveFont => Some(FONT_EXTENSION),
+    }
+}
+
 impl App {
     pub(super) fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
         use crate::fonts::Request;
@@ -53,8 +66,9 @@ impl App {
         }
     }
 
-    /// Does what the file chosen for `purpose` was chosen for. `None` is a dialog closed without
-    /// a choice: nothing changes, and no folder is remembered.
+    /// Does what the file chosen for `purpose` was chosen for, once it is known to be the right
+    /// one. `None` is a dialog closed without a choice: nothing changes, and no folder is
+    /// remembered.
     pub(super) fn chosen(&mut self, purpose: Purpose, path: Option<PathBuf>) {
         let Some(path) = path else {
             return;
@@ -62,31 +76,39 @@ impl App {
         if let Some(dir) = files::folder_of(&path) {
             self.picker.remember_directory(dir);
         }
+        let Some(extension) = extension_of(&purpose) else {
+            return self.act_on(purpose, path);
+        };
+        let (path, added) = files::with_extension(path, extension);
+        if added && path.exists() {
+            // The system's dialog asked about the name the person typed, not about this one.
+            self.dialog = Some(Dialog::ReplaceExisting { path, purpose });
+        } else {
+            self.act_on(purpose, path);
+        }
+    }
+
+    /// Opens the file `path` for `purpose`, or writes it, over what it holds.
+    pub(super) fn act_on(&mut self, purpose: Purpose, path: PathBuf) {
         match purpose {
             Purpose::OpenProject => self.open_path(&path),
             Purpose::SaveProject { then } => {
-                let path = files::with_extension(path, files::PROJECT_EXTENSION);
                 if self.write_project(&path)
                     && let Some(then) = then
                 {
                     self.proceed(then);
                 }
             }
-            Purpose::ExportPng { scale } => {
-                let path = files::with_extension(path, files::PNG_EXTENSION);
-                match self.editor.may_export_to(&path) {
-                    Ok(()) => self.start_png(scale, Destination::File(path)),
-                    Err(message) => self.fail(message),
-                }
-            }
+            Purpose::ExportPng { scale } => match self.editor.may_export_to(&path) {
+                Ok(()) => self.start_png(scale, Destination::File(path)),
+                Err(message) => self.fail(message),
+            },
             Purpose::ExportGif(bytes) => {
-                let path = files::with_extension(path, GIF_EXTENSION);
                 if let Err(message) = self.editor.export_gif_bytes(&path, &bytes) {
                     self.fail(message);
                 }
             }
             Purpose::ExportText(text) => {
-                let path = files::with_extension(path, files::TEXT_EXTENSION);
                 if let Err(message) = self.editor.export_text(&path, &text) {
                     self.fail(message);
                 }
@@ -96,7 +118,7 @@ impl App {
                     self.panels.fonts.error(error);
                 }
             }
-            Purpose::SaveFont => self.write_font(files::with_extension(path, FONT_EXTENSION)),
+            Purpose::SaveFont => self.write_font(path),
         }
     }
 
@@ -218,17 +240,38 @@ impl App {
         }
     }
 
-    /// Saves to the document's file, asking for one when `choose` or when it has none. Returns
-    /// whether the document is saved by now, which is not the case once a dialog is asked: the
-    /// save, and `then`, the step that was waiting for it, go on from `chosen`.
+    /// Saves to the document's file, asking for one when `choose` or when it has none, and
+    /// asking what to do when another program changed the file since. Returns whether the
+    /// document is saved by now, which is not the case once a dialog is asked: the save, and
+    /// `then`, the step that was waiting for it, go on from the answer.
     pub(super) fn save_with_picker(&mut self, choose: bool, then: Option<Pending>) -> bool {
         self.editor.settle();
         match self.editor.path.clone() {
+            Some(path) if !choose && self.editor.changed_on_disk() => {
+                self.dialog = Some(Dialog::ChangedOnDisk {
+                    name: files::file_name_of(&path),
+                    then,
+                });
+                false
+            }
             Some(path) if !choose => self.write_project(&path),
             _ => {
                 self.choose(Purpose::SaveProject { then });
                 false
             }
+        }
+    }
+
+    /// Writes the project over the file another program changed, as the person chose, then goes
+    /// on with `then`.
+    pub(super) fn replace_changed(&mut self, then: Option<Pending>) {
+        let Some(path) = self.editor.path.clone() else {
+            return;
+        };
+        if self.write_project(&path)
+            && let Some(then) = then
+        {
+            self.proceed(then);
         }
     }
 
