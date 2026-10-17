@@ -1,4 +1,4 @@
-# Lot 7 a — outils : découpage, morceau 5 (message d'échec), morceau 1 (masques, clic droit, remplissage) et morceau 2 (cases carrées)
+# Lot 7 a — outils : découpage, morceau 5 (message d'échec), morceau 1 (masques, clic droit, remplissage), morceau 2 (cases carrées) et morceau 3 (retourner, pivoter, coller)
 
 Date : 2026-10-17. Décisions de Mickaël par questions à choix, dans la session de veille des
 reproches d'utilisateurs. Sources : `CLAUDE.md` points 7 a, 8 a et 9 c ;
@@ -6,8 +6,7 @@ reproches d'utilisateurs. Sources : `CLAUDE.md` points 7 a, 8 a et 9 c ;
 Painter) ; `reports/Reproches utilisateurs ASCII et pixel art.md` (les retours qui la
 soutiennent, identifiants `Rxxxx` de la base `reports/… base.xlsx`).
 
-Les morceaux 3 et 4 seront cadrés plus tard, chacun dans sa propre section ajoutée à ce
-document.
+Le morceau 4 sera cadré plus tard, dans sa propre section ajoutée à ce document.
 
 ---
 
@@ -21,7 +20,7 @@ l'un après l'autre, comme le lot 5. Ordre choisi par Mickaël : **5 → 1 → 2
 | 5 | Message quand la fenêtre ne peut pas s'ouvrir, ou quand le programme plante | codé (section 2) |
 | 1 | Masques de canaux, outil du clic droit, remplissage enrichi | codé (section 3) |
 | 2 | Pas carré (`CLAUDE.md` 8 a) | codé (section 4) |
-| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | à cadrer |
+| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | cadré (section 5) |
 | 4 | Ellipse, rectangle plein, symétrie avec axe visible | à cadrer |
 
 La conversion d'image (`docs/superpowers/specs/2026-10-17-conversion-image-design.md`) dépend des
@@ -494,3 +493,387 @@ natif puis en carré (calculé avec la vraie police).
 - La façon de faire passer le pas prévisualisé jusqu'au rendu de l'écran.
 - Le scénario exact du banc Edge et le dessin d'essai carré.
 - Le texte exact des infobulles, dans le ton de l'existant.
+
+---
+
+## 5. Morceau 3 — retourner, pivoter, coller un dessin venu d'ailleurs
+
+### 5.1 Intention
+
+Deux gestes courants du dessin manquent.
+
+**Retourner et pivoter une partie du dessin.** Un personnage tourné vers la gauche doit pouvoir
+regarder à droite en un geste. En ASCII, déplacer les cases ne suffit pas : les caractères
+doivent suivre (`/` devient `\`, `┌` devient `┐`, `▌` devient `▐`), sinon le dessin retourné est
+faux. C'est le premier ticket de Piskel (R0741) et un piège connu des éditeurs ASCII : Moebius
+oublie une paire (R0952). Le rapport recommande une table de correspondance vérifiée paire par
+paire (`reports/Reproches utilisateurs ASCII et pixel art.md`, parties 4 et 5, recommandation 10).
+
+**Coller un dessin venu d'ailleurs.** Un dessin ASCII copié sur un site, dans le Bloc-notes ou
+dans un terminal doit arriver dans Asciitect par Ctrl+V, comme une sélection flottante qu'on
+place puis qu'on pose. Aujourd'hui ce texte est jeté, sauf dans l'outil texte (R1022, R1201 ;
+recommandation 11).
+
+### 5.2 Décisions de Mickaël (2026-10-17, questions à choix)
+
+1. Retourner ou pivoter une sélection **s'applique tout de suite**, comme les flèches : un geste,
+   une étape d'annulation. Sur un collage encore flottant, la transformation agit sur le contenu
+   flottant, avant qu'on le pose. Écarté : la sélection reste flottante jusqu'à Entrée.
+2. Un caractère **sans miroir reste tel quel**. Écartés : inverser le dessin du glyphe en
+   ajoutant un glyphe à la police ; prendre le glyphe le plus ressemblant.
+3. **Aucune lettre ni aucun chiffre ne change** : ni b↔d, ni p↔q. Seuls les signes, les traits
+   de cadre et les blocs suivent. Écarté : b↔d et p↔q (vrais miroirs, utilisés pour les yeux et
+   les pattes).
+4. Les **espaces** d'un dessin collé sont **transparents** : il se pose par-dessus le dessin
+   sans effacer ce qu'il y a autour des traits. Écarté : des espaces opaques.
+5. Les caractères collés prennent la **couleur de glyphe choisie**, avec un **fond
+   transparent**. Écarté : la couleur de fond choisie, comme l'outil texte (elle n'apparaîtrait
+   que sous les traits, en taches).
+6. **Quatre boutons dans la bande au-dessus du dessin, toujours là, grisés quand ils sont sans
+   effet** (maquette 5.11). Écartés : boutons visibles seulement avec une sélection ; raccourcis
+   seuls.
+7. **Sans sélection, rien** : Ctrl+A puis retourner fait tout le calque. Écartés : tout le
+   calque sans sélection ; tout le dessin (tous les calques, toutes les images, canevas pivoté).
+8. Un caractère collé **absent de la police** donne une **case vide**, et la barre d'état dit
+   combien manquent. Écartés : un « ? » visible ; refuser le collage.
+9. Avec des **cases plus hautes que larges** (police 8 × 16 sans « Square cells »), **on pivote
+   quand même** : les caractères suivent, les proportions s'étirent, et « Square cells » existe
+   pour qui veut des proportions justes. Écarté : quart de tour grisé hors cases carrées.
+
+### 5.3 Buts, non-buts, anti-buts
+
+- **Buts** : retourner gauche-droite, retourner haut-bas, faire un quart de tour à droite ou à
+  gauche une sélection du calque courant, caractères compris ; deux retournements identiques, un
+  quart de tour puis son inverse, ou quatre quarts de tour rendent exactement le dessin de
+  départ, à la même place ; coller par Ctrl+V un dessin ASCII venu de n'importe quel programme,
+  sur le bureau comme dans le navigateur, puis le retourner, le placer et le poser.
+- **Non-buts** (ce morceau) : transformer tout le dessin (tous les calques, toutes les images)
+  ou le canevas ; un angle autre que le quart de tour ; inverser le dessin d'un glyphe ; trouver
+  un miroir par ressemblance de pixels, y compris pour les glyphes sans caractère dessinés dans
+  le Typographe ; importer les couleurs ANSI d'un texte collé ; importer un fichier `.txt` ;
+  remplacer un caractère absent par un équivalent (guillemets courbes par des droits…) ; coller
+  une image ; un menu contextuel ou une barre de menus ; un bouton Copier / Coller.
+- **Anti-buts** : une lettre ou un chiffre qui change ; une transformation qui ne revient pas
+  exactement en arrière, en contenu ou en position ; une copie faite dans Asciitect qui perd ses
+  couleurs, ses fonds ou ses glyphes sans caractère parce que le collage passe désormais par le
+  texte ; un widget de la bande au-dessus du dessin, ou le dessin lui-même, qui bouge quand une
+  sélection apparaît, flotte ou disparaît (règle de Mickaël du 2026-10-17) ;
+  le banc Edge qui touche au vrai presse-papiers de Windows.
+
+### 5.4 Le code, tel qu'il est (constaté le 2026-10-17 sur `c45fdc6`)
+
+- **La sélection** est un rectangle `Option<CellRect>` du calque et de l'image courants
+  (`Session.selection`, `crates/asciitect_core/src/session.rs`). Son contenu se copie dans un
+  `Clip { w, h, cells, font }` : les cases ligne par ligne, avec une copie de la police.
+- **Le contenu flottant** est un `Floating { clip, at, source, pending_font }`
+  (`crates/asciitect_core/src/session/selection.rs`). `source` vaut `Some(rect)` pour un
+  déplacement (les cases d'origine seront vidées) et `None` pour un collage.
+  - `commit_floating` pose le tout en **une** étape d'annulation (`one_step`), police comprise
+    quand des glyphes collés doivent la rejoindre. Les cases vides du clip sont transparentes, ce
+    qui sort du canevas est coupé, et le rectangle posé devient la sélection.
+  - **Défaut à corriger dans ce morceau.** `placement_changes` retrouve les cases d'origine à
+    vider à partir des indices du clip et de `clip.w`. C'est juste tant que le clip n'est ni
+    retourné ni pivoté. Il faut vider tout le rectangle `source` : les cases déjà vides ne
+    changent rien, puisque `retain` écarte ce qui ne change pas.
+- **Les flèches** (outil Select seulement, `crates/asciitect_app/src/app/keyboard.rs`) :
+  - un collage flottant se déplace ;
+  - sinon, chaque appui soulève, décale et pose (`move_selection`), une étape par appui.
+
+  C'est le modèle à suivre pour les transformations.
+- **Copier** : Ctrl+C et Ctrl+X mettent aussi le texte du clip dans le presse-papiers du système
+  (`copy_out`, `clipboard_text`). Chaque case donne un caractère : `?` pour un glyphe sans
+  caractère, espace pour une case vide.
+- **Coller** (`Event::Paste(text)`) :
+  - avec l'outil texte et son curseur, le texte est tapé (`paste_text`) ;
+  - **sinon le texte est jeté**, et `Action::Paste` recolle le clip interne sous le pointeur,
+    sinon au coin de la sélection, sinon en (0, 0) (`crates/asciitect_app/src/app.rs`, `edit`).
+  - egui-winit n'envoie `Event::Paste` que si le presse-papiers contient du texte non vide, et
+    Ctrl+V n'arrive jamais comme une touche.
+  - En ligne, eframe transforme l'événement « paste » de la page en `Event::Paste`, et
+    `shortcuts::belongs_to_page` laisse Ctrl+C, Ctrl+X et Ctrl+V au navigateur.
+- **Les glyphes** : `Glyph { id, ch: Option<char>, bits }`, et `Font::by_char` donne le glyphe
+  d'un caractère.
+  - Les identifiants **ne sont pas** des points de code en général : il faut toujours chercher
+    par `by_char`.
+  - La police intégrée font8x8 couvre U+0020–007E, U+00A0–00FF, U+2500–257F (cadres) et
+    U+2580–259F (blocs).
+- **Aucune transformation n'existe**, nulle part : ni retourner, ni pivoter.
+- **Raccourcis** : une seule table (`crates/asciitect_app/src/shortcuts.rs` : `Action`, `ALL`,
+  `default_binding`).
+  - Shift+H, Shift+V, Shift+R et Shift+L sont libres.
+  - `L` seul choisit la ligne, `R` seul ne fait rien.
+  - L'aide (F1) liste toute la table.
+- **La bande au-dessus du dessin** (`crates/asciitect_app/src/layout.rs`) :
+  - Sur `main`, elle montre le nom de l'outil, Grid et Transparency, puis une seconde rangée
+    « Floating selection · Apply · Cancel » pendant un collage.
+  - La branche `lot5-sites`, que le lot B du plan `2026-10-17-sortie-propre.md` fusionne dans
+    `main`, retire le nom de l'outil et met Apply et Cancel au bout de la même rangée, pour que
+    rien ne bouge.
+- **La barre d'état** : `bars::status`, et les rappels gris de `bars::reminders`, une fonction
+  pure testée à part.
+
+### 5.5 Retourner et pivoter
+
+Quatre commandes, dans la table des raccourcis :
+
+| Commande | Touche | Effet |
+|---|---|---|
+| Flip horizontally | Shift+H | miroir gauche-droite |
+| Flip vertically | Shift+V | miroir haut-bas |
+| Rotate right | Shift+R | quart de tour dans le sens des aiguilles d'une montre |
+| Rotate left | Shift+L | quart de tour dans l'autre sens |
+
+- **Quand elles agissent.** Il faut une sélection, posée ou collage flottant. Elles agissent
+  alors quel que soit l'outil, sauf dans quatre cas : calque verrouillé, animation en lecture,
+  rectangle en train d'être tracé ou déplacé à la souris, saisie de texte en cours (Shift+H y
+  tape « H »). Dans ces cas, et sans sélection, elles sont sans effet et les boutons sont grisés.
+- **Sélection posée.** La commande soulève le contenu du calque courant dans la sélection, le
+  transforme et le pose aussitôt, en **une** étape d'annulation.
+  - Ce que la sélection laisse devient vide.
+  - Les cases vides du bloc transformé sont transparentes, comme pour un déplacement.
+  - Ce qui sort du canevas est coupé ; Ctrl+Z le rend.
+  - La sélection devient le rectangle posé, coupé au canevas.
+- **Collage flottant.** La commande transforme le contenu flottant sans ajouter d'étape
+  d'annulation. Il reste flottant, et sa pose reste une seule étape.
+- **Position.**
+  - Retourner garde le rectangle.
+  - Un quart de tour garde le centre : un bloc de W × H en (x, y) devient un bloc de H × W en
+    (x + (W − H) / 2, y + (H − W) / 2), en division entière **tronquée vers zéro**.
+  - Avec cette règle, deux quarts de tour à droite font un demi-tour, et droite puis gauche ou
+    quatre quarts de tour reviennent exactement à la même place.
+- **Couleurs.** Chaque case garde sa couleur et son fond ; seul son glyphe peut changer (5.6).
+
+### 5.6 Correspondance des glyphes
+
+Pour chaque case du bloc transformé, trois questions :
+1. son glyphe a-t-il un caractère ?
+2. ce caractère est-il dans la table de la transformation ?
+3. le caractère correspondant est-il dans la police (`by_char`) ?
+
+Si la réponse est oui aux trois, la case prend ce glyphe. Sinon, elle garde le sien.
+
+La police à consulter est celle du contenu transformé : celle du document pour une sélection
+posée, celle du clip (glyphes collés en attente compris) pour un collage flottant.
+
+Les tables sont des correspondances de caractères Unicode, indépendantes de la police. Elles
+sont écrites dans le cœur, en fonctions pures.
+
+**Signes.** Aucune lettre ni aucun chiffre (`char::is_alphanumeric`) n'entre dans une table.
+
+| Transformation | Paires |
+|---|---|
+| Gauche-droite | `/`↔`\`, `(`↔`)`, `[`↔`]`, `{`↔`}`, `<`↔`>`, `«`↔`»`, `` ` ``↔`´` |
+| Haut-bas | `/`↔`\`, `_`↔`¯`, `!`↔`¡` |
+| Quart de tour | `-`↔`\|`, `/`↔`\` |
+
+`<`, `>` et `^` ne pivotent pas : le quatrième de leur cycle serait `v`, une lettre. Le cycle
+s'arrête donc, et les trois restent tels quels.
+
+**Cadres (U+2500–257F).**
+- Chaque caractère se décrit par ses quatre bras (haut, droite, bas, gauche). Chaque bras est
+  absent, fin, épais ou double.
+- Gauche-droite échange les bras droite et gauche, haut-bas échange haut et bas, et le quart de
+  tour à droite fait passer haut → droite → bas → gauche → haut.
+- Familles à part :
+  - les pointillés (`┄┅┈┉╌╍` horizontaux, `┆┇┊┋╎╏` verticaux) passent de l'horizontale à la
+    verticale au quart de tour, et restent tels quels au miroir ;
+  - les coins arrondis `╭╮╯╰` se comportent comme les coins droits ;
+  - `╱`↔`╲` sous les trois transformations ;
+  - `╳` reste.
+
+Exemples : `┌`↔`┐`, `╒`↔`╕`, `├`↔`┤` (gauche-droite) ; `┌` → `┐` → `┘` → `└` → `┌` (quart de
+tour à droite).
+
+**Blocs (U+2580–259F).**
+- Les quadrants (`▘▝▖▗▀▄▌▐▚▞▙▛▜▟█`) se décrivent par leurs quatre quarts, qui se déplacent comme
+  les bras des cadres. Par exemple, `▀` → `▐` → `▄` → `▌` au quart de tour à droite.
+- Les huitièmes : `▁`↔`▔` (haut-bas), `▏`↔`▕` (gauche-droite), et `▁` → `▏` → `▔` → `▕` → `▁`
+  (quart de tour à droite).
+- Les autres (`▂▃▅▆▇▉▊▋▍▎░▒▓`) restent : leur image n'existe pas.
+
+**Règle des cycles.** Un caractère dont l'image n'existe pas dans le bloc reste tel quel, et
+tout son cycle reste avec lui. C'est ce qui garantit les propriétés ci-dessous.
+
+**Propriétés vérifiées par les tests, pour tout caractère c :**
+- H(H(c)) = c, V(V(c)) = c, L(R(c)) = c et R(R(R(R(c)))) = c ;
+- pour les cadres et les blocs, R(R(c)) = H(V(c)), c'est-à-dire qu'un demi-tour est le même
+  par deux quarts de tour ou par deux retournements. Pour les signes, ce n'est pas toujours
+  vrai : `(` ne pivote pas mais se retourne ;
+- l'image d'un cadre est un cadre, l'image d'un bloc est un bloc ;
+- aucune lettre ni aucun chiffre, ni avant ni après.
+
+La table n'est pas seulement vérifiée contre elle-même : une liste de paires écrite à la main,
+qui contient au moins toutes les paires citées dans cette section, est vérifiée une à une.
+
+### 5.7 Coller un dessin venu d'ailleurs
+
+**Quel contenu coller.** Quand `Event::Paste(text)` arrive sans curseur de texte :
+- Si le texte est celui de la dernière copie faite dans Asciitect, on colle le clip interne,
+  comme aujourd'hui : couleurs, fonds et glyphes sans caractère sont gardés. La comparaison se
+  fait sur `clipboard_text`, après avoir ramené `\r\n` et `\r` à `\n` et retiré les fins de ligne
+  finales des deux côtés.
+- Sinon, le texte devient un clip neuf. Il se colle comme le clip interne :
+  - sous le pointeur, sinon au coin de la sélection, sinon en (0, 0) ;
+  - il flotte et l'outil passe à Select ;
+  - Entrée ou Apply le pose, en une étape ; Échap ou Cancel l'annule.
+
+  Le clip interne n'est pas remplacé. Copier le collage flottant le met dans le clip interne,
+  comme aujourd'hui.
+
+**Lecture du texte.**
+- Une ligne de texte donne une ligne de cases. Les fins de ligne `\r\n`, `\n` et `\r` comptent
+  chacune pour une.
+- Chaque caractère prend une case, avec quatre exceptions :
+  - la tabulation avance jusqu'à la colonne multiple de 8 suivante ;
+  - une séquence d'échappement ANSI (`ESC [` … lettre finale) est retirée sans prendre de case ;
+  - les autres caractères de contrôle (`char::is_control`) sont retirés de la même façon ;
+  - le U+FEFF (marque d'ordre des octets) aussi.
+- Ce que devient chaque caractère :
+  - **un espace**, c'est-à-dire tout `char::is_whitespace` hors fins de ligne et tabulation,
+    espace insécable comprise : une case vide, donc transparente ;
+  - **un caractère présent dans la police** (`by_char`) : ce glyphe, de la couleur de glyphe
+    choisie (la case « Glyph » de la colonne des couleurs), sur un fond transparent ;
+  - **un caractère absent** : une case vide, et il est compté.
+- Le texte n'ajoute aucun glyphe à la police. Les masques « Writes » du morceau 1 ne
+  s'appliquent pas au collage, comme aujourd'hui.
+
+**Recadrage.**
+- Le bloc est recadré sur ses cases non vides : les lignes vides du haut et du bas, et les
+  colonnes vides de gauche et de droite, sont retirées. Le coin haut-gauche de ce qui reste
+  arrive sous le pointeur.
+- Le bloc garde au plus 1 024 colonnes et 1 024 lignes (`MAX_CANVAS`). Le reste, à droite et en
+  bas, est coupé.
+- Si rien ne reste, par exemple un texte fait seulement d'espaces ou de caractères absents, rien
+  ne flotte, et la barre d'état dit pourquoi jusqu'au geste suivant.
+
+**Ce que dit la barre d'état.** Tant que le collage flotte, elle dit en gris ce qui a été perdu,
+par exemple `3 characters not in the font: left empty` et `Cut to 1024 × 1024`. Le message
+disparaît quand le collage est posé ou annulé.
+
+**Cas inchangés.**
+- Avec l'outil texte et son curseur, le texte est tapé (`paste_text`), comme aujourd'hui.
+- Sur un calque verrouillé, rien n'est collé.
+- En ligne, le comportement est le même.
+
+### 5.8 Les boutons
+
+- **Place.** Dans la bande au-dessus du dessin, après Grid et Transparency : un séparateur, puis
+  quatre boutons à icône dans l'ordre de 5.5. Pendant un collage, Apply et Cancel viennent
+  **après** eux.
+  - Si le lot B n'a pas encore fusionné `lot5-sites` quand ce morceau se construit, les boutons
+    vont au bout de la première rangée.
+  - Le constructeur se remet à jour sur `main` avant la fusion (contrainte de Mickaël), et la
+    disposition finale est celle de cette section.
+- **Toujours présents**, grisés quand la commande est sans effet (5.5).
+- **Infobulle** : le nom et la touche, comme les autres boutons d'action (`Flip horizontally ·
+  Shift+H`). Un bouton grisé garde la même infobulle.
+- **Icônes** dessinées comme les autres (`crates/asciitect_app/src/icons.rs`) :
+  - pour les retournements, deux triangles de part et d'autre d'un axe en pointillé, l'un plein ;
+  - pour les quarts de tour, une flèche en arc.
+- **Rien ne bouge.** Ni l'apparition, la disparition ou le flottement d'une sélection, ni un
+  survol ne déplacent un widget de la bande ou le canevas (`crates/asciitect_app/tests/ui/steady.rs`).
+  La rangée tient sur une seule ligne dans la fenêtre minimale (880 × 560), Apply et Cancel
+  compris.
+- **Aide.** L'aide (F1) liste les quatre commandes avec leurs touches, par la table des
+  raccourcis.
+
+### 5.9 Contraintes
+
+- Aucune dépendance ajoutée, aucun changement de format de fichier : une transformation écrit des
+  cases ordinaires.
+- Les tables et la lecture du texte sont des fonctions pures d'`asciitect_core`, sans egui.
+- **Le banc Edge ne touche jamais au vrai presse-papiers.** Il n'envoie ni Ctrl+C ni Ctrl+V. Un
+  collage s'y essaie par un événement « paste » fabriqué dans la page (`ClipboardEvent` portant
+  un `DataTransfer`).
+- Les tests d'interface n'écrivent pas non plus dans le presse-papiers du système : ils envoient
+  `Event::Paste` et lisent `OutputCommand::CopyText`, comme `tests/ui/commands.rs`.
+- Les textes visibles sont en anglais, comme le reste de l'interface ; la traduction est un lot à
+  part (`CLAUDE.md` point 6).
+- Raccourcis :
+  - Shift+L ne choisit pas la ligne, et aucune des quatre touches ne déclenche autre chose ;
+  - pendant la saisie de texte, Shift+H tape « H » ;
+  - `shortcuts::belongs_to_page` laisse ces touches au navigateur comme les autres lettres, et
+    egui les reçoit quand même.
+
+### 5.10 Vérification sans intervention humaine
+
+Tout est rattaché à `verify.ps1`.
+
+**Cœur, tables.**
+- Les propriétés de 5.6 sur tous les caractères de U+0020–007E, U+00A0–00FF et U+2500–259F.
+- La liste de paires écrite à la main.
+- Aucune lettre ni aucun chiffre.
+
+**Cœur, session.**
+- Retourner deux fois, quatre quarts de tour, ou droite puis gauche rendent un document
+  identique.
+- Une étape d'annulation par commande, et Ctrl+Z rend l'original.
+- La position du quart de tour sur des blocs de 3 × 2, 2 × 3, 4 × 1 et 1 × 1.
+- Au bord du canevas, le bloc est coupé, puis Ctrl+Z rend tout.
+- Un glyphe sans caractère, ou dont le correspondant manque à la police, reste tel quel.
+- Couleurs et fonds suivent leur case.
+- Sans effet : calque verrouillé, pas de sélection, rectangle en cours de tracé.
+- Un collage flottant est transformé sans étape d'annulation, puis posé en une seule.
+- **La source est entièrement vidée** après la transformation d'une sélection posée de 3 × 2 :
+  c'est le défaut de `placement_changes` décrit en 5.4.
+
+**Cœur, lecture du texte.**
+- Fins de ligne `\r\n` et `\r`, tabulation.
+- Espaces et espace insécable transparents.
+- `ESC [ 31m` retiré.
+- Recadrage.
+- Caractères absents comptés.
+- Un caractère présent est trouvé par `by_char` même quand l'identifiant de son glyphe n'est
+  pas son point de code.
+- Un bloc de 1 100 colonnes est coupé à 1 024.
+- Un texte vide, ou fait seulement d'absents.
+
+**Interface (kittest).**
+- `Event::Paste` d'un texte venu d'ailleurs : il flotte au bon endroit, puis Entrée donne les
+  cases attendues.
+- `Event::Paste` du texte de la dernière copie : couleurs et fonds gardés.
+- Le message de la barre d'état pendant le collage, puis disparu après Apply.
+- Les quatre boutons grisés sans sélection, actifs avec ; un clic retourne.
+- Shift+H, Shift+V, Shift+R et Shift+L agissent ; Shift+L laisse l'outil courant.
+- En saisie de texte, Shift+H tape « H ».
+- `steady.rs` : la bande ne bouge pas quand une sélection apparaît, flotte ou disparaît.
+- Tout tient à 880 × 560.
+
+**Banc Edge.** Un scénario colle un petit dessin par un événement « paste » fabriqué, le pose,
+le retourne, et vérifie le résultat.
+
+### 5.11 Disposition (maquette validée par Mickaël le 2026-10-17)
+
+Maquette : `docs/maquettes/7a/selection/maquette-selection.png` (source `index.html` à côté).
+Elle montre quatre états de la bande au-dessus du dessin :
+- **A.** Rien n'est sélectionné : les quatre boutons sont grisés, à leur place.
+- **B.** Une zone est sélectionnée : les boutons s'allument, avec l'infobulle au survol.
+- **C.** Après Shift+H : `><(((º>` devient `<º)))><`, et le `º`, sans miroir, reste tel quel.
+- **D.** Un chat collé depuis le Bloc-notes flotte, ses espaces laissent voir le dessin dessous,
+  et Apply et Cancel suivent les quatre boutons.
+
+Mickaël a choisi « toujours là, grisés sinon » en la voyant. Les icônes de la maquette sont
+indicatives.
+
+### 5.12 Choix faits par moi, à réviser si besoin
+
+| Choix | Raison | Pour l'annuler |
+|---|---|---|
+| Contenu des tables de signes (5.6), dont `«`↔`»`, `` ` ``↔`´`, `_`↔`¯`, `!`↔`¡` | Vrais miroirs dans la police intégrée | Retirer la paire de la table et de la liste écrite à la main |
+| Shift+H et Shift+V (comme Aseprite), Shift+R et Shift+L | Touches libres et faciles à retenir | Changer `default_binding` ; le lot 5 d les rendra modifiables |
+| Pas de commande « demi-tour » | Deux quarts de tour la font | Une cinquième commande |
+| Les commandes agissent avec n'importe quel outil dès qu'il y a une sélection | Les boutons disent déjà s'ils sont actifs | Les limiter à l'outil Select |
+| Sans effet pendant le tracé ou le déplacement d'un rectangle à la souris | Un seul geste à la fois, rien d'ambigu | Transformer le contenu pendant le geste |
+| Collage d'un texte : espace insécable transparente, tabulation à 8, séquences ANSI retirées | Convention des terminaux, d'où viennent la plupart des dessins ASCII | Changer la lecture du texte |
+| Recadrage sur ce qui est dessiné | Le coin du dessin arrive sous le pointeur, sans marge invisible | Garder lignes et colonnes vides |
+| Limite de 1 024 × 1 024 | Aucun canevas n'est plus grand | La relever |
+| La copie faite dans Asciitect est reconnue en comparant son texte | Seul moyen de garder couleurs et glyphes : egui ne passe que du texte | Toujours coller le texte |
+| Pas de remplacement d'un caractère absent par un équivalent | Règle simple ; la barre d'état dit ce qui manque | Ajouter une petite table d'équivalents |
+
+### 5.13 Laissé au constructeur
+
+- Les noms des fonctions, des types et des modules.
+- La forme des tables : `match`, tableaux, ou décomposition en bras calculée.
+- Le texte exact des messages et des infobulles, dans le ton de l'existant.
+- Le dessin des icônes.
+- Le scénario exact du banc Edge, et la façon d'y lire le résultat.

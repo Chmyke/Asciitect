@@ -1,0 +1,98 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.35 "Segoe UI",sans-serif;padding:18px;width:1060px}
+h1{font-size:15px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 22px}
+.cap{color:#8b98a5;font-size:12px;margin:0 0 6px}
+.cap b{color:#e6edf3}
+.shot{border:1px solid #283039;background:#0d1117;width:500px}
+.strip{background:#161b22;padding:6px 8px;display:flex;align-items:center;gap:6px;height:24px}
+.tg{padding:3px 8px;border-radius:4px;background:#1c232c;font-size:12px}
+.tg.on{background:#1f3a5c;color:#e6edf3}
+.sep{width:1px;height:18px;background:#283039;margin:0 2px}
+.ib{width:24px;height:22px;border-radius:4px;background:#1c232c;display:flex;align-items:center;justify-content:center}
+.ib{color:#e6edf3}.ib.off{color:#4a5562}.ib svg{width:16px;height:16px;stroke:#e6edf3;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ib.off{background:#161b22;border:1px solid #283039}
+.ib.off svg{stroke:#4a5562}
+.bt{padding:3px 9px;border-radius:4px;background:#1c232c;font-size:12px}
+.new{outline:2px dashed #d29922;outline-offset:2px;border-radius:5px;display:flex;gap:4px}
+.canvas{height:150px;display:flex;align-items:center;justify-content:center;background:#0d1117}
+.art{position:relative;background:#000;padding:10px 14px;font:16px/18px Consolas,monospace;white-space:pre;color:#f0c674}
+.sel{position:absolute;border:1.5px dashed #58a6ff}
+.flt{position:absolute;border:1.5px dashed #d29922}
+.star{color:#5c6773}
+.cat{color:#7ee787}
+.tip{position:absolute;background:#1c232c;border:1px solid #283039;border-radius:4px;padding:3px 7px;font-size:11px;color:#e6edf3;white-space:nowrap}
+.legend{margin-top:16px;color:#8b98a5;font-size:12px}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>Lot 7a, morceau 3 : retourner, pivoter, coller un dessin venu d'ailleurs</h1>
+<p class="sub">La bande au-dessus du dessin, telle qu'elle sera dans main après la fusion des sites (Grid, Transparency, puis Apply / Cancel pour un collage). Ajout entouré en pointillé orange.</p>
+<div class="grid">
+
+<div>
+ <p class="cap"><b>A. Rien n'est sélectionné.</b> Les quatre boutons restent à leur place, grisés.</p>
+ <div class="shot">
+  <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span>
+   <span class="new">
+    <span class="ib off" id="a1"></span><span class="ib off" id="a2"></span><span class="ib off" id="a3"></span><span class="ib off" id="a4"></span>
+   </span>
+  </div>
+  <div class="canvas"><div class="art">  ><(((º>   </div></div>
+ </div>
+</div>
+
+<div>
+ <p class="cap"><b>B. Une zone est sélectionnée.</b> Les boutons s'allument. Au survol, le nom et la touche.</p>
+ <div class="shot" style="position:relative">
+  <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span>
+   <span class="new">
+    <span class="ib" id="b1"></span><span class="ib" id="b2"></span><span class="ib" id="b3"></span><span class="ib" id="b4"></span>
+   </span>
+  </div>
+  <div class="tip" style="left:150px;top:40px">Flip horizontally · Shift+H</div>
+  <div class="canvas"><div class="art">  ><(((º>   <div class="sel" style="left:30px;top:8px;width:67px;height:21px"></div></div></div>
+ </div>
+</div>
+
+<div>
+ <p class="cap"><b>C. Après « retourner » (Shift+H).</b> Appliqué tout de suite, Ctrl+Z annule. Les caractères suivent : <b>&gt;</b> devient <b>&lt;</b>, <b>(</b> devient <b>)</b>. Le « º » n'a pas de miroir : il reste tel quel.</p>
+ <div class="shot">
+  <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span>
+   <span class="new">
+    <span class="ib" id="c1"></span><span class="ib" id="c2"></span><span class="ib" id="c3"></span><span class="ib" id="c4"></span>
+   </span>
+  </div>
+  <div class="canvas"><div class="art">  <º)))><   <div class="sel" style="left:30px;top:8px;width:67px;height:21px"></div></div></div>
+ </div>
+</div>
+
+<div>
+ <p class="cap"><b>D. Un chat copié dans le Bloc-notes, puis Ctrl+V.</b> Il flotte sous la souris ; ses espaces sont transparents (les étoiles restent visibles). Les quatre boutons marchent aussi sur lui.</p>
+ <div class="shot">
+  <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span>
+   <span class="new">
+    <span class="ib" id="d1"></span><span class="ib" id="d2"></span><span class="ib" id="d3"></span><span class="ib" id="d4"></span>
+   </span>
+   <span class="sep"></span><span class="bt">Apply</span><span class="bt">Cancel</span>
+  </div>
+  <div class="canvas"><div class="art"><span class="star">.   *   .  *  .</span>
+<span class="star">  *</span><span class="cat"> /\_/\ </span><span class="star">  *  .</span>
+<span class="star">. </span><span class="cat">( o.o )</span><span class="star"> .   *</span>
+<span class="star">  .</span><span class="cat"> &gt; ^ &lt;</span><span class="star">  * . </span>
+<span class="star">*   .   *   .  *</span><div class="flt" style="left:32px;top:26px;width:68px;height:56px"></div></div></div>
+ </div>
+</div>
+
+</div>
+<p class="legend">Les quatre boutons, de gauche à droite : retourner gauche-droite (Shift+H), retourner haut-bas (Shift+V), quart de tour à droite (Shift+R), quart de tour à gauche (Shift+L). Ils agissent sur le calque courant de l'image courante.</p>
+<script>
+const I={
+ h:'<svg viewBox="0 0 16 16"><path d="M8 1.5v13" stroke-dasharray="1.6 1.8"/><path d="M6.5 3 1.5 8l5 5z" style="fill:currentColor"/><path d="M9.5 3l5 5-5 5z"/></svg>',
+ v:'<svg viewBox="0 0 16 16"><path d="M1.5 8h13" stroke-dasharray="1.6 1.8"/><path d="M3 6.5 8 1.5l5 5z" style="fill:currentColor"/><path d="M3 9.5l5 5 5-5z"/></svg>',
+ r:'<svg viewBox="0 0 16 16"><path d="M13 8.5A5 5 0 1 1 10.5 4"/><path d="M8.6 1.6 11 4 8.4 6"/></svg>',
+ l:'<svg viewBox="0 0 16 16"><path d="M3 8.5A5 5 0 1 0 5.5 4"/><path d="M7.4 1.6 5 4 7.6 6"/></svg>'};
+for(const p of 'abcd'){['h','v','r','l'].forEach((k,i)=>{document.getElementById(p+(i+1)).innerHTML=I[k]})}
+</script>
+</body></html>
