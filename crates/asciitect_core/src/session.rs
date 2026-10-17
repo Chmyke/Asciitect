@@ -181,6 +181,8 @@ pub struct Session {
     floating: Option<selection::Floating>,
     text_cursor: Option<TextCursor>,
     revision: u64,
+    /// Grows by one each time the frames change, and at each undo or redo.
+    frames_revision: u64,
     external_epoch: u64,
     /// What each view has not seen yet, by `ViewId` number.
     unseen: Vec<Dirty>,
@@ -228,6 +230,7 @@ impl Session {
             floating: None,
             text_cursor: None,
             revision: 0,
+            frames_revision: 0,
             external_epoch: 0,
             unseen: vec![Dirty::All],
         }
@@ -249,6 +252,13 @@ impl Session {
     /// Grows by one each time the document changes.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Grows by one each time the frames change (one added, removed or moved, a duration), and
+    /// at each undo or redo, whatever it takes back: what refers to frames by their place holds
+    /// as long as this does not move. Drawing, layers and colors leave it alone.
+    pub fn frames_revision(&self) -> u64 {
+        self.frames_revision
     }
 
     /// The current document state, to compare with the state last saved.
@@ -447,6 +457,9 @@ impl Session {
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty, previous);
+        if self.history.state_id() != previous {
+            self.frames_revision += 1;
+        }
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
@@ -473,6 +486,9 @@ impl Session {
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty, previous);
+        if self.history.state_id() != previous {
+            self.frames_revision += 1;
+        }
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
@@ -625,7 +641,18 @@ impl Session {
     /// Applies an edit into the undo step that is open, if any.
     fn record(&mut self, op: Op) {
         let previous = self.history.state_id();
+        let frames = matches!(
+            op,
+            Op::Timeline(
+                crate::TimelineEdit::Frame { .. }
+                    | crate::TimelineEdit::MoveFrame { .. }
+                    | crate::TimelineEdit::Duration { .. }
+            )
+        );
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
+            if frames && self.history.state_id() != previous {
+                self.frames_revision += 1;
+            }
             self.changed(dirty, previous);
         }
     }

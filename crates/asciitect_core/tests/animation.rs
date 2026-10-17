@@ -496,3 +496,25 @@ fn a_layer_changes_its_flags_without_becoming_current() {
     s.undo();
     assert!(s.doc().layers()[0].visible);
 }
+
+#[test]
+fn the_frames_revision_moves_with_the_frames_and_at_each_undo_only() {
+    let mut s = marked(3);
+    let start = s.frames_revision();
+    let mut bottom = s.doc().layers()[0].clone();
+    bottom.visible = false;
+    s.update_layer_at(0, bottom);
+    s.insert_layer();
+    assert_eq!(s.frames_revision(), start, "layers leave the frames alone");
+    s.move_frames(0..=0, 2);
+    let moved = s.frames_revision();
+    assert!(moved > start);
+    s.set_frames_duration(0..=1, 250);
+    let timed = s.frames_revision();
+    assert!(timed > moved);
+    s.undo();
+    let undone = s.frames_revision();
+    assert!(undone > timed, "an undo may change the frames");
+    s.redo();
+    assert!(s.frames_revision() > undone);
+}

@@ -507,8 +507,18 @@ fn ten_layers_move_nothing() {
 fn renaming_a_layer_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);
+        let name = window.get_by_role_and_label(Role::Button, "Layer 1").rect();
         let found = change_moves(&mut window, open_layer_name);
         assert_still(&found);
+        let field = window
+            .get_by(|node| {
+                node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+            })
+            .rect();
+        assert!(
+            name.expand(0.5).contains_rect(field),
+            "the field {field:?} stays in the place of the name {name:?}"
+        );
         let found = change_moves(&mut window, |window| {
             type_layer_name(window, "The far mountains behind the clouds")
         });
@@ -1007,10 +1017,12 @@ fn a_drag_in_progress_moves_nothing() {
 
 #[test]
 fn hovering_the_timeline_moves_nothing() {
-    let mut window = three_by_three(USUAL_SIZE);
-    window.get_by_label("Animation").click();
-    window.run();
-    assert_still(&hover_moves(&mut window));
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        window.get_by_label("Animation").click();
+        window.run();
+        assert_still(&hover_moves(&mut window));
+    }
 }
 
 #[test]

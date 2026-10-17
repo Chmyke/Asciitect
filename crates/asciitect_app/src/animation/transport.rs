@@ -53,7 +53,7 @@ pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<
     let session = &editor.session;
     panel.selection.frames(
         session.frame(),
-        session.revision(),
+        session.frames_revision(),
         session.doc().frames().len(),
     )
 }
@@ -214,9 +214,11 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     }
     if response.changed() {
         panel.playback.stop();
-        let before = editor.session.revision();
+        let before = editor.session.frames_revision();
         editor.session.set_frames_duration(picked, ms);
-        panel.selection.carry(before, editor.session.revision());
+        panel
+            .selection
+            .carry(before, editor.session.frames_revision());
     }
     if response.drag_stopped() || response.lost_focus() {
         editor.session.finish_duration_edit();
@@ -313,7 +315,7 @@ pub(super) fn duplicate_frames(editor: &mut Editor, panel: &mut AnimationPanel) 
     panel.selection.set(
         first..=first + (end - start),
         first,
-        editor.session.revision(),
+        editor.session.frames_revision(),
     );
 }
 
@@ -341,9 +343,11 @@ pub(super) fn move_frames(editor: &mut Editor, panel: &mut AnimationPanel, right
     panel.playback.stop();
     editor.session.move_frames(picked, to);
     let session = &editor.session;
-    panel
-        .selection
-        .set(to..=to + (end - start), session.frame(), session.revision());
+    panel.selection.set(
+        to..=to + (end - start),
+        session.frame(),
+        session.frames_revision(),
+    );
 }
 
 #[cfg(test)]

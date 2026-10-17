@@ -42,25 +42,97 @@ fn animation_and_typographer_share_the_right_panel() {
 #[test]
 fn the_name_field_never_renames_another_layer() {
     let mut w = window();
-    w.get_by_label("Add layer").click();
-    w.run();
-    double_click(&mut w, "Layer 2");
-    // The bottom layer's eye, while the top layer's name is being typed.
-    w.get_by_label("Layer 1 visible").click();
-    w.run();
-    send(&mut w, [Event::Text("X".into())]);
-    w.key_press(Key::Enter);
-    w.run();
-    assert_eq!(w.state().editor.session.doc().layers()[0].name, "Layer 1");
+    press(&mut w, "Add layer");
+    press(&mut w, "Move layer down");
     double_click(&mut w, "Layer 2");
     w.key_press_modifiers(Modifiers::COMMAND, Key::A);
     send(&mut w, [Event::Text("X".into())]);
+    // The move undone: the place of the field now holds the other layer.
     w.state_mut().editor.session.undo();
     w.run();
     w.key_press(Key::Enter);
     w.run();
     let doc = w.state().editor.session.doc();
     assert!(doc.layers().iter().all(|layer| layer.name != "X"));
+}
+
+#[test]
+fn a_click_elsewhere_keeps_the_typed_name() {
+    for elsewhere in ["a cel", "the canvas", "Add frame"] {
+        let mut w = window();
+        double_click(&mut w, "Layer 1");
+        w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        send(&mut w, [Event::Text("Sky".into())]);
+        match elsewhere {
+            "a cel" => press(&mut w, "Layer 1, frame 1"),
+            "the canvas" => click(&mut w, 2, 2),
+            label => press(&mut w, label),
+        }
+        let name = &w.state().editor.session.doc().layers()[0].name;
+        assert_eq!(name, "Sky", "after a click on {elsewhere}");
+    }
+}
+
+#[test]
+fn picked_frames_hold_through_other_edits() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    pick(&mut w, 2, 5);
+    press(&mut w, "Layer 1 visible");
+    assert_eq!(picked(&w), 1..=4, "hiding a layer");
+    press(&mut w, "Layer 1 visible");
+    click(&mut w, 2, 2);
+    assert_eq!(picked(&w), 1..=4, "drawing on the canvas");
+    w.state_mut().editor.session.undo();
+    w.run();
+    assert_eq!(picked(&w), frame(&w)..=frame(&w), "an undo");
+}
+
+#[test]
+fn a_click_in_the_empty_corner_reaches_nothing_under_it() {
+    let mut w = window();
+    for _ in 1..100 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    press(&mut w, "Last frame");
+    let icon = w.get_by_label("Move layer down").rect();
+    let empty = pos2(icon.right() + 20.0, icon.center().y);
+    send(
+        &mut w,
+        [
+            Event::PointerMoved(empty),
+            button(empty, PointerButton::Primary, true),
+            button(empty, PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(frame(&w), 99);
+}
+
+#[test]
+fn an_undo_during_a_drag_drops_nothing() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    let from = w.get_by_label("Layer 2").rect().center();
+    let to = w.get_by_label("Layer 1").rect().center() + vec2(0.0, 10.0);
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=6 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 6.0),
+        ));
+    }
+    send(&mut w, events);
+    w.state_mut().editor.session.undo();
+    w.run();
+    let before = w.state().editor.session.doc().clone();
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(w.state().editor.session.doc(), &before);
 }
 
 /// Two clicks in a row on the widget named `label`, one frame each: a double-click.
@@ -179,7 +251,7 @@ fn shift_click_selects_frames_in_a_row() {
         let session = &w.state().editor.session;
         w.state().panels.animation.selection.frames(
             session.frame(),
-            session.revision(),
+            session.frames_revision(),
             session.doc().frames().len(),
         )
     };
@@ -212,7 +284,7 @@ fn undo_after_a_group_action_leaves_a_single_valid_frame() {
     assert_eq!(
         w.state().panels.animation.selection.frames(
             current,
-            session.revision(),
+            session.frames_revision(),
             session.doc().frames().len()
         ),
         current..=current
@@ -353,7 +425,7 @@ fn picked(w: &Window) -> std::ops::RangeInclusive<usize> {
     let session = &w.state().editor.session;
     w.state().panels.animation.selection.frames(
         session.frame(),
-        session.revision(),
+        session.frames_revision(),
         session.doc().frames().len(),
     )
 }

@@ -52,11 +52,19 @@ const EDGE: f32 = 24.0;
 /// How far the grid scrolls at each frame of the screen while a drag is at its edge.
 const EDGE_STEP: f32 = 8.0;
 
-/// Frames being dragged by their numbers: one, or the run they belong to.
-struct FrameDrag(RangeInclusive<usize>);
+/// Frames being dragged by their numbers: one, or the run they belong to, and the drawing's
+/// revision when the drag started: a drag outlived by a change to the drawing (an undo) lands
+/// nowhere.
+struct FrameDrag {
+    frames: RangeInclusive<usize>,
+    revision: u64,
+}
 
-/// A layer being dragged by its name.
-struct LayerDrag(usize);
+/// A layer being dragged by its name, with the drawing's revision as for `FrameDrag`.
+struct LayerDrag {
+    layer: usize,
+    revision: u64,
+}
 
 /// What the grid keeps from one frame of the screen to the next.
 #[derive(Default)]
@@ -73,10 +81,10 @@ pub struct GridState {
 /// A layer's name being typed, in place of its name.
 struct Rename {
     layer: usize,
-    /// The drawing's revision and layer count when the field opened: any change to the
-    /// drawing closes the field, so a name never lands on another layer.
-    revision: u64,
+    /// The layer count and the layer's name when the field opened: a change of either (an
+    /// undo, a layer moved) closes the field, so a name never lands on another layer.
     layers: usize,
+    original: String,
     name: String,
     /// Whether the field has been given the keyboard yet.
     focused: bool,
@@ -162,11 +170,12 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     let session = &editor.session;
     let frames = session.doc().frames().len();
     let layers = session.doc().layers().len();
-    if panel.grid.rename.as_ref().is_some_and(|rename| {
-        rename.layer != session.layer()
-            || rename.revision != session.revision()
-            || rename.layers != layers
-    }) {
+    if panel
+        .grid
+        .rename
+        .as_ref()
+        .is_some_and(|rename| !rename.holds(session.doc().layers()))
+    {
         panel.grid.rename = None;
     }
     let column = column_width(ui);
@@ -241,7 +250,7 @@ fn picked(editor: &Editor, selection: &FrameSelection) -> std::ops::RangeInclusi
     let session = &editor.session;
     selection.frames(
         session.frame(),
-        session.revision(),
+        session.frames_revision(),
         session.doc().frames().len(),
     )
 }
@@ -320,7 +329,7 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
             }
             if response.clicked() {
                 panel.playback.stop();
-                panel.grid.rename = None;
+                commit_rename(editor, panel);
                 panel.selection = FrameSelection::single();
                 editor.session.set_layer(layer);
                 editor.session.set_frame(f);
@@ -336,6 +345,7 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
     for row in place.rows() {
         let layer = place.layers - 1 - row;
         let rect = place.name(row);
+        cover(ui, rect, Id::new(("timeline-row-cover", row)));
         let session = &editor.session;
         let current = session.layer() == layer;
         let properties = session.doc().layers()[layer].clone();
@@ -493,11 +503,12 @@ fn layer_name(
         open_rename(editor, panel, layer);
     } else if response.clicked() || response.drag_started() || response.secondary_clicked() {
         panel.playback.stop();
-        panel.grid.rename = None;
+        commit_rename(editor, panel);
         editor.session.set_layer(layer);
     }
     if response.drag_started() {
-        DragAndDrop::set_payload(ui.ctx(), LayerDrag(layer));
+        let revision = editor.session.revision();
+        DragAndDrop::set_payload(ui.ctx(), LayerDrag { layer, revision });
     }
     response.context_menu(|ui| layer_menu(ui, editor, panel));
 }
@@ -505,13 +516,37 @@ fn layer_name(
 /// Opens the name field of `layer` where its name is.
 fn open_rename(editor: &Editor, panel: &mut AnimationPanel, layer: usize) {
     let session = &editor.session;
+    let name = session.doc().layers()[layer].name.clone();
     panel.grid.rename = Some(Rename {
         layer,
-        revision: session.revision(),
         layers: session.doc().layers().len(),
-        name: session.doc().layers()[layer].name.clone(),
+        original: name.clone(),
+        name,
         focused: false,
     });
+}
+
+impl Rename {
+    /// Whether the layer the field opened for is still where it was.
+    fn holds(&self, layers: &[asciitect_core::Layer]) -> bool {
+        layers.len() == self.layers && layers[self.layer].name == self.original
+    }
+}
+
+/// Keeps the name typed in the open field, if any, and closes it: a click elsewhere validates
+/// what was typed. An empty name, or a field whose layer is no longer there, changes nothing.
+fn commit_rename(editor: &mut Editor, panel: &mut AnimationPanel) {
+    let Some(rename) = panel.grid.rename.take() else {
+        return;
+    };
+    let layers = editor.session.doc().layers();
+    let name = rename.name.trim();
+    if name.is_empty() || !rename.holds(layers) {
+        return;
+    }
+    let mut layer = layers[rename.layer].clone();
+    layer.name = name.to_owned();
+    editor.session.update_layer_at(rename.layer, layer);
 }
 
 /// The field a layer's name is typed in, where the name was. Enter or a click elsewhere keeps
@@ -532,15 +567,12 @@ fn name_field(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, rect
     if !response.lost_focus() {
         return;
     }
-    let rename = panel.grid.rename.take().expect("the field is open");
-    let name = rename.name.trim();
-    if ui.input(|i| i.key_pressed(Key::Escape)) || name.is_empty() {
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        panel.grid.rename = None;
         return;
     }
-    let mut layer = editor.session.doc().layers()[rename.layer].clone();
-    layer.name = name.to_owned();
     panel.playback.stop();
-    editor.session.update_layer_at(rename.layer, layer);
+    commit_rename(editor, panel);
 }
 
 fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
@@ -599,12 +631,12 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         let response = response.on_hover_text(format!("{name} · {ms} ms"));
         if response.clicked() {
             panel.playback.stop();
-            panel.grid.rename = None;
+            commit_rename(editor, panel);
             let session = &mut editor.session;
             if ui.input(|i| i.modifiers.shift) {
                 panel
                     .selection
-                    .extend(session.frame(), f, session.revision());
+                    .extend(session.frame(), f, session.frames_revision());
             } else {
                 panel.selection = FrameSelection::single();
             }
@@ -612,7 +644,7 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         }
         if (response.drag_started() || response.secondary_clicked()) && !picked.contains(&f) {
             panel.playback.stop();
-            panel.grid.rename = None;
+            commit_rename(editor, panel);
             panel.selection = FrameSelection::single();
             editor.session.set_frame(f);
         }
@@ -622,7 +654,8 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             } else {
                 f..=f
             };
-            DragAndDrop::set_payload(ui.ctx(), FrameDrag(frames));
+            let revision = editor.session.revision();
+            DragAndDrop::set_payload(ui.ctx(), FrameDrag { frames, revision });
         }
         response.context_menu(|ui| frame_menu(ui, editor, panel));
     }
@@ -636,6 +669,7 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
 /// The corner above the names: the actions on layers.
 fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     let rect = place.corner();
+    cover(ui, rect, Id::new("timeline-corner-cover"));
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, theme::BG);
     painter.hline(
@@ -713,6 +747,14 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
     );
 }
 
+/// Takes the clicks and drags over `rect`, a part held in place over the scrolled cels, so its
+/// empty parts reach nothing hidden under it; the widgets drawn on it after come first.
+/// The frame numbers need none: what lies under them is cels of the same columns, behind
+/// numbers that take the clicks.
+fn cover(ui: &Ui, rect: Rect, id: Id) {
+    ui.interact(rect, id, Sense::click_and_drag());
+}
+
 /// The thin accent around what the pointer is over; it changes no size.
 fn hover_outline(ui: &Ui, rect: Rect) {
     ui.painter().rect_stroke(
@@ -734,7 +776,7 @@ enum LayerAction {
 
 fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
     panel.playback.stop();
-    panel.grid.rename = None;
+    commit_rename(editor, panel);
     let session = &mut editor.session;
     let layer = session.layer();
     match action {
@@ -829,7 +871,11 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         .layer_painter(LayerId::new(Order::Foreground, Id::new("timeline-drop")))
         .with_clip_rect(view);
     let line = Stroke::new(2.0, theme::BLUE);
+    let revision = editor.session.revision();
     if let Some(drag) = DragAndDrop::payload::<FrameDrag>(&ctx) {
+        if drag.revision != revision {
+            return;
+        }
         let cels = Rect::from_x_y_ranges(view.left() + NAMES_WIDTH..=view.right(), view.y_range());
         if !cels.contains(pointer) {
             return;
@@ -841,9 +887,12 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         let x = place.origin.x + NAMES_WIDTH + gap * place.column;
         painter.vline(x, view.y_range(), line);
         if released {
-            drop_frames(editor, panel, drag.0.clone(), gap as usize);
+            drop_frames(editor, panel, drag.frames.clone(), gap as usize);
         }
     } else if let Some(drag) = DragAndDrop::payload::<LayerDrag>(&ctx) {
+        if drag.revision != revision {
+            return;
+        }
         let rows =
             Rect::from_x_y_ranges(view.x_range(), view.top() + HEADER_HEIGHT..=view.bottom());
         if !rows.contains(pointer) {
@@ -856,7 +905,7 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         let y = place.origin.y + HEADER_HEIGHT + gap * ROW_HEIGHT;
         painter.hline(view.x_range(), y, line);
         if released {
-            drop_layer(editor, panel, drag.0, place.layers, gap as usize);
+            drop_layer(editor, panel, drag.layer, place.layers, gap as usize);
         }
     }
 }
@@ -895,9 +944,11 @@ fn drop_frames(
     editor.session.move_frames(frames, to);
     let session = &editor.session;
     if length > 1 {
-        panel
-            .selection
-            .set(to..=to + length - 1, session.frame(), session.revision());
+        panel.selection.set(
+            to..=to + length - 1,
+            session.frame(),
+            session.frames_revision(),
+        );
     } else {
         panel.selection = FrameSelection::single();
     }
@@ -918,7 +969,7 @@ fn drop_layer(
     }
     let landing = if gap > row { gap - 1 } else { gap };
     panel.playback.stop();
-    panel.grid.rename = None;
+    commit_rename(editor, panel);
     editor.session.set_layer(layer);
     editor.session.move_layer(layers - 1 - landing);
 }

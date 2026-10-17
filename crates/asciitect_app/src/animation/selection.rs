@@ -3,8 +3,9 @@ use std::ops::RangeInclusive;
 
 /// A run of frames in a row, or none: then the timeline acts on the current frame alone. The
 /// run is not part of the drawing; it holds only while the current frame is the one it ended
-/// on and the drawing has not changed since, so going to another frame, an undo or any edit
-/// from elsewhere brings the timeline back to one frame.
+/// on and the frames have not changed since (`Session::frames_revision`), so going to another
+/// frame, an undo, or a change of the frames from elsewhere brings the timeline back to one
+/// frame. Drawing, layers and colors leave it alone.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameSelection {
     run: Option<Run>,
@@ -17,7 +18,7 @@ struct Run {
     frames: RangeInclusive<usize>,
     /// The current frame when the run was made.
     focus: usize,
-    /// The drawing's revision when the run was made.
+    /// The frames revision when the run was made.
     revision: u64,
 }
 
@@ -47,7 +48,7 @@ impl FrameSelection {
     /// click then extends from the end of the run farther from it.
     pub fn set(&mut self, frames: RangeInclusive<usize>, focus: usize, revision: u64) {
         let (start, end) = (*frames.start(), *frames.end());
-        let anchor = if focus - start >= end - focus {
+        let anchor = if focus.saturating_sub(start) >= end.saturating_sub(focus) {
             start
         } else {
             end
