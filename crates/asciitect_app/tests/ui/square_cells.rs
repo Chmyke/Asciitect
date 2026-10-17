@@ -4,7 +4,7 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::resize::{ALREADY_SQUARE, APPLY, SQUARE_CELLS, size_label};
+use asciitect_app::resize::{ALREADY_SQUARE, APPLY, BORDER_HINT, SQUARE_CELLS, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
 use eframe::egui::accesskit::{Role, Toggled};
@@ -304,8 +304,80 @@ fn a_square_drawing_with_a_square_font_can_be_unchecked() {
     window.get_by_label(ALREADY_SQUARE);
     click_square_cells(&mut window);
     assert!(!square_cells_checked(&window));
+    assert!(
+        !square_cells_disabled(&window),
+        "the drawing is still square: the box can be checked again"
+    );
+    click_square_cells(&mut window);
+    assert!(square_cells_checked(&window));
+    let before = window.state().editor.session.state_id();
+    press(&mut window, APPLY);
+    assert_eq!(shape(&window), CellShape::Square);
+    assert_eq!(
+        window.state().editor.session.state_id(),
+        before,
+        "nothing changed, so nothing was recorded"
+    );
+
+    open_panel(&mut window);
+    click_square_cells(&mut window);
     press(&mut window, APPLY);
     assert_eq!(shape(&window), CellShape::Native);
+}
+
+/// The width of the sentence under the fields, once the grey line `line` is seen to stay inside
+/// it. The panel is as wide as that sentence rounded up to a whole point, hence the point of
+/// leeway.
+fn hint_width_with_line_inside(window: &Window, line: &str) -> f32 {
+    let hint = window.get_by_label(BORDER_HINT).rect();
+    let line = window.get_by_label(line).rect();
+    assert!(
+        line.right() <= hint.right() + 1.0,
+        "the grey line ends at {}, past the hint at {}",
+        line.right(),
+        hint.right()
+    );
+    hint.width()
+}
+
+#[test]
+fn the_panel_keeps_one_width_whatever_the_box_and_the_drawing() {
+    let native_line = "Each cell: 8 × 16 pixels";
+    let square_line = "Each cell: 16 × 16 pixels (glyphs stay 8 × 16, centered)";
+    let mut window = tall();
+    open_panel(&mut window);
+    let native = hint_width_with_line_inside(&window, native_line);
+    click_square_cells(&mut window);
+    let checked = hint_width_with_line_inside(&window, square_line);
+    assert!(
+        (native - checked).abs() < 0.01,
+        "checking moved the width from {native} to {checked}"
+    );
+    // A drawing that is square when the panel opens gets the same width.
+    let mut window = tall_square();
+    open_panel(&mut window);
+    let at_open = hint_width_with_line_inside(&window, square_line);
+    assert!(
+        (native - at_open).abs() < 0.01,
+        "a square drawing opens the panel at {at_open}, not {native}"
+    );
+}
+
+#[test]
+fn enter_on_the_focused_box_toggles_it_and_applies_nothing() {
+    let mut window = tall();
+    open_panel(&mut window);
+    window.get_by_label(SQUARE_CELLS).focus();
+    window.run();
+    window.key_press(Key::Space);
+    window.run();
+    assert!(square_cells_checked(&window), "Space checked the box");
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(window.state().panels.resize.open, "Enter did not apply");
+    assert!(!square_cells_checked(&window), "Enter toggled the box");
+    assert_eq!(shape(&window), CellShape::Native);
+    assert!(!window.state().editor.session.can_undo());
 }
 
 #[test]

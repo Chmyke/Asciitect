@@ -4,7 +4,7 @@
 use asciitect_core::{Align, Anchor, CellGeometry, CellShape, MAX_CANVAS};
 use eframe::egui::{
     Checkbox, CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect,
-    Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Response, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::dialogs::number;
@@ -19,6 +19,9 @@ pub const SQUARE_CELLS: &str = "Square cells";
 
 /// What the line under the Square cells box says when the font's cells are square already.
 pub const ALREADY_SQUARE: &str = "Your font's cells are already square";
+
+/// The sentence under the size panel's fields; its width is the panel's width.
+pub const BORDER_HINT: &str = "Drag a canvas border to resize one side.";
 
 /// What hovering the Square cells box says.
 const SQUARE_CELLS_TIP: &str = "Widen or heighten each cell to a square; glyphs keep their size";
@@ -205,14 +208,25 @@ fn shape_of(checked: bool) -> CellShape {
     }
 }
 
-/// The Square cells box, and under it the size of a cell once it is as checked. The box is
-/// greyed where it could change nothing: the font's cells are square and the box is not checked.
-/// `glyph` is the width and height of the font's glyphs, in pixels.
-fn square_cells(ui: &mut Ui, checked: &mut bool, glyph: (u32, u32)) {
-    let enabled = glyph.0 != glyph.1 || *checked;
-    ui.add_enabled(enabled, Checkbox::new(checked, SQUARE_CELLS))
+/// Pins the width of the size panel to that of its hint, so that it is the same whatever the box
+/// says: the grey line, which can be longer, wraps inside it.
+fn pin_width(ui: &mut Ui) {
+    let font = TextStyle::Body.resolve(ui.style());
+    let hint = ui
+        .painter()
+        .layout_no_wrap(BORDER_HINT.to_owned(), font, theme::TEXT);
+    ui.set_max_width(hint.size().x.ceil());
+}
+
+/// The Square cells box, and under it the size of a cell once it is as checked. `enabled` is
+/// false where the box could not change anything: the font's cells are square and the drawing's
+/// are not. `glyph` is the width and height of the font's glyphs, in pixels. Returns the box.
+fn square_cells(ui: &mut Ui, checked: &mut bool, enabled: bool, glyph: (u32, u32)) -> Response {
+    let square_cells = ui
+        .add_enabled(enabled, Checkbox::new(checked, SQUARE_CELLS))
         .on_hover_text(SQUARE_CELLS_TIP);
     ui.weak(cell_line(glyph.0, glyph.1, shape_of(*checked)));
+    square_cells
 }
 
 /// The button showing the canvas size; a click opens or closes the panel under it.
@@ -221,6 +235,8 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let doc = editor.session.doc();
     let (cols, rows) = (doc.cols(), doc.rows());
     let glyph = (doc.font.cell_w(), doc.font.cell_h());
+    // Keyed on the drawing, not on the box: a square drawing can always go back to native.
+    let can_change_shape = glyph.0 != glyph.1 || doc.cell_shape() == CellShape::Square;
     let button = ui
         .button(size_label(cols, rows))
         .on_hover_text("Canvas size");
@@ -237,12 +253,15 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         .open_bool(&mut panel.open)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
+            pin_width(ui);
             number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
             number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
-            square_cells(ui, &mut panel.square, glyph);
-            ui.weak("Drag a canvas border to resize one side.");
-            // The Enter that opened the panel is not an Apply.
-            let enter = !just_opened && ui.input(|i| i.key_pressed(Key::Enter));
+            let square_cells = square_cells(ui, &mut panel.square, can_change_shape, glyph);
+            ui.weak(BORDER_HINT);
+            // The Enter that opened the panel is not an Apply, and on the box it only toggles it.
+            let enter = !just_opened
+                && !square_cells.has_focus()
+                && ui.input(|i| i.key_pressed(Key::Enter));
             ui.button(APPLY).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);
