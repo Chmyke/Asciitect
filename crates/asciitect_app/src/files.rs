@@ -271,14 +271,19 @@ impl Editor {
         save_bytes_atomic(path, bytes).map_err(|error| about(path, error))
     }
 
-    /// Refuses an export at `path` that would write over a project, this one or another: said
-    /// before a long export starts, and checked again when it is written.
-    pub fn may_export_to(&self, path: &Path) -> Result<(), String> {
-        let is_project = asciitect_io::is_project_path(path);
+    /// Whether `path` is a project: any file named like one, and the file this document is
+    /// open from, whatever its name.
+    pub fn is_project_file(&self, path: &Path) -> bool {
         let is_current = self.path.as_ref().is_some_and(|project| {
             matches!((path.canonicalize(), project.canonicalize()), (Ok(a), Ok(b)) if a == b)
         });
-        if is_project || is_current {
+        asciitect_io::is_project_path(path) || is_current
+    }
+
+    /// Refuses an export at `path` that would write over a project, this one or another: said
+    /// before a long export starts, and checked again when it is written.
+    pub fn may_export_to(&self, path: &Path) -> Result<(), String> {
+        if self.is_project_file(path) {
             return Err(about(path, "refusing to overwrite a project"));
         }
         Ok(())
@@ -293,8 +298,7 @@ impl Editor {
     pub fn open(path: &Path) -> Result<Editor, String> {
         let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;
         let mut editor = Editor::from_text(&path.display().to_string(), &text)?;
-        editor.mark_saved(path.to_owned());
-        editor.disk = Some(DiskStamp::of(path, text.as_bytes()));
+        editor.mark_saved_from_disk(path.to_owned(), DiskStamp::of(path, text.as_bytes()));
         Ok(editor)
     }
 
@@ -302,19 +306,8 @@ impl Editor {
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         let text = self.project_text();
         save_atomic(path, &text).map_err(|e| about(path, e))?;
-        self.mark_saved(path.to_owned());
-        self.disk = Some(DiskStamp::of(path, text.as_bytes()));
+        self.mark_saved_from_disk(path.to_owned(), DiskStamp::of(path, text.as_bytes()));
         Ok(())
-    }
-
-    /// Whether another program changed the document's file since it was opened or saved here.
-    /// A document that has no file, or whose file is not known to have been read or written by
-    /// this window, has nothing to compare: it is not changed.
-    pub fn changed_on_disk(&self) -> bool {
-        match (&self.path, &self.disk) {
-            (Some(path), Some(stamp)) => stamp.changed(path),
-            _ => false,
-        }
     }
 
     /// Saves the text shown by the export preview.
@@ -352,6 +345,56 @@ mod tests {
         assert_eq!(opened.session.doc(), editor.session.doc());
         assert_eq!(opened.path.as_deref(), Some(path.as_path()));
         assert!(!opened.is_modified());
+    }
+
+    /// Changes the file as another program would: other bytes, and a modification time ten
+    /// seconds on, so that no clock granularity can hide it.
+    fn change_from_outside(path: &Path) {
+        let before = std::fs::metadata(path).unwrap().modified().unwrap();
+        std::fs::write(path, "written by someone else").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(before + std::time::Duration::from_secs(10))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_project_opened_from_its_file_sees_another_program_s_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        Editor::blank(5, 3).unwrap().save(&path).unwrap();
+        let editor = Editor::open(&path).unwrap();
+        assert!(!editor.changed_on_disk(), "nothing happened to the file");
+        change_from_outside(&path);
+        assert!(editor.changed_on_disk());
+    }
+
+    #[test]
+    fn a_project_saved_to_its_file_sees_another_program_s_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        let mut editor = Editor::blank(5, 3).unwrap();
+        editor.save(&path).unwrap();
+        assert!(!editor.changed_on_disk(), "nothing happened to the file");
+        change_from_outside(&path);
+        assert!(editor.changed_on_disk());
+    }
+
+    #[test]
+    fn a_stamp_goes_with_the_file_it_was_taken_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        let other = dir.path().join("other.asciitect");
+        Editor::blank(5, 3).unwrap().save(&path).unwrap();
+        std::fs::write(&other, "not what art.asciitect held").unwrap();
+        let mut editor = Editor::open(&path).unwrap();
+        editor.mark_saved(other);
+        assert!(
+            !editor.changed_on_disk(),
+            "the other file was neither read nor written by the window"
+        );
     }
 
     #[test]

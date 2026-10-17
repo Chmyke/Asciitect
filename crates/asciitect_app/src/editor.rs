@@ -49,9 +49,10 @@ pub struct Editor {
     /// The file the document was opened from or last saved to.
     pub path: Option<PathBuf>,
     /// What that file looked like when this window read or wrote it, to tell whether another
-    /// program changed it since. `None` when the window did not read or write it.
+    /// program changed it since. `None` when the window did not read or write it; only
+    /// `mark_saved_from_disk` sets it, so that it always goes with the path it is about.
     #[cfg(not(target_arch = "wasm32"))]
-    pub disk: Option<DiskStamp>,
+    disk: Option<DiskStamp>,
     /// The document state last saved; `None` if it has never been saved.
     saved_state: Option<StateId>,
     /// The cell under the pointer while it is over the canvas.
@@ -116,7 +117,8 @@ impl Editor {
     }
 
     /// Records that the document now matches the file at `path`. What the file looked like is
-    /// not known: whoever read or wrote it says so (see `Editor::open`).
+    /// not known, so a change by another program is not seen; whoever read or wrote the file
+    /// says what it looked like with `mark_saved_from_disk`.
     pub fn mark_saved(&mut self, path: PathBuf) {
         self.session.finish_glyph_stroke();
         self.session.finish_palette_edit();
@@ -126,6 +128,25 @@ impl Editor {
             self.disk = None;
         }
         self.saved_state = Some(self.session.state_id());
+    }
+
+    /// Records that the document now matches the file at `path`, which looked as `disk` says
+    /// when this window read or wrote it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn mark_saved_from_disk(&mut self, path: PathBuf, disk: DiskStamp) {
+        self.mark_saved(path);
+        self.disk = Some(disk);
+    }
+
+    /// Whether another program changed the document's file since this window read or wrote it.
+    /// A document that has no file, or whose file this window did not read or write, has
+    /// nothing to compare: it is not changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn changed_on_disk(&self) -> bool {
+        match (&self.path, &self.disk) {
+            (Some(path), Some(stamp)) => stamp.changed(path),
+            _ => false,
+        }
     }
 
     /// Resizes the canvas as one undo step; `anchor` says which part of the drawing stays.

@@ -80,7 +80,10 @@ impl App {
             return self.act_on(purpose, path);
         };
         let (path, added) = files::with_extension(path, extension);
-        if added && path.exists() {
+        // A file that would be refused is not worth a question: `act_on` says why at once.
+        let refused =
+            !matches!(purpose, Purpose::SaveProject { .. }) && self.editor.is_project_file(&path);
+        if added && path.exists() && !refused {
             // The system's dialog asked about the name the person typed, not about this one.
             self.dialog = Some(Dialog::ReplaceExisting { path, purpose });
         } else {
@@ -124,14 +127,7 @@ impl App {
 
     /// Writes the document's font at `path`, unless that would write over a project.
     fn write_font(&mut self, path: PathBuf) {
-        let project = self
-            .editor
-            .path
-            .as_ref()
-            .and_then(|p| p.canonicalize().ok());
-        if asciitect_io::is_project_path(&path)
-            || project.is_some_and(|p| path.canonicalize().ok().as_ref() == Some(&p))
-        {
+        if self.editor.is_project_file(&path) {
             self.panels
                 .fonts
                 .error("Refusing to overwrite a project with a font.".into());

@@ -893,6 +893,131 @@ fn a_project_opened_step_by_step_knows_its_file() {
 }
 
 #[test]
+fn a_project_opened_at_launch_knows_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("art.asciitect");
+    std::fs::write(
+        &path,
+        write_project(Editor::blank(5, 3).unwrap().session.doc()),
+    )
+    .unwrap();
+    // Untouched since it was read, the file is saved without a question; changed, it asks.
+    for changed in [false, true] {
+        let mut window = window_of(asciitect_app::App::new().with_document(&path));
+        if changed {
+            change_from_outside(&path, b"written by someone else");
+        }
+        ctrl(&mut window, Key::S);
+        assert_eq!(
+            dialog_is(&window, |d| matches!(d, Dialog::ChangedOnDisk { .. })),
+            changed
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"written by someone else");
+}
+
+#[test]
+fn save_as_does_not_ask_about_a_file_changed_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    change_from_outside(&saved, b"written by someone else");
+    let other = dir.path().join("other.asciitect");
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(other.clone()),
+            ..Answers::default()
+        },
+    );
+    window.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
+    window.run();
+    assert!(window.state().dialog.is_none(), "straight to the picker");
+    assert_eq!(&project(&other), window.state().editor.session.doc());
+    assert_eq!(std::fs::read(&saved).unwrap(), b"written by someone else");
+    assert_eq!(window.state().editor.path.as_deref(), Some(other.as_path()));
+}
+
+#[test]
+fn escape_on_a_file_changed_on_disk_cancels_and_drops_what_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("art.asciitect");
+    let mut window = saved_then_drawn_on(dir.path());
+    change_from_outside(&saved, b"written by someone else");
+    assert!(close_button(&mut window), "the request is refused");
+    press(&mut window, "Save changes");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ChangedOnDisk { .. }
+    )));
+    window.key_press(Key::Escape);
+    window.run();
+    window.step();
+    window.step();
+    assert!(window.state().dialog.is_none());
+    assert!(
+        !sent(&window, &ViewportCommand::Close),
+        "the close is given up"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), b"written by someone else");
+    assert!(window.state().editor.is_modified());
+}
+
+#[test]
+fn escape_on_a_file_to_replace_cancels_and_drops_what_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("castle.asciitect");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = window();
+    answer_with(
+        &mut window,
+        Answers {
+            save: Some(dir.path().join("castle")),
+            ..Answers::default()
+        },
+    );
+    click(&mut window, 2, 2);
+    ctrl(&mut window, Key::N);
+    press(&mut window, "Save changes");
+    assert!(dialog_is(&window, |d| matches!(
+        d,
+        Dialog::ReplaceExisting { .. }
+    )));
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(
+        window.state().dialog.is_none(),
+        "no new document is offered"
+    );
+    assert_eq!(std::fs::read(&existing).unwrap(), b"mine");
+    assert!(window.state().editor.is_modified());
+}
+
+#[test]
+fn a_png_that_would_be_refused_is_refused_without_asking_to_replace_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // The open project is called castle.png: a PNG typed as "castle" gets the same name.
+    let project_file = dir.path().join("castle.png");
+    let mut window = window();
+    window.state_mut().editor.save(&project_file).unwrap();
+    let saved = std::fs::read(&project_file).unwrap();
+    answer_with(
+        &mut window,
+        Answers {
+            png: Some(dir.path().join("castle")),
+            ..Answers::default()
+        },
+    );
+    press(&mut window, "Export…");
+    press(&mut window, "Export");
+    match &window.state().dialog {
+        Some(Dialog::Error(message)) => assert!(message.contains("refusing"), "{message}"),
+        _ => panic!("refused at once, with no question"),
+    }
+    assert_eq!(std::fs::read(&project_file).unwrap(), saved);
+}
+
+#[test]
 fn a_name_typed_without_extension_asks_before_replacing() {
     let dir = tempfile::tempdir().unwrap();
     let existing = dir.path().join("castle.asciitect");

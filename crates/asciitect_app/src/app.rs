@@ -399,11 +399,10 @@ impl App {
                 disk,
             } => {
                 let mut editor = Editor::new(*doc);
-                editor.mark_saved(path);
                 #[cfg(not(target_arch = "wasm32"))]
-                {
-                    editor.disk = Some(disk);
-                }
+                editor.mark_saved_from_disk(path, disk);
+                #[cfg(target_arch = "wasm32")]
+                editor.mark_saved(path);
                 self.replace_editor(editor);
             }
         }
