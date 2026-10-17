@@ -40,6 +40,15 @@ pub enum Tool {
     Text,
 }
 
+/// A mouse button that can lead a pointer gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Button {
+    /// Draws with the active tool.
+    Left,
+    /// Draws with the right-click tool.
+    Right,
+}
+
 /// How far the fill reaches, beyond the cells touching the pressed one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FillMode {
@@ -48,6 +57,18 @@ pub struct FillMode {
     /// Fills the matching cells of every frame of the layer too; it counts only with
     /// `everywhere`.
     pub all_frames: bool,
+}
+
+/// The tool settings that follow the person from one drawing to the next: they belong to the
+/// person, not to the document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolSettings {
+    /// The tool of the right button.
+    pub right_tool: Tool,
+    /// The channels the painting tools write.
+    pub mask: Mask,
+    /// How far the fill reaches.
+    pub fill: FillMode,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -95,6 +116,8 @@ impl Gesture {
 }
 
 struct Drag {
+    /// The button that leads the gesture: the other one is ignored until it ends.
+    button: Button,
     /// The tool the gesture started with: a tool change mid-gesture must not re-route it.
     tool: Tool,
     start: (i32, i32),
@@ -176,6 +199,8 @@ pub struct Session {
     history: History,
     /// The active tool; a gesture already started keeps the tool it began with.
     pub tool: Tool,
+    /// The tool of the right button; never `Select` or `Text`.
+    right_tool: Tool,
     /// Colors written here directly lose to a pending free color: use `set_brush_color`.
     pub brush: Brush,
     /// Colors chosen for the brush that are not in the palette yet.
@@ -239,6 +264,7 @@ impl Session {
             doc,
             history: History::new(),
             tool: Tool::Pencil,
+            right_tool: Tool::Eraser,
             brush: Brush {
                 glyph,
                 fg,
@@ -331,32 +357,56 @@ impl Session {
 
     /// Starts a gesture of the active tool at cell (`x`, `y`), which may lie outside the canvas.
     pub fn pointer_down(&mut self, x: i32, y: i32) {
+        self.pointer_down_by(Button::Left, x, y);
+    }
+
+    /// Starts a gesture of `button` at cell (`x`, `y`): the active tool for the left button, the
+    /// right-click tool for the right one. Ignored while the other button leads a gesture, and
+    /// for the right button while pasted cells float.
+    pub fn pointer_down_by(&mut self, button: Button, x: i32, y: i32) {
+        if self
+            .gesture_button()
+            .is_some_and(|leading| leading != button)
+        {
+            return;
+        }
+        let tool = match button {
+            Button::Left => self.tool,
+            Button::Right => {
+                if self.floating.is_some() {
+                    return;
+                }
+                self.end_text();
+                self.right_tool
+            }
+        };
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
-        if self.floating.is_some() && self.tool != Tool::Select {
+        if self.floating.is_some() && tool != Tool::Select {
             self.cancel_selection_gesture();
         }
-        if self.tool == Tool::Fill && !self.can_fill(point) {
+        if tool == Tool::Fill && !self.can_fill(point) {
             return;
         }
         self.finish_palette_edit();
         self.erase_refused = false;
-        // A previous gesture whose release was lost ends here.
+        // A previous gesture of this button whose release was lost ends here.
         self.end_gesture();
-        let moving = self.tool == Tool::Select
+        let moving = tool == Tool::Select
             && (self.floating.is_some()
                 || self
                     .selection
                     .is_some_and(|rect| rect_contains(rect, point)));
         self.begin_gesture(Gesture::Pointer(Drag {
-            tool: self.tool,
+            button,
+            tool,
             start: point,
             last: point,
             moving,
             selection_before: self.selection,
         }));
-        match self.tool {
+        match tool {
             Tool::Pencil => self.stroke_brush(&[point]),
             Tool::Eraser => {
                 self.erase_refused = self.mask.erases_nothing();
@@ -418,8 +468,14 @@ impl Session {
     /// Ends the gesture at cell (`x`, `y`), painting a pending line or rectangle, or finishing a
     /// selection or its move.
     pub fn pointer_up(&mut self, x: i32, y: i32) {
+        self.pointer_up_by(Button::Left, x, y);
+    }
+
+    /// Ends the gesture at cell (`x`, `y`) when `button` leads it; the other button's release is
+    /// ignored.
+    pub fn pointer_up_by(&mut self, button: Button, x: i32, y: i32) {
         let point = clamp(x, y);
-        if self.drag().is_none() {
+        if self.gesture_button() != Some(button) {
             return;
         }
         let Some(Gesture::Pointer(drag)) = self.end_gesture() else {
@@ -475,6 +531,43 @@ impl Session {
     /// and nothing else has happened since: the person is owed an explanation.
     pub fn erased_nothing(&self) -> bool {
         self.erase_refused && self.mask.erases_nothing()
+    }
+
+    /// The button that leads the pointer gesture in progress.
+    pub fn gesture_button(&self) -> Option<Button> {
+        self.drag().map(|drag| drag.button)
+    }
+
+    /// The tool of the right button.
+    pub fn right_tool(&self) -> Tool {
+        self.right_tool
+    }
+
+    /// Makes `tool` the tool of the right button. Returns false, changing nothing, for `Select`
+    /// and `Text`, which need more than one click.
+    pub fn set_right_tool(&mut self, tool: Tool) -> bool {
+        let valid = !matches!(tool, Tool::Select | Tool::Text);
+        if valid {
+            self.right_tool = tool;
+        }
+        valid
+    }
+
+    /// The settings that follow the person from one drawing to the next.
+    pub fn tool_settings(&self) -> ToolSettings {
+        ToolSettings {
+            right_tool: self.right_tool,
+            mask: self.mask,
+            fill: self.fill,
+        }
+    }
+
+    /// Takes over the settings of another drawing; an invalid right-click tool leaves this one's.
+    pub fn adopt_tool_settings(&mut self, settings: ToolSettings) {
+        self.set_right_tool(settings.right_tool);
+        self.mask = settings.mask;
+        self.fill = settings.fill;
+        self.erase_refused = false;
     }
 
     /// The tool of the pointer gesture in progress, which a tool change does not alter.
