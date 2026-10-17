@@ -540,6 +540,17 @@ recommandation 11).
    quand même** : les caractères suivent, les proportions s'étirent, et « Square cells » existe
    pour qui veut des proportions justes. Écarté : quart de tour grisé hors cases carrées.
 
+Après la relecture de la spec (même jour, questions à choix) :
+
+10. **Deux lignes si la fenêtre est étroite.** À 880 px de large, la bande au-dessus du dessin
+    est déjà pleine. Sous environ 1 050 px, elle prend donc **toujours** deux lignes, sélection
+    ou pas. Apply et Cancel restent toujours à leur place, grisés hors collage, pour que rien ne
+    bouge quand une sélection ou un collage apparaît. Écarté : une petite barre qui flotte sur le
+    dessin, contre la sélection.
+11. **Ctrl+Z remet aussi le rectangle de sélection**, et Ctrl+Y le refait. Cela vaut pour les
+    quatre commandes **et pour les flèches**, qui ont déjà ce défaut. Écarté : le rectangle reste
+    où la transformation l'a mis (un deuxième geste prendrait alors la mauvaise zone).
+
 ### 5.3 Buts, non-buts, anti-buts
 
 - **Buts** : retourner gauche-droite, retourner haut-bas, faire un quart de tour à droite ou à
@@ -575,11 +586,18 @@ recommandation 11).
     vider à partir des indices du clip et de `clip.w`. C'est juste tant que le clip n'est ni
     retourné ni pivoté. Il faut vider tout le rectangle `source` : les cases déjà vides ne
     changent rien, puisque `retain` écarte ce qui ne change pas.
+  - Un contenu flottant n'a de `source` que pendant un glissement à la souris : il est posé au
+    relâchement (`session.rs`, `pointer_up`). Un collage qui flotte a donc toujours
+    `source: None`.
 - **Les flèches** (outil Select seulement, `crates/asciitect_app/src/app/keyboard.rs`) :
   - un collage flottant se déplace ;
   - sinon, chaque appui soulève, décale et pose (`move_selection`), une étape par appui.
 
-  C'est le modèle à suivre pour les transformations.
+  C'est le modèle à suivre pour les transformations : un `Floating` provisoire, avec sa
+  `source`, posé aussitôt.
+- **L'historique ne garde pas la sélection.** Annuler un déplacement par les flèches remet les
+  cases, mais le rectangle reste à sa nouvelle place ; seul un redimensionnement du canevas
+  l'efface (`session/resize.rs`).
 - **Copier** : Ctrl+C et Ctrl+X mettent aussi le texte du clip dans le presse-papiers du système
   (`copy_out`, `clipboard_text`). Chaque case donne un caractère : `?` pour un glyphe sans
   caractère, espace pour une case vide.
@@ -587,10 +605,20 @@ recommandation 11).
   - avec l'outil texte et son curseur, le texte est tapé (`paste_text`) ;
   - **sinon le texte est jeté**, et `Action::Paste` recolle le clip interne sous le pointeur,
     sinon au coin de la sélection, sinon en (0, 0) (`crates/asciitect_app/src/app.rs`, `edit`).
-  - egui-winit n'envoie `Event::Paste` que si le presse-papiers contient du texte non vide, et
-    Ctrl+V n'arrive jamais comme une touche.
-  - En ligne, eframe transforme l'événement « paste » de la page en `Event::Paste`, et
-    `shortcuts::belongs_to_page` laisse Ctrl+C, Ctrl+X et Ctrl+V au navigateur.
+  - Sur le bureau, egui-winit n'envoie `Event::Paste` que si le presse-papiers contient du
+    texte non vide, et Ctrl+C, Ctrl+X et Ctrl+V n'y arrivent jamais comme des touches.
+  - **En ligne, chacune arrive deux fois.** eframe envoie d'abord la touche
+    (`eframe-0.36.2/src/web/events.rs`, `on_keydown`), que `Keyboard::resolve` traduit en
+    `Action::Paste`, `Copy` ou `Cut`. Il envoie ensuite l'événement « paste », « copy » ou « cut »
+    de la page (`Event::Paste`, `Copy`, `Cut`). `shortcuts::belongs_to_page` laisse ces touches au
+    navigateur, mais egui les reçoit quand même.
+  - **Défaut existant, à corriger dans ce morceau.** En ligne, Ctrl+X coupe deux fois : le second
+    passage recopie la zone déjà vidée, et ce qui a été coupé est perdu. Avec l'outil texte,
+    Ctrl+V ne tape pas le texte : la touche colle le clip interne et ferme la saisie avant que
+    le texte arrive. Le banc Edge ne l'a jamais vu, puisqu'il n'envoie pas ces touches.
+  - Deux tests existants (`crates/asciitect_app/tests/ui/commands.rs`, vers les lignes 113 et
+    243) copient `#` puis envoient `Event::Paste("x")`. Avec ce morceau, `x` devient un texte
+    venu d'ailleurs : ces tests devront envoyer le texte copié.
 - **Les glyphes** : `Glyph { id, ch: Option<char>, bits }`, et `Font::by_char` donne le glyphe
   d'un caractère.
   - Les identifiants **ne sont pas** des points de code en général : il faut toujours chercher
@@ -625,14 +653,22 @@ Quatre commandes, dans la table des raccourcis :
 
 - **Quand elles agissent.** Il faut une sélection, posée ou collage flottant. Elles agissent
   alors quel que soit l'outil, sauf dans quatre cas : calque verrouillé, animation en lecture,
-  rectangle en train d'être tracé ou déplacé à la souris, saisie de texte en cours (Shift+H y
-  tape « H »). Dans ces cas, et sans sélection, elles sont sans effet et les boutons sont grisés.
+  geste de la souris en cours (un trait, une ligne, un rectangle tracé ou déplacé), saisie de
+  texte en cours (Shift+H y tape « H »). Dans ces cas, et sans sélection, elles sont sans effet
+  et les boutons sont grisés.
 - **Sélection posée.** La commande soulève le contenu du calque courant dans la sélection, le
   transforme et le pose aussitôt, en **une** étape d'annulation.
   - Ce que la sélection laisse devient vide.
   - Les cases vides du bloc transformé sont transparentes, comme pour un déplacement.
   - Ce qui sort du canevas est coupé ; Ctrl+Z le rend.
   - La sélection devient le rectangle posé, coupé au canevas.
+- **Annuler et refaire** (décision 11). L'étape d'annulation garde le rectangle de sélection
+  d'avant et celui d'après : Ctrl+Z remet les cases **et** l'ancien rectangle, Ctrl+Y remet les
+  deux nouveaux. Il en va de même pour toute étape qui pose un contenu soulevé ou collé : un
+  déplacement par les flèches ou à la souris, et la pose d'un collage (Ctrl+Z remet la
+  sélection d'avant le collage). Tracer un nouveau rectangle n'est pas une étape et ne change
+  pas. Les étapes qui ne touchent pas la sélection (un trait de crayon…) la laissent comme elle
+  est.
 - **Collage flottant.** La commande transforme le contenu flottant sans ajouter d'étape
   d'annulation. Il reste flottant, et sa pose reste une seule étape.
 - **Position.**
@@ -654,6 +690,12 @@ Si la réponse est oui aux trois, la case prend ce glyphe. Sinon, elle garde le 
 
 La police à consulter est celle du contenu transformé : celle du document pour une sélection
 posée, celle du clip (glyphes collés en attente compris) pour un collage flottant.
+
+**Seul le glyphe attitré d'un caractère change.** Une police peut avoir deux glyphes pour le même
+caractère : un collage venu d'un autre dessin peut en ajouter un, au dessin différent. `by_char`
+n'en rend qu'un, le premier. Un glyphe ne prend part à la correspondance que s'il est celui que
+`by_char` rend pour son caractère. Les autres restent tels quels. Sans cette règle, retourner deux
+fois remplacerait un `/` de dessin différent par le `/` attitré.
 
 Les tables sont des correspondances de caractères Unicode, indépendantes de la police. Elles
 sont écrites dans le cœur, en fonctions pures.
@@ -750,6 +792,12 @@ qui contient au moins toutes les paires citées dans cette section, est vérifi�
 par exemple `3 characters not in the font: left empty` et `Cut to 1024 × 1024`. Le message
 disparaît quand le collage est posé ou annulé.
 
+**Couper, copier, coller ne passent que par le presse-papiers.** Dans la fenêtre, les actions
+Cut, Copy et Paste ne viennent plus que des événements `Event::Cut`, `Event::Copy` et
+`Event::Paste`. Quand la table des raccourcis les rend à partir d'une touche, ce qui n'arrive
+qu'en ligne, elles sont ignorées. C'est ce qui corrige le défaut de 5.4 : en ligne, Ctrl+X ne
+coupe plus deux fois, et Ctrl+V tape bien le texte dans l'outil texte.
+
 **Cas inchangés.**
 - Avec l'outil texte et son curseur, le texte est tapé (`paste_text`), comme aujourd'hui.
 - Sur un calque verrouillé, rien n'est collé.
@@ -758,22 +806,26 @@ disparaît quand le collage est posé ou annulé.
 ### 5.8 Les boutons
 
 - **Place.** Dans la bande au-dessus du dessin, après Grid et Transparency : un séparateur, puis
-  quatre boutons à icône dans l'ordre de 5.5. Pendant un collage, Apply et Cancel viennent
-  **après** eux.
-  - Si le lot B n'a pas encore fusionné `lot5-sites` quand ce morceau se construit, les boutons
-    vont au bout de la première rangée.
+  quatre boutons à icône dans l'ordre de 5.5, un séparateur, puis Apply et Cancel.
+  - Si `lot5-sites` n'est pas encore dans `main` quand ce morceau se construit, la bande a encore
+    le nom de l'outil en tête et Apply et Cancel sur une seconde rangée qui apparaît pendant un
+    collage. Les quatre boutons vont alors au bout de la première rangée.
   - Le constructeur se remet à jour sur `main` avant la fusion (contrainte de Mickaël), et la
     disposition finale est celle de cette section.
-- **Toujours présents**, grisés quand la commande est sans effet (5.5).
+- **Toujours présents**, grisés quand la commande est sans effet (5.5). **Apply et Cancel aussi**
+  (décision 10) : toujours là, grisés hors collage.
+- **Deux lignes si la fenêtre est étroite** (décision 10). La bande passe à la ligne quand la
+  place manque, sous environ 1 050 px de large, et la seule chose qui en décide est la largeur
+  de la fenêtre : jamais la sélection, le collage ou un survol. À 880 × 560, elle a donc toujours
+  deux lignes ; à 1 280 de large, une seule.
 - **Infobulle** : le nom et la touche, comme les autres boutons d'action (`Flip horizontally ·
   Shift+H`). Un bouton grisé garde la même infobulle.
 - **Icônes** dessinées comme les autres (`crates/asciitect_app/src/icons.rs`) :
   - pour les retournements, deux triangles de part et d'autre d'un axe en pointillé, l'un plein ;
   - pour les quarts de tour, une flèche en arc.
 - **Rien ne bouge.** Ni l'apparition, la disparition ou le flottement d'une sélection, ni un
-  survol ne déplacent un widget de la bande ou le canevas (`crates/asciitect_app/tests/ui/steady.rs`).
-  La rangée tient sur une seule ligne dans la fenêtre minimale (880 × 560), Apply et Cancel
-  compris.
+  survol ne déplacent un widget de la bande ou le canevas (`crates/asciitect_app/tests/ui/steady.rs`
+  quand il existe), à 880 × 560 comme à 1 280 × 800.
 - **Aide.** L'aide (F1) liste les quatre commandes avec leurs touches, par la table des
   raccourcis.
 
@@ -789,6 +841,22 @@ disparaît quand le collage est posé ou annulé.
   `Event::Paste` et lisent `OutputCommand::CopyText`, comme `tests/ui/commands.rs`.
 - Les textes visibles sont en anglais, comme le reste de l'interface ; la traduction est un lot à
   part (`CLAUDE.md` point 6).
+- **Travail parallèle.** Le lot B du plan de sortie touche les mêmes fichiers. Son plan,
+  `docs/superpowers/plans/2026-10-17-sortie-lot-b.md`, n'est pas encore dans `main` : il est
+  sur la branche `claude/laughing-wright-c60ff4`, où ses tâches sont numérotées.
+  - Il fusionne `lot5-sites` : bande sans nom d'outil, `tests/ui/steady.rs`, fenêtres de test au
+    vrai thème.
+  - Il ramène dans l'image la position d'un collage (tâche 3).
+  - Il garde en cache l'image d'une sélection flottante tant que sa clé ne change pas (tâche 5).
+
+  Ce morceau part de `main` tel qu'il est et se remet à jour sur `main` avant la fusion. Il
+  garde alors les règles du lot B, et ajoute ses cas à `steady.rs` s'il existe.
+  **Retourner un collage flottant ne change pas son contour** : la transformation doit donc
+  être signalée comme un changement à la vue, sinon un cache montrerait l'ancien contenu. Pour
+  préparer cela sans attendre le lot B, le contenu flottant porte un compteur de versions, qui
+  augmente à chaque changement de son contenu. Un test
+  le prouve en regardant ce qui est peint à l'écran (coller, retourner : les cases affichées
+  changent), et non l'état interne.
 - Raccourcis :
   - Shift+L ne choisit pas la ligne, et aucune des quatre touches ne déclenche autre chose ;
   - pendant la saisie de texte, Shift+H tape « H » ;
@@ -807,12 +875,16 @@ Tout est rattaché à `verify.ps1`.
 **Cœur, session.**
 - Retourner deux fois, quatre quarts de tour, ou droite puis gauche rendent un document
   identique.
-- Une étape d'annulation par commande, et Ctrl+Z rend l'original.
+- Une étape d'annulation par commande. Ctrl+Z rend les cases **et** le rectangle de sélection
+  d'avant, Ctrl+Y les deux d'après. Même chose pour un déplacement par les flèches, à la souris,
+  et pour la pose d'un collage. Un trait de crayon annulé ne touche pas la sélection.
 - La position du quart de tour sur des blocs de 3 × 2, 2 × 3, 4 × 1 et 1 × 1.
 - Au bord du canevas, le bloc est coupé, puis Ctrl+Z rend tout.
 - Un glyphe sans caractère, ou dont le correspondant manque à la police, reste tel quel.
+- Un second glyphe `/` au dessin différent reste tel quel, et retourner deux fois rend le
+  document identique.
 - Couleurs et fonds suivent leur case.
-- Sans effet : calque verrouillé, pas de sélection, rectangle en cours de tracé.
+- Sans effet : calque verrouillé, pas de sélection, geste de la souris en cours.
 - Un collage flottant est transformé sans étape d'annulation, puis posé en une seule.
 - **La source est entièrement vidée** après la transformation d'une sélection posée de 3 × 2 :
   c'est le défaut de `placement_changes` décrit en 5.4.
@@ -833,10 +905,19 @@ Tout est rattaché à `verify.ps1`.
   cases attendues.
 - `Event::Paste` du texte de la dernière copie : couleurs et fonds gardés.
 - Le message de la barre d'état pendant le collage, puis disparu après Apply.
-- Les quatre boutons grisés sans sélection, actifs avec ; un clic retourne.
+- Les quatre boutons grisés sans sélection, actifs avec ; un clic retourne. Apply et Cancel
+  grisés hors collage, actifs pendant.
+- À 880 × 560, la bande a deux lignes ; à 1 280 × 800, une seule.
+- La version en ligne, simulée dans la fenêtre de test : la touche Ctrl+V puis `Event::Paste`
+  ne collent qu'une fois ; la touche Ctrl+X puis `Event::Cut` laissent le contenu coupé dans le
+  clip et dans `OutputCommand::CopyText` ; avec l'outil texte, la touche Ctrl+V puis
+  `Event::Paste` tapent le texte.
+- `commands.rs` : les deux tests qui collaient `"x"` collent le texte copié.
 - Shift+H, Shift+V, Shift+R et Shift+L agissent ; Shift+L laisse l'outil courant.
 - En saisie de texte, Shift+H tape « H ».
-- `steady.rs` : la bande ne bouge pas quand une sélection apparaît, flotte ou disparaît.
+- Un collage flottant retourné : les cases peintes à l'écran changent (5.9, cache du lot B).
+- La bande ne bouge pas quand une sélection apparaît, flotte ou disparaît : dans `steady.rs`
+  s'il existe à ce moment, sinon par un test de position des widgets dans `selection.rs`.
 - Tout tient à 880 × 560.
 
 **Banc Edge.** Un scénario colle un petit dessin par un événement « paste » fabriqué, le pose,
@@ -853,7 +934,9 @@ Elle montre quatre états de la bande au-dessus du dessin :
   et Apply et Cancel suivent les quatre boutons.
 
 Mickaël a choisi « toujours là, grisés sinon » en la voyant. Les icônes de la maquette sont
-indicatives.
+indicatives. La maquette n'est pas à l'échelle : à la taille réelle, la bande tient sur une
+ligne au-delà d'environ 1 050 px de large et passe sur deux lignes en dessous (décision 10).
+Apply et Cancel y sont aussi toujours présents, grisés hors collage.
 
 ### 5.12 Choix faits par moi, à réviser si besoin
 
@@ -863,12 +946,16 @@ indicatives.
 | Shift+H et Shift+V (comme Aseprite), Shift+R et Shift+L | Touches libres et faciles à retenir | Changer `default_binding` ; le lot 5 d les rendra modifiables |
 | Pas de commande « demi-tour » | Deux quarts de tour la font | Une cinquième commande |
 | Les commandes agissent avec n'importe quel outil dès qu'il y a une sélection | Les boutons disent déjà s'ils sont actifs | Les limiter à l'outil Select |
-| Sans effet pendant le tracé ou le déplacement d'un rectangle à la souris | Un seul geste à la fois, rien d'ambigu | Transformer le contenu pendant le geste |
 | Collage d'un texte : espace insécable transparente, tabulation à 8, séquences ANSI retirées | Convention des terminaux, d'où viennent la plupart des dessins ASCII | Changer la lecture du texte |
 | Recadrage sur ce qui est dessiné | Le coin du dessin arrive sous le pointeur, sans marge invisible | Garder lignes et colonnes vides |
 | Limite de 1 024 × 1 024 | Aucun canevas n'est plus grand | La relever |
 | La copie faite dans Asciitect est reconnue en comparant son texte | Seul moyen de garder couleurs et glyphes : egui ne passe que du texte | Toujours coller le texte |
 | Pas de remplacement d'un caractère absent par un équivalent | Règle simple ; la barre d'état dit ce qui manque | Ajouter une petite table d'équivalents |
+| Seul le glyphe attitré d'un caractère (`by_char`) change | Retourner deux fois rend toujours le document identique | Faire changer tous les glyphes du caractère |
+| Tout geste de la souris en cours bloque les commandes | Un seul geste à la fois | Ne bloquer que le geste de l'outil Select |
+| En ligne, Cut, Copy et Paste venus d'une touche sont ignorés | Le navigateur envoie toujours l'événement du presse-papiers ensuite ; c'est ce qui corrige le défaut de 5.4 | Dédoublonner autrement les deux événements |
+| Ctrl+Z remet aussi le rectangle après un glissement à la souris et la pose d'un collage, pas seulement après les flèches | Même règle pour tout ce qui pose un contenu ; Ctrl+Z rend exactement l'état d'avant | Limiter aux flèches et aux quatre commandes |
+| Compteur de versions du contenu flottant | Prépare la clé du cache du lot B sans l'attendre | Le retirer si le lot B signale le changement autrement |
 
 ### 5.13 Laissé au constructeur
 
