@@ -20,6 +20,11 @@ $renders = @(
     @('campfire', 'export-gif', 'gallery-campfire.gif', 1),
     @('crypt', 'export-gif', 'gallery-crypt.gif', 1),
     @('rooftops', 'export-gif', 'gallery-rooftops.gif', 1),
+    @('great-wave', 'export-gif', 'gallery-great-wave.gif', 1),
+    @('red-fuji', 'export-gif', 'gallery-red-fuji.gif', 1),
+    @('starry-night', 'export-gif', 'gallery-starry-night.gif', 1),
+    @('wanderer', 'export-gif', 'gallery-wanderer.gif', 1),
+    @('skull-on-fire', 'export-gif', 'gallery-skull-on-fire.gif', 1),
     @('layers', 'export-gif', 'layers.gif', 2)
 )
 try {

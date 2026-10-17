@@ -7,11 +7,13 @@
 //
 // Fonts come from the application itself: the built-in font (crates/asciitect_io/assets), and
 // for the campfire the font saved in docs/maquettes/site/campfire.asciitect. The only glyph
-// redrawn here is `#` in walls-after: that picture is about redrawing one glyph.
+// redrawn here is `#` in walls-after: that picture is about redrawing one glyph. The famous
+// pictures of the gallery (classics.mjs) are painted in the glyphs of the built-in font.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Canvas, glyphBits, readFontFile, readProject, withGlyph, writeProject } from './project-text.mjs';
+import { PIECES as CLASSICS, build } from './classics.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../../..');
@@ -739,6 +741,7 @@ const PROJECTS = {
   crypt,
   rooftops,
   layers,
+  ...Object.fromEntries(Object.entries(CLASSICS).map(([name, piece]) => [name, () => build(piece(), FONT)])),
 };
 
 const args = process.argv.slice(2);
