@@ -292,8 +292,11 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
         let count = font.glyphs().len() + 1;
+        // The sheet keeps its height when every row fits, so a new glyph never moves the
+        // glyph editor below it.
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
+            .auto_shrink([true, false])
             .show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
                 for row in rows {
                     ui.horizontal(|ui| {

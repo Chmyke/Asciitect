@@ -6,7 +6,7 @@ use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
-use crate::theme;
+use crate::{theme, view, widgets};
 
 /// An icon button for an action: named by the action's label, with its shortcut in the tooltip.
 pub fn action_button(
@@ -50,7 +50,12 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new(editor.title()).strong());
+        ui.label(egui::RichText::new(editor.name()).strong());
+        // The unsaved mark keeps its room once saved, so the size button never moves.
+        ui.add_visible(
+            editor.is_modified(),
+            egui::Label::new(egui::RichText::new("*").strong()),
+        );
         resize::size_button(ui, editor, panel);
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -63,7 +68,9 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
                     clicked = Some(action);
                 }
             }
-            ui.label(crate::view::zoom_label(editor.view.zoom));
+            // As wide as the widest zoom, so the button left of it never moves.
+            let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
+            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }

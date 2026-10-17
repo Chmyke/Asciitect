@@ -137,23 +137,24 @@ pub fn show(
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                // No tool name here: the tool column already shows the chosen one. A floating
+                // selection's buttons join this row, after the others, so neither they nor
+                // the canvas move anything when they come and go.
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(crate::canvas_overlay::tool_name(editor.session.tool));
-                    ui.separator();
                     ui.toggle_value(&mut panels.surface.grid, "Grid");
                     ui.toggle_value(&mut panels.surface.transparency, "Transparency");
-                });
-                if editor.session.has_floating_selection() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Floating selection");
-                        if ui.button("Apply · Enter").clicked() {
+                    if editor.session.has_floating_selection() {
+                        ui.separator();
+                        // Short words, the keys in the tooltips: the row fits the smallest
+                        // window, where a wrap would push the canvas down.
+                        if ui.button("Apply").on_hover_text("Enter").clicked() {
                             editor.session.commit_floating();
                         }
-                        if ui.button("Cancel · Esc").clicked() {
+                        if ui.button("Cancel").on_hover_text("Esc").clicked() {
                             editor.session.cancel_selection_gesture();
                         }
-                    });
-                }
+                    }
+                });
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
         canvas::show(

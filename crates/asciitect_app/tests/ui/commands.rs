@@ -254,10 +254,17 @@ fn with_the_pointer_off_the_canvas_a_paste_lands_on_the_selection() {
 }
 
 #[test]
-fn the_bar_over_the_canvas_names_the_chosen_tool() {
+fn a_tool_key_chooses_the_tool_and_the_bar_over_the_canvas_does_not_name_it() {
     let mut window = window();
-    for (shortcut, name) in [(Key::I, "Picker"), (Key::M, "Selection")] {
+    for (shortcut, tool, name) in [
+        (Key::I, Tool::Picker, "Picker"),
+        (Key::M, Tool::Select, "Selection"),
+    ] {
         key(&mut window, shortcut);
-        window.get_by_label(name);
+        assert_eq!(window.state().editor.session.tool, tool);
+        assert!(
+            window.query_by_label(name).is_none(),
+            "the tool column already shows the chosen tool"
+        );
     }
 }

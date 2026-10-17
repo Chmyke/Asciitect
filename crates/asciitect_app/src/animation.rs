@@ -72,14 +72,12 @@ impl AnimationPanel {
         ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
         ui.horizontal_wrapped(|ui| {
             ui.strong("Timeline");
-            if ui
-                .button(if self.playback.is_playing() {
-                    "Pause"
-                } else {
-                    "Play"
-                })
-                .clicked()
-            {
+            let label = if self.playback.is_playing() {
+                "Pause"
+            } else {
+                "Play"
+            };
+            if crate::widgets::steady_button(ui, label, &["Play", "Pause"]).clicked() {
                 if self.playback.is_playing() {
                     self.playback.stop();
                 } else {

@@ -25,6 +25,7 @@ mod resize;
 mod savepoints;
 mod selection;
 mod startup;
+mod steady;
 mod text;
 mod text_export;
 mod theme;

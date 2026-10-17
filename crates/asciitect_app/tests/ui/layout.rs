@@ -9,17 +9,6 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::vec2;
 use egui_kittest::kittest::Queryable;
 
-const TOOLS: [Action; 8] = [
-    Action::Pencil,
-    Action::Eraser,
-    Action::Line,
-    Action::Rect,
-    Action::Fill,
-    Action::Picker,
-    Action::Select,
-    Action::Text,
-];
-
 #[test]
 fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     let window = window();

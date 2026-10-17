@@ -58,14 +58,12 @@ impl GifPreview {
         let mut changed = self.advance_at(now)? || self.texture.is_none();
         let mut restart = false;
         ui.horizontal(|ui| {
-            if ui
-                .button(if self.paused || self.ended {
-                    "Play"
-                } else {
-                    "Pause"
-                })
-                .clicked()
-            {
+            let label = if self.paused || self.ended {
+                "Play"
+            } else {
+                "Pause"
+            };
+            if crate::widgets::steady_button(ui, label, &["Play", "Pause"]).clicked() {
                 if self.ended {
                     restart = true;
                 } else if self.paused {

@@ -94,7 +94,7 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
         copied_bits
     );
     let mut window = window_of(app);
-    window.get_by_label("Cancel · Esc").click();
+    window.get_by_label("Cancel").click();
     window.run();
     assert_eq!(window.state().editor.session.doc(), &before);
     assert_eq!(window.state().editor.session.state_id(), saved);

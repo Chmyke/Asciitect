@@ -32,7 +32,11 @@ pub fn apply(ctx: &egui::Context) {
         widget.weak_bg_fill = CARD2;
         widget.bg_stroke = Stroke::new(1., LINE);
         widget.fg_stroke = Stroke::new(1., TEXT);
-        widget.expansion = 0.;
+        // egui leaves a frameless button at rest (a toggle that is off, a tab) the size of
+        // its framed self only when the expansion equals the border width; otherwise hovering
+        // it adds the border and pushes everything after it. The same expansion in every
+        // state keeps a framed button from growing on hover.
+        widget.expansion = widget.bg_stroke.width;
     }
     style.visuals.widgets.hovered.bg_stroke = Stroke::new(1., BLUE);
     style.visuals.widgets.active.bg_stroke = Stroke::new(1., BLUE);
