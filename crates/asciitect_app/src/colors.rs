@@ -42,6 +42,18 @@ const TOGGLE_GAP: f32 = 3.0;
 /// Name of the label above the Writes toggles.
 pub const WRITES: &str = "Writes";
 
+/// Short word on the Glyph toggle.
+const WORD_GLYPH: &str = "Glyph";
+
+/// Short word on the Color toggle.
+const WORD_COLOR: &str = "Color";
+
+/// Short word on the Background toggle: abbreviated to fit the narrow column.
+const WORD_BACKGROUND: &str = "Backgr.";
+
+/// Label above the Fill choices.
+const FILL_LABEL: &str = "Fill";
+
 /// Name of the toggle that lets the painting tools write the glyph.
 pub const WRITES_GLYPH: &str = "Writes glyph";
 
@@ -479,12 +491,12 @@ fn writes(ui: &mut Ui, session: &mut Session) {
         ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
         let width = (ui.available_width() - 2.0 * TOGGLE_GAP) / 3.0;
         for (channel, name, word, tip) in [
-            (Channel::Glyph, WRITES_GLYPH, "Glyph", TIP_GLYPH),
-            (Channel::Color, WRITES_COLOR, "Color", TIP_COLOR),
+            (Channel::Glyph, WRITES_GLYPH, WORD_GLYPH, TIP_GLYPH),
+            (Channel::Color, WRITES_COLOR, WORD_COLOR, TIP_COLOR),
             (
                 Channel::Background,
                 WRITES_BACKGROUND,
-                "Backgr.",
+                WORD_BACKGROUND,
                 TIP_BACKGROUND,
             ),
         ] {
@@ -526,7 +538,7 @@ fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, width: f32) 
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
 /// with the second, the other frames of the layer too.
 fn fill_block(ui: &mut Ui, session: &mut Session) {
-    ui.weak("Fill");
+    ui.weak(FILL_LABEL);
     let fill = &mut session.fill;
     ui.radio_value(&mut fill.everywhere, false, FILL_TOUCHING);
     ui.radio_value(&mut fill.everywhere, true, FILL_EVERYWHERE);
@@ -593,7 +605,7 @@ mod tests {
         let mut width = 0.0;
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let font = TextStyle::Body.resolve(ui.style());
-            for word in ["Glyph", "Color", "Backgr."] {
+            for word in [WORD_GLYPH, WORD_COLOR, WORD_BACKGROUND] {
                 let galley = ui
                     .painter()
                     .layout_no_wrap(word.into(), font.clone(), theme::TEXT);

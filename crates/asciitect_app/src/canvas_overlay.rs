@@ -21,6 +21,17 @@ pub fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
+/// Help line of the fill that stays with the cells touching the pressed one; `{undo}` stands for
+/// the key that undoes.
+const HINT_FILL_TOUCHING: &str = "Click to fill connected cells · {undo} undoes";
+
+/// Help line of the fill that replaces every matching cell of the image.
+const HINT_FILL_EVERYWHERE: &str = "Click to replace every matching cell · {undo} undoes";
+
+/// Help line of the fill that replaces every matching cell of every frame of the layer.
+const HINT_FILL_EVERY_FRAME: &str =
+    "Click to replace every matching cell in every frame · {undo} undoes";
+
 /// The line of help under the canvas for `tool`, the fill saying how far it reaches. The keys it
 /// names are those of the shortcut table as `keys` writes them, so a Mac reads Cmd where
 /// Windows reads Ctrl.
@@ -40,12 +51,12 @@ pub fn hint(tool: Tool, fill: FillMode, keys: Keyboard) -> String {
         Tool::Text => "Click to type · Enter starts a line · Esc ends text".into(),
         Tool::Picker => "Click to pick the glyph and both colors".into(),
         Tool::Fill => {
-            let reach = match (fill.everywhere, fill.all_frames) {
-                (false, _) => "fill connected cells",
-                (true, false) => "replace every matching cell",
-                (true, true) => "replace every matching cell in every frame",
+            let line = match (fill.everywhere, fill.all_frames) {
+                (false, _) => HINT_FILL_TOUCHING,
+                (true, false) => HINT_FILL_EVERYWHERE,
+                (true, true) => HINT_FILL_EVERY_FRAME,
             };
-            format!("Click to {reach} · {} undoes", key(Action::Undo))
+            line.replace("{undo}", &key(Action::Undo))
         }
         Tool::Eraser => "Drag to erase · Space + drag pans · Wheel zooms".into(),
         Tool::Pencil => "Drag to draw · Space + drag pans · Wheel zooms".into(),
