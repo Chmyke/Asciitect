@@ -1,0 +1,527 @@
+//! ROLE: Stage E2 of the engine: the picture the drawing sees, in OKLab, after the image
+//! settings (sharpen, brightness, contrast, gamma) have been applied to its lightness.
+//! INVARIANTS: Only the lightness L moves; a and b stay as they were sampled. The steps run in
+//! a fixed order, sharpen then brightness then contrast then gamma, and L is brought back into
+//! `[0, 1]` after each step that runs. A step set to its neutral value does not run, so neutral
+//! settings give exactly `to_oklab` of the samples. A pixel the picture does not cover stays
+//! black and uncovered, and lends nothing to its neighbours.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the engine stages that read the adjusted picture come in the next tasks of the plan"
+    )
+)]
+
+use crate::math::{pow, to_oklab};
+use crate::sample::Samples;
+use crate::settings::Settings;
+
+/// The sampled picture after the image settings, in OKLab, split like the `Samples` it comes
+/// from: one entry per drawing pixel, row-major over the whole drawing.
+pub(crate) struct Adjusted {
+    /// OKLab `[L, a, b]`; `[0, 0, 0]` where the picture is not.
+    pub lab: Vec<[f32; 3]>,
+    /// Coverage, as sampled.
+    pub alpha: Vec<f32>,
+}
+
+/// The strength of the sharpening at 100: how many times the gap between a pixel and the mean
+/// of its surroundings is added back to it.
+const SHARPEN_AT_FULL: f32 = 1.5;
+
+/// `v` brought into `[0, 1]`.
+fn unit(v: f32) -> f32 {
+    v.clamp(0.0, 1.0)
+}
+
+/// The samples in OKLab with the image settings of `settings` (clamped to their bounds) applied
+/// to the lightness.
+///
+/// The order is the one of the spec: sharpen `L' = L + (sharpen / 100) * 1.5 * (L - mean)`,
+/// where `mean` is the mean of `L` over the 3 by 3 pixels around, edges repeated and bare pixels
+/// left out; then brightness `L += brightness / 200`; then contrast
+/// `L = 0.5 + (L - 0.5) * (1 + contrast / 100)`; then gamma `L = L ^ (10 / gamma)`.
+///
+/// WHY: the settings act on the OKLab lightness because that is the scale on which the engine
+/// compares cells; a and b are left alone so that a tone slider never shifts a hue.
+pub(crate) fn adjust(samples: &Samples, settings: &Settings) -> Adjusted {
+    let settings = settings.clamped();
+    let mut lab: Vec<[f32; 3]> = samples
+        .linear
+        .iter()
+        .zip(&samples.alpha)
+        .map(|(&linear, &alpha)| {
+            if alpha > 0.0 {
+                to_oklab(linear)
+            } else {
+                [0.0; 3]
+            }
+        })
+        .collect();
+
+    if settings.sharpen > 0 {
+        let width = samples.cols as usize * samples.cell_w as usize;
+        let strength = f32::from(settings.sharpen) / 100.0 * SHARPEN_AT_FULL;
+        sharpen(&mut lab, &samples.alpha, width, strength);
+    }
+
+    let brightness = f32::from(settings.brightness) / 200.0;
+    let contrast = 1.0 + f32::from(settings.contrast) / 100.0;
+    // Gamma is at least 2 once clamped, so this never divides by zero.
+    let exponent = 10.0 / f32::from(settings.gamma);
+    for (colour, &alpha) in lab.iter_mut().zip(&samples.alpha) {
+        if alpha == 0.0 {
+            continue;
+        }
+        let mut lightness = colour[0];
+        if settings.brightness != 0 {
+            lightness = unit(lightness + brightness);
+        }
+        if settings.contrast != 0 {
+            lightness = unit(0.5 + (lightness - 0.5) * contrast);
+        }
+        if settings.gamma != 10 {
+            // The lightness of a colour can fall a hair under 0, where a power is not defined.
+            lightness = unit(pow(lightness.max(0.0), exponent));
+        }
+        colour[0] = lightness;
+    }
+    Adjusted {
+        lab,
+        alpha: samples.alpha.clone(),
+    }
+}
+
+/// Sharpens the lightness of `lab`, a drawing `width` pixels wide, by `strength` times the gap
+/// between each pixel and the mean around it.
+///
+/// WHY: the mean weighs each of the nine pixels by its coverage, as `sample` does, so that the
+/// bare border of a picture that does not fill the drawing (black, with no coverage) does not
+/// read as a dark neighbour and light up the first pixels of the picture. With every pixel
+/// covered it is the plain mean. The nine pixels are summed in the same order every time.
+fn sharpen(lab: &mut [[f32; 3]], alpha: &[f32], width: usize, strength: f32) {
+    let Some(height) = lab.len().checked_div(width) else {
+        return;
+    };
+    // Every pixel reads the lightness as it was before any pixel was sharpened.
+    let before: Vec<f32> = lab.iter().map(|colour| colour[0]).collect();
+    for y in 0..height {
+        let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
+        for x in 0..width {
+            let i = y * width + x;
+            if alpha[i] == 0.0 {
+                continue;
+            }
+            let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
+            let (mut total, mut weight) = (0.0_f32, 0.0_f32);
+            for row in rows {
+                for column in columns {
+                    let j = row * width + column;
+                    total += alpha[j] * before[j];
+                    weight += alpha[j];
+                }
+            }
+            // The pixel is one of the nine and is covered, so `weight` is above 0.
+            let mean = total / weight;
+            lab[i][0] = unit(before[i] + strength * (before[i] - mean));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::srgb_to_linear;
+    use crate::sample::{Area, Source, sample};
+
+    /// Samples of a drawing of `width` by `height` one-pixel cells whose pixel (`x`, `y`) is the
+    /// sRGB colour and the coverage `pixel(x, y)`.
+    fn drawing(width: u32, height: u32, pixel: impl Fn(u32, u32) -> ([u8; 3], f32)) -> Samples {
+        let mut linear = Vec::new();
+        let mut alpha = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let (rgb, coverage) = pixel(x, y);
+                linear.push(rgb.map(srgb_to_linear));
+                alpha.push(coverage);
+            }
+        }
+        Samples {
+            cols: width,
+            rows: height,
+            cell_w: 1,
+            cell_h: 1,
+            linear,
+            alpha,
+        }
+    }
+
+    /// Opaque grey pixels in a row.
+    fn greys(levels: &[u8]) -> Samples {
+        drawing(levels.len() as u32, 1, |x, _| {
+            ([levels[x as usize]; 3], 1.0)
+        })
+    }
+
+    fn neutral() -> Settings {
+        Settings::default()
+    }
+
+    /// The OKLab lightness of an sRGB grey.
+    fn lightness(level: u8) -> f32 {
+        to_oklab([level; 3].map(srgb_to_linear))[0]
+    }
+
+    fn assert_close(got: f32, want: f32, what: &str) {
+        assert!((got - want).abs() <= 1e-6, "{what}: got {got}, want {want}");
+    }
+
+    #[test]
+    fn neutral_settings_change_nothing() {
+        // A picture of every colour of a gradient, shifted so that part of the drawing is bare
+        // and the edge pixels are half covered.
+        let source = Source {
+            width: 16,
+            height: 16,
+            rgba: (0..16_u32)
+                .flat_map(|y| {
+                    (0..16_u32).flat_map(move |x| {
+                        [
+                            (x * 16) as u8,
+                            (y * 16) as u8,
+                            ((x + y) * 8) as u8,
+                            255 - (x * 9) as u8,
+                        ]
+                    })
+                })
+                .collect::<Vec<u8>>()
+                .into(),
+        };
+        let area = Area {
+            x: 5,
+            y: -3,
+            width: 21,
+            height: 29,
+        };
+        let samples = sample(&source, area, 2, 2, 8, 16);
+        let adjusted = adjust(&samples, &neutral());
+        assert_eq!(adjusted.alpha, samples.alpha);
+        assert_eq!(adjusted.lab.len(), samples.linear.len());
+        let mut bare = 0;
+        for ((got, &linear), &alpha) in adjusted.lab.iter().zip(&samples.linear).zip(&samples.alpha)
+        {
+            if alpha == 0.0 {
+                assert_eq!(*got, [0.0; 3]);
+                bare += 1;
+            } else {
+                assert_eq!(*got, to_oklab(linear), "bit for bit");
+            }
+        }
+        assert!(
+            bare > 0 && bare < adjusted.lab.len(),
+            "the picture is partly there"
+        );
+    }
+
+    #[test]
+    fn brightness_moves_lightness() {
+        let levels = [30, 120, 230];
+        let samples = {
+            let mut samples = greys(&levels);
+            // A coloured pixel, to see that a and b stay.
+            samples.linear.push([0.6, 0.05, 0.1]);
+            samples.alpha.push(1.0);
+            samples.cols += 1;
+            samples
+        };
+        let base: Vec<[f32; 3]> = samples.linear.iter().map(|&c| to_oklab(c)).collect();
+        for (brightness, shift) in [(100, 0.5), (-100, -0.5), (20, 0.1), (-20, -0.1)] {
+            let settings = Settings {
+                brightness,
+                ..neutral()
+            };
+            let adjusted = adjust(&samples, &settings);
+            for (got, was) in adjusted.lab.iter().zip(&base) {
+                assert_close(
+                    got[0],
+                    (was[0] + shift).clamp(0.0, 1.0),
+                    &format!("{brightness}"),
+                );
+                assert_eq!(got[1..], was[1..], "a and b do not move");
+            }
+        }
+        // +100 raises a dark pixel by exactly 0.5, and stops a light one at 1.
+        let up = adjust(
+            &samples,
+            &Settings {
+                brightness: 100,
+                ..neutral()
+            },
+        );
+        assert_close(up.lab[0][0], lightness(30) + 0.5, "dark");
+        assert_eq!(up.lab[2][0], 1.0);
+    }
+
+    #[test]
+    fn contrast_spreads_around_the_middle() {
+        let levels = [30, 120, 160, 230];
+        let samples = greys(&levels);
+        let lightnesses = levels.map(lightness);
+        assert!(lightnesses[0] < 0.5 && lightnesses[3] > 0.5);
+        for (contrast, factor) in [(100, 2.0), (50, 1.5), (-50, 0.5), (-100, 0.0)] {
+            let adjusted = adjust(
+                &samples,
+                &Settings {
+                    contrast,
+                    ..neutral()
+                },
+            );
+            for (got, &was) in adjusted.lab.iter().zip(&lightnesses) {
+                let want = (0.5 + (was - 0.5) * factor).clamp(0.0, 1.0);
+                assert_close(got[0], want, &format!("contrast {contrast}"));
+            }
+        }
+        // Full contrast pushes a dark pixel to black and a light one to white; none leaves the
+        // range.
+        let high = adjust(
+            &samples,
+            &Settings {
+                contrast: 100,
+                ..neutral()
+            },
+        );
+        assert_eq!(high.lab[0][0], 0.0);
+        assert_eq!(high.lab[3][0], 1.0);
+        // No contrast is a flat grey in the middle.
+        let flat = adjust(
+            &samples,
+            &Settings {
+                contrast: -100,
+                ..neutral()
+            },
+        );
+        assert!(flat.lab.iter().all(|c| c[0] == 0.5));
+    }
+
+    #[test]
+    fn gamma_brightens_above_one() {
+        let levels = [0, 30, 120, 230, 255];
+        let samples = greys(&levels);
+        let lightnesses = levels.map(lightness);
+        // Gamma 2.0 (20 tenths) takes the square root.
+        let bright = adjust(
+            &samples,
+            &Settings {
+                gamma: 20,
+                ..neutral()
+            },
+        );
+        for (index, (got, &was)) in bright.lab.iter().zip(&lightnesses).enumerate() {
+            assert_eq!(
+                got[0],
+                pow(was.clamp(0.0, 1.0), 0.5),
+                "level {}",
+                levels[index]
+            );
+            if (0.01..0.99).contains(&was) {
+                assert!(got[0] > was, "level {} gets lighter", levels[index]);
+            }
+        }
+        // Gamma 0.5 (5 tenths) squares: darker.
+        let dark = adjust(
+            &samples,
+            &Settings {
+                gamma: 5,
+                ..neutral()
+            },
+        );
+        for (got, &was) in dark.lab.iter().zip(&lightnesses) {
+            assert_close(got[0], (was * was).clamp(0.0, 1.0), "gamma 5");
+        }
+        assert!(dark.lab[2][0] < lightnesses[2]);
+        // Black and white stay where they are.
+        assert_eq!(bright.lab[0][0], 0.0);
+        assert_close(bright.lab[4][0], 1.0, "white");
+    }
+
+    #[test]
+    fn sharpen_raises_an_edge() {
+        // A step from a darker grey to a lighter one, four pixels each.
+        let samples = greys(&[100, 100, 100, 100, 180, 180, 180, 180]);
+        let (dark, light) = (lightness(100), lightness(180));
+        let gap = light - dark;
+        let before = adjust(&samples, &neutral());
+        let after = adjust(
+            &samples,
+            &Settings {
+                sharpen: 100,
+                ..neutral()
+            },
+        );
+        let gap_after = after.lab[4][0] - after.lab[3][0];
+        assert!(
+            gap_after > before.lab[4][0] - before.lab[3][0] + 0.5 * gap,
+            "the step grows from {gap} to {gap_after}"
+        );
+        // The pixel next to the edge goes by 1.5 times the gap to the 3 by 3 mean, which for a
+        // one-row picture is a third of the gap: half a gap away from the step at full strength.
+        assert_close(after.lab[3][0], dark - 0.5 * gap, "dark side");
+        assert_close(after.lab[4][0], light + 0.5 * gap, "light side");
+        // Half the strength, half the effect; the flat parts do not move.
+        let half = adjust(
+            &samples,
+            &Settings {
+                sharpen: 50,
+                ..neutral()
+            },
+        );
+        assert_close(half.lab[3][0], dark - 0.25 * gap, "half strength");
+        for x in [0, 1, 2, 5, 6, 7] {
+            assert_close(
+                after.lab[x][0],
+                before.lab[x][0],
+                &format!("flat pixel {x}"),
+            );
+        }
+        // a and b do not sharpen.
+        assert!(
+            after
+                .lab
+                .iter()
+                .zip(&before.lab)
+                .all(|(a, b)| a[1..] == b[1..])
+        );
+    }
+
+    #[test]
+    fn sharpen_looks_in_both_directions_and_never_leaves_the_range() {
+        // The same step down a column, and the plainest one: black against white.
+        let column = drawing(1, 8, |_, y| ([if y < 4 { 100 } else { 180 }; 3], 1.0));
+        let row = greys(&[100, 100, 100, 100, 180, 180, 180, 180]);
+        let settings = Settings {
+            sharpen: 100,
+            ..neutral()
+        };
+        let (across, down) = (adjust(&row, &settings), adjust(&column, &settings));
+        for y in 0..8 {
+            // The nine taps are summed in another order, so the last bit may differ.
+            assert_close(down.lab[y][0], across.lab[y][0], &format!("pixel {y}"));
+        }
+        let extreme = greys(&[0, 0, 0, 0, 255, 255, 255, 255]);
+        let adjusted = adjust(&extreme, &settings);
+        assert!(adjusted.lab.iter().all(|c| (0.0..=1.0).contains(&c[0])));
+        assert_eq!(adjusted.lab[3][0], 0.0);
+        assert_eq!(adjusted.lab[4][0], 1.0);
+    }
+
+    #[test]
+    fn a_pixel_the_picture_does_not_cover_stays_black_and_lends_nothing() {
+        // One bare pixel, then grey: the grey beside it must not see a black neighbour.
+        let samples = drawing(4, 1, |x, _| {
+            if x == 0 {
+                ([0; 3], 0.0)
+            } else {
+                ([140; 3], 1.0)
+            }
+        });
+        let settings = Settings {
+            sharpen: 100,
+            ..neutral()
+        };
+        let adjusted = adjust(&samples, &settings);
+        let grey = lightness(140);
+        for x in 1..4 {
+            assert_close(adjusted.lab[x][0], grey, &format!("pixel {x}"));
+        }
+        // And whatever the settings, the bare pixel is black and still bare.
+        let everything = Settings {
+            sharpen: 100,
+            brightness: 100,
+            contrast: 100,
+            gamma: 20,
+            ..neutral()
+        };
+        let adjusted = adjust(&samples, &everything);
+        assert_eq!(adjusted.lab[0], [0.0; 3]);
+        assert_eq!(adjusted.alpha, samples.alpha);
+    }
+
+    #[test]
+    fn settings_apply_in_the_order_of_the_spec() {
+        // A light grey, then: brightness +100 stops at 1 (not 1.4), contrast -50 brings that to
+        // 0.75, gamma 2.0 takes the square root. Any other order or no clamp between the steps
+        // gives another number.
+        let samples = greys(&[230]);
+        let was = lightness(230);
+        assert!(was > 0.9 && was < 1.0);
+        let settings = Settings {
+            brightness: 100,
+            contrast: -50,
+            gamma: 20,
+            ..neutral()
+        };
+        let adjusted = adjust(&samples, &settings);
+        assert_close(
+            adjusted.lab[0][0],
+            pow(0.75, 0.5),
+            "brightness, contrast, gamma",
+        );
+
+        // Sharpen runs first. Were brightness first, it would lift both sides of this edge to 1
+        // and sharpen would find no edge: here the dark side is pushed down by the sharpening,
+        // then up by the brightness, and lands below 1.
+        let edge = greys(&[100, 100, 100, 100, 180, 180, 180, 180]);
+        let settings = Settings {
+            sharpen: 100,
+            brightness: 100,
+            ..neutral()
+        };
+        let adjusted = adjust(&edge, &settings);
+        let gap = lightness(180) - lightness(100);
+        let want = lightness(100) - 0.5 * gap + 0.5;
+        assert!(want < 1.0);
+        assert_close(adjusted.lab[3][0], want, "sharpen first, brightness after");
+    }
+
+    #[test]
+    fn settings_out_of_bounds_are_clamped_and_empty_drawings_are_fine() {
+        let samples = greys(&[10, 90, 200]);
+        let wild = Settings {
+            brightness: i8::MIN,
+            contrast: i8::MAX,
+            gamma: 0,
+            sharpen: u8::MAX,
+            ..neutral()
+        };
+        let adjusted = adjust(&samples, &wild);
+        let clamped = adjust(&samples, &wild.clamped());
+        assert_eq!(adjusted.lab, clamped.lab);
+        assert!(adjusted.lab.iter().flatten().all(|c| c.is_finite()));
+
+        let all = Settings {
+            sharpen: 100,
+            brightness: 10,
+            contrast: 10,
+            gamma: 20,
+            ..neutral()
+        };
+        for (width, height) in [(0, 0), (0, 5), (5, 0), (1, 1)] {
+            let samples = drawing(width, height, |_, _| ([77; 3], 1.0));
+            let adjusted = adjust(&samples, &all);
+            assert_eq!(adjusted.lab.len(), (width * height) as usize);
+            assert_eq!(adjusted.alpha.len(), (width * height) as usize);
+        }
+        // A lone pixel is its own mean: sharpening cannot move it.
+        let lone = drawing(1, 1, |_, _| ([77; 3], 1.0));
+        let sharpened = adjust(
+            &lone,
+            &Settings {
+                sharpen: 100,
+                ..neutral()
+            },
+        );
+        assert_close(sharpened.lab[0][0], lightness(77), "a lone pixel");
+    }
+}

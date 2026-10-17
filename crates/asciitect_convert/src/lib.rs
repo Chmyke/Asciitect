@@ -5,7 +5,11 @@
 //! powers and cube roots are written by hand in `math`. No hash table anywhere, so no iteration
 //! order depends on a random seed.
 
+mod adjust;
+mod glyphs;
 mod math;
 mod sample;
+mod settings;
 
 pub use sample::{Area, Source};
+pub use settings::{ColourSource, Locks, Method, Settings};

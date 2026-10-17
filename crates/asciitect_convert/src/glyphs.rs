@@ -1,0 +1,404 @@
+//! ROLE: The glyphs of a font as the masks of the cells they fill, at the cell pitch of a
+//! drawing: lit pixels as bits, the amount of ink, the share of each quarter that is lit.
+//! INVARIANTS: A mask is the cell the render draws, not the bare glyph: in a square cell the
+//! padding is unlit, by `CellGeometry::glyph_pixel`, the very function of the render. A mask is
+//! `cell_w * cell_h` bits, row by row, pixel `y * cell_w + x` in bit `i % 64` of word `i / 64`
+//! (least significant first); the bits past the last pixel are 0. The table lists every glyph of
+//! the font in the order of the font, and never changes after it is built.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the engine stages that read the glyph table come in the next tasks of the plan"
+    )
+)]
+
+use asciitect_core::{CellGeometry, CellShape, Font, GlyphId};
+
+/// The block glyphs: the full block, the half blocks and the quadrants.
+pub const BLOCK_CHARS: &str = "█▀▄▌▐▖▗▘▙▚▛▜▝▞▟";
+
+/// What the table knows of a glyph besides its mask.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlyphInfo {
+    /// The glyph in the font.
+    pub id: GlyphId,
+    /// The character the glyph stands for, when it has one.
+    pub ch: Option<char>,
+    /// Lit pixels in the cell.
+    pub ink: u32,
+}
+
+/// The masks of all the glyphs of a font in a cell of a given shape.
+pub(crate) struct GlyphTable {
+    cell_w: u32,
+    cell_h: u32,
+    /// Words in a mask.
+    words: usize,
+    /// Pixels in each quarter of the cell.
+    quarter_pixels: [u32; 4],
+    infos: Vec<GlyphInfo>,
+    /// The masks, `words` each, one after the other in the order of `infos`.
+    masks: Vec<u64>,
+    /// Per glyph, the share of each quarter that is lit.
+    covers: Vec<[f32; 4]>,
+    /// Per glyph, whether it stands for one of the `BLOCK_CHARS`.
+    blocks: Vec<bool>,
+}
+
+impl GlyphTable {
+    /// The table of every glyph of `font`, in the order of the font, in cells of `shape`.
+    ///
+    /// WHY: every cell pixel goes through `CellGeometry::glyph_pixel` rather than the table
+    /// copying the glyph box to where it should be: the mask is then the render's, by the
+    /// render's own function, and a change in how a square cell is padded changes both at once.
+    pub fn new(font: &Font, shape: CellShape) -> Self {
+        let geometry = CellGeometry::of(font, shape);
+        let (cell_w, cell_h) = (geometry.cell_w, geometry.cell_h);
+        // The cell is at most `MAX_CELL_SIZE` on a side, so these are small.
+        let pixels = cell_w as usize * cell_h as usize;
+        let words = pixels.div_ceil(64);
+        let quarter_pixels = quarter_pixels(cell_w, cell_h);
+        let glyphs = font.glyphs();
+
+        let mut infos = Vec::with_capacity(glyphs.len());
+        let mut masks = vec![0_u64; glyphs.len() * words];
+        let mut covers = Vec::with_capacity(glyphs.len());
+        let mut blocks = Vec::with_capacity(glyphs.len());
+        // A cell has at least one pixel, so `words` is at least 1 and the chunks are not empty.
+        for (glyph, mask) in glyphs.iter().zip(masks.chunks_exact_mut(words)) {
+            let mut lit_in_quarter = [0_u32; 4];
+            for y in 0..cell_h {
+                for x in 0..cell_w {
+                    let Some((glyph_x, glyph_y)) = geometry.glyph_pixel(x, y) else {
+                        continue;
+                    };
+                    // The same index the render reads.
+                    if !glyph.bits()[(glyph_y * geometry.glyph_w + glyph_x) as usize] {
+                        continue;
+                    }
+                    let bit = (y * cell_w + x) as usize;
+                    mask[bit / 64] |= 1 << (bit % 64);
+                    lit_in_quarter[quarter_of(cell_w, cell_h, x, y)] += 1;
+                }
+            }
+            infos.push(GlyphInfo {
+                id: glyph.id(),
+                ch: glyph.ch(),
+                ink: lit_in_quarter.iter().sum(),
+            });
+            covers.push(std::array::from_fn(|quarter| {
+                // An empty quarter (a cell one pixel wide or high) covers nothing.
+                match quarter_pixels[quarter] {
+                    0 => 0.0,
+                    total => lit_in_quarter[quarter] as f32 / total as f32,
+                }
+            }));
+            blocks.push(glyph.ch().is_some_and(|ch| BLOCK_CHARS.contains(ch)));
+        }
+        Self {
+            cell_w,
+            cell_h,
+            words,
+            quarter_pixels,
+            infos,
+            masks,
+            covers,
+            blocks,
+        }
+    }
+
+    /// The size of a cell, in pixels.
+    pub fn cell_size(&self) -> (u32, u32) {
+        (self.cell_w, self.cell_h)
+    }
+
+    /// The glyphs, in the order of the font.
+    pub fn infos(&self) -> &[GlyphInfo] {
+        &self.infos
+    }
+
+    /// The mask of glyph `index` in `infos`: the cell, row by row, one bit a pixel (pixel
+    /// `y * cell_w + x` is bit `i % 64` of word `i / 64`), lit pixels set.
+    pub fn bits(&self, index: usize) -> &[u64] {
+        &self.masks[index * self.words..][..self.words]
+    }
+
+    /// The share of each quarter of the cell that glyph `index` lights: top left, top right,
+    /// bottom left, bottom right.
+    pub fn quarter_cover(&self, index: usize) -> [f32; 4] {
+        self.covers[index]
+    }
+
+    /// The number of pixels in each quarter, in the order of `quarter_cover`. The quarters split
+    /// the columns at `cell_w / 2` and the rows at `cell_h / 2`, rounded down, so the right and
+    /// bottom ones are the larger when a side is odd, and a side of one pixel leaves the left or
+    /// top ones empty.
+    pub fn quarter_pixels(&self) -> [u32; 4] {
+        self.quarter_pixels
+    }
+
+    /// Whether glyph `index` stands for one of the `BLOCK_CHARS`.
+    pub fn is_block(&self, index: usize) -> bool {
+        self.blocks[index]
+    }
+}
+
+/// The quarter of a cell of `cell_w` by `cell_h` that pixel (`x`, `y`) is in, in the order
+/// top left, top right, bottom left, bottom right.
+fn quarter_of(cell_w: u32, cell_h: u32, x: u32, y: u32) -> usize {
+    2 * usize::from(y >= cell_h / 2) + usize::from(x >= cell_w / 2)
+}
+
+/// The pixels in each quarter of a cell, in the order of `quarter_of`.
+fn quarter_pixels(cell_w: u32, cell_h: u32) -> [u32; 4] {
+    let (left, top) = (cell_w / 2, cell_h / 2);
+    let (right, bottom) = (cell_w - left, cell_h - top);
+    [left * top, right * top, left * bottom, right * bottom]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pixels of a glyph `width` by `height` that `lit` says are lit.
+    fn shape(width: usize, height: usize, lit: impl Fn(usize, usize) -> bool) -> Vec<bool> {
+        (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .map(|(x, y)| lit(x, y))
+            .collect()
+    }
+
+    /// A font whose cells are `width` by `height` and whose glyphs are `glyphs`, in order,
+    /// with the ids 0, 1, 2...
+    fn font(width: u32, height: u32, glyphs: Vec<(Option<char>, Vec<bool>)>) -> Font {
+        let mut font = Font::new(width, height).unwrap();
+        for (ch, bits) in glyphs {
+            font.push(ch, bits).unwrap();
+        }
+        font
+    }
+
+    /// Whether the mask of glyph `index` lights pixel (`x`, `y`) of the cell.
+    fn lit(table: &GlyphTable, index: usize, x: u32, y: u32) -> bool {
+        let (cell_w, cell_h) = table.cell_size();
+        assert!(x < cell_w && y < cell_h, "pixel ({x}, {y}) is off the cell");
+        let i = (y * cell_w + x) as usize;
+        (table.bits(index)[i / 64] >> (i % 64)) & 1 == 1
+    }
+
+    #[test]
+    fn a_native_mask_is_the_glyph() {
+        // Ids that neither start at 0 nor rise: the table follows the font, not the ids.
+        let mut small = Font::new(3, 2).unwrap();
+        small
+            .insert(
+                GlyphId(91),
+                Some('x'),
+                vec![true, false, true, false, true, false],
+            )
+            .unwrap();
+        small.insert(GlyphId(4), None, vec![false; 6]).unwrap();
+        small.insert(GlyphId(70), Some('y'), vec![true; 6]).unwrap();
+        let table = GlyphTable::new(&small, CellShape::Native);
+        assert_eq!(table.cell_size(), (3, 2));
+        assert_eq!(
+            table.infos(),
+            &[
+                GlyphInfo {
+                    id: GlyphId(91),
+                    ch: Some('x'),
+                    ink: 3
+                },
+                GlyphInfo {
+                    id: GlyphId(4),
+                    ch: None,
+                    ink: 0
+                },
+                GlyphInfo {
+                    id: GlyphId(70),
+                    ch: Some('y'),
+                    ink: 6
+                },
+            ]
+        );
+        // Pixel i of the cell is bit i: pixels 0, 2 and 4 are lit.
+        assert_eq!(table.bits(0), &[0b01_0101]);
+        assert_eq!(table.bits(1), &[0]);
+        assert_eq!(table.bits(2), &[0b11_1111]);
+
+        // A cell of several words: every pixel of the mask is the pixel of the glyph.
+        let slash = shape(8, 16, |x, y| x == y / 2 || (x + y) % 11 == 0);
+        let wide = font(
+            8,
+            16,
+            vec![(Some('/'), slash.clone()), (None, vec![true; 128])],
+        );
+        let table = GlyphTable::new(&wide, CellShape::Native);
+        assert_eq!(table.bits(0).len(), 2);
+        for y in 0..16 {
+            for x in 0..8 {
+                assert_eq!(
+                    lit(&table, 0, x, y),
+                    slash[(y * 8 + x) as usize],
+                    "({x}, {y})"
+                );
+            }
+        }
+        assert_eq!(
+            table.infos()[0].ink,
+            slash.iter().filter(|&&p| p).count() as u32
+        );
+        assert_eq!(table.infos()[1].ink, 128);
+
+        // The bits past the last pixel stay off: 7 by 16 is 112 pixels of 128 bits.
+        let odd = font(7, 16, vec![(None, vec![true; 112])]);
+        let table = GlyphTable::new(&odd, CellShape::Native);
+        assert_eq!(table.bits(0), &[u64::MAX, (1_u64 << 48) - 1]);
+    }
+
+    #[test]
+    fn a_square_mask_is_padded_like_the_render() {
+        let patterned = shape(7, 16, |x, y| x == 0 || y == 15 || (x * y) % 5 == 1);
+        let font = font(
+            7,
+            16,
+            vec![
+                (Some('#'), vec![true; 7 * 16]),
+                (Some('p'), patterned.clone()),
+            ],
+        );
+        let table = GlyphTable::new(&font, CellShape::Square);
+        assert_eq!(table.cell_size(), (16, 16));
+        assert_eq!(table.bits(0).len(), 4);
+
+        // A full glyph lights columns 4 to 10 of the 16: 0 to 3 and 11 to 15 are the padding.
+        for y in 0..16 {
+            for x in 0..16 {
+                assert_eq!(lit(&table, 0, x, y), (4..11).contains(&x), "({x}, {y})");
+            }
+        }
+        assert_eq!(table.infos()[0].ink, 7 * 16, "the padding is not ink");
+
+        // Any glyph: pixel for pixel what the render shows, by the geometry of the render.
+        let geometry = CellGeometry::of(&font, CellShape::Square);
+        let id = table.infos()[1].id;
+        let mut count = 0;
+        for y in 0..16 {
+            for x in 0..16 {
+                let expected = geometry
+                    .glyph_pixel(x, y)
+                    .is_some_and(|(glyph_x, glyph_y)| font.pixel(id, glyph_x, glyph_y));
+                assert_eq!(lit(&table, 1, x, y), expected, "({x}, {y})");
+                count += u32::from(expected);
+            }
+        }
+        assert_eq!(table.infos()[1].ink, count);
+        assert_eq!(
+            count,
+            patterned.iter().filter(|&&p| p).count() as u32,
+            "the whole glyph is shown once"
+        );
+    }
+
+    #[test]
+    fn quarters_cover_what_they_hold() {
+        let glyphs = vec![
+            (Some('▀'), shape(8, 16, |_, y| y < 8)),
+            (Some('▄'), shape(8, 16, |_, y| y >= 8)),
+            (Some('▌'), shape(8, 16, |x, _| x < 4)),
+            (Some('▐'), shape(8, 16, |x, _| x >= 4)),
+            (Some('█'), vec![true; 128]),
+            (Some(' '), vec![false; 128]),
+            // The top-left quarter is lit on its left half, nothing else is.
+            (Some('l'), shape(8, 16, |x, y| x < 2 && y < 8)),
+        ];
+        let table = GlyphTable::new(&font(8, 16, glyphs), CellShape::Native);
+        assert_eq!(table.quarter_pixels(), [32; 4]);
+        let wanted = [
+            [1.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [1.0; 4],
+            [0.0; 4],
+            [0.5, 0.0, 0.0, 0.0],
+        ];
+        for (index, want) in wanted.into_iter().enumerate() {
+            assert_eq!(table.quarter_cover(index), want, "glyph {index}");
+        }
+
+        // In a square cell the quarters are those of the whole cell, padding included.
+        let square = GlyphTable::new(
+            &font(8, 16, vec![(Some('▀'), shape(8, 16, |_, y| y < 8))]),
+            CellShape::Square,
+        );
+        assert_eq!(square.quarter_pixels(), [64; 4]);
+        assert_eq!(square.quarter_cover(0), [0.5, 0.5, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn quarters_of_an_odd_cell_split_at_the_half_rounded_down() {
+        // 7 by 5: columns 0..3 and 3..7, rows 0..2 and 2..5.
+        let odd = font(7, 5, vec![(None, vec![true; 35]), (None, vec![false; 35])]);
+        let table = GlyphTable::new(&odd, CellShape::Native);
+        assert_eq!(table.quarter_pixels(), [6, 8, 9, 12]);
+        assert_eq!(table.quarter_cover(0), [1.0; 4]);
+        assert_eq!(table.quarter_cover(1), [0.0; 4]);
+        assert_eq!(table.quarter_pixels().iter().sum::<u32>(), 35);
+
+        // A one-pixel cell has three empty quarters: they cover nothing, not NaN.
+        let dot = font(1, 1, vec![(None, vec![true]), (None, vec![false])]);
+        let table = GlyphTable::new(&dot, CellShape::Native);
+        assert_eq!(table.quarter_pixels(), [0, 0, 0, 1]);
+        assert_eq!(table.quarter_cover(0), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(table.quarter_cover(1), [0.0; 4]);
+    }
+
+    #[test]
+    fn block_glyphs_are_found_by_their_character() {
+        assert_eq!(BLOCK_CHARS.chars().count(), 15);
+        let mut glyphs: Vec<(Option<char>, Vec<bool>)> = ['A', 'a', ' ', '░', '■', '/']
+            .into_iter()
+            .map(|ch| (Some(ch), vec![true; 4]))
+            .collect();
+        glyphs.push((None, vec![true; 4]));
+        let others = glyphs.len();
+        glyphs.extend(BLOCK_CHARS.chars().map(|ch| (Some(ch), vec![true; 4])));
+        let table = GlyphTable::new(&font(2, 2, glyphs), CellShape::Native);
+        assert_eq!(table.infos().len(), others + 15);
+        for index in 0..others {
+            assert!(!table.is_block(index), "glyph {index} is not a block");
+        }
+        for index in others..others + 15 {
+            assert!(table.is_block(index), "glyph {index} is a block");
+        }
+    }
+
+    #[test]
+    fn the_blocks_of_the_default_font_are_found() {
+        let font = asciitect_io::default_font();
+        let table = GlyphTable::new(&font, CellShape::Native);
+        assert_eq!(table.infos().len(), font.glyphs().len());
+        let blocks: Vec<char> = table
+            .infos()
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| table.is_block(index))
+            .filter_map(|(_, info)| info.ch)
+            .collect();
+        for ch in ['█', '▀', '▄', '▌', '▐'] {
+            assert!(blocks.contains(&ch), "the default font has {ch}");
+        }
+        assert!(blocks.iter().all(|&ch| BLOCK_CHARS.contains(ch)));
+    }
+
+    #[test]
+    fn an_empty_font_gives_an_empty_table() {
+        let table = GlyphTable::new(&Font::new(8, 16).unwrap(), CellShape::Square);
+        assert!(table.infos().is_empty());
+        assert_eq!(table.cell_size(), (16, 16));
+        assert_eq!(table.quarter_pixels(), [64; 4]);
+    }
+}

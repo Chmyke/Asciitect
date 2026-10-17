@@ -18,7 +18,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::math::srgb_to_linear;
+use crate::math::srgb_to_linear_table;
 
 /// A decoded picture: `width * height` RGBA pixels, 8 bits per channel, top row first.
 #[derive(Clone)]
@@ -149,6 +149,8 @@ pub(crate) fn sample(
     let footprint = u64::from(source.width) * u64::from(source.height);
     // The buffer holds `pixels * 4` bytes, so a row is far smaller than the address space.
     let stride = source.width as usize * 4;
+    // Fetched once: the loops below read it for every channel of every tap.
+    let to_linear = srgb_to_linear_table();
 
     for (y, rows_covered) in down.spans.iter().enumerate() {
         let y_taps = &down.taps[rows_covered.clone()];
@@ -178,7 +180,7 @@ pub(crate) fn sample(
                     let w = weight as f64 * f64::from(alpha);
                     weighed += w;
                     for (total, &byte) in sum.iter_mut().zip(pixel) {
-                        *total += w * f64::from(srgb_to_linear(byte));
+                        *total += w * f64::from(to_linear[usize::from(byte)]);
                     }
                 }
             }
@@ -451,6 +453,114 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// The result of a box filter computed the plain way: for every drawing pixel, the overlap
+    /// in `f64` of its footprint with every source pixel, alpha-weighted. It shares no code
+    /// with `sample`: no taps, no integer weights, no shortcut for pixels it does not cover.
+    fn reference(source: &Source, area: Area, width: usize, height: usize) -> Vec<([f64; 3], f64)> {
+        // The length, in source pixels, that the drawing pixel `position` shares with the source
+        // pixel `index`, along one axis.
+        let overlap = |position: usize, origin: i32, extent: u32, source_len: u32, index: u32| {
+            let distance = position as f64 - f64::from(origin);
+            if distance < 0.0 || distance >= f64::from(extent) {
+                return 0.0;
+            }
+            let scale = f64::from(source_len) / f64::from(extent);
+            let from = (distance * scale).max(f64::from(index));
+            let to = ((distance + 1.0) * scale).min(f64::from(index) + 1.0);
+            // The true overlaps are multiples of 1 / extent: anything below is rounding noise.
+            if to - from > 1e-9 { to - from } else { 0.0 }
+        };
+        let footprint = f64::from(source.width) / f64::from(area.width)
+            * (f64::from(source.height) / f64::from(area.height));
+        let mut out = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (mut weighed, mut sum) = (0.0_f64, [0.0_f64; 3]);
+                for sy in 0..source.height {
+                    let down = overlap(y, area.y, area.height, source.height, sy);
+                    for sx in 0..source.width {
+                        let across = overlap(x, area.x, area.width, source.width, sx);
+                        let first = (sy * source.width + sx) as usize * 4;
+                        let pixel = &source.rgba[first..first + 4];
+                        let w = across * down * f64::from(pixel[3]);
+                        weighed += w;
+                        for (total, &byte) in sum.iter_mut().zip(pixel) {
+                            *total += w * f64::from(srgb_to_linear(byte));
+                        }
+                    }
+                }
+                out.push(if weighed == 0.0 {
+                    ([0.0; 3], 0.0)
+                } else {
+                    (
+                        sum.map(|total| total / weighed),
+                        (weighed / (255.0 * footprint)).min(1.0),
+                    )
+                });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn sampling_matches_a_plain_box_filter_for_any_origin_and_ratio() {
+        // Mostly opaque, with some clear and some half-clear pixels, so the alpha weights count.
+        let source = picture(13, 9, |x, y| {
+            let alpha = match (x + y) % 5 {
+                0 => 0,
+                _ if x % 4 == 1 => 120,
+                _ => 255,
+            };
+            [
+                (x * 19 + y * 7) as u8,
+                (y * 29 + x * 3) as u8,
+                (x * y * 5) as u8,
+                alpha,
+            ]
+        });
+        // Every origin is non-zero (most are negative), no ratio is a whole number, and the
+        // pictures are stretched as well as shrunk.
+        let areas = [
+            (3, 5, 20, 11),
+            (-4, -3, 29, 40),
+            (-4, 2, 9, 7),
+            (5, -2, 17, 5),
+            (-1, -1, 11, 14),
+        ];
+        let (cols, rows, cell_w, cell_h) = (3, 2, 8, 16);
+        let (width, height) = ((cols * cell_w) as usize, (rows * cell_h) as usize);
+        for (x, y, area_width, area_height) in areas {
+            let area = Area {
+                x,
+                y,
+                width: area_width,
+                height: area_height,
+            };
+            let samples = sample(&source, area, cols, rows, cell_w, cell_h);
+            let want = reference(&source, area, width, height);
+            let (mut partial, mut covered) = (0, 0);
+            for (i, (colour, alpha)) in want.iter().enumerate() {
+                let (px, py) = (i % width, i / width);
+                assert!(
+                    (f64::from(samples.alpha[i]) - alpha).abs() <= 1e-5,
+                    "{area:?} pixel ({px}, {py}) alpha: got {}, want {alpha}",
+                    samples.alpha[i]
+                );
+                for c in 0..3 {
+                    assert!(
+                        (f64::from(samples.linear[i][c]) - colour[c]).abs() <= 1e-5,
+                        "{area:?} pixel ({px}, {py}) channel {c}: got {:?}, want {colour:?}",
+                        samples.linear[i]
+                    );
+                }
+                covered += i32::from(*alpha > 0.0);
+                partial += i32::from(*alpha > 0.0 && *alpha < 1.0);
+            }
+            assert!(covered > 0, "{area:?} covers nothing: the check is empty");
+            assert!(partial > 0, "{area:?} has no partial coverage to check");
         }
     }
 

@@ -47,9 +47,17 @@ fn srgb_tables() -> &'static SrgbTables {
     })
 }
 
+/// The linear light of every sRGB byte, indexed by the byte.
+///
+/// WHY: a hot loop fetches the table once instead of paying the lazy-initialisation check of
+/// `srgb_to_linear` on every pixel.
+pub(crate) fn srgb_to_linear_table() -> &'static [f32; 256] {
+    &srgb_tables().to_linear
+}
+
 /// The linear light of an sRGB byte.
 pub(crate) fn srgb_to_linear(v: u8) -> f32 {
-    srgb_tables().to_linear[usize::from(v)]
+    srgb_to_linear_table()[usize::from(v)]
 }
 
 /// The sRGB byte whose linear light is nearest to `v`; a value outside `0..=1` gives 0 or 255,
