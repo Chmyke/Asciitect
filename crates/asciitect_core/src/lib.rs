@@ -11,6 +11,7 @@ mod history;
 mod mask;
 mod op;
 mod plain_text;
+mod reference;
 mod session;
 mod shape;
 
@@ -24,6 +25,9 @@ pub use history::History;
 pub use mask::{Channel, Look, Mask};
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
+pub use reference::{
+    Corner, MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Picture, Placement, Reference,
+};
 pub use session::{
     Brush, Button, FillMode, Outline, Session, StateId, TextCursor, Tool, ToolSettings, ViewId,
     Well,

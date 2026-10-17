@@ -5,7 +5,10 @@ use std::fmt;
 
 pub use crate::dirty::Dirty;
 
-use crate::{Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
+use crate::{
+    Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Placement,
+    Reference, Rgb,
+};
 
 /// A new value for the cell at column `x`, row `y` of a cel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,16 @@ pub enum Op {
     SetCellShape {
         shape: CellShape,
     },
+    /// Replaces the reference picture, or removes it with `None`. Importing a picture, replacing
+    /// it and removing it are done, and undone, this way.
+    SetReference {
+        reference: Option<Reference>,
+    },
+    /// Moves, resizes or restyles the reference without touching its picture, so that a drag
+    /// does not copy the picture into every step of the history.
+    PlaceReference {
+        placement: Placement,
+    },
 }
 
 impl Op {
@@ -63,7 +76,12 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
-            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } => 0,
+            Self::SetPaletteColor { .. }
+            | Self::SetCellShape { .. }
+            | Self::PlaceReference { .. } => 0,
+            Self::SetReference { reference } => reference
+                .as_ref()
+                .map_or(0, |reference| reference.picture.retained_bytes()),
             Self::SetGlyphPixels { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<(u32, bool)>()
             }
@@ -84,7 +102,8 @@ impl Op {
 pub enum OpError {
     /// A layer or frame index is out of range, or a timeline edit cannot apply there.
     NoSuchCel,
-    /// A cell or glyph pixel lies outside its grid, or a tag does not fit the frames.
+    /// A cell or glyph pixel lies outside its grid, a tag does not fit the frames, or the
+    /// placement of a reference is outside its limits.
     OutOfBounds,
     /// A cell or the edit refers to a glyph missing from the font.
     UnknownGlyph(GlyphId),
@@ -93,6 +112,8 @@ pub enum OpError {
     /// The new canvas size is 0 or above `MAX_CANVAS`, or replacement grids have the wrong size
     /// or count.
     BadCanvas,
+    /// The edit places a reference the document does not have.
+    NoReference,
 }
 
 impl fmt::Display for OpError {
@@ -103,6 +124,7 @@ impl fmt::Display for OpError {
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadCanvas => write!(f, "the canvas does not fit the document"),
+            Self::NoReference => write!(f, "the drawing has no reference"),
         }
     }
 }
@@ -265,6 +287,39 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 changed: !same,
                 inverse: Op::SetCellShape { shape: previous },
                 dirty: if same { Dirty::None } else { Dirty::All },
+            })
+        }
+        // WHY: the reference lies under the cells and is in no rendering of them, so neither of
+        // these edits has a part of the grid to redraw; `changed` still tells the editor.
+        Op::SetReference { reference } => {
+            if reference
+                .as_ref()
+                .is_some_and(|reference| !reference.placement.is_valid())
+            {
+                return Err(OpError::OutOfBounds);
+            }
+            let same = doc.reference() == reference.as_ref();
+            let previous = doc.set_reference(reference);
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::SetReference {
+                    reference: previous,
+                },
+                dirty: Dirty::None,
+            })
+        }
+        Op::PlaceReference { placement } => {
+            let current = doc.placement_mut().ok_or(OpError::NoReference)?;
+            if !placement.is_valid() {
+                return Err(OpError::OutOfBounds);
+            }
+            let previous = std::mem::replace(current, placement);
+            Ok(Applied {
+                changed: previous != placement,
+                inverse: Op::PlaceReference {
+                    placement: previous,
+                },
+                dirty: Dirty::None,
             })
         }
     }
