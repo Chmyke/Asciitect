@@ -23,7 +23,7 @@ pub fn render_thumbnail(
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(RenderError::TooLarge);
     }
-    let mut rgba = vec![0; width as usize * height as usize * 4];
+    let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
     for y in 0..height {
         let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
         for x in 0..width {

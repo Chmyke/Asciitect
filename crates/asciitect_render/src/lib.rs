@@ -41,6 +41,9 @@ pub enum RenderError {
     Empty,
     /// The image would exceed `MAX_PIXELS`.
     TooLarge,
+    /// The system could not provide the memory for the image, though it is within
+    /// `MAX_PIXELS`.
+    OutOfMemory,
 }
 
 impl fmt::Display for RenderError {
@@ -51,6 +54,7 @@ impl fmt::Display for RenderError {
             Self::OutsideCanvas => write!(f, "the rectangle reaches outside the canvas"),
             Self::Empty => write!(f, "the image would have no pixels"),
             Self::TooLarge => write!(f, "the image would be too large"),
+            Self::OutOfMemory => write!(f, "not enough memory for the image"),
         }
     }
 }
@@ -101,7 +105,7 @@ pub fn render_grid(
     let (width, height, scale) = (width as usize, height as usize, scale as usize);
     let (glyph_w, glyph_h) = (font.cell_w() as usize, font.cell_h() as usize);
     let cols = grid.cols() as usize;
-    let mut rgba = vec![0u8; width * height * 4];
+    let mut rgba = transparent_pixels(width * height * 4)?;
     let row_bytes = glyph_w * scale * 4;
     for (index, cell) in grid.cells().iter().enumerate() {
         let bg = cell.bg.and_then(|id| palette.get(id)).map(opaque);
@@ -136,6 +140,17 @@ pub fn render_grid(
         height: height as u32,
         rgba,
     })
+}
+
+/// `bytes` zeroed bytes, which as RGBA is a transparent image. An image holds up to 256 MB, and
+/// a browser kills the tab when such an allocation fails: it is refused here instead.
+pub(crate) fn transparent_pixels(bytes: usize) -> Result<Vec<u8>, RenderError> {
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(bytes)
+        .map_err(|_| RenderError::OutOfMemory)?;
+    pixels.resize(bytes, 0);
+    Ok(pixels)
 }
 
 fn opaque(rgb: Rgb) -> [u8; 4] {
@@ -196,6 +211,21 @@ mod tests {
             RenderError::TooLarge.to_string(),
             "the image would be too large"
         );
+        assert_eq!(
+            RenderError::OutOfMemory.to_string(),
+            "not enough memory for the image"
+        );
+    }
+
+    #[test]
+    fn an_image_that_cannot_be_allocated_is_refused() {
+        // More than `isize::MAX` bytes: the reservation fails without allocating anything.
+        assert_eq!(
+            transparent_pixels(usize::MAX),
+            Err(RenderError::OutOfMemory)
+        );
+        assert_eq!(transparent_pixels(8), Ok(vec![0; 8]));
+        assert_eq!(transparent_pixels(0), Ok(Vec::new()));
     }
 
     #[test]
