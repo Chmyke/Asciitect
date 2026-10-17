@@ -24,8 +24,8 @@ afficher les refus), aucune nouvelle dépendance.
 
 - Fichiers du lot : `crates/asciitect_core`, `crates/asciitect_io` sauf `save.rs`,
   `crates/asciitect_render`, `crates/asciitect_cli`. Dans `crates/asciitect_app`, seulement les
-  appels qui montrent les nouveaux refus (tâche 7) et, si la session mère le confirme, les
-  retouches mécaniques de M15 (tâche 13). Tout autre besoin : le noter dans le compte rendu.
+  appels qui montrent les nouveaux refus (tâche 7, au plus petit). Tout autre besoin : le noter
+  dans le compte rendu.
 - Aucune nouvelle dépendance. ttf-parser reste `=0.25.1`, sans patch.
 - Test d'abord : chaque correction a un test qui échoue avant elle (le lancer et le voir échouer).
 - Code et commentaires en anglais, dans le style des fichiers voisins (`//! ROLE:`, `WHY:`,
@@ -400,12 +400,18 @@ recopié (six lignes), graines fixes.
 
 ### Tâche 7 : I1 — montrer les refus dans l'application
 
-**Fichiers :** `crates/asciitect_app/src/bars.rs` (fonction `status` seulement),
-`crates/asciitect_app/src/animation.rs` (les trois appels), `crates/asciitect_app/src/resize.rs`
-(aucun changement attendu : `editor.resize(..).ok()` laisse déjà la session noter le refus) ;
-test : `crates/asciitect_app/tests/ui/animation.rs`.
+**Fichiers :** créer `crates/asciitect_app/src/refusals.rs` (tout l'affichage ; `mod refusals;`
+dans `lib.rs`) ; `crates/asciitect_app/src/bars.rs` : **une seule ligne** dans `status`,
+`crate::refusals::show(ui, &editor.session);`, tout à la fin de la fermeture
+`ui.horizontal(|ui| { ... })`, juste après le bloc de la notice rouge (ligne annoncée au lot B,
+qui réordonne cette fonction : ne rien y changer d'autre) ; `crates/asciitect_app/src/animation.rs`
+(les trois appels) ; `crates/asciitect_app/src/resize.rs` (aucun changement attendu :
+`editor.resize(..).ok()` laisse déjà la session noter le refus) ; test :
+`crates/asciitect_app/tests/ui/animation.rs`.
 
 **Interfaces :** consomme `Session::refused()`, `Refused` (Display), `set_cell_budget`.
+Produit `pub fn refusals::show(ui: &mut egui::Ui, session: &Session)` : s'il y a un refus,
+`ui.separator()` puis `ui.colored_label(theme::RED, refused.to_string())`, sinon rien.
 
 - [ ] **Étape 1 : test qui échoue** :
   `adding_a_frame_past_the_budget_says_so_in_the_status_bar` — fenêtre de test, budget de la
@@ -413,10 +419,8 @@ test : `crates/asciitect_app/tests/ui/animation.rs`.
   d'état montre `Too many cells: …` (texte exact attendu calculé depuis le document). Après un
   trait de crayon, le texte a disparu.
 - [ ] **Étape 2 : le lancer**, le voir échouer.
-- [ ] **Étape 3 : implémenter** : dans `bars::status`, après le bloc `notice`, un seul bloc
-  `if let Some(refused) = editor.session.refused() { ui.separator(); ui.colored_label(theme::RED, refused.to_string()); }`.
-  L'ouverture d'un fichier trop gros passe déjà par le message d'erreur du lecteur (tâche 5) :
-  rien à faire.
+- [ ] **Étape 3 : implémenter** `refusals.rs` et la ligne de `status`. L'ouverture d'un fichier
+  trop gros passe déjà par le message d'erreur du lecteur (tâche 5) : rien à faire.
 - [ ] **Étape 4 : `cargo test -p asciitect_app`**.
 - [ ] **Étape 5 : commit** `feat(app): show the cell-budget refusals in the status bar`
 
@@ -560,36 +564,25 @@ déjà branché par la tâche 7.
 - [ ] **Étape 4 : `cargo test --workspace`**.
 - [ ] **Étape 5 : commit** `fix(core): typing on a locked layer stays put and says why`
 
-### Tâche 13 : M15 — API de la session
+### Tâche 13 : M15 — un seul rapprochement des polices
 
-**Dépend de la réponse de la session mère** (question envoyée le 2026-10-17) : A1 = retouches
-mécaniques des appels dans l'application faites ici ; A2 = seulement le rapprochement des
-polices, le reste noté pour le lot B. Sans réponse, A1.
+Décision de la session mère (2026-10-17, A2) : le lot A ne fait que la partie cœur de M15.
+`Session.tool` et `FillMode` restent tels quels ; ce nettoyage d'API se fera après la fusion
+de A et B dans `main` (le lot B réécrit le bloc Fill de `colors.rs`). À noter en « reste ».
 
-**Fichiers :** `crates/asciitect_core/src/session.rs`, `session/selection.rs`,
-`session/fonts.rs` ; en A1, les appels de `crates/asciitect_app` que le compilateur montre
-(`bars.rs`, `colors.rs`, `tools.rs`, `layout.rs`, `app/keyboard.rs`, `canvas_overlay.rs`,
-`frame.rs`) et `crates/asciitect_io/tests/golden.rs`.
+**Fichiers :** `crates/asciitect_core/src/session/fonts.rs`, `session/selection.rs`.
 
-**Interfaces (A1) :**
-- `Session.tool` privé ; `pub fn tool(&self) -> Tool` ; écrire passe par `set_tool`.
-- `pub enum FillMode { Connected, InFrame, InAllFrames }` (`Default` = `Connected`) remplace le
-  struct à deux booléens ; `Session.fill` privé, `pub fn fill(&self) -> FillMode`,
-  `pub fn set_fill(&mut self, fill: FillMode)` ; `ToolSettings.fill: FillMode`.
-- Conséquence visible, à déclarer : la case « All frames », grisée hors « Everywhere », ne se
-  souvient plus de son état quand on repasse par « Touching ».
-- Rapprochement des polices : `use_font` et `Clip::remap_font` partagent un seul index
-  « glyphe cible par (caractère, dessin à la taille cible) » et un seul ré-échantillonnage ;
-  comportement inchangé (les tests existants de `use_font` et du collage entre polices passent
-  sans modification).
+**Interfaces :** `use_font` et `Clip::remap_font` partagent un seul index « glyphe cible par
+(caractère, dessin à la taille cible) » et un seul ré-échantillonnage ; comportement inchangé.
 
-- [ ] **Étape 1 : tests qui échouent** : `the_tool_changes_only_through_set_tool` (doc-test
-  `compile_fail` qui écrit `session.tool = Tool::Fill`), `fill_modes_are_three_and_connected_by_default`,
-  et un test qui pin `remap_font` et `use_font` sur un même cas (même glyphe retrouvé).
-- [ ] **Étape 2 : les lancer.**
-- [ ] **Étape 3 : implémenter**, puis suivre le compilateur dans les appelants.
-- [ ] **Étape 4 : `cargo test --workspace`**.
-- [ ] **Étape 5 : commit** `refactor(core): private tool and fill, one font matcher`
+- [ ] **Étape 1 : test d'épinglage** : un même cas (glyphe nommé et glyphe anonyme, tailles
+  différentes) passé par `use_font` puis par un collage entre deux polices ; noter ce que chacun
+  retrouve aujourd'hui, et l'épingler.
+- [ ] **Étape 2 : le lancer** : il passe (épinglage avant refactorisation).
+- [ ] **Étape 3 : factoriser** sans changer ce que chacun retrouve.
+- [ ] **Étape 4 : `cargo test --workspace`** : les tests existants de `use_font` et du collage
+  entre polices passent sans modification.
+- [ ] **Étape 5 : commit** `refactor(core): one font matcher for font replacement and paste`
 
 ### Tâche 14 : relecture d'ensemble et vérification
 
