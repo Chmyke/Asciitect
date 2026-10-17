@@ -20,6 +20,10 @@ $renders = @(
     @('aquarium', 'export-gif', 'gallery-aquarium.gif', 1),
     @('lighthouse', 'export-gif', 'gallery-lighthouse.gif', 1),
     @('planet', 'export-gif', 'gallery-planet.gif', 1),
+    @('great-wave', 'export-gif', 'gallery-great-wave.gif', 1),
+    @('starry-night', 'export-gif', 'gallery-starry-night.gif', 1),
+    @('wanderer', 'export-gif', 'gallery-wanderer.gif', 1),
+    @('skull-on-fire', 'export-gif', 'gallery-skull-on-fire.gif', 1),
     @('layers', 'export-gif', 'layers.gif', 1)
 )
 # The pieces drawn with characters only: one plain background, no block glyphs
