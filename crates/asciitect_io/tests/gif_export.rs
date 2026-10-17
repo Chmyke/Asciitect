@@ -314,6 +314,104 @@ fn identical_frames_merged_keep_their_total_duration_rounded_once() {
     assert_eq!(delays(&doc), (vec![50], true));
 }
 
+/// Frames of `durations`, each a different color from the one before, and the delays the
+/// exported GIF plays with whether it says the timing was adjusted.
+fn delays_of_different_frames(durations: &[u32]) -> (Vec<u32>, bool) {
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+    first_lasts(&mut doc, durations[0]);
+    for &ms in &durations[1..] {
+        doc.add_frame(ms);
+    }
+    for frame in 0..durations.len() {
+        let bg = Some(ColorId(frame as u32 % 2));
+        doc.cel_mut(0, frame)
+            .unwrap()
+            .set(0, 0, Cell { ink: None, bg });
+    }
+    let options = GifOptions {
+        scale: 1,
+        looping: false,
+    };
+    let result = export_gif(&doc, options).unwrap();
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    let mut delays = Vec::new();
+    while playback.advance().unwrap() {
+        delays.push(playback.delay_ms());
+    }
+    (delays, result.timing_adjusted)
+}
+
+#[test]
+fn no_image_lasts_under_twenty_ms_which_browsers_would_slow_to_a_hundred() {
+    let (delays, adjusted) = delays_of_different_frames(&[10; 8]);
+    assert_eq!(delays, [20; 8]);
+    assert!(adjusted);
+    let (delays, adjusted) = delays_of_different_frames(&[1, 0, 15, 19]);
+    assert_eq!(delays, [20; 4]);
+    assert!(adjusted);
+}
+
+#[test]
+fn rounding_is_carried_to_the_next_image_so_the_total_stays_within_ten_ms() {
+    // Twelve frames of 25 ms end at 25, 50, 75... ms: each image ends on the nearest 10 ms.
+    let (delays, adjusted) = delays_of_different_frames(&[25; 12]);
+    assert_eq!(delays, [30, 20].repeat(6));
+    assert!(adjusted);
+    let (delays, _) = delays_of_different_frames(&[15; 40]);
+    assert!(delays.iter().all(|&ms| ms >= 20), "{delays:?}");
+    // What the 20 ms floor adds is taken back from the first image long enough to give it.
+    let (delays, _) = delays_of_different_frames(&[15, 15, 15, 100]);
+    assert_eq!(delays, [20, 20, 20, 90]);
+    let (delays, _) = delays_of_different_frames(&[15, 35].repeat(10));
+    assert_eq!(delays, [20, 30].repeat(10));
+    for durations in [
+        &[25; 12][..],
+        &[15, 15, 15, 100],
+        &[33; 30],
+        &[47, 21, 58, 125, 34],
+    ] {
+        let (delays, _) = delays_of_different_frames(durations);
+        let encoded: u32 = delays.iter().sum();
+        let document: u32 = durations.iter().sum();
+        assert!(
+            encoded.abs_diff(document) <= 10,
+            "{durations:?} gave {delays:?}"
+        );
+    }
+}
+
+#[test]
+fn exact_multiples_of_ten_from_twenty_ms_are_kept_as_they_are() {
+    let durations = [20, 30, 100, 1230, 20, 650];
+    assert_eq!(
+        delays_of_different_frames(&durations),
+        (durations.to_vec(), false)
+    );
+}
+
+#[test]
+fn a_delay_split_into_blocks_leaves_no_last_block_under_twenty_ms() {
+    // 655 360 ms is 65 536 ticks: one more than a block holds.
+    let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
+    first_lasts(&mut doc, 655_360);
+    let result = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: false,
+        },
+    )
+    .unwrap();
+    assert!(!result.timing_adjusted);
+    let mut playback = GifPlayback::new(Arc::from(result.bytes)).unwrap();
+    let mut durations = Vec::new();
+    while playback.advance().unwrap() {
+        durations.push(playback.delay_ms());
+    }
+    assert_eq!(durations, [655_340, 20]);
+}
+
 #[test]
 fn sparse_opaque_changes_are_encoded_as_smaller_rectangles() {
     let mut doc = Document::new(128, 32, Font::new(1, 1).unwrap()).unwrap();
@@ -449,7 +547,7 @@ fn zero_duration_is_explicitly_adjusted_and_binary_saves_preserve_bytes() {
     assert!(playback.advance().unwrap());
     assert_eq!(playback.delay_ms(), 100);
     assert!(playback.advance().unwrap());
-    assert_eq!(playback.delay_ms(), 10);
+    assert_eq!(playback.delay_ms(), 20);
 }
 
 /// 256 colors, one per cell of a row of `cols`; the cells past them stay transparent.

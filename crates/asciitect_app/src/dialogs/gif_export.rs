@@ -251,7 +251,7 @@ impl GifExportDialog {
                 ui.label(format!("{} bytes", ready.bytes.len()));
                 ui.weak("Exact pixels · lossless optimization");
                 if ready.timing_adjusted {
-                    ui.label("Timing adjusted to GIF's 10 ms steps (minimum 10 ms).");
+                    ui.label("Timing adjusted to GIF's 10 ms steps (minimum 20 ms).");
                 }
             }
         }

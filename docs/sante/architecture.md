@@ -71,7 +71,7 @@ exactement. Chaque échec dit sa cause (`RenderError`). Limites : `MAX_SCALE` = 
 | `reading.rs` | `ProjectJob`, `FontFileJob` : la même lecture, environ 512 Kio par pas |
 | `save.rs` | `save_atomic` : fichier temporaire court à côté de la cible (lien suivi, permissions gardées), puis remplacement, puis ménage des temporaires orphelins ; `Recovery` : les copies de secours et leur verrou, qui part avec la dernière copie (`forget`) |
 | `export.rs`, `export_text.rs` | PNG (`PngJob`, par bandes de rangées, sans jamais tenir l'image entière) et texte brut |
-| `gif_export.rs` + `gif_export/*` | `GifJob` : export exact, image par image (palette globale ou locales, zones de différence, durées additionnées puis arrondies à 10 ms) ; `GifPlayback` : relecture pour l'aperçu ; `GifError` dit chaque cause |
+| `gif_export.rs` + `gif_export/*` | `GifJob` : export exact, image par image (palette globale ou locales, zones de différence, durées additionnées puis arrondies à 10 ms, au moins 20 ms, l'écart reporté sur l'image suivante) ; `GifPlayback` : relecture pour l'aperçu ; `GifError` dit chaque cause |
 | `import_font.rs` + `import_font/*` | `FontImportJob` : TTF/OTF → police de pixels ; `components.rs` chiffre le parcours des glyphes composites avant que ttf-parser le fasse (garde contre les polices piégées) |
 | `job.rs` | `Job`, `Progress`, `Step` : un long calcul avance par petits pas, chacun avec un coût en unités de travail, sans horloge ni fil |
 | `builtin.rs` | les polices fournies |

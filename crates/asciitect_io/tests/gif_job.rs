@@ -13,15 +13,16 @@ type Pinned = (&'static str, Result<(usize, u64), &'static str>);
 
 /// Length and FNV-1a of the files the one-shot export produced before the job existed
 /// (read off the old implementation). Two were pinned again when identical frames merged began
-/// to add their milliseconds before rounding (decision P1 of the health report): only the
-/// delay fields of their images differ from the old files.
+/// to add their milliseconds before rounding (decision P1 of the health report), and five when
+/// no delay went under 20 ms and rounding began to carry over to the next image (decision P11):
+/// each time, only the delay fields of their images differ from the old files.
 const PINNED: [Pinned; 7] = [
-    ("ordinary", Ok((1_132_899, 0x7ef54f777c39c25c))),
-    ("transparent", Ok((28_914, 0x7d3ccc26813c0f13))),
-    ("local-palettes", Ok((31_586, 0xa915cf3b81956b81))),
+    ("ordinary", Ok((1_132_899, 0x1524af41410cbe6f))),
+    ("transparent", Ok((28_914, 0x885ed1e66ed8207d))),
+    ("local-palettes", Ok((31_586, 0x2b6f4911678c798e))),
     ("single-image", Ok((646, 0xc77f117508c05735))),
-    ("one-cell", Ok((252, 0x29f88c7dce72477f))),
-    ("repeats-and-delays", Ok((50_398, 0x790e9676926df4d1))),
+    ("one-cell", Ok((252, 0x387a7dc400ae3406))),
+    ("repeats-and-delays", Ok((50_398, 0x7694e26d8c19fdff))),
     (
         "too-many-colors",
         Err("GIF: too many colors for exact export: at most 256 colors per image"),

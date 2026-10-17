@@ -43,5 +43,8 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       deux images, chaque case passant par des glyphes de forme voisine, calculés sur la police
       du document.
 
-Une question peut revenir : **P11**, les GIF de 10 ms. Le scénario Edge est dans 9.5, point 7.
-Si Edge ralentit bien ces GIF, il faudra lui redemander s'il veut encoder au moins 20 ms.
+**P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
+des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
+100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
+reporté sur l'image suivante (`crates/asciitect_io/src/gif_export.rs`, `Encode::write`).
+`verify.ps1` passe. Le scénario Edge de 9.5, point 7, reste utile pour le voir de ses yeux.

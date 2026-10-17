@@ -11,6 +11,10 @@ pub(super) struct Encoding<'a> {
     pub transparent: bool,
 }
 
+/// The shortest delay written, in 10 ms ticks. Chromium, Firefox and Safari play any delay of
+/// 10 ms or less as 100 ms; 20 ms plays as written everywhere.
+pub(super) const MIN_DELAY_TICKS: u64 = 2;
+
 pub(super) fn write(
     encoder: &mut gif::Encoder<impl Write>,
     image: &Image,
@@ -71,7 +75,13 @@ pub(super) fn write(
         }
     };
     while delay > 0 {
-        chosen.delay = delay.min(u64::from(u16::MAX)) as u16;
+        // A last block under the minimum would play slow: the one before it leaves it enough.
+        let block = if delay > u64::from(u16::MAX) {
+            (delay - MIN_DELAY_TICKS).min(u64::from(u16::MAX))
+        } else {
+            delay
+        };
+        chosen.delay = block as u16;
         encoder
             .write_lzw_pre_encoded_frame(&chosen)
             .map_err(encoding)?;

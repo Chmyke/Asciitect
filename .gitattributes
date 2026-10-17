@@ -6,5 +6,6 @@
 *.asciifont text eol=lf
 packaging/THIRD-PARTY-NOTICES.txt text eol=lf
 *.png binary
+*.gif binary
 *.ico binary
 *.patch text eol=lf

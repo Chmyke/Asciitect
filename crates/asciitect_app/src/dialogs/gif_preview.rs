@@ -208,8 +208,8 @@ mod tests {
     fn delayed_repaints_catch_up_without_adding_latency_to_every_frame() {
         use asciitect_core::{Cell, ColorId, Document, Font};
         let mut doc = Document::new(1, 1, Font::new(1, 1).unwrap()).unwrap();
-        doc.add_frame(10);
-        doc.add_frame(10);
+        doc.add_frame(20);
+        doc.add_frame(20);
         for frame in 0..3 {
             doc.cel_mut(0, frame).unwrap().set(
                 0,
@@ -232,13 +232,13 @@ mod tests {
         playback.advance().unwrap();
         let mut preview = GifPreview::new(playback);
         assert!(!preview.advance_at(0.0).unwrap());
-        assert!(preview.advance_at(0.111).unwrap());
+        assert!(preview.advance_at(0.121).unwrap());
         assert_eq!(
             preview.playback.image(),
             &asciitect_render::render_frame(&doc, 2, 1).unwrap()
         );
-        assert!((preview.deadline.unwrap() - 0.12).abs() < 0.000_001);
-        assert!(preview.advance_at(0.121).unwrap());
+        assert!((preview.deadline.unwrap() - 0.14).abs() < 0.000_001);
+        assert!(preview.advance_at(0.141).unwrap());
         assert_eq!(
             preview.playback.image(),
             &asciitect_render::render_frame(&doc, 0, 1).unwrap()

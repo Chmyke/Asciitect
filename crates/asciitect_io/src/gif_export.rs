@@ -45,8 +45,8 @@ impl Default for GifOptions {
 pub struct GifExport {
     /// The GIF file.
     pub bytes: Vec<u8>,
-    /// Whether the duration of an image (identical frames in a row merged) had to be rounded to
-    /// a multiple of 10 ms, the GIF delay unit.
+    /// Whether the duration of an image (identical frames in a row merged) had to change: GIF
+    /// delays are multiples of 10 ms, and none is under 20 ms.
     pub timing_adjusted: bool,
 }
 
@@ -175,6 +175,10 @@ struct Encode {
     pending: Option<Image>,
     /// The milliseconds of the pending image and of the identical ones merged into it.
     delay_ms: u64,
+    /// The document's milliseconds already written, and the ticks they were written as: each
+    /// image ends on the tick nearest to where it ends in the document, so no rounding adds up.
+    written_ms: u64,
+    written_ticks: u64,
     timing_adjusted: bool,
 }
 
@@ -253,6 +257,8 @@ impl GifJob {
                         previous: None,
                         pending: None,
                         delay_ms: 0,
+                        written_ms: 0,
+                        written_ticks: 0,
                         timing_adjusted: false,
                     }));
                 }
@@ -325,10 +331,16 @@ impl Job for GifJob {
 }
 
 impl Encode {
-    /// Writes `current` for the milliseconds gathered so far, rounded once to the nearest
-    /// 10 ms and at least 10 ms: identical frames merged keep their total duration.
+    /// Writes `current` for the milliseconds gathered so far, so that it ends on the 10 ms
+    /// nearest to its end in the document, and lasts at least `MIN_DELAY_TICKS`: identical
+    /// frames merged keep their total duration, and rounding never adds up from image to image.
     fn write(&mut self, current: &Image, scale: u32) -> Result<(), GifError> {
-        let ticks = ((self.delay_ms + 5) / 10).max(1);
+        self.written_ms += self.delay_ms;
+        let end = (self.written_ms + 5) / 10;
+        let ticks = end
+            .saturating_sub(self.written_ticks)
+            .max(frames::MIN_DELAY_TICKS);
+        self.written_ticks += ticks;
         self.timing_adjusted |= ticks * 10 != self.delay_ms;
         frames::write(
             &mut self.encoder,

@@ -77,6 +77,12 @@ fn export_saves_the_previewed_animation_bytes_and_exact_size() {
             .query_by_label(&format!("{} bytes", prepared.len()))
             .is_some()
     );
+    // The second frame lasts 125 ms, which a GIF cannot hold.
+    assert!(
+        window
+            .query_by_label("Timing adjusted to GIF's 10 ms steps (minimum 20 ms).")
+            .is_some()
+    );
     window.get_by_label("Export").click();
     window.step();
     assert_eq!(std::fs::read(&path).unwrap(), prepared);

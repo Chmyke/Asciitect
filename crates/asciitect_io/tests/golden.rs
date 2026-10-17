@@ -3,8 +3,10 @@
 
 use std::path::Path;
 
-use asciitect_core::{ColorId, Document, Palette, Session, Tool};
-use asciitect_io::{default_font, export_png};
+use asciitect_core::{
+    Cell, ColorId, Document, Font, Op, Palette, Rgb, Session, TimelineEdit, Tool,
+};
+use asciitect_io::{GifOptions, default_font, export_gif, export_png};
 
 /// A blue band on the bottom layer, yellow text on the top layer.
 fn sample() -> Document {
@@ -58,5 +60,45 @@ fn sample_matches_the_reference_image() {
     assert!(
         decode(&rendered) == decode(&reference),
         "rendering differs from tests/golden/sample.png"
+    );
+}
+
+/// Four different images lasting 20, 30, 100 and 1 230 ms: multiples of 10 ms of at least 20,
+/// which a GIF holds exactly.
+fn exact_timing() -> Document {
+    let mut doc = Document::new(2, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+    let edit = TimelineEdit::Duration { index: 0, ms: 20 };
+    asciitect_core::apply(&mut doc, &Op::Timeline(edit)).unwrap();
+    for ms in [30, 100, 1230] {
+        doc.add_frame(ms);
+    }
+    for frame in 0..4 {
+        let bg = Some(ColorId(frame as u32 % 2));
+        let x = frame as i32 / 2;
+        doc.cel_mut(0, frame)
+            .unwrap()
+            .set(x, 0, Cell { ink: None, bg });
+    }
+    doc
+}
+
+#[test]
+fn exact_timing_matches_the_reference_gif_byte_for_byte() {
+    let options = GifOptions {
+        scale: 1,
+        looping: true,
+    };
+    let exported = export_gif(&exact_timing(), options).unwrap();
+    assert!(!exported.timing_adjusted);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/exact_timing.gif");
+    if std::env::var("ASCIITECT_BLESS").is_ok_and(|value| value == "1") {
+        std::fs::write(&path, &exported.bytes).unwrap();
+    }
+    let reference =
+        std::fs::read(&path).expect("no reference GIF: run once with ASCIITECT_BLESS=1");
+    assert!(
+        exported.bytes == reference,
+        "GIF differs from tests/golden/exact_timing.gif"
     );
 }
