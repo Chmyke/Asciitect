@@ -35,6 +35,12 @@ premier, « application en ligne » pour le second. « La page du site » (ancie
 | Œuvres de la galerie | Générées par script (comme le coucher de soleil), puis retouchées par Mickaël dans Asciitect | Mickaël, 2026-10-17 (question à choix ; ma recommandation était qu'il les dessine) |
 | Langue de la vitrine | Anglais seulement, comme les autres pages du site ; la règle des traductions vaut pour le logiciel, l'application en ligne et l'installateur | Mickaël, 2026-10-17 (question à choix) |
 | Compteur de téléchargements | Oui, comme Shotoshot : un compteur côté serveur, sans cookie ni suivi | Mickaël, 2026-10-17 (question à choix) |
+| Mise en ligne | Maintenant, sans attendre la fin des fonctionnalités de la v1 : la vitrine complète et l'application en ligne, vérifiées en local, puis publiées avec un lien sur l'accueil du site. Remplace « le site attend la fin des fonctionnalités » | Mickaël, 2026-10-17 (« il faut publier le site », puis question à choix) |
+| Linux au lancement | Annoncé « coming soon » : la carte Linux est là, sans fichier ni lien ; on télécharge Windows ou on essaie en ligne. Remplace « les deux sites annoncent Windows et Linux dès le lancement » ; Linux (5 e) suit | Mickaël, 2026-10-17 (question à choix) |
+| Code source | Le dépôt `Chmyke/asciitect` devient public au lancement ; la vitrine porte un lien « Source on GitHub ». Avant : chercher secrets et chemins personnels dans tout l'historique | Mickaël, 2026-10-17 (question à choix, contre ma recommandation de rester privé) |
+| Galerie au lancement | Les œuvres du script partent telles quelles ; Mickaël les retouche plus tard, une commande remet la galerie à jour | Mickaël, 2026-10-17 (question à choix) |
+| Relecture des textes | Sur la page construite, par une capture envoyée avant la publication (remplace « validés avant le plan », section 9) | Mickaël, 2026-10-17 (question à choix) |
+| Maquette de référence | `vitrine-v4` (3.5) ; la direction « L'atelier » (`ascii-atelier*.html`, faite ensuite) n'est pas retenue | Mickaël, 2026-10-17 (question à choix) |
 
 **Ce que ces choix remplacent dans la spec principale** : la « page du site » unique (lot 5 et
 morceau 5 c), et « Windows 64 bits seulement » pour la première version (morceau 5 a, qui reste
@@ -247,9 +253,10 @@ grille « Eight characters ». Restent, sans bloquer le plan :
 
 ## 9. Choix faits en écrivant (les miens, révisables)
 
-- **Mise en ligne d'un bloc.** Les deux sites partent ensemble, avec l'installateur et
-  l'archive Linux. Tant que l'archive manque, le contrôleur échoue : c'est voulu, la vitrine
-  ne promet pas un fichier absent. Le plan livre des sites « prêts et vérifiés en local ».
+- **Mise en ligne d'un bloc.** Les deux sites partent ensemble, avec l'installateur
+  (l'archive Linux viendra plus tard, voir la décision « Linux au lancement »). Le contrôleur
+  échoue si une carte promet un fichier absent : c'est voulu, la vitrine ne promet pas un
+  fichier qui n'existe pas. Le plan livre des sites « prêts et vérifiés en local ».
   **Le déploiement est une publication : il attend l'accord de Mickaël**, après le tri du
   travail non commité du dépôt du site.
 - **Un seul jeu de fichiers à télécharger** dans `asciitect/downloads/` : la version courante,
