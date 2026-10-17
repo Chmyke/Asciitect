@@ -198,7 +198,9 @@ impl Session {
     /// Cancels only the unfinished selection gesture, preserving its original selection.
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
-        if floating {
+        // A notice about a floating paste ends with it; one about a paste that drew nothing, with
+        // the next gesture, of which this is one.
+        if floating || self.paste_notice == Some(PasteNotice::Nothing) {
             self.paste_notice = None;
         }
         let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
@@ -508,6 +510,7 @@ impl Session {
             font: self.doc.font.clone(),
         };
         self.float_clip(clip, x, y, None);
+        // Set after `float_clip`, which clears the notice when it drops the floating before.
         if art.missing > 0 || art.cut {
             self.paste_notice = Some(PasteNotice::Lost {
                 missing: art.missing,

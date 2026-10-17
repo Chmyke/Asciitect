@@ -210,6 +210,52 @@ fn a_text_with_nothing_to_draw_floats_nothing_and_says_so() {
 }
 
 #[test]
+fn a_text_whose_painted_cells_all_fall_past_the_cut_floats_nothing_and_says_so() {
+    let mut s = session_with_copy();
+    let saved = s.state_id();
+    let colours = s.doc().palette.len();
+    s.set_free_color(Well::Glyph, Rgb::new(1, 2, 3));
+    let mut lines = vec![String::new(); 1501];
+    lines[0] = format!("{}/", " ".repeat(1500));
+    lines[1500] = "/".to_owned();
+    s.paste_system_text(&lines.join("\n"), 0, 0);
+    assert!(!s.has_floating_selection());
+    assert_eq!(s.paste_notice(), Some(PasteNotice::Nothing));
+    assert_eq!(s.state_id(), saved);
+    assert_eq!(
+        s.doc().palette.len(),
+        colours,
+        "the free colour stays pending"
+    );
+}
+
+#[test]
+fn the_nothing_notice_ends_with_the_next_gesture_whatever_it_is() {
+    let mut s = session_with_copy();
+    s.paste_system_text("é", 0, 0);
+    assert_eq!(s.paste_notice(), Some(PasteNotice::Nothing));
+    s.clear_selection();
+    assert_eq!(s.paste_notice(), None, "Esc");
+
+    s.paste_system_text("é", 0, 0);
+    assert_eq!(s.paste_notice(), Some(PasteNotice::Nothing));
+    s.set_tool(Tool::Pencil);
+    assert_eq!(s.paste_notice(), None, "a tool change");
+
+    s.paste_system_text("é", 0, 0);
+    s.undo();
+    assert_eq!(s.paste_notice(), None, "undo");
+
+    s.paste_system_text("é", 0, 0);
+    s.redo();
+    assert_eq!(s.paste_notice(), None, "redo");
+
+    s.paste_system_text("é", 0, 0);
+    s.insert_frame(false);
+    assert_eq!(s.paste_notice(), None, "a frame change");
+}
+
+#[test]
 fn nothing_is_pasted_on_a_locked_layer() {
     let mut doc = Document::new(6, 4, font()).unwrap();
     doc.layer_mut(0).unwrap().locked = true;

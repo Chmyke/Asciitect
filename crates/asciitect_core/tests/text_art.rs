@@ -155,6 +155,20 @@ fn the_crop_comes_before_the_cut() {
 }
 
 #[test]
+fn a_text_whose_painted_cells_all_fall_past_the_cut_is_empty_and_cut() {
+    // One `/` at the end of the first line and one at the start of the 1501st: the box is
+    // 1501 x 1501, and the 1024 x 1024 block cut from its corner holds neither.
+    let mut lines = vec![String::new(); 1501];
+    lines[0] = format!("{}/", " ".repeat(1500));
+    lines[1500] = "/".to_owned();
+    let art = read(&lines.join("\n"));
+    assert_eq!((art.w, art.h), (0, 0));
+    assert!(art.cells.is_empty());
+    assert!(art.cut);
+    assert_eq!(art.missing, 0);
+}
+
+#[test]
 fn a_text_with_nothing_to_draw_is_empty() {
     for (text, missing) in [("", 0), ("   \n", 0), ("é", 1)] {
         let art = read(text);

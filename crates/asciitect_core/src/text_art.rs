@@ -20,6 +20,19 @@ pub struct TextArt {
     pub cut: bool,
 }
 
+impl TextArt {
+    /// A text with nothing left to draw: no cell, whatever was lost on the way.
+    fn nothing(missing: usize, cut: bool) -> Self {
+        Self {
+            w: 0,
+            h: 0,
+            cells: Vec::new(),
+            missing,
+            cut,
+        }
+    }
+}
+
 /// The columns and lines a text draws on: first and last, both included.
 #[derive(Clone, Copy)]
 struct Bounds {
@@ -30,6 +43,7 @@ struct Bounds {
 }
 
 impl Bounds {
+    /// These bounds grown to hold the cell at (`col`, `row`).
     fn around(self, col: usize, row: usize) -> Self {
         Self {
             left: self.left.min(col),
@@ -41,10 +55,10 @@ impl Bounds {
 }
 
 /// Reads `text` as a drawing in `font`: each character a cell of color `fg` without background.
-///
-/// The text is read twice rather than kept whole: once to find what it draws, once to fill only
-/// the cells that stay, so that an enormous text never takes more room than the largest canvas.
 pub fn read_text_art(text: &str, font: &Font, fg: ColorId) -> TextArt {
+    // The text is read twice rather than kept whole: once to find what it draws, once to fill
+    // only the cells that stay, so that an enormous text never takes more room than the largest
+    // canvas.
     let mut missing = 0;
     let mut bounds: Option<Bounds> = None;
     scan(text, font, |col, row, glyph| {
@@ -63,13 +77,7 @@ pub fn read_text_art(text: &str, font: &Font, fg: ColorId) -> TextArt {
         }
     });
     let Some(bounds) = bounds else {
-        return TextArt {
-            w: 0,
-            h: 0,
-            cells: Vec::new(),
-            missing,
-            cut: false,
-        };
+        return TextArt::nothing(missing, false);
     };
 
     let limit = MAX_CANVAS as usize;
@@ -78,7 +86,9 @@ pub fn read_text_art(text: &str, font: &Font, fg: ColorId) -> TextArt {
         bounds.bottom - bounds.top + 1,
     );
     let (w, h) = (full_w.min(limit), full_h.min(limit));
+    let cut = full_w > w || full_h > h;
     let mut cells = vec![Cell::EMPTY; w * h];
+    let mut painted = false;
     scan(text, font, |col, row, glyph| {
         let Some(glyph) = glyph else { return };
         let (x, y) = (col - bounds.left, row - bounds.top);
@@ -87,14 +97,19 @@ pub fn read_text_art(text: &str, font: &Font, fg: ColorId) -> TextArt {
                 ink: Some(Ink { glyph, fg }),
                 bg: None,
             };
+            painted = true;
         }
     });
+    // Everything painted may lie past the cut: then nothing is left, as for a text of spaces.
+    if !painted {
+        return TextArt::nothing(missing, cut);
+    }
     TextArt {
         w: w as u32,
         h: h as u32,
         cells,
         missing,
-        cut: full_w > w || full_h > h,
+        cut,
     }
 }
 
