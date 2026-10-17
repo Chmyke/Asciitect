@@ -428,7 +428,7 @@ Les règles copient celles du bureau (`recovery.rs`, `Autosave::check`) :
     - `earlier_copies_are_offered_and_the_most_recent_opens` : deux copies anciennes → la fenêtre `RecoverOnline` est ouverte. Recover → le document affiché est celui de la seconde copie, il est modifié (étoile), et `adopted == [id2]`.
     - `later_keeps_every_copy` (aucun `discarded`) et `discard_asks_then_deletes` : Discard backups → `confirming`. Back (et Échap) → retour, rien d'effacé. Discard backups → `discarded == [id1, id2]`.
     - `a_copy_that_cannot_be_kept_says_so_while_the_drawing_has_changes` : `problem = Some("the browser has no room left for it")` → la barre d'état montre `Automatic backup failed: the browser has no room left for it`. Après un téléchargement, plus rien.
-    - `a_copy_gone_meanwhile_says_so` : `earlier_backup_text` rend `None` → `Dialog::Error("This backup is gone: another tab took it.")`.
+    - `a_copy_gone_meanwhile_says_so` : `earlier_backup_text` rend `None` → `Dialog::Error("This backup is no longer available.")` (texte corrigé par la relecture d'ensemble : la vraie page ne peut pas dire qu'un autre onglet l'a prise).
     - `an_unreadable_copy_says_why` : un texte invalide → l'erreur commence par `The browser's backup cannot be read: `.
     - `the_page_copies_at_the_desktop_rhythm` : `assert_eq!(asciitect_app::browser::backup::INTERVAL, asciitect_app::recovery::INTERVAL)`.
   - Lancer `cargo test -p asciitect_app --test ui web_backup` : attendu, échec de compilation.
@@ -509,31 +509,80 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
 
 ## État
 
-**Arrêt le 2026-10-17 au soir : limite d'usage atteinte avant la fin du lot.** Registre détaillé : `.superpowers/sdd/2026-10-17-sortie-lot-c/progress.md` (ignoré par git).
+### Verdict (2026-10-18, sur `0f77f3e`)
 
-**Verdict observé** (par les implémenteurs, à refaire au rassemblement) :
-- `verify.ps1` : PASS sur `6dc5fa8`, en 437 s ; banc Edge 280/0.
-- `verify.ps1 -Linux` : 975 tests passent sur le Pi, et `PACKAGE x86_64 PASS` / `PACKAGE arm64 PASS`, sur `1043956`. Pas relancé depuis les tâches web.
-- `verify.ps1 -Installer` : pas lancé (il faut l'accord de Mickaël).
+**`verify.ps1 -Linux` : PASS.**
+- Windows : 1 018 tests.
+- Banc Edge : 288 contrôles réussis, 0 échec.
+- Pi : 1 023 tests passés (2 sautés, faute de fenêtre).
+- Archives : `PACKAGE arm64 PASS` et `PACKAGE x86_64 PASS`.
 
-**Fait.** Tâches 1 à 8 faites, relues et approuvées. Tâche 9 faite mais **pas encore relue**.
+**`verify.ps1 -Installer` : pas lancé.** Il installe pour de vrai sur le compte de Mickaël et demande son accord. C'est donc la première fois que la section `[Code]` de l'installateur et les nouveaux contrôles de `test-installer.ps1` tourneront pour de vrai.
 
-**Reste :**
-1. Relire la Tâche 9.
-2. Corriger le trou de nouvel essai qu'elle signale. Une première copie refusée n'est retentée qu'à la modification suivante, car `store` est asynchrone. Correction : dans `OnlineBackup::tick`, quand `stored.is_some()` et `backup_problem().is_some()`, faire `stored = None`.
-3. La relecture d'ensemble, en triant les mineures du registre.
-4. `verify.ps1 -Linux` sur la tête de branche.
-5. `verify.ps1 -Installer`, avec l'accord de Mickaël.
-6. Le tag local `v0.1.0` sur `691644f`.
-7. Supprimer `target/measure-strip-*`.
+### Fait
 
-**Exceptions de périmètre** (accord de la session principale), par ajouts seulement, dans des fichiers du lot B :
-- `app.rs` : le champ `online_backup` et sa ligne dans `Default`, une ligne dans `show()`, deux bras dans `answer()` ;
-- `dialogs.rs` : `mod recover_online;`, une variante de `Dialog`, deux d'`Answer`, un bras dans `show()` ;
-- `tests/ui/main.rs` : `mod web_backup;`.
-Hors liste, mais nécessaires et relus : `bench.mjs` (Tâche 1), `test-web.ps1` (Tâche 6) et `files.mjs` (Tâche 9, qui rend ses outils).
+Les tâches 1 à 9 ont chacune été relues ; trois ont eu besoin d'une ronde de correction (4, 6, 9). Une relecture d'ensemble a suivi, puis une vague de correction relue elle aussi. Le registre du déroulé, ignoré par git, est supprimé en fin de lot : l'historique git fait foi.
+- **Hygiène** : `.gitignore` (M13) ; `*.sh` en LF ; `strip = true`, qui fait passer le wasm de 6,14 à 5,56 Mo (le `.exe` ne change pas) ; garde de version Rust ; Clippy Linux à chaque passage.
+- **Installateur** (I8, M12) :
+  - fiche de version et nom « Asciitect » dans les Applications ;
+  - Asciitect en marche fermé avant l'installation ou la désinstallation ;
+  - message sur les données gardées ;
+  - contrôle de la clé de désinstallation, de la version, et de la désinstallation pendant que le programme tourne, avec une copie témoin qui doit survivre.
+- **Crédits** des deux programmes Linux : 48 crates de plus, 176 au total.
+- **Linux sur le Pi**, en copiant Shotoshot :
+  - `verify.ps1 -Linux`, imposé par `-Installer` ;
+  - tests fabriqués sur le PC, lancés sur le Pi en `nice -n 19`, sous verrou, avec un dossier par copie de travail, nettoyé à la fin (seuls les journaux restent) ;
+  - arrêt immédiat si le Pi ne répond pas.
+- **Paquet Linux** (I9) : archives x86-64 et ARM64, plancher glibc 2.31 (le symbole le plus récent est 2.30). Elles contiennent `install.sh`, `uninstall.sh`, `README.txt`, les icônes, l'entrée de menu et le type de fichier. Les droits d'exécution sont dans l'archive, et l'archive est reproductible. Les deux archives sont installées puis retirées dans un dossier personnel factice sur le Pi. `$HOME` → `~` : aucun chemin de profil dans les binaires.
+- **Web** (I6) :
+  - noms de fichiers à empreinte ;
+  - écran « Asciitect n'a pas pu se charger » avec Recharger ;
+  - un programme que le navigateur ne sait pas compiler dit « ce navigateur ne peut pas » ;
+  - écran « mémoire épuisée » ;
+  - plus de confirmation de sortie après un arrêt.
+- **Copie de secours en ligne** (décision 9 a) :
+  - une copie toutes les 10 s, dans IndexedDB ;
+  - chaque onglet vivant est protégé par un verrou Web ;
+  - « Recover » est proposé au retour, avec la phrase « A backup is a safety net, not a file » et une confirmation avant de jeter, avec les mots du lot B ;
+  - une copie refusée est retentée ;
+  - l'écran d'arrêt dit si le dessin sera proposé au rechargement.
+- **Tag local `v0.1.0`** sur `691644f`, non poussé.
 
-**Pour le lot B (M11, 2ᵉ moitié)** : `egui_kittest` avec `wgpu` en dev-dépendance, pour les seuls tests de tournage. À sortir de `asciitect_app/Cargo.toml`, qui est un fichier du lot B.
+### Reste
+
+1. **`verify.ps1 -Installer`**, avec l'accord de Mickaël.
+2. **Le rassemblement** (section suivante), dans l'ordre A, B, C.
+3. **Non fait, sur décision « comme Shotoshot »** : `rust-toolchain.toml`, l'analyse des failles (cargo-audit) et wasm-opt. Voir les décisions plus bas.
+4. **M11, deuxième moitié** : `egui_kittest` avec `wgpu` en dev-dépendance, pour les seuls tests de tournage. C'est `asciitect_app/Cargo.toml` et `tests/ui/film*`, des fichiers du lot B.
+5. **Mineures laissées par la relecture d'ensemble** (aucune ne bloque) :
+   - une copie de secours se calcule dans l'image : rien de mesuré sur un très gros dessin ;
+   - pas de copie tant que l'onglet est caché (egui n'y dessine aucune image) ;
+   - deux onglets ouverts ensemble peuvent reprendre la même copie, sans rien perdre ;
+   - un navigateur sans IndexedDB réécrit le dessin toutes les 10 s pour rien ;
+   - la sonde « Pi éteint » ne vient qu'après les étapes Windows ;
+   - la spec (lignes 475 et 710) et l'audit (I6) décrivent encore l'ancien état.
+6. **Jamais vu pour de vrai** : le programme x86-64 sur un vrai PC Linux (seulement vérifié de loin), Firefox et Safari pour la copie en ligne, et un vrai quota plein (seulement simulé).
+
+### Exceptions de périmètre
+
+Accordées par la session principale, par ajouts seulement, dans des fichiers du lot B ; le lot B a reçu les positions exactes :
+- `app.rs` (6 lignes) : le champ `online_backup` et sa ligne dans `Default`, `self.keep_online_copy(ui.ctx());` dans `show()`, deux bras dans `answer()` ;
+- `dialogs.rs` (15 lignes) : `mod recover_online;`, rangé par rustfmt après `mod gif_preview;`, la variante `Dialog::RecoverOnline`, `Answer::RecoverOnline` et `Answer::DiscardOnlineBackups`, un bras dans `show()` ;
+- `tests/ui/main.rs` (1 ligne) : `mod web_backup;`.
+
+Fichiers hors de la liste du lot, mais nécessaires et relus : `packaging/web-bench/bench.mjs` (Tâche 1 : le nom de l'allocateur change avec `strip`), `packaging/test-web.ps1` (Tâche 6) et `packaging/web-bench/files.mjs` (Tâche 9).
+
+### Arbitrages pris pendant l'exécution (révisables)
+
+| Arbitrage | Raison | Coût si c'est faux |
+|---|---|---|
+| Le banc lit le nom de l'allocateur de wasm-bindgen dans le glue | `strip` renomme `__wbindgen_malloc` en `__wbindgen_export` | Aucun : le banc échoue haut et fort |
+| L'installateur n'est vérifié qu'à la compilation avant l'accord de Mickaël | Le vrai essai installe sur son compte | Un défaut de `[Code]` n'apparaîtra qu'au premier `-Installer` |
+| Le dépaquetage sur le Pi se fait sous le verrou (écart à l'ordre du plan) | Deux passes de la même copie ne s'effacent plus | Le verrou est tenu un peu plus longtemps |
+| `StartupWMClass=asciitect` reste ; le lot B donne `app_id = "asciitect"` | Annoncé par le lot B (sa tâche 9) | Sans lui, certains bureaux montrent une icône générique pour la fenêtre |
+| Une erreur de compilation ou de liaison du wasm → « ce navigateur ne peut pas » | Un vieux navigateur est bien plus fréquent qu'un téléchargement abîmé mais complet | Un portail captif affiche « ne peut pas » au lieu de Recharger (le lien de téléchargement reste) |
+| L'allocateur note seulement le refus ; seul un vrai piège montre l'écran mémoire | Les allocations faillibles du lot A s'en remettent | Après un refus rattrapé, un arrêt sans rapport dit « mémoire » |
+| Le scénario de l'onglet planté attend jusqu'à 15 s que le verrou se libère | Edge garde le verrou d'une page plantée plus d'1 s sur un PC chargé | Aucun : l'attente est bornée, et la copie doit être proposée après le plantage |
 
 ### À faire au rassemblement (lot C fusionne en dernier, après A et B)
 
