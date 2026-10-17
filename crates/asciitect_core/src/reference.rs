@@ -211,11 +211,13 @@ impl Reference {
         } else {
             (i64::from(y), i64::from(to.1) - i64::from(y))
         };
-        // The vertical request in width: a picture's height over its width is the ratio of the
-        // picture, not of the rounded rectangle, so a small reference does not drift.
+        // WHY: the vertical request is turned into a width with the rectangle as it is shown
+        // (its rounded height), not with the picture's own proportions: the pointer holds the
+        // corner that is drawn, so a corner dragged to where it already is asks for the width it
+        // already has.
         let from_height = rounded_div(
-            u128::from(wanted_y.max(0).unsigned_abs()) * u128::from(self.picture.width),
-            u128::from(self.picture.height),
+            u128::from(wanted_y.max(0).unsigned_abs()) * u128::from(width),
+            u128::from(height),
         );
         let wanted = u128::from(wanted_x.max(0).unsigned_abs()).max(from_height);
         let new_width = u32::try_from(wanted.clamp(1, u128::from(MAX_REFERENCE_WIDTH)))
@@ -427,6 +429,40 @@ mod tests {
             (scaled.opacity, scaled.visible),
             (reference.placement.opacity, reference.placement.visible)
         );
+    }
+
+    #[test]
+    fn grabbing_a_corner_of_a_rounded_reference_and_not_moving_changes_nothing() {
+        // The shown height is rounded: 4000 x 200 at 410 wide is 20.5, shown 21; 3000 x 2000 at
+        // 301 is 200.67, shown 201. The pointer sits on the corner that is drawn, so the width
+        // asked for is the width shown, whichever corner is held.
+        let shapes = [
+            (4000, 200, 410),
+            (3000, 2000, 301),
+            (100, 300, 53),
+            (7, 3, 100),
+        ];
+        for (picture_w, picture_h, width) in shapes {
+            let reference = placed(picture_w, picture_h, width, -15, 40);
+            let (x, y, w, h) = reference.rect();
+            let (right, bottom) = (x + w as i32, y + h as i32);
+            for (corner, at) in [
+                (Corner::TopLeft, (x, y)),
+                (Corner::TopRight, (right, y)),
+                (Corner::BottomLeft, (x, bottom)),
+                (Corner::BottomRight, (right, bottom)),
+            ] {
+                let scaled = Reference {
+                    placement: reference.scaled(corner, at),
+                    ..reference.clone()
+                };
+                assert_eq!(
+                    scaled.rect(),
+                    reference.rect(),
+                    "{picture_w}x{picture_h} at {width}, {corner:?}"
+                );
+            }
+        }
     }
 
     #[test]
