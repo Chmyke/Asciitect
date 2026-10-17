@@ -107,6 +107,21 @@ pub fn zoom_label(zoom: f32) -> String {
     }
 }
 
+/// The least width a panel over the canvas must leave for the drawing to be fitted beside it;
+/// with less, the drawing keeps the whole canvas area.
+const MIN_UNCOVERED: f32 = 96.0;
+
+/// The part of the canvas `area` left visible by a panel lying over its left side up to
+/// `cover_right`.
+pub fn uncovered(area: Rect, cover_right: Option<f32>) -> Rect {
+    match cover_right {
+        Some(right) if right > area.min.x && area.max.x - right >= MIN_UNCOVERED => {
+            Rect::from_min_max(Pos2::new(right, area.min.y), area.max)
+        }
+        _ => area,
+    }
+}
+
 /// The largest zoom step that shows the whole image: whole numbers down to 1, then a half,
 /// then a quarter even when the image still overflows.
 pub fn fit(area: Vec2, image_px: Vec2, pixels_per_point: f32) -> f32 {
@@ -146,6 +161,26 @@ mod tests {
     }
 
     const IMAGE: Vec2 = vec2(64.0, 32.0);
+
+    #[test]
+    fn what_a_panel_over_the_canvas_leaves_visible_is_the_part_right_of_it() {
+        let area = Rect::from_min_max(pos2(200.0, 50.0), pos2(1000.0, 700.0));
+        assert_eq!(uncovered(area, None), area);
+        assert_eq!(
+            uncovered(area, Some(150.0)),
+            area,
+            "a panel left of the canvas hides none of it"
+        );
+        assert_eq!(
+            uncovered(area, Some(480.0)),
+            Rect::from_min_max(pos2(480.0, 50.0), pos2(1000.0, 700.0))
+        );
+        assert_eq!(
+            uncovered(area, Some(990.0)),
+            area,
+            "too little is left: the drawing keeps the whole area"
+        );
+    }
 
     #[test]
     fn the_image_is_centered_and_scaled_by_the_zoom() {

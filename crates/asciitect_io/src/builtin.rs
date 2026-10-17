@@ -7,7 +7,7 @@ use crate::fontfile::read_font_file;
 const DEFAULT_FONT: &str = include_str!("../assets/default.asciifont");
 
 /// Where the built-in font comes from, as the window shows it.
-pub const DEFAULT_FONT_CREDIT: &str = "The built-in 8×8 font comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.";
+pub const DEFAULT_FONT_CREDIT: &str = "Font8x8 comes from font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of Marcel Sondaar. Its glyphs are in the public domain.";
 
 /// The font every new document starts with: 8x8, ASCII with Latin-1, box drawing and blocks.
 pub fn default_font() -> Font {
@@ -377,12 +377,11 @@ mod tests {
 
     #[test]
     fn every_font_is_credited_by_name_and_each_credit_is_listed_once_in_the_order_of_the_list() {
+        // By the name the list shows: three fonts of the library are 8×8, and the credits name
+        // each of them as the person reads it there.
         for entry in builtin_fonts() {
             assert!(
-                entry
-                    .credit
-                    .to_lowercase()
-                    .contains(&entry.name.to_lowercase()),
+                entry.credit.contains(entry.name),
                 "the credit of {} does not name it: {}",
                 entry.name,
                 entry.credit

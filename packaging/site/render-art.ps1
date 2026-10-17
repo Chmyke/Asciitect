@@ -12,10 +12,9 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $art = Join-Path $PSScriptRoot 'art'
 $Out = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out))
 # Name, command, output, scale. The scale sets the size the page shows at 1:1:
-# title 1152 px, glyph sheet 8 squares of 64 px, walls 576 px each, gallery 512 px, layers 384 px.
+# title 1152 px, walls 576 px each, gallery 512 px, layers 384 px.
 $renders = @(
     @('title', 'render', 'title.png', 2),
-    @('glyph-sheet', 'render', 'glyph-sheet.png', 8),
     @('walls-before', 'render', 'walls-before.png', 2),
     @('walls-after', 'render', 'walls-after.png', 2),
     @('aquarium', 'export-gif', 'gallery-aquarium.gif', 1),

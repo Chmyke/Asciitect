@@ -117,7 +117,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 if ui.button("Fonts…").clicked() {
                     editor.session.finish_glyph_stroke();
-                    panels.fonts.open(&editor.session.doc().font);
+                    panels.fonts.open(editor);
                 }
             });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
