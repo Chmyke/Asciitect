@@ -30,8 +30,8 @@ setTimeout(() => { console.error('FAIL the bench did not finish in 8 minutes'); 
 process.on('exit', abortAll);
 process.on('SIGINT', () => { abortAll(); process.exit(1); });
 
-export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can.';
-export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload';
+export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can. Download the desktop app →';
+export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload Download the desktop app →';
 export const CTRL = 2;
 const VIEW = { x: 0, y: 0, width: 1280, height: 800 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.txt': 'text/plain' };
@@ -321,6 +321,88 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   const seen = new Set();
   for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
   check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
+/** The texts of the page: the key table it carries as data, and what each marked element shows. */
+const TEXTS = `(() => {
+  const table = JSON.parse(document.getElementById('texts').textContent);
+  const shown = [...document.querySelectorAll('[data-i18n]')].map((e) => ({ key: e.dataset.i18n, text: e.textContent }));
+  return { table, shown, lang: document.documentElement.lang };
+})()`;
+const placeholders = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join(',');
+
+/** The texts shown are the table's, in the language `lang` (or in English for any other browser language). */
+async function textsAre(b, lang) {
+  const { table, shown, lang: htmlLang } = await b.eval(TEXTS);
+  const wrong = shown.filter((s) => s.text !== table[lang][s.key]).map((s) => `${s.key}: "${s.text}"`);
+  check(`every marked text of the page reads in ${lang}`, shown.length > 0 && wrong.length === 0, JSON.stringify(wrong));
+  check(`the page declares its language as ${lang}`, htmlLang === lang, htmlLang);
+  return table;
+}
+
+await scenario('the banner sits above the canvas and opens the showcase in a new tab', {}, async (b) => {
+  await waitState(b, 'running');
+  const box = await b.eval(`(() => {
+    const r = (e) => { const x = e.getBoundingClientRect(); return { top: x.top, height: x.height }; };
+    const banner = document.getElementById('banner');
+    const style = banner ? getComputedStyle(banner) : null;
+    return { banner: banner ? r(banner) : null, canvas: r(document.getElementById('asciitect_canvas')), view: innerHeight,
+             background: style?.backgroundColor, line: style ? style.borderBottomColor + ' ' + style.borderBottomWidth : null };
+  })()`);
+  check('the banner is 30 px high at the top', box.banner?.height === 30 && box.banner.top === 0, JSON.stringify(box.banner));
+  check('the banner has the panels background and a bottom line', box.background === 'rgb(22, 27, 34)' && box.line === 'rgb(40, 48, 57) 1px', `${box.background} / ${box.line}`);
+  check('the canvas starts under the banner and fills the rest', box.canvas.top >= 30 && box.canvas.height === box.view - 30, JSON.stringify(box.canvas));
+
+  const links = await b.eval(`(() => {
+    const info = (a) => ({ attr: a.getAttribute('href'), href: a.href, target: a.target, rel: a.rel, text: a.innerText.replace(/\\s+/g, ' ').trim() });
+    const inBanner = [...document.querySelectorAll('#banner a')].map(info);
+    const accent = getComputedStyle(document.querySelector('#banner a.download')).color;
+    return { inBanner, accent, all: [...document.querySelectorAll('a')].map(info), base: location.href,
+             screens: ['unsupported', 'stopped'].map((id) => document.querySelectorAll('#' + id + ' a').length) };
+  })()`);
+  const showcase = new URL('../', links.base).href;
+  check('the banner has a link to the showcase and a link to the download', links.inBanner.length === 2 && links.inBanner[0].attr === '../' && links.inBanner[1].attr === '../#download', JSON.stringify(links.inBanner));
+  check('the links resolve to the showcase and its download section', links.inBanner[0]?.href === showcase && links.inBanner[1]?.href === showcase + '#download', JSON.stringify(links.inBanner.map((l) => l.href)));
+  check('the showcase link carries the brand: the name and ONLINE', /^Asciitect\s*ONLINE$/.test(links.inBanner[0]?.text ?? ''), links.inBanner[0]?.text);
+  check('the download link of the banner is in the accent colour', links.accent === 'rgb(88, 166, 255)', links.accent);
+  check('the unsupported and the stopped screens each link to the download', links.screens.join() === '1,1', links.screens.join());
+  const unsafe = links.all.filter((l) => l.target !== '_blank' || !/\bnoopener\b/.test(l.rel));
+  check('every link opens in a new tab with noopener (a drawing is never lost)', links.all.length === 4 && unsafe.length === 0, JSON.stringify(unsafe));
+  const tabs = await strays(b);
+  check('no link was followed', tabs.length === 0, JSON.stringify(tabs));
+
+  // The key table: both languages, the same keys, the same placeholders, and the page shows English here.
+  const table = await textsAre(b, 'en');
+  const keys = Object.keys(table.en).sort();
+  check('the table has English and French with the same keys', JSON.stringify(Object.keys(table).sort()) === '["en","fr"]' && JSON.stringify(Object.keys(table.fr).sort()) === JSON.stringify(keys), JSON.stringify(Object.keys(table.fr)));
+  const unmatched = keys.filter((k) => placeholders(table.en[k]) !== placeholders(table.fr[k]) || !table.en[k] || !table.fr[k]);
+  check('no text is empty and both languages carry the same placeholders', unmatched.length === 0, JSON.stringify(unmatched));
+  const wanted = ['banner.get', 'screen.loading', 'screen.unsupported', 'screen.stopped', 'screen.reload', 'screen.download'];
+  check('the table holds the keys of the banner and of the screens', wanted.every((k) => keys.includes(k)), JSON.stringify(keys));
+
+  // The banner stays on every screen, and the two screens that stop the software carry their own link.
+  const screens = {};
+  for (const state of ['loading', 'unsupported', 'stopped']) {
+    await b.eval(`document.body.dataset.state = '${state}'`);
+    screens[state] = await b.eval(`(() => {
+      const banner = document.getElementById('banner').getBoundingClientRect();
+      const panel = [...document.querySelectorAll('.panel')].find((p) => getComputedStyle(p).display !== 'none').getBoundingClientRect();
+      const link = [...document.querySelectorAll('.panel a')].find((a) => a.offsetParent !== null);
+      return { banner: banner.height, panelTop: panel.top, link: link ? link.getAttribute('href') : null };
+    })()`);
+  }
+  check('the banner shows on the loading, unsupported and stopped screens, above them', Object.values(screens).every((s) => s.banner === 30 && s.panelTop >= 30), JSON.stringify(screens));
+  check('the unsupported and stopped screens show the download link, the loading one does not', screens.loading.link === null && screens.unsupported.link === '../#download' && screens.stopped.link === '../#download', JSON.stringify(screens));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
+// The browser language chooses the language: French starts with "fr", anything else is English.
+await scenario('the banner speaks French when the browser does', { inject: [`Object.defineProperty(navigator, 'language', { get: () => 'fr-FR' })`] }, async (b) => {
+  await waitState(b, 'running');
+  await textsAre(b, 'fr');
+  const banner = await b.eval(`[...document.querySelectorAll('#banner a')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())`);
+  check('the banner reads in French', banner[1] === "Télécharger l'application →", JSON.stringify(banner));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
