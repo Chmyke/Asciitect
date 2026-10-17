@@ -35,8 +35,8 @@ try {
     # The tools that fill the site folder (packaging/site/*.test.mjs).
     node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs')
     if ($LASTEXITCODE -ne 0) { exit 1 }
-    # The artwork of the showcase: every project still opens, renders, and walls-after still
-    # differs from walls-before by the glyph # alone. Rendered with the CLI the tests built.
+    # The artwork of the showcase: every project still opens and renders, and the pieces drawn
+    # with characters keep to them. Rendered with the CLI the tests built.
     $art = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-art-' + [Guid]::NewGuid().ToString('N'))
     try {
         & (Join-Path $PSScriptRoot 'packaging/site/render-art.ps1') -Out $art -Cli (Join-Path $PSScriptRoot 'target/debug/asciitect-cli.exe')
