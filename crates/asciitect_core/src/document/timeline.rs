@@ -79,7 +79,8 @@ impl TimelineEdit {
 
     pub(crate) fn apply(self, doc: &mut Document) -> Result<Applied, OpError> {
         let mut changed = true;
-        // What the canvas shows: only the edits that move or add cels, or hide a layer, change it.
+        // What the canvas shows: every edit redraws it all (adding, removing and moving cels, and
+        // hiding or showing a layer), except a duration and a layer's name or lock, set below.
         let mut dirty = Dirty::All;
         let inverse = match self {
             Self::Frame {

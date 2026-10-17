@@ -12,7 +12,8 @@ pub(super) struct GlyphStroke {
     last: (i32, i32),
     ink: bool,
     /// The cells that show the glyph, priced once when the stroke begins. No edit can change a
-    /// cell during a stroke: any other edit ends it first (`Session::one_step`).
+    /// cell during a stroke: a pointer press and every other editing call end it first
+    /// (`finish_glyph_stroke`, `begin_gesture`), and a committed edit does too (`one_step`).
     footprint: Box<Dirty>,
 }
 
@@ -280,7 +281,8 @@ mod tests {
                 h: 1
             })
         );
-        // No edit can change a cell during a stroke, since any other edit ends the stroke.
+        // No edit can change a cell during a stroke, since a pointer press or any other edit ends
+        // the stroke first.
         // Changing one behind its back shows that a segment does not look at the cells again.
         s.doc.cel_mut(0, 0).unwrap().set(2, 1, shows);
         s.drag_glyph_stroke(3, 0);
