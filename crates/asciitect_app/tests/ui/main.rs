@@ -10,6 +10,7 @@ mod atelier;
 mod canvas;
 mod colors;
 mod commands;
+mod failure;
 mod files;
 mod font_library;
 mod gif_export;

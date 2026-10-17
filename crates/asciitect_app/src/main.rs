@@ -2,7 +2,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> eframe::Result {
+fn main() -> std::process::ExitCode {
+    use asciitect_app::failure;
+    // A release build has no console: a window that cannot open, or dies, is told in a box.
+    // The two variables let the end-to-end test provoke that and read the message (see `failure`).
+    let test_crash =
+        failure::TestCrash::parse(std::env::var("ASCIITECT_TEST_CRASH").ok().as_deref());
+    let report = std::env::var_os("ASCIITECT_TEST_REPORT").map(std::path::PathBuf::from);
+    match failure::supervise(|created| run(created, test_crash)) {
+        None => std::process::ExitCode::SUCCESS,
+        Some(message) => {
+            failure::announce(&message, report.as_deref());
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run(
+    created: &asciitect_app::failure::AppCreated,
+    test_crash: Option<asciitect_app::failure::TestCrash>,
+) -> eframe::Result {
+    use asciitect_app::failure::{PanicsAtFirstFrame, TestCrash};
     use asciitect_app::preferences::{self, DEFAULT_WINDOW_SIZE};
     let file = preferences::file();
     let prefs = file.as_deref().map(preferences::load).unwrap_or_default();
@@ -25,6 +46,10 @@ fn main() -> eframe::Result {
     if let Some(placement) = placement {
         viewport = viewport.with_maximized(placement.maximized);
     }
+    if test_crash.is_some() {
+        // The test needs no window to look at.
+        viewport = viewport.with_visible(false);
+    }
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -32,19 +57,29 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Asciitect",
         options,
-        Box::new(move |cc| {
-            asciitect_app::theme::apply(&cc.egui_ctx);
-            let app = asciitect_app::App::new().with_preferences(prefs, file);
-            // After the preferences: the folder of a drawing opened this way wins.
-            let app = match &document {
-                Some(path) => app.with_document(path),
-                None => app,
-            };
-            let app = match asciitect_app::recovery::recovery_dir() {
-                Some(dir) => app.with_recovery(dir),
-                None => app,
-            };
-            Ok(Box::new(app))
+        Box::new({
+            let created = created.clone();
+            move |cc| {
+                if test_crash == Some(TestCrash::Start) {
+                    panic!("ASCIITECT_TEST_CRASH=start");
+                }
+                asciitect_app::theme::apply(&cc.egui_ctx);
+                let app = asciitect_app::App::new().with_preferences(prefs, file);
+                // After the preferences: the folder of a drawing opened this way wins.
+                let app = match &document {
+                    Some(path) => app.with_document(path),
+                    None => app,
+                };
+                let app = match asciitect_app::recovery::recovery_dir() {
+                    Some(dir) => app.with_recovery(dir),
+                    None => app,
+                };
+                created.mark();
+                if test_crash == Some(TestCrash::Frame) {
+                    return Ok(Box::new(PanicsAtFirstFrame::new(app)));
+                }
+                Ok(Box::new(app))
+            }
         }),
     )
 }

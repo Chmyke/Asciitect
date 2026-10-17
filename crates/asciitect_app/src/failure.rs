@@ -1,0 +1,351 @@
+//! ROLE: Tell the user, in a message box, when the desktop window cannot open or dies.
+//! OWNER: `main` runs the window through `supervise` and shows what it returns with `announce`.
+//! INVARIANTS: Nothing here touches a document or a backup. A panic unwinds out of
+//! `eframe::run_native` (winit catches it in the window procedure and raises it again once the
+//! message has been dispatched), so every owner is dropped as for a normal exit and `Autosave`
+//! keeps the backup of unsaved work. The box is shown only after the event loop is gone, never
+//! from the panic hook. Only a panic that ends the window reaches `supervise`: the ones of
+//! worker threads are handled where those threads are joined.
+//!
+//! Two knobs exist for the end-to-end test (`tests/ui/failure.rs`), both read by `main` only:
+//! `ASCIITECT_TEST_CRASH=frame` panics at the first frame, `=start` while the app is built;
+//! `ASCIITECT_TEST_REPORT=<file>` writes the message to that file instead of showing a box.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Once};
+
+use crate::App;
+
+/// What a message box shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub title: String,
+    pub body: String,
+}
+
+const CANNOT_START: &str = "Asciitect can't start";
+const STOPPED: &str = "Asciitect stopped";
+
+/// The message for a window that could not be opened. Only the errors that come from the
+/// graphics stack (no matching pixel format, no OpenGL) blame the graphics driver.
+pub fn startup_message(error: &eframe::Error) -> Message {
+    let details = error.to_string();
+    if matches!(
+        error,
+        eframe::Error::NoGlutinConfigs(..) | eframe::Error::Glutin(_) | eframe::Error::OpenGL(_)
+    ) {
+        Message {
+            title: CANNOT_START.to_owned(),
+            body: format!(
+                "Your computer could not open Asciitect's window: it needs a graphics driver \
+                 with OpenGL 2.0 or later.\n\
+                 \u{2022} Update your graphics card driver.\n\
+                 \u{2022} If you are using Remote Desktop, start Asciitect on the computer itself.\n\n\
+                 Details: {details}"
+            ),
+        }
+    } else {
+        cannot_open(&details)
+    }
+}
+
+fn cannot_open(details: &str) -> Message {
+    Message {
+        title: CANNOT_START.to_owned(),
+        body: format!("Asciitect could not open its window.\n\nDetails: {details}"),
+    }
+}
+
+/// The message for a panic that ended the window while it was in use. `location` is where the
+/// panic was raised, as `file:line:column`, when it is known.
+pub fn crash_message(payload: &(dyn Any + Send), location: Option<&str>) -> Message {
+    Message {
+        title: STOPPED.to_owned(),
+        body: format!(
+            "Asciitect stopped because of an internal error.\n\
+             If your drawing had unsaved changes, Asciitect will offer to recover them the next \
+             time it starts (the last few seconds may be missing).\n\n\
+             Details: {}",
+            panic_details(payload, location)
+        ),
+    }
+}
+
+/// The text of a panic: its message, then where it was raised.
+fn panic_details(payload: &(dyn Any + Send), location: Option<&str>) -> String {
+    let text = payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown error".to_owned());
+    match location {
+        Some(location) => format!("{text} at {location}"),
+        None => text,
+    }
+}
+
+thread_local! {
+    /// Where the last panic of this thread was raised. Only the thread that calls `supervise`
+    /// ever reads it, so the panics of other threads cannot be mistaken for the fatal one.
+    static LAST_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Records where a panic is raised, then lets the previous hook (the default one) work. It
+/// shows nothing: the window is still alive while a hook runs.
+fn install_recorder() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let location = info
+                .location()
+                .map(|at| format!("{}:{}:{}", at.file(), at.line(), at.column()));
+            let _ = LAST_PANIC.try_with(|last| {
+                if let Ok(mut last) = last.try_borrow_mut() {
+                    *last = location;
+                }
+            });
+            previous(info);
+        }));
+    });
+}
+
+/// Tells `supervise` that the app exists, which is what separates a window that never opened
+/// from one that died with a drawing in it.
+#[derive(Clone, Default)]
+pub struct AppCreated(Arc<AtomicBool>);
+
+impl AppCreated {
+    pub fn mark(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    fn is_marked(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Runs the window and returns what to tell the user when it did not end normally: an error
+/// of `eframe::run_native`, or a panic that unwound out of it.
+pub fn supervise(run: impl FnOnce(&AppCreated) -> eframe::Result) -> Option<Message> {
+    install_recorder();
+    LAST_PANIC.with(|last| *last.borrow_mut() = None);
+    let created = AppCreated::default();
+    // Nothing the unwinding leaves behind is used afterwards: the state is dropped by it.
+    match panic::catch_unwind(AssertUnwindSafe(|| run(&created))) {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(startup_message(&error)),
+        Err(payload) => {
+            let location = LAST_PANIC.with(|last| last.borrow_mut().take());
+            if created.is_marked() {
+                Some(crash_message(&*payload, location.as_deref()))
+            } else {
+                // No app yet: no drawing to recover, and the window never opened.
+                Some(cannot_open(&panic_details(&*payload, location.as_deref())))
+            }
+        }
+    }
+}
+
+/// Shows `message` in a box and waits for it to be closed; or, when `report` names a file,
+/// writes it there as the title, a blank line and the body, and shows nothing (for tests).
+pub fn announce(message: &Message, report: Option<&Path>) {
+    match report {
+        Some(path) => {
+            let text = format!("{}\n\n{}", message.title, message.body);
+            if let Err(error) = std::fs::write(path, text) {
+                eprintln!("Asciitect: cannot write {}: {error}", path.display());
+            }
+        }
+        None => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_buttons(rfd::MessageButtons::Ok)
+                .set_title(&message.title)
+                .set_description(&message.body)
+                .show();
+        }
+    }
+}
+
+/// When the end-to-end test makes the program panic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestCrash {
+    /// While the app is built, before any drawing exists.
+    Start,
+    /// In the first frame, with the app running.
+    Frame,
+}
+
+impl TestCrash {
+    /// The value of `ASCIITECT_TEST_CRASH`; anything unknown asks for nothing.
+    pub fn parse(value: Option<&str>) -> Option<Self> {
+        match value? {
+            "start" => Some(Self::Start),
+            "frame" => Some(Self::Frame),
+            _ => None,
+        }
+    }
+}
+
+/// The app, which panics at its first frame (`TestCrash::Frame`).
+pub struct PanicsAtFirstFrame {
+    _app: App,
+}
+
+impl PanicsAtFirstFrame {
+    pub fn new(app: App) -> Self {
+        Self { _app: app }
+    }
+}
+
+impl eframe::App for PanicsAtFirstFrame {
+    fn ui(&mut self, _ui: &mut eframe::egui::Ui, _frame: &mut eframe::Frame) {
+        panic!("ASCIITECT_TEST_CRASH=frame");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opengl_error() -> eframe::Error {
+        eframe::Error::OpenGL(String::from("no OpenGL 2.0").into())
+    }
+
+    fn other_error() -> eframe::Error {
+        eframe::Error::AppCreation("no icon".into())
+    }
+
+    #[test]
+    fn a_graphics_error_blames_the_driver() {
+        let message = startup_message(&opengl_error());
+        assert_eq!(message.title, "Asciitect can't start");
+        assert_eq!(
+            message.body,
+            "Your computer could not open Asciitect's window: it needs a graphics driver with \
+             OpenGL 2.0 or later.\n\
+             \u{2022} Update your graphics card driver.\n\
+             \u{2022} If you are using Remote Desktop, start Asciitect on the computer itself.\n\n\
+             Details: egui_glow: OpenGL: no OpenGL 2.0"
+        );
+    }
+
+    #[test]
+    fn another_error_does_not_blame_the_driver() {
+        let message = startup_message(&other_error());
+        assert_eq!(message.title, "Asciitect can't start");
+        assert_eq!(
+            message.body,
+            "Asciitect could not open its window.\n\nDetails: app creation error: no icon"
+        );
+    }
+
+    fn crash_body(payload: &(dyn Any + Send), location: Option<&str>) -> String {
+        let message = crash_message(payload, location);
+        assert_eq!(message.title, "Asciitect stopped");
+        message.body
+    }
+
+    #[test]
+    fn a_crash_promises_recovery_and_gives_its_details() {
+        assert_eq!(
+            crash_body(&"boom", Some("src/app.rs:10:5")),
+            "Asciitect stopped because of an internal error.\n\
+             If your drawing had unsaved changes, Asciitect will offer to recover them the next \
+             time it starts (the last few seconds may be missing).\n\n\
+             Details: boom at src/app.rs:10:5"
+        );
+    }
+
+    #[test]
+    fn a_crash_reads_a_static_text_and_a_formatted_one() {
+        assert!(crash_body(&"plain", None).ends_with("Details: plain"));
+        assert!(crash_body(&String::from("index 7 of 3"), None).ends_with("Details: index 7 of 3"));
+    }
+
+    #[test]
+    fn a_crash_with_another_kind_of_payload_says_it_is_unknown() {
+        assert!(
+            crash_body(&42_i32, Some("a.rs:1:1")).ends_with("Details: unknown error at a.rs:1:1")
+        );
+        assert!(crash_body(&42_i32, None).ends_with("Details: unknown error"));
+    }
+
+    #[test]
+    fn a_window_that_ends_normally_says_nothing() {
+        assert_eq!(supervise(|_| Ok(())), None);
+    }
+
+    #[test]
+    fn a_window_that_cannot_open_is_reported_by_its_error() {
+        let message = supervise(|_| Err(opengl_error())).unwrap();
+        assert_eq!(message, startup_message(&opengl_error()));
+    }
+
+    #[test]
+    fn a_panic_of_the_running_app_is_reported_with_its_place() {
+        let message = supervise(|created| {
+            created.mark();
+            panic!("the canvas fell over");
+        })
+        .unwrap();
+        assert_eq!(message.title, "Asciitect stopped");
+        assert!(message.body.contains("will offer to recover"));
+        assert!(
+            message
+                .body
+                .contains("Details: the canvas fell over at crates")
+                && message.body.contains("failure.rs:"),
+            "{}",
+            message.body
+        );
+    }
+
+    #[test]
+    fn a_panic_before_the_app_exists_is_a_start_failure() {
+        let message = supervise(|_| panic!("no pixel format")).unwrap();
+        assert_eq!(message.title, "Asciitect can't start");
+        assert!(!message.body.contains("recover"));
+        assert!(message.body.contains("Details: no pixel format at "));
+    }
+
+    #[test]
+    fn a_panic_of_another_thread_is_not_mistaken_for_the_fatal_one() {
+        let message = supervise(|created| {
+            created.mark();
+            let worker = std::thread::spawn(|| panic!("worker"));
+            assert!(worker.join().is_err());
+            panic!("window");
+        })
+        .unwrap();
+        assert!(
+            message.body.contains("Details: window at "),
+            "{}",
+            message.body
+        );
+        assert!(!message.body.contains("worker"));
+    }
+
+    #[test]
+    fn the_report_file_holds_the_title_then_the_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("report.txt");
+        announce(&crash_message(&"boom", None), Some(&file));
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.starts_with("Asciitect stopped\n\nAsciitect stopped because"));
+        assert!(text.ends_with("Details: boom"));
+    }
+
+    #[test]
+    fn the_test_crash_is_asked_by_name() {
+        assert_eq!(TestCrash::parse(Some("frame")), Some(TestCrash::Frame));
+        assert_eq!(TestCrash::parse(Some("start")), Some(TestCrash::Start));
+        assert_eq!(TestCrash::parse(Some("1")), None);
+        assert_eq!(TestCrash::parse(None), None);
+    }
+}
