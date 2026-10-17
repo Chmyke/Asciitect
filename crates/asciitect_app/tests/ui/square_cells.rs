@@ -1,14 +1,28 @@
-//! A drawing with square cells: the canvas, the clicks and the export window follow the shape.
+//! A drawing with square cells: the canvas, the clicks and the export window follow the shape,
+//! and the size panel asks for it.
 
 use crate::common::*;
-use asciitect_core::CellShape;
-use eframe::egui::{Key, Modifiers, Rect, vec2};
-use egui_kittest::kittest::Queryable;
+use asciitect_app::App;
+use asciitect_app::editor::Editor;
+use asciitect_app::resize::{ALREADY_SQUARE, APPLY, SQUARE_CELLS, size_label};
+use asciitect_app::shortcuts::Action;
+use asciitect_core::{CellShape, Document, Tool};
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+
+/// The usual window, a new 16 x 8 drawing in the 8 x 16 font with its cells native: taller than
+/// wide. Nothing was done to it yet, so there is nothing to undo.
+fn tall() -> Window {
+    let (_, font) = asciitect_io::builtin_fonts().remove(1);
+    let mut app = App::new();
+    app.editor = Editor::new(Document::new(16, 8, font).unwrap());
+    window_of(app)
+}
 
 /// The usual window, 16 x 8 cells, in the 8 x 16 font with its cells square.
 fn tall_square() -> Window {
-    let mut window = window();
-    use_tall_font(&mut window);
+    let mut window = tall();
     assert!(
         window
             .state_mut()
@@ -18,6 +32,51 @@ fn tall_square() -> Window {
     );
     refit(&mut window);
     window
+}
+
+fn shape(window: &Window) -> CellShape {
+    window.state().editor.session.doc().cell_shape()
+}
+
+fn zoom(window: &Window) -> f32 {
+    window.state().editor.view.zoom
+}
+
+fn press(window: &mut Window, label: &str) {
+    window.get_by_role_and_label(Role::Button, label).click();
+    window.run();
+}
+
+/// Opens the size panel from the button that shows the canvas size.
+fn open_panel(window: &mut Window) {
+    let doc = window.state().editor.session.doc();
+    let label = size_label(doc.cols(), doc.rows());
+    press(window, &label);
+    assert!(window.state().panels.resize.open);
+}
+
+fn click_square_cells(window: &mut Window) {
+    window.get_by_label(SQUARE_CELLS).click();
+    window.run();
+}
+
+/// Whether the Square cells box is checked.
+fn square_cells_checked(window: &Window) -> bool {
+    window.get_by_label(SQUARE_CELLS).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+fn square_cells_disabled(window: &Window) -> bool {
+    window
+        .get_by_label(SQUARE_CELLS)
+        .accesskit_node()
+        .is_disabled()
+}
+
+/// Opens the panel, checks Square cells and applies, in the usual window.
+fn make_square(window: &mut Window) {
+    open_panel(window);
+    click_square_cells(window);
+    press(window, APPLY);
 }
 
 /// Gives the drawing the built-in font whose glyphs are 8 pixels wide and 16 high.
@@ -106,4 +165,198 @@ fn a_new_font_redraws_with_square_cells() {
     let near_the_right_edge = cell.center() + vec2(0.4 * cell.width(), 0.0);
     drag_points(&mut window, &[near_the_right_edge]);
     assert!(char_at(&window, 3, 2).is_some());
+}
+
+#[test]
+fn the_panel_offers_square_cells_with_the_cell_size() {
+    let mut window = tall();
+    open_panel(&mut window);
+    window.get_by_label(SQUARE_CELLS);
+    window.get_by_label("Each cell: 8 × 16 pixels");
+    assert!(!square_cells_checked(&window));
+    assert!(!square_cells_disabled(&window));
+}
+
+#[test]
+fn checking_previews_without_changing_the_drawing() {
+    let mut window = tall();
+    open_panel(&mut window);
+    click_square_cells(&mut window);
+    assert!(square_cells_checked(&window));
+    assert_eq!(window.state().editor.shown_shape(), CellShape::Square);
+    assert_eq!(shape(&window), CellShape::Native);
+    window.get_by_label("Each cell: 16 × 16 pixels (glyphs stay 8 × 16, centered)");
+    assert_cell_spans(&window, cell_rect(&window, 3, 2), 16.0);
+    assert!(!window.state().editor.session.can_undo());
+    // Unchecking shows the native cells again.
+    click_square_cells(&mut window);
+    assert_eq!(window.state().editor.shown_shape(), CellShape::Native);
+    let cell = cell_rect(&window, 3, 2);
+    assert!(
+        (cell.height() - 2.0 * cell.width()).abs() < 0.01,
+        "a native cell is {} by {}, twice as tall as wide",
+        cell.width(),
+        cell.height()
+    );
+}
+
+#[test]
+fn apply_makes_square_cells_in_one_undo_step() {
+    let mut window = tall();
+    make_square(&mut window);
+    assert_eq!(shape(&window), CellShape::Square);
+    assert!(window.state().editor.title().ends_with(" *"));
+    assert!(!window.state().panels.resize.open);
+    assert_eq!(window.state().editor.resize_preview, None);
+    window.state_mut().editor.session.undo();
+    assert_eq!(shape(&window), CellShape::Native);
+    assert!(
+        !window.state().editor.session.can_undo(),
+        "the shape was one step"
+    );
+}
+
+#[test]
+fn size_and_square_cells_undo_together() {
+    let mut window = tall();
+    open_panel(&mut window);
+    let panel = &mut window.state_mut().panels.resize;
+    (panel.cols, panel.rows) = (20, 10);
+    window.run();
+    click_square_cells(&mut window);
+    press(&mut window, APPLY);
+    let doc = window.state().editor.session.doc();
+    assert_eq!(
+        (doc.cols(), doc.rows(), doc.cell_shape()),
+        (20, 10, CellShape::Square)
+    );
+    window.state_mut().editor.session.undo();
+    let doc = window.state().editor.session.doc();
+    assert_eq!(
+        (doc.cols(), doc.rows(), doc.cell_shape()),
+        (16, 8, CellShape::Native)
+    );
+}
+
+#[test]
+fn escape_keeps_native_cells() {
+    let mut window = tall();
+    open_panel(&mut window);
+    click_square_cells(&mut window);
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(!window.state().panels.resize.open);
+    assert_eq!(shape(&window), CellShape::Native);
+    assert_eq!(window.state().editor.shown_shape(), CellShape::Native);
+    assert!(!window.state().editor.session.can_undo());
+    // The next time the panel opens, the box shows the drawing's shape again.
+    open_panel(&mut window);
+    assert!(!square_cells_checked(&window));
+}
+
+#[test]
+fn a_click_outside_keeps_native_cells() {
+    let mut window = tall();
+    open_panel(&mut window);
+    click_square_cells(&mut window);
+    // The last cell lies far from the panel, in the shape the canvas shows.
+    let outside = cell_center(&window, 15, 7);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(outside),
+            button(outside, PointerButton::Primary, true),
+            button(outside, PointerButton::Primary, false),
+        ],
+    );
+    assert!(!window.state().panels.resize.open);
+    assert_eq!(shape(&window), CellShape::Native);
+    assert_eq!(window.state().editor.shown_shape(), CellShape::Native);
+    assert_eq!(painted(&window), 0, "the click only closed the panel");
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
+fn with_a_square_font_the_box_is_greyed_and_says_why() {
+    let mut window = window();
+    open_panel(&mut window);
+    window.get_by_label(ALREADY_SQUARE);
+    assert!(square_cells_disabled(&window));
+    click_square_cells(&mut window);
+    assert!(!window.state().panels.resize.square);
+    assert_eq!(window.state().editor.shown_shape(), CellShape::Native);
+    assert_eq!(shape(&window), CellShape::Native);
+}
+
+#[test]
+fn a_square_drawing_with_a_square_font_can_be_unchecked() {
+    let mut window = tall_square();
+    window
+        .state_mut()
+        .editor
+        .session
+        .use_font(asciitect_io::default_font())
+        .unwrap();
+    window.run();
+    open_panel(&mut window);
+    assert!(square_cells_checked(&window));
+    assert!(!square_cells_disabled(&window));
+    window.get_by_label(ALREADY_SQUARE);
+    click_square_cells(&mut window);
+    assert!(!square_cells_checked(&window));
+    press(&mut window, APPLY);
+    assert_eq!(shape(&window), CellShape::Native);
+}
+
+#[test]
+fn applying_a_new_shape_fits_the_view_but_undo_does_not() {
+    let mut window = tall();
+    window.state_mut().editor.view.zoom = 8.0;
+    window.run();
+    make_square(&mut window);
+    let fitted = zoom(&window);
+    assert_ne!(fitted, 8.0, "the view was fitted again");
+    assert!(fitted < 5.0, "the zoom that fits is small: {fitted}");
+    press(&mut window, Action::ZoomFit.label());
+    assert_eq!(zoom(&window), fitted, "the fit of Fit to window");
+
+    // Larger than the zoom that fits either shape, so that a fit would show.
+    window.state_mut().editor.view.zoom = 5.0;
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run();
+    assert_eq!(shape(&window), CellShape::Native, "the shortcut undid it");
+    assert_eq!(zoom(&window), 5.0, "undo leaves the view alone");
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Y);
+    window.run();
+    assert_eq!(shape(&window), CellShape::Square, "the shortcut redid it");
+    assert_eq!(zoom(&window), 5.0, "redo leaves the view alone");
+}
+
+#[test]
+fn applying_the_same_shape_keeps_the_zoom() {
+    let mut window = tall();
+    // Larger than the zoom that fits, so that a fit would show.
+    window.state_mut().editor.view.zoom = 6.0;
+    window.run();
+    open_panel(&mut window);
+    press(&mut window, APPLY);
+    assert_eq!(zoom(&window), 6.0);
+    assert!(!window.state().editor.session.can_undo());
+}
+
+#[test]
+fn the_selection_survives_square_cells() {
+    let mut window = tall();
+    let session = &mut window.state_mut().editor.session;
+    session.tool = Tool::Select;
+    session.pointer_down(2, 1);
+    session.pointer_drag(5, 3);
+    session.pointer_up(5, 3);
+    let selection = session.selection();
+    assert!(selection.is_some());
+    window.run();
+    make_square(&mut window);
+    assert_eq!(shape(&window), CellShape::Square);
+    assert_eq!(window.state().editor.session.selection(), selection);
 }

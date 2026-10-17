@@ -122,6 +122,23 @@ impl Editor {
         Ok(())
     }
 
+    /// Resizes the canvas and gives the cells `shape` as one undo step; `anchor` says which part
+    /// of the drawing stays. The view is fitted again when the shape changed: the cells are
+    /// another size on screen.
+    pub fn reshape(
+        &mut self,
+        cols: u32,
+        rows: u32,
+        anchor: Anchor,
+        shape: CellShape,
+    ) -> Result<(), DocError> {
+        let before = self.session.doc().cell_shape();
+        let cut = self.session.reshape_canvas(cols, rows, anchor, shape)?;
+        self.cropped_at = cut.then(|| self.session.revision());
+        self.fit_pending |= self.session.doc().cell_shape() != before;
+        Ok(())
+    }
+
     /// The shape the screen draws the cells in: the one a size panel previews while there is a
     /// preview, else the drawing's own.
     pub fn shown_shape(&self) -> CellShape {
@@ -240,6 +257,38 @@ mod tests {
         editor.resize(12, 6, Anchor::TOP_LEFT).unwrap();
         assert!(!editor.crop_notice(), "growing cuts nothing");
         assert!(editor.resize(0, 6, Anchor::TOP_LEFT).is_err());
+    }
+
+    #[test]
+    fn a_reshape_fits_the_view_only_when_the_shape_changes_and_tells_what_it_cuts() {
+        let mut editor = Editor::blank(8, 4).unwrap();
+        editor.session.pointer_down(7, 3);
+        editor.session.pointer_up(7, 3);
+        editor.fit_pending = false;
+        editor
+            .reshape(12, 6, Anchor::TOP_LEFT, CellShape::Native)
+            .unwrap();
+        assert!(!editor.fit_pending, "another size, the same shape");
+        editor
+            .reshape(12, 6, Anchor::TOP_LEFT, CellShape::Square)
+            .unwrap();
+        assert!(editor.fit_pending, "another shape");
+        assert!(!editor.crop_notice());
+
+        editor.fit_pending = false;
+        editor
+            .reshape(4, 4, Anchor::TOP_LEFT, CellShape::Square)
+            .unwrap();
+        assert!(!editor.fit_pending);
+        assert!(editor.crop_notice(), "the drawing lost its last cell");
+
+        assert!(
+            editor
+                .reshape(0, 4, Anchor::TOP_LEFT, CellShape::Native)
+                .is_err()
+        );
+        assert_eq!(editor.session.doc().cell_shape(), CellShape::Square);
+        assert!(!editor.fit_pending, "a refused size changes nothing");
     }
 
     #[test]
