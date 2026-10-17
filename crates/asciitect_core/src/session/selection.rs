@@ -1,6 +1,7 @@
 //! Selection, clipboard and temporary placement.
 
 use super::*;
+use crate::history::Selections;
 use crate::{Font, FontError};
 
 pub(super) struct Floating {
@@ -149,15 +150,23 @@ impl Session {
         }
         self.finish_glyph_stroke();
         self.finish_palette_edit();
-        self.one_step(|session| session.place(&floating, changes));
         let (x, y) = floating.at;
-        self.selection = self.clip_rect(
+        let after = self.clip_rect(
             (x, y),
             (
                 x + floating.clip.w as i32 - 1,
                 y + floating.clip.h as i32 - 1,
             ),
         );
+        let selections = Selections {
+            before: self.selection,
+            after,
+        };
+        self.one_step(|session| {
+            session.history.set_selections(selections);
+            session.place(&floating, changes);
+        });
+        self.selection = after;
     }
 
     /// Writes the floating cells, and the glyphs of the clipboard they use.

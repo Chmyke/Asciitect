@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 
 use crate::op::apply_owned;
-use crate::{Dirty, Document, Op, OpError};
+use crate::{CellRect, Dirty, Document, Op, OpError};
 
 /// Most memory the steps to undo and redo may hold, in bytes. Past it the oldest steps are
 /// forgotten; the last one is always kept, whatever its size.
@@ -48,6 +48,8 @@ struct Group {
     /// Where an undo or a redo of the group shows the editor, when it is not where the group
     /// wrote first.
     home: Option<Spot>,
+    /// The selection around the group, when the step that recorded it noted one.
+    selections: Option<Selections>,
 }
 
 impl Group {
@@ -57,6 +59,7 @@ impl Group {
             state,
             bytes: 0,
             home: None,
+            selections: None,
         }
     }
 
@@ -82,6 +85,13 @@ impl Group {
 pub(crate) enum Spot {
     Cel { layer: usize, frame: usize },
     Duration { frame: usize },
+}
+
+/// The selection rectangle before and after a step, for undo and redo to bring back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Selections {
+    pub before: Option<CellRect>,
+    pub after: Option<CellRect>,
 }
 
 impl Group {
@@ -144,6 +154,13 @@ impl History {
     pub(crate) fn set_home(&mut self, spot: Spot) {
         if let Some(group) = &mut self.open {
             group.home = Some(spot);
+        }
+    }
+
+    /// Notes the selection before and after the open group; nothing without an open group.
+    pub(crate) fn set_selections(&mut self, selections: Selections) {
+        if let Some(group) = &mut self.open {
+            group.selections = Some(selections);
         }
     }
 
@@ -214,6 +231,22 @@ impl History {
         self.redo.back().and_then(Group::spot)
     }
 
+    /// The selection `undo` would bring back, if the step it reverts noted one.
+    pub(crate) fn undo_selection(&self) -> Option<Option<CellRect>> {
+        self.undo
+            .back()
+            .and_then(|group| group.selections)
+            .map(|selections| selections.before)
+    }
+
+    /// The selection `redo` would bring back, if the step it reapplies noted one.
+    pub(crate) fn redo_selection(&self) -> Option<Option<CellRect>> {
+        self.redo
+            .back()
+            .and_then(|group| group.selections)
+            .map(|selections| selections.after)
+    }
+
     /// Closes the open group, then reverts the last group; returns what to redraw, `Dirty::None`
     /// when there is nothing to undo.
     pub fn undo(&mut self, doc: &mut Document) -> Dirty {
@@ -268,6 +301,7 @@ impl History {
         }
         let mut reversed = Group::new(reverse, self.state).closed();
         reversed.home = group.home;
+        reversed.selections = group.selections;
         self.state = group.state;
         (Some(reversed), dirty)
     }

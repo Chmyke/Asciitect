@@ -664,6 +664,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.undo_spot();
+        let selection = self.history.undo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
@@ -672,6 +673,7 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
     /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
@@ -690,6 +692,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.redo_spot();
+        let selection = self.history.redo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
@@ -698,6 +701,7 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
     /// Shows where an undo or redo wrote: its layer and frame, or the frame whose duration
@@ -712,6 +716,14 @@ impl Session {
                 self.set_frame(frame);
             }
             None => {}
+        }
+    }
+
+    /// Brings back the selection a step noted, after `go_to` has shown its layer and frame;
+    /// a step that noted none leaves the selection as it is.
+    fn restore_selection(&mut self, selection: Option<Option<CellRect>>) {
+        if let Some(selection) = selection {
+            self.selection = selection;
         }
     }
 
