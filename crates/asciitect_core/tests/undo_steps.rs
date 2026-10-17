@@ -96,7 +96,7 @@ fn a_selection_pasted_during_a_run_of_durations_leaves_the_run_whole() {
 #[test]
 fn undo_and_redo_go_to_the_layer_and_frame_they_change() {
     let mut s = session();
-    s.insert_layer();
+    s.insert_layer().unwrap();
     assert_eq!((s.layer(), s.frame()), (1, 0));
     s.set_frame(1);
     s.pointer_down(0, 0);

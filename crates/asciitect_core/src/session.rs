@@ -8,11 +8,14 @@ mod text;
 pub use colors::Well;
 
 use std::collections::BTreeMap;
+use std::fmt;
 
+use crate::cells::over_the_limit;
 use crate::history::Spot;
 use crate::{
-    Cell, CellChange, CellRect, Channel, ColorId, Dirty, Document, GlyphId, History, Ink, Look,
-    Mask, Op, Rgb, flood_cells, line_cells, matching_cells, rect_cells,
+    Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId, History, Ink,
+    Look, MAX_CELLS, Mask, Op, Rgb, check_cells, flood_cells, line_cells, matching_cells,
+    rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -195,13 +198,39 @@ pub struct StateId {
 /// The part of a session that a refused erasure is tied to: the notice lasts while none of it
 /// changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Refusal {
+struct EraseRefusal {
     revision: u64,
     layer: usize,
     frame: usize,
     tool: Tool,
     right_tool: Tool,
     mask: Mask,
+}
+
+/// Why a command did nothing, when the person is owed the reason: shown until something changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The drawing would hold more cells than the budget allows (layers × frames × columns ×
+    /// rows).
+    TooManyCells {
+        /// What the drawing would hold, `u64::MAX` when the product overflows.
+        cells: u64,
+        /// The budget of the session.
+        limit: u64,
+    },
+    /// Typing on a locked layer.
+    LayerLocked,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyCells { cells, limit } => {
+                write!(f, "Too many cells: {}", over_the_limit(*cells, *limit))
+            }
+            Self::LayerLocked => write!(f, "Layer locked: unlock it to type"),
+        }
+    }
 }
 
 /// An editing session: a document, its undo history and the tool state.
@@ -224,7 +253,12 @@ pub struct Session {
     pub fill: FillMode,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
-    erase_refused: Option<Refusal>,
+    erase_refused: Option<EraseRefusal>,
+    /// The most cells the drawing may hold; `MAX_CELLS` unless a test lowers it.
+    cell_budget: u64,
+    /// The last refusal and the revision it happened at: it is owed to the person only while the
+    /// document is still at that revision.
+    refused: Option<(u64, Refused)>,
     palette_edit: Option<colors::PaletteEdit>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
@@ -287,6 +321,8 @@ impl Session {
             mask: Mask::ALL,
             fill: FillMode::default(),
             erase_refused: None,
+            cell_budget: MAX_CELLS,
+            refused: None,
             palette_edit: None,
             gesture: None,
             in_step: false,
@@ -546,14 +582,14 @@ impl Session {
     /// with the next press, keystroke, mask toggle, undo or redo that changes something, and
     /// change of layer, frame or tool.
     pub fn erased_nothing(&self) -> bool {
-        self.mask.erases_nothing() && self.erase_refused == Some(self.refusal())
+        self.mask.erases_nothing() && self.erase_refused == Some(self.erase_refusal())
     }
 
     /// What the session looks like to a refused erasure: any change of it ends the notice. The
     /// fields the interface may set directly (the tool) are only compared here; the setters
     /// also forget the refusal, so coming back to a layer or a tool does not revive it.
-    fn refusal(&self) -> Refusal {
-        Refusal {
+    fn erase_refusal(&self) -> EraseRefusal {
+        EraseRefusal {
             revision: self.revision,
             layer: self.layer,
             frame: self.frame,
@@ -565,7 +601,38 @@ impl Session {
 
     /// Notes that an erasure has just been refused, when the mask is what refuses it.
     pub(crate) fn note_erase_refusal(&mut self) {
-        self.erase_refused = self.mask.erases_nothing().then(|| self.refusal());
+        self.erase_refused = self.mask.erases_nothing().then(|| self.erase_refusal());
+    }
+
+    /// The last command that was refused, as long as the document has not changed since: the
+    /// person is owed the reason. Any edit, undo or redo ends the notice.
+    pub fn refused(&self) -> Option<Refused> {
+        self.refused
+            .and_then(|(revision, refusal)| (revision == self.revision).then_some(refusal))
+    }
+
+    /// Lowers or raises the number of cells the drawing may hold, to try the refusals without
+    /// building a drawing of millions of cells.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_cell_budget(&mut self, cells: u64) {
+        self.cell_budget = cells;
+    }
+
+    /// Whether a drawing of these dimensions fits the budget. When it does not, notes the
+    /// refusal and changes nothing else: a command asks before it ends the gesture, the selection
+    /// or the text entry, so that a refused command leaves the person where they were.
+    fn require_cells(
+        &mut self,
+        layers: usize,
+        frames: usize,
+        cols: u32,
+        rows: u32,
+    ) -> Result<(), DocError> {
+        let fit = check_cells(layers, frames, cols, rows, self.cell_budget);
+        if let Err(DocError::TooManyCells { cells, limit }) = fit {
+            self.refused = Some((self.revision, Refused::TooManyCells { cells, limit }));
+        }
+        fit
     }
 
     /// The button that leads the pointer gesture in progress.

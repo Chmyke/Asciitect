@@ -184,7 +184,7 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
         .editor
         .session
         .set_right_tool(Tool::Pencil);
-    window.state_mut().editor.session.insert_layer();
+    window.state_mut().editor.session.insert_layer().unwrap();
     window.state_mut().editor.session.set_layer(0);
     click_label(&mut window, WRITES_GLYPH);
     click_label(&mut window, WRITES_BACKGROUND);

@@ -3,7 +3,10 @@ use std::fmt;
 mod timeline;
 pub use timeline::TimelineEdit;
 
-use crate::{Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette};
+use crate::cells::over_the_limit;
+use crate::{
+    Cell, CellRect, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS, Palette, check_cells,
+};
 
 /// The name and flags of one layer; its cells are the document's cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +47,13 @@ pub enum DocError {
     NoFrame,
     /// The number of cels is not layers times frames.
     CelCount,
+    /// Layers × frames × columns × rows is over the limit.
+    TooManyCells {
+        /// What the drawing would hold, `u64::MAX` when the product overflows.
+        cells: u64,
+        /// The most cells a drawing may hold here.
+        limit: u64,
+    },
     /// A cel does not have the canvas size.
     CelSize,
     /// A cell refers to a glyph the font does not have.
@@ -61,6 +71,9 @@ impl fmt::Display for DocError {
             Self::NoLayer => write!(f, "a document needs at least one layer"),
             Self::NoFrame => write!(f, "a document needs at least one frame"),
             Self::CelCount => write!(f, "expected one cel per layer and frame"),
+            Self::TooManyCells { cells, limit } => {
+                write!(f, "too many cells: {}", over_the_limit(*cells, *limit))
+            }
             Self::CelSize => write!(f, "a cel does not match the canvas size"),
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
@@ -222,8 +235,10 @@ impl Document {
     }
 
     fn cel_index(&self, layer: usize, frame: usize) -> Option<usize> {
-        (layer < self.layers.len() && frame < self.frames.len())
-            .then(|| frame * self.layers.len() + layer)
+        if layer >= self.layers.len() || frame >= self.frames.len() {
+            return None;
+        }
+        frame.checked_mul(self.layers.len())?.checked_add(layer)
     }
 
     /// Adds an empty layer on top and returns its index.
@@ -346,9 +361,20 @@ impl Document {
         if self.frames.is_empty() {
             return Err(DocError::NoFrame);
         }
-        if self.cels.len() != self.layers.len() * self.frames.len() {
+        // The product of two lengths can wrap on a 32-bit target: checked, so that it never
+        // matches a short list of cels by accident.
+        let expected = self.layers.len().checked_mul(self.frames.len());
+        if expected != Some(self.cels.len()) {
             return Err(DocError::CelCount);
         }
+        // Before the walk over the cells: a drawing too large to hold is refused unread.
+        check_cells(
+            self.layers.len(),
+            self.frames.len(),
+            self.cols,
+            self.rows,
+            MAX_CELLS,
+        )?;
         for grid in &self.cels {
             if grid.cols() != self.cols || grid.rows() != self.rows {
                 return Err(DocError::CelSize);
@@ -642,6 +668,49 @@ mod tests {
     }
 
     #[test]
+    fn validate_refuses_a_document_over_the_budget_before_reading_its_cells() {
+        // One grid of 1024 by 1024 shared by 48 frames: 50,331,648 cells, over the budget of
+        // every target, yet held in memory once. Its first cell names a glyph the font lacks,
+        // so only a budget checked before the walk over the cells can be the answer.
+        let mut shared = Grid::new(MAX_CANVAS, MAX_CANVAS);
+        shared.set(
+            0,
+            0,
+            Cell {
+                ink: ink(9),
+                bg: None,
+            },
+        );
+        let mut huge = parts();
+        huge.cols = MAX_CANVAS;
+        huge.rows = MAX_CANVAS;
+        huge.frames = vec![Frame { duration_ms: 100 }; 48];
+        huge.cels = vec![shared; 48];
+        assert_eq!(
+            Document::from_parts(huge).unwrap_err(),
+            DocError::TooManyCells {
+                cells: 50_331_648,
+                limit: MAX_CELLS
+            }
+        );
+    }
+
+    #[test]
+    fn a_wrong_number_of_cels_is_reported_before_the_budget() {
+        // 70,000 layers and frames promise more cells than any budget allows, but a single cel
+        // is there: the missing cels are the first thing wrong.
+        let mut broken = parts();
+        broken.layers = vec![broken.layers[0].clone(); 70_000];
+        broken.frames = vec![Frame { duration_ms: 100 }; 70_000];
+        broken.cols = MAX_CANVAS;
+        broken.rows = MAX_CANVAS;
+        assert_eq!(
+            Document::from_parts(broken).unwrap_err(),
+            DocError::CelCount
+        );
+    }
+
+    #[test]
     fn document_errors_explain_themselves() {
         let cases = [
             (
@@ -655,6 +724,14 @@ mod tests {
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
             (DocError::BadTag(2), "tag 2 does not fit the frames"),
+            (
+                DocError::TooManyCells {
+                    cells: 52_428_800,
+                    limit: 50_000_000,
+                },
+                "too many cells: 52,428,800 is over the limit of 50,000,000 \
+                 (layers × frames × width × height)",
+            ),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);
