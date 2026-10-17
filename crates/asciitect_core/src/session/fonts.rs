@@ -13,7 +13,7 @@ pub(super) struct GlyphStroke {
     ink: bool,
     /// The cells that show the glyph, priced once when the stroke begins. No edit can change a
     /// cell during a stroke: any other edit ends it first (`Session::one_step`).
-    footprint: Dirty,
+    footprint: Box<Dirty>,
 }
 
 impl Session {
@@ -24,12 +24,12 @@ impl Session {
         }
         self.finish_palette_edit();
         self.cancel_pointer_gesture();
-        let footprint = glyph_dirty(&self.doc, id);
+        let footprint = Box::new(glyph_dirty(&self.doc, id));
         self.begin_gesture(Gesture::Glyph(GlyphStroke {
             id,
             last: (x, y),
             ink,
-            footprint,
+            footprint: footprint.clone(),
         }));
         self.paint_glyph_segment(id, footprint, (x, y), (x, y), ink);
         true
@@ -41,7 +41,7 @@ impl Session {
         let Some(Gesture::Glyph(stroke)) = &mut self.gesture else {
             return;
         };
-        let (id, ink, footprint) = (stroke.id, stroke.ink, stroke.footprint);
+        let (id, ink, footprint) = (stroke.id, stroke.ink, stroke.footprint.clone());
         let previous = std::mem::replace(&mut stroke.last, point);
         self.paint_glyph_segment(id, footprint, previous, point, ink);
     }
@@ -182,7 +182,7 @@ impl Session {
     fn paint_glyph_segment(
         &mut self,
         id: GlyphId,
-        footprint: Dirty,
+        footprint: Box<Dirty>,
         from: (i32, i32),
         to: (i32, i32),
         ink: bool,

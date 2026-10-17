@@ -43,7 +43,10 @@ pub enum Op {
         /// or its inverse is only ever (re)applied once the edits made after it are undone, so
         /// the cells are then exactly as they were when it was first applied: what was priced
         /// then still holds. `None` scans.
-        footprint: Option<Dirty>,
+        ///
+        /// Boxed, since a `Dirty` is 132 bytes (its tile bitmap) and every `Op` of the history
+        /// would weigh as much as the largest variant.
+        footprint: Option<Box<Dirty>>,
     },
     /// Replaces a font while keeping every glyph referred to by the drawing available.
     ReplaceFont {
@@ -215,13 +218,15 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 std::mem::swap(&mut bits[*index as usize], ink);
             }
             changes.reverse();
-            let dirty = footprint.unwrap_or_else(|| glyph_dirty(doc, id));
+            // A footprint already known goes on to the inverse as it is: no new box.
+            let footprint = footprint.unwrap_or_else(|| Box::new(glyph_dirty(doc, id)));
+            let dirty = *footprint;
             Ok(Applied {
                 changed: true,
                 inverse: Op::SetGlyphPixels {
                     id,
                     changes,
-                    footprint: Some(dirty),
+                    footprint: Some(footprint),
                 },
                 dirty,
             })
@@ -317,6 +322,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_op_stays_as_small_as_it_was_before_glyph_edits_carried_a_footprint() {
+        // WHY: every step of the history holds its operations by value, so the largest variant
+        // sets the size of each one. 72 bytes is what an `Op` weighed before `SetGlyphPixels`
+        // carried a footprint (measured at commit a29b5e4); an inline `Dirty` is 132 bytes
+        // (its tile bitmap) and took every `Op` to about 160. The footprint is boxed instead.
+        assert!(
+            std::mem::size_of::<Op>() <= 72,
+            "an Op weighs {} bytes",
+            std::mem::size_of::<Op>()
+        );
+    }
+
+    #[test]
     fn glyph_pixel_edits_are_atomic_and_restore_repeated_pixels_in_order() {
         let mut doc = doc();
         let original = doc.clone();
@@ -364,7 +382,7 @@ mod tests {
             &Op::SetGlyphPixels {
                 id: GlyphId(1),
                 changes: vec![(0, false)],
-                footprint: Some(known),
+                footprint: Some(Box::new(known)),
             },
         )
         .unwrap();
@@ -376,7 +394,7 @@ mod tests {
         else {
             panic!("a glyph edit inverts to a glyph edit")
         };
-        assert_eq!(*footprint, Some(known), "the inverse keeps it");
+        assert_eq!(footprint.as_deref(), Some(&known), "the inverse keeps it");
         assert_eq!(changes, &[(0, true)]);
         let redone = apply(&mut doc, &applied.inverse).unwrap();
         assert_eq!(redone.dirty, known);
@@ -384,8 +402,8 @@ mod tests {
             panic!("a glyph edit inverts to a glyph edit")
         };
         assert_eq!(
-            footprint,
-            Some(known),
+            footprint.as_deref(),
+            Some(&known),
             "and so does the inverse of the inverse"
         );
     }
@@ -413,7 +431,11 @@ mod tests {
         let Op::SetGlyphPixels { footprint, .. } = applied.inverse else {
             panic!("a glyph edit inverts to a glyph edit")
         };
-        assert_eq!(footprint, Some(shown), "the scan is kept for the inverse");
+        assert_eq!(
+            footprint.as_deref(),
+            Some(&shown),
+            "the scan is kept for the inverse"
+        );
     }
 
     #[test]
