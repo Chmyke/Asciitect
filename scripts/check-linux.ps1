@@ -5,7 +5,8 @@
 # differences: one remote folder per working copy plus a flock so that passes queue up, a
 # connect timeout on SSH and a timeout per test binary, and the 2.31 floor instead of 2.36.
 # Needs: the rustup target aarch64-unknown-linux-gnu, cargo-zigbuild, Zig (pip install ziglang)
-# and key-based SSH access to the host (default alias "pi").
+# and key-based SSH access to the host (default alias "pi"). Before building anything it asks the
+# host to run `true`: a host that is off ends the pass at once, with the unreachable-host message.
 # -Packages: release archives (.tar.gz) that scripts/linux/run-tests.sh tries to install on the Pi
 # (packaging/linux/test-install.sh). Without it, packaging/build-linux.ps1 builds the two archives
 # we ship, x86-64 and ARM64, so that every pass tries what a user would download.
@@ -21,15 +22,21 @@ $target = 'aarch64-unknown-linux-gnu'
 $Skip = [ordered]@{
 }
 
+# The same message for every way the Pi can fail us: the unreachable one is the common case.
+function Stop-Linux {
+    throw "Linux checks failed on $RemoteHost (see FAILED lines above). If $RemoteHost is unreachable, run verify.ps1 without -Linux and say so."
+}
+
+# The Pi is asked first, before anything is built: one that is off ends the pass in seconds, not
+# after the cross-build and the two archives. The command is read-only (it runs `true`).
+$sshOptions = '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'
+ssh @sshOptions $RemoteHost true
+if ($LASTEXITCODE -ne 0) { Stop-Linux }
+
 . (Join-Path $PSScriptRoot 'toolchain.ps1')
 . (Join-Path $PSScriptRoot 'zig.ps1')
 if (@(rustup target list --installed) -notcontains $target) {
     throw "Missing Rust target: run rustup target add $target"
-}
-
-# The same message for every way the Pi can fail us: the unreachable one is the common case.
-function Stop-Linux {
-    throw "Linux checks failed on $RemoteHost (see FAILED lines above). If $RemoteHost is unreachable, run verify.ps1 without -Linux and say so."
 }
 
 Push-Location $root
@@ -127,7 +134,6 @@ try {
     # One folder per working copy: the name of the root folder, reduced to safe characters.
     $name = (Split-Path -Leaf $root) -replace '[^A-Za-z0-9._-]', '_'
     if ($name -notmatch '[A-Za-z0-9]') { throw "No usable folder name for the remote copy: $root" }
-    $sshOptions = '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'
     ssh @sshOptions $RemoteHost 'mkdir -p ~/asciitect-dev'
     if ($LASTEXITCODE -ne 0) { Stop-Linux }
     scp -B -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 $archive "${RemoteHost}:asciitect-dev/$name.tar.gz"

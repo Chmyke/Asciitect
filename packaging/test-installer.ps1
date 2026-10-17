@@ -135,20 +135,24 @@ try {
         $running.Refresh()
     } until ($running.MainWindowTitle -or (Get-Date) -gt $deadline)
     if (-not $running.MainWindowTitle) { throw 'The installed program showed no window before the uninstall' }
+    # The check below judges that the uninstaller left the copy alone: it means nothing if the copy was never running.
+    if ($decoy.HasExited) { throw 'The copy of the program outside the install folder did not stay running: the uninstall-while-running check cannot be judged' }
 
     $p = Start-Process -FilePath $uninstaller -ArgumentList ($silent + "/LOG=`"$log`"") -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Uninstall failed: $($p.ExitCode)" }
     # The log can stay open for a moment while the uninstaller exits.
     $deadline = (Get-Date).AddSeconds(10)
     $logged = $false
+    $unread = ''
     do {
+        $unread = ''
         try {
             $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
             try { $logged = (New-Object IO.StreamReader($stream)).ReadToEnd().Contains('Closing running Asciitect processes') } finally { $stream.Dispose() }
-        } catch { $logged = $false }
+        } catch { $logged = $false; $unread = " (the log could not be read: $($_.Exception.Message))" }
         if (-not $logged) { Start-Sleep -Milliseconds 250 }
     } until ($logged -or (Get-Date) -gt $deadline)
-    if (-not $logged) { throw "The uninstaller did not log that it closed the running program: $log" }
+    if (-not $logged) { throw "The uninstaller did not log that it closed the running program: $log$unread" }
     $running.Refresh()
     if (-not $running.HasExited) { throw 'The uninstaller left the installed program running' }
     if ($decoy.HasExited) { throw 'The uninstaller closed a copy of the program that runs from another folder' }

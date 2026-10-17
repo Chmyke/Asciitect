@@ -1,7 +1,8 @@
 # Single authoritative verification command for Asciitect.
 # It builds the browser folder and tries it in a headless Edge (needs wasm-bindgen, Node 22+, Edge).
-# With -Linux, also cross-builds the workspace tests for Linux ARM64 and runs them on the
-# Raspberry Pi over SSH (scripts/check-linux.ps1; needs Zig, cargo-zigbuild and the Pi).
+# With -Linux, also builds the two Linux archives (x86-64 and ARM64), cross-builds the workspace
+# tests for Linux ARM64, runs them on the Raspberry Pi over SSH and installs and uninstalls both
+# archives there (scripts/check-linux.ps1; needs Zig, cargo-zigbuild and the Pi).
 # With -Installer, also builds the release program and its installer, and tests it for real;
 # -Installer implies -Linux, since the program that gets approved must also pass on Linux.
 param([switch]$Installer, [switch]$Linux)

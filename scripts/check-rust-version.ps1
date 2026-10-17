@@ -28,9 +28,8 @@ if (-not $Wanted) {
 }
 $line = rustc --version
 if ($LASTEXITCODE -ne 0 -or -not $line) { throw 'Cannot run rustc' }
-$wanted = $Wanted
 $have = $line -replace '^rustc (\S+).*', '$1'
-if (-not (Test-RustVersion $line $wanted)) {
-    throw "verify.ps1 checks with Rust $wanted (rust-version in Cargo.toml), but $have is installed: install Rust $wanted, or raise rust-version once the new Clippy passes."
+if (-not (Test-RustVersion $line $Wanted)) {
+    throw "verify.ps1 checks with Rust $Wanted (rust-version in Cargo.toml), but $have is installed: install Rust $Wanted, or raise rust-version once the new Clippy passes."
 }
-Write-Output "Rust $have matches rust-version $wanted"
+Write-Output "Rust $have matches rust-version $Wanted"
