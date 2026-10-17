@@ -1,6 +1,8 @@
-# Installs the built installer silently, twice, opens a drawing through its association,
-# uninstalls, and fails on anything left behind. Needs a desktop session. The program it
-# launches gets its own data folder: the real %APPDATA%\Asciitect must come out unchanged.
+# Checks the setup's version info, installs the built installer silently, twice, checks the
+# uninstall entry, opens a drawing through its association, uninstalls while the program runs
+# (it must be closed, and a copy running from another folder must not be), and fails on
+# anything left behind. Needs a desktop session. The programs it launches get their own data
+# folder: the real %APPDATA%\Asciitect must come out unchanged.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $root 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value
@@ -29,10 +31,35 @@ $appDir = Join-Path $work ("Asciitect espace $accent")
 $exe = Join-Path $appDir 'asciitect.exe'
 $uninstaller = Join-Path $appDir 'unins000.exe'
 $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+# A copy of the release program that runs from another folder while the uninstall happens.
+$decoyExe = Join-Path $work 'decoy/asciitect.exe'
+$log = Join-Path $work 'uninstall.log'
+# What Explorer and "Apps & features" show for the setup itself, read before anything installs.
+$info = (Get-Item -LiteralPath $setup).VersionInfo
+$setupFields = [ordered]@{
+    ProductName    = 'Asciitect'
+    CompanyName    = 'Mickael Mancini'
+    LegalCopyright = 'Copyright (c) 2026 Mickael Mancini'
+}
+foreach ($field in $setupFields.Keys) {
+    # Inno pads the strings of its version resource with spaces, to a fixed width.
+    $value = ([string]$info.$field).TrimEnd(' ')
+    if ($value -cne $setupFields[$field]) { throw "Setup version info mismatch: $field is '$value'" }
+}
+if (-not ([string]$info.ProductVersion).StartsWith($version, [StringComparison]::Ordinal)) {
+    throw "Setup version info mismatch: ProductVersion is '$($info.ProductVersion)'"
+}
 try {
     foreach ($pass in 'First install', 'Install over itself') {
         $p = Start-Process -FilePath $setup -ArgumentList ($silent + ('/DIR="' + $appDir + '"')) -PassThru -Wait
         if ($p.ExitCode -ne 0) { throw "$pass failed: $($p.ExitCode)" }
+        # The entry Windows lists the program by, and the one the uninstaller is found through.
+        $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+        if (-not $entry) { throw 'The uninstall entry is missing' }
+        $entryFields = [ordered]@{ DisplayName = 'Asciitect'; DisplayVersion = $version; Publisher = 'Mickael Mancini' }
+        foreach ($field in $entryFields.Keys) {
+            if ($entry.$field -cne $entryFields[$field]) { throw "Uninstall entry mismatch: $field is '$($entry.$field)'" }
+        }
     }
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $root 'target/release/asciitect.exe') -Algorithm SHA256).Hash) {
         throw 'The installed program is not the verified one'
@@ -92,8 +119,39 @@ try {
         throw 'The installed program did not close'
     }
 
-    $p = Start-Process -FilePath $uninstaller -ArgumentList $silent -PassThru -Wait
+    # Uninstall while the installed program runs, next to a copy of it that runs from another
+    # folder. The uninstaller must close the first and leave the second alone: it closes by
+    # exact path.
+    [void](New-Item -ItemType Directory -Force (Split-Path -Parent $decoyExe))
+    Copy-Item -LiteralPath (Join-Path $root 'target/release/asciitect.exe') -Destination $decoyExe
+    $env:APPDATA = $fakeAppData
+    try {
+        $running = Start-Process -FilePath $exe -PassThru
+        $decoy = Start-Process -FilePath $decoyExe -PassThru
+    } finally { $env:APPDATA = $realAppData }
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 250
+        $running.Refresh()
+    } until ($running.MainWindowTitle -or (Get-Date) -gt $deadline)
+    if (-not $running.MainWindowTitle) { throw 'The installed program showed no window before the uninstall' }
+
+    $p = Start-Process -FilePath $uninstaller -ArgumentList ($silent + "/LOG=`"$log`"") -PassThru -Wait
     if ($p.ExitCode -ne 0) { throw "Uninstall failed: $($p.ExitCode)" }
+    # The log can stay open for a moment while the uninstaller exits.
+    $deadline = (Get-Date).AddSeconds(10)
+    $logged = $false
+    do {
+        try {
+            $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+            try { $logged = (New-Object IO.StreamReader($stream)).ReadToEnd().Contains('Closing running Asciitect processes') } finally { $stream.Dispose() }
+        } catch { $logged = $false }
+        if (-not $logged) { Start-Sleep -Milliseconds 250 }
+    } until ($logged -or (Get-Date) -gt $deadline)
+    if (-not $logged) { throw "The uninstaller did not log that it closed the running program: $log" }
+    $running.Refresh()
+    if (-not $running.HasExited) { throw 'The uninstaller left the installed program running' }
+    if ($decoy.HasExited) { throw 'The uninstaller closed a copy of the program that runs from another folder' }
     foreach ($trace in @($exe) + $traces) {
         if (Test-Path -LiteralPath $trace) { throw "Left behind after uninstall: $trace" }
     }
@@ -106,9 +164,9 @@ try {
     }
     if ((Get-DataState) -cne $before) { throw "The test changed the real data folder: $realData" }
 } finally {
-    # A failed run must not block the next one: close the program this test started (only the
-    # one running from $exe), then take the installation away again.
-    Get-Process -Name asciitect -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object {
+    # A failed run must not block the next one: close the programs this test started (only the
+    # ones running from $exe and from the copy), then take the installation away again.
+    Get-Process -Name asciitect -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -or $_.Path -eq $decoyExe } | ForEach-Object {
         Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
         [void]$_.WaitForExit(15000)
     }
