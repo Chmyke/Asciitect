@@ -516,6 +516,7 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
 Demandes du lot B (2026-10-17), impossibles avant que son travail soit dans `main` :
 - **Crédits** : régénérer `scripts/notices.ps1`, car le lot B ajoute `wayland-csd-adwaita` et ses 7 crates Linux (sctk-adwaita, ab_glyph, owned_ttf_parser, tiny-skia, tiny-skia-path, arrayref, strict-num). Ajouter aux « Bundled resources » la police Cantarell que sctk-adwaita embarque par `include_bytes` : texte OFL-1.1 et copyright de Cantarell, lus dans la crate.
 - **`verify.ps1 -Installer`** : échouer si la chaîne `ASCIITECT_TEST_CRASH` se trouve dans `target/release/asciitect.exe`. Le lot B met les crochets de test derrière une fonction `test-hooks`.
+- **Nom de fenêtre Linux** : vérifier que `main.rs` donne `with_app_id("asciitect")` (lot B, sa tâche 9). Sans lui, la fenêtre s'appelle `Asciitect` et ne correspond pas à `StartupWMClass=asciitect` du paquet.
 
 ### Décisions prises seul (révisables)
 
