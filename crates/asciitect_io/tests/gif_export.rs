@@ -688,7 +688,7 @@ fn each_gif_error_keeps_the_message_it_had_as_a_sentence() {
         (GifError::Internal("missing frame"), "GIF: missing frame"),
         (
             GifError::OutOfMemory,
-            "Not enough memory for this GIF: try a smaller scale.",
+            "GIF: not enough memory; reduce the scale or canvas size",
         ),
     ] {
         assert_eq!(error.to_string(), message);

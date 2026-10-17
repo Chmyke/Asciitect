@@ -83,10 +83,7 @@ pub enum GifError {
 
 impl fmt::Display for GifError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // The sentence of `OutOfMemory` names the GIF itself: it needs no label in front.
-        if !matches!(self, Self::OutOfMemory) {
-            f.write_str("GIF: ")?;
-        }
+        f.write_str("GIF: ")?;
         match self {
             Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
             Self::TooLarge => write!(f, "image too large; reduce the scale or canvas size"),
@@ -99,7 +96,7 @@ impl fmt::Display for GifError {
                 "too many colors for exact export: at most 256 colors per image"
             ),
             Self::FileTooLarge => write!(f, "file too large; reduce the scale or animation length"),
-            Self::OutOfMemory => write!(f, "Not enough memory for this GIF: try a smaller scale."),
+            Self::OutOfMemory => write!(f, "not enough memory; reduce the scale or canvas size"),
             Self::PlaybackTooLarge => write!(f, "file too large"),
             Self::PlaybackSize => write!(f, "image too large or empty"),
             Self::NoImages => write!(f, "animation has no images"),
@@ -159,7 +156,7 @@ pub struct GifJob {
 }
 
 enum State {
-    Scan(Scan),
+    Scan(Box<Scan>),
     Encode(Box<Encode>),
     Finished,
 }
@@ -203,11 +200,11 @@ impl GifJob {
             options,
             width,
             height,
-            state: State::Scan(Scan {
+            state: State::Scan(Box::new(Scan {
                 next: 0,
                 colors: Some(Colors::default()),
                 transparent: false,
-            }),
+            })),
             progress: Progress {
                 done: 0,
                 total: steps,
@@ -443,10 +440,10 @@ mod tests {
     }
 
     #[test]
-    fn running_out_of_memory_is_a_whole_sentence_that_says_what_to_change() {
+    fn running_out_of_memory_says_what_to_change_like_the_other_limits() {
         assert_eq!(
             GifError::OutOfMemory.to_string(),
-            "Not enough memory for this GIF: try a smaller scale."
+            "GIF: not enough memory; reduce the scale or canvas size"
         );
     }
 }
