@@ -7,12 +7,14 @@
 
 mod adjust;
 mod colours;
+mod dither;
 mod glyphs;
 mod math;
 mod methods;
 mod preselect;
 mod rank;
 mod sample;
+mod seed;
 mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

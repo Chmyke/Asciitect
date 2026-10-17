@@ -7,7 +7,9 @@
 //! act on floats, in a fixed order. The background of Density and Edges is the darkest colour; a
 //! glyph is never drawn in the colour of its background (nor in an entry of the same colour), so
 //! a cell with no other colour to ink with is a flat. The rankers refuse an empty set of colours,
-//! as that of Shape does: the engine leaves the cells empty before it gets there.
+//! as that of Shape does: the engine leaves the cells empty before it gets there. Density reads
+//! the lightness of a cell through `CellPixels::mean`, so it follows the dither of the cell as
+//! Shape and Blocks do; Edges does not.
 
 #![cfg_attr(
     not(test),
@@ -66,18 +68,23 @@ pub(crate) fn density_ramp(table: &GlyphTable, allowed: &[usize]) -> Vec<usize> 
 /// Ranks one cell with the Density method: the lightness of the cell picks a rung of the ramp,
 /// and the candidates are the `TOP` rungs nearest to it.
 ///
-/// The rungs are the flat (rung 0, the background alone) and then the glyphs of `ramp`, which
-/// must come from `density_ramp`. The background is the darkest colour and the ink the colour
-/// nearest to the mean of the cell, or the nearest after it when that is the background. The rung
-/// aimed at is `round(share * (rungs - 1))`, `share` being how far the lightness of the cell
-/// lies between that of the background and 1. A rung costs the gap between its ink and that of
-/// the rung aimed at, as a share of the cell.
+/// The rungs are the flat (rung 0, the background alone), then the glyphs of `ramp`, which must
+/// come from `density_ramp`, then, when no glyph of the ramp fills the cell, the flat of the ink
+/// colour. The background is the darkest colour and the ink the colour nearest to the mean of
+/// the cell, or the nearest after it when that is the background. The rung aimed at is
+/// `round(share * (rungs - 1))`, `share` being how far the lightness of the cell (as the dither
+/// reads it, if the cell has an offset) lies between that of the background and 1. A rung costs
+/// the gap between its ink and that of the rung aimed at, as a share of the cell.
 ///
 /// `colours` must not be empty, as for `rank_cell_shape`.
 ///
 /// WHY: the ramp is walked by rank, not by ink: a font has more glyphs of some inks than of
 /// others, and by rank the lightness spends them as the font has them. A cell as dark as the
-/// background has the flat first and faint glyphs after it.
+/// background has the flat first and faint glyphs after it. The flat of the ink ends the ramp
+/// because in a square cell the full glyph of a font taller than wide (8 by 16 in 16 by 16)
+/// fills half the cell and the lightest cells would be stripes: a flat of the ink is the one
+/// thing that draws the whole cell in it. When the full glyph does fill the cell (a native
+/// pitch) it is that very drawing, and there is no second rung for it.
 pub(crate) fn rank_cell_density(
     cell: &CellPixels,
     ramp: &[usize],
@@ -97,17 +104,27 @@ pub(crate) fn rank_cell_density(
         return ranking(Vec::new(), 0);
     };
     let (cell_w, cell_h) = cell.cell_size();
-    let pixels = (cell_w * cell_h) as f32;
-    let nearest = cell.nearest_colours(colours);
+    let cell_pixels = cell_w * cell_h;
+    let pixels = cell_pixels as f32;
+    // Only the mean is read: the split into tones and the scans for them are Shape's.
+    let mean = cell.mean();
+    let around = colours.nearest(mean, 4);
     // Colours are not empty, so the four nearest are not either.
-    let flat = nearest.around[0];
-    let ink = ink_colour(colours, &nearest.around, ground);
+    let flat = around[0];
+    let ink = ink_colour(colours, &around, ground);
 
-    let rungs = ramp.len() + 1;
+    // The last rung is the flat of the ink when no glyph fills the cell.
+    let fullest = ramp
+        .iter()
+        .map(|&index| table.infos()[index].ink)
+        .max()
+        .unwrap_or(0);
+    let ink_flat = fullest < cell_pixels;
+    let rungs = ramp.len() + 1 + usize::from(ink_flat);
     let ground_light = colours.lab()[usize::from(ground)][0];
     let room = 1.0 - ground_light;
     let share = if room > 0.0 {
-        ((cell.mean()[0] - ground_light) / room).clamp(0.0, 1.0)
+        ((mean[0] - ground_light) / room).clamp(0.0, 1.0)
     } else {
         0.0
     };
@@ -115,7 +132,8 @@ pub(crate) fn rank_cell_density(
     let target = ((share * (rungs - 1) as f32 + 0.5) as usize).min(rungs - 1);
     let ink_at = |rung: usize| match rung {
         0 => 0,
-        rung => table.infos()[ramp[rung - 1]].ink,
+        rung if rung <= ramp.len() => table.infos()[ramp[rung - 1]].ink,
+        _ => cell_pixels,
     };
     let wanted = ink_at(target);
 
@@ -146,6 +164,20 @@ pub(crate) fn rank_cell_density(
                     cost,
                 },
             },
+            // The flat of the ink: no glyph, the ink colour alone.
+            rung if rung > ramp.len() => {
+                // Only with an ink colour is a rung but the flat chosen.
+                let Some(fg) = ink else { continue };
+                Scored {
+                    rank: None,
+                    candidate: Candidate {
+                        glyph: None,
+                        fg,
+                        bg: fg,
+                        cost,
+                    },
+                }
+            }
             rung => {
                 // Only with an ink colour is a rung but the flat chosen.
                 let Some(fg) = ink else { continue };
@@ -242,7 +274,14 @@ pub(crate) fn cell_edges(
 /// pixels, as a share of the cell, `lit` being 1 under the ink and 0 elsewhere. The flat costs
 /// the same sum with nothing lit.
 ///
+/// `glyphs` must come from `GlyphTable::usable_distinct`: the cost of a glyph is the cost of its
+/// mask, so glyphs drawn alike (the Latin A and the Greek Alpha, the spaces) would each take one
+/// of the `TOP` places with the same cost and leave the selection nothing to choose among.
 /// `colours` must not be empty, as for `rank_cell_shape`.
+///
+/// The dither does not reach this ranking: the edges are a gradient, which a lightness added to
+/// a whole cell would not change, and the cell is read for the colour of its ink alone. Give it
+/// a cell with no offset.
 ///
 /// WHY: the sum is `sum(edge^2) - 2 * (edges under the ink) + (pixels of ink)`: one pass over
 /// the lit pixels of a glyph rather than over the cell, for a font of hundreds of glyphs.
@@ -746,14 +785,27 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_ramp_leaves_the_flat() {
+    fn an_empty_ramp_leaves_the_two_flats() {
         let table = GlyphTable::new(&vga_8x16(), CellShape::Native);
         let colours = Colours::drawing(&[BLACK, WHITE]);
-        let cell = CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128]).unwrap();
-        let rank = rank_cell_density(&cell, &[], &table, &colours);
-        assert_eq!(rank.candidates.len(), 1);
-        let flat = rank.candidates[0];
-        assert_eq!((flat.glyph, flat.fg, flat.bg), (None, 0, 0));
+        let rank_of = |colour: Rgb| {
+            let cell = CellPixels::new(8, 16, vec![oklab(colour); 128], &[1.0; 128]).unwrap();
+            rank_cell_density(&cell, &[], &table, &colours)
+        };
+        // Nothing to draw with but flats: the flat of the background, and the flat of the ink.
+        for (colour, first) in [(GREY, 1), (WHITE, 1), (BLACK, 0)] {
+            let rank = rank_of(colour);
+            assert_eq!(rank.candidates.len(), 2, "{colour:?}");
+            let best = rank.candidates[0];
+            assert_eq!((best.glyph, best.fg, best.bg), (None, first, first));
+            assert_eq!(best.cost, 0.0);
+            let other = rank.candidates[1];
+            assert_eq!(
+                (other.glyph, other.fg, other.bg),
+                (None, 1 - first, 1 - first)
+            );
+            assert_eq!(other.cost, 1.0, "the whole cell away");
+        }
     }
 
     #[test]
@@ -767,7 +819,108 @@ mod tests {
         let colours = Colours::drawing(&[BLACK, WHITE]);
         let cell = CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128]).unwrap();
         let rank = rank_cell_density(&cell, &ramp, &table, &colours);
-        assert_eq!(rank.candidates.len(), 3, "the flat and the two glyphs");
+        // The flat of the background, the two glyphs, and the flat of the ink, which ends the
+        // ramp because no glyph fills the cell.
+        assert_eq!(rank.candidates.len(), 4);
+        let flats: Vec<_> = rank
+            .candidates
+            .iter()
+            .filter(|c| c.glyph.is_none())
+            .collect();
+        assert_eq!(flats.len(), 2);
+        assert!(flats.iter().any(|c| (c.fg, c.bg) == (0, 0)));
+        assert!(flats.iter().any(|c| (c.fg, c.bg) == (1, 1)));
+    }
+
+    /// The pixels of the cell the candidate inks: those of its glyph, none for the flat of the
+    /// background `ground`, all of them for any other flat.
+    fn inked(table: &GlyphTable, font: &Font, ground: u16, candidate: &Candidate) -> u32 {
+        match place(font, candidate) {
+            Some(index) => table.infos()[index].ink,
+            None if candidate.fg == ground => 0,
+            None => {
+                let (cell_w, cell_h) = table.cell_size();
+                cell_w * cell_h
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_square_cell_a_white_cell_is_the_ink_flat_not_stripes() {
+        // An 8 by 16 font in a square cell of 16: the full glyph is a band that fills half the
+        // cell, so a ramp of glyphs alone never reaches white.
+        let font = vga_8x16();
+        let table = GlyphTable::new(&font, CellShape::Square);
+        assert_eq!(table.cell_size(), (16, 16));
+        let ramp = density_ramp(&table, &all_places(&table));
+        assert_eq!(
+            table.infos()[*ramp.last().unwrap()].ink,
+            128,
+            "the full glyph fills half the cell"
+        );
+        let colours = Colours::drawing(&[BLACK, WHITE]);
+        let cell = |colour: Rgb| CellPixels::new(16, 16, vec![oklab(colour); 256], &[1.0; 256]);
+
+        let white = rank_cell_density(&cell(WHITE).unwrap(), &ramp, &table, &colours);
+        let best = white.candidates[0];
+        assert_eq!((best.glyph, best.fg, best.bg), (None, 1, 1), "{best:?}");
+        assert_eq!(best.cost, 0.0);
+        assert_eq!(white.flat, 1);
+        // The band is the next rung down, half the cell away.
+        let band = white.candidates[1];
+        assert_eq!(ink_of(&table, &font, &band), 128);
+        assert_eq!((band.fg, band.bg, band.cost), (1, 0, 0.5));
+
+        // A black cell is still the flat of the background, and a mid grey a glyph between.
+        let black = rank_cell_density(&cell(BLACK).unwrap(), &ramp, &table, &colours);
+        let flat = black.candidates[0];
+        assert_eq!((flat.glyph, flat.fg, flat.bg, flat.cost), (None, 0, 0, 0.0));
+        let grey = rank_cell_density(&cell(GREY).unwrap(), &ramp, &table, &colours);
+        assert!(
+            grey.candidates[0].glyph.is_some(),
+            "{:?}",
+            grey.candidates[0]
+        );
+    }
+
+    #[test]
+    fn density_goes_from_bare_to_full_ink_in_a_square_cell() {
+        let font = vga_8x16();
+        let table = GlyphTable::new(&font, CellShape::Square);
+        let ramp = density_ramp(&table, &all_places(&table));
+        let colours = Colours::drawing(&[BLACK, WHITE]);
+        let stepped = picture(640, 16, |x, _| {
+            let level = (x / 16 * 255 / 39) as u8;
+            Rgb::new(level, level, level)
+        });
+        let laid = lay(&stepped, 16, 16);
+        let inks: Vec<u32> = (0..40)
+            .map(|x| {
+                let rank = rank_cell_density(&laid.cell(x, 0), &ramp, &table, &colours);
+                inked(&table, &font, 0, &rank.candidates[0])
+            })
+            .collect();
+        assert!(inks.windows(2).all(|pair| pair[0] <= pair[1]), "{inks:?}");
+        assert_eq!((inks[0], inks[39]), (0, 256), "{inks:?}");
+        let mut distinct = inks.clone();
+        distinct.dedup();
+        assert!(distinct.len() >= 10, "{inks:?}");
+    }
+
+    #[test]
+    fn density_does_not_split_the_cell_or_search_its_tones() {
+        // It reads the mean of the cell and nothing else: the split that finds the two tones,
+        // and the scans of the palette for them, are Shape's.
+        let table = GlyphTable::new(&vga_8x16(), CellShape::Native);
+        let ramp = density_ramp(&table, &all_places(&table));
+        let colours = Colours::drawing(&[BLACK, GREY, WHITE]);
+        let fresh = || CellPixels::new(8, 16, vec![oklab(GREY); 128], &[1.0; 128]).unwrap();
+        let cell = fresh();
+        let _ = rank_cell_density(&cell, &ramp, &table, &colours);
+        assert_eq!(cell.work_done(), (false, false));
+        let cell = fresh();
+        let _ = rank_cell_shape(&cell, &table, &ramp, &[], &colours, 50);
+        assert_eq!(cell.work_done(), (true, true), "Shape does");
     }
 
     // ----- the map of the edges -----
@@ -894,7 +1047,7 @@ mod tests {
     }
 
     #[test]
-    fn edges_draw_a_vertical_line_with_a_vertical_glyph() {
+    fn edges_draw_a_light_dark_boundary_with_a_vertical_glyph() {
         let font = vga_8x16();
         let table = GlyphTable::new(&font, CellShape::Native);
         let glyphs = table.usable_distinct(&all_places(&table));
@@ -928,6 +1081,38 @@ mod tests {
                 assert_eq!(best.cost, 0.0, "cell (1, {y})");
                 assert_eq!((best.fg, best.bg), (1, 0), "white on the darkest colour");
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "known weakness: Sobel draws a 1-2 px line as two contours"]
+    fn edges_draw_a_thin_vertical_line_with_a_vertical_glyph() {
+        let font = vga_8x16();
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let glyphs = table.usable_distinct(&all_places(&table));
+        let colours = Colours::drawing(&[BLACK, WHITE]);
+        // A light line two pixels wide, in columns 4 and 5 of the middle cell, on a dark ground.
+        // The Sobel map of it is a pair of ridges at columns 3 and 4 and at 5 and 6: no glyph of
+        // the font lights those and nothing else, so the best one, `╞` (a vertical with a bar
+        // to its right) at a cost of 0.234, lights columns 3 to 7.
+        let line = picture(
+            24,
+            48,
+            |x, _| if (12..14).contains(&x) { WHITE } else { BLACK },
+        );
+        let laid = lay(&line, 8, 16);
+        let map = laid.edges();
+        for y in 0..3 {
+            let edges = laid.cell_edges(&map, 1, y);
+            let rank = rank_cell_edges(&laid.cell(1, y), &edges, 30, &table, &glyphs, &colours);
+            let best = rank.candidates[0];
+            let index = place(&font, &best).expect("the line is drawn with a glyph");
+            let lit = lit_columns(&table, index);
+            assert!(
+                lit.len() <= 2 && lit.last().unwrap() - lit.first().unwrap() < 2,
+                "cell (1, {y}): {:?} lights columns {lit:?}",
+                font.glyphs()[index].ch()
+            );
         }
     }
 

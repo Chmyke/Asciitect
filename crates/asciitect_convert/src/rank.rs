@@ -8,7 +8,8 @@
 //! cost, then the place of the glyph in the table with the flat first, then fg, then bg. A glyph
 //! whose mask is empty or full in the cell is never a candidate: the flat draws the same. A
 //! favourite glyph always keeps its best way of two different colours, even when the flat would
-//! draw the cell better.
+//! draw the cell better. The dither of a cell is an offset to its mean (`with_offset`): a cell
+//! with an offset ranks exactly as the cell whose every pixel is that much lighter.
 
 #![cfg_attr(
     not(test),
@@ -65,8 +66,11 @@ pub(crate) struct CellPixels {
     cell_h: u32,
     /// The pixels in OKLab, row by row; a partly covered pixel is already drawn toward the mean.
     lab: Vec<[f32; 3]>,
-    /// The mean of `lab`.
+    /// The mean of `lab`, before the dither moves it: read it through `mean()`.
     mean: [f32; 3],
+    /// The lightness the dither adds to every pixel of the cell, so to its mean: 0 for a cell
+    /// that is not dithered.
+    offset: f32,
     /// `lab` minus `mean`, pixel for pixel: the sums of the cost are taken on these.
     centered: Vec<[f32; 3]>,
     /// The sum of `centered`: nearly zero, but kept as summed so that the formula holds exactly.
@@ -142,6 +146,7 @@ impl CellPixels {
             cell_h,
             lab,
             mean,
+            offset: 0.0,
             centered,
             sum,
             squares,
@@ -174,19 +179,47 @@ impl CellPixels {
         Self::new(cell_w, cell_h, lab, &alpha)
     }
 
+    /// The cell as it reads when every pixel is `offset` lighter (darker when negative): how
+    /// the dither lays a cell on the colours it may use. It replaces any offset the cell had,
+    /// and drops what the cell found out about its colours, so it is meant to come first,
+    /// before the cell is ranked.
+    ///
+    /// WHY: nothing is recomputed and no pixel is copied. The sums of the ranking are taken
+    /// around the mean (`centered`, `sum`, `squares`, the sums of the quarters, the split of the
+    /// tones): when every pixel gains `offset` the mean gains it too, and all of them stay where
+    /// they are. The sums taken from zero move by the amounts the plan lists, `n * offset` for
+    /// the lightness and `2 * offset * S_L + N * offset^2` for its squares, and the centring
+    /// takes exactly those out again. What the offset does move is where the mean lies among
+    /// the colours it is compared to: the nearest colours, the flat, and the target of
+    /// Density, and with it the cost of each colour, through `mean()`. The pixels in `lab()`
+    /// are not changed.
+    pub fn with_offset(mut self, offset: f32) -> Self {
+        self.offset = offset;
+        self.groups = OnceLock::new();
+        self.nearest = OnceLock::new();
+        self
+    }
+
+    /// Whether the split into two tones and the search of the palette for them were made.
+    #[cfg(test)]
+    pub fn work_done(&self) -> (bool, bool) {
+        (self.groups.get().is_some(), self.nearest.get().is_some())
+    }
+
     /// The size of the cell, in pixels.
     pub fn cell_size(&self) -> (u32, u32) {
         (self.cell_w, self.cell_h)
     }
 
-    /// The pixels in OKLab, row by row.
+    /// The pixels in OKLab, row by row, as the picture has them: before the dither.
     pub fn lab(&self) -> &[[f32; 3]] {
         &self.lab
     }
 
-    /// The mean colour of the cell, in OKLab.
+    /// The mean colour of the cell, in OKLab, as the dither reads it: the mean of the pixels,
+    /// lighter by the offset of the cell.
     pub fn mean(&self) -> [f32; 3] {
-        self.mean
+        [self.mean[0] + self.offset, self.mean[1], self.mean[2]]
     }
 
     /// The two groups the pixels split into.
@@ -229,10 +262,11 @@ impl CellPixels {
             add_assign(&mut sums[group], pixel);
             counts[group] += 1;
         }
+        let mean = self.mean();
         let means = from_fn(|group| {
             (counts[group] > 0).then(|| {
                 let count = counts[group] as f32;
-                from_fn(|c| self.mean[c] + sums[group][c] / count)
+                from_fn(|c| mean[c] + sums[group][c] / count)
             })
         });
         Groups { bits, means }
@@ -261,7 +295,7 @@ pub(crate) struct Nearest {
 impl Nearest {
     fn of(cell: &CellPixels, colours: &Colours) -> Self {
         Self {
-            around: colours.nearest(cell.mean, 4),
+            around: colours.nearest(cell.mean(), 4),
             tones: cell
                 .groups()
                 .means
@@ -645,10 +679,11 @@ pub(crate) fn rank_cell_shape(
         "a cell cannot be ranked without a colour: the engine refuses an empty colour set"
     );
     let costs = Costs::new(cell, texture);
+    let mean = cell.mean();
     let list: Vec<Listed> = short_list(cell, colours)
         .into_iter()
         .map(|place| {
-            let colour = relative(colours.lab()[usize::from(place)], cell.mean);
+            let colour = relative(colours.lab()[usize::from(place)], mean);
             Listed {
                 place,
                 colour,

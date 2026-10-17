@@ -547,6 +547,63 @@ mod tests {
     }
 
     #[test]
+    fn a_dithered_cell_is_scored_like_the_cell_made_lighter() {
+        // The dither moves the mean of the cell among the colours: the tones it splits into,
+        // the place its mean has between them, and so the ink every glyph is scored against.
+        let mut rng = Lcg::new(47);
+        let font = vga_8x16();
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let all: Vec<usize> = (0..table.infos().len()).collect();
+        let offsets = [-0.05625_f32, -0.02, 0.01, 0.03, 0.05625];
+        let mut moved = 0;
+        for draw in 0..25_usize {
+            let palette: Vec<Rgb> = (0..5)
+                .map(|_| Rgb::new(rng.byte(), rng.byte(), rng.byte()))
+                .collect();
+            let colours = Colours::drawing(&palette);
+            let (one, two) = (palette[0], palette[1]);
+            let lab: Vec<[f32; 3]> = (0..128)
+                .map(|_| oklab(if rng.below(3) == 0 { one } else { two }))
+                .collect();
+            let offset = offsets[draw % offsets.len()];
+            let dithered = CellPixels::new(8, 16, lab.clone(), &[1.0; 128])
+                .unwrap()
+                .with_offset(offset);
+            let lighter = CellPixels::new(
+                8,
+                16,
+                lab.iter().map(|&[l, a, b]| [l + offset, a, b]).collect(),
+                &[1.0; 128],
+            )
+            .unwrap();
+            let plain = CellPixels::new(8, 16, lab, &[1.0; 128]).unwrap();
+            assert_eq!(dithered.groups().bits, lighter.groups().bits, "draw {draw}");
+            let (at, as_if) = (
+                mix_position(&dithered, &colours),
+                mix_position(&lighter, &colours),
+            );
+            assert!(
+                (at - as_if).abs() < 1e-4,
+                "draw {draw}: {at} against {as_if}"
+            );
+            moved += usize::from((mix_position(&plain, &colours) - at).abs() > 1e-3);
+            for texture in [0, 50, 100] {
+                // The score of a spread of glyphs: the scores, not the order they make, which a
+                // tie that rounding can break either way would make differ.
+                for &index in all.iter().step_by(7) {
+                    let got = reference_score(&dithered, &table, index, &colours, texture).0;
+                    let want = reference_score(&lighter, &table, index, &colours, texture).0;
+                    assert!(
+                        (got - want).abs() < 1e-3,
+                        "draw {draw}, glyph {index}, texture {texture}: {got} against {want}"
+                    );
+                }
+            }
+        }
+        assert!(moved >= 5, "the dither moved the aim of only {moved} cells");
+    }
+
+    #[test]
     fn edge_cases_do_not_panic() {
         let mut rng = Lcg::new(9);
         let font = invented_font(8, 16, &mut rng);
