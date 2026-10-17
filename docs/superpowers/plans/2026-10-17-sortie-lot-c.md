@@ -509,7 +509,31 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
 
 ## État
 
-*(à remplir en fin de lot)*
+**Arrêt le 2026-10-17 au soir : limite d'usage atteinte avant la fin du lot.** Registre détaillé : `.superpowers/sdd/2026-10-17-sortie-lot-c/progress.md` (ignoré par git).
+
+**Verdict observé** (par les implémenteurs, à refaire au rassemblement) :
+- `verify.ps1` : PASS sur `6dc5fa8`, en 437 s ; banc Edge 280/0.
+- `verify.ps1 -Linux` : 975 tests passent sur le Pi, et `PACKAGE x86_64 PASS` / `PACKAGE arm64 PASS`, sur `1043956`. Pas relancé depuis les tâches web.
+- `verify.ps1 -Installer` : pas lancé (il faut l'accord de Mickaël).
+
+**Fait.** Tâches 1 à 8 faites, relues et approuvées. Tâche 9 faite mais **pas encore relue**.
+
+**Reste :**
+1. Relire la Tâche 9.
+2. Corriger le trou de nouvel essai qu'elle signale. Une première copie refusée n'est retentée qu'à la modification suivante, car `store` est asynchrone. Correction : dans `OnlineBackup::tick`, quand `stored.is_some()` et `backup_problem().is_some()`, faire `stored = None`.
+3. La relecture d'ensemble, en triant les mineures du registre.
+4. `verify.ps1 -Linux` sur la tête de branche.
+5. `verify.ps1 -Installer`, avec l'accord de Mickaël.
+6. Le tag local `v0.1.0` sur `691644f`.
+7. Supprimer `target/measure-strip-*`.
+
+**Exceptions de périmètre** (accord de la session principale), par ajouts seulement, dans des fichiers du lot B :
+- `app.rs` : le champ `online_backup` et sa ligne dans `Default`, une ligne dans `show()`, deux bras dans `answer()` ;
+- `dialogs.rs` : `mod recover_online;`, une variante de `Dialog`, deux d'`Answer`, un bras dans `show()` ;
+- `tests/ui/main.rs` : `mod web_backup;`.
+Hors liste, mais nécessaires et relus : `bench.mjs` (Tâche 1), `test-web.ps1` (Tâche 6) et `files.mjs` (Tâche 9, qui rend ses outils).
+
+**Pour le lot B (M11, 2ᵉ moitié)** : `egui_kittest` avec `wgpu` en dev-dépendance, pour les seuls tests de tournage. À sortir de `asciitect_app/Cargo.toml`, qui est un fichier du lot B.
 
 ### À faire au rassemblement (lot C fusionne en dernier, après A et B)
 
