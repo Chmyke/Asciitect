@@ -607,7 +607,7 @@ toutes leurs lignes de prédit/mesuré entre 0,74 et 1,29, un a une ligne à 1,5
 |---|---|
 | Échantillonnage | 11,5 |
 | Réglages d'image (neutres) | 18,4 |
-| k-means 16 | à mesurer à la tâche 5 |
+| k-means 16 | 12,1 |
 | Lire les 7 200 cases | 6,0 |
 | Les lire et les séparer en deux tons | 14,9 |
 

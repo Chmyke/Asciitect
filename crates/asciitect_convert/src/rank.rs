@@ -51,7 +51,9 @@ pub(crate) struct CellRank {
     /// The best `TOP` candidates, and the best pair of two different colours of each favourite
     /// glyph not among them; best first.
     pub candidates: Vec<Candidate>,
-    /// The colour nearest to the mean of the cell: the colour of its best flat.
+    /// The colour of the flat the selection falls back on when no candidate is left: the colour
+    /// nearest to the mean of the cell for Shape, Blocks and Density, the darkest colour for
+    /// Edges, whose cells are lines on a dark ground.
     pub flat: u16,
 }
 
@@ -426,7 +428,7 @@ impl Fit {
 ///
 /// WHY: `total_cmp` puts -0 before +0, yet a cost of zero is one cost however it was reached:
 /// the order of two such candidates must fall to the glyph and the colours, as for any tie.
-fn settled(cost: f32) -> f32 {
+pub(crate) fn settled(cost: f32) -> f32 {
     cost + 0.0
 }
 
@@ -472,10 +474,10 @@ fn relative(colour: [f32; 3], mean: [f32; 3]) -> [f32; 3] {
 
 /// A candidate with the place of its glyph in the table, which orders it.
 #[derive(Clone, Copy)]
-struct Scored {
+pub(crate) struct Scored {
     /// The place of the glyph in the table; `None` for the flat.
-    rank: Option<usize>,
-    candidate: Candidate,
+    pub rank: Option<usize>,
+    pub candidate: Candidate,
 }
 
 /// The total order of the candidates: cost, then the place of the glyph with the flat first,
@@ -603,7 +605,7 @@ fn best_of_glyph(costs: &Costs, table: &GlyphTable, index: usize, list: &[Listed
 /// Offers `scored` to `top`, the best candidates so far in order, at most `TOP`: it takes its
 /// place, unless it is already there (the same flat reached through another glyph) or comes
 /// after the last of a full list.
-fn keep(top: &mut Vec<Scored>, scored: Scored) {
+pub(crate) fn keep(top: &mut Vec<Scored>, scored: Scored) {
     let at = top.partition_point(|kept| order(kept, &scored).is_lt());
     if at == TOP || top.get(at).is_some_and(|kept| order(kept, &scored).is_eq()) {
         return;

@@ -150,6 +150,49 @@ impl GlyphTable {
         let ink = self.infos[index].ink;
         ink != 0 && ink != self.cell_w * self.cell_h
     }
+
+    /// Of the glyphs at `places`, the lowest-placed one of each distinct mask, in place order.
+    ///
+    /// WHY: a font holds many glyphs that draw the same cell (the Latin A and the Greek Alpha,
+    /// the many spaces); each would take one of the few candidate slots of a cell and leave
+    /// the selection nothing to choose among. The lowest place is kept so that the answer does
+    /// not depend on the order of `places`; a list built after the glyphs a user forbade are
+    /// taken out lets the next glyph of the same mask step in.
+    pub fn distinct(&self, places: impl IntoIterator<Item = usize>) -> Vec<usize> {
+        let mut places: Vec<usize> = places.into_iter().collect();
+        // Glyphs of one mask end up side by side, the lowest place first; the first of each run
+        // stays.
+        places.sort_unstable_by(|&a, &b| self.bits(a).cmp(self.bits(b)).then(a.cmp(&b)));
+        places.dedup_by(|&mut later, &mut earlier| self.bits(later) == self.bits(earlier));
+        places.sort_unstable();
+        places
+    }
+
+    /// The glyphs of `allowed` that can be candidates (`is_usable`), one for each distinct mask.
+    pub fn usable_distinct(&self, allowed: &[usize]) -> Vec<usize> {
+        self.distinct(
+            allowed
+                .iter()
+                .copied()
+                .filter(|&index| self.is_usable(index)),
+        )
+    }
+
+    /// The block glyphs among `allowed` that can be candidates, one for each distinct mask.
+    pub fn block_distinct(&self, allowed: &[usize]) -> Vec<usize> {
+        self.distinct(
+            allowed
+                .iter()
+                .copied()
+                .filter(|&index| self.is_block(index) && self.is_usable(index)),
+        )
+    }
+
+    /// Whether the font has a block glyph that can be a candidate: without one, the Blocks
+    /// method has nothing to draw with.
+    pub fn has_blocks(&self) -> bool {
+        (0..self.infos.len()).any(|index| self.is_block(index) && self.is_usable(index))
+    }
 }
 
 /// The quarter of a cell of `cell_w` by `cell_h` that pixel (`x`, `y`) is in, in the order
@@ -399,6 +442,142 @@ mod tests {
             assert!(blocks.contains(&ch), "the default font has {ch}");
         }
         assert!(blocks.iter().all(|&ch| BLOCK_CHARS.contains(ch)));
+    }
+
+    #[test]
+    fn glyphs_that_draw_the_same_cell_take_one_place_the_lowest() {
+        let diagonal = shape(4, 4, |x, y| x == y);
+        let column = shape(4, 4, |x, _| x == 1);
+        let empty = vec![false; 16];
+        let table = GlyphTable::new(
+            &font(
+                4,
+                4,
+                vec![
+                    (Some('A'), diagonal.clone()),
+                    (Some('x'), column.clone()),
+                    // A Greek Alpha drawn like the A.
+                    (Some('Α'), diagonal.clone()),
+                    (Some(' '), empty.clone()),
+                    (None, empty),
+                    (Some('Λ'), diagonal),
+                    (Some('|'), column),
+                    (Some('█'), vec![true; 16]),
+                ],
+            ),
+            CellShape::Native,
+        );
+        let all: Vec<usize> = (0..8).collect();
+        assert_eq!(table.distinct(0..8), vec![0, 1, 3, 7]);
+        // The order the places come in changes nothing; a place listed twice counts once.
+        assert_eq!(
+            table.distinct([7, 6, 5, 4, 3, 2, 1, 0, 0, 5]),
+            vec![0, 1, 3, 7]
+        );
+        // With the lowest of a mask left out, the next one of that mask steps in.
+        assert_eq!(table.distinct([2, 5, 6, 1]), vec![1, 2]);
+        assert_eq!(table.distinct([1, 1, 6]), vec![1]);
+        assert!(table.distinct([]).is_empty());
+        // Of the usable ones: the empty and the full glyph are not among them.
+        assert_eq!(table.usable_distinct(&all), vec![0, 1]);
+        assert_eq!(table.usable_distinct(&[5, 2, 4, 7]), vec![2]);
+        assert!(table.usable_distinct(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_wide_mask_is_told_from_another_by_every_word() {
+        // Two masks of 8 by 16 that differ only in their last pixel, in the second word.
+        let base = shape(8, 16, |x, y| (x + y) % 3 == 0);
+        let mut last = base.clone();
+        last[8 * 16 - 1] = !last[8 * 16 - 1];
+        let table = GlyphTable::new(
+            &font(
+                8,
+                16,
+                vec![(None, base.clone()), (None, last), (None, base)],
+            ),
+            CellShape::Native,
+        );
+        assert_eq!(table.distinct(0..3), vec![0, 1]);
+    }
+
+    #[test]
+    fn the_distinct_glyphs_of_the_default_font_are_the_lowest_of_each_mask() {
+        let font = asciitect_io::default_font();
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let all: Vec<usize> = (0..table.infos().len()).collect();
+        let usable: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&i| table.is_usable(i))
+            .collect();
+        let distinct = table.usable_distinct(&all);
+        // The same by a plain quadratic search.
+        let wanted: Vec<usize> = usable
+            .iter()
+            .copied()
+            .filter(|&i| {
+                usable
+                    .iter()
+                    .all(|&j| j >= i || table.bits(j) != table.bits(i))
+            })
+            .collect();
+        assert_eq!(distinct, wanted);
+        assert!(
+            distinct.len() < usable.len(),
+            "a real font draws some glyphs alike"
+        );
+        assert!(distinct.windows(2).all(|pair| pair[0] < pair[1]));
+        // The same, for the blocks.
+        let blocks = table.block_distinct(&all);
+        assert!(!blocks.is_empty() && blocks.len() <= BLOCK_CHARS.chars().count());
+        assert!(
+            blocks
+                .iter()
+                .all(|&i| table.is_block(i) && table.is_usable(i))
+        );
+        assert!(table.has_blocks());
+    }
+
+    #[test]
+    fn blocks_are_counted_among_themselves_and_need_a_usable_one() {
+        let top = shape(2, 2, |_, y| y == 0);
+        let left = shape(2, 2, |x, _| x == 0);
+        let table = GlyphTable::new(
+            &font(
+                2,
+                2,
+                vec![
+                    // Not a block, and drawn like the block after it.
+                    (Some('a'), top.clone()),
+                    (Some('▀'), top.clone()),
+                    (Some('▀'), top),
+                    (Some('▌'), left),
+                    // The full block is a block that cannot be a candidate.
+                    (Some('█'), vec![true; 4]),
+                ],
+            ),
+            CellShape::Native,
+        );
+        let all: Vec<usize> = (0..5).collect();
+        // The 'a' does not hide the block drawn like it: only blocks are compared with blocks.
+        assert_eq!(table.block_distinct(&all), vec![1, 3]);
+        assert_eq!(table.usable_distinct(&all), vec![0, 3]);
+        assert_eq!(table.block_distinct(&[2, 4, 0]), vec![2]);
+        assert!(table.has_blocks());
+
+        let only_full = GlyphTable::new(
+            &font(2, 2, vec![(Some('█'), vec![true; 4])]),
+            CellShape::Native,
+        );
+        assert!(!only_full.has_blocks(), "nothing to draw with");
+        assert!(only_full.block_distinct(&[0]).is_empty());
+        let none = GlyphTable::new(
+            &font(2, 2, vec![(Some('x'), vec![true, false, false, false])]),
+            CellShape::Native,
+        );
+        assert!(!none.has_blocks());
+        assert!(!GlyphTable::new(&Font::new(2, 2).unwrap(), CellShape::Native).has_blocks());
     }
 
     #[test]

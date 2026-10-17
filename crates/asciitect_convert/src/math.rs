@@ -4,7 +4,7 @@
 //! every platform. `linear_to_srgb(srgb_to_linear(v)) == v` for all 256 values of `v`.
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "testing")),
     expect(
         dead_code,
         reason = "the engine stages that use the rest of this module come in the next tasks of the plan"

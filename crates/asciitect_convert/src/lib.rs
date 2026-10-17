@@ -9,6 +9,7 @@ mod adjust;
 mod colours;
 mod glyphs;
 mod math;
+mod methods;
 mod preselect;
 mod rank;
 mod sample;

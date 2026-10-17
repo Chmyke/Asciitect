@@ -269,9 +269,27 @@ impl Stages {
     }
 }
 
+/// The colours `Colours::from_image` draws from pictures adjusted with the neutral image
+/// settings: at most `n`, sorted by lightness.
+pub fn colours_from_image(pictures: &[&Picture], n: u8) -> Colours {
+    let frames: Vec<&Adjusted> = pictures.iter().map(|picture| &picture.0).collect();
+    Colours::from_image(&frames, n)
+}
+
 /// The units the engine charges for a cell: `rank::cell_units`.
 pub fn cell_units(pixels: u32, glyphs: usize, exact: usize, colours: usize) -> u64 {
     rank::cell_units(pixels, glyphs, exact, colours)
+}
+
+/// The library font "VGA 8×16", for the tests that need a real font.
+#[cfg(test)]
+pub(crate) fn vga_8x16() -> Font {
+    asciitect_io::builtin_fonts()
+        .iter()
+        .find(|font| font.name == "VGA 8×16")
+        .expect("the library has VGA 8×16")
+        .font
+        .clone()
 }
 
 /// The Shape ranking of every cell of a drawing over which `source` lies 1:1 from its top left:

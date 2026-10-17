@@ -13,7 +13,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use asciitect_convert::testing::{Colours, Lcg, Stages, cell_units};
+use asciitect_convert::testing::{Colours, Lcg, Stages, cell_units, colours_from_image};
 use asciitect_convert::{FULL_GLYPHS, PREVIEW_GLYPHS, Source};
 use asciitect_core::{CellShape, Font, Rgb};
 
@@ -191,7 +191,12 @@ fn main() {
         "image settings (neutral)              {:10.2}",
         median_ms(|| stages.adjust(&sampled))
     );
-    println!("k-means 16 (task 5)                            -");
+    for colours in [16, 64] {
+        println!(
+            "k-means {colours:2}                            {:10.2}",
+            median_ms(|| colours_from_image(&[&picture], colours))
+        );
+    }
     println!(
         "reading the cells                     {:10.2}",
         median_ms(|| stages.read_cells(&picture))
