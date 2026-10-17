@@ -423,9 +423,12 @@ impl Session {
 mod tests {
     //! One pair of fonts goes through both ways of matching the glyphs of one font to those of
     //! another: replacing the document's font (`Session::use_font`) and pasting cells copied
-    //! under another font (`Clip::remap_font`). The two ask the same question of the target font,
-    //! "which glyph already looks like this one?", and answer it by different rules, so the
-    //! answers below differ on purpose. They pin both, so that one matcher can serve them.
+    //! under another font (`Clip::remap_font`). These tests pin both rules as they stand. Font
+    //! replacement matches a named glyph by its character alone and an anonymous one by its
+    //! drawing, one for one, taking the last of identical glyphs; a paste matches by character and
+    //! drawing and takes the first. That anonymous glyphs match one for one is documented intent
+    //! (`use_font`'s doc comment). Whether taking the last is intended is an open question: it may
+    //! only be how `Vec::pop` behaves.
     use super::*;
 
     /// A 2x2 drawing from four bits, row by row, the first pixel being the highest bit.
