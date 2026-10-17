@@ -831,7 +831,7 @@ export async function fileScenarios(kit) {
     await sleep(500);
     check('the pasted text floats above the drawing (the picture changes)', apart(await still(b), before));
     await enter(b); // lays the paste
-    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * — Asciitect')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
     await ctrl(b, 'a');
     await press(b, 'H', 'KeyH', 72, 8); // Shift+H: flips the selection, here the whole canvas
     await sleep(500);
@@ -846,7 +846,9 @@ export async function fileScenarios(kit) {
       const lines = readFileSync(out, 'utf8').split(/\r?\n/).filter((line) => line.trim() !== '');
       check('the drawing is exactly the two flipped lines: ")\\" over "_]"', JSON.stringify(lines.map((line) => line.trim())) === JSON.stringify([')\\', '_]']), JSON.stringify(lines));
       const indent = (line) => line.length - line.trimStart().length;
-      check('the two lines are still aligned (flipping the whole canvas moved the block, not a line of it)', lines.length === 2 && indent(lines[0]) === indent(lines[1]), JSON.stringify(lines));
+      // Ctrl+A made the canvas the selection, so the flip moved the two-column block to the right edge:
+      // both lines are indented, and by the same amount. An indent of 0 would prove nothing.
+      check('both lines moved to the same indent (Ctrl+A flipped the whole canvas, not a line of it)', lines.length === 2 && indent(lines[0]) > 0 && indent(lines[0]) === indent(lines[1]), JSON.stringify(lines));
     }
     silent(b);
   });

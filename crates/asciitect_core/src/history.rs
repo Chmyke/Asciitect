@@ -1,4 +1,5 @@
-//! ROLE: Grouped reversible edits and identities of the states they connect.
+//! ROLE: Grouped reversible edits and identities of the states they connect; a step can also
+//! bring back the selection rectangle.
 //! OWNER: The editing session owns its history and retained operation buffers.
 //! INVARIANTS: A state id is never reused for a new edit; a gesture replays as one group.
 

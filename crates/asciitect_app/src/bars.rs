@@ -34,7 +34,7 @@ const NOTHING_TO_PASTE: &str = "Nothing to paste from this text";
 
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
-/// draw.
+/// draw. Empty when nothing was lost, and then the status bar shows no line.
 pub fn paste_notice_text(notice: PasteNotice) -> String {
     match notice {
         PasteNotice::Nothing => NOTHING_TO_PASTE.to_owned(),
@@ -188,9 +188,10 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
             ui.separator();
             ui.weak(ERASES_NOTHING);
         }
-        if let Some(pasted) = session.paste_notice() {
+        let pasted = session.paste_notice().map(paste_notice_text);
+        if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
             ui.separator();
-            ui.weak(paste_notice_text(pasted));
+            ui.weak(pasted);
         }
         if let Some(notice) = notice {
             ui.separator();
@@ -348,5 +349,14 @@ mod tests {
         ] {
             assert_eq!(paste_notice_text(notice), text, "{notice:?}");
         }
+    }
+
+    #[test]
+    fn a_notice_that_lost_nothing_has_no_text_for_the_status_bar_to_show() {
+        let nothing_lost = PasteNotice::Lost {
+            missing: 0,
+            cut: false,
+        };
+        assert_eq!(paste_notice_text(nothing_lost), "");
     }
 }

@@ -2,7 +2,8 @@
 //! another program becomes a drawing that floats, and what was lost is said while it floats.
 
 use asciitect_core::{
-    Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, PasteNotice, Rgb, Session, Tool, Well,
+    Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, Outline, PasteNotice, Rgb, Session,
+    Tool, Well,
 };
 
 const SLASH: GlyphId = GlyphId(3);
@@ -253,6 +254,53 @@ fn the_nothing_notice_ends_with_the_next_gesture_whatever_it_is() {
     s.paste_system_text("é", 0, 0);
     s.insert_frame(false);
     assert_eq!(s.paste_notice(), None, "a frame change");
+}
+
+/// What a view of the floating paste depends on: its outline, its revision and its notice.
+fn floating_state(s: &Session) -> (Option<Outline>, u64, Option<PasteNotice>) {
+    (
+        s.selection_outline(),
+        s.floating_revision(),
+        s.paste_notice(),
+    )
+}
+
+#[test]
+fn a_text_with_nothing_to_draw_leaves_a_floating_paste_and_its_notice_alone() {
+    let mut s = session_with_copy();
+    s.paste_system_text("/é", 0, 2);
+    let lost = Some(PasteNotice::Lost {
+        missing: 1,
+        cut: false,
+    });
+    assert_eq!(s.paste_notice(), lost);
+    let before = floating_state(&s);
+    s.paste_system_text("é", 3, 3);
+    assert!(s.has_floating_selection());
+    assert_eq!(floating_state(&s), before);
+    assert_eq!(s.paste_notice(), lost);
+}
+
+#[test]
+fn a_blank_copy_of_this_session_leaves_a_floating_paste_and_its_notice_alone() {
+    let mut s = session_with_copy();
+    // Two empty cells: the copy reads "  " and has nothing to float.
+    s.pointer_down(4, 2);
+    s.pointer_up(5, 2);
+    s.copy();
+    let blank = s.clipboard_text().unwrap();
+    assert_eq!(blank, "  ");
+    s.paste_system_text("/é", 0, 2);
+    let lost = Some(PasteNotice::Lost {
+        missing: 1,
+        cut: false,
+    });
+    assert_eq!(s.paste_notice(), lost);
+    let before = floating_state(&s);
+    s.paste_system_text(&blank, 3, 3);
+    assert!(s.has_floating_selection());
+    assert_eq!(floating_state(&s), before);
+    assert_eq!(s.paste_notice(), lost);
 }
 
 #[test]

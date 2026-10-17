@@ -195,7 +195,8 @@ impl Session {
         self.tool = tool;
     }
 
-    /// Cancels only the unfinished selection gesture, preserving its original selection.
+    /// Cancels only the unfinished selection gesture, preserving its original selection; it also
+    /// ends a paste notice (`Nothing` always, `Lost` with its floating paste).
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
         // A notice about a floating paste ends with it; one about a paste that drew nothing, with
@@ -461,8 +462,8 @@ impl Session {
     /// Previews the clipboard with its top-left corner at `(x, y)` until confirmed.
     /// Empty clipboard cells leave the canvas untouched.
     pub fn paste(&mut self, x: i32, y: i32) {
-        self.paste_notice = None;
         if self.locked() {
+            self.refuse_paste(None);
             return;
         }
         let Some(mut clip) = self
@@ -471,9 +472,11 @@ impl Session {
             .filter(|clip| clip.cells.iter().any(|cell| !cell.is_empty()))
             .cloned()
         else {
+            self.refuse_paste(None);
             return;
         };
         let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
+            self.refuse_paste(None);
             return;
         };
         self.float_clip(clip, x, y, pending_font);
@@ -482,7 +485,6 @@ impl Session {
     /// Pastes the text of the system clipboard: the clipboard of this session when the text is
     /// its own, else the text read as a drawing; either floats at (`x`, `y`).
     pub fn paste_system_text(&mut self, text: &str, x: i32, y: i32) {
-        self.paste_notice = None;
         if self
             .clipboard_text()
             .is_some_and(|own| plain_lines(&own) == plain_lines(text))
@@ -491,11 +493,12 @@ impl Session {
             return;
         }
         if self.locked() {
+            self.refuse_paste(None);
             return;
         }
         let mut art = read_text_art(text, &self.doc.font, self.brush.fg);
         if art.cells.is_empty() {
-            self.paste_notice = Some(PasteNotice::Nothing);
+            self.refuse_paste(Some(PasteNotice::Nothing));
             return;
         }
         // A free glyph color joins the palette now, and the brush takes it: the cells follow.
@@ -525,9 +528,18 @@ impl Session {
         self.paste_notice
     }
 
+    /// Settles the notice of a paste that was refused: it becomes `notice`, unless a paste floats,
+    /// which a refused attempt leaves as it is, notice included.
+    fn refuse_paste(&mut self, notice: Option<PasteNotice>) {
+        if self.floating.is_none() {
+            self.paste_notice = notice;
+        }
+    }
+
     /// Makes `clip` the floating paste with its corner at (`x`, `y`): any selection gesture
-    /// is cancelled, a stroke and text entry end, and the tool becomes Select. `pending_font`
-    /// holds the glyphs the clip still has to bring into the document.
+    /// is cancelled (which ends the notice of the paste it replaces), a stroke and text entry end,
+    /// and the tool becomes Select. `pending_font` holds the glyphs the clip still has to bring
+    /// into the document.
     fn float_clip(&mut self, clip: Clip, x: i32, y: i32, pending_font: Option<Font>) {
         self.cancel_selection_gesture();
         // A run of durations goes on around the paste; a stroke ends.

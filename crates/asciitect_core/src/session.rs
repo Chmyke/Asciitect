@@ -664,8 +664,8 @@ impl Session {
         !self.palette_edit_changed() && self.history.can_redo()
     }
 
-    /// Reverts the last edit; while pasted cells float or a selection is being dragged, only
-    /// discards that instead.
+    /// Reverts the last edit and brings back the selection rectangle the step noted before it;
+    /// while pasted cells float or a selection is being dragged, only discards that instead.
     pub fn undo(&mut self) {
         self.finish_duration_edit();
         self.finish_glyph_stroke();
@@ -687,10 +687,10 @@ impl Session {
         self.restore_selection(selection);
     }
 
-    /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
-    /// only discards that instead. While a palette color is adjusted away from its original,
-    /// does nothing: keeping the color would be a new step, which leaves nothing to redo
-    /// (see `can_redo`).
+    /// Reapplies the last undone edit and brings back the selection rectangle the step noted after
+    /// it; while pasted cells float or a selection is being dragged, only discards that instead.
+    /// While a palette color is adjusted away from its original, does nothing: keeping the color
+    /// would be a new step, which leaves nothing to redo (see `can_redo`).
     pub fn redo(&mut self) {
         if self.palette_edit_changed() {
             return;
@@ -1587,6 +1587,29 @@ mod tests {
         s.type_char('A');
         assert_eq!(glyph_at(&s, 0, 0), Some(35));
         assert_eq!(painted(&s), 1);
+    }
+
+    #[test]
+    fn a_paste_refused_on_a_locked_layer_leaves_a_floating_paste_and_its_notice_alone() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        select(&mut s, (0, 0), (0, 0));
+        s.copy();
+        s.paste_system_text("#é", 2, 2);
+        let lost = Some(PasteNotice::Lost {
+            missing: 1,
+            cut: false,
+        });
+        assert_eq!(s.paste_notice(), lost);
+        // The public commands end a floating paste when they lock a layer, so lock it from inside.
+        s.doc.layer_mut(0).unwrap().locked = true;
+        let (outline, revision) = (s.selection_outline(), s.floating_revision());
+        s.paste_system_text("#", 3, 3);
+        s.paste(3, 3);
+        assert!(s.has_floating_selection());
+        assert_eq!(s.selection_outline(), outline);
+        assert_eq!(s.floating_revision(), revision);
+        assert_eq!(s.paste_notice(), lost);
     }
 
     #[test]

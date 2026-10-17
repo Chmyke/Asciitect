@@ -86,6 +86,7 @@ fn button_width(ui: &Ui, text: &str) -> f32 {
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER);
+    // Exact: egui's frame margin is integral (Margin is i8) and so is the padding of the theme.
     galley.size().x + 2.0 * ui.spacing().button_padding.x
 }
 
