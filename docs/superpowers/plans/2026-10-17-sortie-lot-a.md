@@ -598,5 +598,88 @@ de A et B dans `main` (le lot B réécrit le bloc Fill de `colors.rs`). À noter
 
 ## État
 
-*(à remplir en fin de lot : verdict de `verify.ps1`, fait et reste, besoins hors lot, décisions
-prises seul — choix, raison, comment annuler.)*
+### Verdict (2026-10-17)
+
+**`verify.ps1` : PASS** sur `f5bedf2` (branche `claude/mystifying-bartik-50d6f1`, partie de `main`
+`f234ed6`) : 1 062 tests, 4 ignorés comme avant (969 tests avant le lot), clippy natif et wasm
+propres, banc Edge complet (« ALL CHECKS PASSED »). Rien n'est fusionné ni poussé.
+
+Exécution : 13 tâches, chacune relue (spec et qualité), quatre tours de correction (tâches 3, 9,
+10, 13), relecture d'ensemble « prête à fusionner » sans défaut critique ni important, une vague
+de finitions relue. Implémenteurs et relecteurs sonnet, re-relectures ciblées haiku.
+
+### Fait
+
+- **C2** : une police CFF est mise à prix avant que ttf-parser la parcoure, par un miroir de son
+  interpréteur (`import_font/charstrings.rs`) et de sa lecture de la table
+  (`import_font/cff_table.rs`), polices SID et CID. Le piège (sous-programmes qui s'appellent
+  100 fois sur 10 niveaux) est refusé en quelques millisecondes au lieu de geler. Limites :
+  64 Ki opérations par glyphe, 32 Mi par import. Les 8 polices CJK CID trouvées sur ce PC
+  passent à 18–44 % de la limite totale. Une police CFF2 seule reste refusée (ttf-parser la
+  lit sans `variable-fonts` : jamais). Fuzzing maison des polices TTF et OTF (13 polices de base,
+  ~100 000 cas), avec une propriété différentielle miroir ↔ ttf-parser ; aucun défaut trouvé,
+  25 casses volontaires du miroir toutes attrapées.
+- **I1** : budget de cases (calques × images × largeur × hauteur) de 50 M sur le bureau, 20 M en
+  ligne (`asciitect_core::cells`). Refusé par `Document::validate`, par l'ajout ou la copie
+  d'image, l'ajout de calque, le redimensionnement (le refus ne change rien d'autre), et par le
+  lecteur de projet à la ligne `layers` ou `frames`, avant toute grille (le fichier « 65 536 ×
+  65 536 » qui donnait 0 case en wasm est refusé). Produits calques × images vérifiés partout.
+  Images du rendu allouées sans faire planter (`RenderError::OutOfMemory`). La barre d'état
+  montre le refus (« Too many cells: 52,428,800 is over the limit of 50,000,000 (layers × frames
+  × width × height) ») jusqu'au prochain changement du dessin, du calque ou de l'image. Le
+  collage ne fait jamais grossir le dessin : rien à refuser, un test l'épingle.
+- **I5, cœur** : l'empreinte d'un glyphe est calculée une fois par trait et portée par l'édition
+  et son inverse (annuler ne rebalaie plus) ; durées, noms et verrou ne redessinent plus le
+  canevas (le masquage, si).
+- **M16** : export GIF d'un long film 5 à 9 fois plus rapide (300 images, petite retouche :
+  0,87 s → 0,17 s), fichiers identiques à l'octet ; message lisible si la mémoire manque ; un gros
+  projet ne revérifie plus chaque case à la fin de sa lecture ; un historique dont un inverse ne
+  s'applique plus est vidé (plus de saut silencieux), le dessin compte alors comme non enregistré.
+- **M2** : un projet au nom non UTF-8 reste protégé contre l'écrasement.
+- **M4** : la ligne de commande dit quand les durées GIF ont été arrondies et combien de cases
+  n'ont pas de caractère ; elle ne lit qu'au plus 16 Mio + 1 octet d'une police.
+- **M7** : taper, effacer ou coller du texte sur un calque verrouillé ne bouge plus le curseur et
+  affiche « Layer locked: unlock it to type ».
+- **M15, cœur** : terminé en test d'épinglage des deux règles de rapprochement des polices ; la
+  factorisation essayée a été annulée (elle partageait trois lignes et multipliait par dix la
+  mémoire d'un collage sur une police de 65 536 glyphes).
+
+### Reste et besoins hors lot
+
+- **M15, API** (décision de la session mère) : `Session.tool` privé et `FillMode` en enum, après
+  la fusion de A et B. Le nouveau `tool_options.rs` du lot B lit `session.fill.everywhere` /
+  `all_frames`.
+- **Lot B** : ses nouveaux appels de `insert_frame`, `insert_layer`, `resize_canvas` doivent
+  traiter le `Result` (`.ok()` suffit : la session note le refus) ; garder
+  `crate::refusals::show(ui, &editor.session);` en dernière ligne de `bars::status` (accord du
+  lot B) ; l'affichage du canevas, de la pelure d'oignon et de l'aperçu d'export jette les erreurs
+  de rendu (`.ok()`) : une image refusée faute de mémoire manque sans avis ; un long refus en
+  ligne pourrait déborder de la barre d'état (non mesuré).
+- **Préexistant, vu en passant** : crayon et gomme sur un calque verrouillé ne disent rien ; avec
+  le masque « Color » seul, la gomme affiche « Color alone erases nothing » au lieu du verrou.
+- **Documentation** : `docs/sante/architecture.md` (lignes 33, 74, 75) ne connaît pas
+  `charstrings.rs`, `cff_table.rs`, `cells.rs`, `refusals.rs` ni les nouvelles gardes.
+- **À vérifier sur ton PC Windows** : importer une vraie police CJK OTF (CID) dans l'application
+  (les tests CFF sont synthétiques ; la mesure sur polices réelles était une sonde jetable).
+- **Linux (lot C, Pi)** : le test `cfg(unix)` de M2 (nom non UTF-8) n'a été que compilé.
+- **Question pour toi, sans urgence** : remplacer la police reprend le *dernier* de deux glyphes
+  anonymes identiques, un collage le *premier* ; c'est peut-être un hasard de code, et cela
+  décide l'ordre visible de la planche de glyphes.
+- Petites remarques non bloquantes des relectures (tests de couverture, commentaires) : dans le
+  registre d'exécution `.superpowers/sdd/2026-10-17-sortie-lot-a/progress.md` (ignoré par git, à
+  supprimer après la fusion), triées « peuvent rester » par la relecture d'ensemble.
+
+### Décisions prises seul (révisables)
+
+| Choix | Raison | Comment l'annuler |
+|---|---|---|
+| Garde CFF par un miroir exact de ttf-parser 0.25.1 (pas de patch, pas de borne statique) | Une borne statique refuserait les polices ordinaires (masques d'indices, sous-programmes) ; le miroir compte exactement et ne s'arrête jamais avant ttf-parser | Supprimer `charstrings.rs` et `cff_table.rs` et leur appel dans `rasterize` |
+| Limites CFF : 64 Ki opérations par glyphe, 32 Mi par import | Huit fois les limites de commandes existantes ; les polices CJK réelles mesurées passent à 18–44 % | Une constante chacune dans `import_font.rs` |
+| Un `seac` et la recherche des sous-programmes locaux d'une police CID sont comptés dans le prix | Sans cela, un arbre de `seac` ou un gros Private DICT relu par chaque glyphe ferait un autre piège | Retirer ces deux comptes dans `charstrings.rs` / `cff_table.rs` |
+| Texte des refus : « Too many cells: N is over the limit of L (layers × frames × width × height) », plus « ; the desktop app allows 50,000,000 » en ligne ; « Layer locked: unlock it to type » ; « GIF: not enough memory; reduce the scale or canvas size » | Dire le nombre, la limite et ce qui compte ; même style que les messages voisins | Les chaînes de `cells.rs`, `session.rs`, `gif_export.rs` |
+| Le refus dure jusqu'au prochain changement du dessin, du calque ou de l'image | Comme l'avis de la gomme ; un « Layer locked » resté après un changement de calque tromperait | `refused()` et les deux réglages dans `session.rs` |
+| GIF : l'image entière n'est essayée que si la retouche couvre au moins la moitié | Gain de vitesse sans changer un seul octet des fichiers de référence (à la moitié exacte, l'ancien choix est gardé) | `worth_trying_whole` dans `gif_export/frames.rs` |
+| Un historique cassé est vidé et le dessin compte comme non enregistré | Son état est incertain : demander d'enregistrer est le côté prudent | Deux lignes dans `History::forget_every_step` |
+| `Document::add_frame` réservé aux tests (comme `add_layer`) | Il contournait le budget ; seuls les tests l'appelaient | Retirer le `cfg` dans `document.rs` (et la ligne `testing` ajoutée aux dépendances de test du CLI) |
+| M15 cœur réduit à un test d'épinglage | Rien ne valait d'être partagé sans coût (KISS) | Reprendre le commit annulé `4dc5f6b` |
+| Fuzzing : 8 imports entiers de polices TrueType au lieu de 20 | Ils faisaient 80 % du temps ; chaque glyphe de chaque cas est déjà tracé | Une constante dans `import_font/fuzz.rs` |
