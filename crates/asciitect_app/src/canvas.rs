@@ -44,15 +44,18 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// Uploads what changed since the last call. Returns the image size in pixels at scale 1;
-    /// the texture may hold it reduced (see `frame::display`).
+    /// Uploads what changed since the last call, with the cells in the shape the editor shows.
+    /// Returns the image size in pixels at scale 1; the texture may hold it reduced (see
+    /// `frame::display`).
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
         let onion_changes = editor.session.take_changes(ONION_VIEW);
+        let shape = editor.shown_shape();
         let doc = editor.session.doc();
-        let shown = display(doc, max_side);
-        // A first texture, or a canvas shown at another size, needs the whole image.
+        let shown = display(doc, shape, max_side);
+        // A first texture, or a canvas shown at another size or in other cells, needs the whole
+        // image.
         let dirty = if self.texture.is_none() || self.shown != Some(shown) {
             Dirty::All
         } else {
@@ -67,13 +70,13 @@ impl Surface {
             || onion_changes == Dirty::All
         {
             self.onion_display = Some(shown);
-            self.onion_texture = crate::animation::onion_image(doc, frame, shown.step)
+            self.onion_texture = crate::animation::onion_image(doc, frame, shape, shown.step)
                 .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
             for rect in onion_changes.regions(doc.cols(), doc.rows()) {
                 if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shown.step)
+                    crate::animation::onion_region(doc, frame, rect, shape, shown.step)
                 {
                     texture.set_partial(
                         [x as usize, y as usize],
@@ -83,7 +86,7 @@ impl Surface {
                 }
             }
         }
-        match update_for(doc, frame, dirty, shown.step) {
+        match update_for(doc, shape, frame, dirty, shown.step) {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), CANVAS_TEXTURE),
                 None => {
@@ -404,6 +407,8 @@ fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::ResizePreview;
+    use asciitect_core::{Anchor, CellShape};
 
     /// Takes the canvas texture changes egui would send to the graphics card, with the
     /// filters each one asks for.
@@ -453,6 +458,67 @@ mod tests {
         assert_eq!(deltas(&ctx), vec![(Some([16, 8]), [8, 8], CANVAS_TEXTURE)]);
         surface.sync(&ctx, &mut editor);
         assert_eq!(uploads(&ctx), vec![], "nothing changed");
+    }
+
+    /// The sizes of the textures uploaded since the last call, smallest first.
+    fn uploaded_sizes(ctx: &egui::Context) -> Vec<[usize; 2]> {
+        let mut sizes: Vec<_> = uploads(ctx).into_iter().map(|(_, size)| size).collect();
+        sizes.sort();
+        sizes
+    }
+
+    fn tall_font() -> asciitect_core::Font {
+        asciitect_io::builtin_fonts().remove(1).1
+    }
+
+    #[test]
+    fn the_canvas_and_the_onion_skin_show_the_previewed_shape() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(asciitect_core::Document::new(6, 4, tall_font()).unwrap());
+        let mut surface = Surface {
+            onion: true,
+            ..Surface::default()
+        };
+        let native = [48, 64];
+        let square = [96, 64];
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 64)));
+        assert_eq!(
+            uploaded_sizes(&ctx),
+            [native, native],
+            "canvas and onion skin"
+        );
+        // While the size panel previews square cells, both are drawn again as such.
+        editor.resize_preview = Some(ResizePreview {
+            cols: 6,
+            rows: 4,
+            anchor: Anchor::CENTER,
+            shape: CellShape::Square,
+        });
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(uploaded_sizes(&ctx), [square, square]);
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(
+            uploaded_sizes(&ctx),
+            Vec::<[usize; 2]>::new(),
+            "nothing changed"
+        );
+        // Closing the panel without applying brings the drawing's own shape back.
+        editor.resize_preview = None;
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 64)));
+        assert_eq!(uploaded_sizes(&ctx), [native, native]);
+    }
+
+    #[test]
+    fn a_new_font_redraws_a_square_drawing_whole() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        editor.session.set_cell_shape(CellShape::Square);
+        let mut surface = Surface::default();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 32)));
+        uploads(&ctx);
+        editor.session.use_font(tall_font()).unwrap();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(uploads(&ctx), vec![(None, [96, 64])]);
     }
 
     #[test]

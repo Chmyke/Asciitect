@@ -125,7 +125,7 @@ impl Job for FontFileJob {
             }
             let result = (|| {
                 if read.is_none() {
-                    header(lines, "asciifont", "font")?;
+                    header(lines, "asciifont", "font", 1)?;
                     *read = Some(FontRead::begin(lines)?);
                 }
                 let font = read.as_mut().expect("the font block was begun");
@@ -151,7 +151,7 @@ impl Job for FontFileJob {
 mod tests {
     use super::*;
     use crate::{advance, read_font_file, read_project, write_font_file, write_project};
-    use asciitect_core::{Cell, ColorId, Ink};
+    use asciitect_core::{Cell, CellShape, ColorId, Ink, Session};
 
     /// A project of about 3 MB: several steps.
     fn big() -> Document {
@@ -200,6 +200,49 @@ mod tests {
         let (doc, calls) = run(ProjectJob::new(text.clone()), u64::MAX);
         assert_eq!(calls, 1);
         assert_eq!(doc, read_project(&text));
+    }
+
+    #[test]
+    fn a_square_drawing_read_step_by_step_is_the_same_drawing() {
+        // Cut after every byte of the file in turn: the setting read at the start must survive
+        // each pause, the font, the timeline and the cels that follow.
+        let (_, tall) = crate::builtin_fonts().remove(1);
+        let mut doc = Document::new(6, 3, tall).unwrap();
+        doc.add_layer("Shadow");
+        doc.add_frame(250);
+        let hash = doc.font.by_char('#').unwrap();
+        for (layer, frame) in [(0, 0), (1, 1)] {
+            let ink = Some(Ink {
+                glyph: hash,
+                fg: ColorId(1),
+            });
+            let cell = Cell {
+                ink,
+                bg: Some(ColorId(2)),
+            };
+            doc.cel_mut(layer, frame).unwrap().set(2, 1, cell);
+        }
+        let mut session = Session::new(doc);
+        assert!(session.set_cell_shape(CellShape::Square));
+        let doc = session.doc().clone();
+        let text = write_project(&doc);
+        assert!(text.starts_with("asciitect 2\ncanvas 6 3\ncells square\n"));
+
+        let index = LineIndex::new(&text);
+        let mut lines = Lines::at(&text, &index, 0);
+        let mut read = ProjectRead::default();
+        let mut pauses = 0;
+        let stepped = loop {
+            pauses += 1;
+            assert!(pauses <= text.len() + 1, "the reading never ends");
+            if let Some(doc) = read.read(&mut lines, pauses).unwrap() {
+                break doc;
+            }
+        };
+        assert!(pauses > text.len() / 2, "{pauses} pauses");
+        assert_eq!(stepped.cell_shape(), CellShape::Square);
+        assert_eq!(stepped, read_project(&text).unwrap());
+        assert_eq!(stepped, doc);
     }
 
     #[test]

@@ -54,6 +54,10 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       police reste intacte et le réglage est réversible. Un ancien fichier s'ouvre en natif.
       Grille, outils, export PNG et GIF, version web : tout suit le pas. Le contraire a été
       écarté : transformer la police, ou laisser le choix à l'import TTF seulement.
+      **Fait le 2026-10-17** (lot 7a, morceau 2) : case « Square cells » du panneau de taille,
+      format 2 pour un dessin carré seulement ; spec section 4 de
+      `docs/superpowers/specs/2026-10-17-lot-7a-outils-design.md`, compte rendu dans la section
+      « État » de `docs/superpowers/plans/2026-10-17-lot7a-carre.md`.
    b. **Conversion d'une image en ASCII dans la première version.** Cela remplace la ligne
       « hors v1 » de la spec (`docs/superpowers/specs/2026-10-02-asciitect-design.md:56`).
       C'est un gros lot, à cadrer à part. Il découpe l'image selon le pas du dessin, natif ou

@@ -1,0 +1,86 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.35 "Segoe UI",sans-serif;padding:18px;width:1300px}
+h1{font-size:15px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 16px}
+.row{display:flex;gap:30px;align-items:flex-start}
+.bar{background:#161b22;border:1px solid #283039;padding:6px 10px;display:flex;align-items:center;gap:10px;width:330px}
+.bar b{font-weight:600}
+.btn{background:#1c232c;border:1px solid #283039;border-radius:4px;padding:2px 8px}
+.btn.open{border-color:#58a6ff}
+.pop{margin:4px 0 0 92px;width:230px;background:#161b22;border:1px solid #283039;border-radius:6px;padding:10px;box-shadow:0 6px 18px #0008}
+.num{display:flex;justify-content:space-between;align-items:center;margin:4px 0}
+.num span.v{background:#0d1117;border:1px solid #283039;border-radius:3px;padding:1px 10px;min-width:36px;text-align:right}
+.chk{display:flex;align-items:center;gap:7px;margin:10px 0 2px}
+.box{width:13px;height:13px;border-radius:2px;border:2px solid #58a6ff;background:#58a6ff;box-sizing:border-box;position:relative}
+.box:after{content:"";position:absolute;left:3px;top:0;width:3px;height:7px;border:solid #0d1117;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.weak{color:#8b98a5;font-size:12px;margin:2px 0}
+.new{outline:2px dashed #d29922;outline-offset:4px;border-radius:4px;padding:2px 0}
+.apply{display:inline-block;margin-top:10px;background:#1c232c;border:1px solid #283039;border-radius:4px;padding:3px 12px}
+.cap{color:#8b98a5;font-size:12px;margin:8px 0 0;width:340px}
+.cap b{color:#e6edf3}
+.canv h2{font-size:13px;margin:0 0 6px;font-weight:600}
+.canv h2 span{color:#8b98a5;font-weight:400}
+canvas{display:block;image-rendering:pixelated;border:1px solid #283039;background:
+ repeating-conic-gradient(#1a2028 0% 25%, #141a21 0% 50%) 0 0/16px 16px}
+.pair{display:flex;flex-direction:column;gap:18px}
+.legend{margin-top:16px;color:#8b98a5;font-size:12px}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>Lot 7a, morceau 2 : les cases carrées</h1>
+<p class="sub">À gauche, le panneau de taille du canevas (bouton en haut de la fenêtre), avec l'ajout entouré en pointillé orange. À droite, le même dessin avec la police « Tall 8×16 », en natif puis en carré, à l'échelle 2.</p>
+<div class="row">
+ <div>
+  <div class="bar"><b>sunset.asciitect</b><span class="btn open">29 × 11</span></div>
+  <div class="pop">
+   <div class="num"><span>Columns</span><span class="v">29</span></div>
+   <div class="num"><span>Rows</span><span class="v">11</span></div>
+   <div class="new">
+    <div class="chk"><span class="box"></span><span>Square cells</span></div>
+    <div class="weak">Each cell: 16 × 16 pixels<br>(glyphs stay 8 × 16, centered)</div>
+   </div>
+   <div class="weak" style="margin-top:8px">Drag a canvas border to resize one side.</div>
+   <span class="apply">Apply</span>
+  </div>
+  <p class="cap"><b>Décoché</b>, la ligne grise dit « Each cell: 8 × 16 pixels ». Avec une police déjà carrée (8×8), elle dit « Your font's cells are already square » et la case ne change rien.<br><br>Comme Columns et Rows, la case est <b>prévisualisée</b> sur le canevas tant que le panneau est ouvert, et prend effet sur <b>Apply</b> (un seul Ctrl+Z pour annuler).<br><br>Le nombre de cases ne change pas : l'image passe de 232 × 176 à 464 × 176 pixels.</p>
+ </div>
+ <div class="pair">
+  <div class="canv"><h2>Natif <span>· case 8 × 16 · le rond sort ovale, les lettres sont serrées</span></h2><canvas id="a"></canvas></div>
+  <div class="canv"><h2>Carré <span>· case 16 × 16 · le rond est rond, les lettres sont centrées et espacées</span></h2><canvas id="b"></canvas></div>
+ </div>
+</div>
+<p class="legend"><span>pointillé orange</span> = nouveau. Les dessins sont calculés avec la vraie police 8×8 doublée en hauteur, comme « Font8x8 Tall 8×16 ».</p>
+<script src="../../site/font.js"></script>
+<script>
+const COLS=29, ROWS=11, GW=8, GH=16, SCALE=2;
+const cells=[]; // {ch, fg, bg}
+for(let y=0;y<ROWS;y++){cells.push([]);for(let x=0;x<COLS;x++)cells[y].push({ch:32,fg:null,bg:null});}
+// a disc of background colour, measured in cells
+const cx=6, cy=5, r=5;
+for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+  const d=(x-cx)**2+(y-cy)**2;
+  if(d<=r*r) cells[y][x].bg = d<=(r-2)*(r-2) ? '#f0883e' : '#d29922';
+}
+function text(x,y,s,fg,bg){for(let i=0;i<s.length;i++){const c=cells[y][x+i];c.ch=s.charCodeAt(i);c.fg=fg;if(bg!==undefined)c.bg=bg;}}
+text(15,2,'SUNSET','#58a6ff');
+text(15,4,'/\\/\\/\\/\\/\\','#3fb950');
+text(15,6,'~~~~~~~~~~~~~','#58a6ff');
+text(15,8,'by Asciitect','#e6edf3');
+function draw(id,cw){
+  const cv=document.getElementById(id);
+  cv.width=COLS*cw*SCALE; cv.height=ROWS*GH*SCALE;
+  const g=cv.getContext('2d');
+  const ox=Math.floor((cw-GW)/2);
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    const c=cells[y][x];
+    if(c.bg){g.fillStyle=c.bg;g.fillRect(x*cw*SCALE,y*GH*SCALE,cw*SCALE,GH*SCALE);}
+    const bits=window.FONT[c.ch]; if(!bits||!c.fg)continue;
+    g.fillStyle=c.fg;
+    for(let py=0;py<GH;py++){const row=bits[py>>1];
+      for(let px=0;px<GW;px++) if(row&(128>>px))
+        g.fillRect((x*cw+ox+px)*SCALE,(y*GH+py)*SCALE,SCALE,SCALE);}
+  }
+}
+draw('a',8); draw('b',16);
+</script>
+</body></html>

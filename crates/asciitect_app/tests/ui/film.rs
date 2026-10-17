@@ -11,8 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::*;
-use asciitect_app::App;
 use asciitect_app::editor::Editor;
+use asciitect_app::{App, frame};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -49,11 +49,9 @@ fn film_window(project: &str) -> Window {
 /// canvas: the lower edge of the water is cut, the sky, the moon and the hills stay in sight.
 fn zoom_on_the_sky(window: &mut Window) {
     let area = window.get_by_label("Canvas").rect();
-    let doc = window.state().editor.session.doc();
-    let image_px = vec2(
-        (doc.cols() * doc.font.cell_w()) as f32,
-        (doc.rows() * doc.font.cell_h()) as f32,
-    );
+    let editor = &window.state().editor;
+    let (width, height) = frame::display(editor.session.doc(), editor.shown_shape(), u32::MAX).size;
+    let image_px = vec2(width as f32, height as f32);
     let view = &mut window.state_mut().editor.view;
     view.zoom_centered(2.0);
     let size = image_px * view.zoom;

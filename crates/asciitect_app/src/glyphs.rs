@@ -231,7 +231,7 @@ fn atlas(font: &Font, layout: AtlasLayout, page: usize) -> Option<asciitect_rend
     }
     // Pure white, so that tinting the image gives the exact color asked for.
     let palette = Palette::from_colors(vec![Rgb::new(255, 255, 255)]);
-    render_grid(&grid, font, &palette, 1).ok()
+    render_grid(&grid, font, asciitect_core::CellShape::Native, &palette, 1).ok()
 }
 
 /// Paints one glyph of `font` centered in `rect`, as large as whole screen pixels allow,
@@ -491,6 +491,16 @@ mod tests {
         let pixel = (5 * 32 + 15) * 4;
         assert_eq!(&final_page.rgba[pixel..pixel + 4], &[255, 255, 255, 255]);
         assert!(final_page.rgba[pixel + 4..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_atlas_keeps_the_font_size() {
+        let mut font = Font::new(8, 16).unwrap();
+        font.push(None, vec![true; 8 * 16]).unwrap();
+        let layout = AtlasLayout::new(&font, 2048).unwrap();
+        let page = atlas(&font, layout, 0).unwrap();
+        assert_eq!(page.width, layout.columns * 8);
+        assert_eq!(page.height, layout.rows * 16);
     }
 
     #[test]

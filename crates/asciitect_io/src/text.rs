@@ -126,8 +126,14 @@ impl<'a> Lines<'a> {
     }
 }
 
-/// Reads the `<magic> <version>` first line. Only format 1 exists so far.
-pub(crate) fn header(lines: &mut Lines, magic: &str, kind: &str) -> Result<(), FormatError> {
+/// Reads the `<magic> <version>` first line and returns the version, which is at most `newest`,
+/// the latest format this kind of file has: a later one is refused.
+pub(crate) fn header(
+    lines: &mut Lines,
+    magic: &str,
+    kind: &str,
+    newest: u32,
+) -> Result<u32, FormatError> {
     let line = lines.next_line()?;
     let mut parts = line.split_whitespace();
     let version = match (
@@ -137,10 +143,10 @@ pub(crate) fn header(lines: &mut Lines, magic: &str, kind: &str) -> Result<(), F
         (Some(found), Some(version)) if found == magic && version >= 1 => version,
         _ => return Err(lines.error(format!("not an Asciitect {kind} file"))),
     };
-    if version > 1 {
+    if version > newest {
         return Err(lines.error(format!(
             "this {kind} file needs a newer version of Asciitect (format {version})"
         )));
     }
-    Ok(())
+    Ok(version)
 }

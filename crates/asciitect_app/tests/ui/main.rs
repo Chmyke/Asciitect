@@ -26,6 +26,7 @@ mod resize;
 mod right_click;
 mod savepoints;
 mod selection;
+mod square_cells;
 mod startup;
 mod steady;
 mod text;
