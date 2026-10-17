@@ -17,7 +17,7 @@ use asciitect_app::{ERASES_NOTHING, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_AND_B
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -1087,6 +1087,64 @@ fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
     assert_still(&found);
 }
 
+#[test]
+fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
+    let mut window = window();
+    // A place is as wide as the widest text it can hold, which fills it: a text that starts where
+    // that one starts is at the left of its place, whatever its length.
+    let count = text_of(&window, "16 × 8 cells").left();
+    let mut cells = Vec::new();
+    for (x, y) in [(5, 5), (12, 5)] {
+        let at = cell_center(&window, x, y);
+        send(&mut window, [Event::PointerMoved(at)]);
+        cells.push(text_of(&window, &format!("{x}, {y}")).left());
+    }
+    assert!(cells.iter().all(|left| *left == cells[0]), "{cells:?}");
+    window
+        .state_mut()
+        .editor
+        .resize(1024, 1024, Anchor::CENTER)
+        .unwrap();
+    window.run();
+    assert_eq!(text_of(&window, "1024 × 1024 cells").left(), count);
+}
+
+/// How many vertical lines the last frame drew level with the text of `label`, to its right: the
+/// separators of its bar.
+fn separators_after(window: &Window, label: &str) -> usize {
+    fn count(shape: &Shape, row: Rect, found: &mut usize) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, row, found)),
+            Shape::LineSegment { points, .. }
+                if points[0].x == points[1].x
+                    && points[0].x > row.right()
+                    && row.y_range().contains((points[0].y + points[1].y) / 2.0) =>
+            {
+                *found += 1;
+            }
+            _ => {}
+        }
+    }
+    let row = text_of(window, label);
+    let mut found = 0;
+    for clipped in &window.output().shapes {
+        count(&clipped.shape, row, &mut found);
+    }
+    found
+}
+
+#[test]
+fn the_separator_before_the_coordinates_shows_only_with_them() {
+    let mut window = window();
+    send(&mut window, [Event::PointerGone]);
+    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    let at = cell_center(&window, 5, 5);
+    send(&mut window, [Event::PointerMoved(at)]);
+    assert_eq!(separators_after(&window, "16 × 8 cells"), 1);
+    send(&mut window, [Event::PointerGone]);
+    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+}
+
 /// Two quick clicks on the swatch called `label`.
 fn double_click_swatch(window: &mut Window, label: &str) {
     let pos = window.get_by_label(label).rect().center();
@@ -1105,8 +1163,10 @@ fn double_click_swatch(window: &mut Window, label: &str) {
 #[test]
 fn editing_a_swatch_by_double_click_and_picker_moves_nothing() {
     let mut window = window();
-    // Each step is judged against the one before; the status bar tells the edit in amber, a text
-    // that changes with the color, so the banner is followed by nothing.
+    // Each step is judged against the one before. A widget whose own text changes during the
+    // edit (the hex field, whose value follows the color) is a new node for `moves`, which
+    // follows a widget by its name, so it is not compared; every other widget, the picker's
+    // square and strip and the amber banner of the status bar included, must stay where it was.
     let found = change_moves(&mut window, |window| {
         double_click_swatch(window, &swatch_name(ColorId(2)))
     });

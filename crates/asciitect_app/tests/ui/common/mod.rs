@@ -12,7 +12,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::{frame, view};
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 pub mod fake_browser;
 
@@ -99,6 +99,12 @@ pub fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
         pressed,
         modifiers: Modifiers::NONE,
     }
+}
+
+/// Where the text of the label called `label` is drawn: its run, as wide as the words, where the
+/// label itself may fill a wider place.
+pub fn text_of(window: &Window, label: &str) -> Rect {
+    window.get_by_label(label).children().next().unwrap().rect()
 }
 
 /// Screen rectangle of a cell, from where the window drew the canvas.

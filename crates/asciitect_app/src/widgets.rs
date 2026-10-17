@@ -13,15 +13,21 @@ pub fn steady_button(ui: &mut Ui, label: &str, labels: &[impl AsRef<str>]) -> Re
 }
 
 /// A label whose text follows a state, like the zoom: always as wide as the widest of
-/// `texts`, so a change never moves the widgets beside it. `text` may be empty or styled: the
-/// width comes from `texts` alone.
-pub fn steady_label(
+/// `texts`, so a change never moves the widgets beside it.
+pub fn steady_label(ui: &mut Ui, text: &str, texts: &[impl AsRef<str>]) -> Response {
+    let size = widest(ui, texts, TextStyle::Body);
+    ui.add_sized(size, egui::Label::new(text))
+}
+
+/// The same with the text at the left of its place, like a readout that grows to the right.
+/// `text` may be empty, and may be styled: the width comes from `texts` alone.
+pub fn steady_label_left(
     ui: &mut Ui,
     text: impl Into<WidgetText>,
     texts: &[impl AsRef<str>],
 ) -> Response {
     let size = widest(ui, texts, TextStyle::Body);
-    ui.add_sized(size, egui::Label::new(text))
+    fixed_row(ui, size, |ui| ui.add(egui::Label::new(text)))
 }
 
 /// A value to drag or type, always as wide as `longest`, its longest text, would make it: a
@@ -77,7 +83,7 @@ pub fn button_size(ui: &Ui, texts: &[impl AsRef<str>]) -> Vec2 {
 }
 
 /// The size of the largest of `texts` set in `style`.
-fn widest(ui: &Ui, texts: &[impl AsRef<str>], style: TextStyle) -> Vec2 {
+pub fn widest(ui: &Ui, texts: &[impl AsRef<str>], style: TextStyle) -> Vec2 {
     texts
         .iter()
         .map(|text| {
@@ -119,6 +125,17 @@ pub fn keep_dialog_width(ui: &mut Ui) {
 /// contents that need more widen or lengthen it.
 pub fn fixed_region<R>(ui: &mut Ui, size: Vec2, contents: impl FnOnce(&mut Ui) -> R) -> R {
     ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+        ui.set_min_size(size);
+        contents(ui)
+    })
+    .inner
+}
+
+/// Lays `contents` out in a row, from the left of a place of `size` that it keeps whatever it
+/// holds, centred vertically: what follows the place never moves. Contents that need more widen
+/// it.
+pub fn fixed_row<R>(ui: &mut Ui, size: Vec2, contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_size(size);
         contents(ui)
     })

@@ -76,25 +76,54 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     );
 }
 
-/// A window on a drawing saved as `name`, then changed, so that it shows the unsaved mark:
-/// where its size button and its unsaved mark sit.
-fn size_and_mark_under(name: &str) -> (Rect, Rect) {
+/// Where the name, the unsaved mark and the size button of the top bar sit.
+struct TopBar {
+    name: Rect,
+    mark: Rect,
+    size: Rect,
+}
+
+/// The top bar of a window on a document saved as `name`, or on a new one for `None`, once a
+/// change makes its mark show; with it, where the size button sat before that change.
+fn top_bar_under(name: Option<&str>) -> (TopBar, Rect) {
     let mut window = window();
-    window
-        .state_mut()
-        .editor
-        .mark_saved(PathBuf::from(format!("{name}.asciitect")));
+    if let Some(name) = name {
+        window
+            .state_mut()
+            .editor
+            .mark_saved(PathBuf::from(format!("{name}.asciitect")));
+        window.run();
+    }
+    let size = |window: &Window| window.get_by_role_and_label(Role::Button, "16 × 8").rect();
+    let before = size(&window);
     click(&mut window, 1, 1);
-    (
-        window.get_by_role_and_label(Role::Button, "16 × 8").rect(),
-        window.get_by_label("*").rect(),
-    )
+    let bar = TopBar {
+        name: text_of(&window, name.unwrap_or("Untitled")),
+        mark: text_of(&window, "*"),
+        size: size(&window),
+    };
+    (bar, before)
 }
 
 #[test]
 fn a_long_document_name_is_cut_and_moves_nothing() {
     let long = "x".repeat(200);
-    assert_eq!(size_and_mark_under(&long), size_and_mark_under("castle"));
+    let (castle, castle_before) = top_bar_under(Some("castle"));
+    let (cut, cut_before) = top_bar_under(Some(&long));
+    // The size button sits in one place, whatever the name and whether the mark shows.
+    for size in [castle_before, cut_before, cut.size] {
+        assert_eq!(size, castle.size);
+    }
+    // The name starts where its place starts, and the mark, which has its room even in the
+    // longest name, ends inside the place.
+    assert_eq!(cut.name.left(), castle.name.left());
+    assert!(cut.name.width() <= NAME_WIDTH, "{}", cut.name.width());
+    assert!(
+        cut.mark.right() <= cut.name.left() + NAME_WIDTH,
+        "the mark ends at {}, the place at {}",
+        cut.mark.right(),
+        cut.name.left() + NAME_WIDTH
+    );
 
     let mut window = window();
     window
@@ -102,9 +131,7 @@ fn a_long_document_name_is_cut_and_moves_nothing() {
         .editor
         .mark_saved(PathBuf::from(format!("{long}.asciitect")));
     window.run();
-    let name = window.get_by_label(&long);
-    assert!(name.rect().width() <= NAME_WIDTH, "{}", name.rect().width());
-    name.hover();
+    window.get_by_label(&long).hover();
     // The tooltip waits for the pointer to rest.
     window.run_steps(60);
     let told = window
@@ -115,4 +142,19 @@ fn a_long_document_name_is_cut_and_moves_nothing() {
         })
         .count();
     assert_eq!(told, 2, "the name, and the tooltip that shows it whole");
+}
+
+#[test]
+fn the_unsaved_mark_sits_right_after_a_short_name() {
+    let (castle, _) = top_bar_under(Some("castle"));
+    let (untitled, _) = top_bar_under(None);
+    for bar in [&castle, &untitled] {
+        let gap = bar.mark.left() - bar.name.right();
+        assert!(
+            (0.0..8.0).contains(&gap),
+            "{gap} points between the name and the mark"
+        );
+    }
+    assert_eq!(untitled.name.left(), castle.name.left());
+    assert_eq!(untitled.size, castle.size);
 }

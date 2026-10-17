@@ -1,7 +1,7 @@
 //! The bar above the canvas and the status line below it.
 
 use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, Tool};
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, TextStyle, Ui, vec2};
 
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
@@ -113,17 +113,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
         }
         ui.separator();
-        // The name has a place of its own: a longer one is cut (and shows whole on hover), so
-        // neither it nor a rename moves the widgets after it.
-        ui.add_sized(
-            [NAME_WIDTH, ui.spacing().interact_size.y],
-            egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate(),
-        );
-        // The unsaved mark keeps its room once saved, so the size button never moves.
-        ui.add_visible(
-            editor.is_modified(),
-            egui::Label::new(egui::RichText::new("*").strong()),
-        );
+        document_name(ui, editor);
         resize::size_button(ui, editor, panel);
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -138,7 +128,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
             // As wide as the widest zoom, so the button left of it never moves.
             let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
-            widgets::steady_label(ui, view::zoom_label(editor.view.zoom), &zooms);
+            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }
@@ -147,24 +137,44 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     clicked
 }
 
+/// The document name and, right after it, the mark of unsaved changes, in a place of
+/// `NAME_WIDTH` that they keep whatever they are, so that the size button after it never moves.
+/// A name too long for the place is cut with "…" (it shows whole on hover), so that the mark has
+/// its room, shown or not.
+fn document_name(ui: &mut Ui, editor: &Editor) {
+    let mark_room = widgets::widest(ui, &["*"], TextStyle::Body).x + ui.spacing().item_spacing.x;
+    let place = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
+    widgets::fixed_row(ui, place, |ui| {
+        ui.scope(|ui| {
+            ui.set_max_width(NAME_WIDTH - mark_room);
+            ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
+        });
+        ui.add_visible(
+            editor.is_modified(),
+            egui::Label::new(egui::RichText::new("*").strong()),
+        );
+    });
+}
+
 /// Canvas size, the cell under the pointer, what the settings change (see `reminders`), a
 /// crop, a swatch being edited, and a problem worth knowing, if any.
 ///
 /// The size and the cell have a place of their own, as wide as the largest they can be, so that
-/// the pointer coming and going, or a bigger canvas, never moves what follows.
+/// the pointer coming and going, or a bigger canvas, never moves what follows. The separator
+/// before the cell keeps its room while there is no cell to show.
 pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
-        widgets::steady_label(
+        widgets::steady_label_left(
             ui,
             egui::RichText::new(format!("{} × {} cells", doc.cols(), doc.rows())).weak(),
             &[format!("{MAX_CANVAS} × {MAX_CANVAS} cells")],
         );
-        ui.separator();
+        ui.add_visible(editor.hover.is_some(), egui::Separator::default());
         let cell = editor
             .hover
             .map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
-        widgets::steady_label(
+        widgets::steady_label_left(
             ui,
             egui::RichText::new(cell).weak(),
             &[format!("-{MAX_CANVAS}, -{MAX_CANVAS}")],
