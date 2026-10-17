@@ -5,6 +5,7 @@
 //! remote session) gets the start-up message instead; the tests then say so and stop, since
 //! they cannot reach the crash they are after.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -57,7 +58,10 @@ fn no_window(run: &Run) -> bool {
     let none = run.report.contains("needs a graphics driver")
         || run.report.contains("could not open its window");
     if none {
-        eprintln!(
+        // Straight to stderr: `eprintln!` is captured by the test harness and would hide the
+        // skip whenever the test passes.
+        let _ = writeln!(
+            std::io::stderr(),
             "SKIPPED: no window can be opened on this machine, the crash was not reached: {}",
             run.report
         );
