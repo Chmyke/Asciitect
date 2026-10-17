@@ -22,9 +22,13 @@ pub fn is_project_path(path: &Path) -> bool {
 }
 
 fn named_like_a_project(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    let Some(name) = path.file_name() else {
         return false;
     };
+    // WHY: a file name is not always text (bytes on Linux, 16-bit units on Windows). The lossy
+    // reading replaces only what is not Unicode; the extension, the dots and the spaces are
+    // ASCII and survive, so such a name is still recognized instead of escaping the refusal.
+    let name = name.to_string_lossy();
     let name = name.trim_end_matches(['.', ' ']);
     Path::new(name)
         .extension()
@@ -569,6 +573,55 @@ mod tests {
             "",
         ] {
             assert!(!is_project_path(Path::new(name)), "{name:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_named_in_bytes_that_are_not_utf8_is_still_a_project() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        // A Linux file name is bytes: `café` in Latin-1 is not UTF-8, and it is still saved
+        // as a project.
+        for name in [
+            &b"caf\xe9.asciitect"[..],
+            b"caf\xe9.ASCIITECT",
+            b"caf\xe9.asciitect. ",
+            b"dir/\xff\xfe.AsciiTect",
+        ] {
+            assert!(
+                is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+        for name in [&b"caf\xe9.txt"[..], b"caf\xe9.asciitect.txt", b"caf\xe9"] {
+            assert!(
+                !is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_project_named_with_an_unpaired_surrogate_is_still_a_project() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        // A Windows file name is 16-bit units, and nothing forces them to pair up.
+        let named = |units: &[u16], extension: &str| {
+            let mut name = units.to_vec();
+            name.extend(extension.encode_utf16());
+            OsString::from_wide(&name)
+        };
+        for extension in [".asciitect", ".ASCIITECT", ".asciitect. "] {
+            let name = named(&[0xD800], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+            let name = named(&[b'a' as u16, 0xDC00, b'b' as u16], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+        }
+        for extension in [".txt", ".asciitect.txt", ""] {
+            let name = named(&[0xD800], extension);
+            assert!(!is_project_path(Path::new(&name)), "{name:?}");
         }
     }
 

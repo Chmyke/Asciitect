@@ -2,14 +2,15 @@
 //! the text of a frame, convert an outline font. Every export goes through the same functions
 //! as the application, so a file made here is the file the application makes.
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use asciitect_core::Document;
+use asciitect_core::{Document, NO_CHARACTER};
 use asciitect_io::{
-    GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
-    is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file,
+    GifOptions, ImportError, ImportOptions, MAX_IMPORT_BYTES, export_gif, export_png, export_text,
+    import_ttf, is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file,
 };
 
 const USAGE: &str = "usage:
@@ -189,7 +190,13 @@ fn gif(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let doc = load(file)?;
     refuse_to_overwrite_input(file, out, "project")?;
     let export = export_gif(&doc, gif).map_err(|e| e.to_string())?;
-    write(out, &export.bytes)
+    let report = write(out, &export.bytes)?;
+    // What the export dialog says beside its preview.
+    Ok(if export.timing_adjusted {
+        format!("{report} (timing adjusted to GIF's 10 ms steps, minimum 20 ms)")
+    } else {
+        report
+    })
 }
 
 /// One frame as the text the application exports.
@@ -205,7 +212,22 @@ fn text(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     let doc = load(file)?;
     refuse_to_overwrite_input(file, out, "project")?;
     let export = export_text(&doc, frame).map_err(|e| e.to_string())?;
-    write(out, export.text.as_bytes())
+    let report = write(out, export.text.as_bytes())?;
+    // What the export dialog says above its preview.
+    Ok(match export.without_character {
+        0 => report,
+        n => format!("{report} ({n} cell(s) without a character, written as {NO_CHARACTER})"),
+    })
+}
+
+/// The bytes of `path`, at most `limit + 1` of them: the one past the limit is how a caller
+/// learns the file is too large, without the file ever being read in full into memory.
+fn read_at_most(path: &str, limit: usize) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// An outline font converted as the font panel of the application converts it, written as an
@@ -222,7 +244,7 @@ fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
         }
         Ok(true)
     })?;
-    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let bytes = read_at_most(file, MAX_IMPORT_BYTES).map_err(|e| format!("{file}: {e}"))?;
     refuse_to_overwrite_input(file, out, "font")?;
     let font = import_ttf(&bytes, settings).map_err(|e| match e {
         // The settings are at fault, not the font.
@@ -231,4 +253,25 @@ fn font(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     })?;
     // The font file goes through the writer of the application's font export.
     written(out, save_atomic(Path::new(out), &write_font_file(&font)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_at_most_stops_one_byte_past_the_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hundred.bin");
+        std::fs::write(&path, [7u8; 100]).unwrap();
+        let path = path.to_str().unwrap();
+        // Past the limit, one byte more than it is read: enough to tell the file is too large.
+        assert_eq!(read_at_most(path, 10).unwrap(), [7u8; 11]);
+        assert_eq!(read_at_most(path, 0).unwrap(), [7u8; 1]);
+        // At or under it, the whole file is read.
+        for limit in [99, 100, 101, 1_000_000] {
+            assert_eq!(read_at_most(path, limit).unwrap(), [7u8; 100], "{limit}");
+        }
+        assert!(read_at_most(&format!("{path}.missing"), 10).is_err());
+    }
 }
