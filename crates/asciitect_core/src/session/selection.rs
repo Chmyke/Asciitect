@@ -1,5 +1,6 @@
 //! Selection, clipboard and temporary placement.
 
+use super::fonts::GlyphIndex;
 use super::*;
 use crate::{Font, FontError};
 
@@ -17,12 +18,7 @@ impl Clip {
             return Ok(None);
         }
         let mut candidate = target.clone();
-        let mut masks: BTreeMap<(Option<char>, &[bool]), GlyphId> = BTreeMap::new();
-        for glyph in target.glyphs() {
-            masks
-                .entry((glyph.ch(), glyph.bits()))
-                .or_insert(glyph.id());
-        }
+        let existing = GlyphIndex::new(target.glyphs());
         let mut added_masks: BTreeMap<(Option<char>, Vec<bool>), GlyphId> = BTreeMap::new();
         let mut remapped = BTreeMap::new();
         for cell in &mut self.cells {
@@ -43,7 +39,7 @@ impl Clip {
                     .filter(|glyph| glyph.ch() == key.0 && glyph.bits() == key.1)
                     .map(|glyph| glyph.id());
                 let id = if let Some(id) = same_id
-                    .or_else(|| masks.get(&(key.0, key.1.as_slice())).copied())
+                    .or_else(|| existing.first(key.0, &key.1))
                     .or_else(|| added_masks.get(&key).copied())
                 {
                     id
