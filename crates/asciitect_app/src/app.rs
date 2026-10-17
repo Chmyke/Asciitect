@@ -572,8 +572,7 @@ impl App {
             .adopt_tool_settings(self.editor.session.tool_settings());
         self.editor = editor;
         self.panels.animation = self.panels.animation.for_new_document();
-        self.panels.fonts = crate::fonts::FontPanel::default();
-        self.panels.fonts.set_browser(self.browser.is_some());
+        self.panels.fonts = self.panels.fonts.for_new_document();
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {

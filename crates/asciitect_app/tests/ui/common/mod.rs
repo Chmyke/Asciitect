@@ -45,6 +45,23 @@ pub fn window_at(size: Vec2) -> Window {
     window_sized(app, size)
 }
 
+/// The window as the program builds it on the desktop, which gives it the folder where the person's
+/// fonts are kept: `dir`, on a blank 16 x 8 document. A plain `window()` is given none, so that no
+/// test reads the folder of whoever runs it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn window_with_font_folder(dir: impl Into<std::path::PathBuf>) -> Window {
+    let mut app = App::new().with_font_library(dir.into());
+    app.editor = Editor::blank(16, 8).unwrap();
+    window_of(app)
+}
+
+/// A font folder that no test ever makes: a window given it lists no font, and a test that only
+/// looks at the panel needs no folder of its own.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn no_font_folder_yet() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-fonts")
+}
+
 /// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
 pub fn window_in_browser(browser: &Rc<fake_browser::FakeBrowser>) -> Window {
     let mut app = App::new().with_browser(browser.clone());

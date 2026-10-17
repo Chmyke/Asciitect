@@ -167,6 +167,13 @@ impl App {
         self
     }
 
+    /// Keeps the person's fonts in `dir`, which the font panel lists and adds to. A window not
+    /// given one reads and writes no folder of fonts.
+    pub fn with_font_library(mut self, dir: PathBuf) -> Self {
+        self.panels.fonts.set_library(dir);
+        self
+    }
+
     /// Opens the project handed over at launch, as File → Open does; the dialogs then open
     /// in its folder. A file that cannot be read leaves the blank document and says why.
     pub fn with_document(mut self, path: &std::path::Path) -> Self {

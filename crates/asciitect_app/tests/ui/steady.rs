@@ -331,7 +331,9 @@ fn playing_moves_nothing() {
 #[test]
 fn hovering_a_button_of_a_dialog_moves_nothing() {
     fn sweep(open: impl FnOnce(&mut Window)) -> Vec<String> {
-        let mut window = window();
+        // Given a folder for the person's fonts, as the program gives it: the font panel holds
+        // the most.
+        let mut window = window_with_font_folder(no_font_folder_yet());
         let behind = places(&window);
         open(&mut window);
         window.run();
@@ -717,7 +719,7 @@ fn abel() -> std::sync::Arc<[u8]> {
 
 /// The font panel of a window, converting Abel at `budget` work units a frame.
 fn converting_abel(budget: u64) -> Window {
-    let mut window = window();
+    let mut window = window_with_font_folder(no_font_folder_yet());
     window.get_by_role_and_label(Role::Button, "Fonts…").click();
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
@@ -853,11 +855,19 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
     }
     for button in ["Fonts…", "New glyph"] {
         found.extend(
-            still(window(), |window| window.get_by_label(button).click())
-                .into_iter()
-                .map(|moved| format!("{button}: {moved}")),
+            still(window_with_font_folder(no_font_folder_yet()), |window| {
+                window.get_by_label(button).click()
+            })
+            .into_iter()
+            .map(|moved| format!("{button}: {moved}")),
         );
     }
+    // Without a folder for the fonts the panel holds less too.
+    found.extend(
+        still(window(), |window| window.get_by_label("Fonts…").click())
+            .into_iter()
+            .map(|moved| format!("Fonts… without a folder: {moved}")),
+    );
     // In a page the font panel holds less: its list has room to spare.
     let browser = FakeBrowser::new();
     found.extend(

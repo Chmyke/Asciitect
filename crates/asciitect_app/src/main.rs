@@ -89,6 +89,10 @@ fn run(
                     Some(dir) => app.with_recovery(dir),
                     None => app,
                 };
+                let app = match asciitect_app::fonts::default_library_dir() {
+                    Some(dir) => app.with_font_library(dir),
+                    None => app,
+                };
                 created.mark();
                 if test_crash == Some(TestCrash::Frame) {
                     return Ok(Box::new(PanicsAtFirstFrame::new(app)));

@@ -36,6 +36,10 @@ pub struct FontPanel {
     pending_options: Option<ImportOptions>,
     #[cfg(not(target_arch = "wasm32"))]
     library: Vec<(String, std::path::PathBuf)>,
+    /// The folder where the person's fonts are kept, given by whoever builds the window: with
+    /// none, the panel reads no folder and offers no way to keep a font there.
+    #[cfg(not(target_arch = "wasm32"))]
+    library_dir: Option<std::path::PathBuf>,
     /// The outline font being converted, as it arrived.
     bytes: Option<Arc<[u8]>>,
     /// The conversion in progress: dropped when the panel closes or another font is picked.
@@ -68,6 +72,8 @@ impl Default for FontPanel {
             pending_options: None,
             #[cfg(not(target_arch = "wasm32"))]
             library: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            library_dir: None,
             bytes: None,
             job: None,
             reading: None,
@@ -97,6 +103,24 @@ impl FontPanel {
     /// on the computer are not offered.
     pub fn set_browser(&mut self, browser: bool) {
         self.browser = browser;
+    }
+
+    /// Keeps the person's fonts in `dir`. The folder need not exist: it is made when the first
+    /// font is kept.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_library(&mut self, dir: std::path::PathBuf) {
+        self.library_dir = Some(dir);
+    }
+
+    /// The panel of a new document: nothing previewed or typed, in the same place as this one (a
+    /// page, or a window with its folder of fonts).
+    pub fn for_new_document(&self) -> Self {
+        Self {
+            browser: self.browser,
+            #[cfg(not(target_arch = "wasm32"))]
+            library_dir: self.library_dir.clone(),
+            ..Self::default()
+        }
     }
 
     /// How the next conversions advance. The font never depends on it.
@@ -471,7 +495,7 @@ impl FontPanel {
     /// The fonts kept on this computer, wherever fonts can be kept. The list keeps its height
     /// while it is empty or short: the first font kept moves nothing.
     fn library_controls(&mut self, ui: &mut Ui) {
-        if !self.browser && (library_dir().is_some() || !self.library.is_empty()) {
+        if !self.browser && self.library_dir.is_some() {
             ui.label("Your fonts");
             let mut chosen = None;
             let height = 90.0;
@@ -500,23 +524,19 @@ impl FontPanel {
     }
 
     /// The ways to keep the document's font, always open: opening them would push down all
-    /// that follows.
+    /// that follows. The library is one of them only where the window was given a folder for it.
     fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
         ui.label("Save document font");
+        let has_library = self.library_dir.is_some();
+        if has_library {
+            ui.horizontal(|ui| {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut self.name);
+            });
+        }
         ui.horizontal(|ui| {
-            ui.label("Name");
-            ui.text_edit_singleline(&mut self.name);
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Add to library").clicked() {
-                editor.session.finish_glyph_stroke();
-                match add_to_library(&self.name, &editor.session.doc().font) {
-                    Ok(()) => {
-                        self.refresh_library();
-                        self.message = None;
-                    }
-                    Err(error) => self.error(error),
-                }
+            if has_library && ui.button("Add to library").clicked() {
+                self.add_to_library(editor);
             }
             if ui.button("Export .asciifont…").clicked() {
                 *request = Some(Request::Export);
@@ -524,9 +544,24 @@ impl FontPanel {
         });
     }
 
+    /// Keeps the document's font in the library under the name typed, and lists it.
+    fn add_to_library(&mut self, editor: &mut Editor) {
+        let Some(dir) = &self.library_dir else {
+            return;
+        };
+        editor.session.finish_glyph_stroke();
+        match save_library_font(dir, &self.name, &editor.session.doc().font) {
+            Ok(()) => {
+                self.refresh_library();
+                self.message = None;
+            }
+            Err(error) => self.error(error),
+        }
+    }
+
     fn refresh_library(&mut self) {
         self.library.clear();
-        let Some(dir) = library_dir() else {
+        let Some(dir) = self.library_dir.clone() else {
             return;
         };
         let entries = match std::fs::read_dir(&dir) {
@@ -587,15 +622,11 @@ fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, Str
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
+/// Where this computer keeps the fonts of its person, for the program to give to its window
+/// (`App::with_font_library`); `None` where the system names no folder for the program's files.
 #[cfg(not(target_arch = "wasm32"))]
-fn library_dir() -> Option<std::path::PathBuf> {
+pub fn default_library_dir() -> Option<std::path::PathBuf> {
     crate::recovery::data_dir(|key| std::env::var(key).ok()).map(|dir| dir.join("fonts"))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn add_to_library(name: &str, font: &Font) -> Result<(), String> {
-    let dir = library_dir().ok_or("The user font folder is unavailable.")?;
-    save_library_font(&dir, name, font)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -917,6 +948,7 @@ mod tests {
         let mut panel = FontPanel {
             is_open: true,
             preview: Some(asciitect_io::default_font()),
+            library_dir: Some(std::path::PathBuf::from("fonts")),
             ..Default::default()
         };
         panel.set_browser(browser);
@@ -940,6 +972,45 @@ mod tests {
     fn a_page_offers_no_list_of_fonts_kept_on_the_computer_even_when_one_is_known() {
         assert!(shows_your_fonts(false), "the desktop panel lists them");
         assert!(!shows_your_fonts(true), "the page's panel does not");
+    }
+
+    #[test]
+    fn a_panel_lists_the_fonts_of_the_folder_it_was_given_and_of_no_other() {
+        let data = tempfile::tempdir().unwrap();
+        let font = Font::new(2, 2).unwrap();
+        save_library_font(data.path(), "Mine", &font).unwrap();
+        let mut given = FontPanel::default();
+        given.set_library(data.path().to_owned());
+        given.open(&font);
+        assert_eq!(
+            given
+                .library
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["Mine"]
+        );
+        let mut alone = FontPanel::default();
+        alone.open(&font);
+        assert!(alone.library.is_empty());
+        assert!(alone.message.is_none());
+    }
+
+    #[test]
+    fn the_panel_of_a_new_document_keeps_its_place_and_forgets_the_rest() {
+        let mut panel = FontPanel::default();
+        panel.set_library("fonts".into());
+        panel.set_browser(false);
+        panel.open(&Font::new(2, 2).unwrap());
+        panel.name = "Typed".into();
+        let fresh = panel.for_new_document();
+        assert_eq!(fresh.library_dir, Some(std::path::PathBuf::from("fonts")));
+        assert!(!fresh.is_open && fresh.preview.is_none());
+        assert_eq!(fresh.name, FontPanel::default().name);
+        let mut page = FontPanel::default();
+        page.set_browser(true);
+        assert!(page.for_new_document().browser);
+        assert!(!FontPanel::default().for_new_document().browser);
     }
 
     #[test]
