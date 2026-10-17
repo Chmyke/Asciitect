@@ -2,7 +2,7 @@
 //! edges of the character it came from.
 
 use asciitect_core::{Turn, turned_char};
-use asciitect_io::builtin_fonts;
+use asciitect_io::default_font;
 
 /// Characters whose edges cannot follow the table because of how font8x8 draws them, not
 /// because of the table, each with the reason.
@@ -64,7 +64,7 @@ fn turned_edges(e: [Vec<usize>; 4], t: Turn) -> [Vec<usize>; 4] {
 
 #[test]
 fn turned_frames_and_blocks_have_the_turned_edges_of_the_font() {
-    let font = builtin_fonts().remove(0).1;
+    let font = default_font();
     let (w, h) = (font.cell_w() as usize, font.cell_h() as usize);
     let edges_of = |ch: char| {
         let glyph = font.get(font.by_char(ch)?)?;

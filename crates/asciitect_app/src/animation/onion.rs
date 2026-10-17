@@ -62,11 +62,12 @@ pub fn onion_region(
 mod tests {
     use super::*;
     use crate::frame::display;
+    use crate::test_fonts::tall_font;
     use asciitect_core::{Cell, ColorId, Ink};
 
     /// A native drawing of two frames in the 8 x 16 font, a glyph in cell (1, 1) of the first.
     fn two_tall_frames() -> Document {
-        let font = asciitect_io::builtin_fonts().remove(1).1;
+        let font = tall_font();
         let glyph = font.by_char('#').unwrap();
         let mut doc = Document::new(5, 3, font).unwrap();
         doc.add_frame(100);

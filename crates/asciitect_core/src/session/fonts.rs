@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Font, FontError, GlyphId, Op, line_cells};
+use crate::{Dirty, Font, FontError, GlyphId, Op, line_cells};
 
 use super::{Gesture, Session, clamp};
 
@@ -10,6 +10,48 @@ pub(super) struct GlyphStroke {
     id: GlyphId,
     last: (i32, i32),
     ink: bool,
+}
+
+/// Fonts being tried on the drawing: the drawing shows the last one, the history does not
+/// know it yet.
+pub(super) struct FontTrial {
+    original: Font,
+    tried: Option<Font>,
+}
+
+/// The font `font` makes of `old`: characters `font` has take its pixels, the others keep
+/// theirs resized to its cell, every glyph keeps its id, and the glyphs `font` adds follow.
+fn adapted(old: &Font, font: &Font) -> Result<Font, FontError> {
+    let mut replacement = Font::new(font.cell_w(), font.cell_h())?;
+    let mut used = BTreeSet::new();
+    let mut custom: BTreeMap<&[bool], Vec<GlyphId>> = BTreeMap::new();
+    for glyph in font.glyphs().iter().filter(|glyph| glyph.ch().is_none()) {
+        custom.entry(glyph.bits()).or_default().push(glyph.id());
+    }
+    for glyph in old.glyphs() {
+        let matched = glyph.ch().and_then(|ch| font.by_char(ch));
+        let bits = if let Some(id) = matched {
+            used.insert(id);
+            font.get(id)
+                .expect("character lookup points to an existing glyph")
+                .bits()
+                .to_vec()
+        } else {
+            old.resampled_bits(glyph.id(), font.cell_w(), font.cell_h())
+        };
+        if glyph.ch().is_none()
+            && let Some(id) = custom.get_mut(bits.as_slice()).and_then(Vec::pop)
+        {
+            used.insert(id);
+        }
+        replacement.insert(glyph.id(), glyph.ch(), bits)?;
+    }
+    for glyph in font.glyphs() {
+        if !used.contains(&glyph.id()) {
+            replacement.push(glyph.ch(), glyph.bits().to_vec())?;
+        }
+    }
+    Ok(replacement)
 }
 
 impl Session {
@@ -88,45 +130,85 @@ impl Session {
     /// Reuses the incoming masks by character while retaining existing document glyph ids.
     /// Unmatched glyphs survive, resized with nearest-neighbor sampling when needed.
     /// Equal anonymous masks match one for one, preserving variants on repeated imports.
+    /// A font being tried is given up first: the font is used from the drawing's own.
     pub fn use_font(&mut self, font: Font) -> Result<(), FontError> {
+        self.cancel_font_trial();
         if self.doc.font == font {
             self.prepare_font_edit();
             return Ok(());
         }
-        let old = &self.doc.font;
-        let mut replacement = Font::new(font.cell_w(), font.cell_h())?;
-        let mut used = BTreeSet::new();
-        let mut custom: BTreeMap<&[bool], Vec<GlyphId>> = BTreeMap::new();
-        for glyph in font.glyphs().iter().filter(|glyph| glyph.ch().is_none()) {
-            custom.entry(glyph.bits()).or_default().push(glyph.id());
-        }
-        for glyph in old.glyphs() {
-            let matched = glyph.ch().and_then(|ch| font.by_char(ch));
-            let bits = if let Some(id) = matched {
-                used.insert(id);
-                font.get(id)
-                    .expect("character lookup points to an existing glyph")
-                    .bits()
-                    .to_vec()
-            } else {
-                old.resampled_bits(glyph.id(), font.cell_w(), font.cell_h())
-            };
-            if glyph.ch().is_none()
-                && let Some(id) = custom.get_mut(bits.as_slice()).and_then(Vec::pop)
-            {
-                used.insert(id);
-            }
-            replacement.insert(glyph.id(), glyph.ch(), bits)?;
-        }
-        for glyph in font.glyphs() {
-            if !used.contains(&glyph.id()) {
-                replacement.push(glyph.ch(), glyph.bits().to_vec())?;
-            }
-        }
+        let replacement = adapted(&self.doc.font, &font)?;
         self.prepare_font_edit();
         self.commit(Op::ReplaceFont { font: replacement });
         self.validate_brush_glyph();
         Ok(())
+    }
+
+    /// Starts trying fonts on the drawing; a trial still open is given up first.
+    pub fn begin_font_trial(&mut self) {
+        self.cancel_font_trial();
+        self.finish_glyph_stroke();
+        self.prepare_font_edit();
+        self.trial = Some(FontTrial {
+            original: self.doc.font.clone(),
+            tried: None,
+        });
+    }
+
+    /// Whether a font is being tried on the drawing.
+    pub fn font_trial(&self) -> bool {
+        self.trial.is_some()
+    }
+
+    /// Shows the drawing as `use_font` would make it from the drawing's own font, without
+    /// recording anything. Does nothing outside a trial.
+    pub fn try_font(&mut self, font: &Font) -> Result<(), FontError> {
+        let Some(trial) = &mut self.trial else {
+            return Ok(());
+        };
+        let shown = if *font == trial.original {
+            trial.original.clone()
+        } else {
+            adapted(&trial.original, font)?
+        };
+        trial.tried = Some(font.clone());
+        if self.doc.font != shown {
+            self.doc.font = shown;
+            self.mark(Dirty::All);
+        }
+        Ok(())
+    }
+
+    /// Keeps the font being tried as one undo step, the step `use_font` would record from the
+    /// drawing's own font; none when nothing else was tried.
+    pub fn finish_font_trial(&mut self) -> Result<(), FontError> {
+        match self.trial.as_mut().and_then(|trial| trial.tried.take()) {
+            Some(font) => self.use_font(font),
+            None => {
+                self.cancel_font_trial();
+                Ok(())
+            }
+        }
+    }
+
+    /// Gives the drawing its own font back.
+    pub fn cancel_font_trial(&mut self) {
+        if let Some(trial) = self.trial.take()
+            && self.doc.font != trial.original
+        {
+            self.doc.font = trial.original;
+            self.mark(Dirty::All);
+        }
+    }
+
+    /// The drawing's own font while another is tried on it.
+    pub(super) fn untried_font(&self) -> Option<&Font> {
+        self.trial.as_ref().map(|trial| &trial.original)
+    }
+
+    /// The drawing's own font, never one being tried on it: what is saved or exported.
+    pub fn drawing_font(&self) -> &Font {
+        self.untried_font().unwrap_or(&self.doc.font)
     }
 
     /// Counts every reference across all layers and frames, including hidden content.
@@ -594,6 +676,141 @@ mod tests {
             s.finish_glyph_stroke();
         }
         assert_eq!(small.history_bytes(), large.history_bytes());
+    }
+
+    /// A taller font of other looks: 'A' differs, 'B' is new, no glyph 90.
+    fn tall() -> Font {
+        let mut font = Font::new(2, 4).unwrap();
+        font.insert(GlyphId(1), Some('A'), vec![true; 8]).unwrap();
+        font.insert(GlyphId(2), Some('B'), vec![false; 8]).unwrap();
+        font
+    }
+
+    /// A wider font that lacks 'A': trying it resamples the document's own 'A'.
+    fn wide() -> Font {
+        let mut font = Font::new(8, 3).unwrap();
+        font.insert(GlyphId(1), Some('C'), vec![true; 24]).unwrap();
+        font
+    }
+
+    #[test]
+    fn a_tried_font_shows_on_the_drawing_and_nothing_is_recorded_or_saved() {
+        let mut s = session();
+        let original = s.doc().clone();
+        let state = s.state_id();
+        s.take_dirty();
+        s.begin_font_trial();
+        s.try_font(&tall()).unwrap();
+        assert!(s.font_trial());
+        assert_eq!((s.doc().font.cell_w(), s.doc().font.cell_h()), (2, 4));
+        assert_eq!(s.doc().font.get(A).unwrap().bits(), &[true; 8]);
+        assert_eq!(s.take_dirty(), Dirty::All);
+        assert_eq!(s.committed_snapshot(), original);
+        assert_eq!(
+            s.drawing_font(),
+            &original.font,
+            "what is saved or exported"
+        );
+        assert_eq!(s.state_id(), state);
+        assert!(!s.can_undo());
+        s.cancel_font_trial();
+        assert_eq!(s.drawing_font(), &s.doc().font);
+    }
+
+    #[test]
+    fn keeping_a_tried_font_is_one_undo_step_equal_to_using_it() {
+        let mut used = session();
+        used.use_font(tall()).unwrap();
+        let mut s = session();
+        let original = s.doc().clone();
+        s.begin_font_trial();
+        s.try_font(&wide()).unwrap();
+        s.try_font(&tall()).unwrap();
+        s.finish_font_trial().unwrap();
+        assert!(!s.font_trial());
+        assert_eq!(s.doc(), used.doc());
+        assert_eq!(s.committed_snapshot(), *used.doc());
+        s.undo();
+        assert_eq!(s.doc(), &original);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn cancelling_a_trial_gives_the_drawing_its_font_back_and_records_nothing() {
+        let mut s = session();
+        let original = s.doc().clone();
+        let state = s.state_id();
+        s.begin_font_trial();
+        s.try_font(&tall()).unwrap();
+        s.take_dirty();
+        s.cancel_font_trial();
+        assert!(!s.font_trial());
+        assert_eq!(s.doc(), &original);
+        assert_eq!(s.state_id(), state);
+        assert_eq!(s.take_dirty(), Dirty::All);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn each_tried_font_starts_from_the_drawings_own_font() {
+        let mut direct = session();
+        direct.begin_font_trial();
+        direct.try_font(&tall()).unwrap();
+        let mut s = session();
+        s.begin_font_trial();
+        s.try_font(&wide()).unwrap();
+        assert_eq!(s.doc().font.cell_w(), 8, "the wide font is shown first");
+        s.try_font(&tall()).unwrap();
+        assert_eq!(s.doc().font, direct.doc().font);
+    }
+
+    #[test]
+    fn trying_the_drawings_own_font_shows_it_unchanged() {
+        let mut s = session();
+        let original = s.doc().font.clone();
+        s.begin_font_trial();
+        s.try_font(&tall()).unwrap();
+        s.try_font(&original).unwrap();
+        assert_eq!(s.doc().font, original);
+        let state = s.state_id();
+        s.finish_font_trial().unwrap();
+        assert_eq!(s.doc().font, original);
+        assert_eq!(
+            s.state_id(),
+            state,
+            "keeping the drawing's own font records nothing"
+        );
+    }
+
+    #[test]
+    fn an_undo_or_an_edit_during_a_trial_first_gives_the_drawing_its_font_back() {
+        let mut s = session();
+        s.add_glyph(Some('Z')).unwrap();
+        let with_z = s.doc().font.clone();
+        s.begin_font_trial();
+        s.try_font(&tall()).unwrap();
+        s.undo();
+        assert!(!s.font_trial());
+        assert_eq!(
+            s.doc().font.by_char('Z'),
+            None,
+            "the undo reverts the added glyph"
+        );
+        assert_eq!(s.doc().font.cell_h(), 3, "and the tried font is gone");
+        s.redo();
+        assert_eq!(s.doc().font, with_z);
+        s.begin_font_trial();
+        s.try_font(&tall()).unwrap();
+        s.pointer_down(0, 0);
+        s.pointer_up(0, 0);
+        assert!(!s.font_trial());
+        assert_eq!(
+            s.doc().font,
+            with_z,
+            "the drawn cell is recorded over the drawing's font"
+        );
+        s.undo();
+        assert_eq!(s.doc().font, with_z);
     }
 
     #[test]

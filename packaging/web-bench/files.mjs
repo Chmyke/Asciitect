@@ -55,8 +55,8 @@ export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** Fonts of the built-in library: the Open font button comes right after them. */
-const BUILT_IN_FONTS = 2;
+/** The number of fonts builtin_fonts() lists (crates/asciitect_io/src/builtin.rs): change it with that list. The Open font button comes right after them and the row of the drawing's own font. */
+const BUILT_IN_FONTS = 10;
 /** Whether a chooser's `accept` list offers every font the one Open font button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 
@@ -72,12 +72,12 @@ const WINDOWS = {
   save: { Download: start(1), Cancel: end(0) },
   // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
   unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
-  // Stops: the built-in fonts, Open font (greyed, hence skipped, while a font is read or converted),
-  // (the settings of an import), Export, Apply font, Cancel. Export is counted from the start: it is
-  // pressed only in a window that shows no import settings.
+  // Stops: the row of the drawing's own font, the built-in fonts, Open font (greyed, hence skipped,
+  // while a font is read or converted), (the settings of an import), Export, Apply font, Cancel.
+  // Export is counted from the start: it is pressed only in a window that shows no import settings.
   fonts: {
-    'Open font': start(BUILT_IN_FONTS),
-    'Export .asciifont': start(BUILT_IN_FONTS + 1),
+    'Open font': start(BUILT_IN_FONTS + 1),
+    'Export .asciifont': start(BUILT_IN_FONTS + 2),
     'Apply font': end(1),
     Cancel: end(0),
   },

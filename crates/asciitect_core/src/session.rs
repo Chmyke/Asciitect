@@ -227,6 +227,7 @@ pub struct Session {
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<Refusal>,
     palette_edit: Option<colors::PaletteEdit>,
+    trial: Option<fonts::FontTrial>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
     in_step: bool,
@@ -293,6 +294,7 @@ impl Session {
             fill: FillMode::default(),
             erase_refused: None,
             palette_edit: None,
+            trial: None,
             gesture: None,
             in_step: false,
             layer: 0,
@@ -667,6 +669,7 @@ impl Session {
     /// Reverts the last edit and brings back the selection rectangle the step noted before it;
     /// while pasted cells float or a selection is being dragged, only discards that instead.
     pub fn undo(&mut self) {
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -695,6 +698,7 @@ impl Session {
         if self.palette_edit_changed() {
             return;
         }
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -868,6 +872,8 @@ impl Session {
 
     /// Applies an edit into the undo step that is open, if any.
     fn record(&mut self, op: Op) {
+        // An edit is recorded over the drawing's own font, never over one being tried.
+        self.cancel_font_trial();
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             self.changed(dirty, previous);

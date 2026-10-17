@@ -246,6 +246,7 @@ fn brush_composite(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fonts::tall_font;
     use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Turn, Well};
     use asciitect_io::default_font;
     use eframe::egui;
@@ -329,7 +330,7 @@ mod tests {
     #[test]
     fn a_tool_preview_puts_the_glyph_where_the_render_does() {
         let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
-        let tall = asciitect_io::builtin_fonts().remove(1).1;
+        let tall = tall_font();
         // Square cells of 16 pixels, drawn at twice their size: cell (1, 1) is at (42, 42).
         let square = hovering_over_a_cell(tall.clone(), CellShape::Square);
         assert_eq!(painted_glyph_boxes(&square), [rect(50.0, 42.0, 66.0, 74.0)]);

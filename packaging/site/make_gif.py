@@ -2,11 +2,12 @@
 
     python make_gif.py <frames dir> <out dir>
 
-<frames dir> holds one folder per clip (editor, frames, timelapse), each with fNNN.png images and a
-frames.log whose tags set how long an image stays. <out dir> receives, for each clip,
-<clip>.gif and <clip>-poster.png (the first settled image). Exits with an error when a clip is
-missing, a log does not match its images, a GIF is larger than MAX_BYTES, or a GIF read back
-does not show the filmed images for as long as they last (check).
+<frames dir> holds one folder per clip (editor, frames, timelapse, glyph), each with fNNN.png
+images and a frames.log whose tags set how long an image stays. <out dir> receives, for each
+clip, <clip>.gif and <clip>-poster.png (the image tagged poster, else the first settled one).
+Exits with an error when a clip is missing, a log does not match its images, a GIF is larger
+than MAX_BYTES, or a GIF read back does not show the filmed images for as long as they last
+(check).
 """
 import bisect
 import itertools
@@ -16,7 +17,7 @@ import sys
 
 from PIL import Image, ImageChops, ImageSequence
 
-CLIPS = ("editor", "frames", "timelapse")
+CLIPS = ("editor", "frames", "timelapse", "glyph")
 MAX_BYTES = 4_000_000
 MIN_DELAY_MS = 20  # browsers raise any shorter delay to 100 ms
 TRANSPARENT = 255  # the palette index the 255-color quantization leaves free
@@ -124,7 +125,8 @@ def build(clip: str, frames_dir: str, out_dir: str) -> None:
         disposal=1,
     )
     check(path, images, delays)
-    poster = next((i for i, tag in enumerate(tags) if "settled" in tag), 0)
+    settled = next((i for i, tag in enumerate(tags) if "settled" in tag), 0)
+    poster = next((i for i, tag in enumerate(tags) if "poster" in tag), settled)
     images[poster].save(os.path.join(out_dir, f"{clip}-poster.png"), optimize=True)
     size = os.path.getsize(path)
     print(f"{clip}.gif: {size / 1e6:.2f} MB, {len(images)} images, {sum(delays) / 1000:.1f} s")

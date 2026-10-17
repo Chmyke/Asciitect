@@ -1,6 +1,10 @@
 // The koi pond of the creation timelapse, painted pass by pass. Each pass ends a frame of the
 // project: frame 0 is the empty canvas, every next frame is the canvas once a pass is done,
 // and a frame's duration is the screen time the timelapse gives to that pass.
+// The pond keeps colored cells, but every cell carries a character a shade apart from its
+// background, never a block: the texture of the water, the leaves and the scales is in the
+// characters (check-glyph-art.mjs --on-color).
+import { pick } from './glyph-kit.mjs';
 import { Canvas } from './project-text.mjs';
 
 const W = 46;
@@ -30,18 +34,21 @@ function noise(x, y, seed = 0) {
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 
-/** The cell of a ramp of colors at `t`: the nearer step as background, shaded toward the next. */
-function shade(colors, t, x, y) {
+/** Characters from the lightest to the densest, to shade water and leaves. */
+const WATER = ['.', ',', '-', '~', '='];
+const LEAF = ["'", '.', ':', ';', '"', '+'];
+
+/**
+ * The cell of a ramp of colors at `t`: the nearer step as background, and a character in the
+ * next step, denser the nearer `t` lies to that step. Every cell has its character.
+ */
+function shade(colors, t, x, y, glyphs) {
   const n = colors.length - 1;
   const p = clamp(clamp(t, 0, 1) * n + (BAYER[(y % 4) * 4 + (x % 4)] - 0.5) * 0.3, 0, n);
   const i = Math.min(Math.floor(p), n - 1);
   const f = p - i;
   const [lo, hi] = [colors[i], colors[i + 1]];
-  if (f < 0.2) return [' ', null, lo];
-  if (f < 0.45) return ['░', hi, lo];
-  if (f < 0.55) return ['▒', hi, lo];
-  if (f < 0.8) return ['░', lo, hi];
-  return [' ', null, hi];
+  return f < 0.5 ? [pick(glyphs, f * 2), hi, lo] : [pick(glyphs, (1 - f) * 2), lo, hi];
 }
 
 /** The glyph of a ray pointing along angle `a` (screen axes, y down). */
@@ -95,14 +102,14 @@ export function koiTimelapse(font) {
     return clamp(0.12 + light * 0.9 + rim * 0.25 + (noise(x * 0.16, y * 0.22, 2) - 0.5) * 0.3, 0, 1);
   };
 
-  // 1. The whole pond in one color.
+  // 1. The whole pond in one color, waves a shade paler.
   pass(500, () => {
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) cv.set(x, y, ' ', null, C.water[2]);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) cv.set(x, y, '~', C.water[1], C.water[2]);
   });
 
   // 2. Depth: light from the upper left, dark along the banks.
   pass(1700, () => {
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, shade(C.water, waterAt(x, y), x, y));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, shade(C.water, waterAt(x, y), x, y, WATER));
   });
 
   // 3. Ripples and glints on the surface.
@@ -111,8 +118,8 @@ export function koiTimelapse(font) {
       for (let x = 0; x < W; x++) {
         const n = noise(x * 0.32, y * 0.75, 8);
         if (n > 0.76) cv.set(x, y, '~', C.ripple, null);
-        else if (n < 0.09) cv.set(x, y, '-', C.water[0], null);
-        else if (waterAt(x, y) < 0.3 && hash(x, y, 3) < 0.05) cv.set(x, y, '·', C.glint, null);
+        else if (n < 0.09) cv.set(x, y, '-', cv.get(x, y).bg === C.water[0] ? C.ripple : C.water[0], null);
+        else if (waterAt(x, y) < 0.3 && hash(x, y, 3) < 0.05) cv.set(x, y, pick(['·', '*', '°'], hash(x, y, 4)), C.glint, null);
       }
     }
   });
@@ -139,8 +146,9 @@ export function koiTimelapse(font) {
           const at = onPad(p, x, y);
           if (!at) continue;
           const lit = Math.hypot(at.dx + p.r * 0.45, at.dy + p.r * 0.45) / (p.r * 1.7);
-          if (at.d > 0.84) cv.set(x, y, '▒', C.pad[0], C.padRim);
-          else put(x, y, shade([C.pad[2], C.pad[1], C.pad[0]], lit, x, y));
+          // The rim drawn round the leaf, the leaf stippled.
+          if (at.d > 0.84) cv.set(x, y, ray(Math.atan2(at.dy, at.dx) + Math.PI / 2), C.pad[0], C.padRim);
+          else put(x, y, shade([C.pad[2], C.pad[1], C.pad[0]], lit, x, y, LEAF));
         }
       }
     }
@@ -169,8 +177,8 @@ export function koiTimelapse(font) {
         const a = Math.atan2(dy, dx);
         const petal = Math.cos(6 * (a + 0.25));
         if (d < 0.5) cv.set(x, y, '@', C.heart, C.lotus[3]);
-        else if (d < 1.6) cv.set(x, y, '▒', C.lotus[0], C.lotus[1]);
-        else if (d < 2.5 && petal > -0.3) cv.set(x, y, '░', C.lotus[0], dx + dy < 0 ? C.lotus[1] : C.lotus[2]);
+        else if (d < 1.6) cv.set(x, y, '*', C.lotus[0], C.lotus[1]);
+        else if (d < 2.5 && petal > -0.3) cv.set(x, y, ray(a), C.lotus[0], dx + dy < 0 ? C.lotus[1] : C.lotus[2]);
         else if (d >= 2.5 && petal > 0.2) cv.set(x, y, ray(a), C.lotus[2], null);
       }
     }
@@ -208,7 +216,7 @@ export function koiTimelapse(font) {
         // Which side of the spine: negative on the left of the swimming direction.
         const a = dir(i);
         const side = Math.sign(-(x - pts[i][0]) * Math.sin(a) + (y - pts[i][1]) * Math.cos(a)) * (d / w);
-        cells.set(y * W + x, { x, y, d, s, w, side });
+        cells.set(y * W + x, { x, y, d, s, i, w, side });
       }
     }
     // Swimming to the right, the scales open to the left: ( ( (
@@ -216,20 +224,21 @@ export function koiTimelapse(font) {
     return { ...k, pts, dir, cells, N, scale: heading > 0 ? '(' : ')' };
   });
 
-  // 6. Their shadows on the bottom of the pond.
+  // 6. Their shadows on the bottom of the pond: dark water, its waves still showing.
   pass(600, () => {
-    for (const k of koi) for (const { x, y } of k.cells.values()) cv.set(x + 1, y + 2, '▒', C.shadow, null);
+    for (const k of koi) for (const { x, y } of k.cells.values()) cv.set(x + 1, y + 2, null, C.water[5], C.shadow);
   });
 
   const isPatch = (k, { s, side }) => k.patches.some(([a, b, reach, lean]) => s >= a && s <= b && Math.abs(side - lean) <= reach);
 
   const paint = (k) => {
-    // The body: its colors, a rounded darker side.
+    // The body: its colors, scales a shade darker, a smooth head, a darker rounded side drawn
+    // along the body.
     pass(1300, () => {
       for (const c of k.cells.values()) {
         const tones = isPatch(k, c) ? k.patch : k.body;
-        if (c.d > c.w * 0.72) cv.set(c.x, c.y, '▓', tones[1], tones[2]);
-        else cv.set(c.x, c.y, ' ', null, tones[1]);
+        if (c.d > c.w * 0.72) cv.set(c.x, c.y, ray(k.dir(c.i)), tones[1], tones[2]);
+        else cv.set(c.x, c.y, c.s < 0.2 ? '-' : k.scale, tones[2], tones[1]);
       }
     });
     // Fins and tail, translucent with white rays; scales along the back; the eyes.
@@ -268,6 +277,12 @@ export function koiTimelapse(font) {
       for (const side of [-1, 1]) {
         const a = k.dir(ei) + (side * Math.PI) / 2;
         cv.set(Math.round(ex + Math.cos(a) * k.width * 0.55), Math.round(ey + Math.sin(a) * k.width * 0.55), '·', C.eye, null);
+      }
+      // Bubbles rising from the mouth, ahead of the fish.
+      const h = k.dir(0) + Math.PI;
+      const [mx, my] = k.pts[0];
+      for (const [d, ch] of [[1.6, 'o'], [2.9, '°'], [4, '.']]) {
+        cv.set(Math.round(mx + Math.cos(h) * (k.width * 0.4 + d)), Math.round(my + Math.sin(h) * (k.width * 0.4 + d)), ch, C.glint, null);
       }
     });
   };

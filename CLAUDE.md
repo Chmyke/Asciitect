@@ -100,6 +100,27 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
    aide F1 complète, journal des versions public (avec 5c).
 
+10. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5) :
+   **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
+   Spec validée par Mickaël (`docs/superpowers/specs/2026-10-17-polices-fournies-design.md`),
+   plan écrit (`docs/superpowers/plans/2026-10-17-polices-fournies.md`), recherche des licences
+   dans `research_notes/Polices fournies/candidats.md`. **Codé le 2026-10-17** sur la branche
+   `polices-fournies` (`verify.ps1` PASS, 1 035 tests) ; bilan et liste à regarder à l'œil dans la
+   section « État » du plan. **Fusionné dans `main` le 2026-10-17** (`19e3f8f`, après la fusion
+   de `main` dans la branche et `verify.ps1` PASS sur le résultat : 1 116 tests), **pas poussé**.
+   **Recette à l'œil terminée le 2026-10-17**, tout conforme (verdicts dans l'État du plan). Elle
+   a ajouté, sur demande de Mickaël, l'**aperçu en direct** : une police cliquée (ou choisie aux
+   flèches ↑↓) se voit tout de suite sur le vrai dessin, dans un panneau collé à gauche qui
+   n'assombrit plus rien, avec une ligne « Document font » en tête ; « Apply font » la garde en
+   une étape d'annulation, « Cancel » ou Échap rendent dessin et vue. Rien d'enregistré ni
+   d'exporté ne voit une police seulement essayée. Les crédits nomment Font8x8. Branche
+   `polices-fournies`, `verify.ps1` PASS. Règle de Mickaël qui en découle, pour tout futur
+   réglage qui change l'allure du dessin : l'aperçu se fait en direct sur le dessin.
+   **À la fusion de `lot5-sites` dans `main`** : conflit attendu dans
+   `crates/asciitect_app/src/fonts.rs` (`lot5-sites` garde l'ancien panneau, avec
+   `widgets::steady_modal`) ; garder le panneau de `main` et y reporter les aides de
+   `widgets.rs` qui s'appliquent.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est

@@ -162,6 +162,7 @@ dependencies = [
  "ab_glyph_rasterizer",
  "asciitect_core",
  "asciitect_render",
+ "flate2",
  "font8x8",
  "gif",
  "png",

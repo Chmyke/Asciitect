@@ -9,6 +9,7 @@ use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
 use asciitect_app::{frame, view};
+use asciitect_core::Font;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -17,6 +18,17 @@ use egui_kittest::{Harness, Node};
 pub mod fake_browser;
 
 pub type Window = Harness<'static, App>;
+
+/// A font whose glyphs are 8 pixels wide and 16 high, with the printable ASCII characters at
+/// their code points: the library's "VGA 8×16", found by its name.
+pub fn tall_font() -> Font {
+    asciitect_io::builtin_fonts()
+        .iter()
+        .find(|entry| entry.name == "VGA 8×16")
+        .expect("the library has the VGA 8×16 font")
+        .font
+        .clone()
+}
 
 /// The window at its usual size, showing a blank 16 x 8 document.
 pub fn window() -> Window {
