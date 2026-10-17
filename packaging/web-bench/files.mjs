@@ -815,4 +815,39 @@ export async function fileScenarios(kit) {
     if (file) ran('asciitect-cli check accepts the downloaded file', run('check', file));
     silent(b);
   });
+
+  // A text that comes from another program reaches the page as a "paste" event on the document, which
+  // eframe turns into the paste of the program. The bench sends that event itself, with the text in a
+  // DataTransfer: Ctrl+V would make a headless Edge read (and a Ctrl+C write) the real clipboard of
+  // Windows, which press() refuses. The text is two lines of signs that change under a flip.
+  await fileScenario('a text pasted from elsewhere is laid, flipped with Shift+H and saved as drawn', {}, async (page) => {
+    const { b } = page;
+    await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
+    await sleep(300);
+    const before = await still(b);
+    await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '/(\\r\\n[_');
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true; })()`);
+    await sleep(500);
+    check('the pasted text floats above the drawing (the picture changes)', apart(await still(b), before));
+    await enter(b); // lays the paste
+    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * — Asciitect')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+    await ctrl(b, 'a');
+    await press(b, 'H', 'KeyH', 72, 8); // Shift+H: flips the selection, here the whole canvas
+    await sleep(500);
+    await ctrl(b, 's');
+    await enter(b);
+    const file = await page.download('Untitled.asciitect');
+    check('Ctrl+S then Enter downloads Untitled.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('pasted.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      // The export keeps the spaces before a line (they place the drawing) and drops those after it.
+      const lines = readFileSync(out, 'utf8').split(/\r?\n/).filter((line) => line.trim() !== '');
+      check('the drawing is exactly the two flipped lines: ")\\" over "_]"', JSON.stringify(lines.map((line) => line.trim())) === JSON.stringify([')\\', '_]']), JSON.stringify(lines));
+      const indent = (line) => line.length - line.trimStart().length;
+      check('the two lines are still aligned (flipping the whole canvas moved the block, not a line of it)', lines.length === 2 && indent(lines[0]) === indent(lines[1]), JSON.stringify(lines));
+    }
+    silent(b);
+  });
 }
