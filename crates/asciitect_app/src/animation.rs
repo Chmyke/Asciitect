@@ -1,19 +1,18 @@
 //! Timeline controls and transient playback state. Document mutations stay in Session.
+mod grid;
 mod onion;
 mod playback;
 mod preview;
+mod selection;
 use crate::editor::Editor;
 use crate::widgets;
 use eframe::egui::{self, Ui};
 pub use onion::{OnionSpan, onion_image, onion_region};
 pub use playback::Playback;
+pub use selection::FrameSelection;
 
 /// The longest duration the timeline shows whole, in the duration field and over a frame.
 const LONGEST_DURATION: &str = "99999 ms";
-
-/// The longest texts a frame column of the timeline shows whole: its heading, up to frame
-/// 9999 and 99 999 ms, and its cels, up to layer 99.
-const LONGEST_FRAME_CELLS: [&str; 3] = ["Frame 9999", LONGEST_DURATION, "L99 · F9999"];
 
 pub struct AnimationPanel {
     pub active_tab: bool,
@@ -23,7 +22,9 @@ pub struct AnimationPanel {
     pub playback: Playback,
     preview: preview::Preview,
     revision: u64,
-    rename: Option<(usize, u64, String)>,
+    /// The frames the timeline acts on: the current one, or a run picked with Shift.
+    pub selection: FrameSelection,
+    grid: grid::GridState,
 }
 impl Default for AnimationPanel {
     fn default() -> Self {
@@ -35,7 +36,8 @@ impl Default for AnimationPanel {
             playback: Playback::default(),
             preview: preview::Preview::default(),
             revision: 0,
-            rename: None,
+            selection: FrameSelection::single(),
+            grid: grid::GridState::default(),
         }
     }
 }
@@ -74,11 +76,6 @@ impl AnimationPanel {
     }
 
     pub fn show_timeline(&mut self, ui: &mut Ui, editor: &mut Editor) {
-        if self.rename.as_ref().is_some_and(|(layer, revision, _)| {
-            *layer != editor.session.layer() || *revision != editor.session.revision()
-        }) {
-            self.rename = None;
-        }
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
         ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
         // Each row is as tall as its buttons from the start, so a label set before them
@@ -186,138 +183,6 @@ impl AnimationPanel {
                 editor.session.move_frame(frame + 1);
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.set_row_height(row);
-            if ui.button("Add layer").clicked() {
-                self.playback.stop();
-                editor.session.insert_layer();
-                self.rename = None;
-            }
-            let layer = editor.session.layer();
-            let count = editor.session.doc().layers().len();
-            if ui
-                .add_enabled(
-                    count > 1 && !editor.session.doc().layers()[layer].locked,
-                    egui::Button::new("Delete layer"),
-                )
-                .clicked()
-            {
-                self.playback.stop();
-                editor.session.delete_layer();
-                self.rename = None;
-            }
-            if ui
-                .add_enabled(layer + 1 < count, egui::Button::new("Layer up"))
-                .clicked()
-            {
-                self.playback.stop();
-                editor.session.move_layer(layer + 1);
-                self.rename = None;
-            }
-            if ui
-                .add_enabled(layer > 0, egui::Button::new("Layer down"))
-                .clicked()
-            {
-                self.playback.stop();
-                editor.session.move_layer(layer - 1);
-                self.rename = None;
-            }
-            if ui.button("Rename layer").clicked() {
-                self.rename = Some((
-                    editor.session.layer(),
-                    editor.session.revision(),
-                    editor.session.doc().layers()[editor.session.layer()]
-                        .name
-                        .clone(),
-                ));
-            }
-            if let Some((_, _, name)) = &mut self.rename {
-                let response = ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
-                let apply = ui.button("Apply name").clicked()
-                    || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                if apply {
-                    let mut layer = editor.session.doc().layers()[editor.session.layer()].clone();
-                    layer.name = name.clone();
-                    self.playback.stop();
-                    editor.session.update_layer(layer);
-                    self.rename = None;
-                }
-            }
-        });
-        egui::ScrollArea::both()
-            .id_salt("timeline-cels")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let frames = editor.session.doc().frames().len();
-                let layers = editor.session.doc().layers().len();
-                // Every column keeps one width whatever its cells say, so a long name or
-                // duration never moves the columns after it: a longer text is cut.
-                let name_width = widgets::button_size(ui, &["Layers / Frames"]).x;
-                let frame_width = widgets::button_size(ui, &LONGEST_FRAME_CELLS).x;
-                egui::Grid::new("timeline-grid")
-                    .min_col_width(48.0)
-                    .show(ui, |ui| {
-                        ui.label("Layers / Frames");
-                        ui.label("");
-                        ui.label("");
-                        for f in 0..frames {
-                            let label = format!(
-                                "Frame {}\n{} ms",
-                                f + 1,
-                                editor.session.doc().frames()[f].duration_ms
-                            );
-                            if widgets::fixed_selectable(
-                                ui,
-                                frame_width,
-                                editor.session.frame() == f,
-                                &label,
-                            )
-                            .clicked()
-                            {
-                                self.playback.stop();
-                                editor.session.set_frame(f);
-                            }
-                        }
-                        ui.end_row();
-                        for l in (0..layers).rev() {
-                            let mut layer = editor.session.doc().layers()[l].clone();
-                            if widgets::fixed_selectable(
-                                ui,
-                                name_width,
-                                editor.session.layer() == l,
-                                &layer.name,
-                            )
-                            .clicked()
-                            {
-                                self.playback.stop();
-                                editor.session.set_layer(l);
-                                self.rename = None;
-                            }
-                            let visible = ui.checkbox(&mut layer.visible, "Visible").changed();
-                            let locked = ui.checkbox(&mut layer.locked, "Locked").changed();
-                            if visible || locked {
-                                self.rename = None;
-                                self.playback.stop();
-                                editor.session.set_layer(l);
-                                editor.session.update_layer(layer);
-                            }
-                            for f in 0..frames {
-                                let selected =
-                                    editor.session.layer() == l && editor.session.frame() == f;
-                                // The coordinate is the cel; avoid rescanning every drawing to decorate it.
-                                let cel = format!("L{} · F{}", l + 1, f + 1);
-                                if widgets::fixed_selectable(ui, frame_width, selected, &cel)
-                                    .clicked()
-                                {
-                                    self.playback.stop();
-                                    editor.session.set_layer(l);
-                                    editor.session.set_frame(f);
-                                    self.rename = None;
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
+        grid::show(ui, editor, self);
     }
 }

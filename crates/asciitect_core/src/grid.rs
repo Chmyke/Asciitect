@@ -56,6 +56,9 @@ pub struct Grid {
     cols: u32,
     rows: u32,
     cells: Arc<Vec<Cell>>,
+    /// How many cells are not empty, kept by every write: whether a cel holds a drawing is
+    /// asked for each cel the timeline shows, at every frame of the screen.
+    filled: usize,
 }
 
 impl Grid {
@@ -65,6 +68,7 @@ impl Grid {
             cols,
             rows,
             cells: Arc::new(vec![Cell::EMPTY; cols as usize * rows as usize]),
+            filled: 0,
         }
     }
 
@@ -74,6 +78,7 @@ impl Grid {
         Self {
             cols,
             rows,
+            filled: cells.iter().filter(|cell| !cell.is_empty()).count(),
             cells: Arc::new(cells),
         }
     }
@@ -93,6 +98,11 @@ impl Grid {
         &self.cells
     }
 
+    /// Whether every cell is empty: no glyph and no background anywhere.
+    pub fn is_blank(&self) -> bool {
+        self.filled == 0
+    }
+
     /// Whether (`x`, `y`) is a cell of the grid.
     pub fn in_bounds(&self, x: i32, y: i32) -> bool {
         x >= 0 && y >= 0 && (x as u32) < self.cols && (y as u32) < self.rows
@@ -109,10 +119,9 @@ impl Grid {
             return None;
         }
         let index = self.index(x, y);
-        Some(std::mem::replace(
-            &mut Arc::make_mut(&mut self.cells)[index],
-            cell,
-        ))
+        let old = std::mem::replace(&mut Arc::make_mut(&mut self.cells)[index], cell);
+        self.filled = self.filled + usize::from(!cell.is_empty()) - usize::from(!old.is_empty());
+        Some(old)
     }
 
     /// A grid of another size holding these cells moved by (`dx`, `dy`).
@@ -160,6 +169,28 @@ mod tests {
         assert_eq!(grid.get(1, 1), Some(cell));
         assert_eq!(copy.get(1, 1), Some(Cell::EMPTY), "the copy is unchanged");
         assert_eq!(grid.set(1, 0, cell), Some(Cell::EMPTY));
+    }
+
+    #[test]
+    fn a_grid_knows_at_once_whether_it_holds_a_cell() {
+        let mut grid = Grid::new(3, 2);
+        assert!(grid.is_blank());
+        let background = Cell {
+            ink: None,
+            bg: Some(ColorId(2)),
+        };
+        grid.set(2, 1, background);
+        assert!(!grid.is_blank(), "a background alone is a drawing");
+        grid.set(2, 1, background);
+        grid.set(0, 0, background);
+        grid.set(2, 1, Cell::EMPTY);
+        assert!(!grid.is_blank());
+        grid.set(0, 0, Cell::EMPTY);
+        assert!(grid.is_blank());
+        let copy = Grid::from_cells(1, 2, vec![Cell::EMPTY, background]);
+        assert!(!copy.is_blank());
+        assert!(!copy.resized(2, 2, 1, 0).is_blank());
+        assert!(copy.resized(1, 1, 0, 0).is_blank(), "the drawn cell fell outside");
     }
 
     #[test]

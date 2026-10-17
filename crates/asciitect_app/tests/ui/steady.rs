@@ -15,7 +15,7 @@ use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Document, Font, GlyphId, Palette, Rgb, Tool};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Key, Modifiers, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -378,20 +378,28 @@ fn duration_field(window: &Window) -> Rect {
         .rect()
 }
 
-/// Renames the current layer through the timeline, as a person types it.
-fn rename_layer(window: &mut Window, name: &str) {
-    let old = window.state().editor.session.doc().layers()[window.state().editor.session.layer()]
-        .name
-        .clone();
-    window
-        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(&old))
-        .click();
-    window.run();
+/// Opens the name field of the current layer, as a double-click on its name does.
+fn open_layer_name(window: &mut Window) {
+    let session = &window.state().editor.session;
+    let old = session.doc().layers()[session.layer()].name.clone();
+    let pos = window.get_by_role_and_label(Role::Button, &old).rect().center();
+    send(
+        window,
+        [
+            Event::PointerMoved(pos),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+        ],
+    );
+}
+
+/// Types `name` in the open name field, as a person types it, and keeps it with Enter.
+fn type_layer_name(window: &mut Window, name: &str) {
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
     send(window, [Event::Text(name.into())]);
-    window
-        .get_by_role_and_label(Role::Button, "Apply name")
-        .click();
+    window.key_press(Key::Enter);
     window.run();
 }
 
@@ -470,8 +478,7 @@ fn ten_layers_move_nothing() {
         for count in 2..=10 {
             // A new layer takes the top row: the rows of the others go down one, as asked,
             // but no column may widen, and nothing else may move.
-            let layer_row =
-                |name: &str| name.starts_with("Button \"Layer ") || name.contains(" · F");
+            let layer_row = |name: &str| name.contains(" \"Layer ");
             send(&mut window, [Event::PointerGone]);
             let before = places(&window);
             window.state_mut().editor.session.insert_layer();
@@ -489,7 +496,7 @@ fn ten_layers_move_nothing() {
                 found.join("\n")
             );
         }
-        assert!(window.query_by_label("L10 · F2").is_some());
+        assert!(window.query_by_label("Layer 10, frame 2").is_some());
     }
 }
 
@@ -497,15 +504,10 @@ fn ten_layers_move_nothing() {
 fn renaming_a_layer_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);
-        let found = change_moves(&mut window, |window| {
-            window
-                .get_by_role_and_label(Role::Button, "Rename layer")
-                .click();
-            window.run();
-        });
+        let found = change_moves(&mut window, open_layer_name);
         assert_still(&found);
         let found = change_moves(&mut window, |window| {
-            rename_layer(window, "The far mountains behind the clouds")
+            type_layer_name(window, "The far mountains behind the clouds")
         });
         assert_still(&found);
         assert_eq!(

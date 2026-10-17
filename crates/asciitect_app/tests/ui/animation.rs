@@ -1,8 +1,8 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
-use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, vec2};
-use egui_kittest::kittest::Queryable;
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, vec2};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -40,21 +40,207 @@ fn animation_and_typographer_share_the_right_panel() {
 }
 
 #[test]
-fn changing_visibility_during_rename_never_renames_a_different_layer() {
+fn the_name_field_never_renames_another_layer() {
     let mut w = window();
     w.get_by_label("Add layer").click();
     w.run();
-    w.get_by_label("Rename layer").click();
+    double_click(&mut w, "Layer 2");
+    // The bottom layer's eye, while the top layer's name is being typed.
+    w.get_by_label("Layer 1 visible").click();
     w.run();
-    // Top layer is first; toggle visibility of the bottom layer.
-    let boxes: Vec<_> = w.query_all_by_label("Visible").collect();
-    boxes[1].click();
+    send(&mut w, [Event::Text("X".into())]);
+    w.key_press(Key::Enter);
     w.run();
-    if let Some(apply) = w.query_by_label("Apply name") {
-        apply.click();
-        w.run();
-    }
     assert_eq!(w.state().editor.session.doc().layers()[0].name, "Layer 1");
+    double_click(&mut w, "Layer 2");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("X".into())]);
+    w.state_mut().editor.session.undo();
+    w.run();
+    w.key_press(Key::Enter);
+    w.run();
+    let doc = w.state().editor.session.doc();
+    assert!(doc.layers().iter().all(|layer| layer.name != "X"));
+}
+
+/// Two clicks in a row on the widget named `label`, one frame each: a double-click.
+fn double_click(w: &mut Window, label: &str) {
+    let pos = w.get_by_label(label).rect().center();
+    send(
+        w,
+        [
+            Event::PointerMoved(pos),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+        ],
+    );
+}
+
+/// The widget named `label` is drawn as holding something: a cel with a drawing.
+fn mark(w: &Window, label: &str) -> String {
+    w.get_by_label(label)
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_grid_marks_drawn_cels_and_names_each_one() {
+    let mut w = window();
+    click(&mut w, 1, 1);
+    assert_eq!(mark(&w, "Layer 1, frame 1"), "drawn");
+    assert_eq!(
+        w.get_by_label("Layer 1, frame 1").accesskit_node().toggled(),
+        Some(Toggled::True),
+        "the current cel"
+    );
+    press(&mut w, "Add frame");
+    assert_eq!(mark(&w, "Layer 1, frame 2"), "empty");
+    assert_eq!(
+        w.get_by_label("Layer 1, frame 1").accesskit_node().toggled(),
+        Some(Toggled::False)
+    );
+}
+
+#[test]
+fn a_double_click_renames_a_layer_in_place() {
+    let mut w = window();
+    let name = |w: &Window| w.state().editor.session.doc().layers()[0].name.clone();
+    double_click(&mut w, "Layer 1");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sky".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(name(&w), "Sky");
+    assert!(
+        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Sky"))
+            .is_none(),
+        "the field closes"
+    );
+    double_click(&mut w, "Sky");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sea".into())]);
+    w.key_press(Key::Escape);
+    w.run();
+    assert_eq!(name(&w), "Sky", "Esc cancels");
+    double_click(&mut w, "Sky");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.key_press(Key::Backspace);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(name(&w), "Sky", "an empty name is refused");
+}
+
+#[test]
+fn the_eye_and_the_lock_leave_the_current_layer_alone() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    press(&mut w, "Layer 1 visible");
+    let session = &w.state().editor.session;
+    assert!(!session.doc().layers()[0].visible);
+    assert_eq!(session.layer(), 1);
+    press(&mut w, "Layer 1 locked");
+    assert!(w.state().editor.session.doc().layers()[0].locked);
+    assert_eq!(w.state().editor.session.layer(), 1);
+    assert!(!w.get_by_label("Delete layer").accesskit_node().is_disabled());
+    press(&mut w, "Layer 2 locked");
+    assert!(
+        w.get_by_label("Delete layer").accesskit_node().is_disabled(),
+        "a locked current layer cannot be deleted"
+    );
+}
+
+#[test]
+fn shift_click_selects_frames_in_a_row() {
+    let mut w = window();
+    for _ in 1..10 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    press(&mut w, "Frame 3");
+    let shift_click = |w: &mut Window, label: &str| {
+        w.get_by_label(label).click_modifiers(Modifiers::SHIFT);
+        w.run();
+    };
+    shift_click(&mut w, "Frame 8");
+    let selected = |w: &Window| {
+        let session = &w.state().editor.session;
+        w.state().panels.animation.selection.frames(
+            session.frame(),
+            session.revision(),
+            session.doc().frames().len(),
+        )
+    };
+    assert_eq!(selected(&w), 2..=7);
+    assert_eq!(frame(&w), 7);
+    shift_click(&mut w, "Frame 6");
+    assert_eq!(selected(&w), 2..=5, "the start stays where it was");
+    press(&mut w, "Frame 9");
+    assert_eq!(selected(&w), 8..=8);
+}
+
+#[test]
+fn undo_after_a_group_action_leaves_a_single_valid_frame() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false);
+    }
+    w.run();
+    press(&mut w, "Frame 3");
+    w.get_by_label("Frame 5").click_modifiers(Modifiers::SHIFT);
+    w.run();
+    w.state_mut().editor.session.duplicate_frames(2..=4);
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    let session = &w.state().editor.session;
+    assert_eq!(session.doc().frames().len(), 6);
+    let current = session.frame();
+    assert!(current < 6);
+    assert_eq!(
+        w.state().panels.animation.selection.frames(
+            current,
+            session.revision(),
+            session.doc().frames().len()
+        ),
+        current..=current
+    );
+}
+
+#[test]
+fn a_thousand_frames_build_only_the_visible_columns() {
+    let mut doc = asciitect_app::editor::Editor::blank(24, 14)
+        .unwrap()
+        .session
+        .into_document();
+    for _ in 1..1000 {
+        doc.add_frame(100);
+    }
+    for l in 1..10 {
+        doc.add_layer(&format!("Layer {}", l + 1));
+    }
+    let mut app = App::new();
+    app.editor = asciitect_app::editor::Editor::new(doc);
+    let mut w = window_of(app);
+    let headers = |w: &Window| {
+        w.query_all(By::new())
+            .filter(|node| {
+                node.accesskit_node().label().is_some_and(|label| {
+                    label
+                        .strip_prefix("Frame ")
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+                })
+            })
+            .count()
+    };
+    assert!(headers(&w) < 60, "{} headers built", headers(&w));
+    w.state_mut().editor.session.set_frame(999);
+    w.run();
+    assert!(w.query_by_label("Frame 1000").is_some(), "the last frame is brought into view");
+    assert!(w.query_by_label("Frame 1").is_none());
+    assert!(headers(&w) < 60);
 }
 
 #[test]
@@ -144,7 +330,7 @@ fn press(w: &mut Window, label: &str) {
 fn play_shows_the_frames_in_turn_and_pause_holds_the_one_on_screen() {
     let mut w = window();
     press(&mut w, "Add frame");
-    press(&mut w, "Frame 1\n100 ms");
+    press(&mut w, "Frame 1");
     assert_eq!(frame(&w), 0);
     press(&mut w, "Play");
     assert!(
@@ -168,7 +354,7 @@ fn play_shows_the_frames_in_turn_and_pause_holds_the_one_on_screen() {
 fn without_loop_playback_stops_on_the_last_frame() {
     let mut w = window();
     press(&mut w, "Add frame");
-    press(&mut w, "Frame 1\n100 ms");
+    press(&mut w, "Frame 1");
     press(&mut w, "Loop playback");
     press(&mut w, "Play");
     // Over half a second, past both frames' 200 ms.
@@ -227,40 +413,30 @@ fn layers_move_up_and_down_and_are_chosen_by_name_or_by_cel() {
     };
     let layer = |w: &Window| w.state().editor.session.layer();
     assert_eq!(names(&w), ["Layer 1", "Layer 2"]);
-    press(&mut w, "Layer down");
+    press(&mut w, "Move layer down");
     assert_eq!(names(&w), ["Layer 2", "Layer 1"]);
     assert_eq!(layer(&w), 0, "the moved layer stays the edited one");
-    press(&mut w, "Layer up");
+    press(&mut w, "Move layer up");
     assert_eq!(names(&w), ["Layer 1", "Layer 2"]);
     assert_eq!(layer(&w), 1);
     press(&mut w, "Layer 1");
     assert_eq!(layer(&w), 0);
     press(&mut w, "Add frame");
-    press(&mut w, "L2 · F1");
+    press(&mut w, "Layer 2, frame 1");
     assert_eq!((layer(&w), frame(&w)), (1, 0));
-}
-
-#[test]
-fn a_layer_takes_the_name_typed_for_it() {
-    let mut w = window();
-    press(&mut w, "Rename layer");
-    w.get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
-        .click();
-    w.run();
-    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    send(&mut w, [Event::Text("Sky".into())]);
-    press(&mut w, "Apply name");
-    assert_eq!(w.state().editor.session.doc().layers()[0].name, "Sky");
-    assert!(w.query_by_label("Apply name").is_none(), "the field closes");
 }
 
 #[test]
 fn drawing_while_a_layer_is_renamed_closes_the_name_field() {
     let mut w = window();
-    press(&mut w, "Rename layer");
-    assert!(w.query_by_label("Apply name").is_some());
+    let field = |w: &Window| {
+        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
+            .is_some()
+    };
+    double_click(&mut w, "Layer 1");
+    assert!(field(&w));
     click(&mut w, 2, 2);
-    assert!(w.query_by_label("Apply name").is_none());
+    assert!(!field(&w));
     assert_eq!(w.state().editor.session.doc().layers()[0].name, "Layer 1");
 }
 
@@ -274,7 +450,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     w.key_press(Key::Enter);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 250);
-    assert!(w.query_by_label("Frame 1\n250 ms").is_some());
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
