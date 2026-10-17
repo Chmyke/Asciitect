@@ -31,13 +31,19 @@ const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 pub fn file_name_problem(name: &str) -> Option<&'static str> {
     let stem = project_stem(name);
     if stem.is_empty() {
-        Some("Enter a name.")
+        Some(NO_NAME)
     } else if stem.contains(FORBIDDEN) {
-        Some("A name cannot contain any of these: \\ / : * ? \" < > |")
+        Some(FORBIDDEN_IN_NAME)
     } else {
         None
     }
 }
+
+const NO_NAME: &str = "Enter a name.";
+const FORBIDDEN_IN_NAME: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
+
+/// Every reason `file_name_problem` gives: the window that shows one keeps the room for any.
+pub const FILE_NAME_PROBLEMS: [&str; 2] = [NO_NAME, FORBIDDEN_IN_NAME];
 
 /// What a person typed as the name of a drawing, without the spaces around it and without any
 /// trailing `.asciitect` (in any letter case), which the download adds itself: the name a

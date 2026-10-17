@@ -39,11 +39,14 @@ impl ExportPreview {
         let zoom = (scale as f32)
             .min(BOUNDS.0 as f32 / native.x)
             .min(BOUNDS.1 as f32 / native.y);
-        let size = (native * zoom).floor();
-        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        // The preview keeps the place of the largest image, whatever the scale: the image
+        // grows inside it, from its top left, and moves nothing.
+        let (place, response) =
+            ui.allocate_exact_size(vec2(BOUNDS.0 as f32, BOUNDS.1 as f32), Sense::hover());
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "PNG preview")
         });
+        let rect = Rect::from_min_size(place.min, (native * zoom).floor());
         crate::canvas_overlay::checkerboard(ui.painter(), rect);
         ui.painter().image(
             texture.id(),

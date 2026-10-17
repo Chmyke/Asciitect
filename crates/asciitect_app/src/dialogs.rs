@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{DEFAULT_FONT_CREDIT, GifOptions};
 use asciitect_render::MAX_SCALE;
-use eframe::egui::{self, DragValue, Id, Ui};
+use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::editor::NEW_SIZE;
-use crate::exchange::{file_name_problem, project_stem};
+use crate::exchange::{FILE_NAME_PROBLEMS, file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
+use crate::widgets;
 
 mod export_preview;
 mod gif_export;
@@ -214,7 +215,12 @@ pub enum Answer {
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
 pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     let mut answer = None;
+    // The dialogs whose content changes while they are open keep their width.
+    let steady = matches!(dialog, Dialog::Export { .. } | Dialog::SaveDrawing { .. });
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
+        if steady {
+            widgets::keep_dialog_width(ui);
+        }
         answer = match dialog {
             Dialog::NewDocument { cols, rows } => new_document(ui, cols, rows),
             Dialog::Export {
@@ -268,9 +274,9 @@ fn buttons(ui: &mut Ui, labels: &[&'static str]) -> Option<&'static str> {
 
 /// A whole number from 1 to `max`, with its label as accessible name.
 pub(crate) fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
-    ui.horizontal(|ui| {
+    widgets::row(ui, |ui| {
         let label = ui.label(name);
-        ui.add(DragValue::new(value).range(1..=max))
+        widgets::steady_value(ui, DragValue::new(value).range(1..=max), &max.to_string())
             .labelled_by(label.id);
     });
 }
@@ -290,6 +296,12 @@ fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
 
 /// What the export dialog says where the window cannot hand a file over.
 const NO_FILE_EXPORT: &str = "File export is available in the desktop app.";
+
+/// The height of every page of the export dialog, in points: that of the tallest, the GIF
+/// page showing all it can (its controls, its preview, its size, its encoding and the timing
+/// it adjusted). Switching pages or preparing a GIF again then never moves the buttons under
+/// the page, nor the dialog.
+const EXPORT_PAGE_HEIGHT: f32 = 414.0;
 
 /// The parts of the export dialog `export` draws, borrowed from `Dialog::Export`.
 struct ExportView<'a> {
@@ -331,7 +343,8 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
             }
         }
     });
-    let can_export = match *format {
+    let page = vec2(ui.available_width(), EXPORT_PAGE_HEIGHT);
+    let can_export = widgets::fixed_region(ui, page, |ui| match *format {
         ExportFormat::Text => {
             text.show(ui);
             text.is_ready()
@@ -355,7 +368,7 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
                 fits
             }
         }
-    };
+    });
     if !saves_files {
         ui.label(NO_FILE_EXPORT);
     }
@@ -417,9 +430,7 @@ fn save_drawing(
         edit.request_focus();
     }
     let problem = file_name_problem(name);
-    if let Some(reason) = problem {
-        ui.label(reason);
-    }
+    widgets::message_slot(ui, &FILE_NAME_PROBLEMS, problem);
     // Enter in the field ends it; with a name that cannot be used, the field keeps the focus.
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if entered && problem.is_some() {

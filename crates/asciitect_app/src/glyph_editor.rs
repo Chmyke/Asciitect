@@ -5,7 +5,10 @@ use eframe::egui::{
     self, PointerButton, Rect, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use crate::{editor::Editor, theme};
+use crate::{editor::Editor, theme, widgets};
+
+/// What the New glyph window says of a character it cannot give a glyph.
+const UNUSABLE_CHARACTER: &str = "Use one unassigned, printable character.";
 
 #[derive(Default)]
 pub struct GlyphEditor {
@@ -142,19 +145,24 @@ impl GlyphEditor {
             return;
         }
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::new("new_glyph")).show(ctx, |ui| {
+        let response = widgets::steady_modal(ctx, egui::Id::new("new_glyph"), |ui| {
             ui.heading("New glyph");
-            ui.label("Character (optional)");
-            ui.text_edit_singleline(&mut self.character);
+            let label = ui.label("Character (optional)");
+            ui.text_edit_singleline(&mut self.character)
+                .labelled_by(label.id);
             ui.weak("Leave empty for a drawing symbol without a keyboard character.");
             let valid = self.character.chars().count() <= 1
                 && self
                     .character
                     .chars()
                     .all(|ch| editor.session.check_new_glyph_char(ch).is_ok());
-            if !valid {
-                ui.label("Use one unassigned, printable character.");
-            }
+            // What is wrong with the character, else why the last glyph could not be made.
+            let message = if valid {
+                self.error.as_deref()
+            } else {
+                Some(UNUSABLE_CHARACTER)
+            };
+            widgets::message_slot(ui, &[UNUSABLE_CHARACTER], message);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(valid, egui::Button::new("Create glyph"))
@@ -172,9 +180,6 @@ impl GlyphEditor {
                     close = true;
                 }
             });
-            if let Some(error) = &self.error {
-                ui.label(error);
-            }
         });
         if close || response.should_close() {
             self.new_open = false;
