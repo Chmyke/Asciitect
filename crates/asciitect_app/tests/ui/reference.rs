@@ -591,6 +591,43 @@ fn h_during_a_drag_hides_the_reference_and_ends_the_drag() {
 }
 
 #[test]
+fn escape_or_another_tool_during_a_drag_ends_the_drag() {
+    for interruption in ["Escape", "another tool"] {
+        let mut window = window_at_zoom_2(drawing());
+        key(&mut window, Key::P);
+        let start = reference_rect(&window).center();
+        window.event(Event::PointerMoved(start));
+        window.event(button(start, PointerButton::Primary, true));
+        window.event(Event::PointerMoved(start + vec2(10.0, 0.0)));
+        window.run();
+        match interruption {
+            "Escape" => window.key_press(Key::Escape),
+            _ => window.key_press(Key::B),
+        }
+        window.run();
+        assert!(
+            !window.state().editor.session.reference_gesture(),
+            "{interruption}: the drag is over"
+        );
+        // The button is still held: the rest of the drag places nothing, and draws nothing.
+        let end = start + vec2(40.0, 6.0);
+        window.event(Event::PointerMoved(start + vec2(30.0, 2.0)));
+        window.event(Event::PointerMoved(end));
+        window.event(button(end, PointerButton::Primary, false));
+        window.run();
+        let dragged = Placement {
+            x: PLACED.x + 5,
+            ..PLACED
+        };
+        assert_eq!(placement(&window), Some(dragged), "{interruption}");
+        assert_eq!(painted(&window), 0, "{interruption}");
+        ctrl(&mut window, Key::Z);
+        assert_eq!(placement(&window), Some(PLACED), "{interruption}");
+        assert!(!can_undo(&window), "{interruption}: the drag was one step");
+    }
+}
+
+#[test]
 fn a_drag_the_canvas_stopped_following_does_not_come_back() {
     for interruption in ["panning", "not editable"] {
         let mut window = window_at_zoom_2(drawing());
@@ -996,6 +1033,68 @@ fn the_opacity_drag_is_one_undo_step() {
     );
     ctrl(&mut window, Key::Z);
     assert_eq!(current(&window), None, "the step before is the import");
+}
+
+#[test]
+fn a_click_on_the_opacity_slider_is_one_undo_step() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    open_panel(&mut window);
+    let slider = window.get_by_role(Role::Slider).rect();
+    let at = pos2(slider.left() + slider.width() * 0.8, slider.center().y);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ],
+    );
+    let opacity = placement(&window).unwrap().opacity;
+    assert!(opacity > 60, "clicked to {opacity}");
+    assert!(!window.state().editor.session.reference_gesture());
+    ctrl(&mut window, Key::Z);
+    assert_eq!(
+        placement(&window).unwrap().opacity,
+        50,
+        "the click was one step"
+    );
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "the step before is the import");
+    assert!(!can_undo(&window));
+}
+
+/// Moves to `at`, presses the left button there and lets it go, all in the next frame: a queued
+/// event is a frame of its own.
+fn click_in_one_frame(window: &mut Window, at: Pos2) {
+    let events = &mut window.input_mut().events;
+    events.push(Event::PointerMoved(at));
+    events.push(button(at, PointerButton::Primary, true));
+    events.push(button(at, PointerButton::Primary, false));
+    window.step();
+}
+
+#[test]
+fn cancelling_the_import_changes_nothing() {
+    let (_dir, mut window) = window_with_a_photo();
+    open_panel(&mut window);
+    window
+        .get_by_role_and_label(Role::Button, "Import image…")
+        .click();
+    // The dialog is laid out, then painted where it stays; the frame after it reads the image.
+    window.step();
+    window.step();
+    window.get_by_label("Importing image…");
+    let cancel = window
+        .get_by_role_and_label(Role::Button, "Cancel")
+        .rect()
+        .center();
+    // Pressed and let go in that very frame: Cancel wins over the image read then.
+    click_in_one_frame(&mut window, cancel);
+    window.run();
+    assert!(window.state().dialog.is_none(), "no notice, no failure");
+    assert_eq!(current(&window), None);
+    assert!(!can_undo(&window));
 }
 
 /// Presses the left button at `from` on the opacity slider and moves to `to`, the button held;

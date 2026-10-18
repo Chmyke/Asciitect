@@ -1,7 +1,7 @@
 //! ROLE: The dialog of a long piece of work the window waits for: its progress, and Cancel.
 //! INVARIANTS: The work is polled once a frame while the dialog shows, an image's only from the
-//! frame after the one that first painted the dialog whole (laid out, faded in); closing the
-//! dialog drops the runner, which cancels the work.
+//! frame after the one that first painted the dialog whole (laid out, faded in); Cancel wins over
+//! work that ends in the same frame; closing the dialog drops the runner, which cancels the work.
 
 use std::sync::Arc;
 
@@ -68,7 +68,12 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
     let progress = work.progress();
     let fraction = progress.done as f32 / progress.total.max(1) as f32;
     ui.add(egui::ProgressBar::new(fraction).show_percentage());
-    let answer = match work {
+    // WHY: read before the work is polled, so that a Cancel pressed wins even in the frame in
+    // which the work ends: nothing it made is then used.
+    if ui.button("Cancel").clicked() {
+        return Some(Answer::Cancel);
+    }
+    match work {
         Work::Png { runner, to } => match runner.poll(ui.ctx()) {
             Poll::Running => None,
             Poll::Done(bytes) => Some(Answer::PngReady {
@@ -108,9 +113,5 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
                 }
             }
         }
-    };
-    if answer.is_some() {
-        return answer;
     }
-    ui.button("Cancel").clicked().then_some(Answer::Cancel)
 }
