@@ -549,24 +549,116 @@ Décisions :
 
 ## État
 
-**Lot interrompu par la limite d'usage (2026-10-17), pas terminé.** Registre détaillé :
-`.superpowers/sdd/2026-10-17-sortie-lot-b/progress.md` (non suivi par git).
+### Verdict
 
-- **Verdict** : `verify.ps1` PASS à l'étape (1140 tests) sur `e24dc2b` (tâches 1 à 6). Pas de
-  vérification complète après les tâches 7 à 9.
-- **Fait et relu** : étape 0 (`3ab9c28`, sync `main` `a0bffa2`), tâches 1 à 9 (dernier commit relu
-  `80a58a0`), chacune relue, corrections relues.
-- **Reste** : tâche 10 (implémenteur lancé, à relire), relecture d'ensemble, remise à jour sur
-  `main` (conflit `fonts.rs` : bibliothèque de polices de `main` dans la fenêtre fixe), `verify.ps1`
-  final, compte rendu complet.
-- **Décisions prises seul** (choix · raison · annulation) : `DiskStamp` dans l'application et non
-  dans `asciitect_io` · `lib.rs` d'io est au lot A · le déplacer avec un ré-export ;
-  `raw-window-handle` en dépendance directe · déjà compilé dans le programme · prendre
-  `CreationContext` concret ; nom et compteurs alignés à gauche · lisibilité · un alignement à
-  rétablir ; l'ancien ordre d'affichage de la sélection flottante gardé · tâche de vitesse seulement ;
-  timelapse filmé en 1280 × 834 · la ligne d'options prend 34 points · revenir à 800 en acceptant ×1.
-- **Pour les autres** : lot A — `glyph_dirty` (`op.rs:260`), tests de vitesse de
-  `asciitect_core/tests/selection.rs`, ligne `refusals::show` en fin de `bars::status` ; lot C —
-  crédits Linux (7 crates, police Cantarell OFL), `ASCIITECT_REQUIRE_WINDOW=1`, contrôle
-  `ASCIITECT_TEST_CRASH` dans `-Installer`, exécutable nommé `asciitect` (WM_CLASS sous X11) ;
-  session timeline — la prévenir avec le commit quand B entre dans `main`.
+- **`verify.ps1` PASS** sur `f8f4ad5` (2026-10-18) : 1404 tests, banc Edge complet.
+- **Relecture d'ensemble** en trois parties (interface et étape 0 ; fichiers et plates-formes ;
+  fusion de `main`) : « prête à fusionner », aucun point critique ni important. Une vague de
+  correction des mineurs utiles, relue : tout est corrigé.
+- Branche `claude/laughing-wright-c60ff4`, à jour sur `main` (`3e29f8b`). Rien fusionné dans
+  `main`, rien poussé. `verify.ps1 -Installer` non lancé.
+
+### Fait
+
+- **Étape 0** : fusion de `lot5-sites` (« rien ne bouge », aide des gestes, colonne des couleurs,
+  timeline à colonnes fixes, dialogues de taille fixe) ; Writes et Fill sur une ligne au-dessus
+  du dessin (ton choix A1) ; une seule section « Mouse and canvas » dans l'aide.
+- **I3** (rien ne bouge) : Fill toujours là, grisé hors remplissage ; barre d'état dans l'ordre
+  nombre de cases, coordonnées, rappels, avec des places fixes ; nom du document dans une place
+  fixe coupée par « … » ; fenêtre Recover immobile ; tests du remplissage, du clic droit en
+  remplissage et de l'édition d'une couleur ; la ligne Writes/Fill passe à la ligne par groupes
+  dans une fenêtre étroite (elle débordait sous la colonne des glyphes sous ~1130 points).
+- **I4** raccourcis après Tab (le canevas ne prend plus le focus clavier) ; **M10** Retour arrière
+  efface comme Suppr, nom long coupé.
+- **I5** (partie interface) : compteur d'usage du glyphe compté une fois par trait ; mipmaps
+  seulement quand l'image est réduite ; damier en une seule forme ; sélection flottante rendue une
+  fois dans une texture, même aspect qu'avant (cases carrées, pelure d'oignon, retourner/pivoter).
+- **I7** : nouvel essai du renommage sous Windows (≈ 0,45 s) ; « The file changed on disk »
+  (Replace / Save as… / Cancel, ta décision) ; dialogues de fichiers rattachés à la fenêtre.
+  **M1** : le ménage du dossier ne regarde que nos fichiers temporaires.
+- **I8** (partie app) : « Asciitect 0.1.0 » dans l'aide, toujours visible au-dessus de Close.
+- **I9** (Linux) : « Replace {fichier}? » quand l'application a ajouté l'extension ; dialogues de
+  fichiers dans un fil à part avec une fenêtre d'attente ; message quand ni portail ni `zenity` ;
+  message de démarrage propre à Linux ; `app_id` « asciitect » et barre GNOME avec titre (ton choix
+  A1) ; `XDG_DATA_HOME` vide ou relatif ignoré ; `--help`, `--version`, arguments `file://`.
+- **M3** noms réservés de Windows refusés ; **M5** collage dans l'image ; **M6** Lecture grisé sur
+  une seule image ; **M8** « Discard backups? » avant d'effacer les copies de secours ; **M9** dossier
+  de polices donné à la fenêtre (les tests ne lisent plus ton vrai dossier), tests de plantage qui
+  échouent quand on exige une fenêtre ; **M14** crochets de test absents du programme livré
+  (vérifié sur l'exe de sortie), plus de `cfg(test)` dans l'export GIF.
+
+### À vérifier sur ton PC Windows (impossible ici)
+
+1. Ctrl+S sur un fichier tenu un instant par OneDrive ou l'antivirus : l'enregistrement passe.
+2. Les fenêtres Ouvrir / Enregistrer sont rattachées à la fenêtre d'Asciitect (on ne peut plus
+   cliquer derrière).
+3. Le damier de transparence aux zooms 1, 2 et 3, et en déplaçant une sélection flottante : cases
+   de 8 points, alignées entre le dessin et la sélection.
+4. La ligne Writes / Fill entre 900 et 1100 pixels de large : elle passe à la ligne proprement.
+5. Navigation au clavier (Tab, puis G, Entrée, flèches) : les raccourcis répondent.
+6. `verify.ps1 -Installer` (après la fusion de A, B, C).
+
+### À vérifier sous Linux (lot C, sur le Raspberry)
+
+Les tests `cfg(target_os = "linux")` (démarrage, échec, dossiers, journal des dialogues) ; une
+vraie fenêtre GNOME (barre avec titre) ; le dialogue du portail qui ne fige pas la fenêtre ; un
+portail qui ne répond jamais laisse la fenêtre d'attente sans issue (la fermeture attend).
+
+### Questions pour toi (comportement visible)
+
+- **Plus petite fenêtre (880 × 560)** : le dessin n'a plus que 109 points de haut (deux lignes de
+  bande d'outils, puis la ligne Writes / Fill, puis la timeline). Faut-il agrandir la hauteur
+  minimale de la fenêtre ?
+- **Essai d'une police** (fonction venue de `main`) : pendant l'essai, l'éditeur de glyphe à droite
+  et les poignées du dessin changent de taille. Est-ce voulu, ou doivent-ils rester immobiles ?
+
+### Décisions prises seul (choix · raison · comment annuler)
+
+| Choix | Raison | Comment l'annuler |
+|---|---|---|
+| L'empreinte du fichier (`DiskStamp`) vit dans l'application | `lib.rs` d'`asciitect_io` est au lot A | La déplacer dans `asciitect_io` avec un ré-export |
+| `raw-window-handle` déclaré en dépendance directe | Nécessaire au parent des dialogues ; déjà compilé dans le programme | Prendre le `CreationContext` concret |
+| L'aide aux tests oublie les tailles calculées avant le thème | La fenêtre Recover sautait d'un cran au démarrage des tests | Passer par `build_eframe` |
+| Nom, nombre de cases et coordonnées alignés à gauche | Centrés, ils laissaient des trous | Recentrer dans `bars.rs` |
+| Coordonnées masquées au-delà de ±1024 cases | Leur place fixe tient toujours | Retirer le filtre dans `bars.rs` |
+| Sélection flottante : ordre d'affichage d'origine gardé | Tâche de vitesse seulement, même aspect | — |
+| Timelapse filmé en 1280 × 834 | La ligne Writes/Fill prend 34 points ; l'étang garde son ×2 | Revenir à 800 et accepter ×1 |
+| Colonne des couleurs resserrée (écart 8 points) ; Recover de largeur fixe | Tenir entière dans la fenêtre par défaut ; ne pas trembler | Écart 10 dans `colors.rs` |
+| Entrée, Espace et flèches restent au bouton qui a le focus ; le canevas ne prend plus le focus | Sinon un appui agissait deux fois, ou Entrée se perdait | `keyboard.rs`, `Sense::drag()` |
+| Retour arrière = Suppr seulement sans aucun modificateur | Ctrl/Cmd+Retour arrière ont d'autres sens | `shortcuts.rs` |
+| Fenêtre d'attente du dialogue : pas d'Échap, la fermeture l'attend | Elle n'a pas d'autre issue ; le dialogue système resterait orphelin | `dialogs/choosing.rs` |
+| « The file changed on disk » nomme le fichier avec son extension | « changed castle after… » se lit mal | `editor.name()` dans `save_with_picker` |
+| Une cible refusée (projet) reçoit son refus sans « Replace? » | La question serait trompeuse | `chosen` dans `app/desktop.rs` |
+| Erreur de dialogue Linux repérée sur la seule cible `rfd::backend::xdg_desktop_portal` | Un `zenity` annulé ne doit pas dire « aucun dialogue » | Revenir au préfixe `rfd` |
+| Sans dossier de polices, le champ Name est masqué aussi | Pas de bouton qui échoue | `fonts.rs` |
+| Fusion de `main` : panneau des polices de `main` (à gauche) avec les régions fixes du lot B ; la clé de la sélection flottante suit `floating_revision` ; le collage se ramène dans l'image aussi pour un dessin venu d'un autre programme | Garder les deux intentions | Rapport de fusion, commit `e6dfbd7` |
+| Mipmaps : formule inchangée (`zoom × step < 1`) | Le zoom est déjà en pixels de l'écran | — |
+| Reste de `lot5-sites` (timeline, lot 9 b) non fusionné | Hors du périmètre du lot B | Le fusionner dans `main` après B (session timeline) |
+
+### Pour les autres lots et sessions
+
+- **Lot A** : `glyph_dirty` (`asciitect_core/src/op.rs:260`) balaie encore toutes les cases à chaque
+  pixel de glyphe ; les deux tests de vitesse de `asciitect_core/tests/selection.rs` ne peuvent pas
+  échouer ; sa ligne `crate::refusals::show(ui, &editor.session)` va en dernier dans `bars::status`,
+  après la notice rouge ; `tool_options.rs` lit `session.fill.everywhere` / `all_frames` (à adapter
+  quand `FillMode` deviendra une énumération).
+- **Lot C** : crédits Linux (7 crates de la barre GNOME et la police Cantarell, licence OFL) ;
+  `ASCIITECT_REQUIRE_WINDOW=1` dans `verify.ps1` sur le PC ; refuser `ASCIITECT_TEST_CRASH` dans
+  l'exe de sortie juste après sa construction (`-Installer`) et y ajouter un clippy sans
+  `--all-targets` (le programme livré sans crochets n'est sinon pas analysé) ; l'exécutable doit
+  rester nommé `asciitect` (sous X11, `WM_CLASS` vient de son nom) ; `App::open_file` (pas encore
+  appelé) devra attendre derrière `Dialog::is_waiting`.
+- **Session timeline** (« Timeline ergonomie vérification et corrections ») : lui envoyer le
+  commit quand B entre dans `main` ; elle fusionnera ensuite le lot 9 b (conflits attendus dans
+  `animation.rs`, `canvas.rs`, `canvas_overlay.rs`, `bars.rs`).
+- **Hors de mes fichiers** : seul `Cargo.lock` a changé (barre GNOME, `raw-window-handle`, la
+  dépendance de test sur soi-même).
+
+### Mineurs laissés (relectures)
+
+Autres zones focalisables par Tab (poignées, éditeur de glyphe, sélecteur) qui gardent Entrée et
+les flèches ; Maj+flèche sans effet quand un bouton a le focus ; la bannière ambre décale
+`ERASES_NOTHING` et la notice rouge quand elle apparaît ; `file:/x` et `file:x` pris pour des
+chemins relatifs, pas de `--` ; `--help` muet dans un terminal sous Windows (programme fenêtré) ;
+`tests/ui/files.rs` long (~1400 lignes) ; des `cfg(test)` restent dans `dialogs.rs`,
+`glyph_editor.rs`, `recovery.rs` ; l'assistant `vertical_lines` en double dans `tests/ui/turn.rs`.
