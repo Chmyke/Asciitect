@@ -3,14 +3,6 @@
 //! INVARIANTS: Only `+`, `-`, `*`, `/` and `sqrt` are used on floats, so a result is the same on
 //! every platform. `linear_to_srgb(srgb_to_linear(v)) == v` for all 256 values of `v`.
 
-#![cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        dead_code,
-        reason = "the engine stages that use the rest of this module come in the next tasks of the plan"
-    )
-)]
-
 use std::f64::consts::{LN_2, LOG2_E, SQRT_2};
 use std::sync::OnceLock;
 

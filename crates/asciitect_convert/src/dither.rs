@@ -6,14 +6,6 @@
 //! twice. It is under half a tone step of the colours around the cell, so a cell exactly on a
 //! colour is still nearest to that colour.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that reads the offset of every cell comes in a later task of the plan"
-    )
-)]
-
 use crate::colours::Colours;
 use crate::rank::CellPixels;
 

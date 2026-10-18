@@ -1,0 +1,755 @@
+//! ROLE: The engine through its public interface, as the workshop of the application drives
+//! it: the same inputs give the same cells (spec 7, point 3), whatever the pace of the steps;
+//! no step costs more than its share (point 9); a change of plan keeps the stages it leaves
+//! valid; banning a glyph and allowing it again ranks back to the same result (point 4); the
+//! frames of an animation share one palette and a still cell keeps its shade; an empty or
+//! transparent picture gives empty cells; a rendered drawing converts back to its own pixels
+//! (point 1).
+//! INVARIANTS: Every picture, font and palette here is made from fixed seeds.
+
+use asciitect_convert::testing::{
+    Lcg, cell_units, invented_font, random_drawing, synthetic_picture,
+};
+use asciitect_convert::{
+    Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input, Method,
+    Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped, converted, select,
+};
+use asciitect_core::{Cell, CellGeometry, CellShape, Font, GlyphId, Palette, Rgb};
+use asciitect_render::render_grid;
+
+/// The library font "VGA 8×16": 754 glyphs, the blocks among them.
+fn vga() -> Font {
+    asciitect_io::builtin_fonts()
+        .iter()
+        .find(|entry| entry.name == "VGA 8×16")
+        .expect("the library has VGA 8×16")
+        .font
+        .clone()
+}
+
+/// A picture of `width` by `height` pixels whose pixel (`x`, `y`) is `pixel(x, y)`.
+fn picture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Source {
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(&pixel(x, y));
+        }
+    }
+    Source {
+        width,
+        height,
+        rgba: rgba.into(),
+    }
+}
+
+/// A smooth and textured picture: gradients, rings and a little noise.
+fn scene(width: u32, height: u32, seed: u64) -> Source {
+    let mut rng = Lcg::new(seed);
+    let noise: Vec<u8> = (0..width * height).map(|_| rng.byte() / 8).collect();
+    picture(width, height, |x, y| {
+        let (dx, dy) = (x as i32 - width as i32 / 2, y as i32 - height as i32 / 3);
+        let ring = ((dx * dx + dy * dy) / 40 % 64) as u8;
+        let n = noise[(y * width + x) as usize];
+        [
+            (x * 255 / width) as u8 / 2 + ring + n,
+            (y * 255 / height) as u8 / 2 + n,
+            200 - ring - n,
+            255,
+        ]
+    })
+}
+
+/// A picture of hard edges: tiles of a dark and a light colour, of uneven sizes, over a
+/// gradient, so that Edges finds lines to draw.
+fn tiles(width: u32, height: u32) -> Source {
+    picture(width, height, |x, y| {
+        let light = (x / 5 + y / 7 + x * y / 97) % 2 == 0;
+        let tint = (x * 255 / width) as u8;
+        if light {
+            [230, 230 - tint / 4, 200, 255]
+        } else {
+            [20 + tint / 5, 30, 40, 255]
+        }
+    })
+}
+
+/// The input of `frames` laid 1:1 from the top left of a drawing of `cols` by `rows` cells of
+/// `font`, natively, over `palette`.
+fn input(frames: Vec<Source>, cols: u32, rows: u32, font: Font, palette: Vec<Rgb>) -> Input {
+    let (width, height) = (frames[0].width, frames[0].height);
+    Input {
+        frames,
+        area: Area {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        cols,
+        rows,
+        font,
+        shape: CellShape::Native,
+        palette,
+    }
+}
+
+/// The 16 colours of the EGA palette.
+fn ega() -> Vec<Rgb> {
+    [
+        (0, 0, 0),
+        (0, 0, 170),
+        (0, 170, 0),
+        (0, 170, 170),
+        (170, 0, 0),
+        (170, 0, 170),
+        (170, 85, 0),
+        (170, 170, 170),
+        (85, 85, 85),
+        (85, 85, 255),
+        (85, 255, 85),
+        (85, 255, 255),
+        (255, 85, 85),
+        (255, 85, 255),
+        (255, 255, 85),
+        (255, 255, 255),
+    ]
+    .map(|(r, g, b)| Rgb::new(r, g, b))
+    .to_vec()
+}
+
+fn plan(settings: Settings, frames: Frames) -> Plan {
+    Plan {
+        settings,
+        glyphs: GlyphChoices::default(),
+        effort: Effort::Full,
+        frames,
+    }
+}
+
+/// Steps `engine` until the plan in force is done; every step it took.
+fn run(engine: &mut Engine) -> Vec<Stepped> {
+    let mut steps = Vec::new();
+    loop {
+        let stepped = engine.step();
+        steps.push(stepped);
+        if stepped.done {
+            return steps;
+        }
+        assert!(steps.len() < 100_000, "the engine ends");
+    }
+}
+
+/// The ranking of every frame, and its colours, as owned values to compare.
+fn rankings(engine: &Engine) -> Vec<(Ranked, Vec<Rgb>)> {
+    (0..engine.frame_count())
+        .map(|frame| {
+            let (ranked, colours) = engine.ranked(frame).expect("the frame is ranked");
+            (ranked.clone(), colours.rgb().to_vec())
+        })
+        .collect()
+}
+
+/// Panics at the first frame or cell where `got` differs from `want`.
+fn assert_same_rankings(got: &[(Ranked, Vec<Rgb>)], want: &[(Ranked, Vec<Rgb>)], what: &str) {
+    assert_eq!(got.len(), want.len(), "{what}: the frames");
+    for (frame, ((ranked, colours), (wanted, wanted_colours))) in got.iter().zip(want).enumerate() {
+        assert_eq!(
+            colours, wanted_colours,
+            "{what}: the colours of frame {frame}"
+        );
+        for y in 0..wanted.rows() {
+            for x in 0..wanted.cols() {
+                assert_eq!(
+                    ranked.candidates(x, y),
+                    wanted.candidates(x, y),
+                    "{what}: frame {frame}, cell ({x}, {y})"
+                );
+            }
+        }
+        assert!(ranked == wanted, "{what}: frame {frame}");
+    }
+}
+
+fn selection(
+    engine: &Engine,
+    frame: usize,
+    settings: &Settings,
+    glyphs: &GlyphChoices,
+) -> Selection {
+    let (ranked, _) = engine.ranked(frame).expect("the frame is ranked");
+    select(
+        ranked,
+        &Choices {
+            glyphs,
+            rules: &[],
+            variants: settings.variants,
+            seed: settings.seed,
+        },
+    )
+}
+
+#[test]
+fn the_same_inputs_and_seed_give_the_same_cells() {
+    let settings = Settings {
+        colours: ColourSource::FromImage(8),
+        dither: 30,
+        variants: 40,
+        seed: 7,
+        sharpen: 20,
+        ..Settings::default()
+    };
+    let make = || {
+        let mut engine = Engine::new(input(vec![scene(96, 96, 1)], 12, 6, vga(), ega())).unwrap();
+        engine.set(&plan(settings, Frames::All));
+        run(&mut engine);
+        engine
+    };
+    let (first, second) = (make(), make());
+    let choices = GlyphChoices::default();
+    let a = selection(&first, 0, &settings, &choices);
+    let b = selection(&second, 0, &settings, &choices);
+    assert_eq!(a, b);
+    let colours = first.ranked(0).unwrap().1;
+    assert_eq!(
+        converted(&[&a], colours, &ega()),
+        converted(&[&b], second.ranked(0).unwrap().1, &ega())
+    );
+    // The seed does matter: another one picks other variants.
+    let reseeded = Settings {
+        seed: 8,
+        ..settings
+    };
+    assert_ne!(selection(&first, 0, &reseeded, &choices), a);
+}
+
+#[test]
+fn the_pace_changes_nothing() {
+    let frames = vec![scene(48, 48, 2), scene(48, 48, 3)];
+    for method in [
+        Method::Shape,
+        Method::Density,
+        Method::Edges,
+        Method::Blocks,
+    ] {
+        let settings = Settings {
+            method,
+            colours: ColourSource::FromImage(6),
+            brightness: 10,
+            sharpen: 40,
+            dither: 50,
+            edge_threshold: 10,
+            ..Settings::default()
+        };
+        let plan = plan(settings, Frames::All);
+        let fresh = || {
+            let mut engine = Engine::new(input(frames.clone(), 6, 3, vga(), ega())).unwrap();
+            engine.set(&plan);
+            engine
+        };
+
+        let mut by_steps = fresh();
+        run(&mut by_steps);
+
+        let mut by_units = fresh();
+        let mut tiny = 0;
+        while !by_units.step_within(1).done {
+            tiny += 1;
+        }
+        assert!(
+            tiny > 10_000,
+            "{method:?}: a unit at a time takes many steps ({tiny})"
+        );
+
+        let mut at_once = fresh();
+        let once = at_once.step_within(u64::MAX);
+        assert!(
+            once.done,
+            "{method:?}: an endless budget does it all in one step"
+        );
+
+        let want = rankings(&by_steps);
+        assert_same_rankings(
+            &rankings(&by_units),
+            &want,
+            &format!("{method:?}, a unit at a time"),
+        );
+        assert_same_rankings(
+            &rankings(&at_once),
+            &want,
+            &format!("{method:?}, all at once"),
+        );
+    }
+}
+
+#[test]
+fn no_step_costs_more_than_its_share() {
+    let font = vga();
+    let glyphs = font.glyphs().len();
+    let mut engine =
+        Engine::new(input(vec![synthetic_picture(960)], 120, 60, font, ega())).unwrap();
+    engine.set(&plan(Settings::default(), Frames::All));
+    // The costliest cell: every glyph scored, 32 ranked exactly, in 16 colours.
+    let share = STEP_UNITS + cell_units(128, glyphs, 32, 16);
+    let mut previous = engine.progress();
+    assert_eq!(previous.0, 0);
+    assert!(
+        previous.1 > 10,
+        "a whole conversion takes many steps: {previous:?}"
+    );
+    let mut total = 0;
+    loop {
+        let stepped = engine.step();
+        assert!(
+            stepped.cost <= share,
+            "a step cost {} units, more than {share}",
+            stepped.cost
+        );
+        total += stepped.cost;
+        let progress = engine.progress();
+        assert_eq!(progress.0, previous.0 + 1, "each step moves the work on");
+        assert!(progress.0 <= progress.1, "{progress:?}");
+        previous = progress;
+        if stepped.done {
+            break;
+        }
+    }
+    assert_eq!(previous.0, previous.1, "nothing is left to do");
+    // The steps were full: no more of them than the work needs, give or take the dearest piece.
+    let steps = u64::from(previous.0);
+    assert!(
+        steps <= total / (STEP_UNITS / 2) + 1,
+        "{steps} steps for {total} units"
+    );
+    let (ranked, colours) = engine.ranked(0).unwrap();
+    assert_eq!((ranked.cols(), ranked.rows()), (120, 60));
+    assert!(colours.len() <= 16);
+    assert!(!ranked.candidates(60, 30).is_empty());
+}
+
+#[test]
+fn a_slider_change_keeps_the_stages_before_it() {
+    let frames = vec![scene(48, 32, 4), scene(48, 32, 5)];
+    let mut engine = Engine::new(input(frames, 6, 2, vga(), ega())).unwrap();
+    let mut settings = Settings {
+        colours: ColourSource::FromImage(8),
+        ..Settings::default()
+    };
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    let starts = engine.starts();
+    // The colours are drawn from every frame, so both are sampled and adjusted.
+    assert_eq!(
+        (
+            starts.samples,
+            starts.images,
+            starts.colours,
+            starts.rankings
+        ),
+        (2, 2, 1, 1)
+    );
+    assert!(engine.ranked(1).is_none(), "only the frame shown is ranked");
+
+    // The dither ranks again, and nothing before it.
+    let before = engine.ranked(0).unwrap().0.clone();
+    settings.dither = 60;
+    engine.set(&plan(settings, Frames::One(0)));
+    assert_eq!(
+        engine.ranked(0).unwrap().0,
+        &before,
+        "the former ranking stays while the new one is computed"
+    );
+    run(&mut engine);
+    let after = engine.starts();
+    assert_eq!(
+        (after.samples, after.images, after.colours, after.rankings),
+        (2, 2, 1, 2)
+    );
+
+    // What the ranking of Shape does not read keeps it: the variants and the seed are the
+    // selection's, the threshold is Edges'.
+    settings.variants = 50;
+    settings.seed = 99;
+    settings.edge_threshold = 80;
+    engine.set(&plan(settings, Frames::One(0)));
+    let stepped = engine.step();
+    assert_eq!(
+        stepped,
+        Stepped {
+            cost: 0,
+            done: true
+        }
+    );
+    assert_eq!(engine.starts().rankings, 2);
+
+    // The brightness makes every picture anew, so the colours too, but not the samples.
+    settings.brightness = 20;
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    let after = engine.starts();
+    assert_eq!(
+        (after.samples, after.images, after.colours, after.rankings),
+        (2, 4, 2, 3)
+    );
+
+    // With the colours of the drawing, only the frame shown is adjusted again.
+    settings.colours = ColourSource::Drawing;
+    settings.brightness = -20;
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    let after = engine.starts();
+    assert_eq!(
+        (after.samples, after.images, after.colours, after.rankings),
+        (2, 5, 2, 4)
+    );
+
+    // Edges maps the edges once; its threshold ranks again without mapping them anew.
+    settings.method = Method::Edges;
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    settings.edge_threshold = 20;
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    let after = engine.starts();
+    assert_eq!((after.images, after.edges, after.rankings), (5, 1, 6));
+}
+
+/// The glyph of the best candidate of the most cells of `ranked`.
+fn commonest_best_glyph(ranked: &Ranked, what: &str) -> GlyphId {
+    let mut counts: Vec<(GlyphId, u32)> = Vec::new();
+    for y in 0..ranked.rows() {
+        for x in 0..ranked.cols() {
+            let Some(glyph) = ranked.candidates(x, y).first().and_then(|c| c.glyph) else {
+                continue;
+            };
+            match counts.iter_mut().find(|(id, _)| *id == glyph) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((glyph, 1)),
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|&(id, count)| (count, std::cmp::Reverse(id)))
+        .unwrap_or_else(|| panic!("{what}: some cell has a glyph"))
+        .0
+}
+
+#[test]
+fn banning_then_allowing_ranks_back_to_the_same_result() {
+    for method in [
+        Method::Shape,
+        Method::Density,
+        Method::Edges,
+        Method::Blocks,
+    ] {
+        let settings = Settings {
+            method,
+            colours: ColourSource::FromImage(8),
+            edge_threshold: 5,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(input(vec![tiles(80, 48)], 10, 3, vga(), ega())).unwrap();
+        let mut plan = plan(settings, Frames::All);
+        engine.set(&plan);
+        run(&mut engine);
+        let original = engine.ranked(0).unwrap().0.clone();
+        let banned = commonest_best_glyph(&original, &format!("{method:?}"));
+
+        plan.glyphs.ban(banned);
+        engine.set(&plan);
+        run(&mut engine);
+        let without = engine.ranked(0).unwrap().0.clone();
+        assert_ne!(without, original, "{method:?}: the ban ranks again");
+        for y in 0..without.rows() {
+            for x in 0..without.cols() {
+                assert!(
+                    without
+                        .candidates(x, y)
+                        .iter()
+                        .all(|c| c.glyph != Some(banned)),
+                    "{method:?}: a banned glyph is no candidate"
+                );
+            }
+        }
+
+        plan.glyphs.allow(banned);
+        engine.set(&plan);
+        run(&mut engine);
+        assert_eq!(
+            engine.ranked(0).unwrap().0,
+            &original,
+            "{method:?}: allowed again"
+        );
+
+        // A favourite, for the methods that read them, then allowed again.
+        plan.glyphs.favour(banned);
+        engine.set(&plan);
+        run(&mut engine);
+        plan.glyphs.allow(banned);
+        engine.set(&plan);
+        run(&mut engine);
+        assert_eq!(
+            engine.ranked(0).unwrap().0,
+            &original,
+            "{method:?}: unfavoured"
+        );
+    }
+}
+
+#[test]
+fn a_cell_that_does_not_change_between_frames_keeps_its_shade() {
+    let still = scene(96, 64, 7);
+    // The same picture with its top left two by two cells (16 by 32 pixels) painted over.
+    let moved = {
+        let mut rgba = still.rgba.to_vec();
+        for y in 0..32 {
+            for x in 0..16 {
+                let i = ((y * 96 + x) * 4) as usize;
+                rgba[i..i + 4].copy_from_slice(&[250, 240, 10, 255]);
+            }
+        }
+        Source {
+            width: 96,
+            height: 64,
+            rgba: rgba.into(),
+        }
+    };
+    let settings = Settings {
+        colours: ColourSource::FromImage(8),
+        dither: 40,
+        variants: 30,
+        seed: 3,
+        ..Settings::default()
+    };
+    let mut engine = Engine::new(input(vec![still, moved], 12, 4, vga(), ega())).unwrap();
+    engine.set(&plan(settings, Frames::All));
+    run(&mut engine);
+    let (first, first_colours) = engine.ranked(0).unwrap();
+    let (_, second_colours) = engine.ranked(1).unwrap();
+    assert_eq!(first_colours, second_colours, "one palette for every frame");
+    assert!(first.cols() == 12 && first_colours.len() <= 8);
+    let choices = GlyphChoices::default();
+    let (a, b) = (
+        selection(&engine, 0, &settings, &choices),
+        selection(&engine, 1, &settings, &choices),
+    );
+    let mut corner_differs = false;
+    for y in 0..4 {
+        for x in 0..12 {
+            if x < 2 && y < 2 {
+                corner_differs |= a.shade(x, y) != b.shade(x, y);
+            } else {
+                assert_eq!(a.shade(x, y), b.shade(x, y), "cell ({x}, {y})");
+            }
+        }
+    }
+    assert!(corner_differs, "the painted corner is drawn otherwise");
+}
+
+#[test]
+fn an_empty_or_transparent_input_gives_empty_cells() {
+    let empty = Source {
+        width: 0,
+        height: 0,
+        rgba: Vec::new().into(),
+    };
+    let transparent = picture(64, 64, |x, y| [x as u8, y as u8, 9, 0]);
+    // Three by three pixels: less than half of any cell.
+    let tiny = picture(3, 3, |_, _| [200, 10, 10, 255]);
+    let opaque = scene(32, 32, 8);
+    let cases = [
+        (empty.clone(), ColourSource::FromImage(16), ega()),
+        (transparent, ColourSource::FromImage(16), ega()),
+        (tiny.clone(), ColourSource::FromImage(16), ega()),
+        (tiny, ColourSource::Drawing, ega()),
+        (empty, ColourSource::Drawing, ega()),
+        // Nothing to draw with: a picture, but a palette without a colour.
+        (opaque, ColourSource::Drawing, Vec::new()),
+    ];
+    for (index, (source, colours, palette)) in cases.into_iter().enumerate() {
+        for method in [
+            Method::Shape,
+            Method::Density,
+            Method::Edges,
+            Method::Blocks,
+        ] {
+            let mut engine =
+                Engine::new(input(vec![source.clone()], 4, 2, vga(), palette.clone())).unwrap();
+            let settings = Settings {
+                method,
+                colours,
+                ..Settings::default()
+            };
+            engine.set(&plan(settings, Frames::All));
+            run(&mut engine);
+            let (ranked, drawn) = engine.ranked(0).unwrap();
+            let what = format!("case {index}, {method:?}");
+            for y in 0..2 {
+                for x in 0..4 {
+                    assert!(ranked.candidates(x, y).is_empty(), "{what}: ({x}, {y})");
+                }
+            }
+            if index < 2 {
+                assert!(drawn.is_empty(), "{what}: no colour drawn from nothing");
+            }
+            let selected = selection(&engine, 0, &settings, &GlyphChoices::default());
+            let result = converted(&[&selected], drawn, &palette);
+            assert!(result.colors.is_empty(), "{what}");
+            for y in 0..2 {
+                for x in 0..4 {
+                    assert_eq!(result.grids[0].get(x, y), Some(Cell::EMPTY), "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_input_that_cannot_be_converted_is_refused() {
+    let good = || picture(16, 16, |_, _| [1, 2, 3, 255]);
+    let refused = |input: Input| Engine::new(input).err();
+    assert_eq!(
+        refused(input(vec![good()], 0, 2, vga(), ega())),
+        Some(ConvertError::EmptyGrid)
+    );
+    let mut none = input(vec![good()], 2, 1, vga(), ega());
+    none.frames.clear();
+    assert_eq!(refused(none), Some(ConvertError::NoFrame));
+    let short = Source {
+        width: 16,
+        height: 16,
+        rgba: vec![0; 16 * 16 * 4 - 1].into(),
+    };
+    assert_eq!(
+        refused(input(vec![good(), short], 2, 1, vga(), ega())),
+        Some(ConvertError::FrameSize)
+    );
+    let long = Source {
+        width: 2,
+        height: 2,
+        rgba: vec![0; 17].into(),
+    };
+    assert_eq!(
+        refused(input(vec![long], 2, 1, vga(), ega())),
+        Some(ConvertError::FrameSize)
+    );
+    // 1 024 by 1 024 cells of 8 by 16 pixels: twice the most pixels a drawing may have.
+    assert_eq!(
+        refused(input(vec![good()], 1024, 1024, vga(), ega())),
+        Some(ConvertError::TooLarge)
+    );
+    assert_eq!(
+        refused(input(vec![good()], 1025, 1, vga(), ega())),
+        Some(ConvertError::TooLarge)
+    );
+    assert!(refused(input(vec![good()], 1024, 512, vga(), ega())).is_none());
+}
+
+#[test]
+fn a_new_engine_knows_its_font_and_waits_for_a_plan() {
+    let mut engine = Engine::new(input(vec![scene(16, 16, 9)], 2, 1, vga(), ega())).unwrap();
+    assert_eq!(engine.glyphs().len(), vga().glyphs().len());
+    assert!(engine.has_blocks());
+    assert_eq!(engine.frame_count(), 1);
+    assert!(engine.ranked(0).is_none());
+    assert_eq!(engine.progress(), (0, 0));
+    assert_eq!(
+        engine.step(),
+        Stepped {
+            cost: 0,
+            done: true
+        }
+    );
+
+    let mut rng = Lcg::new(5);
+    let no_blocks = Engine::new(input(
+        vec![scene(16, 16, 9)],
+        2,
+        1,
+        invented_font(8, 16, &mut rng),
+        ega(),
+    ))
+    .unwrap();
+    assert!(!no_blocks.has_blocks());
+
+    // A frame beyond the last ranks nothing; one frame ranks that frame alone.
+    let frames = vec![scene(16, 16, 10), scene(16, 16, 11)];
+    let mut engine = Engine::new(input(frames, 2, 1, vga(), ega())).unwrap();
+    let drawing = Settings {
+        colours: ColourSource::Drawing,
+        ..Settings::default()
+    };
+    engine.set(&plan(drawing, Frames::One(7)));
+    assert_eq!(
+        engine.step(),
+        Stepped {
+            cost: 0,
+            done: true
+        }
+    );
+    engine.set(&plan(drawing, Frames::One(1)));
+    run(&mut engine);
+    assert!(engine.ranked(0).is_none());
+    assert!(engine.ranked(1).is_some());
+    assert_eq!(
+        engine.starts().samples,
+        1,
+        "the other frame is not even sampled"
+    );
+}
+
+#[test]
+fn a_rendered_drawing_converts_back_through_the_engine() {
+    let mut rng = Lcg::new(2029);
+    let fonts = [
+        invented_font(8, 16, &mut rng),
+        invented_font(7, 9, &mut rng),
+        vga(),
+    ];
+    for (index, font) in fonts.into_iter().enumerate() {
+        for shape in [CellShape::Native, CellShape::Square] {
+            let palette = Palette::from_colors(
+                (0..6)
+                    .map(|_| Rgb::new(rng.byte(), rng.byte(), rng.byte()))
+                    .collect(),
+            );
+            let drawing = random_drawing(12, 6, &font, 6, &mut rng);
+            let before =
+                render_grid(&drawing, &font, shape, &palette, 1).expect("the drawing renders");
+            let source = Source {
+                width: before.width,
+                height: before.height,
+                rgba: before.rgba.clone().into(),
+            };
+            let mut input = input(vec![source], 12, 6, font.clone(), palette.colors().to_vec());
+            input.shape = shape;
+            let mut engine = Engine::new(input).unwrap();
+            let settings = Settings {
+                colours: ColourSource::Drawing,
+                ..Settings::default()
+            };
+            engine.set(&plan(settings, Frames::All));
+            run(&mut engine);
+            let choices = GlyphChoices::default();
+            let selected = selection(&engine, 0, &settings, &choices);
+            let result = converted(&[&selected], engine.ranked(0).unwrap().1, palette.colors());
+            assert!(result.colors.is_empty(), "the palette holds every colour");
+            let after = render_grid(&result.grids[0], &font, shape, &palette, 1)
+                .expect("the result renders");
+            if after != before {
+                let geometry = CellGeometry::of(&font, shape);
+                let pixel = before
+                    .rgba
+                    .chunks(4)
+                    .zip(after.rgba.chunks(4))
+                    .position(|(p, q)| p != q)
+                    .unwrap() as u32;
+                let (x, y) = (
+                    pixel % before.width / geometry.cell_w,
+                    pixel / before.width / geometry.cell_h,
+                );
+                panic!("font {index}, {shape:?}: cell ({x}, {y}) differs");
+            }
+        }
+    }
+}

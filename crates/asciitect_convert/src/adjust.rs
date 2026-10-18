@@ -1,19 +1,14 @@
 //! ROLE: Stage E2 of the engine: the picture the drawing sees, in OKLab, after the image
-//! settings (sharpen, brightness, contrast, gamma) have been applied to its lightness.
+//! settings (sharpen, brightness, contrast, gamma) have been applied to its lightness, a few
+//! pixels at a time if need be.
 //! INVARIANTS: Only the lightness L moves; a and b stay as they were sampled. The steps run in
 //! a fixed order, sharpen then brightness then contrast then gamma, and L is brought back into
 //! `[0, 1]` after each step that runs. A step set to its neutral value does not run, so neutral
 //! settings give exactly `to_oklab` of the samples. A pixel the picture does not cover stays
-//! black and uncovered, and lends nothing to its neighbours.
+//! black and uncovered, and lends nothing to its neighbours. The result does not depend on how
+//! many pixels each step adjusts.
 
-#![cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        dead_code,
-        reason = "the engine stages that read the adjusted picture come in the next tasks of the plan"
-    )
-)]
-
+use crate::budget::Budget;
 use crate::math::{pow, to_oklab};
 use crate::sample::Samples;
 use crate::settings::Settings;
@@ -31,13 +26,74 @@ pub(crate) struct Adjusted {
 /// of its surroundings is added back to it.
 const SHARPEN_AT_FULL: f32 = 1.5;
 
+// The prices of the adjustment, in hundredths of a work unit, fitted by the probe
+// (`examples/probe.rs`; the plan, "État", has the measures).
+/// A pixel the picture does not cover.
+const BARE_CENTI: u64 = 10;
+/// A covered pixel brought into OKLab.
+const OKLAB_CENTI: u64 = 230;
+/// A covered pixel sharpened: the mean of the nine around it.
+const SHARPEN_CENTI: u64 = 90;
+/// A covered pixel moved by brightness or contrast.
+const TONE_CENTI: u64 = 10;
+/// A covered pixel raised to the power of the gamma.
+const GAMMA_CENTI: u64 = 320;
+
 /// `v` brought into `[0, 1]`.
 fn unit(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
 
-/// The samples in OKLab with the image settings of `settings` (clamped to their bounds) applied
-/// to the lightness.
+/// The image settings of a picture, ready to apply to a lightness.
+#[derive(Clone, Copy)]
+struct Tones {
+    settings: Settings,
+    brightness: f32,
+    contrast: f32,
+    exponent: f32,
+    /// What brightness, contrast and gamma cost a covered pixel, in centi.
+    price: u64,
+}
+
+impl Tones {
+    fn new(settings: &Settings) -> Self {
+        let settings = settings.clamped();
+        let mut price = 0;
+        if settings.brightness != 0 || settings.contrast != 0 {
+            price += TONE_CENTI;
+        }
+        if settings.gamma != 10 {
+            price += GAMMA_CENTI;
+        }
+        Self {
+            settings,
+            brightness: f32::from(settings.brightness) / 200.0,
+            contrast: 1.0 + f32::from(settings.contrast) / 100.0,
+            // Gamma is at least 2 once clamped, so this never divides by zero.
+            exponent: 10.0 / f32::from(settings.gamma),
+            price,
+        }
+    }
+
+    /// `lightness` after brightness, contrast and gamma, in that order.
+    fn apply(&self, mut lightness: f32) -> f32 {
+        if self.settings.brightness != 0 {
+            lightness = unit(lightness + self.brightness);
+        }
+        if self.settings.contrast != 0 {
+            lightness = unit(0.5 + (lightness - 0.5) * self.contrast);
+        }
+        if self.settings.gamma != 10 {
+            // The lightness of a colour can fall a hair under 0, where a power is not defined.
+            lightness = unit(pow(lightness.max(0.0), self.exponent));
+        }
+        lightness
+    }
+}
+
+/// The adjustment of one sampled picture, under way: every pixel is brought into OKLab in row
+/// order, then, when there is sharpening, sharpened in row order; the tones follow each pixel's
+/// last pass.
 ///
 /// The order is the one of the spec: sharpen `L' = L + (sharpen / 100) * 1.5 * (L - mean)`,
 /// where `mean` is the mean of `L` over the 3 by 3 pixels around, edges repeated and bare pixels
@@ -45,89 +101,208 @@ fn unit(v: f32) -> f32 {
 /// `L = 0.5 + (L - 0.5) * (1 + contrast / 100)`; then gamma `L = L ^ (10 / gamma)`.
 ///
 /// WHY: the settings act on the OKLab lightness because that is the scale on which the engine
-/// compares cells; a and b are left alone so that a tone slider never shifts a hue.
-pub(crate) fn adjust(samples: &Samples, settings: &Settings) -> Adjusted {
-    let settings = settings.clamped();
-    let mut lab: Vec<[f32; 3]> = samples
-        .linear
-        .iter()
-        .zip(&samples.alpha)
-        .map(|(&linear, &alpha)| {
-            if alpha > 0.0 {
-                to_oklab(linear)
+/// compares cells; a and b are left alone so that a tone slider never shifts a hue. The
+/// sharpening reads every pixel as it was before any was sharpened, yet works in place: the row
+/// below is still untouched when a row is sharpened, and the row above and the row itself are
+/// kept, as they were, in two rows of lightness (`above`, `here`), whatever the size of the
+/// picture.
+pub(crate) struct Adjuster {
+    tones: Tones,
+    /// The sharpening strength; 0 when the picture is not sharpened.
+    strength: f32,
+    /// The drawing, in pixels.
+    width: usize,
+    height: usize,
+    /// The pixels brought into OKLab so far, in row order, and their coverage.
+    lab: Vec<[f32; 3]>,
+    alpha: Vec<f32>,
+    /// The pixels sharpened so far, in row order.
+    sharpened: usize,
+    /// The lightness, before sharpening, of the row above the one being sharpened, and of that
+    /// row.
+    above: Vec<f32>,
+    here: Vec<f32>,
+}
+
+impl Adjuster {
+    /// The adjustment of `samples` with the image settings of `settings` (clamped to their
+    /// bounds), before any pixel is adjusted.
+    pub fn new(samples: &Samples, settings: &Settings) -> Self {
+        let tones = Tones::new(settings);
+        let width = samples.cols as usize * samples.cell_w as usize;
+        let height = samples.rows as usize * samples.cell_h as usize;
+        debug_assert_eq!(samples.linear.len(), width * height, "one colour a pixel");
+        let total = width * height;
+        Self {
+            strength: f32::from(tones.settings.sharpen) / 100.0 * SHARPEN_AT_FULL,
+            tones,
+            width,
+            height,
+            lab: Vec::with_capacity(total),
+            alpha: Vec::with_capacity(total),
+            sharpened: 0,
+            above: Vec::new(),
+            here: Vec::new(),
+        }
+    }
+
+    /// Whether the picture is sharpened.
+    fn sharpens(&self) -> bool {
+        self.tones.settings.sharpen > 0
+    }
+
+    /// Adjusts the next pixels of `samples` (those `new` was given) while `budget` allows;
+    /// `true` once every pixel is adjusted.
+    pub fn run(&mut self, samples: &Samples, budget: &mut Budget) -> bool {
+        let total = self.width * self.height;
+        let sharpens = self.sharpens();
+        while self.lab.len() < total {
+            let i = self.lab.len();
+            let alpha = samples.alpha[i];
+            let covered = alpha > 0.0;
+            // Without sharpening the tones come right after the conversion.
+            let price = match (covered, sharpens) {
+                (false, _) => BARE_CENTI,
+                (true, true) => OKLAB_CENTI,
+                (true, false) => OKLAB_CENTI + self.tones.price,
+            };
+            if !budget.take(price) {
+                return false;
+            }
+            let mut colour = if covered {
+                to_oklab(samples.linear[i])
             } else {
                 [0.0; 3]
+            };
+            if covered && !sharpens {
+                colour[0] = self.tones.apply(colour[0]);
             }
-        })
-        .collect();
-
-    if settings.sharpen > 0 {
-        let width = samples.cols as usize * samples.cell_w as usize;
-        let strength = f32::from(settings.sharpen) / 100.0 * SHARPEN_AT_FULL;
-        sharpen(&mut lab, &samples.alpha, width, strength);
+            self.lab.push(colour);
+            self.alpha.push(alpha);
+        }
+        if !sharpens {
+            return true;
+        }
+        while self.sharpened < total {
+            let i = self.sharpened;
+            let price = if self.alpha[i] > 0.0 {
+                SHARPEN_CENTI + self.tones.price
+            } else {
+                BARE_CENTI
+            };
+            if !budget.take(price) {
+                return false;
+            }
+            self.sharpen(i);
+            self.sharpened += 1;
+        }
+        true
     }
 
-    let brightness = f32::from(settings.brightness) / 200.0;
-    let contrast = 1.0 + f32::from(settings.contrast) / 100.0;
-    // Gamma is at least 2 once clamped, so this never divides by zero.
-    let exponent = 10.0 / f32::from(settings.gamma);
-    for (colour, &alpha) in lab.iter_mut().zip(&samples.alpha) {
-        if alpha == 0.0 {
-            continue;
+    /// Sharpens pixel `i`, the next in row order, then applies the tones to it.
+    ///
+    /// WHY: the mean weighs each of the nine pixels by its coverage, as `sample` does, so that
+    /// the bare border of a picture that does not fill the drawing (black, with no coverage)
+    /// does not read as a dark neighbour and light up the first pixels of the picture. With
+    /// every pixel covered it is the plain mean. The nine pixels are summed in the same order
+    /// every time.
+    fn sharpen(&mut self, i: usize) {
+        let (width, height) = (self.width, self.height);
+        let (x, y) = (i % width, i / width);
+        if x == 0 {
+            // A new row: the one that was being sharpened becomes the row above, and this one
+            // is kept as it is before any of its pixels changes.
+            std::mem::swap(&mut self.above, &mut self.here);
+            self.here.clear();
+            self.here.extend(
+                self.lab[y * width..][..width]
+                    .iter()
+                    .map(|colour| colour[0]),
+            );
+            if y == 0 {
+                // The first row repeats itself above.
+                self.above.clone_from(&self.here);
+            }
         }
-        let mut lightness = colour[0];
-        if settings.brightness != 0 {
-            lightness = unit(lightness + brightness);
+        if self.alpha[i] == 0.0 {
+            return;
         }
-        if settings.contrast != 0 {
-            lightness = unit(0.5 + (lightness - 0.5) * contrast);
+        let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
+        let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
+        let (mut total, mut weight) = (0.0_f32, 0.0_f32);
+        for row in rows {
+            for column in columns {
+                let j = row * width + column;
+                // The lightness of pixel `j` before any pixel was sharpened.
+                let before = if row < y {
+                    self.above[column]
+                } else if row == y {
+                    self.here[column]
+                } else {
+                    self.lab[j][0]
+                };
+                total += self.alpha[j] * before;
+                weight += self.alpha[j];
+            }
         }
-        if settings.gamma != 10 {
-            // The lightness of a colour can fall a hair under 0, where a power is not defined.
-            lightness = unit(pow(lightness.max(0.0), exponent));
-        }
-        colour[0] = lightness;
+        // The pixel is one of the nine and is covered, so `weight` is above 0.
+        let mean = total / weight;
+        let before = self.here[x];
+        let sharpened = unit(before + self.strength * (before - mean));
+        self.lab[i][0] = self.tones.apply(sharpened);
     }
-    Adjusted {
-        lab,
-        alpha: samples.alpha.clone(),
+
+    /// What is left to adjust, in centi, counting every pixel left as covered.
+    pub fn left_centi(&self) -> u64 {
+        let total = (self.width * self.height) as u64;
+        let converted = self.lab.len() as u64;
+        if self.sharpens() {
+            (total - converted) * OKLAB_CENTI
+                + (total - self.sharpened as u64) * (SHARPEN_CENTI + self.tones.price)
+        } else {
+            (total - converted) * (OKLAB_CENTI + self.tones.price)
+        }
+    }
+
+    /// The adjusted picture, once `run` has said every pixel is there.
+    pub fn finish(self) -> Adjusted {
+        debug_assert_eq!(
+            self.lab.len(),
+            self.width * self.height,
+            "every pixel is adjusted"
+        );
+        Adjusted {
+            lab: self.lab,
+            alpha: self.alpha,
+        }
     }
 }
 
-/// Sharpens the lightness of `lab`, a drawing `width` pixels wide, by `strength` times the gap
-/// between each pixel and the mean around it.
-///
-/// WHY: the mean weighs each of the nine pixels by its coverage, as `sample` does, so that the
-/// bare border of a picture that does not fill the drawing (black, with no coverage) does not
-/// read as a dark neighbour and light up the first pixels of the picture. With every pixel
-/// covered it is the plain mean. The nine pixels are summed in the same order every time.
-fn sharpen(lab: &mut [[f32; 3]], alpha: &[f32], width: usize, strength: f32) {
-    let Some(height) = lab.len().checked_div(width) else {
-        return;
-    };
-    // Every pixel reads the lightness as it was before any pixel was sharpened.
-    let before: Vec<f32> = lab.iter().map(|colour| colour[0]).collect();
-    for y in 0..height {
-        let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
-        for x in 0..width {
-            let i = y * width + x;
-            if alpha[i] == 0.0 {
-                continue;
-            }
-            let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
-            let (mut total, mut weight) = (0.0_f32, 0.0_f32);
-            for row in rows {
-                for column in columns {
-                    let j = row * width + column;
-                    total += alpha[j] * before[j];
-                    weight += alpha[j];
-                }
-            }
-            // The pixel is one of the nine and is covered, so `weight` is above 0.
-            let mean = total / weight;
-            lab[i][0] = unit(before[i] + strength * (before[i] - mean));
-        }
+/// What adjusting `pixels` pixels with `settings` costs, in centi, counting every pixel as
+/// covered: an estimate, for the progress of the engine.
+pub(crate) fn adjusting_estimate(pixels: usize, settings: &Settings) -> u64 {
+    let tones = Tones::new(settings);
+    let mut per_pixel = OKLAB_CENTI + tones.price;
+    if tones.settings.sharpen > 0 {
+        per_pixel += SHARPEN_CENTI;
     }
+    pixels as u64 * per_pixel
+}
+
+/// The samples in OKLab with the image settings of `settings` applied, in one go (see
+/// `Adjuster`).
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn adjust(samples: &Samples, settings: &Settings) -> Adjusted {
+    adjust_charged(samples, settings).0
+}
+
+/// `adjust`, and what the engine charges for it, in centi.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn adjust_charged(samples: &Samples, settings: &Settings) -> (Adjusted, u64) {
+    let mut budget = Budget::unlimited();
+    let mut adjuster = Adjuster::new(samples, settings);
+    adjuster.run(samples, &mut budget);
+    (adjuster.finish(), budget.spent())
 }
 
 #[cfg(test)]
@@ -523,5 +698,146 @@ mod tests {
             },
         );
         assert_close(sharpened.lab[0][0], lightness(77), "a lone pixel");
+    }
+
+    /// The adjustment as it was written before it went a few pixels at a time: the whole
+    /// picture converted, then sharpened from a copy of every lightness, then toned.
+    fn reference(samples: &Samples, settings: &Settings) -> Vec<[f32; 3]> {
+        let settings = settings.clamped();
+        let mut lab: Vec<[f32; 3]> = samples
+            .linear
+            .iter()
+            .zip(&samples.alpha)
+            .map(|(&linear, &alpha)| {
+                if alpha > 0.0 {
+                    to_oklab(linear)
+                } else {
+                    [0.0; 3]
+                }
+            })
+            .collect();
+        let width = samples.cols as usize * samples.cell_w as usize;
+        if settings.sharpen > 0 && width > 0 {
+            let strength = f32::from(settings.sharpen) / 100.0 * SHARPEN_AT_FULL;
+            let height = lab.len() / width;
+            let before: Vec<f32> = lab.iter().map(|colour| colour[0]).collect();
+            for y in 0..height {
+                let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
+                for x in 0..width {
+                    let i = y * width + x;
+                    if samples.alpha[i] == 0.0 {
+                        continue;
+                    }
+                    let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
+                    let (mut total, mut weight) = (0.0_f32, 0.0_f32);
+                    for row in rows {
+                        for column in columns {
+                            let j = row * width + column;
+                            total += samples.alpha[j] * before[j];
+                            weight += samples.alpha[j];
+                        }
+                    }
+                    let mean = total / weight;
+                    lab[i][0] = unit(before[i] + strength * (before[i] - mean));
+                }
+            }
+        }
+        let tones = Tones::new(&settings);
+        for (colour, &alpha) in lab.iter_mut().zip(&samples.alpha) {
+            if alpha > 0.0 {
+                colour[0] = tones.apply(colour[0]);
+            }
+        }
+        lab
+    }
+
+    #[test]
+    fn adjusting_a_few_pixels_at_a_time_matches_the_whole_picture_at_once() {
+        // Partly covered, with a bare border, so that the sharpening weighs coverage.
+        let samples = drawing(13, 7, |x, y| {
+            let coverage = match (x + 2 * y) % 5 {
+                0 => 0.0,
+                1 => 0.4,
+                _ => 1.0,
+            };
+            (
+                [(x * 19) as u8, (y * 37) as u8, ((x * y) % 256) as u8],
+                coverage,
+            )
+        });
+        for settings in [
+            neutral(),
+            Settings {
+                sharpen: 70,
+                ..neutral()
+            },
+            Settings {
+                sharpen: 100,
+                brightness: -20,
+                contrast: 35,
+                gamma: 14,
+                ..neutral()
+            },
+            Settings {
+                brightness: 40,
+                gamma: 6,
+                ..neutral()
+            },
+        ] {
+            let want = reference(&samples, &settings);
+            assert_eq!(
+                adjust(&samples, &settings).lab,
+                want,
+                "{settings:?} at once"
+            );
+            let mut adjuster = Adjuster::new(&samples, &settings);
+            let mut steps = 0;
+            while !adjuster.run(&samples, &mut Budget::of_units(1)) {
+                steps += 1;
+            }
+            assert!(
+                steps > 13 * 7 / 2,
+                "{settings:?}: the pixels came a few at a time"
+            );
+            let pieces = adjuster.finish();
+            assert_eq!(pieces.lab, want, "{settings:?} a few pixels at a time");
+            assert_eq!(pieces.alpha, samples.alpha);
+        }
+    }
+
+    #[test]
+    fn the_price_of_the_adjustment_follows_the_settings() {
+        let samples = drawing(8, 4, |x, _| ([(x * 30) as u8; 3], 1.0));
+        let price = |settings: Settings| adjust_charged(&samples, &settings).1;
+        let neutral_price = price(neutral());
+        assert!(
+            price(Settings {
+                brightness: 5,
+                ..neutral()
+            }) > neutral_price
+        );
+        assert!(
+            price(Settings {
+                gamma: 12,
+                ..neutral()
+            }) > neutral_price
+        );
+        assert!(
+            price(Settings {
+                sharpen: 5,
+                ..neutral()
+            }) > neutral_price
+        );
+        let all = Settings {
+            sharpen: 5,
+            brightness: 5,
+            gamma: 12,
+            ..neutral()
+        };
+        assert_eq!(
+            adjusting_estimate(32, &all),
+            price(all),
+            "every pixel covered"
+        );
     }
 }

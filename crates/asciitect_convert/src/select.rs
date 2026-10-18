@@ -14,14 +14,6 @@
 //! a shade given from outside (the `from` of a rule, the argument of `cells_with`) is read in
 //! that form.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that calls the selection comes in the next task of the plan"
-    )
-)]
-
 use std::collections::BTreeSet;
 
 use asciitect_core::GlyphId;
@@ -141,6 +133,14 @@ impl GlyphChoices {
     /// Whether `id` is a favourite.
     pub fn is_favourite(&self, id: GlyphId) -> bool {
         self.favourite.contains(&id)
+    }
+
+    /// These choices with the bans alone: what a ranking that has no use for favourites reads.
+    pub(crate) fn bans_only(&self) -> Self {
+        Self {
+            banned: self.banned.clone(),
+            favourite: BTreeSet::new(),
+        }
     }
 }
 

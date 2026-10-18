@@ -8,17 +8,10 @@
 //! pixel equally far from two centres to the lower one, so the colours drawn from a picture
 //! depend on nothing but the picture.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that makes and reads the colours comes in the next task of the plan"
-    )
-)]
-
 use asciitect_core::Rgb;
 
 use crate::adjust::Adjusted;
+use crate::budget::Budget;
 use crate::math::{from_oklab, linear_to_srgb, srgb_to_linear, to_oklab};
 
 /// The most entries a `Colours` holds: a place is a `u16`.
@@ -108,12 +101,19 @@ impl Colours {
     ///
     /// WHY: one call for a caller that has no use for the steps; the engine, which must not hold
     /// its thread for the whole clustering, drives `KMeans` itself.
+    #[cfg(test)]
     pub(crate) fn from_image(frames: &[&Adjusted], n: u8) -> Self {
-        let mut kmeans = KMeans::new(frames, n);
-        while !kmeans.is_done() {
-            kmeans.iterate();
-        }
-        kmeans.colours()
+        Self::from_image_charged(frames, n).0
+    }
+
+    /// `from_image`, and what the engine charges for it, in centi.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn from_image_charged(frames: &[&Adjusted], n: u8) -> (Self, u64) {
+        let mut budget = Budget::unlimited();
+        let mut kmeans = KMeans::start(n);
+        kmeans.run(frames, &mut budget);
+        budget.take(kmeans.colours_centi());
+        (kmeans.colours(), budget.spent())
     }
 
     /// The place of the darkest colour, the lowest place of them on a tie; `None` with no colour.
@@ -234,7 +234,59 @@ const KMEANS_SAMPLES: usize = 65_536;
 /// The most iterations of Lloyd the clustering makes.
 const KMEANS_ITERATIONS: usize = 12;
 
-/// The k-means in OKLab of the colours of some pictures, one iteration of Lloyd at a time.
+// The prices of the clustering, in hundredths of a work unit, fitted by the probe
+// (`examples/probe.rs`; the plan, "État", has the measures).
+/// A pixel of a frame read to count the covered ones, or to take one in so many.
+const READ_CENTI: u64 = 15;
+/// Sorting the samples by lightness, for each sample and each halving of their number.
+const SORT_CENTI: u64 = 30;
+/// A sample of an iteration, besides the centres it is compared to.
+const SAMPLE_CENTI: u64 = 12;
+/// A sample of an iteration, for each centre it is compared to.
+const CENTRE_CENTI: u64 = 8;
+/// Starting or ending a phase of the clustering: an iteration's means, the colours.
+const PHASE_CENTI: u64 = 100;
+
+/// How far the clustering has read the frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    /// Counting the covered pixels: the next pixel to read, and the count so far.
+    Count { at: Place, total: usize },
+    /// Taking one covered pixel in `stride`: the next pixel to read, and the covered pixels
+    /// seen so far.
+    Take {
+        stride: usize,
+        at: Place,
+        seen: usize,
+    },
+    /// Every sample taken: the first centres are to be placed.
+    Place,
+    /// The centres are placed: the iterations may run.
+    Done,
+}
+
+/// A pixel of a set of frames: the frame, then the pixel in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    frame: usize,
+    pixel: usize,
+}
+
+impl Place {
+    const START: Self = Self { frame: 0, pixel: 0 };
+}
+
+/// The iteration under way: what the samples read so far added to each centre.
+struct Pass {
+    sums: Vec<[f64; 3]>,
+    counts: Vec<u32>,
+    /// Whether a sample read so far joined another centre than at the last iteration.
+    moved: bool,
+    /// The next sample to read.
+    next: usize,
+}
+
+/// The k-means in OKLab of the colours of some pictures, a few pixels or samples at a time.
 ///
 /// The samples are the covered pixels of every frame, in the order frame, row, column, one in
 /// `ceil(covered / 65 536)`. The centres start at the samples of ranks `floor((j + 1/2) * len /
@@ -243,8 +295,12 @@ const KMEANS_ITERATIONS: usize = 12;
 ///
 /// WHY: the first centres are spread over the lightness of the picture by a fixed rule, so there
 /// is no random start to seed; and a clustering that takes steps lets the engine give the thread
-/// back between two of them.
+/// back between two of them. A step may stop between any two pixels or samples: the counts and
+/// the sums are kept in the order they were taken, so the result does not depend on where the
+/// steps fell. The frames are not kept: every call is handed them, the same each time.
 pub(crate) struct KMeans {
+    n: u8,
+    reading: Reading,
     samples: Vec<[f32; 3]>,
     centres: Vec<[f32; 3]>,
     /// The centre each sample joined at the last iteration; meaningless before the first.
@@ -252,68 +308,159 @@ pub(crate) struct KMeans {
     iterations: usize,
     /// Whether the last iteration moved no sample from one centre to another.
     settled: bool,
+    pass: Option<Pass>,
 }
 
 impl KMeans {
-    /// The clustering of the covered pixels of `frames` into at most `n` groups, before any
-    /// iteration.
+    /// The clustering of the covered pixels of some frames into at most `n` groups, before any
+    /// pixel is read.
+    pub fn start(n: u8) -> Self {
+        Self {
+            n,
+            reading: Reading::Count {
+                at: Place::START,
+                total: 0,
+            },
+            samples: Vec::new(),
+            centres: Vec::new(),
+            groups: Vec::new(),
+            iterations: 0,
+            settled: false,
+            pass: None,
+        }
+    }
+
+    /// The clustering of the covered pixels of `frames` into at most `n` groups, read and
+    /// placed, before any iteration.
+    #[cfg(test)]
     pub fn new(frames: &[&Adjusted], n: u8) -> Self {
-        let covered = |alpha: f32| alpha >= COVERED;
-        let total: usize = frames
-            .iter()
-            .map(|frame| frame.alpha.iter().filter(|&&alpha| covered(alpha)).count())
-            .sum();
-        let stride = total.div_ceil(KMEANS_SAMPLES).max(1);
-        let mut samples = Vec::with_capacity(total.div_ceil(stride));
-        let mut seen = 0_usize;
-        for frame in frames {
-            for (&lab, &alpha) in frame.lab.iter().zip(&frame.alpha) {
-                if covered(alpha) {
-                    if seen.is_multiple_of(stride) {
-                        samples.push(lab);
-                    }
-                    seen += 1;
-                }
+        let mut kmeans = Self::start(n);
+        kmeans.read(frames, &mut Budget::unlimited());
+        kmeans
+    }
+
+    /// Reads `frames` (the same at every call) and iterates while `budget` allows; `true` once
+    /// the clustering is done.
+    pub fn run(&mut self, frames: &[&Adjusted], budget: &mut Budget) -> bool {
+        if !self.read(frames, budget) {
+            return false;
+        }
+        while !self.is_done() {
+            if !self.iterate_within(budget) {
+                return false;
             }
         }
+        true
+    }
 
+    /// Reads `frames` and places the first centres while `budget` allows; `true` once they are
+    /// placed.
+    fn read(&mut self, frames: &[&Adjusted], budget: &mut Budget) -> bool {
+        loop {
+            let reading = self.reading;
+            match reading {
+                Reading::Count { mut at, mut total } => {
+                    while let Some(alpha) = alpha_at(frames, &mut at) {
+                        if !budget.take(READ_CENTI) {
+                            self.reading = Reading::Count { at, total };
+                            return false;
+                        }
+                        total += usize::from(alpha >= COVERED);
+                        at.pixel += 1;
+                    }
+                    self.samples = Vec::with_capacity(total.min(KMEANS_SAMPLES));
+                    self.reading = Reading::Take {
+                        stride: total.div_ceil(KMEANS_SAMPLES).max(1),
+                        at: Place::START,
+                        seen: 0,
+                    };
+                }
+                Reading::Take {
+                    stride,
+                    mut at,
+                    mut seen,
+                } => {
+                    while let Some(alpha) = alpha_at(frames, &mut at) {
+                        if !budget.take(READ_CENTI) {
+                            self.reading = Reading::Take { stride, at, seen };
+                            return false;
+                        }
+                        if alpha >= COVERED {
+                            if seen.is_multiple_of(stride) {
+                                self.samples.push(frames[at.frame].lab[at.pixel]);
+                            }
+                            seen += 1;
+                        }
+                        at.pixel += 1;
+                    }
+                    self.reading = Reading::Place;
+                }
+                Reading::Place => {
+                    if !budget.take(place_centi(self.samples.len())) {
+                        return false;
+                    }
+                    self.place();
+                    self.reading = Reading::Done;
+                }
+                Reading::Done => return true,
+            }
+        }
+    }
+
+    /// Places the first centres among the samples, spread over their lightness.
+    fn place(&mut self) {
+        let samples = &self.samples;
         let wanted = if samples.is_empty() {
             0
         } else {
-            usize::from(n)
+            usize::from(self.n)
         };
         let mut by_lightness: Vec<usize> = (0..samples.len()).collect();
         by_lightness.sort_by(|&a, &b| samples[a][0].total_cmp(&samples[b][0]));
         // Integer arithmetic for `floor((j + 1/2) * len / wanted)`, below `len` for every `j`.
-        let centres = (0..wanted)
+        self.centres = (0..wanted)
             .map(|j| samples[by_lightness[(2 * j + 1) * samples.len() / (2 * wanted)]])
             .collect();
-        Self {
-            groups: vec![0; samples.len()],
-            samples,
-            centres,
-            iterations: 0,
-            settled: false,
-        }
+        self.groups = vec![0; samples.len()];
     }
 
-    /// Whether another iteration would change nothing: there is nothing to cluster, the last
-    /// one moved no sample, or the most iterations have been made.
+    /// Whether another iteration would change nothing: the frames are read, and there is
+    /// nothing to cluster, the last iteration moved no sample, or the most iterations have
+    /// been made.
     pub fn is_done(&self) -> bool {
-        self.settled || self.iterations >= KMEANS_ITERATIONS || self.centres.is_empty()
+        self.reading == Reading::Done
+            && (self.settled || self.iterations >= KMEANS_ITERATIONS || self.centres.is_empty())
     }
 
-    /// One iteration of Lloyd: every sample joins the nearest centre (the lowest on a tie), and
-    /// every centre that gained samples becomes their mean, summed in `f64` in sample order.
+    /// One iteration of Lloyd in one go (see `iterate_within`). The frames must be read.
+    #[cfg(test)]
     pub fn iterate(&mut self) {
+        debug_assert_eq!(self.reading, Reading::Done, "the frames are read first");
+        self.iterate_within(&mut Budget::unlimited());
+    }
+
+    /// Goes on with the iteration of Lloyd under way, or starts one, while `budget` allows;
+    /// `true` once it is over (or when the clustering is done). In an iteration every sample
+    /// joins the nearest centre (the lowest on a tie), and every centre that gained samples
+    /// becomes their mean, summed in `f64` in sample order.
+    fn iterate_within(&mut self, budget: &mut Budget) -> bool {
         if self.is_done() {
-            return;
+            return true;
         }
-        let mut sums = vec![[0.0_f64; 3]; self.centres.len()];
-        let mut counts = vec![0_u32; self.centres.len()];
-        // Every sample is placed at the first iteration.
-        let mut moved = self.iterations == 0;
-        for (&sample, group) in self.samples.iter().zip(&mut self.groups) {
+        let centres = self.centres.len();
+        let pass = self.pass.get_or_insert_with(|| Pass {
+            sums: vec![[0.0; 3]; centres],
+            counts: vec![0; centres],
+            // Every sample is placed at the first iteration.
+            moved: self.iterations == 0,
+            next: 0,
+        });
+        let price = SAMPLE_CENTI + centres as u64 * CENTRE_CENTI;
+        while pass.next < self.samples.len() {
+            if !budget.take(price) {
+                return false;
+            }
+            let sample = self.samples[pass.next];
             let mut best = (0, distance(sample, self.centres[0]));
             for (index, &centre) in self.centres.iter().enumerate().skip(1) {
                 let gap = distance(sample, centre);
@@ -323,25 +470,66 @@ impl KMeans {
             }
             // At most 255 centres, since `n` is a byte.
             let best = best.0 as u8;
-            moved |= *group != best;
+            let group = &mut self.groups[pass.next];
+            pass.moved |= *group != best;
             *group = best;
-            let sum = &mut sums[usize::from(best)];
+            let sum = &mut pass.sums[usize::from(best)];
             for (total, channel) in sum.iter_mut().zip(sample) {
                 *total += f64::from(channel);
             }
-            counts[usize::from(best)] += 1;
+            pass.counts[usize::from(best)] += 1;
+            pass.next += 1;
         }
+        if !budget.take(PHASE_CENTI) {
+            return false;
+        }
+        let Some(pass) = self.pass.take() else {
+            return true;
+        };
         self.iterations += 1;
-        if !moved {
+        if !pass.moved {
             // The centres are already the means of these very groups.
             self.settled = true;
-            return;
+            return true;
         }
-        for ((centre, sum), count) in self.centres.iter_mut().zip(sums).zip(counts) {
+        for ((centre, sum), count) in self.centres.iter_mut().zip(pass.sums).zip(pass.counts) {
             if count > 0 {
                 *centre = sum.map(|total| (total / f64::from(count)) as f32);
             }
         }
+        true
+    }
+
+    /// What is left of the clustering of `frames` frames of `frame_pixels` pixels each, in
+    /// centi, counting every iteration that may still come: an estimate, for the progress of
+    /// the engine.
+    pub fn left_centi(&self, frame_pixels: usize, frames: usize) -> u64 {
+        let pixels = frame_pixels as u64 * frames as u64;
+        let read =
+            |at: Place| (at.frame as u64 * frame_pixels as u64 + at.pixel as u64).min(pixels);
+        let (reading, samples) = match self.reading {
+            // Every pixel may be covered, up to the most the clustering takes.
+            Reading::Count { at, .. } => (2 * pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
+            Reading::Take { at, .. } => (pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
+            Reading::Place | Reading::Done => (0, self.samples.len() as u64),
+        };
+        let placing = if self.reading == Reading::Done {
+            0
+        } else {
+            place_centi(samples as usize)
+        };
+        let iterations = if self.is_done() {
+            0
+        } else {
+            (KMEANS_ITERATIONS - self.iterations.min(KMEANS_ITERATIONS)) as u64
+        };
+        let centres = if self.reading == Reading::Done {
+            self.centres.len()
+        } else {
+            usize::from(self.n)
+        };
+        let per_iteration = samples * (SAMPLE_CENTI + centres as u64 * CENTRE_CENTI) + PHASE_CENTI;
+        reading * READ_CENTI + placing + iterations * per_iteration + self.colours_centi()
     }
 
     /// The colours the centres stand for, as they are now: each in sRGB, the first of two equal
@@ -367,6 +555,32 @@ impl KMeans {
         });
         Colours::from_rgb(keyed.into_iter().map(|(_, colour)| colour).collect())
     }
+
+    /// What `colours` costs, in centi.
+    pub fn colours_centi(&self) -> u64 {
+        PHASE_CENTI + u64::from(self.n) * PHASE_CENTI
+    }
+}
+
+/// The coverage of the pixel at `at`, moved on to the next frame first when it is past the end
+/// of its frame; `None` past the last frame.
+fn alpha_at(frames: &[&Adjusted], at: &mut Place) -> Option<f32> {
+    loop {
+        let frame = frames.get(at.frame)?;
+        if let Some(&alpha) = frame.alpha.get(at.pixel) {
+            return Some(alpha);
+        }
+        *at = Place {
+            frame: at.frame + 1,
+            pixel: 0,
+        };
+    }
+}
+
+/// What placing the first centres among `samples` samples costs, in centi: a sort.
+fn place_centi(samples: usize) -> u64 {
+    let halvings = u64::from(usize::BITS - samples.leading_zeros());
+    PHASE_CENTI + samples as u64 * halvings * SORT_CENTI
 }
 
 /// The 64-bit FNV-1a hash of the colours, bytes in order, then their number.
@@ -842,5 +1056,32 @@ mod tests {
         // Nothing to cluster is done at once.
         assert!(KMeans::new(&[], 16).is_done());
         assert!(KMeans::new(&[&noise], 0).is_done());
+    }
+
+    #[test]
+    fn clustering_a_few_pixels_at_a_time_gives_the_same_colours() {
+        let mut faint = noise(700, 8);
+        for (pixel, alpha) in faint.alpha.iter_mut().enumerate() {
+            *alpha = if pixel % 3 == 0 { 0.2 } else { 1.0 };
+        }
+        let frames = [noise(1500, 5), faint, noise(900, 6)];
+        let refs: Vec<&Adjusted> = frames.iter().collect();
+        for n in [2, 16] {
+            let mut kmeans = KMeans::start(n);
+            let mut steps = 0;
+            while !kmeans.run(&refs, &mut Budget::of_units(1)) {
+                steps += 1;
+            }
+            assert!(
+                steps > 2 * 3100 / 7,
+                "the pixels and samples came a few at a time"
+            );
+            assert_eq!(kmeans.colours(), Colours::from_image(&refs, n));
+            // What is left of a clustering that is done is the making of its colours.
+            assert_eq!(kmeans.left_centi(3100, 1), kmeans.colours_centi());
+        }
+        // Before anything is read, every pixel is to be read twice and every iteration to come.
+        let fresh = KMeans::start(16);
+        assert!(fresh.left_centi(1000, 3) > 2 * 3000 * READ_CENTI);
     }
 }

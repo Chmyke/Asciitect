@@ -1,13 +1,18 @@
 //! ROLE: Turns decoded pictures into cells (a glyph, an ink colour, a background colour) on the
-//! font and at the cell size of a drawing. Pure: no file, no thread, no clock, no UI.
-//! INVARIANTS: The same inputs give the same output on x86_64 and on wasm32. Every float
-//! computation is made of `+`, `-`, `*`, `/` and `sqrt` only, which IEEE 754 defines exactly;
-//! powers and cube roots are written by hand in `math`. No hash table anywhere, so no iteration
-//! order depends on a random seed.
+//! font and at the cell size of a drawing. Pure: no file, no thread, no clock, no UI. The
+//! `Engine` computes a `Plan` step by step and ranks the candidates of every cell; `select`
+//! picks a shade per cell from them, cheaply, under the glyph choices, the variants and the
+//! replacement rules; `converted` turns the selections into grids and palette entries.
+//! INVARIANTS: The same inputs give the same output on x86_64 and on wasm32, whatever the pace
+//! of the steps. Every float computation is made of `+`, `-`, `*`, `/` and `sqrt` only, which
+//! IEEE 754 defines exactly; powers and cube roots are written by hand in `math`. No hash table
+//! anywhere, so no iteration order depends on a random seed.
 
 mod adjust;
+mod budget;
 mod colours;
 mod dither;
+mod engine;
 mod glyphs;
 mod math;
 mod methods;
@@ -21,6 +26,16 @@ mod settings;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
+pub use colours::Colours;
+#[cfg(any(test, feature = "testing"))]
+pub use engine::Starts;
+pub use engine::{ConvertError, Engine, Frames, Input, MAX_PIXELS, Plan, STEP_UNITS, Stepped};
+pub use glyphs::{BLOCK_CHARS, GlyphInfo};
+pub use output::{Converted, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
+pub use rank::Candidate;
 pub use sample::{Area, Source};
+pub use select::{
+    Choices, FAVOURITE_TOLERANCE, GlyphChoices, Ranked, Rule, Selection, Shade, select, with_rule,
+};
 pub use settings::{ColourSource, Locks, Method, Settings};

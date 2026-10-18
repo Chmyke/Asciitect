@@ -1,21 +1,22 @@
 //! ROLE: What only tests and the measurement probe use, in this crate, in its integration tests
-//! and in its examples: random numbers that never change, invented fonts and drawings, and the
-//! Shape ranking run over a whole picture, stage by stage, before the engine that runs it step by
-//! step exists.
+//! and in its examples: random numbers that never change, invented fonts, drawings and pictures,
+//! and the stages of the Shape ranking run over a whole picture one at a time, so that the probe
+//! can time each and set it against what the engine charges for it.
 //! INVARIANTS: Compiled for the tests of the crate and with the `testing` feature, which only the
 //! dev-dependencies turn on; a program never sees it. Everything here is deterministic: the same
 //! seed gives the same font, the same drawing and the same ranking.
 
 use asciitect_core::{Cell, CellGeometry, CellShape, ColorId, Font, Grid, Ink, Rgb};
 
-use crate::adjust::{Adjusted, adjust};
+use crate::adjust::{Adjusted, adjust, adjust_charged};
+use crate::budget::CENTI;
+use crate::colours::Colours;
 use crate::glyphs::GlyphTable;
+use crate::methods::edge_map_charged;
 use crate::preselect::{Effort, preselect};
 use crate::rank::{self, CellPixels, CellRank, rank_cell_shape};
-use crate::sample::{Area, Samples, Source, sample};
+use crate::sample::{Area, Samples, Source, sample, sample_charged};
 use crate::settings::Settings;
-
-pub use crate::colours::Colours;
 
 /// A linear congruential generator: the same seed, the same numbers, on every platform.
 pub struct Lcg(u64);
@@ -44,6 +45,52 @@ impl Lcg {
     /// A random byte.
     pub fn byte(&mut self) -> u8 {
         (self.next_u32() >> 24) as u8
+    }
+}
+
+/// A picture of `side` by `side` pixels that never changes: a diagonal gradient, forty discs,
+/// and noise that grows from left to right, so that smooth and rough cells are both there.
+pub fn synthetic_picture(side: u32) -> Source {
+    let mut rng = Lcg::new(2026);
+    let length = side as i32;
+    let discs: Vec<(i32, i32, i32, [u8; 3])> = (0..40)
+        .map(|_| {
+            (
+                rng.below(side) as i32,
+                rng.below(side) as i32,
+                20 + rng.below(120) as i32,
+                [rng.byte(), rng.byte(), rng.byte()],
+            )
+        })
+        .collect();
+    let last = (length - 1).max(1);
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..length {
+        for x in 0..length {
+            let along = (x + y) * 255 / (2 * last);
+            let mut colour = [along, 255 - along, x * 255 / last];
+            for &(cx, cy, radius, disc) in &discs {
+                let (dx, dy) = (x - cx, y - cy);
+                let squared = dx * dx + dy * dy;
+                if squared <= radius * radius {
+                    // Darker toward the rim.
+                    let lit = 256 - squared * 128 / (radius * radius);
+                    colour = disc.map(|c| i32::from(c) * lit / 256);
+                    break;
+                }
+            }
+            let amount = 4 + x * 28 / last;
+            for channel in colour {
+                let noise = rng.below(2 * amount as u32 + 1) as i32 - amount;
+                rgba.push((channel + noise).clamp(0, 255) as u8);
+            }
+            rgba.push(255);
+        }
+    }
+    Source {
+        width: side,
+        height: side,
+        rgba: rgba.into(),
     }
 }
 
@@ -155,9 +202,50 @@ impl Stages {
         Sampled(sample(source, area, self.cols, self.rows, cell_w, cell_h))
     }
 
+    /// Stage E1, and the units the engine charges for it.
+    pub fn sample_charged(&self, source: &Source) -> (Sampled, u64) {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: source.width,
+            height: source.height,
+        };
+        let (samples, centi) = sample_charged(source, area, self.cols, self.rows, cell_w, cell_h);
+        (Sampled(samples), centi.div_ceil(CENTI))
+    }
+
+    /// Stage E1 with `source` stretched over the whole drawing, whatever its size, and the
+    /// units the engine charges for it.
+    pub fn sample_stretched_charged(&self, source: &Source) -> (Sampled, u64) {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: self.cols * cell_w,
+            height: self.rows * cell_h,
+        };
+        let (samples, centi) = sample_charged(source, area, self.cols, self.rows, cell_w, cell_h);
+        (Sampled(samples), centi.div_ceil(CENTI))
+    }
+
     /// Stage E2, with the neutral image settings.
     pub fn adjust(&self, sampled: &Sampled) -> Picture {
         Picture(adjust(&sampled.0, &Settings::default()))
+    }
+
+    /// Stage E2 with the image settings of `settings`, and the units the engine charges for it.
+    pub fn adjust_charged(&self, sampled: &Sampled, settings: &Settings) -> (Picture, u64) {
+        let (adjusted, centi) = adjust_charged(&sampled.0, settings);
+        (Picture(adjusted), centi.div_ceil(CENTI))
+    }
+
+    /// The edge map of a picture, and the units the engine charges for it: the strength of the
+    /// edges, added up.
+    pub fn edge_map_charged(&self, picture: &Picture) -> (f32, u64) {
+        let (cell_w, cell_h) = self.table.cell_size();
+        let (map, centi) = edge_map_charged(&picture.0, self.cols * cell_w, self.rows * cell_h);
+        (map.iter().sum(), centi.div_ceil(CENTI))
     }
 
     /// Reading every cell of the picture, nothing more: the cells the picture covers.
@@ -272,8 +360,14 @@ impl Stages {
 /// The colours `Colours::from_image` draws from pictures adjusted with the neutral image
 /// settings: at most `n`, sorted by lightness.
 pub fn colours_from_image(pictures: &[&Picture], n: u8) -> Colours {
+    colours_from_image_charged(pictures, n).0
+}
+
+/// `colours_from_image`, and the units the engine charges for it.
+pub fn colours_from_image_charged(pictures: &[&Picture], n: u8) -> (Colours, u64) {
     let frames: Vec<&Adjusted> = pictures.iter().map(|picture| &picture.0).collect();
-    Colours::from_image(&frames, n)
+    let (colours, centi) = Colours::from_image_charged(&frames, n);
+    (colours, centi.div_ceil(CENTI))
 }
 
 /// The units the engine charges for a cell: `rank::cell_units`.

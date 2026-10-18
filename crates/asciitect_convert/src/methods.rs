@@ -11,21 +11,71 @@
 //! the lightness of a cell through `CellPixels::mean`, so it follows the dither of the cell as
 //! Shape and Blocks do; Edges does not.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that builds these rankings comes in the next task of the plan"
-    )
-)]
-
 use crate::adjust::Adjusted;
+use crate::budget::Budget;
 use crate::colours::Colours;
 use crate::glyphs::GlyphTable;
 use crate::rank::{Candidate, CellPixels, CellRank, Scored, TOP, keep, rank_cell_shape, settled};
 
 /// The gradient of lightness, per pixel, that counts as a full edge.
 const FULL_EDGE: f32 = 0.25;
+
+// The prices of ranking a cell with Density or Edges, in hundredths of a work unit, fitted by
+// the probe (`examples/probe.rs`; the plan, "État", has the measures).
+/// Reading a cell, for each of its pixels.
+const PIXEL_CENTI: u64 = 70;
+/// Searching the palette for the colours nearest to the cell, for each colour of the palette.
+const SCAN_CENTI: u64 = 17;
+/// Ranking a cell with Density, besides reading it and searching the palette: its ramp.
+const DENSITY_CELL_CENTI: u64 = 12_000;
+/// Ranking a cell with Edges, besides its pixels, its palette and its glyphs.
+const EDGES_CELL_CENTI: u64 = 500;
+/// Taking the edges of a cell from the map, for each of its pixels.
+const EDGES_PIXEL_CENTI: u64 = 55;
+/// Ranking one glyph with Edges, besides its lit pixels.
+const EDGES_GLYPH_CENTI: u64 = 180;
+/// Ranking one glyph with Edges, for each pixel it lights.
+const EDGES_LIT_CENTI: u64 = 5;
+
+/// The units the engine charges for ranking one cell of `pixels` pixels with Density, in a
+/// palette of `colours` colours.
+pub(crate) fn density_units(pixels: u32, colours: usize) -> u64 {
+    (DENSITY_CELL_CENTI + u64::from(pixels) * PIXEL_CENTI + colours as u64 * SCAN_CENTI)
+        .div_ceil(100)
+}
+
+/// Whether a cell of these `edges` has an edge strong enough to draw at `threshold` (0 to 100,
+/// more is taken as 100): its strongest edge reaches `threshold / 100`. A cell without one is
+/// the flat of the darkest colour, alone, and its glyphs are not ranked.
+pub(crate) fn has_an_edge(edges: &[f32], threshold: u8) -> bool {
+    let strongest = edges.iter().copied().fold(0.0_f32, f32::max);
+    strongest >= f32::from(threshold.min(100)) / 100.0
+}
+
+/// What reading a cell of `pixels` pixels for Edges costs, in hundredths of a unit: its pixels
+/// and its edges.
+fn edges_read_centi(pixels: u32) -> u64 {
+    EDGES_CELL_CENTI + u64::from(pixels) * (PIXEL_CENTI + EDGES_PIXEL_CENTI)
+}
+
+/// The units the engine charges for a cell of `pixels` pixels that Edges finds without an edge
+/// to draw (`has_an_edge`): it is read and its edges are taken, nothing more.
+pub(crate) fn edgeless_units(pixels: u32) -> u64 {
+    edges_read_centi(pixels).div_ceil(100)
+}
+
+/// The units the engine charges for ranking one cell of `pixels` pixels with Edges among
+/// `glyphs` glyphs that light `lit` pixels in all, in a palette of `colours` colours.
+///
+/// WHY: the cost of a glyph is a pass over its lit pixels, so a font of heavy glyphs costs more
+/// than one of light ones; the engine knows the ink of the glyphs it lists and passes it.
+pub(crate) fn edges_units(pixels: u32, glyphs: usize, lit: u64, colours: usize) -> u64 {
+    (edges_read_centi(pixels)
+        + colours as u64 * SCAN_CENTI
+        + glyphs as u64 * EDGES_GLYPH_CENTI
+        + lit * EDGES_LIT_CENTI)
+        .div_ceil(100)
+}
 
 /// A ranking with the candidates of `top`, best first, and the fallback flat `flat`.
 fn ranking(top: Vec<Scored>, flat: u16) -> CellRank {
@@ -198,7 +248,16 @@ pub(crate) fn rank_cell_density(
     ranking(top, flat)
 }
 
-/// The strength of the edges of a picture of `width` by `height` pixels, from 0 to 1, row by row.
+// The prices of the edge map, in hundredths of a work unit, fitted by the probe
+// (`examples/probe.rs`; the plan, "État", has the measures).
+/// A pixel of the edge map the picture does not cover.
+const EDGE_BARE_CENTI: u64 = 10;
+/// A covered pixel of the edge map: the gradient of the nine pixels around it.
+const EDGE_PIXEL_CENTI: u64 = 95;
+
+/// The map of the edges of an adjusted picture of `width` by `height` pixels, under way: the
+/// strength of the edge at each pixel, from 0 to 1, in row order, as many pixels at a time as a
+/// budget allows.
 ///
 /// It is the Sobel gradient of the lightness, taken per pixel (the kernel over 8, so a slope of
 /// 0.1 a pixel reads 0.1), over a quarter, held to 1. The edges of the picture repeat their
@@ -206,41 +265,108 @@ pub(crate) fn rank_cell_density(
 /// if it were of the lightness of the pixel that looks at it.
 ///
 /// WHY: with the bare border of a picture that does not fill the drawing read as black, the
-/// whole outline of the picture would be an edge.
-pub(crate) fn edge_map(adjusted: &Adjusted, width: u32, height: u32) -> Vec<f32> {
-    let (width, height) = (width as usize, height as usize);
-    debug_assert_eq!(adjusted.lab.len(), width * height, "one colour a pixel");
-    debug_assert_eq!(adjusted.alpha.len(), width * height, "one coverage a pixel");
-    let mut edges = vec![0.0_f32; width * height];
-    for y in 0..height {
-        let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
-        for x in 0..width {
-            let i = y * width + x;
-            if adjusted.alpha[i] == 0.0 {
-                continue;
-            }
-            let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
-            let centre = adjusted.lab[i][0];
-            // The lightness of the nine pixels around, rows from the top.
-            let around = rows.map(|row| {
-                columns.map(|column| {
-                    let j = row * width + column;
-                    if adjusted.alpha[j] == 0.0 {
-                        centre
-                    } else {
-                        adjusted.lab[j][0]
-                    }
-                })
-            });
-            let across = (around[0][2] + 2.0 * around[1][2] + around[2][2])
-                - (around[0][0] + 2.0 * around[1][0] + around[2][0]);
-            let down = (around[2][0] + 2.0 * around[2][1] + around[2][2])
-                - (around[0][0] + 2.0 * around[0][1] + around[0][2]);
-            let gradient = (across * across + down * down).sqrt() / 8.0;
-            edges[i] = (gradient / FULL_EDGE).clamp(0.0, 1.0);
+/// whole outline of the picture would be an edge. Each pixel reads only the adjusted picture,
+/// so the map does not depend on how many pixels a step maps.
+pub(crate) struct EdgeMapper {
+    width: usize,
+    height: usize,
+    edges: Vec<f32>,
+}
+
+impl EdgeMapper {
+    /// The map of a picture of `width` by `height` pixels, before any pixel is mapped.
+    pub fn new(width: u32, height: u32) -> Self {
+        let (width, height) = (width as usize, height as usize);
+        Self {
+            width,
+            height,
+            edges: Vec::with_capacity(width * height),
         }
     }
-    edges
+
+    /// Maps the next pixels of `adjusted` (always the same picture) while `budget` allows;
+    /// `true` once every pixel is mapped.
+    pub fn run(&mut self, adjusted: &Adjusted, budget: &mut Budget) -> bool {
+        let (width, height) = (self.width, self.height);
+        debug_assert_eq!(adjusted.lab.len(), width * height, "one colour a pixel");
+        debug_assert_eq!(adjusted.alpha.len(), width * height, "one coverage a pixel");
+        while self.edges.len() < width * height {
+            let i = self.edges.len();
+            let covered = adjusted.alpha[i] != 0.0;
+            if !budget.take(if covered {
+                EDGE_PIXEL_CENTI
+            } else {
+                EDGE_BARE_CENTI
+            }) {
+                return false;
+            }
+            let edge = if covered {
+                edge_at(adjusted, width, height, i % width, i / width)
+            } else {
+                0.0
+            };
+            self.edges.push(edge);
+        }
+        true
+    }
+
+    /// What is left to map, in centi, counting every pixel left as covered.
+    pub fn left_centi(&self) -> u64 {
+        (self.width * self.height - self.edges.len()) as u64 * EDGE_PIXEL_CENTI
+    }
+
+    /// The map, once `run` has said every pixel is there.
+    pub fn finish(self) -> Vec<f32> {
+        debug_assert_eq!(self.edges.len(), self.width * self.height);
+        self.edges
+    }
+}
+
+/// What mapping the edges of a picture of `pixels` pixels costs, in centi, counting every pixel
+/// as covered: an estimate, for the progress of the engine.
+pub(crate) fn mapping_estimate(pixels: usize) -> u64 {
+    pixels as u64 * EDGE_PIXEL_CENTI
+}
+
+/// The strength of the edge at covered pixel (`x`, `y`) of `adjusted`, `width` by `height`.
+fn edge_at(adjusted: &Adjusted, width: usize, height: usize, x: usize, y: usize) -> f32 {
+    let i = y * width + x;
+    let rows = [y.saturating_sub(1), y, (y + 1).min(height - 1)];
+    let columns = [x.saturating_sub(1), x, (x + 1).min(width - 1)];
+    let centre = adjusted.lab[i][0];
+    // The lightness of the nine pixels around, rows from the top.
+    let around = rows.map(|row| {
+        columns.map(|column| {
+            let j = row * width + column;
+            if adjusted.alpha[j] == 0.0 {
+                centre
+            } else {
+                adjusted.lab[j][0]
+            }
+        })
+    });
+    let across = (around[0][2] + 2.0 * around[1][2] + around[2][2])
+        - (around[0][0] + 2.0 * around[1][0] + around[2][0]);
+    let down = (around[2][0] + 2.0 * around[2][1] + around[2][2])
+        - (around[0][0] + 2.0 * around[0][1] + around[0][2]);
+    let gradient = (across * across + down * down).sqrt() / 8.0;
+    (gradient / FULL_EDGE).clamp(0.0, 1.0)
+}
+
+/// The edge map of `adjusted`, a picture of `width` by `height` pixels, in one go (see
+/// `EdgeMapper`).
+#[cfg(test)]
+pub(crate) fn edge_map(adjusted: &Adjusted, width: u32, height: u32) -> Vec<f32> {
+    edge_map_charged(adjusted, width, height).0
+}
+
+/// `edge_map`, and what the engine charges for it, in centi.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn edge_map_charged(adjusted: &Adjusted, width: u32, height: u32) -> (Vec<f32>, u64) {
+    let mut budget = Budget::unlimited();
+    let mut mapper = EdgeMapper::new(width, height);
+    mapper.run(adjusted, &mut budget);
+    (mapper.finish(), budget.spent())
 }
 
 /// The part of `map` that is cell (`x`, `y`) of a drawing `cols` cells wide, of cells `cell_w` by
@@ -330,8 +456,7 @@ pub(crate) fn rank_cell_edges(
         },
     );
 
-    let strongest = edges.iter().copied().fold(0.0_f32, f32::max);
-    if strongest < f32::from(threshold.min(100)) / 100.0 {
+    if !has_an_edge(edges, threshold) {
         return ranking(top, ground);
     }
     // The mean of the cell weighted by the edges; the plain mean where there is no edge at all

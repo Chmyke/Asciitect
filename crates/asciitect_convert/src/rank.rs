@@ -11,14 +11,6 @@
 //! draw the cell better. The dither of a cell is an offset to its mean (`with_offset`): a cell
 //! with an offset ranks, up to rounding, as the cell whose every pixel is that much lighter.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that builds and reads the ranking comes in the next task of the plan"
-    )
-)]
-
 use std::array::from_fn;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -799,6 +791,33 @@ pub(crate) fn cell_units(pixels: u32, glyphs: usize, exact: usize, colours: usiz
         centi += exact * KEPT_GLYPH_CENTI + glyphs * (SCORE_CENTI + words * SCORE_WORD_CENTI);
     }
     centi.div_ceil(100)
+}
+
+/// The units a worker charges for ranking one cell of `pixels` pixels with the Shape ranking
+/// (Shape, or Blocks), among `glyphs` glyphs of which the preselection keeps `keep` (`None`:
+/// no preselection, every glyph ranked exactly), with `favourites` favourites ranked exactly
+/// besides, in a palette of `colours` colours.
+pub(crate) fn shape_units(
+    pixels: u32,
+    glyphs: usize,
+    keep: Option<usize>,
+    favourites: usize,
+    colours: usize,
+) -> u64 {
+    let exact = keep.map_or(glyphs, |keep| keep.min(glyphs));
+    let favourites = favourites as u64 * (GLYPH_CENTI + u64::from(pixels) * GLYPH_PIXEL_CENTI);
+    cell_units(pixels, glyphs, exact, colours) + favourites.div_ceil(100)
+}
+
+/// Reading a cell the picture leaves empty, for each of its pixels, in hundredths of a unit: as
+/// much as reading any cell (the probe measures 0.7 a pixel), since it is read before its
+/// coverage is known.
+const EMPTY_PIXEL_CENTI: u64 = 70;
+
+/// The units a worker charges for a cell of `pixels` pixels that turns out empty: it is read,
+/// found too little covered, and not ranked.
+pub(crate) fn empty_cell_units(pixels: u32) -> u64 {
+    (u64::from(pixels) * EMPTY_PIXEL_CENTI).div_ceil(100).max(1)
 }
 
 /// The cost of drawing `cell` with `mask` (lit pixels, row by row) in ink `fg` on background

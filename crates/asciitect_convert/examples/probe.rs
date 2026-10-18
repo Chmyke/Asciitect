@@ -1,6 +1,7 @@
 //! ROLE: The measurement probe of the conversion engine: it times, in release, each stage of the
-//! Shape pipeline on a synthetic picture, and prints the numbers that decide `PREVIEW_GLYPHS`,
-//! `FULL_GLYPHS` and the cost units of `cell_units`.
+//! pipeline on a synthetic picture, and whole conversions through the `Engine`, and prints the
+//! numbers that decide `PREVIEW_GLYPHS`, `FULL_GLYPHS` and the prices of every stage in work
+//! units, each set against what the engine charges.
 //! INVARIANTS: The picture is the same on every run (a fixed seed, integer arithmetic only), and
 //! each figure is the median of five passes, in milliseconds, after one pass that is not counted.
 //! Run it in release: `cargo run --release -p asciitect_convert --example probe`. On a machine
@@ -13,8 +14,13 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use asciitect_convert::testing::{Colours, Lcg, Stages, cell_units, colours_from_image};
-use asciitect_convert::{FULL_GLYPHS, PREVIEW_GLYPHS, Source};
+use asciitect_convert::testing::{
+    Lcg, Stages, cell_units, colours_from_image_charged, synthetic_picture,
+};
+use asciitect_convert::{
+    Area, ColourSource, Colours, Effort, Engine, FULL_GLYPHS, Frames, GlyphChoices, Input, Method,
+    PREVIEW_GLYPHS, Plan, Settings, Source,
+};
 use asciitect_core::{CellShape, Font, Rgb};
 
 /// Passes of each measure; the median is printed.
@@ -25,51 +31,6 @@ const SIDE: u32 = 960;
 const TEXTURE: u8 = 50;
 /// Milliseconds in a million units, the calibration the plan asks for.
 const MS_PER_MILLION_UNITS: f64 = 8.5;
-
-/// A deterministic picture: a diagonal gradient, forty discs, and noise that grows from left to
-/// right, so that smooth and rough cells are both there.
-fn synthetic_picture() -> Source {
-    let mut rng = Lcg::new(2026);
-    let side = SIDE as i32;
-    let discs: Vec<(i32, i32, i32, [u8; 3])> = (0..40)
-        .map(|_| {
-            (
-                rng.below(SIDE) as i32,
-                rng.below(SIDE) as i32,
-                20 + rng.below(120) as i32,
-                [rng.byte(), rng.byte(), rng.byte()],
-            )
-        })
-        .collect();
-    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..side {
-        for x in 0..side {
-            let along = (x + y) * 255 / (2 * (side - 1));
-            let mut colour = [along, 255 - along, x * 255 / (side - 1)];
-            for &(cx, cy, radius, disc) in &discs {
-                let (dx, dy) = (x - cx, y - cy);
-                let squared = dx * dx + dy * dy;
-                if squared <= radius * radius {
-                    // Darker toward the rim.
-                    let lit = 256 - squared * 128 / (radius * radius);
-                    colour = disc.map(|c| i32::from(c) * lit / 256);
-                    break;
-                }
-            }
-            let amount = 4 + x * 28 / (side - 1);
-            for channel in colour {
-                let noise = rng.below(2 * amount as u32 + 1) as i32 - amount;
-                rgba.push((channel + noise).clamp(0, 255) as u8);
-            }
-            rgba.push(255);
-        }
-    }
-    Source {
-        width: SIDE,
-        height: SIDE,
-        rgba: rgba.into(),
-    }
-}
 
 /// The 16 colours of the EGA palette: a small palette of a drawing.
 fn small_palette() -> Vec<Rgb> {
@@ -134,12 +95,25 @@ fn predicted_ms(stages: &Stages, glyphs: usize, exact: usize, colours: usize) ->
     units as f64 / 1_000_000.0 * MS_PER_MILLION_UNITS
 }
 
+/// Milliseconds that `units` work units last at the calibrated rate.
+fn units_ms(units: u64) -> f64 {
+    units as f64 / 1_000_000.0 * MS_PER_MILLION_UNITS
+}
+
 /// The measures that calibrate the units, as `(measured ms, predicted ms)`.
 struct Calibration(Vec<(String, f64, f64)>);
 
 impl Calibration {
     fn add(&mut self, label: String, measured: f64, predicted: f64) {
         self.0.push((label, measured, predicted));
+    }
+
+    /// Prints a stage that the engine charges `units` for and that took `measured` ms, and
+    /// keeps it for the report.
+    fn stage(&mut self, label: &str, measured: f64, units: u64) {
+        let predicted = units_ms(units);
+        println!("{label:38} {measured:10.2} {predicted:12.2}");
+        self.add(label.to_string(), measured, predicted);
     }
 
     /// Prints the ratios of predicted to measured time, and whether all are within 30 %.
@@ -163,7 +137,7 @@ impl Calibration {
 }
 
 fn main() {
-    let source = synthetic_picture();
+    let source = synthetic_picture(SIDE);
     let small = Colours::drawing(&small_palette());
     let small_len = small.len();
     let mut calibration = Calibration(Vec::new());
@@ -182,21 +156,63 @@ fn main() {
     );
     println!("PREVIEW_GLYPHS {PREVIEW_GLYPHS}, FULL_GLYPHS {FULL_GLYPHS:?}");
     println!();
-    println!("stage                                         ms");
-    println!(
-        "sampling                              {:10.2}",
-        median_ms(|| stages.sample(&source))
+    println!("stage                                  measured ms  predicted ms");
+    calibration.stage(
+        "sampling 1:1",
+        median_ms(|| stages.sample_charged(&source)),
+        stages.sample_charged(&source).1,
     );
-    println!(
-        "image settings (neutral)              {:10.2}",
-        median_ms(|| stages.adjust(&sampled))
+    // Twice the size of the drawing on each side: four source pixels or more a drawing pixel.
+    let large = synthetic_picture(2 * SIDE);
+    calibration.stage(
+        "sampling 2:1",
+        median_ms(|| stages.sample_stretched_charged(&large)),
+        stages.sample_stretched_charged(&large).1,
     );
-    for colours in [16, 64] {
-        println!(
-            "k-means {colours:2}                            {:10.2}",
-            median_ms(|| colours_from_image(&[&picture], colours))
+    let neutral = Settings::default();
+    for (label, settings) in [
+        ("image settings, neutral", neutral),
+        (
+            "image settings, brightness, contrast",
+            Settings {
+                brightness: 20,
+                contrast: 30,
+                ..neutral
+            },
+        ),
+        (
+            "image settings, gamma",
+            Settings {
+                gamma: 14,
+                ..neutral
+            },
+        ),
+        (
+            "image settings, sharpen",
+            Settings {
+                sharpen: 50,
+                ..neutral
+            },
+        ),
+    ] {
+        calibration.stage(
+            label,
+            median_ms(|| stages.adjust_charged(&sampled, &settings)),
+            stages.adjust_charged(&sampled, &settings).1,
         );
     }
+    for colours in [16, 64] {
+        calibration.stage(
+            &format!("k-means {colours}"),
+            median_ms(|| colours_from_image_charged(&[&picture], colours)),
+            colours_from_image_charged(&[&picture], colours).1,
+        );
+    }
+    calibration.stage(
+        "edge map",
+        median_ms(|| stages.edge_map_charged(&picture)),
+        stages.edge_map_charged(&picture).1,
+    );
     println!(
         "reading the cells                     {:10.2}",
         median_ms(|| stages.read_cells(&picture))
@@ -308,5 +324,147 @@ fn main() {
         );
     }
     println!();
+
+    engine_measures(&source, &font, &mut calibration);
+    println!();
     calibration.report();
+}
+
+/// The input of the probe for the `Engine`: the picture 1:1 over 120 by 60 cells of `font`,
+/// with the 16 colours of EGA as the palette of the drawing.
+fn engine_input(source: &Source, font: &Font) -> Input {
+    Input {
+        frames: vec![source.clone()],
+        area: Area {
+            x: 0,
+            y: 0,
+            width: source.width,
+            height: source.height,
+        },
+        cols: SIDE / font.cell_w(),
+        rows: SIDE / font.cell_h(),
+        font: font.clone(),
+        shape: CellShape::Native,
+        palette: small_palette(),
+    }
+}
+
+fn engine_plan(settings: Settings, effort: Effort) -> Plan {
+    Plan {
+        settings,
+        glyphs: GlyphChoices::default(),
+        effort,
+        frames: Frames::All,
+    }
+}
+
+/// Steps `engine` to the end of its plan; the units it charged.
+fn run_engine(engine: &mut Engine) -> u64 {
+    let mut units = 0;
+    loop {
+        let stepped = engine.step();
+        units += stepped.cost;
+        if stepped.done {
+            return units;
+        }
+    }
+}
+
+/// Whole conversions through the `Engine`, from `Engine::new` to the last step, and rankings
+/// alone (a setting that only the ranking reads, moved back and forth), each set against the
+/// units the steps charged.
+fn engine_measures(source: &Source, font: &Font, calibration: &mut Calibration) {
+    println!("engine, 120x60 cells                   measured ms  predicted ms   steps");
+    for (label, effort) in [
+        ("conversion, Full", Effort::Full),
+        ("conversion, Preview", Effort::Preview),
+    ] {
+        let plan = engine_plan(Settings::default(), effort);
+        let mut units = 0;
+        let mut steps = 0;
+        let measured = median_ms(|| {
+            let mut engine = Engine::new(engine_input(source, font)).expect("the input converts");
+            engine.set(&plan);
+            units = run_engine(&mut engine);
+            steps = engine.progress().0;
+            units
+        });
+        let predicted = units_ms(units);
+        println!("{label:38} {measured:10.2} {predicted:12.2} {steps:7}");
+        calibration.add(format!("engine {label}"), measured, predicted);
+    }
+    for (label, method, effort, threshold) in [
+        ("ranking alone, Shape Full", Method::Shape, Effort::Full, 30),
+        (
+            "ranking alone, Shape Preview",
+            Method::Shape,
+            Effort::Preview,
+            30,
+        ),
+        ("ranking alone, Blocks", Method::Blocks, Effort::Full, 30),
+        ("ranking alone, Density", Method::Density, Effort::Full, 30),
+        ("ranking alone, Edges", Method::Edges, Effort::Full, 30),
+        (
+            "ranking alone, Edges, every cell",
+            Method::Edges,
+            Effort::Full,
+            0,
+        ),
+    ] {
+        let settings = Settings {
+            method,
+            colours: ColourSource::Drawing,
+            edge_threshold: threshold,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(engine_input(source, font)).expect("the input converts");
+        engine.set(&engine_plan(settings, effort));
+        run_engine(&mut engine);
+        // A setting only the ranking of the method reads, moved each pass.
+        let mut pass = 0_u8;
+        let mut units = 0;
+        let measured = median_ms(|| {
+            pass = pass.wrapping_add(1);
+            let moved = match method {
+                Method::Edges => Settings {
+                    edge_threshold: threshold + pass % 2,
+                    ..settings
+                },
+                _ => Settings {
+                    dither: pass % 2,
+                    ..settings
+                },
+            };
+            engine.set(&engine_plan(moved, effort));
+            units = run_engine(&mut engine);
+            units
+        });
+        calibration.stage(label, measured, units);
+    }
+    // Edges ranks every glyph of a cell with an edge: fonts of other sizes and inks.
+    for name in ["CGA Thin 8×8", "Spleen 12×24"] {
+        let font = font_named(name);
+        let settings = Settings {
+            method: Method::Edges,
+            colours: ColourSource::Drawing,
+            edge_threshold: 0,
+            ..Settings::default()
+        };
+        let mut engine = Engine::new(engine_input(source, &font)).expect("the input converts");
+        engine.set(&engine_plan(settings, Effort::Full));
+        run_engine(&mut engine);
+        let mut pass = 0_u8;
+        let mut units = 0;
+        let measured = median_ms(|| {
+            pass = pass.wrapping_add(1);
+            let moved = Settings {
+                edge_threshold: pass % 2,
+                ..settings
+            };
+            engine.set(&engine_plan(moved, Effort::Full));
+            units = run_engine(&mut engine);
+            units
+        });
+        calibration.stage(&format!("Edges, every cell, {name}"), measured, units);
+    }
 }

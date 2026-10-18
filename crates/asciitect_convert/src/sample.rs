@@ -1,23 +1,17 @@
 //! ROLE: Samples a decoded picture over the pixel grid of a drawing: one straight linear-light
-//! colour and one coverage per drawing pixel.
+//! colour and one coverage per drawing pixel, a few pixels at a time if need be.
 //! INVARIANTS: Every drawing pixel is the exact box average of the source pixels it covers,
-//! weighted by integer overlaps, so the result depends on nothing but the inputs. Colours are
-//! averaged in linear light and weighted by alpha, so a transparent pixel never tints its
-//! neighbours. A pixel the picture does not cover has coverage 0 and the colour black. A source
-//! whose buffer is shorter than `width * height * 4` bytes is read as empty. The caller keeps the
-//! drawing to a size it can hold in memory (at most `MAX_CANVAS` cells a side).
-
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine stages that read the samples come in the next tasks of the plan"
-    )
-)]
+//! weighted by integer overlaps, so the result depends on nothing but the inputs, and not on how
+//! many pixels each step samples. Colours are averaged in linear light and weighted by alpha, so
+//! a transparent pixel never tints its neighbours. A pixel the picture does not cover has
+//! coverage 0 and the colour black. A source whose buffer is shorter than `width * height * 4`
+//! bytes is read as empty. The caller keeps the drawing to a size it can hold in memory (the
+//! engine refuses one of more than `MAX_PIXELS` pixels).
 
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::budget::Budget;
 use crate::math::srgb_to_linear_table;
 
 /// A decoded picture: `width * height` RGBA pixels, 8 bits per channel, top row first.
@@ -59,6 +53,17 @@ pub(crate) struct Samples {
     /// Coverage per drawing pixel, from 0 (nothing of the picture) to 1.
     pub alpha: Vec<f32>,
 }
+
+// The prices of the sampling, in hundredths of a work unit, fitted by the probe
+// (`examples/probe.rs`; the plan, "État", has the measures).
+/// Setting the sampling up, for each row and each column of the drawing.
+const AXIS_CENTI: u64 = 10;
+/// A drawing pixel the picture does not reach.
+const BARE_CENTI: u64 = 10;
+/// A drawing pixel the picture reaches, besides the source pixels it reads.
+const PIXEL_CENTI: u64 = 150;
+/// Each source pixel a drawing pixel reads.
+const TAP_CENTI: u64 = 19;
 
 /// A source row or column that a drawing row or column covers, and by how much.
 struct Tap {
@@ -111,14 +116,214 @@ impl Axis {
     }
 }
 
-/// Resamples `source` stretched over `area` onto a drawing of `cols` by `rows` cells of
-/// `cell_w` by `cell_h` pixels.
+/// The sampling of one source, under way: the drawing pixels are sampled in row order, as many
+/// at a time as a budget allows.
 ///
 /// The colour of a pixel is `sum(w * a * linear) / sum(w * a)` over the source pixels it
 /// covers, with weights `w` along both axes multiplied and alpha `a` in `0..=255`; its coverage
 /// is `sum(w * a) / (255 * sum(w))`, where `sum(w)` is the whole footprint of a pixel. The
 /// colour sums are `f64`, added rows top to bottom then columns left to right: a fixed order, so
 /// the result is the same on every platform.
+pub(crate) struct Sampler {
+    source: Source,
+    across: Axis,
+    down: Axis,
+    /// The whole footprint of a drawing pixel: the weights of a covered pixel sum to the source
+    /// size on each axis.
+    footprint: u64,
+    /// The drawing, in pixels.
+    width: usize,
+    height: usize,
+    /// The source pixels the whole drawing reads, and those read so far.
+    taps_total: u64,
+    taps_done: u64,
+    /// The pixels sampled so far, in row order.
+    samples: Samples,
+}
+
+impl Sampler {
+    /// What `new` costs for a drawing of `width` by `height` pixels, in centi.
+    pub fn setup_centi(width: usize, height: usize) -> u64 {
+        (width as u64 + height as u64 + 1) * AXIS_CENTI
+    }
+
+    /// The sampling of `source` stretched over `area` onto a drawing of `cols` by `rows` cells
+    /// of `cell_w` by `cell_h` pixels, before any pixel is sampled.
+    pub fn new(
+        source: &Source,
+        area: Area,
+        cols: u32,
+        rows: u32,
+        cell_w: u32,
+        cell_h: u32,
+    ) -> Self {
+        let width = cols as usize * cell_w as usize;
+        let height = rows as usize * cell_h as usize;
+        let pixels = u128::from(source.width) * u128::from(source.height);
+        let readable = pixels > 0 && (source.rgba.len() as u128) >= pixels * 4;
+        // An unreadable source covers nothing: its axes have no tap.
+        let extent = |extent: u32| if readable { extent } else { 0 };
+        let across = Axis::new(area.x, extent(area.width), source.width, width);
+        let down = Axis::new(area.y, extent(area.height), source.height, height);
+        let taps_total = across.taps.len() as u64 * down.taps.len() as u64;
+        Self {
+            source: source.clone(),
+            across,
+            down,
+            footprint: u64::from(source.width) * u64::from(source.height),
+            width,
+            height,
+            taps_total,
+            taps_done: 0,
+            samples: Samples {
+                cols,
+                rows,
+                cell_w,
+                cell_h,
+                linear: Vec::with_capacity(width * height),
+                alpha: Vec::with_capacity(width * height),
+            },
+        }
+    }
+
+    /// Samples the next pixels, in row order, while `budget` allows; `true` once every pixel
+    /// is sampled.
+    pub fn run(&mut self, budget: &mut Budget) -> bool {
+        // Fetched once: the loop reads it for every channel of every tap.
+        let to_linear = srgb_to_linear_table();
+        // The buffer holds `width * height * 4` bytes when there is a tap, so a row is far
+        // smaller than the address space.
+        let stride = self.source.width as usize * 4;
+        let total = self.width * self.height;
+        while self.samples.alpha.len() < total {
+            let i = self.samples.alpha.len();
+            let (x, y) = (i % self.width, i / self.width);
+            let x_taps = &self.across.taps[self.across.spans[x].clone()];
+            let y_taps = &self.down.taps[self.down.spans[y].clone()];
+            let taps = x_taps.len() as u64 * y_taps.len() as u64;
+            let price = if taps == 0 {
+                BARE_CENTI
+            } else {
+                PIXEL_CENTI + taps * TAP_CENTI
+            };
+            if !budget.take(price) {
+                return false;
+            }
+            let (linear, alpha) = if taps == 0 {
+                ([0.0; 3], 0.0)
+            } else {
+                pixel(
+                    &self.source,
+                    stride,
+                    self.footprint,
+                    to_linear,
+                    x_taps,
+                    y_taps,
+                )
+            };
+            self.samples.linear.push(linear);
+            self.samples.alpha.push(alpha);
+            self.taps_done += taps;
+        }
+        true
+    }
+
+    /// What is left to sample, in centi.
+    pub fn left_centi(&self) -> u64 {
+        let left = (self.width * self.height - self.samples.alpha.len()) as u64;
+        left * PIXEL_CENTI + (self.taps_total - self.taps_done) * TAP_CENTI
+    }
+
+    /// The samples, once `run` has said they are all there.
+    pub fn finish(self) -> Samples {
+        debug_assert_eq!(
+            self.samples.alpha.len(),
+            self.width * self.height,
+            "every pixel is sampled"
+        );
+        self.samples
+    }
+}
+
+/// The colour and the coverage of the drawing pixel that covers the source pixels of `x_taps`
+/// along a row and `y_taps` along a column: black and 0 when they are all transparent.
+fn pixel(
+    source: &Source,
+    stride: usize,
+    footprint: u64,
+    to_linear: &[f32; 256],
+    x_taps: &[Tap],
+    y_taps: &[Tap],
+) -> ([f32; 3], f32) {
+    // `covered` is the exact sum of weight times alpha; `weighed` is the same sum as a float,
+    // the divisor of the colour so that a 1:1 copy divides by what it multiplied.
+    let mut covered = 0_u128;
+    let mut weighed = 0.0_f64;
+    let mut sum = [0.0_f64; 3];
+    for y_tap in y_taps {
+        let line = &source.rgba[y_tap.index as usize * stride..][..stride];
+        for x_tap in x_taps {
+            let pixel = &line[x_tap.index as usize * 4..][..4];
+            let alpha = pixel[3];
+            if alpha == 0 {
+                continue;
+            }
+            let weight = x_tap.weight * y_tap.weight;
+            covered += u128::from(weight) * u128::from(alpha);
+            let w = weight as f64 * f64::from(alpha);
+            weighed += w;
+            for (total, &byte) in sum.iter_mut().zip(pixel) {
+                *total += w * f64::from(to_linear[usize::from(byte)]);
+            }
+        }
+    }
+    if covered == 0 {
+        return ([0.0; 3], 0.0);
+    }
+    (
+        sum.map(|total| (total / weighed) as f32),
+        (covered as f64 / (255.0 * footprint as f64)).min(1.0) as f32,
+    )
+}
+
+/// What sampling `source` over `area` onto a drawing of `width` by `height` pixels costs, in
+/// centi, before a `Sampler` is made: an estimate, for the progress of the engine.
+pub(crate) fn sampling_estimate(source: &Source, area: Area, width: usize, height: usize) -> u64 {
+    // The drawing pixels the area reaches along one axis, and the taps they read. Over the
+    // whole area there are `extent + source_len - gcd` taps, a tap for each pair of a drawing
+    // pixel and a source pixel that overlap; the pixels reached read their share of them.
+    let along = |origin: i32, extent: u32, source_len: u32, drawing_len: usize| {
+        let start = i64::from(origin).max(0);
+        let end = (i64::from(origin) + i64::from(extent)).min(drawing_len as i64);
+        let reached = (end - start).max(0) as u64;
+        let (extent, source_len) = (u64::from(extent), u64::from(source_len));
+        if extent == 0 || source_len == 0 {
+            return (0, 0);
+        }
+        let pairs = extent + source_len - gcd(extent, source_len);
+        (reached, (reached * pairs).div_ceil(extent))
+    };
+    let (columns, across) = along(area.x, area.width, source.width, width);
+    let (lines, down) = along(area.y, area.height, source.height, height);
+    let reached = columns * lines;
+    let pixels = (width * height) as u64;
+    Sampler::setup_centi(width, height)
+        + (pixels - reached) * BARE_CENTI
+        + reached * PIXEL_CENTI
+        + across * down * TAP_CENTI
+}
+
+/// The greatest common divisor of `a` and `b`.
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// Resamples `source` stretched over `area` onto a drawing of `cols` by `rows` cells of
+/// `cell_w` by `cell_h` pixels, in one go (see `Sampler`).
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn sample(
     source: &Source,
     area: Area,
@@ -127,72 +332,26 @@ pub(crate) fn sample(
     cell_w: u32,
     cell_h: u32,
 ) -> Samples {
+    sample_charged(source, area, cols, rows, cell_w, cell_h).0
+}
+
+/// `sample`, and what the engine charges for it, in centi.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn sample_charged(
+    source: &Source,
+    area: Area,
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+) -> (Samples, u64) {
+    let mut budget = Budget::unlimited();
     let width = cols as usize * cell_w as usize;
     let height = rows as usize * cell_h as usize;
-    let mut samples = Samples {
-        cols,
-        rows,
-        cell_w,
-        cell_h,
-        linear: vec![[0.0; 3]; width * height],
-        alpha: vec![0.0; width * height],
-    };
-
-    let pixels = u128::from(source.width) * u128::from(source.height);
-    if pixels == 0 || (source.rgba.len() as u128) < pixels * 4 {
-        return samples;
-    }
-    let across = Axis::new(area.x, area.width, source.width, width);
-    let down = Axis::new(area.y, area.height, source.height, height);
-    // The weights of a covered pixel sum to the source size on each axis, so this is the whole
-    // footprint of a drawing pixel; it fits a `u64` since both sizes fit a `u32`.
-    let footprint = u64::from(source.width) * u64::from(source.height);
-    // The buffer holds `pixels * 4` bytes, so a row is far smaller than the address space.
-    let stride = source.width as usize * 4;
-    // Fetched once: the loops below read it for every channel of every tap.
-    let to_linear = srgb_to_linear_table();
-
-    for (y, rows_covered) in down.spans.iter().enumerate() {
-        let y_taps = &down.taps[rows_covered.clone()];
-        if y_taps.is_empty() {
-            continue;
-        }
-        for (x, columns_covered) in across.spans.iter().enumerate() {
-            let x_taps = &across.taps[columns_covered.clone()];
-            if x_taps.is_empty() {
-                continue;
-            }
-            // `covered` is the exact sum of weight times alpha; `weighed` is the same sum as a
-            // float, the divisor of the colour so that a 1:1 copy divides by what it multiplied.
-            let mut covered = 0_u128;
-            let mut weighed = 0.0_f64;
-            let mut sum = [0.0_f64; 3];
-            for y_tap in y_taps {
-                let line = &source.rgba[y_tap.index as usize * stride..][..stride];
-                for x_tap in x_taps {
-                    let pixel = &line[x_tap.index as usize * 4..][..4];
-                    let alpha = pixel[3];
-                    if alpha == 0 {
-                        continue;
-                    }
-                    let weight = x_tap.weight * y_tap.weight;
-                    covered += u128::from(weight) * u128::from(alpha);
-                    let w = weight as f64 * f64::from(alpha);
-                    weighed += w;
-                    for (total, &byte) in sum.iter_mut().zip(pixel) {
-                        *total += w * f64::from(to_linear[usize::from(byte)]);
-                    }
-                }
-            }
-            if covered == 0 {
-                continue;
-            }
-            let i = y * width + x;
-            samples.alpha[i] = (covered as f64 / (255.0 * footprint as f64)).min(1.0) as f32;
-            samples.linear[i] = sum.map(|total| (total / weighed) as f32);
-        }
-    }
-    samples
+    budget.take(Sampler::setup_centi(width, height));
+    let mut sampler = Sampler::new(source, area, cols, rows, cell_w, cell_h);
+    sampler.run(&mut budget);
+    (sampler.finish(), budget.spent())
 }
 
 #[cfg(test)]
@@ -590,5 +749,79 @@ mod tests {
                 .collect()
         };
         assert_eq!(bits(&a), bits(&b));
+    }
+
+    #[test]
+    fn sampling_a_few_pixels_at_a_time_gives_the_same_samples() {
+        let source = picture(37, 23, |x, y| {
+            [
+                (x * 7) as u8,
+                (y * 11) as u8,
+                (x * y) as u8,
+                (x + 200) as u8,
+            ]
+        });
+        let area = Area {
+            x: -3,
+            y: 2,
+            width: 41,
+            height: 17,
+        };
+        let whole = sample(&source, area, 3, 2, 8, 16);
+        let mut sampler = Sampler::new(&source, area, 3, 2, 8, 16);
+        let mut steps = 0;
+        // A budget of one unit takes a pixel or a little more at a time.
+        while !sampler.run(&mut Budget::of_units(1)) {
+            steps += 1;
+        }
+        assert!(
+            steps > 3 * 2 * 8 * 16 / 2,
+            "the pixels came a few at a time"
+        );
+        let pieces = sampler.finish();
+        assert_eq!(pieces.linear, whole.linear);
+        assert_eq!(pieces.alpha, whole.alpha);
+    }
+
+    #[test]
+    fn the_price_of_the_sampling_follows_the_pixels_read() {
+        let source = picture(16, 16, gradient);
+        let at = |area| sample_charged(&source, area, 2, 1, 8, 16).1;
+        let one_to_one = at(Area {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+        });
+        let halved = at(Area {
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+        });
+        let outside = at(Area {
+            x: 0,
+            y: 16,
+            width: 16,
+            height: 16,
+        });
+        assert!(outside < halved, "bare pixels cost least");
+        assert!(
+            halved < one_to_one,
+            "a quarter of the pixels, reading four each"
+        );
+        // The estimate made before the sampling starts is of the same size.
+        let estimate = sampling_estimate(
+            &source,
+            Area {
+                x: 0,
+                y: 0,
+                width: 16,
+                height: 16,
+            },
+            16,
+            16,
+        );
+        assert_eq!(estimate, one_to_one, "1:1, one tap a pixel");
     }
 }

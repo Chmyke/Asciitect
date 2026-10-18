@@ -8,14 +8,6 @@
 //! glyph that comes first in the table, and come back best first. A glyph whose mask is empty or
 //! full in the cell is never kept, as in the exact ranking.
 
-#![cfg_attr(
-    not(any(test, feature = "testing")),
-    expect(
-        dead_code,
-        reason = "the engine that picks an effort and runs the preselection comes in a later task of the plan"
-    )
-)]
-
 use std::cmp::Ordering;
 
 use crate::colours::{Colours, distance};

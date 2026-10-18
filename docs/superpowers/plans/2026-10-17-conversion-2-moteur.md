@@ -708,3 +708,131 @@ de `STEP_UNITS`. Pistes, non faites : un aperçu sur une grille réduite, ou le 
 la tâche 8 qui rend la main entre deux pas ; `-C target-cpu=x86-64-v2` ôterait un quart du temps de
 la présélection (mesuré avant d'alléger la sélection : 78 ms contre 58) mais change la chaîne de
 compilation. Le temps du web (wasm32) n'est pas mesuré : la sonde tourne sur le bureau seulement.
+
+### Tâche 8 : le moteur pas à pas (2026-10-18)
+
+**Verdict.** `verify.ps1` (commande du morceau 1, sans `-Installer`) : **PASS**, fin du journal `ALL CHECKS PASSED`, `Browser bench: passed`, `PASS` ; 1 332 tests verts dans l'espace de travail. `cargo test -p asciitect_convert` : 180 tests de bibliothèque (plus
+1 ignoré, la faiblesse connue d'Edges sur les traits fins), 10 du moteur (`tests/engine.rs`) et 3
+d'aller-retour, tous verts. `cargo clippy -p asciitect_convert --all-targets -- -D warnings` et
+`cargo clippy --target wasm32-unknown-unknown -p asciitect_convert -- -D warnings` propres. Plus
+aucun `expect(dead_code)` dans la crate.
+
+**Ce qui est livré.** `Engine` (dans `engine.rs`) : `new` refuse une entrée sans image
+(`NoFrame`), une image dont le tampon n'a pas `largeur × hauteur × 4` octets (`FrameSize`), un
+dessin sans case (`EmptyGrid`) et, nouveau, un dessin de plus de `MAX_CANVAS` cases de côté ou de
+plus de `MAX_PIXELS` = 2²⁶ pixels (`TooLarge`, produit vérifié en `u64`). `set` ne calcule rien ;
+`step` avance le plan en force ; `ranked(i)` rend le dernier classement complet de l'image i et ses
+couleurs, celui d'un plan précédent tant que `step` rattrape. Chaque étage est gardé tant que sa
+clé ne change pas : échantillons une fois par image ; image réglée (et sa carte des contours) par
+image, selon luminosité, contraste, gamma et netteté ; couleurs selon leur source (« From image » :
+nombre et clé des réglages, toujours sur toutes les images) ; classement par image selon tout ce
+qu'il lit. La racine de la crate exporte l'API finale (moteur, réglages, sélection, sortie).
+
+**Mesures** (mêmes conditions que la tâche 4 ; médiane de 3 lancements de la sonde, chacun médiane
+de 5 passes). « Prédit » est ce que le moteur facture, au taux d'un million d'unités pour 8,5 ms.
+
+| Étape (120×60 cases VGA 8×16, 960×960 pixels) | Mesuré (ms) | Prédit (ms) | Prédit / mesuré |
+|---|---|---|---|
+| Échantillonnage 1:1 | 12,8 | 13,2 | 1,04 |
+| Échantillonnage 2:1 (source 1 920×1 920) | 17,7 | 17,7 | 1,00 |
+| Réglages d'image neutres | 18,0 | 18,0 | 1,00 |
+| Luminosité et contraste | 19,4 | 18,8 | 0,97 |
+| Gamma | 43,5 | 43,1 | 0,99 |
+| Netteté | 24,9 | 25,1 | 1,01 |
+| k-means 16 couleurs | 13,8 | 13,6 | 0,99 |
+| k-means 64 couleurs | 38,1 | 37,7 | 0,99 |
+| Carte des contours | 7,5 | 7,4 | 1,00 |
+| Classement seul, Density | 11,8 | 13,0 | 1,10 |
+| Classement seul, Edges (seuil 30) | 30,4 | 30,4 | 1,00 |
+| Classement seul, Edges, toutes les cases (seuil 0) | 158,6 | 153,3 | 0,97 |
+| Idem, CGA Thin 8×8 (120×120 cases) | 223,2 | 225,5 | 1,01 |
+| Idem, Spleen 12×24 (80×40 cases) | 137,8 | 123,1 | 0,89 |
+| Classement seul, Blocks | 21,2 | 31,0 | 1,46 |
+| Classement seul, Shape Preview | 55,0 | 85,7 | 1,56 |
+| Classement seul, Shape Full | 83,9 | 121,1 | 1,44 |
+| **Conversion entière par le moteur, Full** (33 pas) | **129,7** | 166,1 | 1,28 |
+| **Conversion entière par le moteur, Preview** (27 pas) | **101,5** | 130,7 | 1,29 |
+
+La conversion entière va de `Engine::new` au dernier pas, palette « From image » de 16 couleurs :
+échantillonnage, réglages, k-means, puis classement. Les pas sont pleins : 33 pas pour 19,5
+millions d'unités facturées.
+
+**Valeurs retenues** (en centièmes d'unité, tirées des mesures ci-dessus).
+- Échantillonnage : 150 par pixel de dessin atteint, plus 19 par pixel de source lu ; 10 par pixel
+  hors de l'image ; mise en place 10 par ligne et par colonne.
+- Réglages d'image : 230 par pixel couvert (OKLab), plus 10 si luminosité ou contraste, 320 si
+  gamma, 90 si netteté ; 10 par pixel nu.
+- k-means : 15 par pixel lu (deux lectures : compter, puis prélever) ; tri des échantillons
+  30 × échantillons × ⌈log₂⌉ (61 440 échantillons : 295 000 unités, une seule pièce) ; 12 par
+  échantillon et par itération, plus 8 par centre ; 100 par fin de phase.
+- Carte des contours : 95 par pixel couvert.
+- Density : 12 000 par case, plus 70 par pixel, plus 17 par couleur de la palette.
+- Edges : 500 par case, plus 125 par pixel (lecture et contours), plus 17 par couleur, 180 par
+  glyphe et 5 par pixel allumé des glyphes (VGA : 677 glyphes, 22 370 pixels allumés). Une case
+  sans contour assez fort ne paie que sa lecture.
+- Shape et Blocks : `cell_units` de la tâche 4, inchangé, plus le classement exact de chaque favori.
+- Case vide : 70 par pixel (sa lecture). Listes de glyphes d'un classement : estimées, non mesurées
+  (VGA : 9 000 unités, une fois par plan).
+
+**Écarts à la lettre du plan, décidés seul** (choix · raison · comment annuler).
+- **Règle du pas** : un pas ne commence pas une pièce qui le ferait dépasser `STEP_UNITS`, sauf sa
+  toute première, au lieu de s'arrêter dès qu'il l'atteint. Raison : un pas coûte alors au plus
+  `STEP_UNITS`, ou une seule pièce plus chère, ce qui laisse des pièces plus grosses qu'une case (le
+  tri du k-means, les listes de glyphes) sans casser la borne du test. Chaque pièce est facturée
+  avant d'être faite ; une case vide ou sans contour rend la différence. Annuler : dans
+  `budget.rs`, `take` accepte toute pièce tant que le budget n'est pas épuisé.
+- **Granularité** : le pixel pour l'échantillonnage, les réglages, la carte des contours et la
+  lecture des images par le k-means ; l'échantillon pour une itération du k-means ; la case pour le
+  classement. Les sommes partielles restent dans l'étage entre deux pas : le résultat ne dépend pas
+  du rythme (test à un pas de 1 unité, de 600 000 et d'une infinité). La netteté se fait en place
+  avec deux lignes de halo (la ligne au-dessus et la ligne en cours, avant retouche). Annuler : sans
+  objet (c'est la décision 2 du contrôleur).
+- **Clés normalisées** : un réglage qu'une méthode ne lit pas n'entre pas dans sa clé (Shape et
+  Blocks lisent texture, trame et favoris, Shape l'effort ; Density la trame ; Edges son seuil, sans
+  trame). Bouger le seuil des contours en Shape ne refait donc rien. Annuler : `RankKey::of` copie
+  tous les champs.
+- **Couleurs « Drawing »** : leur clé ne contient pas les réglages d'image, puisque la palette du
+  dessin n'en dépend pas ; elles sont calculées une fois, dans `new`. Les dernières couleurs tirées
+  de l'image sont gardées à côté du calcul en cours. Annuler : `ColoursKey::Drawing` porterait une
+  `ImageKey`.
+- **Mémoire** : quand une image est réglée de nouveau, l'ancienne image réglée et sa carte des
+  contours sont jetées au départ du calcul, pas gardées à côté. Annuler : garder l'`Adjusted`
+  précédent dans `Frame` jusqu'à la fin du nouveau.
+- **Crochets de test** sous la fonctionnalité `testing` (pas `cfg(test)`, que les tests
+  d'intégration ne voient pas) : `Engine::step_within(unités)` et `Engine::starts()` (combien de
+  fois chaque étage a démarré). La fonctionnalité `testing` reste : la sonde et l'aller-retour qui
+  classe tous les glyphes (le moteur ne l'offre pas, `FULL_GLYPHS = Some(32)`) en ont besoin ;
+  l'aller-retour passe en plus par le moteur public (`a_rendered_drawing_converts_back_through_the_engine`).
+- **Progression** : `progress()` rend (pas faits depuis le plan, pas faits + pas restants
+  estimés) ; l'estimation est exacte pour un étage en cours quand elle le peut, sinon compte chaque
+  pixel comme couvert et chaque itération du k-means comme faite. Elle se remet à zéro quand un
+  `set` change ce qui est à calculer, pas pour la graine ni les variantes.
+- `MAX_PIXELS` (2²⁶, la valeur de `asciitect_render::MAX_PIXELS`) est exporté, pour que l'atelier
+  puisse vérifier avant de créer le moteur.
+
+**Preuve des tests.** Les tests du moteur ont été écrits après une première version du moteur ;
+pour vérifier qu'ils mordent, quatre défauts ont été injectés un à un puis retirés : une image
+réglée qui ignore sa clé (`a_slider_change_keeps_the_stages_before_it` échoue), un k-means qui perd
+un indicateur entre deux pas (`the_pace_changes_nothing` échoue sur Shape), un budget qui ne
+s'arrête jamais (`no_step_costs_more_than_its_share` échoue à 20 143 412 unités pour un pas), des
+listes qui ignorent les interdits (`banning_then_allowing_ranks_back_to_the_same_result` échoue).
+Les étages découpés ont chacun un test d'égalité au calcul d'un bloc (pixel par pixel contre une
+fois, netteté comprise contre l'algorithme d'avant), et les 172 tests d'avant passent sans retouche.
+
+**À savoir pour la suite.**
+- `cell_units` (Shape, tâche 4) facture aujourd'hui 1,4 à 1,7 fois le temps mesuré dès qu'il y a
+  présélection (8 glyphes, 16 couleurs : 57 ms mesurées, 91 prédites), alors que la tâche 4
+  mesurait 0,84 à 1,15 ; le classement de tous les glyphes reste juste (1,04 à 1 000 couleurs). La
+  présélection est devenue plus rapide depuis (87 ms à la tâche 4). Conséquence : un pas de Shape
+  dure environ 3,5 ms au lieu de 5, sans risque pour la fluidité. Non corrigé ici (la tâche ne
+  calibre que ce qui ne l'était pas) : il suffirait de refaire `SCORE_CENTI`, `SCORE_WORD_CENTI`
+  et `KEPT_GLYPH_CENTI` sur la sonde.
+- Mémoire : le moteur garde 32 octets par pixel de dessin et par image (échantillons et image
+  réglée), plus 4 pour la carte des contours. 120×60 cases VGA : 29 Mo par image ; un GIF de 100
+  images en « From image », qui lit toutes les images, en demande près de 3 Go. L'atelier
+  (morceau 3) devra borner le nombre d'images ou la taille, ou jeter les échantillons des images
+  qu'il ne montre pas.
+- Une première conversion d'un GIF en « From image » règle toutes les images avant le premier
+  aperçu, puisque la palette est commune.
+- Le temps d'une conversion entière (130 ms en Full, 101 ms en Preview sur 120×60 cases) dépasse
+  toujours les budgets de 15 et 120 ms ; le moteur rend la main tous les 5 ms environ.

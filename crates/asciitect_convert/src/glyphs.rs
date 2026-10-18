@@ -6,14 +6,6 @@
 //! (least significant first); the bits past the last pixel are 0. The table lists every glyph of
 //! the font in the order of the font, and never changes after it is built.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine stages that read the glyph table come in the next tasks of the plan"
-    )
-)]
-
 use asciitect_core::{CellGeometry, CellShape, Font, GlyphId};
 
 /// The block glyphs: the full block, the half blocks and the quadrants.
@@ -36,8 +28,6 @@ pub(crate) struct GlyphTable {
     cell_h: u32,
     /// Words in a mask.
     words: usize,
-    /// Pixels in each quarter of the cell.
-    quarter_pixels: [u32; 4],
     infos: Vec<GlyphInfo>,
     /// The masks, `words` each, one after the other in the order of `infos`.
     masks: Vec<u64>,
@@ -101,7 +91,6 @@ impl GlyphTable {
             cell_w,
             cell_h,
             words,
-            quarter_pixels,
             infos,
             masks,
             covers,
@@ -135,8 +124,9 @@ impl GlyphTable {
     /// the columns at `cell_w / 2` and the rows at `cell_h / 2`, rounded down, so the right and
     /// bottom ones are the larger when a side is odd, and a side of one pixel leaves the left or
     /// top ones empty.
+    #[cfg(test)]
     pub fn quarter_pixels(&self) -> [u32; 4] {
-        self.quarter_pixels
+        quarter_pixels(self.cell_w, self.cell_h)
     }
 
     /// Whether glyph `index` stands for one of the `BLOCK_CHARS`.

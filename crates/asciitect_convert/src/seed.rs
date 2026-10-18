@@ -5,14 +5,6 @@
 //! has to bring the same draw back. A number drawn depends on the seed and on how many numbers
 //! were drawn before it, on nothing else.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine that calls the selection, which reads the hash of a cell, comes in the next task of the plan"
-    )
-)]
-
 /// A generator of 64-bit numbers: SplitMix64 (Steele, Lea and Flood), a counter that steps by a
 /// constant and is mixed, at each step, by two multiplications and three shifts.
 ///

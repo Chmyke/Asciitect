@@ -9,14 +9,6 @@
 //! colours, whatever the number of its selections. All the selections of one call share the
 //! same appended colours, so that the images of an animation share one palette.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the engine and the workshop that apply a conversion come in later tasks of the plan"
-    )
-)]
-
 use std::collections::BTreeMap;
 
 use asciitect_core::{Cell, ColorId, Grid, Ink, Rgb};
