@@ -68,7 +68,12 @@ calque et d'images) ; le noter à la fusion.
   collée, `Reference::fitted(picture, w, h).rect()` (ajustée et centrée). Le moteur reçoit cette
   aire ; les cases que l'image ne couvre pas restent vides.
 - **Deux vitesses** : `Effort::Preview` tant qu'un curseur est tenu, `Effort::Full` au
-  relâchement et pour Apply.
+  relâchement et pour Apply. Mesures du morceau 2 (« État ») : sur le bureau, environ 0,09 s
+  pour Preview et 0,13 s pour Full sur 120 × 60 cases ; le calcul tourne hors du fil de
+  l'interface, l'aperçu suit avec ce retard sans que rien ne se fige.
+- **API du moteur** : celle que `crates/asciitect_convert/src/lib.rs` réexporte (lire son en-tête
+  et ses `pub use` avant la tâche 3) ; `Converted.colors` ne contient que les couleurs à
+  **ajouter** à la palette.
 - **Textes exacts** (anglais) :
   - titre `Convert image`, suivi du nom de la source et de sa taille (`sunset.png · 1920 × 1280`) ;
   - `Seed`, `Shuffle` ; sections `METHOD`, `SIZE`, `IMAGE`, `GLYPHS`, `COLOURS`, `DITHER`, chacune
@@ -111,6 +116,39 @@ calque et d'images) ; le noter à la fusion.
 5. **Une règle sur une couleur « From image » quand le nombre de couleurs change** : la règle
    désigne un rang ; au-delà du nombre de couleurs, elle ne s'applique plus et le dit (`0 cells`)
    sans panique. Tâche 5.
+
+---
+
+### Tâche 0 : le moteur tient une animation en mémoire
+
+Constaté à la tâche 8 du morceau 2 (« État » de son plan) : le moteur garde 32 octets par pixel du
+dessin et par image, plus 4 pour la carte des bords. Un GIF de 100 images sur 120 × 60 cases VGA
+demanderait environ 3 Go.
+
+**Files:**
+- Modify: `crates/asciitect_convert/src/engine.rs` (et les modules qu'il faut)
+- Test: `crates/asciitect_convert/tests/engine.rs`
+
+**Interfaces:**
+- Produces :
+  ```rust
+  impl Engine {
+      /// Ranks every frame with `plan` and keeps only each frame's selection under `choices`,
+      /// freeing its image planes as soon as it is ranked; step by step like `step`.
+      pub fn start_apply(&mut self, plan: &Plan, choices: &Choices);
+      pub fn selections(&self) -> Option<&[Selection]>; // once the apply work is done
+  }
+  pub const MAX_ENGINE_BYTES: u64 = 512 * 1024 * 1024;
+  ```
+- [ ] **Step 1 : tests qui échouent** : `an_animation_keeps_the_planes_of_one_frame_at_a_time`
+  (compteur d'octets exposé en `cfg(test)` : jamais plus de deux images de plans en même temps,
+  sur 20 images) ; `the_colours_of_an_animation_need_no_whole_frame_kept` (« From image » sur 20
+  images : mêmes couleurs qu'aujourd'hui, échantillons gardés ≤ 65 536) ;
+  `apply_gives_the_selections_the_preview_gives` (pour l'image montrée, la sélection d'Apply égale
+  `select(ranked(i), choices)`) ; `an_input_over_the_memory_limit_is_refused`
+  (`ConvertError::TooLarge` quand les plans d'une image plus les sélections de toutes dépassent
+  `MAX_ENGINE_BYTES`).
+- [ ] **Step 2 à 4** ; **Step 5 : commit** — `perf(convert): an animation is converted one frame of planes at a time`
 
 ---
 
@@ -186,7 +224,8 @@ calque et d'images) ; le noter à la fusion.
   pub fn decode_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError>;
   ```
   `asciitect-cli convert-reference <in.asciitect> <out.asciitect> [--seed N]` : réglages par
-  défaut, `Frames::All`, `Effort::Full`, couleurs `From image (16)` ; écrit le projet avec le
+  défaut, `Effort::Full`, couleurs `From image (16)`, calcul par `Engine::start_apply` (tâche 0),
+  comme l'Apply de l'atelier ; écrit le projet avec le
   calque appliqué (`Document::with_new_layer`). Sans référence : `the project has no reference
   image`, code 1.
 - [ ] **Step 1 : tests qui échouent** : `a_gif_gives_every_image_with_its_duration` (trois images,
