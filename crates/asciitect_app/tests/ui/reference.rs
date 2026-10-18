@@ -894,10 +894,26 @@ fn an_image_too_large_says_it_was_reduced() {
     assert_eq!(picture_size(&window), Some((8192, 9)), "OK only closes it");
 }
 
-/// The words of every shape `shape` draws.
-fn texts(shape: &Shape, found: &mut Vec<String>) {
+/// The words of every text shape `shape` draws, each with how opaque it is, from 0 to 1: a window
+/// fading in paints its words in colors that are not opaque yet.
+fn texts(shape: &Shape, found: &mut Vec<(String, f32)>) {
     match shape {
-        Shape::Text(text) => found.push(text.galley.text().to_owned()),
+        Shape::Text(text) => {
+            let vertices = text
+                .galley
+                .rows
+                .iter()
+                .flat_map(|placed| placed.row.visuals.mesh.vertices.iter());
+            let alpha = vertices
+                .map(|vertex| vertex.color)
+                .chain([text.fallback_color])
+                .filter(|&color| color != Color32::PLACEHOLDER)
+                .map(|color| color.a())
+                .min()
+                .unwrap_or(u8::MAX);
+            let opacity = text.opacity_factor * f32::from(alpha) / 255.0;
+            found.push((text.galley.text().to_owned(), opacity));
+        }
         Shape::Vec(shapes) => {
             for shape in shapes {
                 texts(shape, found);
@@ -907,35 +923,55 @@ fn texts(shape: &Shape, found: &mut Vec<String>) {
     }
 }
 
-/// Whether the last frame painted `words`.
-fn painted_text(window: &Window, words: &str) -> bool {
+/// How opaque the last frame painted `words`; `None` when it did not paint them.
+fn painted_opacity(window: &Window, words: &str) -> Option<f32> {
     let mut found = Vec::new();
     for clipped in &window.output().shapes {
         texts(&clipped.shape, &mut found);
     }
-    found.iter().any(|text| text == words)
+    found
+        .into_iter()
+        .find(|(text, _)| text == words)
+        .map(|(_, opacity)| opacity)
 }
 
 #[test]
 fn the_importing_dialog_is_painted_before_the_image_is_read() {
-    let (_dir, mut window) = window_with_a_photo();
-    open_panel(&mut window);
-    window
-        .get_by_role_and_label(Role::Button, "Import image…")
-        .click();
-    let mut painted_first = false;
-    for _ in 0..20 {
-        window.step();
-        if current(&window).is_some() {
-            break;
+    // WHY: in a page, the frame shown while the image is read is the one before; the dialogs fade
+    // in, and the first of a run is laid out unseen first, so both kinds are tried.
+    for after_another in [false, true] {
+        let (_dir, mut window) = window_with_a_photo();
+        // The window fades its dialogs in as egui does by default; the test harness turns that
+        // off.
+        let fade = egui::Style::default().animation_time;
+        window
+            .ctx
+            .all_styles_mut(|style| style.animation_time = fade);
+        if after_another {
+            window.state_mut().perform(Action::Help);
+            window.run();
+            press(&mut window, "Close");
+            assert!(window.state().dialog.is_none());
         }
-        painted_first |= painted_text(&window, "Importing image…");
+        open_panel(&mut window);
+        window
+            .get_by_role_and_label(Role::Button, "Import image…")
+            .click();
+        let mut before_the_read = None;
+        for _ in 0..60 {
+            window.step();
+            if current(&window).is_some() {
+                break;
+            }
+            before_the_read = painted_opacity(&window, "Importing image…");
+        }
+        assert!(current(&window).is_some(), "the image was read");
+        assert_eq!(
+            before_the_read,
+            Some(1.0),
+            "the frame before the read shows the whole dialog (after another: {after_another})"
+        );
     }
-    assert!(current(&window).is_some(), "the image was read");
-    assert!(
-        painted_first,
-        "a frame showed the dialog before the image was read"
-    );
 }
 
 #[test]
