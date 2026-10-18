@@ -41,6 +41,8 @@ pub struct Surface {
     pub grid: bool,
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
+    /// The picture laid under the cells.
+    reference: crate::reference::ReferenceTexture,
 }
 
 impl Surface {
@@ -161,7 +163,8 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
     if editable {
-        if !panning {
+        // The Reference tool takes the left button over the reference; the cells get the rest.
+        if !panning && !crate::reference::gestures(ui, &response, editor, image) {
             gestures(ui, &response, editor, image);
         }
         hovered_handle = resize::handles(ui, editor, area, image);
@@ -170,13 +173,17 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         let icon = if panning {
             CursorIcon::Grabbing
         } else {
-            CursorIcon::Crosshair
+            editable
+                .then(|| crate::reference::cursor(ui, editor, image))
+                .flatten()
+                .unwrap_or(CursorIcon::Crosshair)
         };
         ui.ctx().set_cursor_icon(icon);
     }
     let painter = ui.painter_at(area);
     paint(ui, &painter, area, image, editor, surface);
     if editable {
+        crate::reference::paint_handles(&painter, editor, image);
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
     }
 }
@@ -327,6 +334,8 @@ fn paint(
     if surface.transparency {
         crate::canvas_overlay::checkerboard(painter, image.intersect(area));
     }
+    // Under the cells: an empty cell shows it, a cell with a background hides it.
+    surface.reference.paint(ui.ctx(), painter, image, editor);
     if let Some(texture) = &surface.texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);

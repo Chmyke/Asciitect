@@ -22,6 +22,7 @@ mod onion;
 mod playback;
 mod preferences;
 mod recovery;
+mod reference;
 mod resize;
 mod right_click;
 mod savepoints;

@@ -25,7 +25,7 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 8] = [
+const TOOLS: [(Icon, Action); 9] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
     (Icon::Line, Action::Line),
@@ -34,12 +34,13 @@ const TOOLS: [(Icon, Action); 8] = [
     (Icon::Picker, Action::Picker),
     (Icon::Select, Action::Select),
     (Icon::Text, Action::Text),
+    (Icon::Reference, Action::ReferenceTool),
 ];
 
 /// The tooltip of a tool button: its name and key, then what a right-click on it does.
 pub fn tool_tip(keys: Keyboard, action: Action, right_tool: Tool) -> String {
     let line = match action.tool() {
-        Some(Tool::Select | Tool::Text) => RIGHT_TIP_NEVER,
+        Some(Tool::Select | Tool::Text | Tool::Reference) => RIGHT_TIP_NEVER,
         tool if tool == Some(right_tool) => RIGHT_TIP_IS,
         _ => RIGHT_TIP_SET,
     };
@@ -115,7 +116,7 @@ mod tests {
             tip(Action::Eraser, Tool::Eraser),
             "Eraser · E\nThis is the right-click tool"
         );
-        for action in [Action::Select, Action::Text] {
+        for action in [Action::Select, Action::Text, Action::ReferenceTool] {
             assert!(
                 tip(action, Tool::Eraser).ends_with(RIGHT_TIP_NEVER),
                 "{action:?}"

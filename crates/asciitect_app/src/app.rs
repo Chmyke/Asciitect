@@ -325,6 +325,7 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
+            Action::ToggleReference => session.toggle_reference(),
             // Files, help and tools are handled by `perform`.
             Action::New
             | Action::Open
@@ -339,7 +340,8 @@ impl App {
             | Action::Fill
             | Action::Picker
             | Action::Select
-            | Action::Text => {}
+            | Action::Text
+            | Action::ReferenceTool => {}
         }
     }
 
