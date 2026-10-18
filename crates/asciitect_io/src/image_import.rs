@@ -222,14 +222,16 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Raster, ImageError> {
     )
 }
 
-/// Why a JPEG could not be decoded, in the words the other formats use when a file ends too
-/// soon: the decoder reads from memory, so what it reports as an I/O error is that.
+/// Why a JPEG could not be decoded, in plain words: those the other formats use when a file ends
+/// too soon (the decoder reads from memory, so what it reports as an I/O error is that), and
+/// otherwise that its data is damaged. WHY: the decoder's own words name its segments and
+/// itself, which tell the person nothing.
 fn jpeg_error(error: DecodeErrors) -> ImageError {
     match error {
         DecodeErrors::IoErrors(_) | DecodeErrors::ExhaustedData => {
             unreadable("unexpected end of file")
         }
-        other => unreadable(other),
+        _ => unreadable("the JPEG data is damaged"),
     }
 }
 

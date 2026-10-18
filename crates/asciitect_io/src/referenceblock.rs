@@ -116,10 +116,10 @@ impl ReferenceRead {
         })
     }
 
-    /// Reads on: the base64 lines until the PNG is whole, or the text up to byte `until` is; then,
-    /// one call apiece, the header of the PNG and its rows. Returns the reference once its last
-    /// row is decoded. `work` grows by the units the decoding of rows cost, which the text read
-    /// does not count.
+    /// Reads on: the base64 lines until the PNG is whole, or the text up to byte `until` is; the
+    /// call that reads the last of them also parses the header of the PNG; then its rows, one call
+    /// apiece. Returns the reference once its last row is decoded. `work` grows by the units the
+    /// decoding of rows cost, which the text read, the header and the copy below do not count.
     pub(crate) fn read(
         &mut self,
         lines: &mut Lines,
@@ -139,8 +139,8 @@ impl ReferenceRead {
                 if bytes.len() < self.len {
                     return Ok(None);
                 }
-                // WHY: this call read text, so the header is the next call's work; a step is
-                // text or rows, never both.
+                // The bytes are copied into an `Arc` and the header parsed in this very call, the
+                // one that read the last text, uncounted; the rows are the next calls' work.
                 let png: Arc<[u8]> = std::mem::take(bytes).into();
                 let stored = StoredPng::begin(png).map_err(fault)?;
                 self.state = State::Rows(Box::new(stored));

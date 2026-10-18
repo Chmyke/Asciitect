@@ -507,12 +507,14 @@ impl App {
     }
 
     /// Starts reading an image into the reference: the "Importing image…" dialog shows first,
-    /// then the image, once read, replaces any reference as one undo step.
-    fn start_import(&mut self, job: ImportPictureJob) {
+    /// then the image, once read, replaces any reference as one undo step. `name`, the file's,
+    /// starts the message of an image that cannot be read; a pasted image has none.
+    fn start_import(&mut self, job: ImportPictureJob, name: Option<String>) {
         match crate::work::Runner::start(job, self.pilot) {
             Ok(runner) => {
                 let work = Work::Picture {
                     runner,
+                    name,
                     painted_in: None,
                 };
                 self.dialog = Some(Dialog::Working(Box::new(work)));

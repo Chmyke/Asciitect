@@ -274,8 +274,8 @@ fn press(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) -> Opti
 
 /// Moves or scales the reference with the pointer while the left button is held, and ends the
 /// drag, as one undo step, once it is let go or another tool was chosen. A release seen in this
-/// frame places the reference where it happened; one the canvas did not see, because it panned
-/// then, leaves it where it was last placed.
+/// frame places the reference where it happened; a pan cannot hide one, since it ends the drag
+/// first (`let_go`).
 fn follow(ui: &Ui, editor: &mut Editor, image: Rect, drag: Drag) -> Option<Drag> {
     let pointer = ui.input(|i| i.pointer.clone());
     let primary = PointerButton::Primary;

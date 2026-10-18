@@ -93,7 +93,9 @@ pub fn picture_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Pictu
         .map_err(|error| ImageError::Unreadable(error.to_string()))
 }
 
-/// Stops an encoding that would write more than a PNG may be, instead of finishing it.
+/// Refuses the write that would make the PNG longer than it may be, so that the encoding fails
+/// as `Overflow` and keeps nothing more; it does not cut the encoding short: png 0.18 compresses
+/// the whole image in memory before it writes any of it.
 struct BoundedWriter {
     bytes: Vec<u8>,
     max: usize,
@@ -125,7 +127,7 @@ impl Write for BoundedWriter {
     }
 }
 
-/// The PNG of `rgba`, or `TooLarge` as soon as it grows past `max_bytes`.
+/// The PNG of `rgba`, or `TooLarge` when it is longer than `max_bytes`.
 fn encode_stored(
     width: u32,
     height: u32,

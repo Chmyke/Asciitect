@@ -44,7 +44,7 @@ pub struct Preferences {
     /// The right panel shows Animation rather than Typographer.
     pub animation_tab: bool,
     pub timeline_height: f32,
-    /// The tool of the right mouse button: never Select or Text.
+    /// The tool of the right mouse button: never Select, Text or Reference.
     pub right_tool: Tool,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,

@@ -9,7 +9,7 @@ use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
-use crate::reference_panel::{IMPORTING, ImportPictureJob};
+use crate::reference_panel::{IMPORTING, ImportPictureJob, import_failure};
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -35,9 +35,11 @@ pub enum Work {
         name: String,
         path: std::path::PathBuf,
     },
-    /// An image being read into the reference, in one step.
+    /// An image being read into the reference, in one step; `name`, the file's, starts its
+    /// error messages, and a pasted image has none.
     Picture {
         runner: Runner<ImportPictureJob>,
+        name: Option<String>,
         /// The frame that first painted the dialog whole. WHY: the job is asked for its result
         /// only in a later frame, so that the dialog shows before the image is read; in a page,
         /// reading it holds the frame it runs in, and the screen keeps the frame before.
@@ -92,13 +94,19 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
             Poll::Failed(error) => Some(Answer::Failed(format!("{name}: {error}"))),
             Poll::Lost => Some(Answer::Cancel),
         },
-        Work::Picture { runner, painted_in } => {
+        Work::Picture {
+            runner,
+            name,
+            painted_in,
+        } => {
             let frame = ui.ctx().cumulative_frame_nr();
             match *painted_in {
                 Some(painted) if frame > painted => match runner.poll(ui.ctx()) {
                     Poll::Running => None,
                     Poll::Done(imported) => Some(Answer::Imported(imported)),
-                    Poll::Failed(error) => Some(Answer::Failed(error.to_string())),
+                    Poll::Failed(error) => {
+                        Some(Answer::Failed(import_failure(name.as_deref(), &error)))
+                    }
                     Poll::Lost => Some(Answer::Cancel),
                 },
                 _ => {

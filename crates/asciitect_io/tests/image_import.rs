@@ -511,6 +511,40 @@ fn a_file_that_ends_too_soon_says_so_whatever_its_kind() {
 }
 
 #[test]
+fn a_damaged_jpeg_says_so_in_plain_words() {
+    // The frame header: marker, length, precision, then height, width and components.
+    let frame = PLAIN_JPEG
+        .windows(2)
+        .position(|marker| marker == [0xFF, 0xC0])
+        .expect("a baseline frame header");
+    // A quantization table: marker, length, then precision and number.
+    let dqt = PLAIN_JPEG
+        .windows(2)
+        .position(|marker| marker == [0xFF, 0xDB])
+        .expect("a quantization table");
+    let changed = |at: usize, value: u8| {
+        let mut bytes = PLAIN_JPEG.to_vec();
+        bytes[at] = value;
+        bytes
+    };
+    // WHY: the decoder's own words name its segments and its library; the person reads what
+    // is wrong with the file.
+    for (name, bytes) in [
+        ("a precision of 7 bits", changed(frame + 4, 7)),
+        ("no component", changed(frame + 9, 0)),
+        ("a quantization table of 9 bits", changed(dqt + 4, 0x90)),
+    ] {
+        assert_eq!(
+            import_picture(&bytes),
+            Err(ImageError::Unreadable(
+                "the JPEG data is damaged".to_owned()
+            )),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_file_over_the_import_limit_is_refused_before_decoding() {
     let mut bytes = vec![0; MAX_IMAGE_FILE_BYTES + 1];
     bytes[..4].copy_from_slice(&SIGNATURE[..4]);

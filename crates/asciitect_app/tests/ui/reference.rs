@@ -899,15 +899,16 @@ fn importing_an_image_puts_it_under_the_drawing_fitted() {
 fn a_broken_image_shows_its_message_and_changes_nothing() {
     let (_dir, path) = image_file("hello", b"hello");
     let mut window = window_with(Images {
-        file: Some(path),
+        file: Some(path.clone()),
         ..Images::default()
     });
     import(&mut window);
-    assert!(
-        window
-            .query_by_label("This file is not a PNG, JPEG or GIF image.")
-            .is_some()
+    // Named as a project that cannot be read is.
+    let message = format!(
+        "{}: This file is not a PNG, JPEG or GIF image.",
+        path.display()
     );
+    assert!(window.query_by_label(&message).is_some(), "{message}");
     assert_eq!(current(&window), None);
     assert!(!can_undo(&window));
 }
@@ -1326,7 +1327,7 @@ fn in_a_page_a_paste_called_off_takes_nothing() {
     browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
     window.run();
     assert_eq!(current(&window), None, "the paste was called off");
-    // A file that is no image, pasted when asked for, says so.
+    // A file that is no image, pasted when asked for, says so; a paste has no name to give.
     open_panel(&mut window);
     press(&mut window, "Paste image");
     browser.deliver_file("notes.txt", b"hello".to_vec());
@@ -1375,4 +1376,59 @@ fn in_a_page_a_paste_without_an_image_says_so_and_takes_nothing() {
     window.run();
     assert_eq!(current(&window), None);
     assert!(!can_undo(&window));
+}
+
+#[test]
+fn in_a_page_an_image_chosen_that_cannot_be_read_is_named() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    import(&mut window);
+    browser.deliver_file("notes.txt", b"hello".to_vec());
+    window.run();
+    assert!(
+        window
+            .query_by_label("notes.txt: This file is not a PNG, JPEG or GIF image.")
+            .is_some()
+    );
+    assert_eq!(current(&window), None);
+}
+
+#[test]
+fn on_the_desktop_clipboard_pixels_that_cannot_be_read_name_nothing() {
+    let image = ClipboardImage {
+        width: 3,
+        height: 2,
+        rgba: vec![0; 4],
+    };
+    let mut window = window_with(Images {
+        clipboard: Some(image),
+        ..Images::default()
+    });
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    assert!(
+        window
+            .query_by_label(
+                "The image could not be read: 4 bytes of pixels are not an image of 3 by 2 pixels"
+            )
+            .is_some()
+    );
+    assert_eq!(current(&window), None);
+}
+
+#[test]
+fn the_visible_box_says_it_does_what_h_does() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    open_panel(&mut window);
+    let tip = Action::ToggleReference.tip();
+    assert_eq!(tip, "Show or hide the reference · H");
+    assert!(window.query_by_label(&tip).is_none(), "no tooltip yet");
+    visible_box(&window).hover();
+    window.run_steps(60);
+    assert!(window.query_by_label(&tip).is_some(), "the box's tooltip");
+    assert!(
+        window.state().panels.reference.open,
+        "the tooltip leaves the panel open"
+    );
 }

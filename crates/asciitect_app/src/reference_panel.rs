@@ -16,6 +16,7 @@ use eframe::egui::{
 
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::shortcuts::{Action, Keyboard};
 
 /// Name and tooltip of the button of the top bar.
 pub const BUTTON: &str = "Reference image";
@@ -35,6 +36,15 @@ pub const NO_CLIPBOARD_IMAGE: &str = "The clipboard holds no image.";
 pub const PRESS_TO_PASTE: &str = "Press Ctrl+V to paste the image.";
 /// The heading of the dialog shown while an image is read.
 pub const IMPORTING: &str = "Importing image…";
+
+/// What the window says when an image cannot be read: `name`, the file's, then why, as for a
+/// project; a pasted image has no name, and then only why.
+pub fn import_failure(name: Option<&str>, error: &ImageError) -> String {
+    match name {
+        Some(name) => format!("{name}: {error}"),
+        None => error.to_string(),
+    }
+}
 
 /// What the window says once an image too large for a drawing file became a picture of `width`
 /// by `height` pixels.
@@ -141,8 +151,11 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
         .inner;
     follow_opacity(&mut editor.session, &slider, placement, opacity, slide);
     let mut visible = placement.is_none_or(|placement| placement.visible);
+    // The box does what H does, and says so as the tool buttons do.
+    let tip = Keyboard::of(ui.ctx()).tip(Action::ToggleReference);
     if ui
         .add_enabled(enabled, Checkbox::new(&mut visible, VISIBLE))
+        .on_hover_text(tip)
         .changed()
     {
         editor.session.toggle_reference();
@@ -300,6 +313,19 @@ mod tests {
         assert_eq!(job.progress(), Progress { done: 0, total: 1 });
         assert_eq!(
             ImageError::NotAnImage.to_string(),
+            "This file is not a PNG, JPEG or GIF image."
+        );
+    }
+
+    #[test]
+    fn a_failed_import_names_the_file_it_read_and_nothing_for_a_paste() {
+        let error = ImageError::NotAnImage;
+        assert_eq!(
+            import_failure(Some("notes.txt"), &error),
+            "notes.txt: This file is not a PNG, JPEG or GIF image."
+        );
+        assert_eq!(
+            import_failure(None, &error),
             "This file is not a PNG, JPEG or GIF image."
         );
     }

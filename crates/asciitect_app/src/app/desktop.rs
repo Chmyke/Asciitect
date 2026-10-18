@@ -57,7 +57,7 @@ impl App {
     /// Reads the image the person chooses, or the clipboard's, into the reference; or says why it
     /// cannot. The image's path is not kept.
     pub(super) fn reference_request_with_picker(&mut self, request: ReferenceRequest) {
-        let job = match request {
+        let (job, named) = match request {
             ReferenceRequest::Import => {
                 let Some(path) = self.picker.pick_image() else {
                     return;
@@ -65,7 +65,10 @@ impl App {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let kind = FileKind::Image;
                 match crate::fonts::read_up_to(&path, kind.limit(&name)) {
-                    Ok(Some(bytes)) => ImportPictureJob::file(bytes.into()),
+                    Ok(Some(bytes)) => (
+                        ImportPictureJob::file(bytes.into()),
+                        Some(path.display().to_string()),
+                    ),
                     Ok(None) => {
                         return self.fail(format!("{}: {}", path.display(), kind.too_large(&name)));
                     }
@@ -73,11 +76,14 @@ impl App {
                 }
             }
             ReferenceRequest::Paste => match self.picker.clipboard_image() {
-                Some(image) => ImportPictureJob::pixels(image.width, image.height, image.rgba),
+                Some(image) => (
+                    ImportPictureJob::pixels(image.width, image.height, image.rgba),
+                    None,
+                ),
                 None => return self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
             },
         };
-        self.start_import(job);
+        self.start_import(job, named);
     }
 
     /// Opens the project at `path` in this window, asking first about unsaved changes. It is the

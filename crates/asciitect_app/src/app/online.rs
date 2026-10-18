@@ -34,14 +34,19 @@ impl App {
                 continue;
             };
             // The paste waited for has come: what it brings, or why it is refused, follows.
-            if matches!(self.dialog, Some(Dialog::Paste)) {
+            let pasted = matches!(self.dialog, Some(Dialog::Paste));
+            if pasted {
                 self.dialog = None;
             }
             match arrival {
                 Arrival::File(file) => match kind {
                     FileKind::Project => self.open_picked(file),
                     FileKind::Font => self.font_picked(file),
-                    FileKind::Image => self.start_import(ImportPictureJob::file(file.bytes.into())),
+                    // A pasted image has no name of its own: the browser makes one up.
+                    FileKind::Image => self.start_import(
+                        ImportPictureJob::file(file.bytes.into()),
+                        (!pasted).then_some(file.name),
+                    ),
                 },
                 Arrival::TooLarge { name, .. } => {
                     self.refuse(kind, format!("{name}: {}", kind.too_large(&name)))
