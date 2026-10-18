@@ -859,7 +859,10 @@ fois, netteté comprise contre l'algorithme d'avant), et les 172 tests d'avant p
 
 ### Correctifs de la revue finale (2026-10-18)
 
-**Verdict.** Voir le rapport `final-fix-report.md` ; `verify.ps1` en fin de lot.
+**Verdict.** `verify.ps1` (sans `-Installer`) : **PASS**, fin du journal `ALL CHECKS PASSED`,
+`Browser bench: passed`, `PASS` ; 1 349 tests verts dans l'espace de travail.
+`cargo test -p asciitect_convert` : 189 tests de bibliothèque (plus 1 ignoré), 17 du moteur, 1 de
+mémoire et 3 d'aller-retour. Clippy propre sur l'hôte et sur wasm32.
 
 **Valeurs et règles changées** (décisions du contrôleur).
 - `STEP_UNITS = 100 000` (au lieu de 600 000, valeur des Global Constraints qu'elle remplace).
