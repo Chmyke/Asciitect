@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use asciitect_core::{CellGeometry, CellShape, Font, MAX_CANVAS, Rgb};
+use asciitect_core::{CellGeometry, CellShape, Font, GlyphId, MAX_CANVAS, Rgb};
 
 use crate::adjust::{Adjusted, Adjuster, adjusting_estimate};
 use crate::budget::{Budget, CENTI};
@@ -31,9 +31,14 @@ use crate::sample::{Area, Sampler, Samples, Source, sampling_estimate};
 use crate::select::{GlyphChoices, Ranked};
 use crate::settings::{ColourSource, Method, Settings};
 
-/// The work units a step spends: about 5 ms on the desktop machine the units were measured on
-/// (a million units last 8.5 ms there).
-pub const STEP_UNITS: u64 = 600_000;
+/// The work units a step spends: under a millisecond on the desktop machine the units were
+/// measured on (a million units last 8.5 ms there).
+///
+/// WHY: in the browser the runner of the application (`asciitect_app::work`) runs a step, then
+/// more while a display frame has spent less than its budget of 650 000 units: a frame spends
+/// its budget and up to one step more. A step of a seventh of that budget keeps a frame within
+/// 16 % of it; a step of 600 000 made every frame run two of them, twice the budget.
+pub const STEP_UNITS: u64 = 100_000;
 
 /// The most pixels a drawing to convert may have: the same bound as
 /// `asciitect_render::MAX_PIXELS`, the largest image the renderer allocates.
@@ -96,6 +101,12 @@ pub struct Plan {
     pub glyphs: GlyphChoices,
     pub effort: Effort,
     pub frames: Frames,
+    /// The glyphs of the Density ramp, in any order: the editable scale of spec 5.3. `None`
+    /// takes every glyph the font draws. Only Density reads it. Of the glyphs given, those that
+    /// draw nothing, those that are banned and those the font does not hold are left out, and
+    /// of several that draw the same cell the lowest in the font is kept; the ramp is ordered
+    /// by ink, and the flat of the ink still ends it when none of them fills the cell.
+    pub ramp: Option<Vec<GlyphId>>,
 }
 
 /// What a step did.
@@ -120,6 +131,20 @@ pub enum ConvertError {
     /// pixels, or its frames would need more than `MAX_ENGINE_BYTES` of image planes.
     TooLarge,
 }
+
+impl std::fmt::Display for ConvertError {
+    /// What to tell the person, in English, as the interface is.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NoFrame => "The image holds no picture.",
+            Self::FrameSize => "The image could not be read.",
+            Self::EmptyGrid => "The drawing has no cells.",
+            Self::TooLarge => "This drawing is too large to convert.",
+        })
+    }
+}
+
+impl std::error::Error for ConvertError {}
 
 /// The image settings E2 reads: a picture adjusted with the same ones is the same picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +202,9 @@ struct ListKey {
     method: Method,
     /// The bans, and the favourites for the methods that read them.
     choices: GlyphChoices,
+    /// The glyphs of the ramp, sorted, each once (Density); `None` for every glyph, and for the
+    /// other methods.
+    ramp: Option<Vec<GlyphId>>,
 }
 
 /// Everything the ranking of a frame reads. A setting a method does not read is held at a fixed
@@ -197,13 +225,23 @@ impl RankKey {
     /// What the ranking of `plan` reads.
     ///
     /// WHY: Shape and Blocks read the texture, the dither and the favourites, and Shape the
-    /// effort; Density reads the dither alone; Edges reads its threshold, and is not dithered.
-    /// Every method reads the bans, the colours and the adjusted picture. The variants and the
-    /// seed are the selection's: they never rank anything again.
+    /// effort; Density reads the dither and its ramp; Edges reads its threshold, and is not
+    /// dithered. Every method reads the bans, the colours and the adjusted picture. The
+    /// variants and the seed are the selection's: they never rank anything again. The ramp is
+    /// a set: given in another order, or with a glyph twice, it is the same ramp.
     fn of(plan: &Plan) -> Self {
         let settings = plan.settings.clamped();
         let method = settings.method;
         let shape_like = matches!(method, Method::Shape | Method::Blocks);
+        let ramp = match (&plan.ramp, method) {
+            (Some(ramp), Method::Density) => {
+                let mut ramp = ramp.clone();
+                ramp.sort_unstable();
+                ramp.dedup();
+                Some(ramp)
+            }
+            _ => None,
+        };
         Self {
             lists: ListKey {
                 method,
@@ -212,6 +250,7 @@ impl RankKey {
                 } else {
                     plan.glyphs.bans_only()
                 },
+                ramp,
             },
             texture: if shape_like { settings.texture } else { 0 },
             dither: if method == Method::Edges {
@@ -265,7 +304,18 @@ impl Lists {
         let glyphs = match key.method {
             Method::Shape | Method::Edges => table.usable_distinct(&allowed),
             Method::Blocks => table.block_distinct(&allowed),
-            Method::Density => density_ramp(table, &allowed),
+            Method::Density => match &key.ramp {
+                // The ramp is sorted: a glyph of the font is looked up in it.
+                Some(ramp) => {
+                    let chosen: Vec<usize> = allowed
+                        .iter()
+                        .copied()
+                        .filter(|&place| ramp.binary_search(&infos[place].id).is_ok())
+                        .collect();
+                    density_ramp(table, &chosen)
+                }
+                None => density_ramp(table, &allowed),
+            },
         };
         let favourites = (0..infos.len())
             .filter(|&place| {
@@ -332,7 +382,8 @@ struct Ranking {
 /// A complete ranking, and what it was made with.
 struct RankedFrame {
     key: RankKey,
-    ranked: Ranked,
+    /// Shared, so that a caller keeps it while the engine goes on (see `Engine::ranked`).
+    ranked: Arc<Ranked>,
     colours: Arc<Colours>,
 }
 
@@ -597,9 +648,13 @@ impl Engine {
 
     /// The latest complete ranking of `frame` and the colours it uses; it may be that of an
     /// earlier plan while `step` catches up.
-    pub fn ranked(&self, frame: usize) -> Option<(&Ranked, &Colours)> {
+    ///
+    /// WHY: shared handles, not borrows: the engine spends most of its time inside a job of the
+    /// runner, and the workshop keeps its own copy of what it shows, to select, to answer a
+    /// click and to fill the shade panel, without copying a ranking.
+    pub fn ranked(&self, frame: usize) -> Option<(Arc<Ranked>, Arc<Colours>)> {
         let done = self.frames.get(frame)?.ranked.as_ref()?;
-        Some((&done.ranked, &done.colours))
+        Some((done.ranked.clone(), done.colours.clone()))
     }
 
     /// The pieces of the plan in force left to compute, in the order they run.
@@ -740,9 +795,11 @@ impl Engine {
             if !budget.take(START_CENTI) {
                 return false;
             }
-            // The former picture and its edges are dropped now, not kept beside the new one.
-            *adjusted = Some((key, Stage::Working(Adjuster::new(samples, &key.settings()))));
+            // The former picture and its edges are dropped before the new planes are allocated,
+            // not kept beside them: the memory never holds both.
+            *adjusted = None;
             *edges = None;
+            *adjusted = Some((key, Stage::Working(Adjuster::new(samples, &key.settings()))));
             #[cfg(any(test, feature = "testing"))]
             {
                 self.starts.images += 1;
@@ -880,7 +937,12 @@ impl Engine {
         }
         if let Some(ranking) = state.ranking.take() {
             state.ranked = Some(RankedFrame {
-                ranked: Ranked::new(cols, rows, ranking.colours.len(), ranking.cells),
+                ranked: Arc::new(Ranked::new(
+                    cols,
+                    rows,
+                    ranking.colours.len(),
+                    ranking.cells,
+                )),
                 key: ranking.key,
                 colours: ranking.colours,
             });

@@ -131,6 +131,8 @@ pub(crate) struct Sampler {
     /// The whole footprint of a drawing pixel: the weights of a covered pixel sum to the source
     /// size on each axis.
     footprint: u64,
+    /// The bytes of a row of the source; 0 for a source that cannot be read.
+    stride: usize,
     /// The drawing, in pixels.
     width: usize,
     height: usize,
@@ -166,11 +168,20 @@ impl Sampler {
         let across = Axis::new(area.x, extent(area.width), source.width, width);
         let down = Axis::new(area.y, extent(area.height), source.height, height);
         let taps_total = across.taps.len() as u64 * down.taps.len() as u64;
+        // WHY: only a readable source is measured. Its buffer holds `width * height * 4` bytes,
+        // with a height of at least 1, so a row fits a `usize`; the row of an unreadable source
+        // may not on wasm32 (a width of 2^30 and a height of 0), and it is never read.
+        let stride = if readable {
+            source.width as usize * 4
+        } else {
+            0
+        };
         Self {
             source: source.clone(),
             across,
             down,
             footprint: u64::from(source.width) * u64::from(source.height),
+            stride,
             width,
             height,
             taps_total,
@@ -191,9 +202,7 @@ impl Sampler {
     pub fn run(&mut self, budget: &mut Budget) -> bool {
         // Fetched once: the loop reads it for every channel of every tap.
         let to_linear = srgb_to_linear_table();
-        // The buffer holds `width * height * 4` bytes when there is a tap, so a row is far
-        // smaller than the address space.
-        let stride = self.source.width as usize * 4;
+        let stride = self.stride;
         let total = self.width * self.height;
         while self.samples.alpha.len() < total {
             let i = self.samples.alpha.len();
@@ -538,6 +547,34 @@ mod tests {
         let clear = picture(2, 2, |_, _| [200, 100, 50, 0]);
         let samples = sample(&clear, one_pixel, 1, 1, 1, 1);
         assert_pixel(&samples, 0, 0, [0.0; 3], 0.0);
+    }
+
+    #[test]
+    fn an_unreadable_source_is_never_measured() {
+        // Rows of 2^30 pixels and more are 4 GiB and more: past what a `usize` counts on
+        // wasm32, where the length of such a row would overflow. Without a pixel to read, the
+        // sampler computes nothing of the source, row length included, and every pixel is bare.
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 16,
+            height: 16,
+        };
+        for (width, height) in [(1 << 30, 0), (u32::MAX, 0), (0, u32::MAX), (u32::MAX, 1)] {
+            let source = Source {
+                width,
+                height,
+                rgba: Arc::from(Vec::new()),
+            };
+            let sampler = Sampler::new(&source, area, 2, 1, 8, 16);
+            assert_eq!(sampler.stride, 0, "{width} by {height}");
+            let samples = sample(&source, area, 2, 1, 8, 16);
+            assert!(samples.alpha.iter().all(|&alpha| alpha == 0.0));
+            assert!(samples.linear.iter().all(|&colour| colour == [0.0; 3]));
+        }
+        // A readable source has its rows measured once.
+        let sampler = Sampler::new(&picture(5, 3, gradient), area, 2, 1, 8, 16);
+        assert_eq!(sampler.stride, 20);
     }
 
     #[test]

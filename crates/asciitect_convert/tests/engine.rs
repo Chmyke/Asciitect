@@ -12,10 +12,11 @@ use asciitect_convert::testing::{
 };
 use asciitect_convert::{
     Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input,
-    MAX_ENGINE_BYTES, Method, Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped,
+    MAX_ENGINE_BYTES, Method, Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped, TOP,
     converted, select,
 };
 use asciitect_core::{Cell, CellGeometry, CellShape, Font, GlyphId, Palette, Rgb};
+use asciitect_io::{Job, Progress, Step, advance};
 use asciitect_render::render_grid;
 
 /// The library font "VGA 8×16": 754 glyphs, the blocks among them.
@@ -124,6 +125,7 @@ fn plan(settings: Settings, frames: Frames) -> Plan {
         glyphs: GlyphChoices::default(),
         effort: Effort::Full,
         frames,
+        ramp: None,
     }
 }
 
@@ -145,7 +147,7 @@ fn rankings(engine: &Engine) -> Vec<(Ranked, Vec<Rgb>)> {
     (0..engine.frame_count())
         .map(|frame| {
             let (ranked, colours) = engine.ranked(frame).expect("the frame is ranked");
-            (ranked.clone(), colours.rgb().to_vec())
+            (Ranked::clone(&ranked), colours.rgb().to_vec())
         })
         .collect()
 }
@@ -179,7 +181,7 @@ fn selection(
 ) -> Selection {
     let (ranked, _) = engine.ranked(frame).expect("the frame is ranked");
     select(
-        ranked,
+        &ranked,
         &Choices {
             glyphs,
             rules: &[],
@@ -212,8 +214,8 @@ fn the_same_inputs_and_seed_give_the_same_cells() {
     assert_eq!(a, b);
     let colours = first.ranked(0).unwrap().1;
     assert_eq!(
-        converted(&[&a], colours, &ega()),
-        converted(&[&b], second.ranked(0).unwrap().1, &ega())
+        converted(&[&a], &colours, &ega()),
+        converted(&[&b], &second.ranked(0).unwrap().1, &ega())
     );
     // The seed does matter: another one picks other variants.
     let reseeded = Settings {
@@ -336,7 +338,70 @@ fn no_step_costs_more_than_its_share() {
     let (ranked, colours) = engine.ranked(0).unwrap();
     assert_eq!((ranked.cols(), ranked.rows()), (120, 60));
     assert!(colours.len() <= 16);
-    assert!(!ranked.candidates(60, 30).is_empty());
+    // Without a favourite, a cell keeps at most `TOP` candidates.
+    let kept = ranked.candidates(60, 30).len();
+    assert!((1..=TOP).contains(&kept), "{kept} candidates");
+}
+
+/// The work units a display frame of the browser spends on a job: `FRAME_BUDGET` of
+/// `asciitect_app::work`, the runner the workshop hands the engine to.
+const BROWSER_FRAME: u64 = 650_000;
+
+/// The engine as a job of `asciitect_io`, as the workshop runs it.
+struct Converting(Engine);
+
+impl Job for Converting {
+    type Output = ();
+    type Error = std::convert::Infallible;
+
+    fn step(&mut self) -> Result<Step<()>, Self::Error> {
+        let stepped = self.0.step();
+        Ok(if stepped.done {
+            Step::Done {
+                cost: stepped.cost,
+                output: (),
+            }
+        } else {
+            Step::Pending { cost: stepped.cost }
+        })
+    }
+
+    fn progress(&self) -> Progress {
+        let (done, total) = self.0.progress();
+        Progress { done, total }
+    }
+}
+
+#[test]
+fn a_browser_frame_spends_little_more_than_its_budget() {
+    // The browser has no thread to give: each display frame runs one step of the job, then
+    // more while it has spent less than its budget (`asciitect_io::advance`). A frame then
+    // spends its budget and at most one step more: a step must be a small share of a frame,
+    // and so must every piece of work, since a step that starts with a dearer one costs it.
+    let mut job = Converting(
+        Engine::new(input(vec![synthetic_picture(960)], 120, 60, vga(), ega())).unwrap(),
+    );
+    job.0.set(&plan(Settings::default(), Frames::All));
+    let mut frames = 0;
+    loop {
+        let (cost, done) = match advance(&mut job, BROWSER_FRAME) {
+            Ok(Step::Pending { cost }) => (cost, false),
+            Ok(Step::Done { cost, .. }) => (cost, true),
+            Err(never) => match never {},
+        };
+        frames += 1;
+        assert!(
+            cost * 100 <= BROWSER_FRAME * 116,
+            "frame {frames} spent {cost} units, more than 16 % over {BROWSER_FRAME}"
+        );
+        if done {
+            break;
+        }
+    }
+    assert!(
+        frames > 10,
+        "a whole conversion takes many frames: {frames}"
+    );
 }
 
 #[test]
@@ -363,12 +428,12 @@ fn a_slider_change_keeps_the_stages_before_it() {
     assert!(engine.ranked(1).is_none(), "only the frame shown is ranked");
 
     // The dither ranks again, and nothing before it.
-    let before = engine.ranked(0).unwrap().0.clone();
+    let before = engine.ranked(0).unwrap().0;
     settings.dither = 60;
     engine.set(&plan(settings, Frames::One(0)));
     assert_eq!(
         engine.ranked(0).unwrap().0,
-        &before,
+        before,
         "the former ranking stays while the new one is computed"
     );
     run(&mut engine);
@@ -465,13 +530,13 @@ fn banning_then_allowing_ranks_back_to_the_same_result() {
         let mut plan = plan(settings, Frames::All);
         engine.set(&plan);
         run(&mut engine);
-        let original = engine.ranked(0).unwrap().0.clone();
+        let original = engine.ranked(0).unwrap().0;
         let banned = commonest_best_glyph(&original, &format!("{method:?}"));
 
         plan.glyphs.ban(banned);
         engine.set(&plan);
         run(&mut engine);
-        let without = engine.ranked(0).unwrap().0.clone();
+        let without = engine.ranked(0).unwrap().0;
         assert_ne!(without, original, "{method:?}: the ban ranks again");
         for y in 0..without.rows() {
             for x in 0..without.cols() {
@@ -490,7 +555,7 @@ fn banning_then_allowing_ranks_back_to_the_same_result() {
         run(&mut engine);
         assert_eq!(
             engine.ranked(0).unwrap().0,
-            &original,
+            original,
             "{method:?}: allowed again"
         );
 
@@ -503,10 +568,120 @@ fn banning_then_allowing_ranks_back_to_the_same_result() {
         run(&mut engine);
         assert_eq!(
             engine.ranked(0).unwrap().0,
-            &original,
+            original,
             "{method:?}: unfavoured"
         );
     }
+}
+
+/// The glyphs of `engine` for the characters of `chars`, in that order.
+fn glyphs_of(engine: &Engine, chars: &str) -> Vec<GlyphId> {
+    chars
+        .chars()
+        .map(|ch| {
+            engine
+                .glyphs()
+                .iter()
+                .find(|info| info.ch == Some(ch))
+                .unwrap_or_else(|| panic!("the font has {ch:?}"))
+                .id
+        })
+        .collect()
+}
+
+/// Every glyph the candidates of `ranked` draw with, each once, in order.
+fn glyphs_drawn(ranked: &Ranked) -> Vec<GlyphId> {
+    let mut drawn: Vec<GlyphId> = Vec::new();
+    for y in 0..ranked.rows() {
+        for x in 0..ranked.cols() {
+            drawn.extend(ranked.candidates(x, y).iter().filter_map(|c| c.glyph));
+        }
+    }
+    drawn.sort();
+    drawn.dedup();
+    drawn
+}
+
+#[test]
+fn a_ramp_of_three_glyphs_draws_with_those_alone() {
+    let mut engine = Engine::new(input(vec![scene(96, 64, 14)], 12, 4, vga(), ega())).unwrap();
+    let mut three = glyphs_of(&engine, ".:#");
+    let settings = Settings {
+        method: Method::Density,
+        colours: ColourSource::FromImage(8),
+        dither: 30,
+        ..Settings::default()
+    };
+    let mut plan = plan(settings, Frames::All);
+    plan.ramp = Some(three.clone());
+    engine.set(&plan);
+    run(&mut engine);
+    let first = engine.ranked(0).unwrap().0;
+    three.sort();
+    assert_eq!(glyphs_drawn(&first), three, "the three, and flats");
+
+    // In another order, with one of them twice, a glyph that draws nothing and a banned one:
+    // the same three.
+    let banned = glyphs_of(&engine, "X")[0];
+    plan.glyphs.ban(banned);
+    plan.ramp = Some(glyphs_of(&engine, "#X. :#"));
+    engine.set(&plan);
+    run(&mut engine);
+    assert_eq!(*engine.ranked(0).unwrap().0, *first);
+
+    // Without a ramp, every glyph the font draws: many more.
+    plan.ramp = None;
+    engine.set(&plan);
+    run(&mut engine);
+    assert!(glyphs_drawn(&engine.ranked(0).unwrap().0).len() > 20);
+}
+
+#[test]
+fn the_ramp_ranks_density_again_and_never_shape() {
+    let frames = vec![scene(96, 64, 15)];
+    let mut engine = Engine::new(input(frames, 12, 4, vga(), ega())).unwrap();
+    let ramp = |chars: &str| Some(glyphs_of(&engine, chars));
+    let (light, heavy) = (ramp(".-+"), ramp("=%@"));
+
+    // Shape draws as without a ramp, whatever the ramp, and never ranks again for it.
+    let mut shape = plan(Settings::default(), Frames::All);
+    engine.set(&shape);
+    run(&mut engine);
+    let without = engine.ranked(0).unwrap().0;
+    let rankings = engine.starts().rankings;
+    for ramp in [light.clone(), heavy.clone(), None] {
+        shape.ramp = ramp;
+        engine.set(&shape);
+        assert_eq!(
+            engine.step(),
+            Stepped {
+                cost: 0,
+                done: true
+            },
+            "nothing to rank"
+        );
+        assert_eq!(engine.starts().rankings, rankings);
+        assert_eq!(*engine.ranked(0).unwrap().0, *without);
+    }
+
+    // Density ranks again for each change of its ramp, and draws otherwise.
+    let mut density = plan(
+        Settings {
+            method: Method::Density,
+            ..Settings::default()
+        },
+        Frames::All,
+    );
+    density.ramp = light;
+    engine.set(&density);
+    run(&mut engine);
+    let lightly = engine.ranked(0).unwrap().0;
+    let rankings = engine.starts().rankings;
+    density.ramp = heavy;
+    engine.set(&density);
+    run(&mut engine);
+    assert_eq!(engine.starts().rankings, rankings + 1);
+    assert_ne!(*engine.ranked(0).unwrap().0, *lightly);
 }
 
 #[test]
@@ -606,7 +781,7 @@ fn an_empty_or_transparent_input_gives_empty_cells() {
                 assert!(drawn.is_empty(), "{what}: no colour drawn from nothing");
             }
             let selected = selection(&engine, 0, &settings, &GlyphChoices::default());
-            let result = converted(&[&selected], drawn, &palette);
+            let result = converted(&[&selected], &drawn, &palette);
             assert!(result.colors.is_empty(), "{what}");
             for y in 0..2 {
                 for x in 0..4 {
@@ -662,6 +837,24 @@ fn an_input_that_cannot_be_converted_is_refused() {
     );
     // 1 024 by 64 cells: 8.4 million pixels, 302 MB of image planes.
     assert!(refused(input(vec![good()], 1024, 64, vga(), ega())).is_none());
+}
+
+#[test]
+fn a_refusal_says_why_in_words() {
+    let said = [
+        (
+            ConvertError::TooLarge,
+            "This drawing is too large to convert.",
+        ),
+        (ConvertError::NoFrame, "The image holds no picture."),
+        (ConvertError::FrameSize, "The image could not be read."),
+        (ConvertError::EmptyGrid, "The drawing has no cells."),
+    ];
+    for (error, words) in said {
+        assert_eq!(error.to_string(), words);
+        let boxed: Box<dyn std::error::Error> = Box::new(error);
+        assert_eq!(boxed.to_string(), words);
+    }
 }
 
 #[test]
@@ -889,7 +1082,7 @@ fn a_rendered_drawing_converts_back_through_the_engine() {
             run(&mut engine);
             let choices = GlyphChoices::default();
             let selected = selection(&engine, 0, &settings, &choices);
-            let result = converted(&[&selected], engine.ranked(0).unwrap().1, palette.colors());
+            let result = converted(&[&selected], &engine.ranked(0).unwrap().1, palette.colors());
             assert!(result.colors.is_empty(), "the palette holds every colour");
             let after = render_grid(&result.grids[0], &font, shape, &palette, 1)
                 .expect("the result renders");

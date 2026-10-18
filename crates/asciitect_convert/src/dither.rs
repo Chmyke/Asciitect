@@ -4,7 +4,8 @@
 //! cell, its own mean lightness and the colours alone: never on the seed, the frame or the other
 //! cells, so every image of an animation dithers alike and the same cell dithers the same way
 //! twice. It is under half a tone step of the colours around the cell, so a cell exactly on a
-//! colour is still nearest to that colour.
+//! colour is still nearest to that colour, and a cell between two colours is never read beyond
+//! either of them.
 
 use crate::colours::Colours;
 use crate::rank::CellPixels;
@@ -26,7 +27,8 @@ fn swing(x: u32, y: u32) -> f32 {
 /// `dither` from 0 (none) to 100 (more is the same as 100): the cell reads a little darker or
 /// lighter than it is, by the Bayer pattern of its place in the tile of 4 by 4 cells, over one
 /// tone step of `colours` around `lightness`, the lightness of the cell as the picture has it
-/// (`CellPixels::plain_mean`). No offset when `colours` has fewer than two lightnesses.
+/// (`CellPixels::plain_mean`). A cell between two lightnesses of the colours is never read
+/// beyond either of them. No offset when `colours` has fewer than two lightnesses.
 ///
 /// WHY: an ordered pattern, not a spread of error. A cell then depends on its position, its own
 /// pixels and the colours alone, which a picture converted in slices needs, and the same cell of
@@ -35,8 +37,10 @@ fn swing(x: u32, y: u32) -> f32 {
 /// classic ordered dither: a fixed size would be nothing against the wide steps of two or three
 /// colours and speckle the flats of thirty. The swing stays under half a step, so a cell
 /// exactly on a colour is still nearest to it, and a cell between two colours is spread
-/// between them. The levels of the pattern are symmetric about 0, so the dither neither
-/// lightens nor darkens the picture on average.
+/// between them. It is held at those two: a cell near one of them would otherwise swing past
+/// it by most of the wide gap it lies in, and where the next gap is narrower, read nearer to a
+/// colour beyond. The levels of the pattern are symmetric about 0, so the dither neither
+/// lightens nor darkens on average a cell that is not held.
 pub(crate) fn offset(dither: u8, colours: &Colours, lightness: f32, x: u32, y: u32) -> f32 {
     if dither == 0 {
         return 0.0;
@@ -46,7 +50,12 @@ pub(crate) fn offset(dither: u8, colours: &Colours, lightness: f32, x: u32, y: u
         return 0.0;
     }
     let strength = f32::from(dither.min(100)) / 100.0;
-    strength * step * swing(x, y)
+    let swung = strength * step * swing(x, y);
+    match colours.tones_around(lightness) {
+        // `max` then `min` rather than `clamp`, which a NaN would make panic.
+        Some((below, above)) => swung.max(below - lightness).min(above - lightness),
+        None => swung,
+    }
 }
 
 /// `cell` read with the dither of its place: its lightness raised by `offset` of its own mean.
@@ -151,7 +160,14 @@ mod tests {
         for count in [2, 3, 16] {
             let colours = Colours::drawing(&greys(count));
             let tones = tones_of(&colours);
-            for lightness in [0.1, 0.37, 0.5, 0.93, tones[1]] {
+            // Cells the dither does not hold at a tone: halfway between two, on one, beyond
+            // them all (`a_cell_between_two_tones_is_never_read_beyond_them` has the others).
+            let mut cells: Vec<f32> = tones
+                .windows(2)
+                .map(|pair| (pair[0] + pair[1]) / 2.0)
+                .collect();
+            cells.extend([tones[1], -0.1, 1.1]);
+            for lightness in cells {
                 for dither in [1_u8, 33, 50, 100] {
                     // Any window of 4 by 4 cells holds every level once, wherever it starts.
                     for (x0, y0) in [(0, 0), (1, 0), (3, 2), (6, 5), (101, 7)] {
@@ -174,9 +190,12 @@ mod tests {
     #[test]
     fn no_dither_adds_nothing_and_a_dither_past_its_bound_is_the_full_one() {
         let colours = Colours::drawing(&greys(4));
+        let tones = tones_of(&colours);
+        // Halfway between two tones: a cell the dither does not hold at either.
+        let lightness = (tones[0] + tones[1]) / 2.0;
         for y in 0..4 {
             for x in 0..4 {
-                let at = |dither: u8| offset(dither, &colours, 0.4, x, y);
+                let at = |dither: u8| offset(dither, &colours, lightness, x, y);
                 assert_eq!(at(0).to_bits(), 0.0_f32.to_bits(), "({x}, {y})");
                 assert_eq!(at(200), at(100));
                 assert_eq!(at(u8::MAX), at(100));
@@ -238,6 +257,40 @@ mod tests {
                         assert_eq!(nearest(read), Some(tone), "{count} greys, tone {tone}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cell_between_two_tones_is_never_read_beyond_them() {
+        // Black, grey 127 and white: tones 0, 0.5965 and 1, two gaps that differ. A cell just
+        // under the grey swings over the wide gap, 0.5965, and a swing of 15/32 of it would
+        // read it nearer to white than to the grey, a colour beyond both of its own.
+        let colours = Colours::drawing(&greys(3));
+        let tones = tones_of(&colours);
+        assert!((tones[1] - 0.5965).abs() < 1e-3, "{tones:?}");
+        for pair in tones.windows(2) {
+            let (low, high) = (pair[0], pair[1]);
+            for i in 1..200 {
+                let lightness = low + (high - low) * i as f32 / 200.0;
+                for y in 0..4 {
+                    for x in 0..4 {
+                        let read = lightness + offset(100, &colours, lightness, x, y);
+                        assert!(
+                            (low - 1e-6..=high + 1e-6).contains(&read),
+                            "a cell at {lightness}, between {low} and {high}, read at {read}"
+                        );
+                    }
+                }
+            }
+        }
+        // A whole cell just under the grey is read at the grey at most, by every cell of a tile.
+        let near = tones[1] - 0.01;
+        for y in 0..4 {
+            for x in 0..4 {
+                let cell = CellPixels::new(8, 16, vec![[near, 0.0, 0.0]; 128], &[1.0; 128]);
+                let read = dithered(cell.unwrap(), &colours, 100, x, y).mean()[0];
+                assert!(read <= tones[1] + 1e-6, "({x}, {y}) read at {read}");
             }
         }
     }

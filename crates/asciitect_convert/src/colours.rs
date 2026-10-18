@@ -27,6 +27,19 @@ pub(crate) const MAX_COLOURS: usize = 1 << 16;
 /// noise, and a tenth of the finest step between two 8-bit greys.
 pub(crate) const ON_A_TONE: f32 = 1e-4;
 
+/// Where a lightness lies among the lightnesses of some colours, by the places of those
+/// lightnesses, sorted, each once.
+enum Around {
+    /// On this one, within `ON_A_TONE`.
+    On(usize),
+    /// Between these two, on neither.
+    Between(usize, usize),
+    /// Below the lowest or above the highest, this one.
+    Beside(usize),
+    /// There is no colour.
+    Nowhere,
+}
+
 /// The colours of a conversion. The candidates name a colour by its place here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Colours {
@@ -138,6 +151,27 @@ impl Colours {
     /// 0.03. The lightnesses are sorted once, when the colours are made, so a cell asks in
     /// logarithmic time.
     pub(crate) fn tone_step(&self, lightness: f32) -> f32 {
+        match self.around(lightness) {
+            Around::On(at) | Around::Beside(at) => self.gap_beside(at),
+            Around::Between(below, above) => self.tones[above] - self.tones[below],
+            Around::Nowhere => 0.0,
+        }
+    }
+
+    /// The lightnesses of the two colours just below and just above a cell of this OKLab
+    /// `lightness`, when it lies between two and on neither (within `ON_A_TONE`); `None` for a
+    /// cell on a colour's lightness or outside the lightnesses of all the colours.
+    ///
+    /// WHY: what holds the dither of such a cell (see `dither::offset`).
+    pub(crate) fn tones_around(&self, lightness: f32) -> Option<(f32, f32)> {
+        match self.around(lightness) {
+            Around::Between(below, above) => Some((self.tones[below], self.tones[above])),
+            _ => None,
+        }
+    }
+
+    /// Where a cell of this OKLab `lightness` lies among the lightnesses of the colours.
+    fn around(&self, lightness: f32) -> Around {
         let tones = &self.tones;
         // `tones[..at_or_below]` are at or below the lightness, `tones[above_from..]` at or above.
         let at_or_below = tones.partition_point(|&tone| tone <= lightness);
@@ -148,15 +182,15 @@ impl Colours {
             .get(on)
             .is_some_and(|&tone| tone <= lightness + ON_A_TONE)
         {
-            return self.gap_beside(on);
+            return Around::On(on);
         }
         let below = at_or_below.checked_sub(1);
         let above = (above_from < tones.len()).then_some(above_from);
         match (below, above) {
             // Both sides: the cell lies between two tones, since it is on none.
-            (Some(below), Some(above)) => tones[above] - tones[below],
-            (Some(only), None) | (None, Some(only)) => self.gap_beside(only),
-            (None, None) => 0.0,
+            (Some(below), Some(above)) => Around::Between(below, above),
+            (Some(only), None) | (None, Some(only)) => Around::Beside(only),
+            (None, None) => Around::Nowhere,
         }
     }
 
@@ -240,6 +274,8 @@ const KMEANS_ITERATIONS: usize = 12;
 const READ_CENTI: u64 = 15;
 /// Sorting the samples by lightness, for each sample and each halving of their number.
 const SORT_CENTI: u64 = 30;
+/// The most samples the first sort orders in one piece; longer runs are merged.
+const RUN: usize = 4_096;
 /// A sample of an iteration, besides the centres it is compared to.
 const SAMPLE_CENTI: u64 = 12;
 /// A sample of an iteration, for each centre it is compared to.
@@ -259,7 +295,9 @@ enum Reading {
         at: Place,
         seen: usize,
     },
-    /// Every sample taken: the first centres are to be placed.
+    /// Every sample taken: they are being sorted by lightness (`KMeans::sorting`).
+    Sort,
+    /// The samples sorted: the first centres are to be placed.
     Place,
     /// The centres are placed: the iterations may run.
     Done,
@@ -295,13 +333,17 @@ struct Pass {
 ///
 /// WHY: the first centres are spread over the lightness of the picture by a fixed rule, so there
 /// is no random start to seed; and a clustering that takes steps lets the engine give the thread
-/// back between two of them. A step may stop between any two pixels or samples: the counts and
-/// the sums are kept in the order they were taken, so the result does not depend on where the
-/// steps fell. The frames are not kept: every call is handed them, the same each time.
+/// back between two of them. A step may stop between any two pixels or samples, or two pieces
+/// of the sort (`Sorting`): the counts and the sums are kept in the order they were taken, so
+/// the result does not depend on where the steps fell. The frames are not kept: every call is
+/// handed them, the same each time.
 pub(crate) struct KMeans {
     n: u8,
     reading: Reading,
     samples: Vec<[f32; 3]>,
+    /// The sort of the samples by lightness, while it is under way or waits to place the
+    /// centres.
+    sorting: Option<Sorting>,
     centres: Vec<[f32; 3]>,
     /// The centre each sample joined at the last iteration; meaningless before the first.
     groups: Vec<u8>,
@@ -322,6 +364,7 @@ impl KMeans {
                 total: 0,
             },
             samples: Vec::new(),
+            sorting: None,
             centres: Vec::new(),
             groups: Vec::new(),
             iterations: 0,
@@ -393,10 +436,20 @@ impl KMeans {
                         }
                         at.pixel += 1;
                     }
+                    self.sorting = Some(Sorting::new(self.samples.len()));
+                    self.reading = Reading::Sort;
+                }
+                Reading::Sort => {
+                    let Some(sorting) = &mut self.sorting else {
+                        unreachable!("the sort starts when the samples are taken");
+                    };
+                    if !sorting.run(&self.samples, budget) {
+                        return false;
+                    }
                     self.reading = Reading::Place;
                 }
                 Reading::Place => {
-                    if !budget.take(place_centi(self.samples.len())) {
+                    if !budget.take(PHASE_CENTI) {
                         return false;
                     }
                     self.place();
@@ -407,19 +460,24 @@ impl KMeans {
         }
     }
 
-    /// Places the first centres among the samples, spread over their lightness.
+    /// Places the first centres among the samples, spread over their lightness, once they are
+    /// sorted; the sort is then let go.
     fn place(&mut self) {
         let samples = &self.samples;
+        let by_lightness = self
+            .sorting
+            .take()
+            .map(|sorting| sorting.order)
+            .unwrap_or_default();
+        debug_assert_eq!(by_lightness.len(), samples.len(), "every sample is sorted");
         let wanted = if samples.is_empty() {
             0
         } else {
             usize::from(self.n)
         };
-        let mut by_lightness: Vec<usize> = (0..samples.len()).collect();
-        by_lightness.sort_by(|&a, &b| samples[a][0].total_cmp(&samples[b][0]));
         // Integer arithmetic for `floor((j + 1/2) * len / wanted)`, below `len` for every `j`.
         self.centres = (0..wanted)
-            .map(|j| samples[by_lightness[(2 * j + 1) * samples.len() / (2 * wanted)]])
+            .map(|j| samples[by_lightness[(2 * j + 1) * samples.len() / (2 * wanted)] as usize])
             .collect();
         self.groups = vec![0; samples.len()];
     }
@@ -511,12 +569,15 @@ impl KMeans {
             // Every pixel may be covered, up to the most the clustering takes.
             Reading::Count { at, .. } => (2 * pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
             Reading::Take { at, .. } => (pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
-            Reading::Place | Reading::Done => (0, self.samples.len() as u64),
+            Reading::Sort | Reading::Place | Reading::Done => (0, self.samples.len() as u64),
         };
-        let placing = if self.reading == Reading::Done {
-            0
-        } else {
-            place_centi(samples as usize)
+        let placing = match self.reading {
+            Reading::Count { .. } | Reading::Take { .. } => {
+                sort_left_centi(samples as usize, 0, 0) + PHASE_CENTI
+            }
+            Reading::Sort => self.sorting.as_ref().map_or(0, Sorting::left_centi) + PHASE_CENTI,
+            Reading::Place => PHASE_CENTI,
+            Reading::Done => 0,
         };
         let iterations = if self.is_done() {
             0
@@ -577,10 +638,122 @@ fn alpha_at(frames: &[&Adjusted], at: &mut Place) -> Option<f32> {
     }
 }
 
-/// What placing the first centres among `samples` samples costs, in centi: a sort.
-fn place_centi(samples: usize) -> u64 {
-    let halvings = u64::from(usize::BITS - samples.leading_zeros());
-    PHASE_CENTI + samples as u64 * halvings * SORT_CENTI
+/// The samples sorted by lightness, a stable sort, a piece at a time: runs of `RUN` samples
+/// sorted one at a time, then merged two by two, a pair of runs at a time.
+///
+/// WHY: the first centres are taken at fixed ranks of lightness, so the whole sort comes before
+/// them; in one piece it cost about 300 000 units for 65 536 samples, three steps of the engine
+/// at once. Sorted runs merged in order, the left run first on a tie, give the very order of one
+/// stable sort, so the colours do not depend on how the sort is cut.
+struct Sorting {
+    /// The places of the samples, in sorted runs of `width` (of `RUN` while they are sorted).
+    order: Vec<u32>,
+    /// What a pass of merges writes into, then swaps with `order`.
+    spare: Vec<u32>,
+    /// The length of the sorted runs; 0 while the first runs are sorted.
+    width: usize,
+    /// Where the next run to sort, or the next pair of runs to merge, starts.
+    at: usize,
+}
+
+impl Sorting {
+    /// The sort of `len` samples, before any piece of it. At most `KMEANS_SAMPLES`, so that a
+    /// place fits a `u32`.
+    fn new(len: usize) -> Self {
+        Self {
+            order: (0..len as u32).collect(),
+            spare: Vec::new(),
+            width: 0,
+            at: 0,
+        }
+    }
+
+    /// Goes on sorting `samples` (the same at every call) while `budget` allows; `true` once
+    /// they are in order.
+    fn run(&mut self, samples: &[[f32; 3]], budget: &mut Budget) -> bool {
+        let len = self.order.len();
+        let lightness = |place: u32| samples[place as usize][0];
+        while self.width == 0 {
+            if self.at >= len {
+                self.width = RUN;
+                self.at = 0;
+                break;
+            }
+            let end = (self.at + RUN).min(len);
+            if !budget.take(run_centi(end - self.at)) {
+                return false;
+            }
+            // A stable sort of places in rising order: a tie stays in the order of the frames.
+            self.order[self.at..end].sort_by(|&a, &b| lightness(a).total_cmp(&lightness(b)));
+            self.at = end;
+        }
+        while self.width < len {
+            if self.at >= len {
+                std::mem::swap(&mut self.order, &mut self.spare);
+                self.width *= 2;
+                self.at = 0;
+                continue;
+            }
+            let middle = (self.at + self.width).min(len);
+            let end = (self.at + 2 * self.width).min(len);
+            if !budget.take((end - self.at) as u64 * SORT_CENTI) {
+                return false;
+            }
+            self.spare.resize(len, 0);
+            let (left, right) = self.order[self.at..end].split_at(middle - self.at);
+            let out = &mut self.spare[self.at..end];
+            let (mut l, mut r) = (0, 0);
+            for slot in out {
+                // The left run first on a tie: its samples come first in the order of the frames.
+                let from_left = r == right.len()
+                    || (l < left.len()
+                        && lightness(left[l]).total_cmp(&lightness(right[r])).is_le());
+                if from_left {
+                    *slot = left[l];
+                    l += 1;
+                } else {
+                    *slot = right[r];
+                    r += 1;
+                }
+            }
+            self.at = end;
+        }
+        true
+    }
+
+    /// What is left of the sort, in centi.
+    fn left_centi(&self) -> u64 {
+        sort_left_centi(self.order.len(), self.width, self.at)
+    }
+}
+
+/// What is left of sorting `len` samples, in centi, when the runs are `width` long (0 while the
+/// first runs are sorted) and the next piece starts at `at`.
+fn sort_left_centi(len: usize, width: usize, at: usize) -> u64 {
+    let (runs, this_pass, next_width) = if width == 0 {
+        let runs = (at..len)
+            .step_by(RUN)
+            .map(|start| run_centi((len - start).min(RUN)))
+            .sum();
+        (runs, 0, RUN)
+    } else if width < len {
+        (0, len.saturating_sub(at) as u64 * SORT_CENTI, 2 * width)
+    } else {
+        (0, 0, width)
+    };
+    let mut passes = 0;
+    let mut merged = next_width;
+    while merged < len {
+        passes += 1;
+        merged *= 2;
+    }
+    runs + this_pass + passes * len as u64 * SORT_CENTI
+}
+
+/// What sorting one run of `len` samples costs, in centi.
+fn run_centi(len: usize) -> u64 {
+    let halvings = u64::from(usize::BITS - len.leading_zeros());
+    len as u64 * halvings * SORT_CENTI
 }
 
 /// The 64-bit FNV-1a hash of the colours, bytes in order, then their number.
@@ -1083,5 +1256,138 @@ mod tests {
         // Before anything is read, every pixel is to be read twice and every iteration to come.
         let fresh = KMeans::start(16);
         assert!(fresh.left_centi(1000, 3) > 2 * 3000 * READ_CENTI);
+    }
+
+    #[test]
+    fn the_samples_are_sorted_a_piece_at_a_time_as_one_stable_sort_would() {
+        use crate::budget::CENTI;
+        use crate::engine::STEP_UNITS;
+        let mut rng = Lcg::new(77);
+        for len in [0, 1, 2, RUN - 1, RUN, RUN + 1, 3 * RUN + 17, KMEANS_SAMPLES] {
+            // Forty lightnesses for all the samples: ties are many, and the order of the frames
+            // must settle them.
+            let samples: Vec<[f32; 3]> = (0..len)
+                .map(|_| [rng.below(40) as f32 / 40.0, f32::from(rng.byte()), 0.0])
+                .collect();
+            let mut want: Vec<u32> = (0..len as u32).collect();
+            want.sort_by(|&a, &b| samples[a as usize][0].total_cmp(&samples[b as usize][0]));
+
+            let mut sorting = Sorting::new(len);
+            let whole = sorting.left_centi();
+            let (mut charged, mut dearest) = (0, 0);
+            loop {
+                // A budget of one unit: every piece is the first of its step, alone in it.
+                let mut budget = Budget::of_units(1);
+                let done = sorting.run(&samples, &mut budget);
+                charged += budget.spent();
+                dearest = dearest.max(budget.spent());
+                assert_eq!(
+                    sorting.left_centi(),
+                    whole - charged,
+                    "{len} samples: what is left is what was not charged"
+                );
+                if done {
+                    break;
+                }
+            }
+            assert!(sorting.order == want, "{len} samples: the stable order");
+            assert!(
+                dearest * 5 <= STEP_UNITS * CENTI,
+                "{len} samples: a piece of {dearest} centi is more than a fifth of a step"
+            );
+        }
+    }
+
+    /// Frame `seed` of a small animation that never changes: 24 by 16 pixels of a gradient
+    /// with a little noise, a pixel in seven left bare and a pixel in five at a coverage around
+    /// one half, on either side of it.
+    fn pinned_frame(seed: u64) -> Adjusted {
+        let mut rng = Lcg::new(seed);
+        let pixels: Vec<(Rgb, f32)> = (0..24 * 16_u32)
+            .map(|i| {
+                let (x, y) = (i % 24, i / 24);
+                let colour = Rgb::new(
+                    (x * 9) as u8 + rng.byte() / 8,
+                    (y * 13) as u8 + rng.byte() / 8,
+                    (seed as u8).wrapping_mul(70).wrapping_add(rng.byte() / 4),
+                );
+                let alpha = if i % 7 == 0 {
+                    0.0
+                } else if i % 5 == 0 {
+                    0.4 + rng.below(3) as f32 / 10.0
+                } else {
+                    1.0
+                };
+                (colour, alpha)
+            })
+            .collect();
+        frame(&pixels)
+    }
+
+    #[test]
+    fn the_colours_of_from_image_are_pinned() {
+        // WHY: the colours drawn from a picture decide every cell of a conversion. Their exact
+        // values, computed once, pin the order the frames are read in, the coverage that counts,
+        // the first centres, the iterations and the rounding back to sRGB.
+        let frames = [pinned_frame(1), pinned_frame(2), pinned_frame(3)];
+        let refs: Vec<&Adjusted> = frames.iter().collect();
+        let rgb = |(r, g, b)| Rgb::new(r, g, b);
+        let pinned = [
+            (71, 46, 103),
+            (74, 69, 207),
+            (94, 102, 87),
+            (178, 73, 197),
+            (194, 96, 112),
+            (109, 156, 206),
+            (101, 177, 96),
+            (176, 195, 162),
+        ]
+        .map(rgb);
+        assert_eq!(Colours::from_image(&refs, 8).rgb(), &pinned);
+    }
+
+    #[test]
+    fn a_stride_runs_on_across_the_frames_and_its_colours_are_pinned() {
+        // 30 001 + 24 001 + 20 001 = 74 003 covered pixels: more than the 65 536 a clustering
+        // reads, so one in two. The frames hold an odd number of covered pixels, so the second
+        // frame starts on its second covered pixel and the third on its first: the count of
+        // covered pixels runs on from one frame to the next.
+        let mut gappy = noise(30_001, 22);
+        for (pixel, alpha) in gappy.alpha.iter_mut().enumerate() {
+            if pixel % 5 == 4 {
+                *alpha = 0.3;
+            }
+        }
+        let frames = [noise(30_001, 21), gappy, noise(20_001, 23)];
+        let refs: Vec<&Adjusted> = frames.iter().collect();
+        let covered: Vec<[f32; 3]> = frames
+            .iter()
+            .flat_map(|frame| {
+                frame
+                    .lab
+                    .iter()
+                    .zip(&frame.alpha)
+                    .filter(|&(_, &alpha)| alpha >= COVERED)
+                    .map(|(&lab, _)| lab)
+            })
+            .collect();
+        assert_eq!(covered.len(), 74_003);
+        let kmeans = KMeans::new(&refs, 8);
+        let every_second: Vec<[f32; 3]> = covered.iter().copied().step_by(2).collect();
+        assert_eq!(kmeans.samples.len(), 37_002);
+        assert!(kmeans.samples == every_second, "one covered pixel in two");
+        let rgb = |(r, g, b)| Rgb::new(r, g, b);
+        let pinned = [
+            (69, 53, 72),
+            (76, 73, 196),
+            (193, 68, 78),
+            (87, 143, 91),
+            (196, 83, 202),
+            (217, 161, 112),
+            (128, 192, 214),
+            (143, 226, 108),
+        ]
+        .map(rgb);
+        assert_eq!(Colours::from_image(&refs, 8).rgb(), &pinned);
     }
 }

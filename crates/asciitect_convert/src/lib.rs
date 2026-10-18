@@ -35,7 +35,7 @@ pub use engine::{
 pub use glyphs::{BLOCK_CHARS, GlyphInfo};
 pub use output::{Converted, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
-pub use rank::Candidate;
+pub use rank::{Candidate, TOP};
 pub use sample::{Area, Source};
 pub use select::{
     Choices, FAVOURITE_TOLERANCE, GlyphChoices, Ranked, Rule, Selection, Shade, select, with_rule,

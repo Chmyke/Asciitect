@@ -85,9 +85,10 @@ impl Shade {
 ///
 /// A rule is about a shade, not about cells, so it goes on applying to the cells that carry the
 /// shade when a slider moves (spec 5.4). The rules of a list act in its order, each on the shade
-/// the earlier ones left (see `select`). A rule whose colours are not all among the colours of
-/// the ranking does not apply, and costs nothing: the colours were cut down below a place it
-/// named. A flat is the same shade whatever its `fg`: only its `bg` counts.
+/// the earlier ones left (see `select`); a click adds its rule at the end (`with_rule`). A rule
+/// whose colours are not all among the colours of the ranking does not apply, and costs
+/// nothing: the colours were cut down below a place it named. Nor does a rule whose `to` is its
+/// `from`. A flat is the same shade whatever its `fg`: only its `bg` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     pub from: Shade,
@@ -133,6 +134,16 @@ impl GlyphChoices {
     /// Whether `id` is a favourite.
     pub fn is_favourite(&self, id: GlyphId) -> bool {
         self.favourite.contains(&id)
+    }
+
+    /// The banned glyphs, in rising order.
+    pub fn banned(&self) -> impl Iterator<Item = GlyphId> + '_ {
+        self.banned.iter().copied()
+    }
+
+    /// The favourite glyphs, in rising order.
+    pub fn favourites(&self) -> impl Iterator<Item = GlyphId> + '_ {
+        self.favourite.iter().copied()
     }
 
     /// These choices with the bans alone: what a ranking that has no use for favourites reads.
@@ -280,8 +291,8 @@ impl Selection {
     /// The cells each rule replaced the shade of, in the order of the rules, in the one pass the
     /// rules make in that order: a cell is counted for every rule that found it in its `from`,
     /// the shade an earlier rule gave it included. 0 for a rule whose shade no cell has by then,
-    /// or that cannot be applied. A rule that replaces a shade by itself counts its cells all the
-    /// same.
+    /// for one that cannot be applied, and for one that replaces a shade by itself: it changes
+    /// no cell.
     pub fn rule_cells(&self) -> &[u32] {
         &self.rule_cells
     }
@@ -295,7 +306,8 @@ impl Selection {
 /// `v = variants / 100`, one of the candidates that cost at most the best times `1 + v / 2`,
 /// plus `v / 1000`, picked by the hash of the seed and the place of the cell; at 0 variants,
 /// the best. Last, the rules, in the order of the list and in one pass: each rule that can be
-/// applied and whose `from` is the shade the cell has by then changes it to its `to`.
+/// applied and whose `from` is the shade the cell has by then changes it to its `to`. A rule
+/// whose `to` is its `from` is not applied.
 ///
 /// WHY: a favourite comes before a variant, so a favourite is not lost to the dice. The rules
 /// chain in their order so that a shade a rule gave can be replaced in its turn: a click on a
@@ -307,12 +319,16 @@ impl Selection {
 /// that costs a rounding error. The costs are read from zero up: a cost may come out a hair
 /// below it, and the best must always fit under its own limit.
 pub fn select(ranked: &Ranked, choices: &Choices) -> Selection {
+    // A rule that replaces a shade by itself changes nothing: it is not applied, so it counts
+    // no cell.
     let applicable: Vec<bool> = choices
         .rules
         .iter()
         .map(|rule| {
-            names_colours_of(rule.from.normal(), ranked.colours)
-                && names_colours_of(rule.to.normal(), ranked.colours)
+            let (from, to) = (rule.from.normal(), rule.to.normal());
+            from != to
+                && names_colours_of(from, ranked.colours)
+                && names_colours_of(to, ranked.colours)
         })
         .collect();
     let mut rule_cells = vec![0_u32; choices.rules.len()];
@@ -399,21 +415,26 @@ fn cheapest<'a>(candidates: impl Iterator<Item = &'a Candidate>) -> Option<&'a C
     })
 }
 
-/// A rule list where `rule` replaces the rules with the same `from` (a flat is the same shade
-/// whatever its ink): in the place of the first of them, so that the list does not move under
-/// the person's eyes; at the end when there was none.
+/// The rule list `rules` with `rule` added at the end, every earlier rule kept; the same list
+/// when `rule` replaces a shade by itself, or is the last rule made again (a flat is the same
+/// shade whatever its ink).
+///
+/// WHY: a click picks a shade the cells show once every rule has acted, so the rule it makes
+/// must act after all of them: at the end, it changes exactly the cells that show its `from`
+/// and no other (spec 5.4). Put in the place of an earlier rule for the same shade, it would
+/// act before the rules that gave that shade to other cells, and leave those cells as they
+/// were. Earlier rules are kept so that each still undoes by itself. A rule that changes
+/// nothing, or that the list already ends with, would only lengthen the list.
 pub fn with_rule(rules: &[Rule], rule: Rule) -> Vec<Rule> {
-    let mut list = Vec::with_capacity(rules.len() + 1);
-    let mut placed = false;
-    for &old in rules {
-        if old.from.normal() != rule.from.normal() {
-            list.push(old);
-        } else if !placed {
-            list.push(rule);
-            placed = true;
-        }
-    }
-    if !placed {
+    let new = Rule {
+        from: rule.from.normal(),
+        to: rule.to.normal(),
+    };
+    let repeated = rules
+        .last()
+        .is_some_and(|last| last.from.normal() == new.from && last.to.normal() == new.to);
+    let mut list = rules.to_vec();
+    if new.from != new.to && !repeated {
         list.push(rule);
     }
     list
@@ -679,6 +700,24 @@ mod tests {
         b.favour(glyph(2));
         b.ban(glyph(1));
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_choices_read_back_in_the_order_of_the_glyphs() {
+        let mut glyphs = GlyphChoices::default();
+        assert_eq!(glyphs.banned().count() + glyphs.favourites().count(), 0);
+        for id in [9, 2, 5] {
+            glyphs.ban(glyph(id));
+        }
+        for id in [7, 1, 5] {
+            glyphs.favour(glyph(id));
+        }
+        glyphs.allow(glyph(1));
+        assert_eq!(glyphs.banned().collect::<Vec<_>>(), [glyph(2), glyph(9)]);
+        assert_eq!(
+            glyphs.favourites().collect::<Vec<_>>(),
+            [glyph(5), glyph(7)]
+        );
     }
 
     #[test]
@@ -998,14 +1037,15 @@ mod tests {
         let unchanged = select(&ranked, &plain(&glyphs, 0, 0));
         assert_eq!(unchanged.cells_with(inked), [(0, 0), (2, 0)]);
         assert_eq!(unchanged.cells_with(Shade::flat(2)), [(0, 0), (2, 0)]);
-        // And in the list: a rule for the flat replaces the old one however the flat is spelt.
+        // And in the list: the last rule made again is not added twice, however the flat is
+        // spelt.
         let old = Rule { from: inked, to: a };
-        let new = Rule {
+        let again = Rule {
             from: Shade::flat(2),
-            to: shade(4, 3, 3),
+            to: a,
         };
-        assert_eq!(with_rule(&[old], new), [new]);
-        assert_eq!(with_rule(&[new], old), [old]);
+        assert_eq!(with_rule(&[old], again), [old]);
+        assert_eq!(with_rule(&[again], old), [again]);
     }
 
     #[cfg(debug_assertions)]
@@ -1078,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_rule_for_the_same_shade_replaces_the_old() {
+    fn a_new_rule_goes_at_the_end_unless_it_changes_nothing() {
         let (a, b, c) = (shade(1, 1, 0), shade(2, 2, 0), shade(3, 1, 2));
         let (first, second, third) = (
             Rule { from: a, to: b },
@@ -1090,10 +1130,141 @@ mod tests {
         );
         assert_eq!(with_rule(&[], first), [first]);
         assert_eq!(with_rule(&[first], second), [first, second]);
-        // In the place of the old one, so that the list does not move.
-        assert_eq!(with_rule(&[first, second], third), [third, second]);
-        // Any number of old ones for the shade become one.
-        assert_eq!(with_rule(&[first, second, first], third), [third, second]);
+        // At the end, the earlier rules kept: a rule for a shade an earlier one replaced acts
+        // on the cells that shade still shows, after the rules before it.
+        assert_eq!(with_rule(&[first, second], third), [first, second, third]);
+        // A shade replaced by itself changes nothing, and is not added.
+        assert_eq!(with_rule(&[first], Rule { from: c, to: c }), [first]);
+        let inked_flat = Shade {
+            glyph: None,
+            fg: 3,
+            bg: 1,
+        };
+        assert_eq!(
+            with_rule(
+                &[first],
+                Rule {
+                    from: inked_flat,
+                    to: Shade::flat(1)
+                }
+            ),
+            [first],
+            "a flat is itself whatever its ink"
+        );
+        // The last rule made again is not added twice; an earlier one is, at the end.
+        assert_eq!(with_rule(&[first, second], second), [first, second]);
+        assert_eq!(with_rule(&[first, second], first), [first, second, first]);
+    }
+
+    #[test]
+    fn a_rule_that_maps_a_shade_to_itself_counts_no_cell() {
+        let (a, b) = (shade(1, 1, 0), shade(2, 2, 0));
+        let ranked = ranked_of_shades(3, 1, 4, &[Some(a), Some(b), Some(Shade::flat(2))]);
+        let glyphs = GlyphChoices::default();
+        let inked_flat = Shade {
+            glyph: None,
+            fg: 1,
+            bg: 2,
+        };
+        // Lists made by hand, as an old file could hold them.
+        let rules = [
+            Rule { from: a, to: a },
+            Rule {
+                from: Shade::flat(2),
+                to: inked_flat,
+            },
+            Rule { from: a, to: b },
+        ];
+        let selection = select(
+            &ranked,
+            &Choices {
+                glyphs: &glyphs,
+                rules: &rules,
+                variants: 0,
+                seed: 0,
+            },
+        );
+        assert_eq!(selection.rule_cells(), [0, 0, 1]);
+        assert_eq!(selection.cells_with(b), [(0, 0), (1, 0)]);
+        assert_eq!(selection.cells_with(Shade::flat(2)), [(2, 0)]);
+    }
+
+    #[test]
+    fn a_click_changes_exactly_the_cells_that_show_the_clicked_shade() {
+        // For random rankings and random clicks: a click on any shown shade, then any target,
+        // as the quick replacement makes them (spec 5.4). After each, exactly the cells that
+        // showed the clicked shade change, to the target, and no other cell does.
+        let mut rng = crate::testing::Lcg::new(1081);
+        for draw in 0..40_u64 {
+            let colours = 3 + rng.below(4) as u16;
+            let ranked = random_ranked(9, 7, colours, 500 + draw);
+            let mut glyphs = GlyphChoices::default();
+            if draw % 3 == 0 {
+                glyphs.favour(glyph(rng.below(8)));
+                glyphs.ban(glyph(rng.below(8)));
+            }
+            let variants = [0, 30, 100][draw as usize % 3];
+            let seed = rng.next_u32();
+            let run = |rules: &[Rule]| {
+                select(
+                    &ranked,
+                    &Choices {
+                        glyphs: &glyphs,
+                        rules,
+                        variants,
+                        seed,
+                    },
+                )
+            };
+            let mut rules: Vec<Rule> = Vec::new();
+            for click in 0..12 {
+                let before = run(&rules);
+                let shown: Vec<Shade> = (0..7)
+                    .flat_map(|y| (0..9).map(move |x| (x, y)))
+                    .filter_map(|(x, y)| before.shade(x, y))
+                    .collect();
+                let Some(&from) = shown.get(rng.below(shown.len() as u32 + 1) as usize) else {
+                    continue;
+                };
+                // Any target, a flat spelt with any ink, the clicked shade itself sometimes.
+                let to = if rng.below(6) == 0 {
+                    from
+                } else {
+                    Shade {
+                        glyph: (rng.below(4) != 0).then(|| glyph(rng.below(8))),
+                        fg: rng.below(u32::from(colours)) as u16,
+                        bg: rng.below(u32::from(colours)) as u16,
+                    }
+                };
+                let next = with_rule(&rules, Rule { from, to });
+                let after = run(&next);
+                let what = format!("draw {draw}, click {click}: {from:?} to {to:?}");
+                let mut changed = 0;
+                for y in 0..7 {
+                    for x in 0..9 {
+                        let (was, is) = (before.shade(x, y), after.shade(x, y));
+                        if was == Some(from) {
+                            assert_eq!(is, Some(to.normal()), "{what}: ({x}, {y})");
+                            changed += u32::from(to.normal() != from);
+                        } else {
+                            assert_eq!(is, was, "{what}: ({x}, {y}) did not show it");
+                        }
+                    }
+                }
+                // The earlier rules count what they counted; the new one counts its cells.
+                assert_eq!(
+                    after.rule_cells()[..rules.len()],
+                    *before.rule_cells(),
+                    "{what}"
+                );
+                if to.normal() == from {
+                    assert_eq!(next, rules, "{what}: nothing to add");
+                } else {
+                    assert_eq!(after.rule_cells().last(), Some(&changed), "{what}");
+                }
+                rules = next;
+            }
+        }
     }
 
     #[test]

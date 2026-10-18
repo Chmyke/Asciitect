@@ -355,6 +355,7 @@ fn engine_plan(settings: Settings, effort: Effort) -> Plan {
         glyphs: GlyphChoices::default(),
         effort,
         frames: Frames::All,
+        ramp: None,
     }
 }
 

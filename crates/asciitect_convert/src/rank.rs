@@ -597,21 +597,34 @@ fn two_nearest(list: &[Listed], target: [f32; 3]) -> [usize; 2] {
 struct Best {
     /// The pair of lowest cost; the flat of that colour when both are the same.
     any: Scored,
-    /// The pair of lowest cost among those of two different colours: `None` when the listed
-    /// colours leave no such pair, that is, when the palette holds one colour.
+    /// The pair of lowest cost among those of two different colours: `None` when the colours
+    /// tried leave no such pair: when the palette holds one colour, or when the two nearest to
+    /// the free ink and to the free background are one colour held twice.
     apart: Option<Scored>,
 }
 
 /// The best ways to draw the cell with glyph `index` of `table`: its ink among the two listed
 /// colours nearest to its free ink, its background among the two nearest to its free
-/// background, the pair of lowest cost.
-fn best_of_glyph(costs: &Costs, table: &GlyphTable, index: usize, list: &[Listed]) -> Best {
+/// background, the pair of lowest cost. A pair of one colour, at one place or at two (a
+/// palette may hold a colour twice), is the flat of that colour.
+///
+/// WHY: the colours are compared, not their places, as `methods` does: ink of the colour of
+/// the ground draws nothing, so a glyph in it would be a flat under another name, and as the
+/// best of a favourite it would stand for a glyph the cell does not show.
+fn best_of_glyph(
+    costs: &Costs,
+    table: &GlyphTable,
+    index: usize,
+    list: &[Listed],
+    colours: &Colours,
+) -> Best {
     let fit = costs.fit(table, index);
     let (free_fg, free_bg) = fit.free();
     let id = table.infos()[index].id;
+    let rgb = colours.rgb();
     let pair = |fg: usize, bg: usize| {
         let (fg, bg) = (list[fg], list[bg]);
-        if fg.place == bg.place {
+        if rgb[usize::from(fg.place)] == rgb[usize::from(bg.place)] {
             return flat_of(fg);
         }
         Scored {
@@ -716,7 +729,7 @@ pub(crate) fn rank_cell_shape(
     wanted.dedup();
     let mut favourite_best: Vec<Option<Best>> = vec![None; wanted.len()];
     for &index in glyphs.iter().filter(|&&index| table.is_usable(index)) {
-        let best = best_of_glyph(&costs, table, index, &list);
+        let best = best_of_glyph(&costs, table, index, &list, colours);
         keep(&mut top, best.any);
         if let Ok(at) = wanted.binary_search(&index) {
             favourite_best[at] = Some(best);
@@ -724,7 +737,7 @@ pub(crate) fn rank_cell_shape(
     }
     for (&index, best) in wanted.iter().zip(&mut favourite_best) {
         if best.is_none() {
-            let ranked = best_of_glyph(&costs, table, index, &list);
+            let ranked = best_of_glyph(&costs, table, index, &list, colours);
             keep(&mut top, ranked.any);
             *best = Some(ranked);
         }
@@ -1362,6 +1375,38 @@ mod tests {
         let alone = rank_cell_shape(&cell, &table, &all, &[3], &single, 50);
         assert_eq!(alone.candidates.len(), 1);
         assert_eq!(alone.candidates[0].glyph, None);
+    }
+
+    #[test]
+    fn a_colour_held_twice_never_inks_a_glyph_on_itself() {
+        // Black at places 1 and 2 of the palette of a drawing: a glyph inked in the one on the
+        // other draws a black cell, nothing of the glyph, and would stand for a favourite it
+        // does not show.
+        let mut rng = Lcg::new(17);
+        let masks: Vec<Vec<bool>> = (0..6).map(|_| random_mask(8, 16, &mut rng)).collect();
+        let font = font_of(8, 16, masks);
+        let table = GlyphTable::new(&font, CellShape::Native);
+        let all: Vec<usize> = (0..6).collect();
+        let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(255, 255, 255));
+        let colours = Colours::drawing(&[white, black, black]);
+        let mut lab = vec![oklab(black); 128];
+        lab[5] = oklab(Rgb::new(2, 2, 2));
+        let cell = CellPixels::new(8, 16, lab, &[1.0; 128]).unwrap();
+        for texture in [0, 50, 100] {
+            for favourites in [&[][..], &[3], &[0, 1, 2, 3, 4, 5]] {
+                let ranked = rank_cell_shape(&cell, &table, &all, favourites, &colours, texture);
+                for candidate in &ranked.candidates {
+                    let (fg, bg) = (
+                        colours.rgb()[usize::from(candidate.fg)],
+                        colours.rgb()[usize::from(candidate.bg)],
+                    );
+                    assert!(
+                        candidate.glyph.is_none() || fg != bg,
+                        "texture {texture}, favourites {favourites:?}: {candidate:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
