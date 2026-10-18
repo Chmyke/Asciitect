@@ -73,11 +73,28 @@ calque et d'images) ; le noter à la fusion.
   l'interface, l'aperçu suit avec ce retard sans que rien ne se fige.
 - **API du moteur** : celle que `crates/asciitect_convert/src/lib.rs` réexporte (lire son en-tête
   et ses `pub use` avant la tâche 3) ; `Converted.colors` ne contient que les couleurs à
-  **ajouter** à la palette.
+  **ajouter** à la palette. Points relevés par la relecture finale du morceau 2, à respecter :
+  - `Engine::ranked()` donne des `Arc` : l'atelier garde sa copie du dernier classement pour les
+    clics de nuance pendant qu'un calcul tourne ;
+  - `start_apply` (tâche 0) garde une copie possédée des choix (`Choices` emprunte) ; `converted`
+    prend `&[&Selection]` : adapter l'appel ;
+  - `EngineJob::progress` respecte le contrat de `Job` (un total qui ne diminue pas) même si
+    l'estimation du moteur baisse ;
+  - les règles désignent les couleurs par leur place : quand la source des couleurs ou leur
+    nombre change, l'atelier **vide** la liste des règles (elle ne désignerait plus les mêmes
+    couleurs) ;
+  - l'échelle de Density s'édite dans la planche des glyphes quand la méthode est Density
+    (`Plan.ramp`), séparément des glyphes interdits de Shape ;
+  - mesurer tôt, dans le banc Edge, le temps d'un aperçu dans le navigateur (jamais mesuré) et
+    l'écrire dans « État ».
 - **Textes exacts** (anglais) :
   - titre `Convert image`, suivi du nom de la source et de sa taille (`sunset.png · 1920 × 1280`) ;
-  - `Seed`, `Shuffle` ; sections `METHOD`, `SIZE`, `IMAGE`, `GLYPHS`, `COLOURS`, `DITHER`, chacune
-    avec un cadenas (infobulle `Lock this section against Shuffle`) sauf SIZE ;
+  - `Seed`, `Shuffle` ; sections `METHOD`, `SIZE`, `IMAGE`, `GLYPHS`, `COLOURS`, `DITHER` ; un
+    cadenas (infobulle `Lock this section against Shuffle`) sur METHOD, IMAGE, COLOURS et DITHER
+    seulement : le dé ne touche ni à la taille ni aux choix de glyphes, un cadenas y serait sans
+    effet (écart à la maquette, décision de la relecture finale du morceau 2) ;
+  - refus du moteur pour un dessin trop grand : `This drawing is too large to convert (at most
+    {n} cells at this pitch).`, où n découle de `MAX_ENGINE_BYTES` et de la taille d'une case ;
   - méthodes `Shape`, `Density`, `Edges`, `Blocks` ; `Edge threshold` ;
   - taille, en lecture seule : `{cols} × {rows} cells · pitch {native|square} {w}×{h}` ;
   - `Brightness`, `Contrast`, `Gamma`, `Sharpen`, `Detail ↔ Texture` ;
@@ -111,8 +128,10 @@ calque et d'images) ; le noter à la fusion.
    dessin plus tard. Tâches 3 et 5.
 3. **Annuler une conversion après avoir copié des cases converties, ou avec une couleur
    convertie au pinceau** : pas de collage de couleurs absentes, pas de panique. Tâche 1.
-4. **Une très grande toile** (1024 × 1024 cases) : l'aperçu passe par le rendu réduit du canevas,
-   jamais une texture plus grande que `max_texture_side`. Tâche 3.
+4. **Une très grande toile** : le moteur refuse au-delà de `MAX_ENGINE_BYTES` (environ 116 000
+   cases VGA 8×16 en natif, 58 000 en carré) ; l'atelier le dit avec le message des Global
+   Constraints, sans rien changer. En deçà, l'aperçu passe par le rendu réduit du canevas, jamais
+   une texture plus grande que `max_texture_side`. Tâche 3.
 5. **Une règle sur une couleur « From image » quand le nombre de couleurs change** : la règle
    désigne un rang ; au-delà du nombre de couleurs, elle ne s'applique plus et le dit (`0 cells`)
    sans panique. Tâche 5.
@@ -145,7 +164,9 @@ demanderait environ 3 Go.
   sur 20 images) ; `the_colours_of_an_animation_need_no_whole_frame_kept` (« From image » sur 20
   images : mêmes couleurs qu'aujourd'hui, échantillons gardés ≤ 65 536) ;
   `apply_gives_the_selections_the_preview_gives` (pour l'image montrée, la sélection d'Apply égale
-  `select(ranked(i), choices)`) ; `an_input_over_the_memory_limit_is_refused`
+  `select(ranked(i), choices)`) ; `an_image_slider_does_not_adjust_whole_frames_for_the_colours`
+  (« From image » tire ses échantillons, au plus 65 536, sans régler les images entières : le test
+  doré des couleurs du morceau 2 reste vrai) ; `an_input_over_the_memory_limit_is_refused`
   (`ConvertError::TooLarge` quand les plans d'une image plus les sélections de toutes dépassent
   `MAX_ENGINE_BYTES`).
 - [ ] **Step 2 à 4** ; **Step 5 : commit** — `perf(convert): an animation is converted one frame of planes at a time`
@@ -281,7 +302,8 @@ demanderait environ 3 Go.
   - `the_latest_setting_wins_while_a_computation_runs` (pilote à petit budget, deux changements
     rapides → le résultat affiché est celui du second ; un seul `Runner` vivant).
   - `closing_during_a_computation_drops_it_and_nothing_lands_later`.
-  - `a_huge_drawing_previews_through_a_reduced_texture` (1024 × 1024 cases).
+  - `a_drawing_too_large_to_convert_says_so_and_changes_nothing` (1024 × 1024 cases VGA) et
+    `a_large_drawing_previews_through_a_reduced_texture` (la plus grande toile acceptée).
   - `a_click_on_the_drawing_picks_a_shade_and_draws_nothing` (`can_undo()` faux après le clic).
   - `view.rs` : `what_two_panels_leave_visible_is_the_part_between_them`.
 - [ ] **Step 2 : voir échouer**.
@@ -310,7 +332,9 @@ demanderait environ 3 Go.
   `Settings` et relance un calcul) ; `a_held_slider_previews_quickly_and_its_release_computes_fully`
   (`Effort::Preview` puis `Full`) ; `shuffle_draws_the_unlocked_sections_and_the_seed_brings_a_draw_back` ;
   `blocks_is_greyed_without_block_glyphs` (texte `This font has no block glyphs.` en infobulle) ;
-  `the_glyph_sheet_bans_and_favours_by_click` ; `the_size_line_says_cells_and_pitch`
+  `the_glyph_sheet_bans_and_favours_by_click` ;
+  `in_density_the_glyph_sheet_edits_the_ramp_and_leaves_the_bans_alone` (`Plan.ramp`) ;
+  `changing_the_colour_source_or_count_clears_the_rules` ; `the_size_line_says_cells_and_pitch`
   (`120 × 60 cells · pitch native 8×16`).
 - [ ] **Step 2 à 4** ; **Step 5 : commit** — `feat(app): the workshop's settings, seed, locks and glyph sheet`
 
@@ -348,7 +372,8 @@ demanderait environ 3 Go.
 - Test: `crates/asciitect_app/tests/ui/workshop.rs`, `preferences.rs` (tests en place)
 
 - [ ] **Step 1 : tests qui échouent** : `a_gif_becomes_one_frame_per_image_with_its_durations`
-  (spec 7, point 8) ; `the_image_shown_can_be_chosen` ; `convert_image_reads_a_file_and_convert_pasted_image_reads_the_clipboard`
+  (spec 7, point 8) ; `the_footer_counts_the_colours_of_every_image_of_a_gif` (pas seulement de
+  l'image montrée) ; `the_image_shown_can_be_chosen` ; `convert_image_reads_a_file_and_convert_pasted_image_reads_the_clipboard`
   (faux sélecteur, faux navigateur) ; `the_workshop_reopens_with_its_last_settings_locks_seed_and_glyph_choices` ;
   préférences : clés `convert-*` écrites et relues, valeurs fausses → défauts.
 - [ ] **Step 2 à 4** ; **Step 5 : commit** — `feat(app): animated GIFs, conversion from a file or the clipboard, and remembered workshop settings`
