@@ -94,7 +94,12 @@ fn button_width(ui: &Ui, text: &str) -> f32 {
 
 /// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
 /// the first line are taken; a group is preceded by a separator, except at the start of a line.
-fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]) -> [bool; N] {
+pub(crate) fn group_breaks<const N: usize>(
+    row: f32,
+    gap: f32,
+    first: f32,
+    widths: [f32; N],
+) -> [bool; N] {
     // `used` is where the next widget goes on its line, the gap after the last one included.
     let mut used = first + gap;
     widths.map(|width| {
@@ -110,7 +115,7 @@ fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]
 }
 
 /// Starts a group, on the next line with no separator or after a separator on this one.
-fn begin_group(ui: &mut Ui, new_line: bool) {
+pub(crate) fn begin_group(ui: &mut Ui, new_line: bool) {
     if new_line {
         ui.end_row();
     } else {

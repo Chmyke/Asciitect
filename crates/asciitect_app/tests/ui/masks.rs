@@ -2,10 +2,11 @@ use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::{EDIT_DONE, swatch_name};
 use asciitect_app::editor::Editor;
-use asciitect_app::layout::MIN_WINDOW;
+use asciitect_app::layout::{GLYPHS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::tool_options::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
+    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, WRITES, WRITES_BACKGROUND,
+    WRITES_COLOR, WRITES_GLYPH,
 };
 use asciitect_app::{
     ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_ONLY,
@@ -13,7 +14,7 @@ use asciitect_app::{
 };
 use asciitect_core::{Channel, ColorId, Tool};
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Event, PointerButton, vec2};
+use eframe::egui::{Event, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 fn click_label(window: &mut Window, label: &str) {
@@ -69,31 +70,94 @@ fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
     assert_eq!(greyed(&window), [false, false, true]);
 }
 
-/// Writes and Fill tell how the painting tools work: they sit above the drawing, within its
-/// width, in the usual window and in the smallest one.
+/// The widgets of the line of the tool options.
+const OPTIONS: [&str; 5] = [
+    WRITES_GLYPH,
+    WRITES_BACKGROUND,
+    FILL_TOUCHING,
+    FILL_EVERYWHERE,
+    FILL_ALL_FRAMES,
+];
+
+/// The first widget of a group of the tool options, the word before its choices.
+fn group_label(window: &Window, name: &str) -> Rect {
+    window.get_by_role_and_label(Role::Label, name).rect()
+}
+
+/// Writes and Fill tell how the painting tools work: they sit above the drawing, in the part of
+/// the window that shows it, whatever the width of the window. The line breaks between its two
+/// groups when they do not fit side by side, and then neither line holds a separator.
 #[test]
-fn writes_and_fill_sit_above_the_canvas_in_every_window() {
-    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
+    let widths = (0..).map(|n| MIN_WINDOW[0] + 40.0 * n as f32);
+    let mut sizes: Vec<_> = widths
+        .take_while(|width| *width <= 1300.0)
+        .map(|width| vec2(width, USUAL_SIZE.y))
+        .collect();
+    sizes.push(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    let (mut wrapped, mut together) = (0, 0);
+    for size in sizes {
         let window = window_at(size);
         let canvas = window.get_by_label("Canvas").rect();
-        for label in [
-            WRITES_GLYPH,
-            WRITES_BACKGROUND,
-            FILL_TOUCHING,
-            FILL_EVERYWHERE,
-            FILL_ALL_FRAMES,
-        ] {
+        // What lies further right is under the glyph panel, and the central panel clips it.
+        let shown_until = size.x - GLYPHS_WIDTH;
+        assert!(
+            canvas.right() <= shown_until,
+            "the canvas ends at {} where the glyph panel starts, at {size:?}",
+            canvas.right()
+        );
+        for label in OPTIONS {
             let rect = window.get_by_label(label).rect();
             assert!(
                 rect.bottom() <= canvas.top(),
                 "{label} above the canvas at {size:?}"
             );
             assert!(
-                rect.left() >= canvas.left() && rect.right() <= canvas.right(),
+                rect.left() >= canvas.left() && rect.right() <= shown_until,
                 "{label} within the width of the canvas at {size:?}: {rect:?} {canvas:?}"
             );
         }
+        let (writes, fill) = (
+            group_label(&window, WRITES),
+            group_label(&window, FILL_LABEL),
+        );
+        let separators = separators_over_the_canvas(&window);
+        // On one line the two labels are centred on the same row; a broken line puts Fill a row
+        // lower, which is more than 16 points.
+        if fill.center().y - writes.center().y > 16.0 {
+            wrapped += 1;
+            assert_eq!(
+                fill.left(),
+                writes.left(),
+                "Fill starts its line at {size:?}"
+            );
+            assert_eq!(
+                separators, 0,
+                "no separator when the line breaks, at {size:?}"
+            );
+        } else {
+            together += 1;
+            assert!(fill.left() > writes.right(), "side by side at {size:?}");
+            assert_eq!(
+                separators, 1,
+                "one separator between the groups, at {size:?}"
+            );
+        }
     }
+    assert!(
+        wrapped > 0 && together > 0,
+        "{wrapped} breaks, {together} lines"
+    );
+}
+
+/// How many separators were drawn between the top of the tool options and the canvas.
+fn separators_over_the_canvas(window: &Window) -> usize {
+    let top = window.get_by_label(WRITES_GLYPH).rect().top();
+    let canvas = window.get_by_label("Canvas").rect().top();
+    vertical_lines(window)
+        .into_iter()
+        .filter(|&(_, from, to)| from >= top - 1.0 && to <= canvas + 1.0)
+        .count()
 }
 
 #[test]

@@ -656,13 +656,14 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
             });
             ui.separator();
             ui.heading("Credits");
-            ui.label(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
             for credit in font_credits() {
                 ui.label(credit);
             }
             ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
     ui.separator();
+    // Outside the list, so the version, which a bug report needs, never waits for a scroll.
+    ui.weak(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
 
@@ -776,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn the_credits_tell_the_version() {
+    fn the_help_tells_the_version_once() {
         let page = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
             .build_ui_state(
@@ -785,7 +786,8 @@ mod tests {
                 },
                 Dialog::Help,
             );
-        page.get_by_label(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
+        let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
+        assert_eq!(page.query_all_by_label(version).count(), 1);
     }
 
     fn gif<'a>(page: &'a Harness<'static, Dialog>) -> &'a GifExportDialog {

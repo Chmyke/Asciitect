@@ -12,7 +12,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::{frame, view};
 use asciitect_core::Font;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Vec2, vec2};
+use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
@@ -44,6 +44,27 @@ pub fn tall_font() -> Font {
         .expect("the library has the VGA 8×16 font")
         .font
         .clone()
+}
+
+/// The vertical lines the last frame drew, as (x, top, bottom): the separators of a row among
+/// them, which are not widgets and so not in the tree a test reads.
+pub fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
+    fn collect(shape: &Shape, found: &mut Vec<(f32, f32, f32)>) {
+        match shape {
+            Shape::LineSegment {
+                points: [from, to], ..
+            } if from.x == to.x => {
+                found.push((from.x, from.y.min(to.y), from.y.max(to.y)));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        collect(&clipped.shape, &mut found);
+    }
+    found
 }
 
 /// The window at its usual size, showing a blank 16 x 8 document.
