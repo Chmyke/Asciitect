@@ -828,11 +828,31 @@ fois, netteté comprise contre l'algorithme d'avant), et les 172 tests d'avant p
   calibre que ce qui ne l'était pas) : il suffirait de refaire `SCORE_CENTI`, `SCORE_WORD_CENTI`
   et `KEPT_GLYPH_CENTI` sur la sonde.
 - Mémoire : le moteur garde 32 octets par pixel de dessin et par image (échantillons et image
-  réglée), plus 4 pour la carte des contours. 120×60 cases VGA : 29 Mo par image ; un GIF de 100
-  images en « From image », qui lit toutes les images, en demande près de 3 Go. L'atelier
-  (morceau 3) devra borner le nombre d'images ou la taille, ou jeter les échantillons des images
-  qu'il ne montre pas.
+  réglée), plus 4 pour la carte des contours. 120×60 cases VGA : 33 Mo par image. Depuis la
+  revue, `new` refuse ce qu'il ne peut pas tenir (voir ci-dessous) : 16 images de cette taille au
+  plus.
 - Une première conversion d'un GIF en « From image » règle toutes les images avant le premier
   aperçu, puisque la palette est commune.
 - Le temps d'une conversion entière (130 ms en Full, 101 ms en Preview sur 120×60 cases) dépasse
   toujours les budgets de 15 et 120 ms ; le moteur rend la main tous les 5 ms environ.
+
+**Correctifs de la revue de la tâche 8 (2026-10-18).**
+- Borne de mémoire, décision du contrôleur : `MAX_ENGINE_BYTES` = 512 Mio. `Engine::new` rend
+  `TooLarge` quand les plans d'image que le moteur garde (36 octets par pixel de dessin et par
+  image, pour toutes les images, en `u64` vérifié) la dépassent : une seule image de `MAX_PIXELS`
+  pixels demandait 2,4 Go, et sur wasm32 l'allocation arrête la page au lieu d'échouer. Le
+  commentaire de `MAX_PIXELS` le dit : cette borne garde les produits des tailles dans un `usize`,
+  elle ne borne pas la mémoire. Test : `an_input_over_the_memory_limit_is_refused` (16 images de
+  120×60 cases passent, 17 non). La suite libérera les plans d'une image une fois classée et
+  relâchera cette borne.
+- Deux tests changent le plan pendant qu'un étage est en cours :
+  `a_plan_changed_mid_computation_ends_as_the_last_plan_alone` (A arrêté au milieu du k-means, B
+  au milieu de la carte des contours de son image, C mené au bout : mêmes classements que C seul)
+  et `a_plan_left_and_taken_up_again_ends_as_that_plan_alone` (A arrêté au milieu du classement
+  de sa première image, B au milieu de son propre k-means, puis A : mêmes classements que A seul,
+  échantillons jamais refaits, couleurs de A gardées, classement repris où il était). Retirer
+  l'abandon de la carte des contours quand l'image est réglée de nouveau fait échouer le premier,
+  par le compteur des étages comme par la comparaison des classements (image 1, case (0, 0)).
+- La progression est vérifiée sur ce qui compte : l'estimation totale ne dépasse jamais deux fois
+  la première et finit sur le nombre de pas réellement faits ; l'encre totale de la police est
+  calculée une fois, dans `new`, et non à chaque appel de `progress`.

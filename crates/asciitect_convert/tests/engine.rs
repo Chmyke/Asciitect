@@ -11,8 +11,9 @@ use asciitect_convert::testing::{
     Lcg, cell_units, invented_font, random_drawing, synthetic_picture,
 };
 use asciitect_convert::{
-    Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input, Method,
-    Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped, converted, select,
+    Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input,
+    MAX_ENGINE_BYTES, Method, Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped,
+    converted, select,
 };
 use asciitect_core::{Cell, CellGeometry, CellShape, Font, GlyphId, Palette, Rgb};
 use asciitect_render::render_grid;
@@ -290,14 +291,15 @@ fn no_step_costs_more_than_its_share() {
     engine.set(&plan(Settings::default(), Frames::All));
     // The costliest cell: every glyph scored, 32 ranked exactly, in 16 colours.
     let share = STEP_UNITS + cell_units(128, glyphs, 32, 16);
-    let mut previous = engine.progress();
-    assert_eq!(previous.0, 0);
+    let first = engine.progress();
+    assert_eq!(first.0, 0);
     assert!(
-        previous.1 > 10,
-        "a whole conversion takes many steps: {previous:?}"
+        first.1 > 10,
+        "a whole conversion takes many steps: {first:?}"
     );
     let mut total = 0;
-    loop {
+    let mut taken = 0_u32;
+    let progress = loop {
         let stepped = engine.step();
         assert!(
             stepped.cost <= share,
@@ -305,17 +307,28 @@ fn no_step_costs_more_than_its_share() {
             stepped.cost
         );
         total += stepped.cost;
+        taken += 1;
         let progress = engine.progress();
-        assert_eq!(progress.0, previous.0 + 1, "each step moves the work on");
         assert!(progress.0 <= progress.1, "{progress:?}");
-        previous = progress;
+        assert!(
+            progress.1 <= 2 * first.1,
+            "the estimate stays near the first one: {progress:?} after {first:?}"
+        );
         if stepped.done {
-            break;
+            break progress;
         }
-    }
-    assert_eq!(previous.0, previous.1, "nothing is left to do");
+    };
+    assert_eq!(
+        progress,
+        (taken, taken),
+        "the estimate ends on the steps actually taken"
+    );
+    assert!(
+        taken <= 2 * first.1 && first.1 <= 2 * taken,
+        "the first estimate, {first:?}, was of the size of the {taken} steps taken"
+    );
     // The steps were full: no more of them than the work needs, give or take the dearest piece.
-    let steps = u64::from(previous.0);
+    let steps = u64::from(taken);
     assert!(
         steps <= total / (STEP_UNITS / 2) + 1,
         "{steps} steps for {total} units"
@@ -642,7 +655,151 @@ fn an_input_that_cannot_be_converted_is_refused() {
         refused(input(vec![good()], 1025, 1, vga(), ega())),
         Some(ConvertError::TooLarge)
     );
-    assert!(refused(input(vec![good()], 1024, 512, vga(), ega())).is_none());
+    // 1 024 by 512 cells: the most pixels a drawing may have, but 2.4 GB of image planes.
+    assert_eq!(
+        refused(input(vec![good()], 1024, 512, vga(), ega())),
+        Some(ConvertError::TooLarge)
+    );
+    // 1 024 by 64 cells: 8.4 million pixels, 302 MB of image planes.
+    assert!(refused(input(vec![good()], 1024, 64, vga(), ega())).is_none());
+}
+
+#[test]
+fn an_input_over_the_memory_limit_is_refused() {
+    let frame = picture(16, 16, |_, _| [1, 2, 3, 255]);
+    // 120 by 60 cells of 8 by 16 pixels: 36 bytes of image planes for each of 921 600 pixels,
+    // 33 MB a frame, so that sixteen frames fit and seventeen do not.
+    let per_frame = 120 * 8 * 60 * 16 * 36;
+    let most = (MAX_ENGINE_BYTES / per_frame) as usize;
+    assert_eq!(most, 16);
+    let frames = |count: usize| input(vec![frame.clone(); count], 120, 60, vga(), ega());
+    assert!(Engine::new(frames(1)).is_ok(), "one frame of the drawing");
+    assert!(Engine::new(frames(most)).is_ok(), "as many frames as fit");
+    assert_eq!(
+        Engine::new(frames(most + 1)).err(),
+        Some(ConvertError::TooLarge),
+        "one frame more"
+    );
+}
+
+/// Steps `engine` by `units` a step until `reached` holds, then `more` steps further, the plan
+/// never ending on the way: what leaves a stage under way.
+fn step_until(engine: &mut Engine, units: u64, reached: impl Fn(&Engine) -> bool, more: usize) {
+    let mut steps = 0;
+    while !reached(engine) {
+        assert!(
+            !engine.step_within(units).done,
+            "the plan ended before the point to stop at"
+        );
+        steps += 1;
+        assert!(steps < 1_000_000, "the point to stop at comes");
+    }
+    for _ in 0..more {
+        assert!(!engine.step_within(units).done, "the plan ended too soon");
+    }
+}
+
+#[test]
+fn a_plan_changed_mid_computation_ends_as_the_last_plan_alone() {
+    let frames = vec![scene(64, 48, 12), tiles(64, 48)];
+    let fresh = || Engine::new(input(frames.clone(), 8, 3, vga(), ega())).unwrap();
+    let a = Settings {
+        colours: ColourSource::FromImage(8),
+        sharpen: 20,
+        ..Settings::default()
+    };
+    // Other image settings, which change the edges of the picture, not only its lightness.
+    let b = Settings {
+        method: Method::Edges,
+        contrast: 60,
+        gamma: 15,
+        edge_threshold: 20,
+        ..a
+    };
+    // The image settings of A again, with Edges.
+    let c = Settings {
+        method: Method::Edges,
+        edge_threshold: 35,
+        ..a
+    };
+
+    let mut engine = fresh();
+    // A, left in the middle of its clustering.
+    engine.set(&plan(a, Frames::All));
+    step_until(&mut engine, 100, |engine| engine.starts().colours == 1, 30);
+    // B, left in the middle of the edge map of its frame, mapped from its own picture.
+    engine.set(&plan(b, Frames::One(1)));
+    step_until(&mut engine, 100, |engine| engine.starts().edges == 1, 3);
+    // C, to the end: the pictures, the colours and the edge maps are made anew from the image
+    // settings of A.
+    engine.set(&plan(c, Frames::All));
+    run(&mut engine);
+    let starts = engine.starts();
+    assert_eq!(starts.samples, 2, "the samples were made once");
+    assert_eq!((starts.colours, starts.edges), (3, 3));
+
+    let mut alone = fresh();
+    alone.set(&plan(c, Frames::All));
+    run(&mut alone);
+    assert_same_rankings(
+        &rankings(&engine),
+        &rankings(&alone),
+        "A, then B, then C, against C alone",
+    );
+}
+
+#[test]
+fn a_plan_left_and_taken_up_again_ends_as_that_plan_alone() {
+    let frames = vec![scene(64, 48, 13), tiles(64, 48)];
+    let fresh = || Engine::new(input(frames.clone(), 8, 3, vga(), ega())).unwrap();
+    let a = Settings {
+        colours: ColourSource::FromImage(8),
+        dither: 30,
+        ..Settings::default()
+    };
+    let b = Settings {
+        method: Method::Edges,
+        brightness: 30,
+        contrast: 40,
+        ..a
+    };
+
+    let mut engine = fresh();
+    // A, left in the middle of the ranking of its first frame.
+    engine.set(&plan(a, Frames::All));
+    step_until(
+        &mut engine,
+        2_000,
+        |engine| engine.starts().rankings == 1,
+        2,
+    );
+    assert_eq!(engine.starts().colours, 1);
+    // B, left in the middle of its own clustering, every picture adjusted to its settings.
+    engine.set(&plan(b, Frames::One(1)));
+    step_until(&mut engine, 100, |engine| engine.starts().colours == 2, 20);
+    assert_eq!(engine.starts().images, 4);
+    // A again, to the end.
+    engine.set(&plan(a, Frames::All));
+    run(&mut engine);
+    let starts = engine.starts();
+    assert_eq!(starts.samples, 2, "the samples were made once");
+    assert_eq!(
+        starts.colours, 2,
+        "the colours of A were kept beside the clustering of B"
+    );
+    assert_eq!(
+        starts.rankings, 2,
+        "the ranking of the first frame went on where it was left"
+    );
+
+    let mut alone = fresh();
+    alone.set(&plan(a, Frames::All));
+    run(&mut alone);
+    assert_same_rankings(
+        &rankings(&engine),
+        &rankings(&alone),
+        "A, then B, then A, against A alone",
+    );
 }
 
 #[test]

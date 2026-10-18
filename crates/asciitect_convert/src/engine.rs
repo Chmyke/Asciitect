@@ -38,10 +38,21 @@ pub const STEP_UNITS: u64 = 600_000;
 /// The most pixels a drawing to convert may have: the same bound as
 /// `asciitect_render::MAX_PIXELS`, the largest image the renderer allocates.
 ///
-/// WHY: the engine keeps 16 bytes per drawing pixel for the samples of a frame, and as much for
-/// its adjusted picture: past this bound a frame would need gigabytes, and the products of the
-/// sizes could overflow a `usize` on wasm32.
+/// WHY: it keeps every product of the sizes of a drawing within a `usize`, even on wasm32. It
+/// does not bound the memory: a frame of this many pixels already needs 2.4 GB of image planes,
+/// and `MAX_ENGINE_BYTES` is the bound that decides.
 pub const MAX_PIXELS: u64 = 1 << 26;
+
+/// The most memory the image planes of a conversion may take, in bytes: 512 MiB.
+///
+/// WHY: the engine keeps, for every frame, 36 bytes per drawing pixel: 16 for the samples, 16
+/// for the adjusted picture and 4 for the edge map. Past what the machine can give, an
+/// allocation does not fail politely: on wasm32 it stops the page. A conversion it cannot hold
+/// is refused at once instead (`ConvertError::TooLarge`), before anything is allocated.
+pub const MAX_ENGINE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The bytes of image planes the engine keeps per drawing pixel of a frame.
+const PLANE_BYTES: u64 = 36;
 
 /// Starting a stage: the buffers it allocates, in centi.
 const START_CENTI: u64 = 100;
@@ -105,8 +116,8 @@ pub enum ConvertError {
     FrameSize,
     /// The drawing has no cell.
     EmptyGrid,
-    /// The drawing is wider or taller than `MAX_CANVAS` cells, or has more than `MAX_PIXELS`
-    /// pixels.
+    /// The drawing is wider or taller than `MAX_CANVAS` cells, has more than `MAX_PIXELS`
+    /// pixels, or its frames would need more than `MAX_ENGINE_BYTES` of image planes.
     TooLarge,
 }
 
@@ -392,6 +403,9 @@ pub struct Engine {
     cols: u32,
     rows: u32,
     table: GlyphTable,
+    /// The pixels every glyph of the font lights, in all: what the progress prices Edges with
+    /// before the glyph lists of a plan are built.
+    ink: u64,
     /// The palette of the drawing, as colours.
     drawing: Arc<Colours>,
     /// The latest colours drawn from the image, and the drawing of others under way.
@@ -424,7 +438,8 @@ impl Engine {
     /// # Errors
     /// `NoFrame` without a frame, `FrameSize` when a frame's buffer is not `width * height * 4`
     /// bytes, `EmptyGrid` for a drawing without cells, `TooLarge` for one beyond `MAX_CANVAS`
-    /// cells on a side or `MAX_PIXELS` pixels.
+    /// cells on a side or `MAX_PIXELS` pixels, or whose frames would need more than
+    /// `MAX_ENGINE_BYTES` of image planes (36 bytes per drawing pixel per frame).
     pub fn new(input: Input) -> Result<Self, ConvertError> {
         let Input {
             frames,
@@ -452,10 +467,18 @@ impl Engine {
             .checked_mul(u64::from(geometry.cell_w))
             .and_then(|width| width.checked_mul(u64::from(rows)))
             .and_then(|area| area.checked_mul(u64::from(geometry.cell_h)));
-        if cols > MAX_CANVAS || rows > MAX_CANVAS || pixels.is_none_or(|pixels| pixels > MAX_PIXELS)
+        let planes = pixels
+            .and_then(|pixels| pixels.checked_mul(PLANE_BYTES))
+            .and_then(|frame| frame.checked_mul(frames.len() as u64));
+        if cols > MAX_CANVAS
+            || rows > MAX_CANVAS
+            || pixels.is_none_or(|pixels| pixels > MAX_PIXELS)
+            || planes.is_none_or(|bytes| bytes > MAX_ENGINE_BYTES)
         {
             return Err(ConvertError::TooLarge);
         }
+        let table = GlyphTable::new(&font, shape);
+        let ink = table.infos().iter().map(|info| u64::from(info.ink)).sum();
         Ok(Self {
             frames: frames
                 .into_iter()
@@ -471,7 +494,8 @@ impl Engine {
             area,
             cols,
             rows,
-            table: GlyphTable::new(&font, shape),
+            table,
+            ink,
             drawing: Arc::new(Colours::drawing(&palette)),
             colours: None,
             clustering: None,
@@ -960,9 +984,8 @@ impl Engine {
             Some(lists) if lists.key == key.lists => (0, lists.cell_price(key, pixels, colours)),
             // Before the lists are built, every glyph of the font stands in for them.
             _ => {
-                let infos = self.table.infos();
-                let lit = infos.iter().map(|info| u64::from(info.ink)).sum();
-                let units = cell_price(key, infos.len(), 0, lit, pixels, colours);
+                let glyphs = self.table.infos().len();
+                let units = cell_price(key, glyphs, 0, self.ink, pixels, colours);
                 (Lists::price(&self.table), units)
             }
         };

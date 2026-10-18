@@ -29,7 +29,9 @@ pub mod testing;
 pub use colours::Colours;
 #[cfg(any(test, feature = "testing"))]
 pub use engine::Starts;
-pub use engine::{ConvertError, Engine, Frames, Input, MAX_PIXELS, Plan, STEP_UNITS, Stepped};
+pub use engine::{
+    ConvertError, Engine, Frames, Input, MAX_ENGINE_BYTES, MAX_PIXELS, Plan, STEP_UNITS, Stepped,
+};
 pub use glyphs::{BLOCK_CHARS, GlyphInfo};
 pub use output::{Converted, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
