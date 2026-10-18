@@ -126,6 +126,8 @@ pub enum Arrival {
         /// What went wrong, in words that follow the name.
         reason: String,
     },
+    /// The paste waited for held no image: text, or nothing.
+    NoImage,
 }
 
 impl Arrival {
@@ -197,11 +199,15 @@ pub trait Browser {
     /// Only answers to the latest request are kept (see `request_file`).
     fn take_arrival(&self) -> Option<Arrival>;
 
-    /// Waits for the person to paste an image in the page: the first paste that holds one sends
-    /// it as a file, the answer to this request, held to the limit of `FileKind::Image`. Like
-    /// `request_file`, it discards the arrivals of earlier requests, and a later request
-    /// replaces it. A paste without an image sends nothing, and so does a paste nobody asked for.
+    /// Waits for the person to paste an image in the page: the next paste answers this request,
+    /// with the image it holds sent as a file, held to the limit of `FileKind::Image`, or with
+    /// `Arrival::NoImage` when it holds none; either way the wait is over. Like `request_file`,
+    /// it discards the arrivals of earlier requests, and a later request replaces it. A paste
+    /// nobody asked for sends nothing.
     fn arm_paste(&self);
+
+    /// Stops waiting for the paste `arm_paste` asked for: a paste from now on sends nothing.
+    fn disarm_paste(&self);
 
     /// Hands `bytes` to the person as a downloaded file called `name`. Whether the browser
     /// writes it is not known to the page; an error says, with the name, that the download

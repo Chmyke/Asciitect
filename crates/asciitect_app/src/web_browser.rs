@@ -37,8 +37,8 @@ pub struct WebBrowser {
     requests: Rc<RefCell<Requests>>,
     /// The file input of the latest request, until it has answered or a newer request replaces it.
     chooser: RefCell<Option<HtmlInputElement>>,
-    /// The ticket of the request for a pasted image, until a paste brings one or a newer request
-    /// replaces it; `None` while no paste is asked for.
+    /// The ticket of the request for a pasted image, until the next paste answers it, a newer
+    /// request replaces it or the editor stops waiting; `None` while no paste is asked for.
     paste: Rc<Cell<Option<Ticket>>>,
     /// Whether leaving the page must ask first.
     warn: Rc<Cell<bool>>,
@@ -59,18 +59,19 @@ impl WebBrowser {
         let on_paste = {
             let (paste, requests, ctx) = (paste.clone(), requests.clone(), ctx.clone());
             Closure::<dyn FnMut(ClipboardEvent)>::new(move |event: ClipboardEvent| {
-                let Some(ticket) = paste.get() else {
+                let Some(ticket) = paste.take() else {
                     return;
                 };
-                let Some(file) = event
+                event.prevent_default();
+                match event
                     .clipboard_data()
                     .and_then(|data| first_image(&data.items()))
-                else {
-                    return;
-                };
-                paste.set(None);
-                event.prevent_default();
-                read(file, FileKind::Image, ticket, requests.clone(), ctx.clone());
+                {
+                    Some(file) => {
+                        read(file, FileKind::Image, ticket, requests.clone(), ctx.clone())
+                    }
+                    None => deliver(&requests, ticket, Arrival::NoImage, &ctx),
+                }
             })
         };
         document.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref())?;
@@ -242,6 +243,10 @@ impl Browser for WebBrowser {
     fn arm_paste(&self) {
         let ticket = self.begin();
         self.paste.set(Some(ticket));
+    }
+
+    fn disarm_paste(&self) {
+        self.paste.set(None);
     }
 
     fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String> {

@@ -203,6 +203,9 @@ impl App {
                 // A paste no longer waited for is not taken when it comes after all.
                 if matches!(self.dialog, Some(Dialog::Paste)) {
                     self.awaiting = None;
+                    if let Some(browser) = &self.browser {
+                        browser.disarm_paste();
+                    }
                 }
                 self.dialog = None;
                 self.answer(answer);
@@ -595,10 +598,19 @@ impl App {
 
     /// Says what went wrong, after the dialog already open if there is one.
     fn fail(&mut self, message: String) {
-        let error = Dialog::Error(message);
+        self.say(Dialog::Error(message));
+    }
+
+    /// Says `message`, which reports nothing wrong, after the dialog already open if there is one.
+    fn notify(&mut self, message: String) {
+        self.say(Dialog::Notice(message));
+    }
+
+    /// Shows `dialog`, or keeps it for when the one already open closes.
+    fn say(&mut self, dialog: Dialog) {
         match self.dialog {
-            Some(_) => self.queued = Some(error),
-            None => self.dialog = Some(error),
+            Some(_) => self.queued = Some(dialog),
+            None => self.dialog = Some(dialog),
         }
     }
 }

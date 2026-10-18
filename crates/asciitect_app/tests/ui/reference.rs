@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
-use asciitect_app::browser::FileKind;
+use asciitect_app::browser::{Arrival, FileKind};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::{ClipboardImage, Picker};
 use asciitect_app::reference::{self, HANDLE};
@@ -1167,6 +1167,10 @@ fn on_the_desktop_an_empty_clipboard_says_so_and_changes_nothing() {
             .query_by_label("The clipboard holds no image.")
             .is_some()
     );
+    assert!(
+        window.query_by_label("Something went wrong").is_none(),
+        "a notice, not a failure"
+    );
     assert_eq!(current(&window), None);
     assert!(!can_undo(&window));
 }
@@ -1216,8 +1220,10 @@ fn in_a_page_a_paste_called_off_takes_nothing() {
     let mut window = window_in_browser(&browser);
     open_panel(&mut window);
     press(&mut window, "Paste image");
+    assert!(browser.armed.get(), "the page waits for a paste");
     press(&mut window, "Cancel");
     assert!(window.state().dialog.is_none());
+    assert!(!browser.armed.get(), "the page no longer waits for one");
     browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
     window.run();
     assert_eq!(current(&window), None, "the paste was called off");
@@ -1236,5 +1242,38 @@ fn in_a_page_a_paste_called_off_takes_nothing() {
             .query_by_label("Press Ctrl+V to paste the image.")
             .is_none()
     );
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn in_a_page_a_paste_without_an_image_says_so_and_takes_nothing() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    // What the page sends when the paste waited for holds no image (text, or nothing).
+    browser.deliver(Arrival::NoImage);
+    window.run();
+    assert!(
+        window
+            .query_by_label("The clipboard holds no image.")
+            .is_some()
+    );
+    assert!(
+        window.query_by_label("Something went wrong").is_none(),
+        "a notice, not a failure"
+    );
+    assert!(
+        window
+            .query_by_label("Press Ctrl+V to paste the image.")
+            .is_none(),
+        "the prompt went"
+    );
+    press(&mut window, "OK");
+    assert!(window.state().dialog.is_none());
+    // The wait is over: an image pasted now is not taken.
+    browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
+    window.run();
+    assert_eq!(current(&window), None);
     assert!(!can_undo(&window));
 }

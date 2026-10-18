@@ -11,7 +11,7 @@ use crate::exchange::{
     FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
 };
 use crate::fonts::Request;
-use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
+use crate::reference_panel::{ImportPictureJob, NO_CLIPBOARD_IMAGE, ReferenceRequest};
 
 impl App {
     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
@@ -49,6 +49,7 @@ impl App {
                 Arrival::Unreadable { name, reason } => {
                     self.refuse(kind, format!("{name}: {reason}"));
                 }
+                Arrival::NoImage => self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
             }
         }
     }

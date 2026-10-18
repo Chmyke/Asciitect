@@ -12,6 +12,9 @@ pub struct FakeBrowser {
     pub requests: RefCell<Vec<FileKind>>,
     /// How many times the editor asked for the next image pasted in the page.
     pub pastes: Cell<u32>,
+    /// Whether the page waits for a pasted image: from a request for one until another request,
+    /// or until the editor stops waiting.
+    pub armed: Cell<bool>,
     /// The mailbox of the real browser layer too: one implementation of the contract.
     mailbox: RefCell<Requests>,
     /// Every download, in order: the name and the bytes.
@@ -62,6 +65,7 @@ impl FakeBrowser {
 impl Browser for FakeBrowser {
     fn request_file(&self, kind: FileKind) {
         self.requests.borrow_mut().push(kind);
+        self.armed.set(false);
         // The contract of the interface: an answer to an earlier request is dropped.
         self.mailbox.borrow_mut().begin();
     }
@@ -72,8 +76,13 @@ impl Browser for FakeBrowser {
 
     fn arm_paste(&self) {
         self.pastes.set(self.pastes.get() + 1);
+        self.armed.set(true);
         // A request like any other: an answer to an earlier one is dropped.
         self.mailbox.borrow_mut().begin();
+    }
+
+    fn disarm_paste(&self) {
+        self.armed.set(false);
     }
 
     fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String> {

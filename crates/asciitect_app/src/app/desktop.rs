@@ -74,7 +74,7 @@ impl App {
             }
             ReferenceRequest::Paste => match self.picker.clipboard_image() {
                 Some(image) => ImportPictureJob::pixels(image.width, image.height, image.rgba),
-                None => return self.fail(NO_CLIPBOARD_IMAGE.to_owned()),
+                None => return self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
             },
         };
         self.start_import(job);
