@@ -39,6 +39,9 @@ pub enum ImageError {
     NotAnImage,
     /// The file is of a format that is read, but it could not be: the reason, in plain words.
     Unreadable(String),
+    /// The image's header claims more than `MAX_DECODED_PIXELS` pixels: the file may be sound,
+    /// but it is not decoded.
+    TooManyPixels,
     /// The PNG a project would store is larger than `MAX_PICTURE_PNG_BYTES`.
     TooLarge,
 }
@@ -48,6 +51,11 @@ impl fmt::Display for ImageError {
         match self {
             Self::NotAnImage => write!(f, "This file is not a PNG, JPEG or GIF image."),
             Self::Unreadable(detail) => write!(f, "The image could not be read: {detail}"),
+            Self::TooManyPixels => write!(
+                f,
+                "The image is too large: it has more than {} million pixels. Reduce it first.",
+                MAX_DECODED_PIXELS / 1_000_000
+            ),
             Self::TooLarge => write!(
                 f,
                 "the reference image is larger than {} MiB",

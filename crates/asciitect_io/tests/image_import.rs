@@ -19,7 +19,7 @@ const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 /// What an image of more than `MAX_DECODED_PIXELS` pixels is refused with.
 fn too_many_pixels() -> ImageError {
-    ImageError::Unreadable("it has more than 67 million pixels".to_owned())
+    ImageError::TooManyPixels
 }
 
 /// A PNG written by the encoder, of `data` in the given color type and depth.
@@ -534,9 +534,10 @@ fn an_image_that_claims_too_many_pixels_is_refused_by_its_header() {
         import_picture(&header_only_png(u32::MAX >> 1, u32::MAX >> 1)),
         Err(too_many_pixels())
     );
+    // The file is readable: the message says what to do, not that it could not be read.
     assert_eq!(
         too_many_pixels().to_string(),
-        "The image could not be read: it has more than 67 million pixels"
+        "The image is too large: it has more than 67 million pixels. Reduce it first."
     );
 }
 

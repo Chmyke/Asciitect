@@ -115,10 +115,7 @@ fn unreadable(detail: impl Display) -> ImageError {
 /// header would otherwise ask for as much memory as 65 535 pixels on each side (17 GB).
 fn check_size(width: u32, height: u32) -> Result<(), ImageError> {
     if u64::from(width) * u64::from(height) > MAX_DECODED_PIXELS {
-        return Err(unreadable(format!(
-            "it has more than {} million pixels",
-            MAX_DECODED_PIXELS / 1_000_000
-        )));
+        return Err(ImageError::TooManyPixels);
     }
     Ok(())
 }
