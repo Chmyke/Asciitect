@@ -351,6 +351,52 @@ fn a_gif_image_that_passes_its_screen_is_cut_at_the_screen() {
     );
 }
 
+/// A GIF of the given screen whose only image is one opaque pixel at the given place, which
+/// the decoder does not check against the screen.
+fn gif_with_a_pixel_at(screen: (u16, u16), (left, top): (u16, u16)) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let palette = [255, 0, 0, 0, 0, 0];
+        let mut encoder = gif::Encoder::new(&mut out, screen.0, screen.1, &palette).unwrap();
+        let frame = gif::Frame {
+            left,
+            top,
+            width: 1,
+            height: 1,
+            buffer: Cow::Owned(vec![0]),
+            ..gif::Frame::default()
+        };
+        encoder.write_frame(&frame).unwrap();
+    }
+    out
+}
+
+#[test]
+fn a_gif_image_wholly_outside_its_screen_leaves_it_clear() {
+    // A screen of 4 x 3 pixels. Beside the screen, below it, past a corner, far away and just
+    // at its edge: the same clear picture, and no panic.
+    for place in [
+        (5, 2),
+        (4, 0),
+        (4, 2),
+        (10, 0),
+        (0, 3),
+        (0, 10),
+        (3, 3),
+        (5, 5),
+        (u16::MAX, 0),
+        (0, u16::MAX),
+        (u16::MAX, u16::MAX),
+    ] {
+        let picture = imported(&gif_with_a_pixel_at((4, 3), place));
+        assert_eq!((picture.width(), picture.height()), (4, 3), "{place:?}");
+        assert_eq!(&picture.rgba()[..], &[0; 48][..], "{place:?}");
+    }
+    // The last pixel of the screen is the one that shows.
+    let picture = imported(&gif_with_a_pixel_at((4, 3), (3, 2)));
+    assert_eq!(pixel(&picture, 3, 2), [255, 0, 0, 255]);
+}
+
 #[test]
 fn an_image_too_large_is_reduced_and_says_so() {
     let imported = import_picture(&rgba_png(9000, 10, &vec![0; 9000 * 10 * 4])).unwrap();

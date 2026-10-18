@@ -346,10 +346,15 @@ fn decode_gif(bytes: &[u8]) -> Result<Raster, ImageError> {
     let (left, top) = (usize::from(frame.left), usize::from(frame.top));
     let (frame_width, frame_height) = (usize::from(frame.width), usize::from(frame.height));
     let columns = frame_width.min(screen_width.saturating_sub(left));
-    for row in 0..frame_height.min(screen_height.saturating_sub(top)) {
-        let from = row * frame_width * 4;
-        let to = ((top + row) * screen_width + left) * 4;
-        rgba[to..to + columns * 4].copy_from_slice(&frame.buffer[from..from + columns * 4]);
+    let rows = frame_height.min(screen_height.saturating_sub(top));
+    // WHY: the decoder does not check where the image lies, so it may lie wholly beside the
+    // screen: there is nothing to copy then, and the start of a row would point past the pixels.
+    if columns > 0 {
+        for row in 0..rows {
+            let from = row * frame_width * 4;
+            let to = ((top + row) * screen_width + left) * 4;
+            rgba[to..to + columns * 4].copy_from_slice(&frame.buffer[from..from + columns * 4]);
+        }
     }
     Ok(Raster {
         width,
