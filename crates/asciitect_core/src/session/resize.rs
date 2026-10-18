@@ -6,17 +6,18 @@ use super::Session;
 
 impl Session {
     /// Resizes the canvas of every layer and frame as one undo step. `anchor` says which
-    /// part of the drawing stays put. Returns whether content was cut off.
+    /// part of the drawing stays put; the reference moves with the cells. Returns whether
+    /// content was cut off.
     pub fn resize_canvas(
         &mut self,
         cols: u32,
         rows: u32,
         anchor: Anchor,
     ) -> Result<bool, DocError> {
-        let Some((op, cropped)) = self.prepare_resize(cols, rows, anchor)? else {
+        let Some((ops, cropped)) = self.prepare_resize(cols, rows, anchor)? else {
             return Ok(false);
         };
-        self.commit(op);
+        self.one_step(|session| ops.into_iter().for_each(|op| session.record(op)));
         Ok(cropped)
     }
 
@@ -48,23 +49,23 @@ impl Session {
         self.finish_palette_edit();
         let cropped = resize.as_ref().is_some_and(|&(_, cropped)| cropped);
         self.one_step(|session| {
-            if let Some((op, _)) = resize {
-                session.commit(op);
+            for op in resize.into_iter().flat_map(|(ops, _)| ops) {
+                session.record(op);
             }
             session.set_cell_shape(shape);
         });
         Ok(cropped)
     }
 
-    /// Checks the size, then ends what belongs to the old canvas and builds the edit that
-    /// resizes it, with whether it cuts content off. `None` when the size does not change, and
-    /// then nothing is touched.
+    /// Checks the size, then ends what belongs to the old canvas and builds the edits that
+    /// resize it (the cells, then the reference moved with them), with whether they cut content
+    /// off. `None` when the size does not change, and then nothing is touched.
     fn prepare_resize(
         &mut self,
         cols: u32,
         rows: u32,
         anchor: Anchor,
-    ) -> Result<Option<(Op, bool)>, DocError> {
+    ) -> Result<Option<(Vec<Op>, bool)>, DocError> {
         let valid = 1..=MAX_CANVAS;
         if !valid.contains(&cols) || !valid.contains(&rows) {
             return Err(DocError::BadCanvasSize);
@@ -79,9 +80,12 @@ impl Session {
         if self.drag().is_some() {
             self.end_gesture();
         }
+        // So does a drag of the reference: it goes on from where the reference lay.
+        self.end_reference_gesture();
         self.text_cursor = None;
         self.selection = None;
         let (dx, dy) = anchor.offsets(old, (cols, rows));
+        let reference = self.reference_moved_with_cells(dx, dy);
         let filled = |cels: &[Grid]| -> usize {
             cels.iter()
                 .flat_map(|grid| grid.cells())
@@ -96,7 +100,9 @@ impl Session {
             .map(|grid| grid.resized(cols, rows, dx, dy))
             .collect();
         let cropped = filled(&cels) < before;
-        Ok(Some((Op::ReplaceCanvas { cols, rows, cels }, cropped)))
+        let mut ops = vec![Op::ReplaceCanvas { cols, rows, cels }];
+        ops.extend(reference.map(|placement| Op::PlaceReference { placement }));
+        Ok(Some((ops, cropped)))
     }
 
     /// After an undo or a redo: a selection and a text cursor do not survive a size change.

@@ -87,6 +87,22 @@ impl Session {
         matches!(self.gesture, Some(Gesture::Reference))
     }
 
+    /// Where the reference goes when the cells move `cols` columns and `rows` rows, so that it
+    /// stays under the same cells: as many cells further, measured on the drawing as it is then
+    /// (its own font, never one being tried, and its shape before any change), and kept within
+    /// the limits. `None` without a reference, or when it stays where it is.
+    pub(super) fn reference_moved_with_cells(&self, cols: i32, rows: i32) -> Option<Placement> {
+        let reference = self.doc.reference()?;
+        let geometry = CellGeometry::of(self.drawing_font(), self.doc.cell_shape());
+        // At most `MAX_CANVAS` cells of `MAX_CELL_SIZE` pixels: the product fits an `i32`, and
+        // the saturation only keeps the conversion total.
+        let pixels =
+            |cells: i32, size: u32| cells.saturating_mul(i32::try_from(size).unwrap_or(i32::MAX));
+        let placement =
+            reference.moved(pixels(cols, geometry.cell_w), pixels(rows, geometry.cell_h));
+        (placement != reference.placement).then_some(placement)
+    }
+
     /// Swaps the reference for `reference` as one undo step, ending a drag of it first.
     fn replace_reference(&mut self, reference: Option<Reference>) {
         // WHY: a drag goes on from the placement it started with; left open, the rest of it would
@@ -110,7 +126,8 @@ mod tests {
     use std::sync::Arc;
 
     use crate::{
-        Button, CellShape, Document, Font, GlyphId, Picture, Placement, Reference, Session, Tool,
+        Align, Anchor, Button, CellShape, Document, Font, GlyphId, MAX_REFERENCE_OFFSET, Picture,
+        Placement, Reference, Session, Tool,
     };
 
     /// A picture of `width` by `height` pixels, all clear, with a PNG stand-in.
@@ -483,6 +500,134 @@ mod tests {
             assert!(s.reference().is_none(), "{name}: then the import");
             assert!(!s.can_undo(), "{name}");
         }
+    }
+
+    /// The x and y of the reference's placement.
+    fn at(s: &Session) -> (i32, i32) {
+        (placement(s).x, placement(s).y)
+    }
+
+    #[test]
+    fn a_centered_resize_moves_the_reference_with_the_cells_as_one_step() {
+        let mut s = with_reference();
+        s.pointer_down(0, 0);
+        s.pointer_up(0, 0);
+        let before = s.doc().clone();
+        let start = at(&s);
+        // 10 more columns and 4 more rows put the old cells 5 columns and 2 rows further: as many
+        // cells of 8 by 16 pixels.
+        assert_eq!(s.resize_canvas(30, 14, Anchor::CENTER), Ok(false));
+        assert_eq!(at(&s), (start.0 + 5 * 8, start.1 + 2 * 16));
+        let after = s.doc().clone();
+        s.undo();
+        assert_eq!(s.doc(), &before, "one undo gives cells and placement back");
+        s.redo();
+        assert_eq!(s.doc(), &after);
+    }
+
+    #[test]
+    fn an_edge_anchored_resize_moves_the_reference_with_the_cells() {
+        let edge = |h, v| Anchor { h, v };
+        // (anchor, new size, shift in pixels)
+        let table = [
+            (edge(Align::End, Align::Start), (24, 10), (4 * 8, 0)),
+            (edge(Align::End, Align::Start), (16, 10), (-4 * 8, 0)),
+            (edge(Align::Start, Align::End), (20, 13), (0, 3 * 16)),
+            (edge(Align::Start, Align::End), (20, 7), (0, -3 * 16)),
+            (edge(Align::End, Align::End), (21, 12), (8, 2 * 16)),
+        ];
+        for (anchor, (cols, rows), (dx, dy)) in table {
+            let mut s = with_reference();
+            let (start, before) = (at(&s), s.doc().clone());
+            s.resize_canvas(cols, rows, anchor).unwrap();
+            assert_eq!(
+                at(&s),
+                (start.0 + dx, start.1 + dy),
+                "{anchor:?} {cols}x{rows}"
+            );
+            s.undo();
+            assert_eq!(s.doc(), &before, "{anchor:?} {cols}x{rows}: one undo");
+        }
+    }
+
+    #[test]
+    fn a_resize_that_keeps_the_cells_in_place_keeps_the_placement() {
+        // The top-left corner stays, or a single column more leaves the center where it was.
+        for (anchor, cols, rows) in [(Anchor::TOP_LEFT, 30, 14), (Anchor::CENTER, 21, 11)] {
+            let mut s = with_reference();
+            let start = placement(&s);
+            s.resize_canvas(cols, rows, anchor).unwrap();
+            assert_eq!(placement(&s), start, "{anchor:?}");
+            assert_eq!((s.doc().cols(), s.doc().rows()), (cols, rows));
+        }
+        // Without a reference, a resize still has none.
+        let mut s = session();
+        s.resize_canvas(30, 14, Anchor::CENTER).unwrap();
+        assert!(s.reference().is_none());
+        s.undo();
+        assert!(!s.can_undo(), "the resize alone was recorded");
+    }
+
+    #[test]
+    fn a_reshape_moves_the_reference_by_the_cells_it_had_when_they_moved() {
+        // The cells move while they are still 8 by 16; they become square afterwards.
+        let mut s = with_reference();
+        let (start, before) = (at(&s), s.doc().clone());
+        s.reshape_canvas(30, 14, Anchor::CENTER, CellShape::Square)
+            .unwrap();
+        assert_eq!(at(&s), (start.0 + 5 * 8, start.1 + 2 * 16));
+        s.undo();
+        assert_eq!(
+            s.doc(),
+            &before,
+            "one undo gives size, shape and placement back"
+        );
+        // Square cells of 16 by 16 move it by as many of them.
+        let mut s = session();
+        assert!(s.set_cell_shape(CellShape::Square));
+        s.set_reference(picture(400, 200));
+        let start = at(&s);
+        s.reshape_canvas(30, 14, Anchor::CENTER, CellShape::Native)
+            .unwrap();
+        assert_eq!(at(&s), (start.0 + 5 * 16, start.1 + 2 * 16));
+    }
+
+    #[test]
+    fn a_resize_moves_the_reference_by_the_drawings_own_cells_never_a_tried_font() {
+        let mut s = with_reference();
+        let start = at(&s);
+        s.begin_font_trial();
+        s.try_font(&Font::new(4, 4).unwrap()).unwrap();
+        s.resize_canvas(30, 14, Anchor::CENTER).unwrap();
+        assert_eq!(at(&s), (start.0 + 5 * 8, start.1 + 2 * 16));
+    }
+
+    #[test]
+    fn a_moved_reference_stays_within_the_limits() {
+        let mut s = with_reference();
+        let far = Placement {
+            x: MAX_REFERENCE_OFFSET - 8,
+            y: -MAX_REFERENCE_OFFSET + 16,
+            ..placement(&s)
+        };
+        s.place_reference(far);
+        s.resize_canvas(30, 6, Anchor::CENTER).unwrap();
+        assert_eq!(at(&s), (MAX_REFERENCE_OFFSET, -MAX_REFERENCE_OFFSET));
+    }
+
+    #[test]
+    fn a_resize_ends_a_reference_drag_and_keeps_its_step() {
+        let mut s = with_reference();
+        let start = placement(&s);
+        s.begin_reference_gesture();
+        s.place_reference(moved(&s, 10, 0));
+        let dragged = placement(&s);
+        s.resize_canvas(30, 14, Anchor::CENTER).unwrap();
+        assert!(!s.reference_gesture(), "the drag is over");
+        s.undo();
+        assert_eq!(placement(&s), dragged, "the resize was one step");
+        s.undo();
+        assert_eq!(placement(&s), start, "the drag was another");
     }
 
     #[test]
