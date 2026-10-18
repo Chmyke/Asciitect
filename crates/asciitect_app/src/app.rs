@@ -487,16 +487,34 @@ impl App {
         }
     }
 
+    /// Starts reading the project `text` that a page handed over: no file of this disk is behind
+    /// it, so on the desktop, where the page is replayed, the stamp finds nothing to compare.
+    fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let disk = crate::disk_stamp::DiskStamp::of(&path, text.as_bytes());
+        self.start_opening(
+            name,
+            text,
+            path,
+            #[cfg(not(target_arch = "wasm32"))]
+            disk,
+        );
+    }
+
     /// Starts reading the project `text`, step by step: the "Opening project" dialog shows how
     /// far it is; the drawing, once read, takes `path`. `name` starts the error messages.
     /// The first slice is read at once: a small project (most of them) opens now, without the
-    /// dialog, and a file that is no project says so now.
-    fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
+    /// dialog, and a file that is no project says so now. On the desktop `disk` is the stamp of
+    /// the file as `text` was read from it, its date taken before the bytes: a program that
+    /// changes the file meanwhile is seen as one that changed it after.
+    fn start_opening(
+        &mut self,
+        name: String,
+        text: &str,
+        path: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))] disk: crate::disk_stamp::DiskStamp,
+    ) {
         use asciitect_io::Job;
-        // Taken from the text just read, before the slices that turn it into a drawing take their
-        // time: a program that changes the file meanwhile is seen as one that changed it after.
-        #[cfg(not(target_arch = "wasm32"))]
-        let disk = crate::disk_stamp::DiskStamp::of(&path, text.as_bytes());
         let mut job = asciitect_io::ProjectJob::new(std::sync::Arc::from(text));
         match job.step() {
             Ok(asciitect_io::Step::Done { output, .. }) => {

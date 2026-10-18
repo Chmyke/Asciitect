@@ -1,7 +1,8 @@
 //! ROLE: Tells whether another program changed a file after this one read or wrote it.
 //! INVARIANTS: A date alone never says a file changed: touched, it is read again and compared by
 //! its bytes. A file that cannot be examined counts as unchanged, so that saving it again, which
-//! loses nothing, is never held back.
+//! loses nothing, is never held back. The date of a file that was read is the one it had before
+//! the read: a rewrite of the same length, whenever it comes after, then shows as another date.
 
 use std::hash::{DefaultHasher, Hasher};
 use std::path::Path;
@@ -22,16 +23,46 @@ fn hash_of(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-impl DiskStamp {
-    /// The stamp of the file at `path`, whose content is `bytes`: what was just read from it, or
-    /// just written to it. Its date is read from the disk now.
-    pub fn of(path: &Path, bytes: &[u8]) -> Self {
-        Self {
+/// The date of a file before its bytes are read.
+#[derive(Clone, Copy, Debug)]
+pub struct DateBeforeReading {
+    /// `None` where the system gives no date.
+    modified: Option<SystemTime>,
+}
+
+impl DateBeforeReading {
+    /// The stamp of the file whose content was read as `bytes`.
+    pub fn with_bytes(self, bytes: &[u8]) -> DiskStamp {
+        DiskStamp {
             len: bytes.len() as u64,
-            modified: std::fs::metadata(path)
-                .and_then(|metadata| metadata.modified())
-                .ok(),
+            modified: self.modified,
             hash: hash_of(bytes),
+        }
+    }
+}
+
+/// The date of the file at `path`, `None` where the system gives none.
+fn modified_of(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+}
+
+impl DiskStamp {
+    /// The stamp of the file at `path`, whose content is `bytes`, just written to it. Its date is
+    /// read from the disk now: a program that rewrites the file, at the same length, between the
+    /// write and this call goes unseen. A file that is read takes its date first
+    /// (`before_reading`).
+    pub fn of(path: &Path, bytes: &[u8]) -> Self {
+        Self::before_reading(path).with_bytes(bytes)
+    }
+
+    /// The date of the file at `path`, to be taken before its bytes are read: a program that
+    /// rewrites the file from then on leaves a date that differs from the stamp's, even when the
+    /// new bytes are as long as the old ones, so `changed` compares them.
+    pub fn before_reading(path: &Path) -> DateBeforeReading {
+        DateBeforeReading {
+            modified: modified_of(path),
         }
     }
 
@@ -47,6 +78,14 @@ impl DiskStamp {
         }
         std::fs::read(path).is_ok_and(|bytes| hash_of(&bytes) != self.hash)
     }
+}
+
+/// Reads the text of the project at `path`, with the stamp of the file as it was read.
+pub fn read_to_string(path: &Path) -> std::io::Result<(String, DiskStamp)> {
+    let date = DiskStamp::before_reading(path);
+    let text = std::fs::read_to_string(path)?;
+    let stamp = date.with_bytes(text.as_bytes());
+    Ok((text, stamp))
 }
 
 #[cfg(test)]
@@ -95,6 +134,36 @@ mod tests {
         let stamp = DiskStamp::of(&path, b"mine");
         ten_seconds_later(&path);
         assert!(!stamp.changed(&path));
+    }
+
+    #[test]
+    fn a_rewrite_of_the_same_length_during_the_read_is_seen() {
+        let (_dir, path) = file_with(b"mine");
+        // The date comes first, then the bytes: a program that rewrites the file in between, or
+        // after, leaves another date. Its bytes may be as long as the old ones.
+        let date = DiskStamp::before_reading(&path);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"mind").unwrap();
+        ten_seconds_later(&path);
+        assert!(date.with_bytes(&bytes).changed(&path));
+    }
+
+    #[test]
+    fn a_file_read_whole_has_the_stamp_of_what_was_read() {
+        let (_dir, path) = file_with(b"mine");
+        let (text, stamp) = read_to_string(&path).unwrap();
+        assert_eq!(text, "mine");
+        assert!(!stamp.changed(&path));
+        std::fs::write(&path, b"mind").unwrap();
+        ten_seconds_later(&path);
+        assert!(stamp.changed(&path));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_gives_no_stamp() {
+        let (dir, path) = file_with(&[0xff, 0xfe]);
+        assert!(read_to_string(&path).is_err(), "not text");
+        assert!(read_to_string(&dir.path().join("missing")).is_err());
     }
 
     #[test]

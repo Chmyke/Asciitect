@@ -228,8 +228,10 @@ impl App {
 
     /// Reads the project at `path` step by step, then shows it; or says why it cannot be read.
     pub(super) fn open_path(&mut self, path: &std::path::Path) {
-        match std::fs::read_to_string(path) {
-            Ok(text) => self.start_open(path.display().to_string(), &text, path.to_owned()),
+        match crate::disk_stamp::read_to_string(path) {
+            Ok((text, disk)) => {
+                self.start_opening(path.display().to_string(), &text, path.to_owned(), disk)
+            }
             Err(error) => self.fail(format!("{}: {error}", path.display())),
         }
     }

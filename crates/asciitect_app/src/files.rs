@@ -379,9 +379,9 @@ impl Editor {
 
     /// Reads a project. A file that cannot be read leaves nothing changed.
     pub fn open(path: &Path) -> Result<Editor, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| about(path, e))?;
+        let (text, disk) = crate::disk_stamp::read_to_string(path).map_err(|e| about(path, e))?;
         let mut editor = Editor::from_text(&path.display().to_string(), &text)?;
-        editor.mark_saved_from_disk(path.to_owned(), DiskStamp::of(path, text.as_bytes()));
+        editor.mark_saved_from_disk(path.to_owned(), disk);
         Ok(editor)
     }
 
