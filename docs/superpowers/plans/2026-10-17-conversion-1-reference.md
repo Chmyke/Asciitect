@@ -629,4 +629,194 @@ le minimum, et le noter dans « État ».
 
 ## État
 
-(À remplir à l'exécution.)
+**Codé le 2026-10-18**, branche `claude/lucid-noyce-12606a` (worktree `lucid-noyce-12606a`), partie
+de `conversion-image` `9a178fb`, et non de `8fea773` : en dehors de `crates/asciitect_convert`, les
+deux ne diffèrent que par la documentation et une ligne de `Cargo.lock`. 16 commits, de `0c51657`
+à `08b7a5f`. Rien n'est poussé ni fusionné. Exécution pilotée tâche par tâche : un implémenteur,
+puis une relecture (conformité et qualité) par tâche, puis une relecture finale de toute la
+branche et une vague de corrections relue à son tour.
+
+**Verdict** : `verify.ps1` **PASS** sur `08b7a5f`.
+- Cargo : 1 386 tests passent, aucun échec. 4 sont ignorés : ce sont les films `film::*`, qui
+  demandent une carte graphique.
+- Banc Edge : `ALL CHECKS PASSED`, 216 contrôles. Le nouveau scénario en compte 26.
+
+### Écarts au plan
+
+- **Tâche 1.**
+  - `Picture` a un `Debug` écrit à la main, qui donne la taille sans les pixels.
+  - Les produits qui peuvent déborder sont calculés en `u128`.
+  - Le nom retenu est `Reference::fitted`, comme dans les Interfaces, et non `Placement::fit`.
+  - `scaled` convertit la demande verticale avec le rectangle affiché, pour qu'un coin tiré sur
+    lui-même ne change rien. Corrigé à la relecture.
+- **Tâche 2.**
+  - Avec l'outil Reference, les gestes de cases ne font rien du tout : ils ne retiennent pas le
+    bouton, donc le clic droit reste libre.
+  - `cancel_pointer_gesture` clôt aussi un glissement de référence. Annuler, refaire et Échap le
+    ferment donc en gardant son pas.
+- **Tâche 3.**
+  - Un fichier de plus, `referenceblock.rs`, à l'image de `fontblock.rs`.
+  - `PNG_ROWS_PER_STEP = 128`, déduit d'une mesure du décodage en release.
+  - Les défauts du PNG rangé sont signalés sur la ligne `png`.
+  - `TooLarge` désigne un PNG de plus de 16 Mio et rien d'autre.
+  - `MAX_IMAGE_FILE_BYTES` est défini dans `picture.rs`.
+- **Tâche 4.**
+  - Le JPEG est décodé en RGB puis reçoit son alpha : zune-jpeg 0.5.15 rend des pixels faux pour un
+    CMYK demandé en RGBA.
+  - Deux témoins de plus, `gray.jpg` et `cmyk.jpg`, avec la règle `*.jpg binary` dans
+    `.gitattributes`.
+  - `zune-core` n'est pas déclaré, car `zune_jpeg` le réexporte.
+  - Plafond de taille décodée (R5, ci-dessous).
+  - Les tests d'endommagement octet par octet de `tests/fuzz.rs` couvrent désormais l'import. Ils ont
+    trouvé un GIF qui faisait paniquer le programme, corrigé.
+- **Tâche 5.**
+  - Le test de pixels passe par un compositeur sur processeur, branché sur les textures gardées, et
+    non par `window.render()` : les tests sur carte graphique sont ignorés dans ce dépôt. Il vérifie
+    bien l'ordre de peinture.
+  - Un seul peintre, `reference::Ground`, sert au dessin et aux aperçus, pour que le pinceau, les
+    lignes et la sélection flottante ne cachent plus la référence.
+  - Un glissement s'arrête dès que le canevas ne peut plus le suivre : un panoramique en cours de
+    glissement le termine.
+- **Tâche 6.**
+  - Le bouton est posé avant le nom du dessin (R10).
+  - L'avis de réduction et l'invite de collage en ligne sont de petits dialogues.
+  - Signatures : `button(ui)` sans `editor`, `pick_image()` sans dossier.
+  - Ajouts : `Picker::clipboard_image()` (pour tester le collage du bureau) et
+    `asciitect_io::import_rgba`.
+  - `fonts::read_up_to` passe en `pub(crate)`.
+  - Le dialogue `Importing image…` attend la fin de son fondu avant la lecture.
+- **Tâche 7.**
+  - Le scénario dessine un trait sur un dessin neuf au lieu d'ouvrir `sample.asciitect`. Toutes les
+    cases du sample ont un fond opaque, ce qui cachait la référence et rendait les contrôles vides de
+    sens.
+  - `packaging/test-web.ps1` transmet maintenant ses arguments au banc : `--only` était ignoré sans
+    rien dire.
+  - `--only reference` attrape aussi « a preference changed… ». C'est sans gravité.
+- **Étapes 3 et 4 de la tâche 7** : la vérification complète et cette section ont été faites après la
+  relecture finale, pour que `verify.ps1` passe sur le code définitif.
+- **Après la relecture finale** :
+  - un agrandissement ancré de la toile déplace la référence avec les cases (R12) ;
+  - un collage en ligne sans image le dit (R13) ;
+  - nouveau message pour une image trop grande (R14) ;
+  - infobulle de `Visible`, nom du fichier dans les erreurs d'image, texte simple pour les erreurs
+    JPEG (R15) ;
+  - dans le dialogue de travail, un Cancel pressé dans l'image même où un travail finit l'emporte,
+    pour les trois travaux (PNG, projet, image) ;
+  - les tests manquants ont été ajoutés : Échap et changement d'outil en plein glissement, clic
+    simple sur l'opacité, Cancel pendant l'import.
+
+### Décisions prises seul (choix · raison · comment annuler)
+
+- **R5, plafond de taille décodée** (à confirmer).
+  - Choix : une image de plus de 64 Mi pixels (67 millions) est **refusée** avec
+    `The image is too large: it has more than 67 million pixels. Reduce it first.` En dessous,
+    l'image est réduite comme prévu.
+  - Raison : sans plafond, un petit fichier pouvait demander des gigaoctets et faire tomber le
+    programme. Les photos de 50 Mpx passent. Les modes 108 et 200 Mpx de certains téléphones sont
+    refusés, ce qui s'écarte de « réduite plutôt que refusée ».
+  - Annuler : changer `MAX_DECODED_PIXELS`, ou écrire plus tard un réducteur qui travaille au fil de
+    la lecture.
+- **R9, l'import en un seul pas.**
+  - Choix : `ImportPictureJob` fait tout son travail en un pas. En ligne, la page reste figée pendant
+    ce pas (mesures ci-dessous). Le dialogue est peint en entier avant.
+  - Annuler : un import par étapes, dans un lot à part.
+- **R10, place du bouton.**
+  - Choix : `Reference image` est posé avant le nom du dessin, et non après le bouton de taille.
+  - Raison : après le bouton de taille, il bougeait quand le nom gagnait « * » (« rien ne bouge »).
+  - Annuler : déplacer un appel dans `bars.rs`.
+- **R12, agrandir la toile.**
+  - Choix : un agrandissement ancré (au centre ou par un bord) déplace la référence avec les cases,
+    dans le même pas d'annulation.
+  - Raison : la spec ancre la référence en pixels du dessin « pour que le décalque reste juste »,
+    et le contenu se déplace avec l'ancre.
+  - Annuler : retirer le `PlaceReference` décalé de `session/resize.rs`.
+- **R13, collage sans image.**
+  - Choix : sur les deux plateformes, un collage sans image affiche `The clipboard holds no image.`
+    en simple avis, et non sous « Something went wrong ». Cancel de l'invite en ligne désarme
+    l'écouteur de la page.
+- **R14, texte du refus.**
+  - Choix : le refus d'une image trop grande a son propre texte. L'ancien, « The image could not be
+    read », trompait : le fichier se lit très bien.
+  - Annuler : une chaîne à changer.
+- **R6, deux textes rectifiés.**
+  - L'infobulle dit `Select, Text and Reference cannot be the right-click tool`.
+  - L'aide dit `(not Select, Text or Reference)`.
+- **R15, infobulle de `Visible`.**
+  - Choix : la case `Visible` montre l'action et sa touche (H).
+  - Annuler : une ligne dans `reference_panel.rs`.
+- **Cancel du dialogue de travail.**
+  - Choix : dans l'image même où un travail finit, le bouton Cancel l'emporte, pour l'export PNG,
+    l'ouverture d'un projet et l'import d'image.
+  - Raison : « Cancel ne change rien ».
+  - Annuler : relire Cancel après le `match` dans `dialogs/working.rs`.
+- **Choix d'affichage.**
+  - La référence est coupée au bord du dessin.
+  - Agrandie, elle reste nette : même filtre que le canevas.
+  - Une référence cachée ne se saisit pas avec l'outil P.
+- **Message des JPEG.**
+  - Choix : tout JPEG que zune-jpeg ne lit pas est dit `the JPEG data is damaged`, y compris un
+    JPEG valide mais d'un type rare (arithmétique, sans perte, 12 bits). La bibliothèque ne
+    distingue pas ces cas.
+
+### Mesure : une grande photo (2026-10-18, ce PC, Edge sans fenêtre)
+
+Photos d'essai faites pour la mesure : dégradés et bruit, qualité 90.
+
+| Photo | Page : fichier choisi → référence posée | Page : pic du rendu | Bureau (release) |
+|---|---|---|---|
+| 12 Mpx (4000 × 3000) | 4,0 s | 140 → 359 Mio | 3,3 s, 160 Mio |
+| 48 Mpx (8000 × 6000) | 9,0 s, réduite à 2364 × 1773 | 137 → 472 Mio | 7,5 s, 335 Mio |
+
+Plus de 95 % de ce temps part dans l'**encodage du PNG rangé**. Il est fait deux fois quand le
+premier dépasse 16 Mio. Le décodage du JPEG ne coûte que 35 à 141 ms. Sur le bureau, le travail se
+fait à part et l'interface reste vivante. **En ligne, la page est figée pendant ces 4 à 9 s**, avec
+« Importing image… » à l'écran. C'est le premier défaut à traiter dans un lot de suite : encoder plus
+vite, et estimer la taille avant d'encoder.
+
+### Ce que Mickaël doit regarder à l'œil
+
+- **Une photo à lui** (téléphone) en `Import image…`, sur le bureau puis dans Edge : le temps
+  d'attente en ligne, l'avis de réduction (la plupart des photos de téléphone dépassent 16 Mio en
+  PNG), le bon sens d'une photo prise en portrait.
+- **L'opacité** : le curseur glisse sans à-coups. À 50 %, la référence se mêle au fond du canevas ;
+  avec « Transparency », elle couvre le damier.
+- **L'outil P** (touche P) :
+  - déplacer, et agrandir par les quatre coins en gardant les proportions ;
+  - l'allure des poignées et du contour sur une photo claire et sur une sombre ;
+  - l'icône (un cadre, une montagne, un soleil) : est-elle lisible ?
+- **H** cache et montre la référence, en un pas d'annulation.
+- **La fenêtre du bouton** `Reference image` : alignement ; les commandes grisées sans
+  référence ; la valeur « 50 % » au bout du curseur.
+- **Le collage** :
+  - sur le bureau, une capture d'écran (Win+Maj+S) puis `Paste image` ;
+  - dans Edge, `Paste image` puis Ctrl+V d'une image copiée ailleurs ;
+  - Cancel puis Ctrl+V ne doit rien faire ;
+  - Ctrl+V d'un texte doit dire `The clipboard holds no image.`
+- **Agrandir la toile** autour d'un décalque commencé : l'image reste sous les traits (R12).
+
+### Restes connus, non bloquants
+
+- En ligne, un collage qui échoue (fichier de plus de 64 Mio, lecture refusée par le navigateur)
+  montre encore le nom inventé par le navigateur, `image.png: …`. C'est une correction de deux
+  lignes dans `app/online.rs`.
+- Le commentaire de `dialogs/working.rs:3` dit que « Cancel l'emporte ». C'est vrai pour le bouton,
+  pas pour Échap ni pour un clic sur le fond.
+- Une référence de 8 points de côté ou moins ne se déplace pas : ses poignées la couvrent. Il faut
+  zoomer.
+- Un coin de la référence qui tombe sous une poignée de redimensionnement de la toile ne se saisit
+  pas à cet endroit.
+- **Déjà là avant ce lot, contraire à « rien ne bouge »** : le nom de l'outil au-dessus du dessin
+  change de largeur, si bien que choisir Reference décale Grid et Transparency, comme Selection le
+  fait déjà ; la barre « Floating selection » pousse le dessin vers le bas pendant un déplacement.
+- **Allègements possibles** :
+  - `BoundedWriter` n'arrête pas un encodage : il pourrait disparaître ;
+  - la fin de la lecture d'un projet double la mémoire, au plus 2 × 64 Mio ;
+  - `picture.rs` (870 lignes) et `app/src/reference.rs` (environ 750 lignes) pourraient être
+    découpés au morceau 3.
+- **À la fusion avec `main`**, conflits attendus, tous mécaniques, d'après un essai à blanc
+  (`git merge-tree`) :
+  - fichiers : `app.rs`, `canvas_overlay.rs`, `icons.rs`, `shortcuts.rs`, `core/src/session.rs` ;
+  - `Action::ALL` passe à 31 et `Icon::ALL` à 24 ;
+  - dans `pointer_down_by`, garder l'effacement de l'avis de collage de `main` avant le retour
+    anticipé de l'outil Reference ;
+  - H seul ne heurte pas Maj+H de `main`, car les modificateurs y sont comparés exactement.
