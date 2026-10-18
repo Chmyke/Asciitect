@@ -1,12 +1,17 @@
-//! The reference picture on the canvas: shown under the cells, hidden with H, moved and scaled
-//! with the Reference tool, each gesture one undo step.
+//! The reference picture: imported or pasted from the top bar, on the desktop and in a page,
+//! shown under the cells, hidden with H, moved and scaled with the Reference tool, each gesture
+//! one undo step.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
+use asciitect_app::browser::FileKind;
 use asciitect_app::editor::Editor;
+use asciitect_app::files::{ClipboardImage, Picker};
 use asciitect_app::reference::{self, HANDLE};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::view::View;
@@ -15,10 +20,10 @@ use asciitect_core::{Cell, ColorId, Document, GlyphId, Ink, Picture, Placement, 
 use eframe::egui::accesskit::Role;
 use eframe::egui::epaint::Primitive;
 use eframe::egui::{
-    self, Color32, ColorImage, Event, Key, Modifiers, PointerButton, Pos2, Rect, TextureId, Vec2,
-    vec2,
+    self, Color32, ColorImage, Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, TextureId,
+    Vec2, pos2, vec2,
 };
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 
@@ -730,4 +735,470 @@ fn an_empty_cell_of_a_preview_still_shows_the_reference() {
     );
     window.event(button(to, PointerButton::Primary, false));
     window.run();
+}
+
+/// Answers the image dialog with one file, and the clipboard with one image, or with nothing.
+#[derive(Default)]
+struct Images {
+    file: Option<PathBuf>,
+    clipboard: Option<ClipboardImage>,
+}
+
+impl Picker for Images {
+    fn open_project(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn save_png(&self, _: &str) -> Option<PathBuf> {
+        None
+    }
+
+    fn pick_image(&self) -> Option<PathBuf> {
+        self.file.clone()
+    }
+
+    fn clipboard_image(&self) -> Option<ClipboardImage> {
+        self.clipboard.clone()
+    }
+}
+
+/// The window on a blank 16 x 8 drawing of the built-in font, 128 by 64 pixels, whose image
+/// dialog and clipboard answer as `images` says.
+fn window_with(images: Images) -> Window {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    app.picker = Box::new(images);
+    window_of(app)
+}
+
+/// `bytes` written as `name` in a folder of their own, which lasts as long as the guard.
+fn image_file(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+
+/// The window whose image dialog answers with a red picture of 400 by 200 pixels.
+fn window_with_a_photo() -> (tempfile::TempDir, Window) {
+    let (dir, path) = image_file("photo.png", picture(400, 200, RED).png());
+    let window = window_with(Images {
+        file: Some(path),
+        ..Images::default()
+    });
+    (dir, window)
+}
+
+/// A PNG of `width` by `height` black pixels, written by the encoder itself: it may be larger
+/// than a picture of a drawing may be.
+fn black_png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&vec![0; width as usize * height as usize * 4])
+        .unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+fn press(window: &mut Window, label: &str) {
+    window.get_by_role_and_label(Role::Button, label).click();
+    window.run();
+}
+
+/// Opens the panel of the Reference image button.
+fn open_panel(window: &mut Window) {
+    press(window, "Reference image");
+    assert!(window.state().panels.reference.open, "the panel is open");
+}
+
+/// Opens the panel and imports the image the dialog answers with.
+fn import(window: &mut Window) {
+    open_panel(window);
+    press(window, "Import image…");
+}
+
+/// The Visible box of the reference panel, the topmost: each layer of the timeline has its own.
+fn visible_box(window: &Window) -> egui_kittest::Node<'_> {
+    window
+        .query_all_by_role_and_label(Role::CheckBox, "Visible")
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("the panel's Visible box")
+}
+
+fn current(window: &Window) -> Option<&Reference> {
+    window.state().editor.session.reference()
+}
+
+fn picture_size(window: &Window) -> Option<(u32, u32)> {
+    current(window).map(|reference| (reference.picture.width(), reference.picture.height()))
+}
+
+#[test]
+fn importing_an_image_puts_it_under_the_drawing_fitted() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    let fitted = Reference::fitted(picture(400, 200, RED), 128, 64);
+    let reference = current(&window).expect("the image is the reference");
+    assert_eq!(reference.rect(), fitted.rect());
+    assert_eq!(reference.placement, fitted.placement, "at 50 %, shown");
+    assert_eq!(picture_size(&window), Some((400, 200)));
+    assert!(window.state().dialog.is_none(), "nothing to say");
+    let text = window.state_mut().editor.project_text();
+    assert!(!text.contains("photo"), "the image's path is not kept");
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "the import was one step");
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn a_broken_image_shows_its_message_and_changes_nothing() {
+    let (_dir, path) = image_file("hello", b"hello");
+    let mut window = window_with(Images {
+        file: Some(path),
+        ..Images::default()
+    });
+    import(&mut window);
+    assert!(
+        window
+            .query_by_label("This file is not a PNG, JPEG or GIF image.")
+            .is_some()
+    );
+    assert_eq!(current(&window), None);
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn an_image_too_large_says_it_was_reduced() {
+    let (_dir, path) = image_file("wide.png", &black_png(9000, 10));
+    let mut window = window_with(Images {
+        file: Some(path),
+        ..Images::default()
+    });
+    import(&mut window);
+    assert_eq!(picture_size(&window), Some((8192, 9)));
+    assert!(
+        window
+            .query_by_label("The image was reduced to 8192 × 9 to fit in the drawing file.")
+            .is_some()
+    );
+    press(&mut window, "OK");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(picture_size(&window), Some((8192, 9)), "OK only closes it");
+}
+
+/// The words of every shape `shape` draws.
+fn texts(shape: &Shape, found: &mut Vec<String>) {
+    match shape {
+        Shape::Text(text) => found.push(text.galley.text().to_owned()),
+        Shape::Vec(shapes) => {
+            for shape in shapes {
+                texts(shape, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the last frame painted `words`.
+fn painted_text(window: &Window, words: &str) -> bool {
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        texts(&clipped.shape, &mut found);
+    }
+    found.iter().any(|text| text == words)
+}
+
+#[test]
+fn the_importing_dialog_is_painted_before_the_image_is_read() {
+    let (_dir, mut window) = window_with_a_photo();
+    open_panel(&mut window);
+    window
+        .get_by_role_and_label(Role::Button, "Import image…")
+        .click();
+    let mut painted_first = false;
+    for _ in 0..20 {
+        window.step();
+        if current(&window).is_some() {
+            break;
+        }
+        painted_first |= painted_text(&window, "Importing image…");
+    }
+    assert!(current(&window).is_some(), "the image was read");
+    assert!(
+        painted_first,
+        "a frame showed the dialog before the image was read"
+    );
+}
+
+#[test]
+fn the_opacity_drag_is_one_undo_step() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    open_panel(&mut window);
+    let slider = window.get_by_role(Role::Slider).rect();
+    let at = |fraction: f32| pos2(slider.left() + slider.width() * fraction, slider.center().y);
+    drag_points(&mut window, &[at(0.2), at(0.5), at(0.95)]);
+    let opacity = placement(&window).unwrap().opacity;
+    assert!(opacity > 80, "dragged to {opacity}");
+    assert!(
+        window.state().panels.reference.open,
+        "the drag keeps it open"
+    );
+    ctrl(&mut window, Key::Z);
+    assert_eq!(
+        placement(&window).unwrap().opacity,
+        50,
+        "the drag was one step"
+    );
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "the step before is the import");
+}
+
+/// Presses the left button at `from` on the opacity slider and moves to `to`, the button held;
+/// the positions are fractions of the slider's width.
+fn hold_opacity(window: &mut Window, from: f32, to: f32) -> impl Fn(f32) -> Pos2 + use<> {
+    let slider = window.get_by_role(Role::Slider).rect();
+    let at =
+        move |fraction: f32| pos2(slider.left() + slider.width() * fraction, slider.center().y);
+    window.event(Event::PointerMoved(at(from)));
+    window.event(button(at(from), PointerButton::Primary, true));
+    window.event(Event::PointerMoved(at(to)));
+    window.run();
+    at
+}
+
+#[test]
+fn undoing_during_an_opacity_drag_drops_the_rest_of_it() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    open_panel(&mut window);
+    let at = hold_opacity(&mut window, 0.2, 0.6);
+    assert!(window.state().editor.session.reference_gesture());
+    assert_ne!(placement(&window).unwrap().opacity, 50);
+    ctrl(&mut window, Key::Z);
+    assert_eq!(placement(&window).unwrap().opacity, 50, "the drag so far");
+    window.event(Event::PointerMoved(at(0.9)));
+    window.event(button(at(0.9), PointerButton::Primary, false));
+    window.run();
+    assert_eq!(
+        placement(&window).unwrap().opacity,
+        50,
+        "the rest does nothing"
+    );
+    assert!(!window.state().editor.session.reference_gesture());
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "no step was added: the import goes");
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn undoing_the_import_during_an_opacity_drag_leaves_nothing_to_place() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    open_panel(&mut window);
+    let at = hold_opacity(&mut window, 0.2, 0.6);
+    ctrl(&mut window, Key::Z);
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None);
+    window.event(Event::PointerMoved(at(0.9)));
+    window.event(button(at(0.9), PointerButton::Primary, false));
+    window.run();
+    assert_eq!(current(&window), None, "the rest of the drag does nothing");
+    assert!(!window.state().editor.session.reference_gesture());
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn visible_and_remove_are_one_undo_step_each() {
+    let (_dir, mut window) = window_with_a_photo();
+    import(&mut window);
+    let fitted = placement(&window).unwrap();
+    open_panel(&mut window);
+    visible_box(&window).click();
+    window.run();
+    assert!(!placement(&window).unwrap().visible, "hidden");
+    ctrl(&mut window, Key::Z);
+    assert_eq!(placement(&window), Some(fitted));
+    press(&mut window, "Remove reference");
+    assert_eq!(current(&window), None);
+    ctrl(&mut window, Key::Z);
+    assert_eq!(placement(&window), Some(fitted), "removing was one step");
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "then the import");
+}
+
+#[test]
+fn the_popup_moves_nothing_when_a_reference_arrives() {
+    let (_dir, mut window) = window_with_a_photo();
+    let controls = |window: &Window| {
+        [
+            (Role::Button, "Import image…"),
+            (Role::Button, "Paste image"),
+            (Role::Slider, "Opacity"),
+            (Role::CheckBox, "Visible"),
+            (Role::Button, "Remove reference"),
+        ]
+        .map(|(role, name)| {
+            let node = match role {
+                Role::Slider => window.get_by_role(role),
+                Role::CheckBox => visible_box(window),
+                _ => window.get_by_role_and_label(role, name),
+            };
+            (node.rect(), node.accesskit_node().is_disabled())
+        })
+    };
+    let bar = |window: &Window| {
+        let mut rects: Vec<Rect> = [
+            Action::New,
+            Action::Open,
+            Action::Save,
+            Action::Export,
+            Action::Undo,
+            Action::Redo,
+            Action::ZoomFit,
+        ]
+        .iter()
+        .map(|action| {
+            window
+                .get_by_role_and_label(Role::Button, action.label())
+                .rect()
+        })
+        .collect();
+        rects.push(
+            window
+                .get_by_role_and_label(Role::Button, "Reference image")
+                .rect(),
+        );
+        rects
+    };
+    let closed = bar(&window);
+    open_panel(&mut window);
+    let before = controls(&window);
+    let greyed = before.map(|(_, disabled)| disabled);
+    assert_eq!(
+        greyed,
+        [false, false, true, true, true],
+        "greyed without one"
+    );
+    assert_eq!(bar(&window), closed, "opening moves no button");
+    press(&mut window, "Import image…");
+    assert!(current(&window).is_some());
+    assert_eq!(bar(&window), closed, "the import moves no button");
+    open_panel(&mut window);
+    let after = controls(&window);
+    assert_eq!(
+        after.map(|(rect, _)| rect),
+        before.map(|(rect, _)| rect),
+        "every control where it was"
+    );
+    assert_eq!(after.map(|(_, disabled)| disabled), [false; 5]);
+}
+
+#[test]
+fn on_the_desktop_the_clipboard_image_becomes_the_reference() {
+    let image = ClipboardImage {
+        width: 30,
+        height: 10,
+        rgba: RED.repeat(300),
+    };
+    let mut window = window_with(Images {
+        clipboard: Some(image),
+        ..Images::default()
+    });
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    assert_eq!(picture_size(&window), Some((30, 10)));
+    assert!(window.state().dialog.is_none());
+    ctrl(&mut window, Key::Z);
+    assert_eq!(current(&window), None, "one step");
+}
+
+#[test]
+fn on_the_desktop_an_empty_clipboard_says_so_and_changes_nothing() {
+    let mut window = window_with(Images::default());
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    assert!(
+        window
+            .query_by_label("The clipboard holds no image.")
+            .is_some()
+    );
+    assert_eq!(current(&window), None);
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn in_a_page_an_image_comes_through_the_file_chooser_and_through_a_paste() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    // An image pasted while nothing asks for one is dropped.
+    browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
+    window.run();
+    assert_eq!(current(&window), None, "nothing asked for it");
+    // The chooser.
+    import(&mut window);
+    assert_eq!(*browser.requests.borrow(), [FileKind::Image]);
+    browser.deliver_file("photo.png", picture(400, 200, RED).png().to_vec());
+    window.run();
+    assert_eq!(picture_size(&window), Some((400, 200)));
+    // A paste: the page says how, and the image pasted then is the reference.
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    assert_eq!(browser.pastes.get(), 1);
+    assert!(
+        window
+            .query_by_label("Press Ctrl+V to paste the image.")
+            .is_some()
+    );
+    browser.deliver_file("image.png", picture(30, 10, RED).png().to_vec());
+    window.run();
+    assert_eq!(picture_size(&window), Some((30, 10)));
+    assert!(window.state().dialog.is_none(), "the prompt went with it");
+    // A second paste, not asked for, is dropped.
+    browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
+    window.run();
+    assert_eq!(picture_size(&window), Some((30, 10)));
+    ctrl(&mut window, Key::Z);
+    assert_eq!(
+        picture_size(&window),
+        Some((400, 200)),
+        "the paste was one step"
+    );
+}
+
+#[test]
+fn in_a_page_a_paste_called_off_takes_nothing() {
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    press(&mut window, "Cancel");
+    assert!(window.state().dialog.is_none());
+    browser.deliver_file("image.png", picture(4, 2, RED).png().to_vec());
+    window.run();
+    assert_eq!(current(&window), None, "the paste was called off");
+    // A file that is no image, pasted when asked for, says so.
+    open_panel(&mut window);
+    press(&mut window, "Paste image");
+    browser.deliver_file("notes.txt", b"hello".to_vec());
+    window.run();
+    assert!(
+        window
+            .query_by_label("This file is not a PNG, JPEG or GIF image.")
+            .is_some()
+    );
+    assert!(
+        window
+            .query_by_label("Press Ctrl+V to paste the image.")
+            .is_none()
+    );
+    assert!(!can_undo(&window));
 }

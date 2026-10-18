@@ -7,7 +7,7 @@ use std::io::Write;
 use asciitect_core::Picture;
 use asciitect_io::{
     ImageError, MAX_DECODED_PIXELS, MAX_IMAGE_FILE_BYTES, MAX_PICTURE_PNG_BYTES, MAX_PICTURE_SIDE,
-    import_picture,
+    import_picture, import_rgba,
 };
 
 const PLAIN_JPEG: &[u8] = include_bytes!("data/plain.jpg");
@@ -404,6 +404,37 @@ fn an_image_too_large_is_reduced_and_says_so() {
     let picture = imported.picture;
     assert_eq!((picture.width(), picture.height()), (MAX_PICTURE_SIDE, 9));
     assert_eq!(picture.rgba().len(), (MAX_PICTURE_SIDE * 9 * 4) as usize);
+}
+
+#[test]
+fn pixels_handed_over_whole_are_kept_or_reduced_as_a_file_would_be() {
+    let red = [255, 0, 0, 255].repeat(30 * 10);
+    let imported = import_rgba(30, 10, red.clone()).unwrap();
+    assert_eq!(imported.reduced_from, None);
+    assert_eq!(&imported.picture.rgba()[..], &red[..]);
+    let wide = import_rgba(9000, 10, vec![0; 9000 * 10 * 4]).unwrap();
+    let from_file = import_picture(&rgba_png(9000, 10, &vec![0; 9000 * 10 * 4])).unwrap();
+    assert_eq!(wide, from_file, "the same picture, reduced the same way");
+    assert_eq!(wide.reduced_from, Some((9000, 10)));
+}
+
+#[test]
+fn pixels_that_are_not_the_size_they_claim_are_refused() {
+    for (width, height, bytes) in [
+        (2, 2, 15),
+        (2, 2, 17),
+        (0, 4, 0),
+        (4, 0, 0),
+        (u32::MAX, u32::MAX, 4),
+    ] {
+        assert_eq!(
+            import_rgba(width, height, vec![0; bytes]),
+            Err(ImageError::Unreadable(format!(
+                "{bytes} bytes of pixels are not an image of {width} by {height} pixels"
+            ))),
+            "{width} x {height}, {bytes} bytes"
+        );
+    }
 }
 
 #[test]

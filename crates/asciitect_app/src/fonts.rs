@@ -832,7 +832,7 @@ fn read_bounded(path: &std::path::Path, name: &str) -> Result<Vec<u8>, String> {
 
 /// The bytes of the file at `path`, or `None` when it holds more than `limit`.
 #[cfg(not(target_arch = "wasm32"))]
-fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();

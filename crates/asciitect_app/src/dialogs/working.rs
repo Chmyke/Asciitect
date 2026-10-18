@@ -1,6 +1,7 @@
 //! ROLE: The dialog of a long piece of work the window waits for: its progress, and Cancel.
-//! INVARIANTS: The work is polled once a frame while the dialog shows; closing the dialog drops
-//! the runner, which cancels the work.
+//! INVARIANTS: The work is polled once a frame while the dialog shows, an image's only from the
+//! frame after the one that first painted the dialog; closing the dialog drops the runner, which
+//! cancels the work.
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
+use crate::reference_panel::{IMPORTING, ImportPictureJob};
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -33,6 +35,14 @@ pub enum Work {
         name: String,
         path: std::path::PathBuf,
     },
+    /// An image being read into the reference, in one step.
+    Picture {
+        runner: Runner<ImportPictureJob>,
+        /// The frame that first painted the dialog. WHY: the job is asked for its result only in
+        /// a later frame, so that the dialog shows before the image is read; in a page, reading it
+        /// holds the frame it runs in.
+        painted_in: Option<u64>,
+    },
 }
 
 impl Work {
@@ -40,6 +50,7 @@ impl Work {
         match self {
             Self::Png { .. } => "Exporting PNG",
             Self::Open { .. } => "Opening project",
+            Self::Picture { .. } => IMPORTING,
         }
     }
 
@@ -47,6 +58,7 @@ impl Work {
         match self {
             Self::Png { runner, .. } => runner.progress(),
             Self::Open { runner, .. } => runner.progress(),
+            Self::Picture { runner, .. } => runner.progress(),
         }
     }
 }
@@ -75,6 +87,25 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
             Poll::Failed(error) => Some(Answer::Failed(format!("{name}: {error}"))),
             Poll::Lost => Some(Answer::Cancel),
         },
+        Work::Picture { runner, painted_in } => {
+            let frame = ui.ctx().cumulative_frame_nr();
+            match *painted_in {
+                Some(painted) if frame > painted => match runner.poll(ui.ctx()) {
+                    Poll::Running => None,
+                    Poll::Done(imported) => Some(Answer::Imported(imported)),
+                    Poll::Failed(error) => Some(Answer::Failed(error.to_string())),
+                    Poll::Lost => Some(Answer::Cancel),
+                },
+                _ => {
+                    // A sizing pass lays the dialog out without painting it.
+                    if painted_in.is_none() && ui.is_visible() && !ui.is_sizing_pass() {
+                        *painted_in = Some(frame);
+                    }
+                    ui.ctx().request_repaint();
+                    None
+                }
+            }
+        }
     };
     if answer.is_some() {
         return answer;

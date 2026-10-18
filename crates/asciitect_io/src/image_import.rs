@@ -51,7 +51,30 @@ pub fn import_picture(bytes: &[u8]) -> Result<Imported, ImageError> {
         Kind::Jpeg => decode_jpeg(bytes)?,
         Kind::Gif => decode_gif(bytes)?,
     };
-    fit(raster)
+    import_rgba(raster.width, raster.height, raster.rgba)
+}
+
+/// Makes a picture of `width` by `height` straight RGBA pixels, row by row, such as an image the
+/// clipboard holds, reduced as `import_picture` reduces the image of a file, and saying so the
+/// same way.
+///
+/// A blocking call too: the reduction and the PNG it stores take up to about a second for a
+/// large photograph.
+pub fn import_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Imported, ImageError> {
+    // WHY: u128 holds the area of any two `u32` sides times four, so a huge claim cannot wrap
+    // around into a length that happens to match.
+    let wanted = u128::from(width) * u128::from(height) * 4;
+    if width == 0 || height == 0 || wanted != rgba.len() as u128 {
+        return Err(unreadable(format!(
+            "{} bytes of pixels are not an image of {width} by {height} pixels",
+            rgba.len()
+        )));
+    }
+    fit(Raster {
+        width,
+        height,
+        rgba,
+    })
 }
 
 /// The kinds of file that are read.

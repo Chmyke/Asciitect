@@ -92,6 +92,10 @@ pub enum Dialog {
         fresh: bool,
     },
     Error(String),
+    /// A sentence to read and dismiss, such as an image reduced to fit in the drawing file.
+    Notice(String),
+    /// The browser version waits for the image the person pastes: what to press, and Cancel.
+    Paste,
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
     /// Every shortcut, and where the built-in font comes from.
@@ -208,6 +212,8 @@ pub enum Answer {
         doc: Box<Document>,
         path: PathBuf,
     },
+    /// An image was read: it becomes the reference.
+    Imported(asciitect_io::Imported),
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
@@ -241,6 +247,8 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 save_drawing(ui, name, then.clone(), fresh)
             }
             Dialog::Error(message) => error(ui, message),
+            Dialog::Notice(message) => notice(ui, message),
+            Dialog::Paste => paste(ui),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::Help => help(ui, Keyboard::of(ctx)),
             Dialog::Working(work) => working::show(ui, work),
@@ -449,6 +457,16 @@ fn error(ui: &mut Ui, message: &str) -> Option<Answer> {
     ui.heading("Something went wrong");
     ui.label(message);
     buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+}
+
+fn notice(ui: &mut Ui, message: &str) -> Option<Answer> {
+    ui.label(message);
+    buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+}
+
+fn paste(ui: &mut Ui) -> Option<Answer> {
+    ui.label(crate::reference_panel::PRESS_TO_PASTE);
+    buttons(ui, &["Cancel"]).map(|_| Answer::Cancel)
 }
 
 fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {

@@ -20,6 +20,7 @@ use crate::layout::{self, Panels};
 use crate::preferences::{Keeper, Preferences};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
+use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
 
 /// An export the export dialog asked for.
@@ -108,6 +109,19 @@ impl App {
         }
     }
 
+    /// Does what the reference panel asked for: in a page, through the browser's chooser or a
+    /// paste in the page; on the desktop, through the system's dialog or clipboard.
+    fn reference_request(&mut self, request: ReferenceRequest) {
+        match self.browser {
+            Some(_) => self.reference_request_online(request),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.reference_request_with_picker(request),
+            // A page without its browser interface cannot reach any image.
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -164,6 +178,13 @@ impl App {
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
+        // A dialog takes the place of the reference panel, which ends its drag, if any.
+        if self.dialog.is_some() {
+            self.panels.reference.open = false;
+        }
+        if let Some(request) = self.panels.reference.show(ui.ctx(), &mut self.editor) {
+            self.reference_request(request);
+        }
         if self.dialog.is_none() {
             if let Some(request) = self.panels.fonts.show(ui.ctx(), &mut self.editor) {
                 self.font_request(request);
@@ -179,6 +200,10 @@ impl App {
                 self.export_settings = settings;
             }
             if let Some(answer) = answer {
+                // A paste no longer waited for is not taken when it comes after all.
+                if matches!(self.dialog, Some(Dialog::Paste)) {
+                    self.awaiting = None;
+                }
                 self.dialog = None;
                 self.answer(answer);
                 if self.dialog.is_none() {
@@ -382,6 +407,14 @@ impl App {
                 editor.mark_saved(path);
                 self.replace_editor(editor);
             }
+            Answer::Imported(imported) => {
+                let (width, height) = (imported.picture.width(), imported.picture.height());
+                self.editor.session.set_reference(imported.picture);
+                if imported.reduced_from.is_some() {
+                    let notice = crate::reference_panel::reduction_notice(width, height);
+                    self.dialog = Some(Dialog::Notice(notice));
+                }
+            }
         }
     }
 
@@ -467,6 +500,21 @@ impl App {
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
             Err(error) => self.fail(format!("Could not start reading {name}: {error}")),
+        }
+    }
+
+    /// Starts reading an image into the reference: the "Importing image…" dialog shows first,
+    /// then the image, once read, replaces any reference as one undo step.
+    fn start_import(&mut self, job: ImportPictureJob) {
+        match crate::work::Runner::start(job, self.pilot) {
+            Ok(runner) => {
+                let work = Work::Picture {
+                    runner,
+                    painted_in: None,
+                };
+                self.dialog = Some(Dialog::Working(Box::new(work)));
+            }
+            Err(error) => self.fail(format!("Could not start reading the image: {error}")),
         }
     }
 
