@@ -13,11 +13,13 @@ use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::SV_SQUARE;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
-use asciitect_app::{ERASES_NOTHING, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_AND_BACKGROUND};
+use asciitect_app::{
+    ERASES_NOTHING, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_AND_BACKGROUND, WRITES_GLYPH_ONLY,
+};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Shape, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -1228,25 +1230,11 @@ fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
 /// How many vertical lines the last frame drew level with the text of `label`, to its right: the
 /// separators of its bar.
 fn separators_after(window: &Window, label: &str) -> usize {
-    fn count(shape: &Shape, row: Rect, found: &mut usize) {
-        match shape {
-            Shape::Vec(shapes) => shapes.iter().for_each(|shape| count(shape, row, found)),
-            Shape::LineSegment { points, .. }
-                if points[0].x == points[1].x
-                    && points[0].x > row.right()
-                    && row.y_range().contains((points[0].y + points[1].y) / 2.0) =>
-            {
-                *found += 1;
-            }
-            _ => {}
-        }
-    }
     let row = text_of(window, label);
-    let mut found = 0;
-    for clipped in &window.output().shapes {
-        count(&clipped.shape, row, &mut found);
-    }
-    found
+    vertical_lines(window)
+        .into_iter()
+        .filter(|&(x, top, bottom)| x > row.right() && row.y_range().contains((top + bottom) / 2.0))
+        .count()
 }
 
 #[test]
@@ -1259,6 +1247,75 @@ fn the_separator_before_the_coordinates_shows_only_with_them() {
     assert_eq!(separators_after(&window, "16 × 8 cells"), 1);
     send(&mut window, [Event::PointerGone]);
     assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+}
+
+/// The cell under the pointer is shown while both its numbers fit the place the status bar keeps
+/// for them; a pointer far in the margin of a large canvas leaves the place empty, and what
+/// follows it where it was.
+#[test]
+fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
+    // A font of one pixel per cell, shown at a quarter: a cell is a quarter of a screen pixel,
+    // so the margin around the drawing holds a thousand cells in a few hundred pixels.
+    let font = Font::new(1, 1).unwrap();
+    let mut app = App::new();
+    app.editor = Editor::new(Document::new(16, 8, font).unwrap());
+    let mut window = window_of(app);
+    window.state_mut().editor.view.zoom = 0.25;
+    window.state_mut().editor.view.pan = vec2(0.0, 0.0);
+    let session = &mut window.state_mut().editor.session;
+    session.toggle_channel(Channel::Color);
+    session.toggle_channel(Channel::Background);
+    send(&mut window, [Event::PointerGone]);
+    let reminder = window.get_by_label(WRITES_GLYPH_ONLY).rect();
+    // The reminder has a separator of its own.
+    let alone = separators_after(&window, "16 × 8 cells");
+    let center = window.get_by_label("Canvas").rect().center();
+
+    send(
+        &mut window,
+        [Event::PointerMoved(center + vec2(300.0, 0.0))],
+    );
+    let hovered = |window: &Window| {
+        window
+            .state()
+            .editor
+            .hover
+            .expect("the pointer is over the canvas")
+    };
+    let (x, y) = hovered(&window);
+    assert!(x > 1024, "the cell is far in the margin: {x}");
+    assert!(
+        window.query_by_label(&format!("{x}, {y}")).is_none(),
+        "no coordinates"
+    );
+    assert_eq!(
+        separators_after(&window, "16 × 8 cells"),
+        alone,
+        "no cell to show"
+    );
+    assert_eq!(window.get_by_label(WRITES_GLYPH_ONLY).rect(), reminder);
+
+    // Beside the drawing and within the limit, the cell is shown.
+    send(&mut window, [Event::PointerMoved(center + vec2(60.0, 0.0))]);
+    let (x, y) = hovered(&window);
+    assert!(x.abs() <= 1024 && y.abs() <= 1024, "({x}, {y})");
+    assert!(
+        window.query_by_label(&format!("{x}, {y}")).is_some(),
+        "coordinates"
+    );
+    assert_eq!(separators_after(&window, "16 × 8 cells"), alone + 1);
+    assert_eq!(window.get_by_label(WRITES_GLYPH_ONLY).rect(), reminder);
+}
+
+/// A paste of text that draws nothing and says nothing adds nothing to the status bar.
+#[test]
+fn a_clean_paste_adds_no_separator_to_the_status_bar() {
+    let mut window = window();
+    send(&mut window, [Event::PointerGone]);
+    let before = separators_after(&window, "16 × 8 cells");
+    send(&mut window, [Event::Paste("/".to_owned())]);
+    assert!(window.state().editor.session.has_floating_selection());
+    assert_eq!(separators_after(&window, "16 × 8 cells"), before);
 }
 
 /// Two quick clicks on the swatch called `label`.

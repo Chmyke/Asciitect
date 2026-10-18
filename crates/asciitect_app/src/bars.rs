@@ -194,10 +194,13 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
             egui::RichText::new(format!("{} × {} cells", doc.cols(), doc.rows())).weak(),
             &[format!("{MAX_CANVAS} × {MAX_CANVAS} cells")],
         );
-        ui.add_visible(editor.hover.is_some(), egui::Separator::default());
-        let cell = editor
+        // The place holds numbers up to the size of the largest canvas; a pointer far in the
+        // margin of a zoomed-out one reads none, rather than numbers that would not fit.
+        let hovered = editor
             .hover
-            .map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
+            .filter(|(x, y)| x.unsigned_abs() <= MAX_CANVAS && y.unsigned_abs() <= MAX_CANVAS);
+        ui.add_visible(hovered.is_some(), egui::Separator::default());
+        let cell = hovered.map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
         widgets::steady_label_left(
             ui,
             egui::RichText::new(cell).weak(),
