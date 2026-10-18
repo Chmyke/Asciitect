@@ -912,3 +912,34 @@ par un allocateur qui compte, `tests/memory.rs`). Les couleurs « From image » 
 une petite animation de trois images et sur trois images de 74 003 pixels couverts (un sur deux,
 le pas courant d'une image à l'autre), avant que le morceau suivant ne change la lecture des
 images par le k-means.
+
+### Bilan du morceau (2026-10-18)
+
+Les huit tâches sont faites, chacune relue ; la relecture finale de la branche a demandé onze
+corrections, faites et relues. `verify.ps1` PASS sur le dernier commit du code (1 349 tests).
+
+**Décisions prises en route, que Mickaël peut vouloir revoir** (choix · raison · comment annuler) :
+- Cadenas par section (Method, Image, Colours, Dither), pas par curseur · la maquette validée le
+  montre ainsi et le dé ne touche ni la taille ni les glyphes · ajouter des champs à `Locks`.
+- `FULL_GLYPHS = Some(32)` · l'aperçu au relâchement doit être ce qu'Apply écrit, et tous les
+  glyphes coûteraient 0,7 s par réglage (environ 2 à 3 s en ligne) · mettre `None`.
+- L'aperçu suit avec environ 0,1 s de retard sur le bureau · le calcul tourne hors du fil de
+  l'interface, rien ne se fige · une passe d'optimisation mesurée par la sonde.
+- Trame : un pas de ton de la palette autour de chaque case, bornée aux deux tons voisins · une
+  amplitude fixe ne cassait pas les bandes à 2 ou 3 couleurs et piquait les aplats à 16 · à pleine
+  force, un aplat posé sur une couleur prend un peu de texture (texture par défaut) ; régler
+  100 % sur un demi-pas.
+- Edges trace le contour des formes (Sobel) : un trait fin de 1 à 2 pixels donne un double
+  contour, clair sur le fond le plus sombre · c'est le sens de « tracer les contours », et Shape
+  rend mieux les traits eux-mêmes · un test ignoré garde le cas ; une carte des bords centrée sur
+  les traits si l'œil le demande.
+- Les règles de remplacement s'enchaînent dans l'ordre des clics · un clic sur une case déjà
+  remplacée doit la remplacer encore (« remplace la nuance partout ») · une seule fonction.
+- L'échelle de Density s'édite à part (`Plan.ramp`) · la spec la veut éditable et interdire un
+  glyphe l'aurait retiré de Shape aussi · utiliser les seuls glyphes interdits.
+- Plafond de mémoire du moteur, 512 Mio : environ 116 000 cases VGA 8×16 en natif (58 000 en
+  carré) et, avant la tâche 0 du morceau 3, 16 images d'une animation de 120 × 60 cases · un refus
+  vaut mieux qu'un plantage · relever `MAX_ENGINE_BYTES`.
+- Pas d'invalidation glyphe par glyphe pour le Typographe · l'atelier est modal, la police ne
+  change pas pendant qu'il est ouvert · à faire si l'atelier devient non modal.
+- Pas de niveaux automatiques · luminosité et contraste les couvrent · un réglage de plus.
