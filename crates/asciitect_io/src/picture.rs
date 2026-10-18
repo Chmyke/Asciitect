@@ -27,6 +27,11 @@ pub const MAX_PICTURE_PNG_BYTES: usize = 16 * 1024 * 1024;
 /// version opens (`MAX_FILE_BYTES` of the application).
 pub const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
+/// The most pixels an image file may claim in its header to be imported, before it is reduced:
+/// 256 MiB of RGBA. WHY: the pixels of an image are made only for an image within it, so that a
+/// small file cannot ask for gigabytes.
+pub const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
+
 /// Why an image could not become a picture.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageError {
