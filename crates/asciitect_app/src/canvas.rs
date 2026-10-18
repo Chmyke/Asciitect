@@ -136,6 +136,7 @@ fn color_image(image: &Image) -> egui::ColorImage {
 pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
+        crate::reference::let_go(ui, editor);
         ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
         return;
     };
@@ -162,11 +163,16 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .hover_pos()
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
-    if editable {
+    if editable && !panning {
         // The Reference tool takes the left button over the reference; the cells get the rest.
-        if !panning && !crate::reference::gestures(ui, &response, editor, image) {
+        if !crate::reference::gestures(ui, &response, editor, image) {
             gestures(ui, &response, editor, image);
         }
+    } else {
+        // A drag of the reference lasts only while the canvas follows it.
+        crate::reference::let_go(ui, editor);
+    }
+    if editable {
         hovered_handle = resize::handles(ui, editor, area, image);
     }
     if response.hovered() {
@@ -329,13 +335,13 @@ fn paint(
     surface: &mut Surface,
 ) {
     painter.rect_filled(area, 0.0, theme::BG);
-    // Transparent cells show the card color.
-    painter.rect_filled(image, 0.0, theme::CARD);
-    if surface.transparency {
-        crate::canvas_overlay::checkerboard(painter, image.intersect(area));
-    }
-    // Under the cells: an empty cell shows it, a cell with a background hides it.
-    surface.reference.paint(ui.ctx(), painter, image, editor);
+    // Transparent cells show what lies under them: the card color, the checkerboard, the
+    // reference. The previews show it under their empty cells too.
+    let ground = crate::reference::Ground {
+        transparency: surface.transparency,
+        reference: surface.reference.shown(ui.ctx(), image, editor),
+    };
+    ground.paint(painter, image);
     if let Some(texture) = &surface.texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
@@ -361,7 +367,7 @@ fn paint(
         image,
         editor,
         &mut surface.preview_sheet,
-        surface.transparency,
+        &ground,
     );
     if surface.grid {
         crate::canvas_overlay::grid(painter, image, cols, rows);

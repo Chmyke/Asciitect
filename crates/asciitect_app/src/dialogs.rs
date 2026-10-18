@@ -475,7 +475,7 @@ pub const MOUSE_HELP: [(&str, &str); 2] = [
     ),
     (
         "Right-click on a tool",
-        "Makes it the right-click tool (not Select or Text)",
+        "Makes it the right-click tool (not Select, Text or Reference)",
     ),
 ];
 

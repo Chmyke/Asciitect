@@ -11,7 +11,7 @@ use asciitect_app::reference::{self, HANDLE};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::view::View;
 use asciitect_app::{App, frame, theme};
-use asciitect_core::{Cell, ColorId, Document, Picture, Placement, Reference, Tool};
+use asciitect_core::{Cell, ColorId, Document, GlyphId, Ink, Picture, Placement, Reference, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::epaint::Primitive;
 use eframe::egui::{
@@ -545,4 +545,189 @@ fn the_handles_show_only_with_the_reference_tool() {
             "a hidden reference has no handles"
         );
     }
+}
+
+#[test]
+fn h_during_a_drag_hides_the_reference_and_ends_the_drag() {
+    let mut window = window_at_zoom_2(drawing());
+    key(&mut window, Key::P);
+    let start = reference_rect(&window).center();
+    window.event(Event::PointerMoved(start));
+    window.event(button(start, PointerButton::Primary, true));
+    window.event(Event::PointerMoved(start + vec2(10.0, 0.0)));
+    window.key_press(Key::H);
+    // The button is still held: the rest of the drag is no longer part of it.
+    let end = start + vec2(40.0, 6.0);
+    window.event(Event::PointerMoved(start + vec2(30.0, 2.0)));
+    window.event(Event::PointerMoved(end));
+    window.event(button(end, PointerButton::Primary, false));
+    window.run();
+    let dragged = Placement {
+        x: PLACED.x + 5,
+        ..PLACED
+    };
+    assert_eq!(
+        placement(&window),
+        Some(Placement {
+            visible: false,
+            ..dragged
+        }),
+        "hidden where the drag had brought it"
+    );
+    ctrl(&mut window, Key::Z);
+    assert_eq!(placement(&window), Some(dragged), "the hiding was one step");
+    ctrl(&mut window, Key::Z);
+    assert_eq!(
+        placement(&window),
+        Some(PLACED),
+        "the drag before it another"
+    );
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn a_drag_the_canvas_stopped_following_does_not_come_back() {
+    for interruption in ["panning", "not editable"] {
+        let mut window = window_at_zoom_2(drawing());
+        key(&mut window, Key::P);
+        let start = reference_rect(&window).center();
+        window.event(Event::PointerMoved(start));
+        window.event(button(start, PointerButton::Primary, true));
+        window.event(Event::PointerMoved(start + vec2(10.0, 0.0)));
+        window.run();
+        let dragged = Placement {
+            x: PLACED.x + 5,
+            ..PLACED
+        };
+        assert_eq!(placement(&window), Some(dragged), "{interruption}");
+        let space = |pressed| Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        if interruption == "panning" {
+            window.event(space(true));
+            window.event(Event::PointerMoved(start + vec2(20.0, 0.0)));
+            window.event(space(false));
+            window.run();
+        } else {
+            // The size panel open leaves the canvas not editable.
+            let panel = &mut window.state_mut().panels.resize;
+            (panel.open, panel.cols, panel.rows) = (true, 16, 8);
+            window.event(Event::PointerMoved(start + vec2(20.0, 0.0)));
+            window.run();
+            window.state_mut().panels.resize.open = false;
+            window.run();
+        }
+        assert!(
+            !window.state().editor.session.reference_gesture(),
+            "{interruption}: the drag is over"
+        );
+        assert_eq!(placement(&window), Some(dragged), "{interruption}");
+        // Another drag of the reference begins elsewhere, as the opacity slider's will, while
+        // the button is still held over the canvas: the canvas's drag stays over.
+        window.state_mut().editor.session.begin_reference_gesture();
+        let end = start + vec2(40.0, 10.0);
+        window.event(Event::PointerMoved(start + vec2(30.0, 5.0)));
+        window.event(Event::PointerMoved(end));
+        window.event(button(end, PointerButton::Primary, false));
+        window.run();
+        assert_eq!(placement(&window), Some(dragged), "{interruption}");
+        window.state_mut().editor.session.end_reference_gesture();
+        ctrl(&mut window, Key::Z);
+        assert_eq!(placement(&window), Some(PLACED), "{interruption}");
+        assert!(!can_undo(&window), "{interruption}: the drag was one step");
+    }
+}
+
+/// A point of `cell`, on screen, that `glyph` leaves blank: the center of one of its pixels away
+/// from the edges, which the hover outline takes.
+fn blank_spot(window: &Window, cell: Rect, glyph: GlyphId) -> Pos2 {
+    let font = &window.state().editor.session.doc().font;
+    let (cell_w, cell_h) = (font.cell_w(), font.cell_h());
+    let (x, y) = (1..cell_h - 1)
+        .flat_map(|y| (1..cell_w - 1).map(move |x| (x, y)))
+        .find(|&(x, y)| !font.pixel(glyph, x, y))
+        .expect("a pixel the glyph leaves blank");
+    let pixel = cell.width() / cell_w as f32;
+    cell.min + vec2(x as f32 + 0.5, y as f32 + 0.5) * pixel
+}
+
+#[test]
+fn an_empty_cell_of_a_preview_still_shows_the_reference() {
+    // A red reference over the whole drawing, and a glyph without a background at (3, 0).
+    let mut doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
+    let hash = doc.font.by_char('#').expect("the font has a #");
+    let ink = Ink {
+        glyph: hash,
+        fg: ColorId(1),
+    };
+    let glyph = Cell {
+        ink: Some(ink),
+        bg: None,
+    };
+    doc.cel_mut(0, 0).unwrap().set(3, 0, glyph);
+    let reference = Reference {
+        picture: picture(2, 1, RED),
+        placement: Placement {
+            x: 0,
+            y: 0,
+            width: 128,
+            ..PLACED
+        },
+    };
+    let doc = doc.with_reference(Some(reference)).unwrap();
+    let screen = Screen::default();
+    let mut window = window_seen_by(doc, &screen);
+    // The pencil over the empty cell (1, 0): the brush's glyph shows, the cell around it the
+    // reference.
+    let cell = cell_rect(&window, 1, 0);
+    window.event(Event::PointerMoved(cell.center()));
+    window.run();
+    assert_eq!(window.state().editor.hover, Some((1, 0)));
+    let brush = window.state().editor.session.brush.glyph.unwrap();
+    let beside = blank_spot(&window, cell, brush);
+    assert_eq!(
+        shown_at(&window, &screen, beside),
+        Color32::RED,
+        "beside the pencil's glyph"
+    );
+    // The eraser over it: the whole cell.
+    key(&mut window, Key::E);
+    assert_eq!(
+        shown_at(&window, &screen, cell.center()),
+        Color32::RED,
+        "under the eraser"
+    );
+    // The glyph at (3, 0) selected and dragged to (5, 2), the button still held: the cell it
+    // leaves, and the cell it floats over around its glyph, both show the reference.
+    key(&mut window, Key::M);
+    click(&mut window, 3, 0);
+    let (from, to) = (cell_center(&window, 3, 0), cell_center(&window, 5, 2));
+    window.event(Event::PointerMoved(from));
+    window.event(button(from, PointerButton::Primary, true));
+    window.event(Event::PointerMoved(cell_center(&window, 4, 1)));
+    window.event(Event::PointerMoved(to));
+    window.run();
+    let session = &window.state().editor.session;
+    assert!(session.has_floating_selection());
+    // WHY: the bar of the floating selection opens over the canvas and moves the drawing down:
+    // the cells are found where they are now.
+    let at = session.selection_outline().expect("a floating selection");
+    assert_ne!((at.x, at.y), (3, 0), "the selection moved");
+    assert_eq!(
+        shown_at(&window, &screen, cell_center(&window, 3, 0)),
+        Color32::RED,
+        "where the selection was"
+    );
+    let floating = blank_spot(&window, cell_rect(&window, at.x, at.y), hash);
+    assert_eq!(
+        shown_at(&window, &screen, floating),
+        Color32::RED,
+        "beside a floating glyph"
+    );
+    window.event(button(to, PointerButton::Primary, false));
+    window.run();
 }

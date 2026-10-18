@@ -14,8 +14,9 @@ pub const RIGHT_BADGE: &str = "Right-click tool";
 pub const RIGHT_TIP_SET: &str = "Right-click: set as right-click tool";
 /// Tooltip line of the button that already is the right-click tool.
 pub const RIGHT_TIP_IS: &str = "This is the right-click tool";
-/// Tooltip line of a tool that needs more than one click.
-pub const RIGHT_TIP_NEVER: &str = "Select and Text cannot be the right-click tool";
+/// Tooltip line of a tool the right button refuses: Select and Text need more than one click,
+/// Reference writes no cell.
+pub const RIGHT_TIP_NEVER: &str = "Select, Text and Reference cannot be the right-click tool";
 
 /// The letter on the badge.
 const BADGE_LETTER: &str = "R";
@@ -122,6 +123,17 @@ mod tests {
                 "{action:?}"
             );
         }
+        assert_eq!(
+            tip(Action::ReferenceTool, Tool::Eraser),
+            "Reference tool · P\nSelect, Text and Reference cannot be the right-click tool"
+        );
+        assert_eq!(
+            crate::dialogs::MOUSE_HELP[1],
+            (
+                "Right-click on a tool",
+                "Makes it the right-click tool (not Select, Text or Reference)"
+            )
+        );
     }
 
     #[test]

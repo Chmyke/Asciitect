@@ -1,13 +1,14 @@
-//! ROLE: The reference picture on the canvas: the texture that shows it under the cells, and the
-//! Reference tool, which moves it and scales it from its corners.
+//! ROLE: The reference picture on the canvas: what lies under the cells, the reference included,
+//! and the Reference tool, which moves it and scales it from its corners.
 //! INVARIANTS: The texture is uploaded again only when the picture changes, and no side of it
-//! passes what the graphics card takes; a whole drag of the tool is one undo step, and a drag the
-//! session ended (an undo, a redo, Escape) is over here too.
+//! passes what the graphics card takes; every empty cell shows the reference, previews included;
+//! a whole drag of the tool is one undo step, and lasts only while the canvas follows it: a drag
+//! the session ended (an undo, a redo, Escape, a command) is over here too.
 
 use asciitect_core::{CellGeometry, Corner, Picture, Placement, Reference, Tool};
 use eframe::egui::{
     self, Color32, ColorImage, CursorIcon, Id, Painter, PointerButton, Pos2, Rect, Response,
-    Stroke, StrokeKind, TextureHandle, Ui, Vec2, vec2,
+    Stroke, StrokeKind, TextureHandle, TextureId, Ui, Vec2, vec2,
 };
 
 use crate::canvas::CANVAS_TEXTURE;
@@ -24,6 +25,64 @@ const CORNERS: [Corner; 4] = [
     Corner::BottomLeft,
     Corner::BottomRight,
 ];
+
+/// What lies under the cells: the canvas color, the checkerboard while transparency shows, and
+/// the reference. The canvas paints it under the whole drawing, and each preview under every cell
+/// it shows without a background, so that the reference shows through every empty cell.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ground {
+    pub transparency: bool,
+    /// The reference as it shows this frame; `None` when nothing of it does.
+    pub reference: Option<ShownReference>,
+}
+
+impl Ground {
+    /// Paints the ground over `rect`, a part of the drawing on screen.
+    pub fn paint(&self, painter: &Painter, rect: Rect) {
+        painter.rect_filled(rect, 0.0, theme::CARD);
+        if self.transparency {
+            crate::canvas_overlay::checkerboard(painter, rect.intersect(painter.clip_rect()));
+        }
+        if let Some(reference) = &self.reference {
+            reference.paint(painter, rect);
+        }
+    }
+}
+
+/// The reference as the canvas shows it this frame: its texture, and where it lies.
+#[derive(Clone, Copy, Debug)]
+pub struct ShownReference {
+    texture: TextureId,
+    /// The whole reference on screen.
+    rect: Rect,
+    /// The drawing on screen: nothing of the reference shows outside it.
+    image: Rect,
+    /// The part of the texture the picture covers (see `texture_image`).
+    covered: Vec2,
+    /// White, as opaque as the reference.
+    tint: Color32,
+}
+
+impl ShownReference {
+    /// Paints the part of the reference within `clip`, over the drawing and within the painter's
+    /// own clip.
+    pub fn paint(&self, painter: &Painter, clip: Rect) {
+        // WHY: only that part is drawn: the shape sent to the graphics card is never larger than
+        // the canvas, and its texture coordinates stay precise, however large the reference or
+        // far it was pushed.
+        let shown = self
+            .rect
+            .intersect(self.image)
+            .intersect(clip)
+            .intersect(painter.clip_rect());
+        if !shown.is_positive() {
+            return;
+        }
+        let uv = |at: Pos2| ((at - self.rect.min) / self.rect.size() * self.covered).to_pos2();
+        let uv = Rect::from_min_max(uv(shown.min), uv(shown.max));
+        painter.image(self.texture, shown, uv, self.tint);
+    }
+}
 
 /// The reference picture as a texture, kept in step with the session.
 #[derive(Default)]
@@ -44,35 +103,44 @@ struct Uploaded {
 }
 
 impl ReferenceTexture {
-    /// Paints the visible reference of `editor` under the cells; `image` is the screen rect of
-    /// the whole drawing. Uploads the texture again only when the picture changes, reduced to
-    /// `max_texture_side` when larger.
-    pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, image: Rect, editor: &Editor) {
+    /// The reference of `editor` as it shows over a drawing at `image`, the screen rect of the
+    /// whole drawing; `None` when there is none, or it is hidden, clear or beside the drawing.
+    /// Uploads the texture again only when the picture changes, reduced to `max_texture_side`
+    /// when larger.
+    pub fn shown(
+        &mut self,
+        ctx: &egui::Context,
+        image: Rect,
+        editor: &Editor,
+    ) -> Option<ShownReference> {
         let Some(reference) = editor.session.reference() else {
             // The graphics memory goes with the reference.
             self.uploaded = None;
-            return;
+            return None;
         };
         let Placement {
             opacity, visible, ..
         } = reference.placement;
-        let Some(rect) = screen_rect(editor, image).filter(|_| visible && opacity > 0) else {
-            return;
-        };
-        // WHY: only the part over the drawing, and within the canvas, is drawn: the shape sent to
-        // the graphics card stays the size of the canvas, and its texture coordinates precise,
-        // however large the reference or far it was pushed.
-        let shown = rect.intersect(image).intersect(painter.clip_rect());
-        if !shown.is_positive() {
-            return;
-        }
+        let rect = screen_rect(editor, image)
+            .filter(|rect| visible && opacity > 0 && rect.intersect(image).is_positive())?;
         let uploaded = self.upload(ctx, &reference.picture);
-        let uv = |at: Pos2| ((at - rect.min) / rect.size() * uploaded.covered).to_pos2();
-        let uv = Rect::from_min_max(uv(shown.min), uv(shown.max));
         // At most 100 * 255 / 100: it fits.
         let alpha = u8::try_from(u16::from(opacity.min(100)) * 255 / 100).unwrap_or(u8::MAX);
-        let tint = Color32::from_white_alpha(alpha);
-        painter.image(uploaded.texture.id(), shown, uv, tint);
+        Some(ShownReference {
+            texture: uploaded.texture.id(),
+            rect,
+            image,
+            covered: uploaded.covered,
+            tint: Color32::from_white_alpha(alpha),
+        })
+    }
+
+    /// Paints the visible reference of `editor` under the cells; `image` is the screen rect of
+    /// the whole drawing (see `shown`).
+    pub fn paint(&mut self, ctx: &egui::Context, painter: &Painter, image: Rect, editor: &Editor) {
+        if let Some(reference) = self.shown(ctx, image, editor) {
+            reference.paint(painter, image);
+        }
     }
 
     /// The texture of `picture`: the one held, or a new one when the picture is another or the
@@ -166,6 +234,17 @@ pub fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) 
         None => data.remove::<Drag>(drag_id()),
     });
     used
+}
+
+/// Ends the drag in progress, what it placed staying one undo step, and forgets it. The canvas
+/// calls this in each frame in which it does not follow the pointer (it pans, or cannot be
+/// edited): a drag kept through such frames could be taken up again by a later drag of the
+/// reference begun elsewhere.
+pub fn let_go(ui: &Ui, editor: &mut Editor) {
+    if held(ui.ctx(), editor).is_some() {
+        editor.session.end_reference_gesture();
+    }
+    ui.data_mut(|data| data.remove::<Drag>(drag_id()));
 }
 
 /// Takes hold of the reference at a press of the left button with the Reference tool: a corner

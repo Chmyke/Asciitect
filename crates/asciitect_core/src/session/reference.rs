@@ -1,8 +1,9 @@
 //! ROLE: The session's commands on the reference picture: set, remove, show or hide it, and move
 //! or scale it, alone or as one drag.
 //! INVARIANTS: Every command is one undo step, and so is a whole drag between
-//! `begin_reference_gesture` and `end_reference_gesture`; a command that changes nothing records
-//! nothing; a command without a reference does nothing.
+//! `begin_reference_gesture` and `end_reference_gesture`; a one-step command ends a drag in
+//! progress first, as an undo does; a command that changes nothing records nothing; a command
+//! without a reference does nothing.
 
 use crate::{CellGeometry, Op, Picture, Placement, Reference};
 
@@ -14,7 +15,8 @@ impl Session {
         self.doc.reference()
     }
 
-    /// Replaces any reference with `picture`, fitted to the drawing: one undo step.
+    /// Replaces any reference with `picture`, fitted to the drawing: one undo step. A drag of the
+    /// reference in progress ends first.
     pub fn set_reference(&mut self, picture: Picture) {
         // WHY: the placement is in pixels of the drawing as it is saved and exported, so the fit
         // reads the drawing's own font, never one being tried on it.
@@ -26,15 +28,16 @@ impl Session {
         self.replace_reference(Some(Reference::fitted(picture, side(width), side(height))));
     }
 
-    /// Takes the reference away: one undo step. Does nothing without a reference.
+    /// Takes the reference away: one undo step, ending a drag of it in progress first. Does
+    /// nothing without a reference.
     pub fn remove_reference(&mut self) {
         if self.doc.reference().is_some() {
             self.replace_reference(None);
         }
     }
 
-    /// Shows the reference if it is hidden and hides it if it is shown: one undo step. Does
-    /// nothing without a reference.
+    /// Shows the reference if it is hidden and hides it if it is shown: one undo step, ending a
+    /// drag of it in progress first. Does nothing without a reference.
     pub fn toggle_reference(&mut self) {
         let Some(reference) = self.doc.reference() else {
             return;
@@ -84,15 +87,19 @@ impl Session {
         matches!(self.gesture, Some(Gesture::Reference))
     }
 
-    /// Swaps the reference for `reference` as one undo step.
+    /// Swaps the reference for `reference` as one undo step, ending a drag of it first.
     fn replace_reference(&mut self, reference: Option<Reference>) {
+        // WHY: a drag goes on from the placement it started with; left open, the rest of it would
+        // write that placement over what this command did.
+        self.end_reference_gesture();
         self.finish_palette_edit();
         self.commit(Op::SetReference { reference });
     }
 
-    /// Places the reference as one undo step of its own, even inside a reference gesture, whose
-    /// step is cut around it.
+    /// Places the reference as one undo step of its own, ending a drag of it first (see
+    /// `replace_reference`).
     fn place_alone(&mut self, placement: Placement) {
+        self.end_reference_gesture();
         self.finish_palette_edit();
         self.commit(Op::PlaceReference { placement });
     }
@@ -426,12 +433,14 @@ mod tests {
     }
 
     #[test]
-    fn a_one_step_command_inside_a_drag_is_cut_out_of_it() {
+    fn a_one_step_command_inside_a_drag_ends_it() {
         let mut s = with_reference();
         let start = placement(&s);
         s.begin_reference_gesture();
         s.place_reference(moved(&s, 10, 0));
         s.toggle_reference();
+        assert!(!s.reference_gesture(), "the drag is over");
+        // What follows is no longer part of the drag: a step of its own.
         s.place_reference(moved(&s, 10, 0));
         s.end_reference_gesture();
         let end = placement(&s);
@@ -448,6 +457,32 @@ mod tests {
         );
         s.undo();
         assert_eq!(placement(&s), start);
+    }
+
+    #[test]
+    fn each_one_step_command_ends_a_reference_drag_and_keeps_its_step() {
+        for name in ["toggle", "set", "remove"] {
+            let mut s = with_reference();
+            let start = placement(&s);
+            s.begin_reference_gesture();
+            s.place_reference(moved(&s, 10, 0));
+            let dragged = placement(&s);
+            match name {
+                "toggle" => s.toggle_reference(),
+                "set" => s.set_reference(picture(30, 90)),
+                _ => s.remove_reference(),
+            }
+            assert!(!s.reference_gesture(), "{name}: the drag is over");
+            // The rest of the drag finds no gesture: a placement now is a step of its own.
+            s.end_reference_gesture();
+            s.undo();
+            assert_eq!(placement(&s), dragged, "{name}: the command was one step");
+            s.undo();
+            assert_eq!(placement(&s), start, "{name}: the drag was one step");
+            s.undo();
+            assert!(s.reference().is_none(), "{name}: then the import");
+            assert!(!s.can_undo(), "{name}");
+        }
     }
 
     #[test]
