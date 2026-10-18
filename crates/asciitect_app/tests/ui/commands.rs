@@ -214,7 +214,9 @@ fn tab_to(window: &mut Window, label: &str) {
     panic!("thirty Tab presses did not reach the button {label}");
 }
 
-/// Copies a painted cell and pastes it at the pointer: the paste floats until it is applied.
+/// Pastes the text "x" at the pointer, as the system clipboard hands it over: it is not the text of
+/// the copy the window holds (a painted cell, selected and copied first), so it is read as a
+/// drawing of its own, which floats until it is applied.
 fn float_a_paste_at_the_pointer(window: &mut Window) {
     click(window, 1, 1);
     ctrl(window, Key::A);

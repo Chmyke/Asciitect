@@ -218,8 +218,19 @@ mod tests {
     #[test]
     fn reserved_windows_names_are_refused() {
         for reserved in [
-            "CON", "con", "Nul", "COM1", "lpt9", "COM¹", "aux.v2", "nul ", "COM0", "prn.txt",
+            "CON",
+            "con",
+            "Nul",
+            "COM1",
+            "lpt9",
+            "COM¹",
+            "aux.v2",
+            "nul ",
+            "COM0",
+            "prn.txt",
             "LPT³",
+            "nul.",
+            "COM¹.txt",
         ] {
             assert!(reserved_on_windows(reserved), "{reserved:?}");
             assert_eq!(

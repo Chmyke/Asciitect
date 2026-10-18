@@ -18,7 +18,9 @@ pub const CANNOT_DISPLAY: &str = "This canvas cannot be displayed. It can still 
 
 /// The filters of the canvas texture: crisp pixels when the image is enlarged, averaged pixels
 /// when it is reduced below 1:1. `zoom` is screen pixels per image pixel, `step` the image
-/// pixels the texture holds per pixel of its own (see `frame::display`).
+/// pixels the texture holds per pixel of its own (see `frame::display`). Screen pixels are the
+/// display's own, not egui points: the density of the screen (`pixels_per_point`, below 1 in a
+/// browser zoomed out) is already in the zoom, which `View::image_rect` divides by it.
 ///
 /// The reduced view gets mipmaps, which a quarter-size view needs to average four pixels per
 /// side, not two. Others go without: egui_glow rebuilds every level of the texture after each
@@ -502,6 +504,32 @@ mod tests {
         assert_eq!(mipmaps(0.5, 2), None, "one to one");
         assert_eq!(mipmaps(1.0, 2), None);
         assert_eq!(mipmaps(0.25, 2), Some(TextureFilter::Linear));
+    }
+
+    /// The mipmaps follow the size of a texel on the display, whatever the density of the screen:
+    /// the image is drawn `zoom` display pixels per image pixel on a screen of any
+    /// `pixels_per_point`, so multiplying the zoom by it again would blur a browser zoomed out
+    /// at 1:1 and leave a half-size view on a two-pixel-a-point screen unaveraged.
+    #[test]
+    fn the_mipmaps_follow_the_texel_on_the_display_whatever_the_screen_density() {
+        let image_px = Vec2::new(48.0, 32.0);
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1000.0));
+        for pixels_per_point in [0.8, 1.0, 1.5, 2.0] {
+            for (zoom, step) in [(0.25, 1), (0.5, 1), (1.0, 1), (4.0, 1), (0.25, 2), (0.5, 2)] {
+                let view = View {
+                    zoom,
+                    ..View::default()
+                };
+                let drawn = view.image_rect(area, image_px, pixels_per_point).width();
+                // Display pixels across the image, over the texels the texture holds across it.
+                let texel_on_display = drawn * pixels_per_point / (image_px.x / step as f32);
+                assert_eq!(
+                    canvas_texture(zoom, step).mipmap_mode.is_some(),
+                    texel_on_display < 1.0,
+                    "zoom {zoom}, step {step}, {pixels_per_point} pixels a point"
+                );
+            }
+        }
     }
 
     #[test]

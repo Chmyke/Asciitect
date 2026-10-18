@@ -1324,13 +1324,17 @@ mod tests {
 
     #[test]
     fn the_panel_of_a_new_document_keeps_its_place_and_forgets_the_rest() {
+        // A folder that does not exist, in a folder of the test's own: opening the panel lists it,
+        // and a relative name would list whatever the folder the tests run in holds.
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("fonts");
         let mut panel = FontPanel::default();
-        panel.set_library("fonts".into());
+        panel.set_library(library.clone());
         panel.set_browser(false);
         panel.open(&mut Editor::blank(8, 4).unwrap());
         panel.name = "Typed".into();
         let fresh = panel.for_new_document();
-        assert_eq!(fresh.library_dir, Some(std::path::PathBuf::from("fonts")));
+        assert_eq!(fresh.library_dir, Some(library));
         assert!(!fresh.is_open && fresh.preview.is_none());
         assert_eq!(fresh.name, FontPanel::default().name);
         let mut page = FontPanel::default();
