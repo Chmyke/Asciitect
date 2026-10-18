@@ -856,3 +856,56 @@ fois, netteté comprise contre l'algorithme d'avant), et les 172 tests d'avant p
 - La progression est vérifiée sur ce qui compte : l'estimation totale ne dépasse jamais deux fois
   la première et finit sur le nombre de pas réellement faits ; l'encre totale de la police est
   calculée une fois, dans `new`, et non à chaque appel de `progress`.
+
+### Correctifs de la revue finale (2026-10-18)
+
+**Verdict.** Voir le rapport `final-fix-report.md` ; `verify.ps1` en fin de lot.
+
+**Valeurs et règles changées** (décisions du contrôleur).
+- `STEP_UNITS = 100 000` (au lieu de 600 000, valeur des Global Constraints qu'elle remplace).
+  Dans le navigateur, le lanceur de l'application (`asciitect_app::work`, `FRAME_BUDGET` = 650 000)
+  fait un pas, puis d'autres tant que l'image d'écran a dépensé moins que son budget : à 600 000,
+  chaque image faisait deux pas, 1,2 million d'unités. À 100 000, une image dépense au plus
+  750 000 unités (15,4 % de plus que son budget). Test : `a_browser_frame_spends_little_more_than_its_budget`
+  mène une conversion entière par `asciitect_io::advance`. Mesuré à la sonde : la conversion
+  entière (120×60 cases, Full) dure 128,5 ms en 198 pas, contre 129,7 ms en 33 : le coût d'un pas
+  ne se voit pas.
+- **Échelle de Density éditable** : `Plan::ramp: Option<Vec<GlyphId>>`. `None` garde l'échelle
+  automatique (tous les glyphes que la police dessine). `Some` donne exactement ces glyphes,
+  dans n'importe quel ordre : les vides, les interdits et ceux que la police n'a pas sont ôtés,
+  un seul par masque (le plus bas dans la police), rangés par encre ; l'aplat de l'encre finit
+  toujours l'échelle. Seul Density la lit : elle n'entre que dans sa clé de classement, comme un
+  ensemble (ordre et doublons sans effet), et Shape ne reclasse jamais pour elle.
+- **`with_rule`** : la nouvelle règle va **à la fin**, les anciennes restent. Un clic choisit une
+  nuance que les cases montrent une fois toutes les règles passées ; à la fin, la règle change
+  exactement ces cases et aucune autre (test de propriété sur des classements et des suites de
+  clics tirés au hasard). Une règle qui remplace une nuance par elle-même n'est pas ajoutée, et
+  une telle règle déjà dans une liste ne compte aucune case ; la dernière règle refaite à
+  l'identique n'est pas ajoutée deux fois.
+
+**Écarts décidés seul** (choix · raison · comment annuler).
+- **Le tri du k-means est découpé** en pièces : des séries de 4 096 échantillons triées une à une,
+  puis fusionnées deux à deux, une paire par pièce (au plus 20 000 unités). En une pièce, il coûtait
+  295 000 unités pour 61 440 échantillons : trois pas d'un coup, et le test des pas échouait avec
+  le nouveau `STEP_UNITS`. Même ordre qu'un tri stable, donc mêmes couleurs (test d'égalité au tri
+  de la bibliothèque, et les couleurs épinglées ci-dessous n'ont pas bougé). Prix : celui du tri
+  par série, plus `SORT_CENTI` par échantillon et par passe de fusion ; la sonde mesure le k-means
+  16 à 14,2 ms pour 13,8 prédites (0,97), le k-means 64 à 38,6 pour 37,9. Annuler : revenir au tri
+  d'un bloc dans `KMeans::place` et garder `STEP_UNITS` assez grand pour lui.
+- **Trame** : une case entre deux tons n'est jamais lue au-delà de l'un d'eux (le décalage est
+  borné par les deux tons qui l'encadrent). Avec des écarts inégaux (tons 0, 0,5965 et 1), une case
+  juste sous le gris se lisait plus près du blanc. Conséquence : la trame n'est plus de moyenne
+  nulle pour une case proche d'un ton, qui reste sur ce ton. Annuler : `dither::offset` rend le
+  décalage sans la borne de `Colours::tones_around`.
+
+**Autres correctifs.** Une couleur tenue deux fois dans la palette du dessin ne fait plus d'un
+glyphe un trait de la couleur de son fond (les paires comparent les couleurs, plus les places) ;
+un favori dont les deux couleurs les plus proches sont une même couleur tenue deux fois n'a alors
+pas de candidat propre. `Engine::ranked` rend des `Arc` (l'atelier garde sa copie) ;
+`GlyphChoices::banned` et `favourites` ; `TOP` exporté ; `ConvertError` s'affiche en anglais et
+est une `std::error::Error`. Une source illisible (largeur 2³⁰, hauteur 0) n'est plus mesurée, ce
+qui débordait sur wasm32. L'ancienne image réglée est libérée avant d'allouer la nouvelle (test
+par un allocateur qui compte, `tests/memory.rs`). Les couleurs « From image » sont épinglées sur
+une petite animation de trois images et sur trois images de 74 003 pixels couverts (un sur deux,
+le pas courant d'une image à l'autre), avant que le morceau suivant ne change la lecture des
+images par le k-means.
