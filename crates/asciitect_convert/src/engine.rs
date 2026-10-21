@@ -1,22 +1,26 @@
 //! ROLE: The engine of a conversion: the stages of the plan (E1 sampling, E2 image settings,
 //! the colours, the edge map, E4 ranking) run step by step, and every stage a change of plan
-//! leaves valid is kept. What the workshop of the application drives.
+//! leaves valid is kept; and the apply work, which ranks every frame and keeps only its
+//! selection. What the workshop of the application drives.
 //! INVARIANTS: A step charges each piece of work its price in work units before doing it, and
 //! never starts a piece that would take it past `STEP_UNITS`, except its first piece: a step
 //! costs at most `STEP_UNITS`, or the price of that one piece. What the engine computes depends
 //! on the input and the plan alone, never on the pace (how many steps, of what size): every
 //! stage takes its pixels, samples or cells in one fixed order and keeps its partial sums
-//! between steps. A stage is kept while its key, the settings it reads, is unchanged: the
-//! samples once per frame; the adjusted picture (and its edge map) per frame, by brightness,
-//! contrast, gamma and sharpen; the colours by their source and, from the image, by the image
-//! settings, always over every frame; the ranking per frame by everything it reads. No clock,
-//! no thread, no hash table.
+//! between steps. One frame at a time holds image planes (samples, adjusted picture, edge
+//! map): a frame that starts sampling makes every other let its planes go. A stage is kept
+//! while its key, the settings it reads, is unchanged and its frame holds its planes: the
+//! samples; the adjusted picture (and its edge map), by brightness, contrast, gamma and
+//! sharpen; the pixels the colours are drawn from, read once from every frame, before any image
+//! setting; the colours by their source and, from the image, by the image settings; the
+//! ranking per frame by everything it reads. No clock, no thread, no hash table.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use asciitect_core::{CellGeometry, CellShape, Font, GlyphId, MAX_CANVAS, Rgb};
 
-use crate::adjust::{Adjusted, Adjuster, adjusting_estimate};
+use crate::adjust::{Adjusted, Adjuster, ImageSettings, adjusting_estimate};
 use crate::budget::{Budget, CENTI};
 use crate::colours::{Colours, KMeans};
 use crate::dither::dithered;
@@ -25,10 +29,11 @@ use crate::methods::{
     EdgeMapper, cell_edges, density_ramp, density_units, edgeless_units, edges_units, has_an_edge,
     mapping_estimate, rank_cell_blocks, rank_cell_density, rank_cell_edges,
 };
+use crate::pick::{Pick, Pickable, Picker};
 use crate::preselect::{Effort, preselect};
 use crate::rank::{CellPixels, CellRank, empty_cell_units, rank_cell_shape, shape_units};
 use crate::sample::{Area, Sampler, Samples, Source, sampling_estimate};
-use crate::select::{GlyphChoices, Ranked};
+use crate::select::{Choices, GlyphChoices, Ranked, Rule, Selecting, Selection, Shade};
 use crate::settings::{ColourSource, Method, Settings};
 
 /// The work units a step spends: under a millisecond on the desktop machine the units were
@@ -48,19 +53,32 @@ pub const STEP_UNITS: u64 = 100_000;
 /// and `MAX_ENGINE_BYTES` is the bound that decides.
 pub const MAX_PIXELS: u64 = 1 << 26;
 
-/// The most memory the image planes of a conversion may take, in bytes: 512 MiB.
+/// The most memory a conversion may hold, in bytes: 512 MiB.
 ///
-/// WHY: the engine keeps, for every frame, 36 bytes per drawing pixel: 16 for the samples, 16
-/// for the adjusted picture and 4 for the edge map. Past what the machine can give, an
+/// WHY: the engine holds the image planes of one frame at a time, 36 bytes per drawing pixel
+/// (16 for the samples, 16 for the adjusted picture and 4 for the edge map), and the apply work
+/// keeps the selection of every frame, 12 bytes per cell. Past what the machine can give, an
 /// allocation does not fail politely: on wasm32 it stops the page. A conversion it cannot hold
-/// is refused at once instead (`ConvertError::TooLarge`), before anything is allocated.
+/// is refused at once instead (`ConvertError::TooLarge`), before anything is allocated. What
+/// else the engine holds is small beside these: the glyphs of the font, at most 65 536 pixels
+/// kept for the colours, the rankings it is asked for.
 pub const MAX_ENGINE_BYTES: u64 = 512 * 1024 * 1024;
 
-/// The bytes of image planes the engine keeps per drawing pixel of a frame.
-const PLANE_BYTES: u64 = 36;
+/// The bytes of image planes a frame holds per drawing pixel: its samples, its adjusted picture
+/// and its edge map.
+const SAMPLE_BYTES: u64 = 16;
+const ADJUSTED_BYTES: u64 = 16;
+const EDGE_BYTES: u64 = 4;
+const PLANE_BYTES: u64 = SAMPLE_BYTES + ADJUSTED_BYTES + EDGE_BYTES;
+
+/// The bytes the selection of a frame keeps per cell.
+const SELECTION_BYTES: u64 = size_of::<Option<Shade>>() as u64;
 
 /// Starting a stage: the buffers it allocates, in centi.
 const START_CENTI: u64 = 100;
+/// Selecting the shade of one cell under the choices, in centi: the probe ("selecting the
+/// cells") measures 0.14 to 0.16 ms for 7 200 cells at 40 % variants, 2 to 2.6 units a cell.
+const SELECT_CENTI: u64 = 300;
 /// Building the glyph lists of a ranking, for each glyph of the font, for each halving of their
 /// number and each word of a mask: the sort that finds the distinct masks. An estimate, not
 /// measured: a few tens of microseconds for a font of hundreds of glyphs.
@@ -90,7 +108,9 @@ pub struct Input {
 pub enum Frames {
     /// This frame alone: the preview.
     One(usize),
-    /// Every frame: what Apply writes.
+    /// Every frame, each keeping its ranking (up to eight candidates a cell, a dozen times the
+    /// size of its selection): for a few frames. Apply goes through `Engine::start_apply`,
+    /// which keeps the selection of each frame alone.
     All,
 }
 
@@ -128,7 +148,8 @@ pub enum ConvertError {
     /// The drawing has no cell.
     EmptyGrid,
     /// The drawing is wider or taller than `MAX_CANVAS` cells, has more than `MAX_PIXELS`
-    /// pixels, or its frames would need more than `MAX_ENGINE_BYTES` of image planes.
+    /// pixels, or the image planes of one frame and the selections of every frame would take
+    /// more than `MAX_ENGINE_BYTES`.
     TooLarge,
 }
 
@@ -423,6 +444,14 @@ impl Frame {
     fn is_ranked(&self, key: &RankKey) -> bool {
         self.ranked.as_ref().is_some_and(|done| done.key == *key)
     }
+
+    /// Drops the image planes: the samples, the adjusted picture and the edge map. A ranking
+    /// under way is kept: it goes on once the planes are made again, the same.
+    fn let_go_of_planes(&mut self) {
+        self.sampled = None;
+        self.adjusted = None;
+        self.edges = None;
+    }
 }
 
 /// A piece of the plan to compute.
@@ -433,6 +462,25 @@ enum Task {
     Colours,
     Edges(usize),
     Rank(usize),
+    /// The apply work: the selection of a frame ranked.
+    Select(usize),
+}
+
+/// The apply work: every frame ranked with the plan in force, then selected under choices of
+/// its own, then let go of but for its selection.
+struct Apply {
+    /// The choices the frames are selected under, owned: `Choices` borrows.
+    glyphs: GlyphChoices,
+    rules: Vec<Rule>,
+    variants: u8,
+    seed: u32,
+    /// The selection under way, of the frame after those selected.
+    selecting: Option<Selecting>,
+    /// The selection of each frame selected, in frame order.
+    selections: Vec<Selection>,
+    /// The colours the selections name, from the first frame selected: every frame of a plan
+    /// is ranked in the same colours.
+    colours: Option<Arc<Colours>>,
 }
 
 /// How many times each stage was started: what the tests read to know a stage was kept.
@@ -447,7 +495,8 @@ pub struct Starts {
 }
 
 /// The engine of a conversion. `new`, then `set` a plan, then `step` until it says it is done;
-/// `ranked` gives what is computed. A new plan can be set at any time.
+/// `ranked` gives what is computed. A new plan can be set at any time. Apply: `start_apply`,
+/// then `step` until done; `selections` and `selection_colours` give what to write.
 pub struct Engine {
     frames: Vec<Frame>,
     area: Area,
@@ -459,6 +508,8 @@ pub struct Engine {
     ink: u64,
     /// The palette of the drawing, as colours.
     drawing: Arc<Colours>,
+    /// The pixels the colours of the image are drawn from: being read from the frames, or read.
+    picking: Stage<Picker, Vec<Pick>>,
     /// The latest colours drawn from the image, and the drawing of others under way.
     colours: Option<(ColoursKey, Arc<Colours>)>,
     clustering: Option<(ColoursKey, KMeans)>,
@@ -466,10 +517,15 @@ pub struct Engine {
     lists: Option<Arc<Lists>>,
     plan: Option<Plan>,
     wanted: Option<Wanted>,
+    /// The apply work, under way or done, if the plan in force is that of Apply.
+    apply: Option<Apply>,
     /// The steps taken since the plan in force was set.
     steps: u32,
     #[cfg(any(test, feature = "testing"))]
     starts: Starts,
+    /// The most bytes of image planes held at once since `new`.
+    #[cfg(any(test, feature = "testing"))]
+    peak_planes: u64,
 }
 
 // The workshop runs the engine on a worker thread on the desktop.
@@ -489,8 +545,9 @@ impl Engine {
     /// # Errors
     /// `NoFrame` without a frame, `FrameSize` when a frame's buffer is not `width * height * 4`
     /// bytes, `EmptyGrid` for a drawing without cells, `TooLarge` for one beyond `MAX_CANVAS`
-    /// cells on a side or `MAX_PIXELS` pixels, or whose frames would need more than
-    /// `MAX_ENGINE_BYTES` of image planes (36 bytes per drawing pixel per frame).
+    /// cells on a side or `MAX_PIXELS` pixels, or when the image planes of one frame (36 bytes
+    /// per drawing pixel) and the selections of every frame (12 bytes per cell and per frame)
+    /// would take more than `MAX_ENGINE_BYTES`.
     pub fn new(input: Input) -> Result<Self, ConvertError> {
         let Input {
             frames,
@@ -518,19 +575,24 @@ impl Engine {
             .checked_mul(u64::from(geometry.cell_w))
             .and_then(|width| width.checked_mul(u64::from(rows)))
             .and_then(|area| area.checked_mul(u64::from(geometry.cell_h)));
-        let planes = pixels
-            .and_then(|pixels| pixels.checked_mul(PLANE_BYTES))
+        let selections = (u64::from(cols) * u64::from(rows))
+            .checked_mul(SELECTION_BYTES)
             .and_then(|frame| frame.checked_mul(frames.len() as u64));
+        let held = pixels
+            .and_then(|pixels| pixels.checked_mul(PLANE_BYTES))
+            .zip(selections)
+            .and_then(|(planes, selections)| planes.checked_add(selections));
         if cols > MAX_CANVAS
             || rows > MAX_CANVAS
             || pixels.is_none_or(|pixels| pixels > MAX_PIXELS)
-            || planes.is_none_or(|bytes| bytes > MAX_ENGINE_BYTES)
+            || held.is_none_or(|bytes| bytes > MAX_ENGINE_BYTES)
         {
             return Err(ConvertError::TooLarge);
         }
         let table = GlyphTable::new(&font, shape);
         let ink = table.infos().iter().map(|info| u64::from(info.ink)).sum();
         Ok(Self {
+            picking: Stage::Working(Picker::new(frames.len())),
             frames: frames
                 .into_iter()
                 .map(|source| Frame {
@@ -553,9 +615,12 @@ impl Engine {
             lists: None,
             plan: None,
             wanted: None,
+            apply: None,
             steps: 0,
             #[cfg(any(test, feature = "testing"))]
             starts: Starts::default(),
+            #[cfg(any(test, feature = "testing"))]
+            peak_planes: 0,
         })
     }
 
@@ -574,10 +639,12 @@ impl Engine {
         self.frames.len()
     }
 
-    /// What to compute next; every stage whose inputs are unchanged is kept.
+    /// What to compute next; every stage whose inputs are unchanged is kept. It ends the apply
+    /// work, done or not: its selections go.
     ///
     /// Cheap: nothing is computed here. A frame of `Frames::One` beyond the last ranks nothing.
     pub fn set(&mut self, plan: &Plan) {
+        self.apply = None;
         if self.plan.as_ref() == Some(plan) {
             return;
         }
@@ -590,6 +657,43 @@ impl Engine {
         }
         self.plan = Some(plan.clone());
         self.wanted = Some(wanted);
+    }
+
+    /// Ranks every frame with `plan` and keeps only each frame's selection under `choices`,
+    /// freeing its image planes as soon as it is ranked; step by step like `step`.
+    ///
+    /// Cheap: nothing is computed here. `plan.frames` is not read: every frame is ranked, those
+    /// whose latest ranking is that of `plan` already (the frame of the preview) are not ranked
+    /// again. Each frame selected lets go of its ranking: `ranked` gives nothing for it. A new
+    /// plan (`set`) ends the apply work.
+    pub fn start_apply(&mut self, plan: &Plan, choices: &Choices) {
+        self.set(&Plan {
+            frames: Frames::All,
+            ..plan.clone()
+        });
+        self.apply = Some(Apply {
+            glyphs: choices.glyphs.clone(),
+            rules: choices.rules.to_vec(),
+            variants: choices.variants,
+            seed: choices.seed,
+            selecting: None,
+            selections: Vec::with_capacity(self.frames.len()),
+            colours: None,
+        });
+        self.steps = 0;
+    }
+
+    /// The selection of every frame, in frame order, once the apply work is done.
+    pub fn selections(&self) -> Option<&[Selection]> {
+        let apply = self.apply.as_ref()?;
+        (apply.selections.len() == self.frames.len()).then_some(apply.selections.as_slice())
+    }
+
+    /// The colours the places of `selections` name, once the apply work is done: what
+    /// `converted` reads with them.
+    pub fn selection_colours(&self) -> Option<&Colours> {
+        self.selections()?;
+        self.apply.as_ref()?.colours.as_deref()
     }
 
     /// Does the next `STEP_UNITS` of work, or less when less is left, and says whether the plan
@@ -609,6 +713,41 @@ impl Engine {
     #[cfg(any(test, feature = "testing"))]
     pub fn starts(&self) -> Starts {
         self.starts
+    }
+
+    /// The most bytes of image planes held at once since `new`, at their full size from the
+    /// moment a stage starts: 16 a drawing pixel for the samples, 16 for the adjusted picture,
+    /// 4 for the edge map.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn peak_plane_bytes(&self) -> u64 {
+        self.peak_planes
+    }
+
+    /// The pixels kept so far to draw the colours of the image from.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn colour_picks(&self) -> usize {
+        match &self.picking {
+            Stage::Working(picker) => picker.picks().len(),
+            Stage::Done(picks) => picks.len(),
+        }
+    }
+
+    /// Takes the planes held now into the most held at once.
+    #[cfg(any(test, feature = "testing"))]
+    fn note_planes(&mut self) {
+        let (width, height) = self.size();
+        let pixels = (width * height) as u64;
+        let held: u64 = self
+            .frames
+            .iter()
+            .map(|frame| {
+                let per_pixel = u64::from(frame.sampled.is_some()) * SAMPLE_BYTES
+                    + u64::from(frame.adjusted.is_some()) * ADJUSTED_BYTES
+                    + u64::from(frame.edges.is_some()) * EDGE_BYTES;
+                per_pixel * pixels
+            })
+            .sum();
+        self.peak_planes = self.peak_planes.max(held);
     }
 
     fn step_with(&mut self, mut budget: Budget) -> Stepped {
@@ -647,7 +786,7 @@ impl Engine {
     }
 
     /// The latest complete ranking of `frame` and the colours it uses; it may be that of an
-    /// earlier plan while `step` catches up.
+    /// earlier plan while `step` catches up. Nothing for a frame the apply work has selected.
     ///
     /// WHY: shared handles, not borrows: the engine spends most of its time inside a job of the
     /// runner, and the workshop keeps its own copy of what it shows, to select, to answer a
@@ -657,7 +796,10 @@ impl Engine {
         Some((done.ranked.clone(), done.colours.clone()))
     }
 
-    /// The pieces of the plan in force left to compute, in the order they run.
+    /// The pieces of the plan in force left to compute, in the order they run: the colours
+    /// first (the frame they read, sampled, then the colours), then each frame to rank, every
+    /// piece of a frame before the next frame, since a frame that starts sampling makes the
+    /// others let their planes go; for the apply work, each frame's selection after its ranking.
     ///
     /// WHY: worked out afresh from the stages each time rather than kept as a queue, so that a
     /// new plan never has a queue to mend: what is done with the right key is skipped, what is
@@ -667,42 +809,54 @@ impl Engine {
             return Vec::new();
         };
         let key = &wanted.rank;
-        let count = self.frames.len();
-        let planned = match wanted.frames {
-            Frames::One(frame) => frame..frame.saturating_add(1).min(count),
-            Frames::All => 0..count,
-        };
-        let to_rank: Vec<usize> = planned
-            .filter(|&frame| !self.frames[frame].is_ranked(key))
-            .collect();
-        if to_rank.is_empty() {
-            return Vec::new();
-        }
-        let colours_ready = self.colours_for(key.colours).is_some();
-        // The colours of the image are drawn from every frame.
-        let to_adjust: Vec<usize> = match key.colours {
-            ColoursKey::FromImage(..) if !colours_ready => (0..count).collect(),
-            _ => to_rank.clone(),
-        };
+        let planned = self.planned(wanted.frames);
+        let selects = self.apply.is_some();
+        let to_rank = planned
+            .clone()
+            .any(|frame| !self.frames[frame].is_ranked(key));
         let mut tasks = Vec::new();
-        for &frame in &to_adjust {
-            if !self.frames[frame].is_sampled() {
+        // The frame the colours read is sampled for them: the same need not be listed twice.
+        let mut read = None;
+        if to_rank && self.colours_for(key.colours).is_none() {
+            if let Stage::Working(picker) = &self.picking
+                && let Some(frame) = picker.frame()
+                && !self.frames[frame].is_sampled()
+            {
                 tasks.push(Task::Sample(frame));
+                read = Some(frame);
             }
-            if self.frames[frame].adjusted(key.image).is_none() {
-                tasks.push(Task::Adjust(frame));
-            }
-        }
-        if !colours_ready {
             tasks.push(Task::Colours);
         }
-        for &frame in &to_rank {
-            if key.lists.method == Method::Edges && !self.frames[frame].has_edges(key.image) {
-                tasks.push(Task::Edges(frame));
+        for frame in planned {
+            let state = &self.frames[frame];
+            if !state.is_ranked(key) {
+                if !state.is_sampled() && read != Some(frame) {
+                    tasks.push(Task::Sample(frame));
+                }
+                if state.adjusted(key.image).is_none() {
+                    tasks.push(Task::Adjust(frame));
+                }
+                if key.lists.method == Method::Edges && !state.has_edges(key.image) {
+                    tasks.push(Task::Edges(frame));
+                }
+                tasks.push(Task::Rank(frame));
             }
-            tasks.push(Task::Rank(frame));
+            if selects {
+                tasks.push(Task::Select(frame));
+            }
         }
         tasks
+    }
+
+    /// The frames the plan in force ranks, `frames` of it: for the apply work, every frame not
+    /// yet selected.
+    fn planned(&self, frames: Frames) -> Range<usize> {
+        let count = self.frames.len();
+        match (&self.apply, frames) {
+            (Some(apply), _) => apply.selections.len()..count,
+            (None, Frames::One(frame)) => frame..frame.saturating_add(1).min(count),
+            (None, Frames::All) => 0..count,
+        }
     }
 
     /// The colours of `key`, when they are ready.
@@ -741,31 +895,41 @@ impl Engine {
             Task::Colours => self.run_colours(budget),
             Task::Edges(frame) => self.run_edges(frame, budget),
             Task::Rank(frame) => self.run_rank(frame, budget),
+            Task::Select(frame) => self.run_select(frame, budget),
         }
     }
 
     fn run_sample(&mut self, frame: usize, budget: &mut Budget) -> bool {
         let (width, height) = self.size();
         let (cell_w, cell_h) = self.table.cell_size();
-        let state = &mut self.frames[frame];
-        if !matches!(state.sampled, Some(Stage::Working(_))) {
+        if !matches!(self.frames[frame].sampled, Some(Stage::Working(_))) {
             if !budget.take(Sampler::setup_centi(width, height)) {
                 return false;
             }
+            // Every plane of a frame is made from its samples: the frame that starts sampling
+            // is the one frame that holds planes, and the others let theirs go first, so that
+            // the memory never holds two.
+            for (index, other) in self.frames.iter_mut().enumerate() {
+                if index != frame {
+                    other.let_go_of_planes();
+                }
+            }
             let sampler = Sampler::new(
-                &state.source,
+                &self.frames[frame].source,
                 self.area,
                 self.cols,
                 self.rows,
                 cell_w,
                 cell_h,
             );
-            state.sampled = Some(Stage::Working(sampler));
+            self.frames[frame].sampled = Some(Stage::Working(sampler));
             #[cfg(any(test, feature = "testing"))]
             {
                 self.starts.samples += 1;
+                self.note_planes();
             }
         }
+        let state = &mut self.frames[frame];
         let Some(Stage::Working(sampler)) = &mut state.sampled else {
             unreachable!("the sampling was just started");
         };
@@ -780,21 +944,23 @@ impl Engine {
 
     fn run_adjust(&mut self, frame: usize, budget: &mut Budget) -> bool {
         let key = self.key().image;
-        let Frame {
-            sampled,
-            adjusted,
-            edges,
-            ..
-        } = &mut self.frames[frame];
-        let Some(Stage::Done(samples)) = sampled else {
-            unreachable!("a frame is sampled before it is adjusted");
-        };
-        let under_way =
-            matches!(adjusted, Some((made_with, Stage::Working(_))) if *made_with == key);
+        let under_way = matches!(
+            &self.frames[frame].adjusted,
+            Some((made_with, Stage::Working(_))) if *made_with == key
+        );
         if !under_way {
             if !budget.take(START_CENTI) {
                 return false;
             }
+            let Frame {
+                sampled,
+                adjusted,
+                edges,
+                ..
+            } = &mut self.frames[frame];
+            let Some(Stage::Done(samples)) = sampled else {
+                unreachable!("a frame is sampled before it is adjusted");
+            };
             // The former picture and its edges are dropped before the new planes are allocated,
             // not kept beside them: the memory never holds both.
             *adjusted = None;
@@ -803,8 +969,15 @@ impl Engine {
             #[cfg(any(test, feature = "testing"))]
             {
                 self.starts.images += 1;
+                self.note_planes();
             }
         }
+        let Frame {
+            sampled, adjusted, ..
+        } = &mut self.frames[frame];
+        let Some(Stage::Done(samples)) = sampled else {
+            unreachable!("a frame is sampled before it is adjusted");
+        };
         let Some((_, Stage::Working(adjuster))) = adjusted else {
             unreachable!("the adjustment was just started");
         };
@@ -822,28 +995,48 @@ impl Engine {
         let ColoursKey::FromImage(count, image) = key.colours else {
             unreachable!("the colours of the drawing are always ready");
         };
+        // The pixels the colours are drawn from come first: read once, for every plan, from
+        // every frame, one frame at a time.
+        if let Stage::Working(picker) = &mut self.picking {
+            let frame = picker
+                .frame()
+                .expect("a reading under way has a frame to read");
+            let Some(Stage::Done(samples)) = &self.frames[frame].sampled else {
+                unreachable!("a frame is sampled before the colours read it");
+            };
+            if !picker.run(samples, budget) {
+                return false;
+            }
+            if picker.frame().is_some() {
+                // On to the next frame, which may have to be sampled first.
+                return true;
+            }
+            if let Stage::Working(picker) =
+                std::mem::replace(&mut self.picking, Stage::Done(Vec::new()))
+            {
+                self.picking = Stage::Done(picker.finish());
+            }
+        }
+        let Stage::Done(picks) = &self.picking else {
+            unreachable!("every frame was read");
+        };
         let under_way =
             matches!(&self.clustering, Some((made_with, _)) if *made_with == key.colours);
         if !under_way {
             if !budget.take(START_CENTI) {
                 return false;
             }
-            self.clustering = Some((key.colours, KMeans::start(count)));
+            let image = ImageSettings::new(&image.settings());
+            self.clustering = Some((key.colours, KMeans::start(count, image)));
             #[cfg(any(test, feature = "testing"))]
             {
                 self.starts.colours += 1;
             }
         }
-        let frames: Vec<&Adjusted> = self
-            .frames
-            .iter()
-            .filter_map(|frame| frame.adjusted(image))
-            .collect();
-        debug_assert_eq!(frames.len(), self.frames.len(), "every frame is adjusted");
         let Some((_, kmeans)) = &mut self.clustering else {
             unreachable!("the clustering was just started");
         };
-        if !kmeans.run(&frames, budget) || !budget.take(kmeans.colours_centi()) {
+        if !kmeans.run(picks, budget) || !budget.take(kmeans.colours_centi()) {
             return false;
         }
         self.colours = Some((key.colours, Arc::new(kmeans.colours())));
@@ -854,24 +1047,29 @@ impl Engine {
     fn run_edges(&mut self, frame: usize, budget: &mut Budget) -> bool {
         let key = self.key().image;
         let (width, height) = self.size();
+        debug_assert_eq!(
+            self.frames[frame]
+                .adjusted
+                .as_ref()
+                .map(|(made_with, _)| *made_with),
+            Some(key)
+        );
+        if !matches!(self.frames[frame].edges, Some(Stage::Working(_))) {
+            if !budget.take(START_CENTI) {
+                return false;
+            }
+            let mapper = EdgeMapper::new(width as u32, height as u32);
+            self.frames[frame].edges = Some(Stage::Working(mapper));
+            #[cfg(any(test, feature = "testing"))]
+            {
+                self.starts.edges += 1;
+                self.note_planes();
+            }
+        }
         let state = &mut self.frames[frame];
         let Some((_, Stage::Done(adjusted))) = &state.adjusted else {
             unreachable!("a frame is adjusted before its edges are mapped");
         };
-        debug_assert_eq!(
-            state.adjusted.as_ref().map(|(made_with, _)| *made_with),
-            Some(key)
-        );
-        if !matches!(state.edges, Some(Stage::Working(_))) {
-            if !budget.take(START_CENTI) {
-                return false;
-            }
-            state.edges = Some(Stage::Working(EdgeMapper::new(width as u32, height as u32)));
-            #[cfg(any(test, feature = "testing"))]
-            {
-                self.starts.edges += 1;
-            }
-        }
         let Some(Stage::Working(mapper)) = &mut state.edges else {
             unreachable!("the edge map was just started");
         };
@@ -990,6 +1188,58 @@ impl Engine {
         true
     }
 
+    /// Selects `frame`, the frame after those selected, from its ranking under the choices of
+    /// the apply work; then the frame lets go of everything but its selection.
+    fn run_select(&mut self, frame: usize, budget: &mut Budget) -> bool {
+        let Some(done) = &self.frames[frame].ranked else {
+            unreachable!("a frame is ranked before it is selected");
+        };
+        let (ranked, ranked_in) = (done.ranked.clone(), done.colours.clone());
+        let Some(Apply {
+            glyphs,
+            rules,
+            variants,
+            seed,
+            selecting,
+            selections,
+            colours,
+        }) = &mut self.apply
+        else {
+            unreachable!("only the apply work selects");
+        };
+        debug_assert_eq!(frame, selections.len(), "the frames are selected in order");
+        let choices = Choices {
+            glyphs,
+            rules,
+            variants: *variants,
+            seed: *seed,
+        };
+        if selecting.is_none() {
+            if !budget.take(START_CENTI) {
+                return false;
+            }
+            *selecting = Some(Selecting::new(&ranked, &choices));
+        }
+        let Some(under_way) = selecting else {
+            unreachable!("the selection was just started");
+        };
+        while !under_way.is_done(&ranked) {
+            if !budget.take(SELECT_CENTI) {
+                return false;
+            }
+            under_way.next(&ranked, &choices);
+        }
+        if let Some(under_way) = selecting.take() {
+            selections.push(under_way.finish(&ranked));
+        }
+        colours.get_or_insert(ranked_in);
+        let state = &mut self.frames[frame];
+        state.let_go_of_planes();
+        state.ranking = None;
+        state.ranked = None;
+        true
+    }
+
     /// What is left of `task`, in centi: exact where the stage under way knows it, an estimate
     /// otherwise.
     fn estimate(&self, task: Task, key: &RankKey) -> u64 {
@@ -1007,23 +1257,66 @@ impl Engine {
                 _ => START_CENTI + adjusting_estimate(pixels, &key.image.settings()),
             },
             Task::Colours => {
-                let frames = self.frames.len();
-                match (&self.clustering, key.colours) {
-                    (Some((made_with, kmeans)), _) if *made_with == key.colours => {
-                        kmeans.left_centi(pixels, frames)
+                let ColoursKey::FromImage(count, image) = key.colours else {
+                    return 0;
+                };
+                let (picks, reading) = match &self.picking {
+                    Stage::Done(picks) => (picks.len(), 0),
+                    Stage::Working(picker) => (
+                        picker.picks_estimate(pixels),
+                        picker.left_centi(pixels, <Samples as Pickable>::PICK_CENTI)
+                            + self.samplings_to_read(picker),
+                    ),
+                };
+                let clustering = match &self.clustering {
+                    Some((made_with, kmeans)) if *made_with == key.colours => {
+                        kmeans.left_centi(picks)
                     }
-                    (_, ColoursKey::FromImage(count, _)) => {
-                        START_CENTI + KMeans::start(count).left_centi(pixels, frames)
+                    _ => {
+                        let image = ImageSettings::new(&image.settings());
+                        START_CENTI + KMeans::start(count, image).left_centi(picks)
                     }
-                    (_, ColoursKey::Drawing) => 0,
-                }
+                };
+                reading + clustering
             }
             Task::Edges(frame) => match &self.frames[frame].edges {
                 Some(Stage::Working(mapper)) => mapper.left_centi(),
                 _ => START_CENTI + mapping_estimate(pixels),
             },
             Task::Rank(frame) => self.rank_estimate(frame, key),
+            Task::Select(frame) => {
+                let cells = self.cols as u64 * self.rows as u64;
+                let selecting = self.apply.as_ref().and_then(|apply| {
+                    let next = apply.selections.len() == frame;
+                    apply.selecting.as_ref().filter(|_| next)
+                });
+                match selecting {
+                    Some(under_way) => (cells - under_way.selected() as u64) * SELECT_CENTI,
+                    None => START_CENTI + cells * SELECT_CENTI,
+                }
+            }
         }
+    }
+
+    /// What sampling the frames that the reading of the colours is still to read costs, beyond
+    /// the frame it is on, in centi: an estimate.
+    fn samplings_to_read(&self, picker: &Picker) -> u64 {
+        let Some(on) = picker.frame() else {
+            return 0;
+        };
+        let (width, height) = self.size();
+        let count = self.frames.len();
+        let sampling =
+            |frame: usize| sampling_estimate(&self.frames[frame].source, self.area, width, height);
+        let rest: u64 = (on + 1..count).map(sampling).sum();
+        // While it counts, every frame is to be read again for its share; a lone frame keeps
+        // its samples in between.
+        let again: u64 = if picker.is_counting() && count > 1 {
+            (0..count).map(sampling).sum()
+        } else {
+            0
+        };
+        rest + again
     }
 
     /// What is left of ranking `frame` with `key`, in centi.

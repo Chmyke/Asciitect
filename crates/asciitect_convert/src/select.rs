@@ -319,44 +319,93 @@ impl Selection {
 /// that costs a rounding error. The costs are read from zero up: a cost may come out a hair
 /// below it, and the best must always fit under its own limit.
 pub fn select(ranked: &Ranked, choices: &Choices) -> Selection {
-    // A rule that replaces a shade by itself changes nothing: it is not applied, so it counts
-    // no cell.
-    let applicable: Vec<bool> = choices
-        .rules
-        .iter()
-        .map(|rule| {
-            let (from, to) = (rule.from.normal(), rule.to.normal());
-            from != to
-                && names_colours_of(from, ranked.colours)
-                && names_colours_of(to, ranked.colours)
-        })
-        .collect();
-    let mut rule_cells = vec![0_u32; choices.rules.len()];
-    let mut shades = Vec::with_capacity(ranked.cells.len());
-    for y in 0..ranked.rows {
-        for x in 0..ranked.cols {
-            let shade = ranked.rank_at(x, y).map(|rank| {
-                let mut shade = shade_of(rank, choices, x, y);
-                // The rules act in the order of the list, each on the shade the earlier ones
-                // left, in one pass.
-                for ((rule, &applies), cells) in
-                    choices.rules.iter().zip(&applicable).zip(&mut rule_cells)
-                {
-                    if applies && rule.from.normal() == shade {
-                        shade = rule.to.normal();
-                        *cells += 1;
-                    }
-                }
-                shade
-            });
-            shades.push(shade);
+    let mut selecting = Selecting::new(ranked, choices);
+    while !selecting.is_done(ranked) {
+        selecting.next(ranked, choices);
+    }
+    selecting.finish(ranked)
+}
+
+/// A selection under way, a cell at a time in row order: what lets the engine select a large
+/// ranking over several steps. `select` is this, run to its end; the ranking and the choices
+/// must be the same at every call.
+pub(crate) struct Selecting {
+    /// Whether each rule can be applied.
+    applicable: Vec<bool>,
+    /// The shades selected so far, row by row.
+    shades: Vec<Option<Shade>>,
+    rule_cells: Vec<u32>,
+}
+
+impl Selecting {
+    /// The selection of `ranked` under `choices`, before any cell is selected.
+    pub fn new(ranked: &Ranked, choices: &Choices) -> Self {
+        // A rule that replaces a shade by itself changes nothing: it is not applied, so it
+        // counts no cell.
+        let applicable = choices
+            .rules
+            .iter()
+            .map(|rule| {
+                let (from, to) = (rule.from.normal(), rule.to.normal());
+                from != to
+                    && names_colours_of(from, ranked.colours)
+                    && names_colours_of(to, ranked.colours)
+            })
+            .collect();
+        Self {
+            applicable,
+            shades: Vec::with_capacity(ranked.cells.len()),
+            rule_cells: vec![0; choices.rules.len()],
         }
     }
-    Selection {
-        cols: ranked.cols,
-        rows: ranked.rows,
-        shades,
-        rule_cells,
+
+    /// Whether every cell of `ranked` is selected.
+    pub fn is_done(&self, ranked: &Ranked) -> bool {
+        self.shades.len() >= ranked.cells.len()
+    }
+
+    /// The cells selected so far.
+    pub fn selected(&self) -> usize {
+        self.shades.len()
+    }
+
+    /// Selects the next cell of `ranked` under `choices`; nothing once every cell is selected.
+    pub fn next(&mut self, ranked: &Ranked, choices: &Choices) {
+        if self.is_done(ranked) {
+            return;
+        }
+        let index = self.shades.len();
+        let cols = ranked.cols as usize;
+        let (x, y) = ((index % cols) as u32, (index / cols) as u32);
+        let shade = ranked.rank_at(x, y).map(|rank| {
+            let mut shade = shade_of(rank, choices, x, y);
+            // The rules act in the order of the list, each on the shade the earlier ones left,
+            // in one pass.
+            for ((rule, &applies), cells) in choices
+                .rules
+                .iter()
+                .zip(&self.applicable)
+                .zip(&mut self.rule_cells)
+            {
+                if applies && rule.from.normal() == shade {
+                    shade = rule.to.normal();
+                    *cells += 1;
+                }
+            }
+            shade
+        });
+        self.shades.push(shade);
+    }
+
+    /// The selection of `ranked`, once every cell is selected.
+    pub fn finish(self, ranked: &Ranked) -> Selection {
+        debug_assert!(self.is_done(ranked), "every cell is selected");
+        Selection {
+            cols: ranked.cols,
+            rows: ranked.rows,
+            shades: self.shades,
+            rule_cells: self.rule_cells,
+        }
     }
 }
 

@@ -18,8 +18,8 @@ use asciitect_convert::testing::{
     Lcg, Stages, cell_units, colours_from_image_charged, synthetic_picture,
 };
 use asciitect_convert::{
-    Area, ColourSource, Colours, Effort, Engine, FULL_GLYPHS, Frames, GlyphChoices, Input, Method,
-    PREVIEW_GLYPHS, Plan, Settings, Source,
+    Area, Choices, ColourSource, Colours, Effort, Engine, FULL_GLYPHS, Frames, GlyphChoices, Input,
+    Method, PREVIEW_GLYPHS, Plan, Settings, Source, select,
 };
 use asciitect_core::{CellShape, Font, Rgb};
 
@@ -394,6 +394,43 @@ fn engine_measures(source: &Source, font: &Font, calibration: &mut Calibration) 
         println!("{label:38} {measured:10.2} {predicted:12.2} {steps:7}");
         calibration.add(format!("engine {label}"), measured, predicted);
     }
+    // Apply: the same whole conversion through `start_apply`, the frame selected, then let go.
+    let plan = engine_plan(Settings::default(), Effort::Full);
+    let glyphs = GlyphChoices::default();
+    let choices = Choices {
+        glyphs: &glyphs,
+        rules: &[],
+        variants: 40,
+        seed: 1,
+    };
+    let mut units = 0;
+    let mut steps = 0;
+    let measured = median_ms(|| {
+        let mut engine = Engine::new(engine_input(source, font)).expect("the input converts");
+        engine.start_apply(&plan, &choices);
+        units = run_engine(&mut engine);
+        steps = engine.progress().0;
+        units
+    });
+    let predicted = units_ms(units);
+    println!(
+        "{:38} {measured:10.2} {predicted:12.2} {steps:7}",
+        "apply, Full"
+    );
+    calibration.add("engine apply, Full".to_string(), measured, predicted);
+    // The selection alone: what the apply work charges for a frame already ranked, against
+    // `select` timed on that ranking.
+    let mut engine = Engine::new(engine_input(source, font)).expect("the input converts");
+    engine.set(&plan);
+    run_engine(&mut engine);
+    let (ranked, _) = engine.ranked(0).expect("the frame is ranked");
+    engine.start_apply(&plan, &choices);
+    let units = run_engine(&mut engine);
+    calibration.stage(
+        "selecting the cells, variants 40",
+        median_ms(|| select(&ranked, &choices)),
+        units,
+    );
     for (label, method, effort, threshold) in [
         ("ranking alone, Shape Full", Method::Shape, Effort::Full, 30),
         (

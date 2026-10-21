@@ -2,7 +2,9 @@
 //! font and at the cell size of a drawing. Pure: no file, no thread, no clock, no UI. The
 //! `Engine` computes a `Plan` step by step and ranks the candidates of every cell; `select`
 //! picks a shade per cell from them, cheaply, under the glyph choices, the variants and the
-//! replacement rules; `converted` turns the selections into grids and palette entries.
+//! replacement rules; `converted` turns the selections into grids and palette entries. For
+//! Apply, the engine selects every frame itself and keeps only the selections
+//! (`Engine::start_apply`), so that an animation fits in memory.
 //! INVARIANTS: The same inputs give the same output on x86_64 and on wasm32, whatever the pace
 //! of the steps. Every float computation is made of `+`, `-`, `*`, `/` and `sqrt` only, which
 //! IEEE 754 defines exactly; powers and cube roots are written by hand in `math`. No hash table
@@ -17,6 +19,7 @@ mod glyphs;
 mod math;
 mod methods;
 mod output;
+mod pick;
 mod preselect;
 mod rank;
 mod sample;

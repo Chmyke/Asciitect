@@ -8,12 +8,13 @@
 //! INVARIANTS: Every picture, font and palette here is made from fixed seeds.
 
 use asciitect_convert::testing::{
-    Lcg, cell_units, invented_font, random_drawing, synthetic_picture,
+    Lcg, Picture, Stages, cell_units, colours_from_image, invented_font, random_drawing,
+    synthetic_picture,
 };
 use asciitect_convert::{
     Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input,
-    MAX_ENGINE_BYTES, Method, Plan, Ranked, STEP_UNITS, Selection, Settings, Source, Stepped, TOP,
-    converted, select,
+    MAX_ENGINE_BYTES, Method, Plan, Ranked, Rule, STEP_UNITS, Selection, Settings, Shade, Source,
+    Stepped, TOP, converted, select,
 };
 use asciitect_core::{Cell, CellGeometry, CellShape, Font, GlyphId, Palette, Rgb};
 use asciitect_io::{Job, Progress, Step, advance};
@@ -415,7 +416,9 @@ fn a_slider_change_keeps_the_stages_before_it() {
     engine.set(&plan(settings, Frames::One(0)));
     run(&mut engine);
     let starts = engine.starts();
-    // The colours are drawn from every frame, so both are sampled and adjusted.
+    // The colours read every frame twice, one frame at a time (to count its covered pixels,
+    // then to take its share): four samplings. The frame shown is sampled once more to be
+    // ranked, and it alone is adjusted.
     assert_eq!(
         (
             starts.samples,
@@ -423,7 +426,7 @@ fn a_slider_change_keeps_the_stages_before_it() {
             starts.colours,
             starts.rankings
         ),
-        (2, 2, 1, 1)
+        (5, 1, 1, 1)
     );
     assert!(engine.ranked(1).is_none(), "only the frame shown is ranked");
 
@@ -440,7 +443,7 @@ fn a_slider_change_keeps_the_stages_before_it() {
     let after = engine.starts();
     assert_eq!(
         (after.samples, after.images, after.colours, after.rankings),
-        (2, 2, 1, 2)
+        (5, 1, 1, 2)
     );
 
     // What the ranking of Shape does not read keeps it: the variants and the seed are the
@@ -459,17 +462,18 @@ fn a_slider_change_keeps_the_stages_before_it() {
     );
     assert_eq!(engine.starts().rankings, 2);
 
-    // The brightness makes every picture anew, so the colours too, but not the samples.
+    // The brightness makes the picture of the frame shown anew, and the colours from the pixels
+    // kept for them: no frame is sampled again.
     settings.brightness = 20;
     engine.set(&plan(settings, Frames::One(0)));
     run(&mut engine);
     let after = engine.starts();
     assert_eq!(
         (after.samples, after.images, after.colours, after.rankings),
-        (2, 4, 2, 3)
+        (5, 2, 2, 3)
     );
 
-    // With the colours of the drawing, only the frame shown is adjusted again.
+    // With the colours of the drawing, the frame shown is adjusted again, and nothing else.
     settings.colours = ColourSource::Drawing;
     settings.brightness = -20;
     engine.set(&plan(settings, Frames::One(0)));
@@ -477,7 +481,7 @@ fn a_slider_change_keeps_the_stages_before_it() {
     let after = engine.starts();
     assert_eq!(
         (after.samples, after.images, after.colours, after.rankings),
-        (2, 5, 2, 4)
+        (5, 3, 2, 4)
     );
 
     // Edges maps the edges once; its threshold ranks again without mapping them anew.
@@ -488,7 +492,7 @@ fn a_slider_change_keeps_the_stages_before_it() {
     engine.set(&plan(settings, Frames::One(0)));
     run(&mut engine);
     let after = engine.starts();
-    assert_eq!((after.images, after.edges, after.rankings), (5, 1, 6));
+    assert_eq!((after.images, after.edges, after.rankings), (3, 1, 6));
 }
 
 /// The glyph of the best candidate of the most cells of `ranked`.
@@ -860,18 +864,29 @@ fn a_refusal_says_why_in_words() {
 #[test]
 fn an_input_over_the_memory_limit_is_refused() {
     let frame = picture(16, 16, |_, _| [1, 2, 3, 255]);
-    // 120 by 60 cells of 8 by 16 pixels: 36 bytes of image planes for each of 921 600 pixels,
-    // 33 MB a frame, so that sixteen frames fit and seventeen do not.
-    let per_frame = 120 * 8 * 60 * 16 * 36;
-    let most = (MAX_ENGINE_BYTES / per_frame) as usize;
-    assert_eq!(most, 16);
+    // 120 by 60 cells of 8 by 16 pixels: the image planes of one frame are 36 bytes for each of
+    // 921 600 pixels, 33 MB; the selection of a frame is 12 bytes for each of its 7 200 cells.
+    // The planes of one frame and the selections of 5 829 frames fit; of 5 830, they do not.
+    let planes = planes_of_a_frame(120, 60);
+    let selection = 120 * 60 * 12;
+    let most = ((MAX_ENGINE_BYTES - planes) / selection) as usize;
+    assert_eq!(most, 5_829);
     let frames = |count: usize| input(vec![frame.clone(); count], 120, 60, vga(), ega());
     assert!(Engine::new(frames(1)).is_ok(), "one frame of the drawing");
+    assert!(
+        Engine::new(frames(17)).is_ok(),
+        "more frames than whole planes fit"
+    );
     assert!(Engine::new(frames(most)).is_ok(), "as many frames as fit");
     assert_eq!(
         Engine::new(frames(most + 1)).err(),
         Some(ConvertError::TooLarge),
         "one frame more"
+    );
+    // A still drawing whose planes alone are past the limit: 1 024 by 256 cells, 1.2 GB.
+    assert_eq!(
+        Engine::new(input(vec![frame.clone()], 1024, 256, vga(), ega())).err(),
+        Some(ConvertError::TooLarge)
     );
 }
 
@@ -928,7 +943,10 @@ fn a_plan_changed_mid_computation_ends_as_the_last_plan_alone() {
     engine.set(&plan(c, Frames::All));
     run(&mut engine);
     let starts = engine.starts();
-    assert_eq!(starts.samples, 2, "the samples were made once");
+    assert_eq!(
+        starts.samples, 6,
+        "the colours read each frame twice, once for every plan; C samples each once more"
+    );
     assert_eq!((starts.colours, starts.edges), (3, 3));
 
     let mut alone = fresh();
@@ -967,15 +985,20 @@ fn a_plan_left_and_taken_up_again_ends_as_that_plan_alone() {
         2,
     );
     assert_eq!(engine.starts().colours, 1);
-    // B, left in the middle of its own clustering, every picture adjusted to its settings.
+    // B, left in the middle of its own clustering, drawn from the pixels kept while A ran: no
+    // picture is adjusted for it.
     engine.set(&plan(b, Frames::One(1)));
     step_until(&mut engine, 100, |engine| engine.starts().colours == 2, 20);
-    assert_eq!(engine.starts().images, 4);
+    assert_eq!(engine.starts().images, 1);
     // A again, to the end.
     engine.set(&plan(a, Frames::All));
     run(&mut engine);
     let starts = engine.starts();
-    assert_eq!(starts.samples, 2, "the samples were made once");
+    assert_eq!(
+        starts.samples, 6,
+        "the colours read each frame twice, once for every plan; the first frame kept its \
+         planes for its ranking, the second is sampled once more"
+    );
     assert_eq!(
         starts.colours, 2,
         "the colours of A were kept beside the clustering of B"
@@ -1046,6 +1069,300 @@ fn a_new_engine_knows_its_font_and_waits_for_a_plan() {
         1,
         "the other frame is not even sampled"
     );
+}
+
+/// `source` with holes in it: a pixel in seven bare, and a pixel in ten at a coverage of 40 %
+/// and another at 60 %, on either side of the half that makes a pixel count among the colours.
+fn faded(source: Source) -> Source {
+    let mut rgba = source.rgba.to_vec();
+    for (i, pixel) in rgba.chunks_mut(4).enumerate() {
+        pixel[3] = match (i % 7, i % 10) {
+            (0, _) => 0,
+            (_, 0) => 102,
+            (_, 5) => 153,
+            _ => 255,
+        };
+    }
+    Source {
+        rgba: rgba.into(),
+        ..source
+    }
+}
+
+/// The bytes of image planes one frame of a drawing of `cols` by `rows` cells of 8 by 16 pixels
+/// needs: 16 for the samples, 16 for the adjusted picture and 4 for the edge map, a pixel.
+fn planes_of_a_frame(cols: u64, rows: u64) -> u64 {
+    cols * 8 * rows * 16 * 36
+}
+
+/// The colours drawn from `frames` laid 1:1 over the drawing, as they were drawn before the
+/// engine went one frame at a time: every frame sampled and adjusted whole with `settings`,
+/// then one covered pixel in so many of all of them clustered into `n` colours.
+fn colours_of_whole_frames(frames: &[Source], settings: &Settings, n: u8) -> Vec<Rgb> {
+    let font = vga();
+    let stages = Stages::new(&frames[0], &font, CellShape::Native);
+    let pictures: Vec<Picture> = frames
+        .iter()
+        .map(|frame| stages.adjust_charged(&stages.sample(frame), settings).0)
+        .collect();
+    let pictures: Vec<&Picture> = pictures.iter().collect();
+    colours_from_image(&pictures, n).rgb().to_vec()
+}
+
+#[test]
+fn an_animation_keeps_the_planes_of_one_frame_at_a_time() {
+    // Twenty frames of 6 by 2 cells. Edges, so that a frame has all three planes.
+    let frames: Vec<Source> = (0..20).map(|k| scene(48, 32, 40 + k)).collect();
+    let mut engine = Engine::new(input(frames, 6, 2, vga(), ega())).unwrap();
+    let one_frame = planes_of_a_frame(6, 2);
+    let mut settings = Settings {
+        method: Method::Edges,
+        colours: ColourSource::FromImage(8),
+        sharpen: 20,
+        edge_threshold: 10,
+        ..Settings::default()
+    };
+    let held = |engine: &Engine, what: &str| {
+        let peak = engine.peak_plane_bytes();
+        assert!(
+            peak <= 2 * one_frame,
+            "{what}: {peak} bytes of planes held at once, more than two frames of {one_frame}"
+        );
+    };
+    // Every frame ranked, the colours drawn from all of them on the way.
+    engine.set(&plan(settings, Frames::All));
+    run(&mut engine);
+    held(&engine, "every frame");
+    assert!(
+        engine.peak_plane_bytes() >= one_frame,
+        "the counter counts the planes of a frame"
+    );
+    // The preview of one frame, a slider moved, then Apply.
+    engine.set(&plan(settings, Frames::One(7)));
+    run(&mut engine);
+    settings.brightness = 20;
+    engine.set(&plan(settings, Frames::One(7)));
+    run(&mut engine);
+    held(&engine, "a preview");
+    let glyphs = GlyphChoices::default();
+    engine.start_apply(
+        &plan(settings, Frames::One(7)),
+        &Choices {
+            glyphs: &glyphs,
+            rules: &[],
+            variants: 0,
+            seed: 0,
+        },
+    );
+    run(&mut engine);
+    held(&engine, "Apply");
+    assert_eq!(engine.selections().map(<[Selection]>::len), Some(20));
+}
+
+#[test]
+fn the_colours_of_an_animation_need_no_whole_frame_kept() {
+    // Twenty frames of 96 by 64 pixels with holes: about 95 000 covered pixels, more than the
+    // 65 536 the colours read, so one in two, the count running on from frame to frame. The
+    // image settings sharpen, so that a pixel kept for the colours needs the pixels around it.
+    let frames: Vec<Source> = (0..20).map(|k| faded(scene(96, 64, 60 + k))).collect();
+    let settings = Settings {
+        colours: ColourSource::FromImage(8),
+        sharpen: 30,
+        gamma: 14,
+        brightness: 10,
+        contrast: -10,
+        ..Settings::default()
+    };
+    let mut engine = Engine::new(input(frames.clone(), 12, 4, vga(), ega())).unwrap();
+    engine.set(&plan(settings, Frames::One(19)));
+    run(&mut engine);
+    let colours = engine.ranked(19).unwrap().1.rgb().to_vec();
+    assert_eq!(
+        colours,
+        colours_of_whole_frames(&frames, &settings, 8),
+        "the colours of every frame adjusted whole"
+    );
+    // What the engine drew from these frames before it went one frame at a time.
+    let today = [
+        (104, 96, 236),
+        (133, 92, 217),
+        (118, 123, 219),
+        (182, 99, 213),
+        (134, 146, 206),
+        (224, 109, 181),
+        (135, 169, 184),
+        (200, 161, 178),
+    ]
+    .map(|(r, g, b)| Rgb::new(r, g, b));
+    assert_eq!(colours, today);
+    let picks = engine.colour_picks();
+    assert!(
+        (40_000..=65_536).contains(&picks),
+        "{picks} pixels kept for the colours"
+    );
+    assert_eq!(
+        engine.starts().images,
+        1,
+        "no frame but the one shown is adjusted whole"
+    );
+    assert!(engine.peak_plane_bytes() <= 2 * planes_of_a_frame(12, 4));
+}
+
+#[test]
+fn an_image_slider_does_not_adjust_whole_frames_for_the_colours() {
+    let frames: Vec<Source> = (0..4).map(|k| faded(scene(96, 64, 50 + k))).collect();
+    let mut engine = Engine::new(input(frames.clone(), 12, 4, vga(), ega())).unwrap();
+    let mut settings = Settings {
+        colours: ColourSource::FromImage(8),
+        ..Settings::default()
+    };
+    engine.set(&plan(settings, Frames::One(1)));
+    run(&mut engine);
+    let first = engine.starts();
+    assert_eq!(
+        (first.images, first.colours),
+        (1, 1),
+        "the frame shown alone is adjusted whole"
+    );
+    let picks = engine.colour_picks();
+    assert!((1..=65_536).contains(&picks), "{picks} pixels kept");
+    let mut before = first;
+    for moved in [
+        Settings {
+            brightness: 20,
+            ..settings
+        },
+        Settings {
+            sharpen: 60,
+            ..settings
+        },
+        Settings {
+            gamma: 15,
+            contrast: 30,
+            sharpen: 10,
+            ..settings
+        },
+    ] {
+        settings = moved;
+        engine.set(&plan(settings, Frames::One(1)));
+        run(&mut engine);
+        let after = engine.starts();
+        assert_eq!(
+            after.samples, first.samples,
+            "{settings:?}: no frame sampled again"
+        );
+        assert_eq!(
+            (after.images, after.colours),
+            (before.images + 1, before.colours + 1),
+            "{settings:?}: the colours anew, and the frame shown alone adjusted anew"
+        );
+        assert_eq!(
+            engine.colour_picks(),
+            picks,
+            "{settings:?}: the same pixels"
+        );
+        assert_eq!(
+            engine.ranked(1).unwrap().1.rgb(),
+            colours_of_whole_frames(&frames, &settings, 8),
+            "{settings:?}: the colours of every frame adjusted whole"
+        );
+        before = after;
+    }
+}
+
+#[test]
+fn apply_gives_the_selections_the_preview_gives() {
+    let frames: Vec<Source> = (0..3).map(|k| scene(64, 48, 30 + k)).collect();
+    let fresh = || Engine::new(input(frames.clone(), 8, 3, vga(), ega())).unwrap();
+    let mut engine = fresh();
+    let settings = Settings {
+        colours: ColourSource::FromImage(8),
+        dither: 30,
+        variants: 40,
+        seed: 7,
+        ..Settings::default()
+    };
+    let mut plan = plan(settings, Frames::One(0));
+    let chosen = glyphs_of(&engine, "#@");
+    plan.glyphs.ban(chosen[0]);
+    plan.glyphs.favour(chosen[1]);
+    engine.set(&plan);
+    run(&mut engine);
+    // A rule made by a click on a cell of the first frame, as the workshop makes it.
+    let (ranked, _) = engine.ranked(0).unwrap();
+    let plain = select(
+        &ranked,
+        &Choices {
+            glyphs: &plan.glyphs,
+            rules: &[],
+            variants: settings.variants,
+            seed: settings.seed,
+        },
+    );
+    let from = plain.shade(3, 1).expect("the cell is covered");
+    let rules = [Rule {
+        from,
+        to: Shade::flat(0),
+    }];
+    let choices = Choices {
+        glyphs: &plan.glyphs,
+        rules: &rules,
+        variants: settings.variants,
+        seed: settings.seed,
+    };
+    // What the preview shows of each frame.
+    let mut previews = Vec::new();
+    for frame in 0..3 {
+        plan.frames = Frames::One(frame);
+        engine.set(&plan);
+        run(&mut engine);
+        let (ranked, colours) = engine.ranked(frame).unwrap();
+        previews.push((select(&ranked, &choices), colours));
+    }
+    assert!(previews[0].0.rule_cells()[0] > 0, "the rule replaces cells");
+
+    // Apply, the frame of the plan whatever it is: every frame, the rankings the preview made
+    // selected again.
+    engine.start_apply(&plan, &choices);
+    assert!(
+        engine.selections().is_none(),
+        "nothing before the work is done"
+    );
+    run(&mut engine);
+    let applied = engine
+        .selections()
+        .expect("the apply work is done")
+        .to_vec();
+    assert_eq!(applied.len(), 3);
+    for (frame, (preview, colours)) in previews.iter().enumerate() {
+        assert_eq!(applied[frame], *preview, "frame {frame}");
+        assert_eq!(engine.selection_colours().unwrap().rgb(), colours.rgb());
+        assert!(
+            engine.ranked(frame).is_none(),
+            "frame {frame}: only its selection is kept"
+        );
+    }
+    let refs: Vec<&Selection> = applied.iter().collect();
+    let previewed: Vec<&Selection> = previews.iter().map(|(selection, _)| selection).collect();
+    assert_eq!(
+        converted(&refs, engine.selection_colours().unwrap(), &ega()),
+        converted(&previewed, &previews[0].1, &ega())
+    );
+
+    // A fresh engine, with no preview, ranks every frame step by step to the same selections.
+    let mut straight = fresh();
+    straight.start_apply(&plan, &choices);
+    let steps = run(&mut straight);
+    // The costliest piece: a cell with every glyph scored, 32 ranked exactly and the favourite.
+    let share = STEP_UNITS + cell_units(128, vga().glyphs().len(), 33, 16);
+    assert!(steps.len() > 1, "step by step");
+    for stepped in &steps {
+        assert!(stepped.cost <= share, "a step cost {}", stepped.cost);
+    }
+    assert_eq!(straight.selections(), Some(applied.as_slice()));
+    // A plan set afterwards ends the apply work.
+    straight.set(&plan);
+    assert!(straight.selections().is_none());
 }
 
 #[test]

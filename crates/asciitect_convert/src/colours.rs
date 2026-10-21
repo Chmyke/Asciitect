@@ -3,16 +3,21 @@
 //! INVARIANTS: An entry is known by its place, a `u16`. The OKLab of an entry goes through the
 //! same sRGB table and the same `to_oklab` as the samples, so a pixel of a rendering read back
 //! 1:1 has exactly the OKLab of the entry it was drawn with. A search breaks a tie of distance by
-//! the lower place, so its answer depends on nothing but its inputs. The k-means reads the covered
-//! pixels in one fixed order, starts from fixed ranks, sums in `f64` in that order and sends a
-//! pixel equally far from two centres to the lower one, so the colours drawn from a picture
-//! depend on nothing but the picture.
+//! the lower place, so its answer depends on nothing but its inputs. The k-means reads the pixels
+//! kept for the colours (`pick`) in their fixed order, starts from fixed ranks, sums in `f64` in
+//! that order and sends a pixel equally far from two centres to the lower one, so the colours
+//! drawn from a picture depend on nothing but the picture.
 
 use asciitect_core::Rgb;
 
+#[cfg(any(test, feature = "testing"))]
 use crate::adjust::Adjusted;
+use crate::adjust::ImageSettings;
 use crate::budget::Budget;
 use crate::math::{from_oklab, linear_to_srgb, srgb_to_linear, to_oklab};
+use crate::pick::Pick;
+#[cfg(any(test, feature = "testing"))]
+use crate::pick::pick_all;
 
 /// The most entries a `Colours` holds: a place is a `u16`.
 pub(crate) const MAX_COLOURS: usize = 1 << 16;
@@ -113,7 +118,8 @@ impl Colours {
     /// lightness (then a, then b), no two equal once in sRGB.
     ///
     /// WHY: one call for a caller that has no use for the steps; the engine, which must not hold
-    /// its thread for the whole clustering, drives `KMeans` itself.
+    /// its thread for the whole clustering, nor every frame at once, drives `Picker` and
+    /// `KMeans` itself.
     #[cfg(test)]
     pub(crate) fn from_image(frames: &[&Adjusted], n: u8) -> Self {
         Self::from_image_charged(frames, n).0
@@ -123,8 +129,10 @@ impl Colours {
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn from_image_charged(frames: &[&Adjusted], n: u8) -> (Self, u64) {
         let mut budget = Budget::unlimited();
-        let mut kmeans = KMeans::start(n);
-        kmeans.run(frames, &mut budget);
+        let picks = pick_all(frames, &mut budget);
+        // The frames are adjusted already: the neutral settings leave their pixels as they are.
+        let mut kmeans = KMeans::start(n, ImageSettings::neutral());
+        kmeans.run(&picks, &mut budget);
         budget.take(kmeans.colours_centi());
         (kmeans.colours(), budget.spent())
     }
@@ -261,17 +269,11 @@ impl Colours {
     }
 }
 
-/// A pixel that the picture covers at least this much has a colour to draw from.
-const COVERED: f32 = 0.5;
-/// The most pixels the clustering reads: more are read one in so many.
-const KMEANS_SAMPLES: usize = 65_536;
 /// The most iterations of Lloyd the clustering makes.
 const KMEANS_ITERATIONS: usize = 12;
 
 // The prices of the clustering, in hundredths of a work unit, fitted by the probe
 // (`examples/probe.rs`; the plan, "État", has the measures).
-/// A pixel of a frame read to count the covered ones, or to take one in so many.
-const READ_CENTI: u64 = 15;
 /// Sorting the samples by lightness, for each sample and each halving of their number.
 const SORT_CENTI: u64 = 30;
 /// The most samples the first sort orders in one piece; longer runs are merged.
@@ -283,35 +285,17 @@ const CENTRE_CENTI: u64 = 8;
 /// Starting or ending a phase of the clustering: an iteration's means, the colours.
 const PHASE_CENTI: u64 = 100;
 
-/// How far the clustering has read the frames.
+/// How far the clustering has read the pixels kept for the colours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reading {
-    /// Counting the covered pixels: the next pixel to read, and the count so far.
-    Count { at: Place, total: usize },
-    /// Taking one covered pixel in `stride`: the next pixel to read, and the covered pixels
-    /// seen so far.
-    Take {
-        stride: usize,
-        at: Place,
-        seen: usize,
-    },
-    /// Every sample taken: they are being sorted by lightness (`KMeans::sorting`).
+    /// Adjusting the kept pixels with the image settings into the samples, in their order.
+    Adjust,
+    /// Every sample adjusted: they are being sorted by lightness (`KMeans::sorting`).
     Sort,
     /// The samples sorted: the first centres are to be placed.
     Place,
     /// The centres are placed: the iterations may run.
     Done,
-}
-
-/// A pixel of a set of frames: the frame, then the pixel in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Place {
-    frame: usize,
-    pixel: usize,
-}
-
-impl Place {
-    const START: Self = Self { frame: 0, pixel: 0 };
 }
 
 /// The iteration under way: what the samples read so far added to each centre.
@@ -324,21 +308,24 @@ struct Pass {
     next: usize,
 }
 
-/// The k-means in OKLab of the colours of some pictures, a few pixels or samples at a time.
+/// The k-means in OKLab of the colours of some pictures, a few samples at a time.
 ///
-/// The samples are the covered pixels of every frame, in the order frame, row, column, one in
-/// `ceil(covered / 65 536)`. The centres start at the samples of ranks `floor((j + 1/2) * len /
-/// n)` once the samples are sorted by lightness, a stable sort. A centre that no sample joins
-/// keeps its place.
+/// The samples are the pixels kept for the colours (`pick::Picker`: the covered pixels of every
+/// frame, in the order frame, row, column, one in `ceil(covered / 65 536)`), adjusted with the
+/// image settings. The centres start at the samples of ranks `floor((j + 1/2) * len / n)` once
+/// the samples are sorted by lightness, a stable sort. A centre that no sample joins keeps its
+/// place.
 ///
 /// WHY: the first centres are spread over the lightness of the picture by a fixed rule, so there
 /// is no random start to seed; and a clustering that takes steps lets the engine give the thread
-/// back between two of them. A step may stop between any two pixels or samples, or two pieces
-/// of the sort (`Sorting`): the counts and the sums are kept in the order they were taken, so
-/// the result does not depend on where the steps fell. The frames are not kept: every call is
+/// back between two of them. A step may stop between any two samples, or two pieces of the sort
+/// (`Sorting`): the counts and the sums are kept in the order they were taken, so the result
+/// does not depend on where the steps fell. The kept pixels are not held here: every call is
 /// handed them, the same each time.
 pub(crate) struct KMeans {
     n: u8,
+    /// The image settings the kept pixels are adjusted with.
+    image: ImageSettings,
     reading: Reading,
     samples: Vec<[f32; 3]>,
     /// The sort of the samples by lightness, while it is under way or waits to place the
@@ -354,15 +341,13 @@ pub(crate) struct KMeans {
 }
 
 impl KMeans {
-    /// The clustering of the covered pixels of some frames into at most `n` groups, before any
-    /// pixel is read.
-    pub fn start(n: u8) -> Self {
+    /// The clustering into at most `n` groups of the pixels kept for the colours, adjusted with
+    /// `image`, before any of them is read.
+    pub fn start(n: u8, image: ImageSettings) -> Self {
         Self {
             n,
-            reading: Reading::Count {
-                at: Place::START,
-                total: 0,
-            },
+            image,
+            reading: Reading::Adjust,
             samples: Vec::new(),
             sorting: None,
             centres: Vec::new(),
@@ -377,15 +362,17 @@ impl KMeans {
     /// placed, before any iteration.
     #[cfg(test)]
     pub fn new(frames: &[&Adjusted], n: u8) -> Self {
-        let mut kmeans = Self::start(n);
-        kmeans.read(frames, &mut Budget::unlimited());
+        let mut budget = Budget::unlimited();
+        let picks = pick_all(frames, &mut budget);
+        let mut kmeans = Self::start(n, ImageSettings::neutral());
+        kmeans.read(&picks, &mut budget);
         kmeans
     }
 
-    /// Reads `frames` (the same at every call) and iterates while `budget` allows; `true` once
+    /// Reads `picks` (the same at every call) and iterates while `budget` allows; `true` once
     /// the clustering is done.
-    pub fn run(&mut self, frames: &[&Adjusted], budget: &mut Budget) -> bool {
-        if !self.read(frames, budget) {
+    pub fn run(&mut self, picks: &[Pick], budget: &mut Budget) -> bool {
+        if !self.read(picks, budget) {
             return false;
         }
         while !self.is_done() {
@@ -396,45 +383,21 @@ impl KMeans {
         true
     }
 
-    /// Reads `frames` and places the first centres while `budget` allows; `true` once they are
-    /// placed.
-    fn read(&mut self, frames: &[&Adjusted], budget: &mut Budget) -> bool {
+    /// Adjusts `picks` into the samples and places the first centres while `budget` allows;
+    /// `true` once they are placed.
+    fn read(&mut self, picks: &[Pick], budget: &mut Budget) -> bool {
         loop {
-            let reading = self.reading;
-            match reading {
-                Reading::Count { mut at, mut total } => {
-                    while let Some(alpha) = alpha_at(frames, &mut at) {
-                        if !budget.take(READ_CENTI) {
-                            self.reading = Reading::Count { at, total };
-                            return false;
-                        }
-                        total += usize::from(alpha >= COVERED);
-                        at.pixel += 1;
+            match self.reading {
+                Reading::Adjust => {
+                    if self.samples.capacity() == 0 {
+                        self.samples = Vec::with_capacity(picks.len());
                     }
-                    self.samples = Vec::with_capacity(total.min(KMEANS_SAMPLES));
-                    self.reading = Reading::Take {
-                        stride: total.div_ceil(KMEANS_SAMPLES).max(1),
-                        at: Place::START,
-                        seen: 0,
-                    };
-                }
-                Reading::Take {
-                    stride,
-                    mut at,
-                    mut seen,
-                } => {
-                    while let Some(alpha) = alpha_at(frames, &mut at) {
-                        if !budget.take(READ_CENTI) {
-                            self.reading = Reading::Take { stride, at, seen };
+                    let price = self.image.lightness_centi();
+                    while let Some(pick) = picks.get(self.samples.len()) {
+                        if !budget.take(price) {
                             return false;
                         }
-                        if alpha >= COVERED {
-                            if seen.is_multiple_of(stride) {
-                                self.samples.push(frames[at.frame].lab[at.pixel]);
-                            }
-                            seen += 1;
-                        }
-                        at.pixel += 1;
+                        self.samples.push(pick.adjusted(&self.image));
                     }
                     self.sorting = Some(Sorting::new(self.samples.len()));
                     self.reading = Reading::Sort;
@@ -558,23 +521,18 @@ impl KMeans {
         true
     }
 
-    /// What is left of the clustering of `frames` frames of `frame_pixels` pixels each, in
-    /// centi, counting every iteration that may still come: an estimate, for the progress of
-    /// the engine.
-    pub fn left_centi(&self, frame_pixels: usize, frames: usize) -> u64 {
-        let pixels = frame_pixels as u64 * frames as u64;
-        let read =
-            |at: Place| (at.frame as u64 * frame_pixels as u64 + at.pixel as u64).min(pixels);
-        let (reading, samples) = match self.reading {
-            // Every pixel may be covered, up to the most the clustering takes.
-            Reading::Count { at, .. } => (2 * pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
-            Reading::Take { at, .. } => (pixels - read(at), pixels.min(KMEANS_SAMPLES as u64)),
+    /// What is left of the clustering of `picks` kept pixels, in centi, counting every
+    /// iteration that may still come: an estimate, for the progress of the engine.
+    pub fn left_centi(&self, picks: usize) -> u64 {
+        let (adjusting, samples) = match self.reading {
+            Reading::Adjust => (
+                picks.saturating_sub(self.samples.len()) as u64 * self.image.lightness_centi(),
+                picks as u64,
+            ),
             Reading::Sort | Reading::Place | Reading::Done => (0, self.samples.len() as u64),
         };
         let placing = match self.reading {
-            Reading::Count { .. } | Reading::Take { .. } => {
-                sort_left_centi(samples as usize, 0, 0) + PHASE_CENTI
-            }
+            Reading::Adjust => sort_left_centi(samples as usize, 0, 0) + PHASE_CENTI,
             Reading::Sort => self.sorting.as_ref().map_or(0, Sorting::left_centi) + PHASE_CENTI,
             Reading::Place => PHASE_CENTI,
             Reading::Done => 0,
@@ -590,7 +548,7 @@ impl KMeans {
             usize::from(self.n)
         };
         let per_iteration = samples * (SAMPLE_CENTI + centres as u64 * CENTRE_CENTI) + PHASE_CENTI;
-        reading * READ_CENTI + placing + iterations * per_iteration + self.colours_centi()
+        adjusting + placing + iterations * per_iteration + self.colours_centi()
     }
 
     /// The colours the centres stand for, as they are now: each in sRGB, the first of two equal
@@ -620,21 +578,6 @@ impl KMeans {
     /// What `colours` costs, in centi.
     pub fn colours_centi(&self) -> u64 {
         PHASE_CENTI + u64::from(self.n) * PHASE_CENTI
-    }
-}
-
-/// The coverage of the pixel at `at`, moved on to the next frame first when it is past the end
-/// of its frame; `None` past the last frame.
-fn alpha_at(frames: &[&Adjusted], at: &mut Place) -> Option<f32> {
-    loop {
-        let frame = frames.get(at.frame)?;
-        if let Some(&alpha) = frame.alpha.get(at.pixel) {
-            return Some(alpha);
-        }
-        *at = Place {
-            frame: at.frame + 1,
-            pixel: 0,
-        };
     }
 }
 
@@ -783,6 +726,7 @@ fn oklab_of(colour: Rgb) -> [f32; 3] {
 mod tests {
     use super::*;
     use crate::adjust::adjust;
+    use crate::pick::{COVERED, KMEANS_SAMPLES, Picker, READ_CENTI};
     use crate::sample::{Area, Source, sample};
     use crate::settings::Settings;
     use crate::testing::Lcg;
@@ -1240,22 +1184,32 @@ mod tests {
         let frames = [noise(1500, 5), faint, noise(900, 6)];
         let refs: Vec<&Adjusted> = frames.iter().collect();
         for n in [2, 16] {
-            let mut kmeans = KMeans::start(n);
+            // The pixels kept, read a few at a time, one frame at a time.
+            let mut picker = Picker::new(refs.len());
             let mut steps = 0;
-            while !kmeans.run(&refs, &mut Budget::of_units(1)) {
+            while let Some(frame) = picker.frame() {
+                if !picker.run(refs[frame], &mut Budget::of_units(1)) {
+                    steps += 1;
+                }
+            }
+            assert!(steps > 2 * 3100 / 7, "the pixels came a few at a time");
+            let picks = picker.finish();
+            // Clustered a few samples at a time.
+            let mut kmeans = KMeans::start(n, ImageSettings::neutral());
+            let mut steps = 0;
+            while !kmeans.run(&picks, &mut Budget::of_units(1)) {
                 steps += 1;
             }
-            assert!(
-                steps > 2 * 3100 / 7,
-                "the pixels and samples came a few at a time"
-            );
+            assert!(steps > picks.len() / 10, "the samples came a few at a time");
             assert_eq!(kmeans.colours(), Colours::from_image(&refs, n));
             // What is left of a clustering that is done is the making of its colours.
-            assert_eq!(kmeans.left_centi(3100, 1), kmeans.colours_centi());
+            assert_eq!(kmeans.left_centi(picks.len()), kmeans.colours_centi());
         }
-        // Before anything is read, every pixel is to be read twice and every iteration to come.
-        let fresh = KMeans::start(16);
-        assert!(fresh.left_centi(1000, 3) > 2 * 3000 * READ_CENTI);
+        // Before anything is read, every pixel is to be read twice.
+        assert_eq!(Picker::new(3).left_centi(1000, 0), 2 * 3000 * READ_CENTI);
+        // Before any sample is adjusted, every iteration is to come.
+        let fresh = KMeans::start(16, ImageSettings::neutral());
+        assert!(fresh.left_centi(3000) > 12 * 3000 * SAMPLE_CENTI);
     }
 
     #[test]
