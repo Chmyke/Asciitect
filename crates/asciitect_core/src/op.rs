@@ -5,7 +5,7 @@ use std::fmt;
 
 pub use crate::dirty::Dirty;
 
-use crate::{Cell, CellRect, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
+use crate::{Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
 
 /// A new value for the cell at column `x`, row `y` of a cel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +60,11 @@ pub enum Op {
         /// One grid of `cols` by `rows` per layer and frame, in `Document::cels` order.
         cels: Vec<Grid>,
     },
+    /// Gives the cells another shape, native or square. Only the pixel size of a cell changes;
+    /// the cells themselves stay as they are.
+    SetCellShape {
+        shape: CellShape,
+    },
 }
 
 impl Op {
@@ -70,7 +75,7 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
-            Self::SetPaletteColor { .. } => 0,
+            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } => 0,
             Self::SetGlyphPixels {
                 changes, footprint, ..
             } => {
@@ -279,6 +284,15 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                     rows: old_rows,
                     cels: old,
                 },
+                dirty: if same { Dirty::None } else { Dirty::All },
+            })
+        }
+        Op::SetCellShape { shape } => {
+            let previous = doc.set_cell_shape(shape);
+            let same = previous == shape;
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::SetCellShape { shape: previous },
                 dirty: if same { Dirty::None } else { Dirty::All },
             })
         }
@@ -701,6 +715,36 @@ mod tests {
         assert_eq!(applied.dirty, Dirty::All);
         apply(&mut doc, &applied.inverse).unwrap();
         assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn a_new_cell_shape_dirties_everything_and_is_reversible() {
+        let mut doc = doc();
+        let original = doc.clone();
+        let square = Op::SetCellShape {
+            shape: CellShape::Square,
+        };
+        assert_eq!(square.retained_bytes(), 0);
+        let applied = apply(&mut doc, &square).unwrap();
+        assert_eq!(doc.cell_shape(), CellShape::Square);
+        assert!(applied.changed);
+        assert_eq!(applied.dirty, Dirty::All);
+        apply(&mut doc, &applied.inverse).unwrap();
+        assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn the_cell_shape_it_already_has_changes_nothing() {
+        let mut doc = doc();
+        let applied = apply(
+            &mut doc,
+            &Op::SetCellShape {
+                shape: CellShape::Native,
+            },
+        )
+        .unwrap();
+        assert!(!applied.changed);
+        assert_eq!(applied.dirty, Dirty::None);
     }
 
     #[test]

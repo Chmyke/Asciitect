@@ -6,6 +6,7 @@ mod selection;
 mod text;
 
 pub use colors::Well;
+pub use selection::PasteNotice;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -272,6 +273,7 @@ pub struct Session {
     /// person only while all three are still the same.
     refused: Option<RefusedAt>,
     palette_edit: Option<colors::PaletteEdit>,
+    trial: Option<fonts::FontTrial>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
     in_step: bool,
@@ -280,6 +282,10 @@ pub struct Session {
     selection: Option<CellRect>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
+    /// Counts the changes of the floating content, for views that keep a picture of it.
+    floating_revision: u64,
+    /// What the last paste of a text lost or left undrawn, while it matters.
+    paste_notice: Option<PasteNotice>,
     text_cursor: Option<TextCursor>,
     revision: u64,
     external_epoch: u64,
@@ -336,6 +342,7 @@ impl Session {
             cell_budget: MAX_CELLS,
             refused: None,
             palette_edit: None,
+            trial: None,
             gesture: None,
             in_step: false,
             layer: 0,
@@ -343,6 +350,8 @@ impl Session {
             selection: None,
             clipboard: None,
             floating: None,
+            floating_revision: 0,
+            paste_notice: None,
             text_cursor: None,
             revision: 0,
             external_epoch: 0,
@@ -446,6 +455,10 @@ impl Session {
                 self.right_tool
             }
         };
+        // A paste that drew nothing is explained until the next gesture.
+        if self.paste_notice == Some(PasteNotice::Nothing) {
+            self.paste_notice = None;
+        }
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
@@ -752,9 +765,10 @@ impl Session {
         !self.palette_edit_changed() && self.history.can_redo()
     }
 
-    /// Reverts the last edit; while pasted cells float or a selection is being dragged, only
-    /// discards that instead.
+    /// Reverts the last edit and brings back the selection rectangle the step noted before it;
+    /// while pasted cells float or a selection is being dragged, only discards that instead.
     pub fn undo(&mut self) {
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -763,6 +777,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.undo_spot();
+        let selection = self.history.undo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
@@ -771,16 +786,18 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
-    /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
-    /// only discards that instead. While a palette color is adjusted away from its original,
-    /// does nothing: keeping the color would be a new step, which leaves nothing to redo
-    /// (see `can_redo`).
+    /// Reapplies the last undone edit and brings back the selection rectangle the step noted after
+    /// it; while pasted cells float or a selection is being dragged, only discards that instead.
+    /// While a palette color is adjusted away from its original, does nothing: keeping the color
+    /// would be a new step, which leaves nothing to redo (see `can_redo`).
     pub fn redo(&mut self) {
         if self.palette_edit_changed() {
             return;
         }
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -789,6 +806,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.redo_spot();
+        let selection = self.history.redo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
@@ -797,6 +815,7 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
     /// Shows where an undo or redo wrote: its layer and frame, or the frame whose duration
@@ -811,6 +830,14 @@ impl Session {
                 self.set_frame(frame);
             }
             None => {}
+        }
+    }
+
+    /// Brings back the selection a step noted, after `go_to` has shown its layer and frame;
+    /// a step that noted none leaves the selection as it is.
+    fn restore_selection(&mut self, selection: Option<Option<CellRect>>) {
+        if let Some(selection) = selection {
+            self.selection = selection;
         }
     }
 
@@ -944,6 +971,8 @@ impl Session {
 
     /// Applies an edit into the undo step that is open, if any.
     fn record(&mut self, op: Op) {
+        // An edit is recorded over the drawing's own font, never over one being tried.
+        self.cancel_font_trial();
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             self.changed(dirty, previous);
@@ -1663,6 +1692,29 @@ mod tests {
         s.type_char('A');
         assert_eq!(glyph_at(&s, 0, 0), Some(35));
         assert_eq!(painted(&s), 1);
+    }
+
+    #[test]
+    fn a_paste_refused_on_a_locked_layer_leaves_a_floating_paste_and_its_notice_alone() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        select(&mut s, (0, 0), (0, 0));
+        s.copy();
+        s.paste_system_text("#é", 2, 2);
+        let lost = Some(PasteNotice::Lost {
+            missing: 1,
+            cut: false,
+        });
+        assert_eq!(s.paste_notice(), lost);
+        // The public commands end a floating paste when they lock a layer, so lock it from inside.
+        s.doc.layer_mut(0).unwrap().locked = true;
+        let (outline, revision) = (s.selection_outline(), s.floating_revision());
+        s.paste_system_text("#", 3, 3);
+        s.paste(3, 3);
+        assert!(s.has_floating_selection());
+        assert_eq!(s.selection_outline(), outline);
+        assert_eq!(s.floating_revision(), revision);
+        assert_eq!(s.paste_notice(), lost);
     }
 
     #[test]

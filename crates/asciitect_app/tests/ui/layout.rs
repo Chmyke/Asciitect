@@ -50,12 +50,15 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
     for tool in TOOLS {
         window.state_mut().perform(tool);
         window.run();
-        let grid = window.get_by_role_and_label(Role::Button, "Grid").rect();
+        // The tallest buttons of the strip are the four turns, 32 points high.
+        let turn = window
+            .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
+            .rect();
         let canvas = window.get_by_label("Canvas").rect();
         assert!(
-            canvas.top() - grid.bottom() < grid.height(),
+            canvas.top() - turn.bottom() < turn.height(),
             "{tool:?}: {} px between the bar and the canvas",
-            canvas.top() - grid.bottom()
+            canvas.top() - turn.bottom()
         );
     }
 }

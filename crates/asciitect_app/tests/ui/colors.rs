@@ -15,7 +15,7 @@ use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 

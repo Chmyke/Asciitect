@@ -226,7 +226,7 @@ fn a_large_png_shows_its_progress_and_can_be_cancelled() {
     window.step();
     assert!(matches!(window.state().dialog, Some(Dialog::Working(_))));
     window.get_by_label("Exporting PNG");
-    window.get_by_role_and_label(Role::Button, "Cancel").click();
+    live_button(&window, "Cancel").click();
     window.run();
     assert!(window.state().dialog.is_none());
     assert!(browser.downloads.borrow().is_empty(), "nothing downloaded");

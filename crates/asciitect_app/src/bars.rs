@@ -1,6 +1,6 @@
 //! The bar above the canvas and the status line below it.
 
-use asciitect_core::{Channel, FillMode, Mask, Tool};
+use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, PasteNotice, Tool};
 use eframe::egui::{self, Ui};
 
 use crate::editor::Editor;
@@ -28,6 +28,30 @@ pub const WRITES_COLOR_AND_BACKGROUND: &str = "Writes: Color and Background";
 pub const FILL_EVERYWHERE_IN_FRAME: &str = "Fill: everywhere in this frame";
 /// Reminder that a fill replaces every matching cell of every frame of the layer.
 pub const FILL_EVERYWHERE_IN_EVERY_FRAME: &str = "Fill: everywhere in every frame";
+
+/// What the status bar says when a pasted text had nothing to draw.
+const NOTHING_TO_PASTE: &str = "Nothing to paste from this text";
+
+/// What the status bar says about a pasted text: the characters the font lacks, which became
+/// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
+/// draw. Empty when nothing was lost, and then the status bar shows no line.
+pub fn paste_notice_text(notice: PasteNotice) -> String {
+    match notice {
+        PasteNotice::Nothing => NOTHING_TO_PASTE.to_owned(),
+        PasteNotice::Lost { missing, cut } => {
+            let mut parts = Vec::new();
+            if missing == 1 {
+                parts.push("1 character not in the font: left empty".to_owned());
+            } else if missing > 1 {
+                parts.push(format!("{missing} characters not in the font: left empty"));
+            }
+            if cut {
+                parts.push(format!("Cut to {MAX_CANVAS} × {MAX_CANVAS}"));
+            }
+            parts.join(" · ")
+        }
+    }
+}
 
 /// The reminders the status bar shows while a setting that the color column may hide changes
 /// what the tools do: a mask that is not all on, then a fill that reaches beyond the cells
@@ -164,6 +188,11 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
             ui.separator();
             ui.weak(ERASES_NOTHING);
         }
+        let pasted = session.paste_notice().map(paste_notice_text);
+        if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
+            ui.separator();
+            ui.weak(pasted);
+        }
         if let Some(notice) = notice {
             ui.separator();
             ui.colored_label(theme::RED, notice);
@@ -284,5 +313,51 @@ mod tests {
             ),
             ["Writes: Glyph only", "Fill: everywhere in this frame"]
         );
+    }
+
+    #[test]
+    fn the_paste_notice_says_what_was_lost() {
+        for (notice, text) in [
+            (
+                PasteNotice::Lost {
+                    missing: 1,
+                    cut: false,
+                },
+                "1 character not in the font: left empty",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 3,
+                    cut: false,
+                },
+                "3 characters not in the font: left empty",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 0,
+                    cut: true,
+                },
+                "Cut to 1024 × 1024",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 2,
+                    cut: true,
+                },
+                "2 characters not in the font: left empty · Cut to 1024 × 1024",
+            ),
+            (PasteNotice::Nothing, "Nothing to paste from this text"),
+        ] {
+            assert_eq!(paste_notice_text(notice), text, "{notice:?}");
+        }
+    }
+
+    #[test]
+    fn a_notice_that_lost_nothing_has_no_text_for_the_status_bar_to_show() {
+        let nothing_lost = PasteNotice::Lost {
+            missing: 0,
+            cut: false,
+        };
+        assert_eq!(paste_notice_text(nothing_lost), "");
     }
 }

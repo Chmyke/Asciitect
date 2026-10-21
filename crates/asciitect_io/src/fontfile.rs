@@ -14,7 +14,7 @@ pub fn write_font_file(font: &Font) -> String {
 pub fn read_font_file(text: &str) -> Result<Font, FormatError> {
     let index = LineIndex::new(text);
     let mut lines = Lines::at(text, &index, 0);
-    header(&mut lines, "asciifont", "font")?;
+    header(&mut lines, "asciifont", "font", 1)?;
     let font = read_font(&mut lines)?;
     lines.expect_end()?;
     Ok(font)

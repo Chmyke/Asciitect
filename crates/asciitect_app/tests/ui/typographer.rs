@@ -1,4 +1,5 @@
 use crate::common::*;
+use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -94,7 +95,7 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
         copied_bits
     );
     let mut window = window_of(app);
-    window.get_by_label("Cancel · Esc").click();
+    window.get_by_label("Cancel").click();
     window.run();
     assert_eq!(window.state().editor.session.doc(), &before);
     assert_eq!(window.state().editor.session.state_id(), saved);
@@ -181,10 +182,11 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     window.get_by_label("Open font…").click();
     window.run();
     assert_eq!(
-        window.state().editor.session.doc(),
-        &before,
-        "opening only previews"
+        window.state().editor.session.committed_snapshot(),
+        before,
+        "opening shows the font on the drawing and keeps nothing"
     );
+    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     window.get_by_label("Apply font").click();
     window.run();
     assert_eq!(window.state().editor.session.doc().cels(), before.cels());
@@ -348,7 +350,7 @@ fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
         .import("Abel".into(), abel());
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
-    window.get_by_label("Cancel").click();
+    live_button(&window, "Cancel").click();
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(window.query_by_label("Apply font").is_none());
@@ -383,6 +385,56 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
             .is_disabled(),
         "the converted font can be applied"
     );
+}
+
+#[test]
+fn a_built_in_font_chosen_in_the_list_gives_the_drawing_its_cells() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Spleen 12×24")
+        .click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Apply font")
+        .click();
+    window.run();
+    assert!(
+        window.query_by_label("Apply font").is_none(),
+        "the panel closed"
+    );
+    let font = &window.state().editor.session.doc().font;
+    assert_eq!((font.cell_w(), font.cell_h()), (12, 24));
+}
+
+/// The panel lies over the left of the window: the whole drawing is shown beside it, and stays
+/// beside it as the fonts tried change the size of its cells.
+#[test]
+fn the_whole_drawing_is_shown_beside_the_font_panel() {
+    let mut window = window();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    let (cols, rows) = {
+        let doc = window.state().editor.session.doc();
+        (doc.cols() as i32, doc.rows() as i32)
+    };
+    for font in ["Font8x8", "Spleen 12×24", "Fixed 5×8"] {
+        window.get_by_role_and_label(Role::Button, font).click();
+        window.run();
+        let edge = window.state().editor.overlay_right.unwrap();
+        let canvas = window.get_by_label("Canvas").rect();
+        let first = cell_rect(&window, 0, 0);
+        let last = cell_rect(&window, cols - 1, rows - 1);
+        assert!(
+            first.left() >= edge,
+            "{font}: {first:?} under the panel ending at {edge}"
+        );
+        assert!(
+            last.right() <= canvas.right() && last.bottom() <= canvas.bottom(),
+            "{font}"
+        );
+    }
 }
 
 #[test]
@@ -432,14 +484,16 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     let mut window = converting(1);
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
-    let builtin = asciitect_io::builtin_fonts().remove(0);
-    assert_ne!(describe(&builtin.1), "248 glyphs · 8 × 16 pixels");
-    window.get_by_label(builtin.0).click();
+    let builtin = &asciitect_io::builtin_fonts()[0];
+    assert_ne!(describe(&builtin.font), "248 glyphs · 8 × 16 pixels");
+    window
+        .get_by_role_and_label(Role::Button, builtin.name)
+        .click();
     // Far more frames than the conversion needed, had it been kept.
     window.run_steps(needed + 20);
     assert!(window.query_by_label("Converting font…").is_none());
     assert!(
-        window.query_by_label(&describe(&builtin.1)).is_some(),
+        window.query_by_label(&describe(&builtin.font)).is_some(),
         "the built-in font is still the one shown"
     );
     assert!(
@@ -666,7 +720,7 @@ fn a_new_glyph_cannot_take_a_character_the_font_has_and_cancel_adds_nothing() {
             .accesskit_node()
             .is_disabled()
     );
-    window.get_by_label("Cancel").click();
+    live_button(&window, "Cancel").click();
     window.run();
     assert!(window.query_by_label("Create glyph").is_none(), "closed");
     assert_eq!(

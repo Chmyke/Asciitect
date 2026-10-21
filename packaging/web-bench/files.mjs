@@ -48,12 +48,15 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** The test projects (tracked by git) and the outline font the exports are compared on. */
 export const SAMPLE = join(REPO, 'packaging', 'sample.asciitect');
 export const ANIMATION = join(REPO, 'packaging', 'web-bench', 'animation.asciitect');
+// A drawing with square cells (format 2) and an 8 x 16 font. The test bench_fixtures.rs in
+// asciitect_io checks that it is exactly what the program writes.
+export const SQUARE = join(REPO, 'packaging', 'web-bench', 'square.asciitect');
 export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel-Regular.ttf');
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** Fonts of the built-in library: the Open font button comes right after them. */
-const BUILT_IN_FONTS = 2;
+/** The number of fonts builtin_fonts() lists (crates/asciitect_io/src/builtin.rs): change it with that list. The Open font button comes right after them and the row of the drawing's own font. */
+const BUILT_IN_FONTS = 10;
 /** Whether a chooser's `accept` list offers every font the one Open font button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 
@@ -69,12 +72,12 @@ const WINDOWS = {
   save: { Download: start(1), Cancel: end(0) },
   // The question asked before a modified drawing is replaced. Stops: Save changes, Discard changes, Cancel.
   unsaved: { 'Save changes': start(0), 'Discard changes': start(1), Cancel: end(0) },
-  // Stops: the built-in fonts, Open font (greyed, hence skipped, while a font is read or converted),
-  // (the settings of an import), Export, Apply font, Cancel. Export is counted from the start: it is
-  // pressed only in a window that shows no import settings.
+  // Stops: the row of the drawing's own font, the built-in fonts, Open font (greyed, hence skipped,
+  // while a font is read or converted), (the settings of an import), Export, Apply font, Cancel.
+  // Export is counted from the start: it is pressed only in a window that shows no import settings.
   fonts: {
-    'Open font': start(BUILT_IN_FONTS),
-    'Export .asciifont': start(BUILT_IN_FONTS + 1),
+    'Open font': start(BUILT_IN_FONTS + 1),
+    'Export .asciifont': start(BUILT_IN_FONTS + 2),
     'Apply font': end(1),
     Cancel: end(0),
   },
@@ -538,6 +541,33 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
+  await fileScenario('a drawing with square cells is saved again byte for byte, its PNG export is that of asciitect-cli', {}, async (page) => {
+    const { b } = page;
+    const { title } = await opened(page, SQUARE, 'square');
+    check('square is shown under its name, without a star', title === 'square \u2014 Asciitect', title);
+    await ctrl(b, 's');
+    await enter(b);
+    identical('square saved again is the same file, byte for byte', await page.download('square.asciitect'), SQUARE);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const dialog = await still(b);
+    check('Ctrl+E opens the export window (the picture changes)', apart(dialog, plain));
+    const focus = focusIn(page, WINDOWS.export);
+    // The window opens on PNG at scale 4, the defaults of asciitect-cli render.
+    await focus.press('Export');
+    const png = await page.download('square.png');
+    check('Export downloads square.png', !!png, JSON.stringify(page.downloads));
+    if (png) {
+      const ref = page.path('reference.png');
+      ran('asciitect-cli render ran', run('render', SQUARE, ref, '--frame', '0', '--scale', '4'));
+      identical('the PNG is identical to asciitect-cli render --frame 0 --scale 4', png, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    check('neither the save nor the export left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
+    silent(b);
+  });
+
   await fileScenario('a drawing of three frames is saved again byte for byte, its GIF export is that of asciitect-cli', {}, async (page) => {
     const { b } = page;
     const { title } = await opened(page, ANIMATION, 'animation');
@@ -783,6 +813,43 @@ export async function fileScenarios(kit) {
     check('the download is called exactly castle.asciitect', !!file && page.started.length === 1 && page.started[0] === 'castle.asciitect', JSON.stringify(page.started));
     check('the title is castle, without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
     if (file) ran('asciitect-cli check accepts the downloaded file', run('check', file));
+    silent(b);
+  });
+
+  // A text that comes from another program reaches the page as a "paste" event on the document, which
+  // eframe turns into the paste of the program. The bench sends that event itself, with the text in a
+  // DataTransfer: Ctrl+V would make a headless Edge read (and a Ctrl+C write) the real clipboard of
+  // Windows, which press() refuses. The text is two lines of signs that change under a flip.
+  await fileScenario('a text pasted from elsewhere is laid, flipped with Shift+H and saved as drawn', {}, async (page) => {
+    const { b } = page;
+    await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
+    await sleep(300);
+    const before = await still(b);
+    await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '/(\\r\\n[_');
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true; })()`);
+    await sleep(500);
+    check('the pasted text floats above the drawing (the picture changes)', apart(await still(b), before));
+    await enter(b); // lays the paste
+    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    await ctrl(b, 'a');
+    await press(b, 'H', 'KeyH', 72, 8); // Shift+H: flips the selection, here the whole canvas
+    await sleep(500);
+    await ctrl(b, 's');
+    await enter(b);
+    const file = await page.download('Untitled.asciitect');
+    check('Ctrl+S then Enter downloads Untitled.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('pasted.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      // The export keeps the spaces before a line (they place the drawing) and drops those after it.
+      const lines = readFileSync(out, 'utf8').split(/\r?\n/).filter((line) => line.trim() !== '');
+      check('the drawing is exactly the two flipped lines: ")\\" over "_]"', JSON.stringify(lines.map((line) => line.trim())) === JSON.stringify([')\\', '_]']), JSON.stringify(lines));
+      const indent = (line) => line.length - line.trimStart().length;
+      // Ctrl+A made the canvas the selection, so the flip moved the two-column block to the right edge:
+      // both lines are indented, and by the same amount. An indent of 0 would prove nothing.
+      check('both lines moved to the same indent (Ctrl+A flipped the whole canvas, not a line of it)', lines.length === 2 && indent(lines[0]) > 0 && indent(lines[0]) === indent(lines[1]), JSON.stringify(lines));
+    }
     silent(b);
   });
 }

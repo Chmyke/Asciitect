@@ -1,24 +1,11 @@
 //! View-only helpers: transparent ground, cell grid and the actual brush gesture.
 
-use asciitect_core::{GlyphId, Rgb, Session, Tool};
+use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
 use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
-
-pub fn tool_name(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Pencil => "Pencil",
-        Tool::Eraser => "Eraser",
-        Tool::Line => "Line",
-        Tool::Rect => "Rectangle",
-        Tool::Fill => "Fill",
-        Tool::Picker => "Picker",
-        Tool::Select => "Selection",
-        Tool::Text => "Text",
-    }
-}
 
 pub fn checkerboard(painter: &Painter, rect: Rect) {
     const STEP: f32 = 8.0;
@@ -63,6 +50,16 @@ fn color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.r, rgb.g, rgb.b)
 }
 
+/// Where the glyph goes in `cell`, a cell as the canvas draws it: the box the renderer gives a
+/// glyph in a cell of `geometry`, at the scale of the screen. A square cell holds its glyph
+/// in the middle, a native cell is the glyph.
+pub fn glyph_box(cell: Rect, geometry: CellGeometry) -> Rect {
+    let scale = cell.width() / geometry.cell_w as f32;
+    let offset = vec2(geometry.glyph_x as f32, geometry.glyph_y as f32) * scale;
+    let size = vec2(geometry.glyph_w as f32, geometry.glyph_h as f32) * scale;
+    Rect::from_min_size(cell.min + offset, size)
+}
+
 /// The tool whose result the preview shows: the one of the gesture in progress, which may be
 /// the right button's, or else the active tool.
 fn preview_tool(session: &Session) -> Tool {
@@ -81,6 +78,7 @@ pub fn gesture(
 ) {
     let session = &editor.session;
     let doc = session.doc();
+    let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
     let tool = preview_tool(session);
     let mut points = session.preview();
     if points.is_empty()
@@ -107,13 +105,15 @@ pub fn gesture(
             painter.rect_filled(rect, 0.0, color(rgb));
         }
         if let Some((id, rgb)) = ink {
-            glyphs::paint_glyph(ui, sheet, &doc.font, id, rect, color(rgb));
+            let place = glyph_box(rect, geometry);
+            glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
         }
     }
-    selection(ui, painter, image, editor, sheet, transparency);
+    selection(ui, painter, image, editor, sheet, transparency, geometry);
 }
 
-/// Only sample visible cells: moving even a full canvas never rebuilds a full preview.
+/// Only sample visible cells: moving even a full canvas never rebuilds a full preview. Its cells
+/// are as `geometry` has them.
 fn selection(
     ui: &Ui,
     painter: &Painter,
@@ -121,6 +121,7 @@ fn selection(
     editor: &Editor,
     sheet: &mut GlyphSheet,
     transparency: bool,
+    geometry: CellGeometry,
 ) {
     let session = &editor.session;
     if !session.has_floating_selection() {
@@ -171,7 +172,7 @@ fn selection(
                     sheet,
                     session.selection_preview_font(),
                     ink.glyph,
-                    rect,
+                    glyph_box(rect, geometry),
                     color(rgb),
                 );
             }
@@ -245,8 +246,146 @@ fn brush_composite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Button, Cell, Channel, ColorId, Document, Ink, Well};
+    use crate::test_fonts::tall_font;
+    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Turn, Well};
     use asciitect_io::default_font;
+    use eframe::egui;
+
+    #[test]
+    fn glyph_box_puts_the_glyph_where_the_render_does() {
+        let boxed = |cell: Rect, glyph_w, glyph_h, shape| {
+            glyph_box(cell, CellGeometry::new(glyph_w, glyph_h, shape))
+        };
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        // A square cell twice the size of the pixels: the glyph is centered across.
+        let square = rect(0.0, 0.0, 32.0, 32.0);
+        assert_eq!(
+            boxed(square, 8, 16, CellShape::Square),
+            rect(8.0, 0.0, 24.0, 32.0)
+        );
+        // The extra pixel of an odd margin goes to the right, as the render has it.
+        assert_eq!(
+            boxed(square, 7, 16, CellShape::Square),
+            rect(8.0, 0.0, 22.0, 32.0)
+        );
+        // A native cell is its glyph.
+        let native = rect(0.0, 0.0, 16.0, 32.0);
+        assert_eq!(boxed(native, 8, 16, CellShape::Native), native);
+        // The glyph of a wide font is centered down.
+        assert_eq!(
+            boxed(square, 16, 8, CellShape::Square),
+            rect(0.0, 8.0, 32.0, 24.0)
+        );
+        // The cell need not start at the origin.
+        let moved = rect(10.0, 20.0, 42.0, 52.0);
+        assert_eq!(
+            boxed(moved, 8, 16, CellShape::Square),
+            rect(18.0, 20.0, 34.0, 52.0)
+        );
+    }
+
+    /// The boxes in which `gesture` paints glyphs, for `editor` drawn at twice its size with its
+    /// top-left corner at (10, 10).
+    fn painted_glyph_boxes(editor: &Editor) -> Vec<Rect> {
+        let ctx = egui::Context::default();
+        let doc = editor.session.doc();
+        let (width, height) = crate::frame::display(doc, editor.shown_shape(), u32::MAX).size;
+        let image = Rect::from_min_size(pos2(10.0, 10.0), vec2(width as f32, height as f32) * 2.0);
+        let mut sheet = GlyphSheet::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            gesture(ui, &painter, image, editor, &mut sheet, false);
+        });
+        let boxes = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        boxes
+    }
+
+    /// A 6 x 4 drawing in `font` with cells of `shape`, the pointer over cell (1, 1).
+    fn hovering_over_a_cell(font: asciitect_core::Font, shape: CellShape) -> Editor {
+        let mut editor = Editor::new(Document::new(6, 4, font).unwrap());
+        editor.session.set_cell_shape(shape);
+        editor.hover = Some((1, 1));
+        editor
+    }
+
+    /// A font whose glyphs are 7 pixels wide and 16 high, one of them the `#` of the brush: in a
+    /// square cell they leave a margin of 9 pixels, which cannot be shared evenly.
+    fn odd_font() -> asciitect_core::Font {
+        let mut font = asciitect_core::Font::new(7, 16).unwrap();
+        font.insert(asciitect_core::GlyphId(1), Some('#'), vec![true; 7 * 16])
+            .unwrap();
+        font
+    }
+
+    #[test]
+    fn a_tool_preview_puts_the_glyph_where_the_render_does() {
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let tall = tall_font();
+        // Square cells of 16 pixels, drawn at twice their size: cell (1, 1) is at (42, 42).
+        let square = hovering_over_a_cell(tall.clone(), CellShape::Square);
+        assert_eq!(painted_glyph_boxes(&square), [rect(50.0, 42.0, 66.0, 74.0)]);
+        // Native cells are their glyph: cell (1, 1) is at (26, 42).
+        let native = hovering_over_a_cell(tall, CellShape::Native);
+        assert_eq!(painted_glyph_boxes(&native), [rect(26.0, 42.0, 42.0, 74.0)]);
+        // Of an odd margin, the pixel that is left goes to the right: 4 before the glyph, 5 after.
+        let odd = hovering_over_a_cell(odd_font(), CellShape::Square);
+        assert_eq!(painted_glyph_boxes(&odd), [rect(50.0, 42.0, 64.0, 74.0)]);
+    }
+
+    #[test]
+    fn a_floating_selection_puts_its_glyphs_where_the_render_does() {
+        let mut editor = Editor::new(Document::new(6, 4, odd_font()).unwrap());
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(0, 0);
+        editor.session.set_cell_shape(CellShape::Square);
+        editor.session.select_all();
+        editor.session.copy();
+        editor.session.paste(1, 1);
+        assert!(editor.session.has_floating_selection());
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        assert_eq!(painted_glyph_boxes(&editor), [rect(50.0, 42.0, 64.0, 74.0)]);
+    }
+
+    #[test]
+    fn turning_a_floating_paste_changes_what_is_painted() {
+        let mut editor = Editor::new(Document::new(4, 2, default_font()).unwrap());
+        let slash = editor.session.doc().font.by_char('/').unwrap();
+        editor.session.brush.glyph = Some(slash);
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(0, 0);
+        editor.session.tool = Tool::Select;
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(1, 0);
+        editor.session.copy();
+        editor.session.paste(0, 1);
+        assert!(editor.session.has_floating_selection());
+        let revision = editor.session.floating_revision();
+        let before = painted_glyph_boxes(&editor);
+        assert_eq!(before.len(), 1, "only the slash is painted: {before:?}");
+        editor.session.turn_selection(Turn::FlipHorizontal);
+        assert!(editor.session.floating_revision() > revision);
+        let after = painted_glyph_boxes(&editor);
+        assert_eq!(after.len(), 1, "still one glyph: {after:?}");
+        assert!(
+            after[0].min.x > before[0].min.x,
+            "the glyph moved to the right: {before:?} then {after:?}"
+        );
+        assert_eq!(
+            (after[0].min.y, after[0].max.y),
+            (before[0].min.y, before[0].max.y),
+            "and stayed on its row"
+        );
+    }
 
     #[test]
     fn a_transparent_shape_replaces_the_old_glyph_and_keeps_visible_lower_layers() {

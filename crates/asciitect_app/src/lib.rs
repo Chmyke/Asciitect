@@ -30,6 +30,8 @@ mod refusals;
 pub mod resize;
 pub mod shortcuts;
 pub mod startup;
+#[cfg(test)]
+mod test_fonts;
 pub mod theme;
 mod tools;
 pub mod view;

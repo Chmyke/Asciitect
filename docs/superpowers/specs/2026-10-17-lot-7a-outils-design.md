@@ -1,4 +1,4 @@
-# Lot 7 a — outils : découpage, morceau 5 (message d'échec) et morceau 1 (masques, clic droit, remplissage)
+# Lot 7 a — outils : découpage, morceau 5 (message d'échec), morceau 1 (masques, clic droit, remplissage), morceau 2 (cases carrées) et morceau 3 (retourner, pivoter, coller)
 
 Date : 2026-10-17. Décisions de Mickaël par questions à choix, dans la session de veille des
 reproches d'utilisateurs. Sources : `CLAUDE.md` points 7 a, 8 a et 9 c ;
@@ -6,8 +6,7 @@ reproches d'utilisateurs. Sources : `CLAUDE.md` points 7 a, 8 a et 9 c ;
 Painter) ; `reports/Reproches utilisateurs ASCII et pixel art.md` (les retours qui la
 soutiennent, identifiants `Rxxxx` de la base `reports/… base.xlsx`).
 
-Les morceaux 2, 3 et 4 seront cadrés plus tard, chacun dans sa propre section ajoutée à ce
-document.
+Le morceau 4 sera cadré plus tard, dans sa propre section ajoutée à ce document.
 
 ---
 
@@ -19,9 +18,9 @@ l'un après l'autre, comme le lot 5. Ordre choisi par Mickaël : **5 → 1 → 2
 | Morceau | Contenu | État |
 |---|---|---|
 | 5 | Message quand la fenêtre ne peut pas s'ouvrir, ou quand le programme plante | codé (section 2) |
-| 1 | Masques de canaux, outil du clic droit, remplissage enrichi | cadré ici (section 3) |
-| 2 | Pas carré (`CLAUDE.md` 8 a) | à cadrer |
-| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | à cadrer |
+| 1 | Masques de canaux, outil du clic droit, remplissage enrichi | codé (section 3) |
+| 2 | Pas carré (`CLAUDE.md` 8 a) | codé (section 4) |
+| 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | codé (section 5) |
 | 4 | Ellipse, rectangle plein, symétrie avec axe visible | à cadrer |
 
 La conversion d'image (`docs/superpowers/specs/2026-10-17-conversion-image-design.md`) dépend des
@@ -264,3 +263,704 @@ Maquette : `docs/maquettes/7a/maquette-7a.png` (source `index.html` à côté).
 - Le dessin exact du repère et des interrupteurs, dans le thème actuel, d'après la maquette.
 - Le nom des types et la façon de faire passer le bouton jusqu'à la session.
 - Le texte exact des infobulles et des lignes d'aide, dans le ton de l'existant.
+
+---
+
+## 4. Morceau 2 — cases carrées (pas carré)
+
+### 4.1 Intention
+
+Une case a aujourd'hui la forme de la police. Avec une police 8 × 16, chaque case est deux fois
+plus haute que large : un rond tracé en cases sort ovale, une diagonale à 45° en cases monte à
+63°. Le dessin en blocs, façon pixel art, en souffre ; la future conversion d'image aussi, qui
+découpe l'image selon le pas du dessin (`CLAUDE.md` 8 b).
+
+Le pas carré rend chaque case carrée **sans toucher à la police** : la lettre garde sa taille,
+elle est centrée, et le fond de la case remplit l'espace ajouté.
+
+### 4.2 Décisions de Mickaël
+
+`CLAUDE.md` 8 a (2026-10-17, questions à choix) :
+1. C'est un **réglage du dessin, enregistré dans le fichier** : « natif » (la case de la police)
+   ou « carré ».
+2. En carré, le glyphe **n'est pas étiré** : il est centré, on ajoute de l'espace sur le petit
+   côté (8 × 16 devient 16 × 16, 16 × 8 aussi) ; **le fond de la case remplit l'espace ajouté**.
+3. La police reste intacte et le réglage est réversible.
+4. **Un ancien fichier s'ouvre en natif.**
+5. Grille, outils, export PNG et GIF, version en ligne : **tout suit le pas.**
+6. Écartés : transformer la police, ou laisser le choix à l'import TTF seulement.
+
+Dans cette session (2026-10-17, questions à choix) :
+7. **Le réglage vit dans le panneau de taille du canevas** (le bouton « 80 × 25 » de la barre du
+   haut) : une case à cocher « Square cells » sous Columns et Rows, avec la taille de la case en
+   pixels ; prévisualisée sur le canevas tant que le panneau est ouvert, appliquée par Apply
+   comme la taille. Écartés : un interrupteur à côté de Grid et Transparency (il voisine avec
+   des réglages d'affichage, ni enregistrés ni annulables), la fenêtre Fonts… (cachée, et laisse
+   croire que la police change).
+8. **Maquette validée telle quelle** (4.11) : rien d'autre n'affiche le mode, le canevas le
+   montre.
+
+### 4.3 Buts, non-buts, anti-buts
+
+- **Buts** : dessiner en cases carrées avec une police haute ou large ; voir à l'écran
+  exactement ce que donnent les exports ; revenir au natif sans rien perdre ; ouvrir tous les
+  dessins existants sans changement.
+- **Non-buts** (ce morceau) : un autre rapport que natif ou carré (pas libre, 2 : 1…) ; étirer
+  le glyphe pour remplir la case ; un pas par calque ou par image ; le choix dans la fenêtre
+  « New » (un nouveau dessin démarre en natif) ; un raccourci clavier (le lot 5 d permettra d'en
+  ajouter) ; une commande du CLI pour changer le pas ; la conversion d'image (8 b).
+- **Anti-buts** : un dessin natif dont le fichier change d'un seul octet ; une police modifiée ;
+  un glyphe étiré ; une différence entre l'écran, l'aperçu d'un outil et l'export ; une
+  différence entre bureau et navigateur ; pouvoir poser un réglage sans effet visible qui
+  rendrait le fichier illisible par une ancienne version d'Asciitect.
+
+### 4.4 Le code, tel qu'il est (constaté le 2026-10-17)
+
+- La taille de la case **est** celle de la police : `Font::cell_w()`, `cell_h()`, de 1 à 64
+  (`crates/asciitect_core/src/font.rs`). Rien d'autre ne décrit une case.
+- Trois fonctions transforment des cases en pixels, et tout passe par elles (écran, PNG, GIF,
+  CLI, pelure d'oignon, aperçus, vignettes) : `render_grid` (`crates/asciitect_render/src/lib.rs`,
+  atteinte par `render_frame` et `render_region`), `render_reduced` (`reduced.rs`),
+  `render_thumbnail` (`thumbnail.rs`).
+- Il n'existe **pas de fonction centrale** de géométrie : neuf endroits multiplient eux-mêmes
+  `cols * cell_w` — les trois rendus, `PngJob::new` (`asciitect_io/src/export.rs`), `dimensions`
+  du GIF (`gif_export.rs`), `frame::display` et `frame::update_for`
+  (`asciitect_app/src/frame.rs`), la taille affichée par le dialogue d'export
+  (`dialogs.rs`, `export_with`), l'aide des tests d'interface (`tests/ui/common/mod.rs`).
+- Les autres calculs de l'écran sont **proportionnels** à l'image (`view::cell_at`,
+  `view::cells_rect`, la grille, les poignées de taille, l'ajustement, le zoom) : ils suivent
+  d'eux-mêmes une image plus large.
+- Les aperçus d'outils et la sélection flottante peignent le fond sur toute la case puis le
+  glyphe **centré** par `glyphs::paint_glyph`, à un nombre entier de pixels d'écran par pixel de
+  glyphe. Ce centre est flottant (`Rect::from_center_size`) : pour un écart impair (7 × 16), il
+  tomberait à un demi-pixel de glyphe de la position du rendu. Les aperçus du canevas devront
+  recevoir la position du glyphe donnée par la géométrie (4.5) ; les autres appelants (la case du
+  pinceau dans `colors.rs`, par exemple) restent centrés.
+- `render_grid` reçoit une `&Font`, pas un dessin. `render_reduced` et `render_thumbnail` font
+  aussi le chemin inverse (pixel → case → pixel du glyphe, par `/` et `%` sur la taille de la
+  police).
+- Doivent **garder la taille de la police** : la planche de glyphes (`glyphs.rs`, son atlas
+  passe par `render_grid` à l'échelle 1), les tuiles de la fenêtre Fonts…, l'éditeur de glyphe,
+  le rééchantillonnage des glyphes (`resampled_bits`), le bloc `font` du fichier.
+- Le fichier `.asciitect` commence par `asciitect 1`. La lecture est stricte et positionnelle :
+  une ligne inconnue est une erreur. `text.rs` (`header`) refuse déjà une version plus grande
+  avec « this project file needs a newer version of Asciitect (format N) ». La même fonction
+  lit les fichiers `.asciifont` ; elle ne rend pas la version lue et refuse tout au-dessus de 1
+  (un test refuse déjà `asciifont 2`, `fontfile.rs`).
+- Le banc Edge réenregistre `packaging/sample.asciitect` et le compare **octet pour octet**
+  (`packaging/web-bench/files.mjs`), puis compare son PNG au rendu du CLI.
+- Le panneau de taille (`resize.rs`, `size_button`) prévisualise la taille demandée par
+  `editor.resize_preview`, qui ne fait que **dessiner un contour pointillé** sur l'image
+  inchangée (`canvas.rs`) : rien n'est recalculé. Il applique par `Editor::resize` →
+  `Session::resize_canvas` (`Op::ReplaceCanvas`), qui **ne fait rien quand la taille ne change
+  pas** : un Apply qui ne change que le pas a besoin de son propre chemin. L'historique sait
+  grouper plusieurs opérations en un pas (`History::begin_group`, `end_group`).
+
+### 4.5 Géométrie de la case
+
+Une seule géométrie, dans `asciitect_core`, donne pour une police et un pas : la taille de la
+case en pixels, la position du glyphe dans la case, et le chemin inverse (un pixel de l'image →
+sa case, puis le pixel du glyphe qu'il montre, ou « espace ajouté »). Tous les endroits de 4.4
+qui comptent en pixels passent par elle, rendus compris ; aucun ne refait le calcul. Les rendus
+la reçoivent en argument ; l'atlas de la planche de glyphes passe le natif.
+
+- **Natif** : case = police (`cell_w × cell_h`), glyphe en (0, 0). C'est le comportement
+  d'aujourd'hui, au pixel près.
+- **Carré** : côté = `max(cell_w, cell_h)` ; glyphe décalé de
+  `((côté − cell_w) / 2, (côté − cell_h) / 2)`, **division entière** : quand l'écart est impair,
+  le pixel de plus va à droite ou en bas. Exemples : 8 × 16 → 16 × 16, glyphe en (4, 0) ;
+  16 × 8 → 16 × 16, glyphe en (0, 4) ; 7 × 16 → 16 × 16, glyphe en (4, 0) ; 8 × 8 → 8 × 8,
+  glyphe en (0, 0).
+- **Fond** : la couleur de fond de la case couvre toute la case, espace ajouté compris ; une
+  case sans fond reste transparente partout. L'encre du glyphe ne déborde jamais de sa boîte.
+- **Le nombre de cases ne change pas.** Passer en carré change la taille de l'image en pixels :
+  80 × 25 cases en 8 × 16 font 640 × 400 pixels en natif, 1 280 × 400 en carré. Les limites
+  existantes de taille (export, affichage réduit) s'appliquent à la nouvelle taille.
+
+### 4.6 Le réglage dans le panneau de taille
+
+- Sous Columns et Rows : une case à cocher **« Square cells »**, puis une ligne grise qui dit la
+  case obtenue avec l'état coché ou non : `Each cell: 16 × 16 pixels (glyphs stay 8 × 16,
+  centered)` en carré, `Each cell: 8 × 16 pixels` en natif.
+- **Police déjà carrée** (8 × 8, par exemple) : la ligne dit `Your font's cells are already
+  square`, et la case est grisée sur un dessin natif (on ne peut pas poser un réglage qui ne
+  change rien, voir 4.7). Sur un dessin déjà en carré, elle reste active, pour pouvoir la
+  décocher et la recocher sans rouvrir le panneau (précisé à l'exécution, 2026-10-17).
+- **Prévisualisation** : tant que le panneau est ouvert, le canevas est **redessiné** avec le
+  pas coché (pelure d'oignon comprise) ; la taille demandée garde son contour pointillé. C'est
+  un mécanisme nouveau : aujourd'hui rien n'est recalculé pendant la prévisualisation. Fermer le
+  panneau sans Apply (clic à côté, Échap) rend l'état d'avant, sans rien enregistrer.
+- **Apply** applique la taille et le pas ensemble, en **un seul pas d'annulation** ; le titre
+  prend l'astérisque. Un pas inchangé n'ajoute rien à l'historique. Ctrl+Z et Ctrl+Y défont et
+  refont le changement de pas comme le reste.
+- Après un Apply qui change le pas, la vue s'ajuste à la fenêtre, comme après « Apply font ».
+  Ctrl+Z et Ctrl+Y ne réajustent pas la vue (comme pour la police).
+- Les cases ne changent pas : la sélection et le curseur de texte survivent au changement de
+  pas, et à son annulation.
+- Le bouton garde son texte (`80 × 25`) : rien d'autre n'affiche le mode (décision 8).
+- Changer de police ne touche pas au pas : un dessin carré reste carré avec la nouvelle police.
+
+### 4.7 Le fichier
+
+- **Un dessin natif s'écrit exactement comme aujourd'hui** (`asciitect 1`, aucune ligne de
+  plus) : octet pour octet, le banc Edge le vérifie déjà.
+- **Un dessin carré s'écrit en format 2** : première ligne `asciitect 2`, puis, juste après la
+  ligne `canvas`, une ligne `cells square`. Le format 2 exige cette ligne (`cells native` ou
+  `cells square`) ; toute autre valeur est refusée avec un message qui la nomme.
+- Lecture : format 1 → natif ; format 2 → la ligne `cells` ; format 3 et plus → le message
+  existant « needs a newer version ». Une version d'avant ce morceau refuse donc proprement un
+  dessin carré (« needs a newer version of Asciitect (format 2) ») et lit tous les autres.
+- Le format 2 est écrit dès que le réglage est « carré », **même si la police du moment est
+  déjà carrée**. Ce cas n'arrive que si l'on donne une police carrée à un dessin déjà en carré
+  (4.6 interdit de cocher la case avec une police carrée) ; garder le réglage tel quel garde un
+  aller-retour exact du fichier et l'intention, si une police haute revient plus tard.
+- La lecture de l'en-tête rend la version lue, avec un maximum par sorte de fichier : 2 pour un
+  dessin, 1 pour une police `.asciifont` (qui reste au format 1 ; le refus d'`asciifont 2`
+  reste).
+- La copie de secours, l'enregistrement en ligne et le CLI passent par la même écriture.
+
+### 4.8 Ce qui suit le pas, ce qui garde la police
+
+| Suit le pas | Garde la taille de la police |
+|---|---|
+| Canevas, grille, survol, sélection, curseur de texte, poignées et aperçu de taille | Planche de glyphes et ses tuiles |
+| Aperçus des outils et sélection flottante (même position du glyphe que le rendu) | Éditeur de glyphe (Typographe) |
+| Pelure d'oignon, aperçu de l'animation et son « 1:N pixels » | Fenêtre Fonts… (« N glyphs · W × H pixels », échantillon) |
+| Export PNG et GIF, leurs aperçus et la taille annoncée « W × H pixels » | Rééchantillonnage des glyphes, bloc `font` du fichier |
+| CLI `render` et `export-gif` | Export texte (aucun pixel) |
+
+Le collage d'une sélection entre deux dessins de pas différents ne change rien aux cases.
+
+### 4.9 Contraintes
+
+- Géométrie et lecture/écriture dans `asciitect_core` et `asciitect_io`, en fonctions pures
+  testées sans interface.
+- Une seule fonction de géométrie (4.5), partagée par les rendus, les exports, l'écran et l'aide
+  des tests.
+- Le changement de pas passe par une opération annulable de l'historique, comme toute édition.
+- Aucune dépendance nouvelle. Textes de l'interface en anglais, en phrases entières, prêts pour
+  la future table de traduction.
+- Bureau et navigateur identiques.
+
+### 4.10 Vérification sans intervention humaine
+
+Tout est rattaché à `verify.ps1`.
+- **Géométrie** : table des cas de 4.5 (natif, carré haut, carré large, écart impair, police
+  carrée, extrêmes 1 × 64 et 64 × 1).
+- **Rendu** : avec une petite police non carrée, `render_grid` en carré donne les pixels
+  attendus (fond dans l'espace ajouté, glyphe décalé, transparence gardée) ; `render_reduced` à
+  l'échelle 1 et `render_thumbnail` sont d'accord avec `render_grid` ; en natif, les tests et
+  images de référence existants passent sans changement.
+- **Fichier** : un dessin natif s'écrit à l'identique (tests existants inchangés) ; aller-retour
+  d'un dessin carré ; format 1 lu en natif ; format 2 avec `cells native` et `cells square` ;
+  ligne `cells` absente ou inconnue refusée ; format 3 refusé avec « newer version » ;
+  `.asciifont` toujours en format 1 et `asciifont 2` toujours refusé ; un dessin carré à police
+  carrée s'écrit en format 2 et se relit à l'identique.
+- **Exports** : taille et pixels du PNG et du GIF d'un dessin carré égaux au rendu ; taille
+  annoncée par le dialogue d'export.
+- **Historique** : changer le pas puis Ctrl+Z et Ctrl+Y ; taille et pas changés par un même
+  Apply défaits en un pas ; un pas inchangé n'ajoute rien.
+- **Interface** (kittest) : cocher prévisualise sans changer le dessin ; Apply l'applique et
+  marque le dessin modifié ; fermer sans Apply ne change rien ; texte de la ligne grise selon la
+  police ; case grisée avec une police carrée ; un clic dans la moitié droite d'une case carrée
+  touche cette case ; l'aperçu d'un outil place le glyphe là où le rendu le place ; la planche de
+  glyphes garde sa taille.
+- **Navigateur** : un scénario du banc Edge ouvre un dessin carré (police 8 × 16) et vérifie que
+  le PNG téléchargé est identique au rendu du CLI.
+
+### 4.11 Disposition (maquette validée par Mickaël le 2026-10-17)
+
+Maquette : `docs/maquettes/7a/carre/maquette-carre.png` (source `index.html` à côté). Le panneau
+de taille avec la case « Square cells » et sa ligne grise entre Rows et la phrase « Drag a canvas
+border to resize one side. » ; à côté, le même dessin avec la police « Font8x8 Tall 8×16 », en
+natif puis en carré (calculé avec la vraie police).
+
+### 4.12 Choix faits par moi, à réviser si besoin
+
+| Choix | Raison | Pour l'annuler |
+|---|---|---|
+| Le nombre de cases ne change pas ; l'image grandit | Le dessin reste intact ; c'est le sens de 8 a | Recadrer à la main, ou changer de décision |
+| Format 2 seulement pour un dessin carré | Les dessins natifs restent lisibles par toutes les versions | Écrire le format 2 partout |
+| Case grisée avec une police déjà carrée, sauf sur un dessin déjà en carré | Sinon un réglage sans effet visible rendrait le fichier illisible par une ancienne version | Laisser la case toujours active |
+| Un dessin en carré qui reçoit une police carrée reste en carré, et en format 2 | Aller-retour exact du fichier ; l'intention survit si une police haute revient | Repasser en natif à l'« Apply font » d'une police carrée |
+| La vue s'ajuste après un Apply qui change le pas, pas après Ctrl+Z | L'image change de largeur, comme après « Apply font » | Garder le zoom |
+| Sélection et curseur de texte gardés | Les cases ne bougent pas | Les effacer comme au redimensionnement |
+| Un nouveau dessin démarre en natif | Comportement d'aujourd'hui ; la police par défaut est carrée | Une préférence de plus |
+
+### 4.13 Laissé au constructeur
+
+- Le nom des types (par exemple `CellShape { Native, Square }`) et de la fonction de géométrie.
+- La façon de faire passer le pas prévisualisé jusqu'au rendu de l'écran.
+- Le scénario exact du banc Edge et le dessin d'essai carré.
+- Le texte exact des infobulles, dans le ton de l'existant.
+
+---
+
+## 5. Morceau 3 — retourner, pivoter, coller un dessin venu d'ailleurs
+
+### 5.1 Intention
+
+Deux gestes courants du dessin manquent.
+
+**Retourner et pivoter une partie du dessin.** Un personnage tourné vers la gauche doit pouvoir
+regarder à droite en un geste. En ASCII, déplacer les cases ne suffit pas : les caractères
+doivent suivre (`/` devient `\`, `┌` devient `┐`, `▌` devient `▐`), sinon le dessin retourné est
+faux. C'est le premier ticket de Piskel (R0741) et un piège connu des éditeurs ASCII : Moebius
+oublie une paire (R0952). Le rapport recommande une table de correspondance vérifiée paire par
+paire (`reports/Reproches utilisateurs ASCII et pixel art.md`, parties 4 et 5, recommandation 10).
+
+**Coller un dessin venu d'ailleurs.** Un dessin ASCII copié sur un site, dans le Bloc-notes ou
+dans un terminal doit arriver dans Asciitect par Ctrl+V, comme une sélection flottante qu'on
+place puis qu'on pose. Aujourd'hui ce texte est jeté, sauf dans l'outil texte (R1022, R1201 ;
+recommandation 11).
+
+### 5.2 Décisions de Mickaël (2026-10-17, questions à choix)
+
+1. Retourner ou pivoter une sélection **s'applique tout de suite**, comme les flèches : un geste,
+   une étape d'annulation. Sur un collage encore flottant, la transformation agit sur le contenu
+   flottant, avant qu'on le pose. Écarté : la sélection reste flottante jusqu'à Entrée.
+2. Un caractère **sans miroir reste tel quel**. Écartés : inverser le dessin du glyphe en
+   ajoutant un glyphe à la police ; prendre le glyphe le plus ressemblant.
+3. **Aucune lettre ni aucun chiffre ne change** : ni b↔d, ni p↔q. Seuls les signes, les traits
+   de cadre et les blocs suivent. Écarté : b↔d et p↔q (vrais miroirs, utilisés pour les yeux et
+   les pattes).
+4. Les **espaces** d'un dessin collé sont **transparents** : il se pose par-dessus le dessin
+   sans effacer ce qu'il y a autour des traits. Écarté : des espaces opaques.
+5. Les caractères collés prennent la **couleur de glyphe choisie**, avec un **fond
+   transparent**. Écarté : la couleur de fond choisie, comme l'outil texte (elle n'apparaîtrait
+   que sous les traits, en taches).
+6. **Quatre boutons dans la bande au-dessus du dessin, toujours là, grisés quand ils sont sans
+   effet** (maquette 5.11). Écartés : boutons visibles seulement avec une sélection ; raccourcis
+   seuls.
+7. **Sans sélection, rien** : Ctrl+A puis retourner fait tout le calque. Écartés : tout le
+   calque sans sélection ; tout le dessin (tous les calques, toutes les images, canevas pivoté).
+8. Un caractère collé **absent de la police** donne une **case vide**, et la barre d'état dit
+   combien manquent. Écartés : un « ? » visible ; refuser le collage.
+9. Avec des **cases plus hautes que larges** (police 8 × 16 sans « Square cells »), **on pivote
+   quand même** : les caractères suivent, les proportions s'étirent, et « Square cells » existe
+   pour qui veut des proportions justes. Écarté : quart de tour grisé hors cases carrées.
+
+Après la relecture de la spec (même jour, questions à choix) :
+
+10. **Deux lignes si la fenêtre est étroite.** À 880 px de large, la bande au-dessus du dessin
+    est déjà pleine. Sous environ 1 050 px, elle prend donc **toujours** deux lignes, sélection
+    ou pas. Apply et Cancel restent toujours à leur place, grisés hors collage, pour que rien ne
+    bouge quand une sélection ou un collage apparaît. Écarté : une petite barre qui flotte sur le
+    dessin, contre la sélection.
+11. **Ctrl+Z remet aussi le rectangle de sélection**, et Ctrl+Y le refait. Cela vaut pour les
+    quatre commandes **et pour les flèches**, qui ont déjà ce défaut. Écarté : le rectangle reste
+    où la transformation l'a mis (un deuxième geste prendrait alors la mauvaise zone).
+
+### 5.3 Buts, non-buts, anti-buts
+
+- **Buts** : retourner gauche-droite, retourner haut-bas, faire un quart de tour à droite ou à
+  gauche une sélection du calque courant, caractères compris ; deux retournements identiques, un
+  quart de tour puis son inverse, ou quatre quarts de tour rendent exactement le dessin de
+  départ, à la même place ; coller par Ctrl+V un dessin ASCII venu de n'importe quel programme,
+  sur le bureau comme dans le navigateur, puis le retourner, le placer et le poser.
+- **Non-buts** (ce morceau) : transformer tout le dessin (tous les calques, toutes les images)
+  ou le canevas ; un angle autre que le quart de tour ; inverser le dessin d'un glyphe ; trouver
+  un miroir par ressemblance de pixels, y compris pour les glyphes sans caractère dessinés dans
+  le Typographe ; importer les couleurs ANSI d'un texte collé ; importer un fichier `.txt` ;
+  remplacer un caractère absent par un équivalent (guillemets courbes par des droits…) ; coller
+  une image ; un menu contextuel ou une barre de menus ; un bouton Copier / Coller.
+- **Anti-buts** : une lettre ou un chiffre qui change ; une transformation qui ne revient pas
+  exactement en arrière, en contenu ou en position ; une copie faite dans Asciitect qui perd ses
+  couleurs, ses fonds ou ses glyphes sans caractère parce que le collage passe désormais par le
+  texte ; un widget de la bande au-dessus du dessin, ou le dessin lui-même, qui bouge quand une
+  sélection apparaît, flotte ou disparaît (règle de Mickaël du 2026-10-17) ;
+  le banc Edge qui touche au vrai presse-papiers de Windows.
+
+### 5.4 Le code, tel qu'il est (constaté le 2026-10-17 sur `c45fdc6`)
+
+- **La sélection** est un rectangle `Option<CellRect>` du calque et de l'image courants
+  (`Session.selection`, `crates/asciitect_core/src/session.rs`). Son contenu se copie dans un
+  `Clip { w, h, cells, font }` : les cases ligne par ligne, avec une copie de la police.
+- **Le contenu flottant** est un `Floating { clip, at, source, pending_font }`
+  (`crates/asciitect_core/src/session/selection.rs`). `source` vaut `Some(rect)` pour un
+  déplacement (les cases d'origine seront vidées) et `None` pour un collage.
+  - `commit_floating` pose le tout en **une** étape d'annulation (`one_step`), police comprise
+    quand des glyphes collés doivent la rejoindre. Les cases vides du clip sont transparentes, ce
+    qui sort du canevas est coupé, et le rectangle posé devient la sélection.
+  - **Défaut à corriger dans ce morceau.** `placement_changes` retrouve les cases d'origine à
+    vider à partir des indices du clip et de `clip.w`. C'est juste tant que le clip n'est ni
+    retourné ni pivoté. Il faut vider tout le rectangle `source` : les cases déjà vides ne
+    changent rien, puisque `retain` écarte ce qui ne change pas.
+  - Un contenu flottant n'a de `source` que pendant un glissement à la souris : il est posé au
+    relâchement (`session.rs`, `pointer_up`). Un collage qui flotte a donc toujours
+    `source: None`.
+- **Les flèches** (outil Select seulement, `crates/asciitect_app/src/app/keyboard.rs`) :
+  - un collage flottant se déplace ;
+  - sinon, chaque appui soulève, décale et pose (`move_selection`), une étape par appui.
+
+  C'est le modèle à suivre pour les transformations : un `Floating` provisoire, avec sa
+  `source`, posé aussitôt.
+- **L'historique ne garde pas la sélection.** Annuler un déplacement par les flèches remet les
+  cases, mais le rectangle reste à sa nouvelle place ; seul un redimensionnement du canevas
+  l'efface (`session/resize.rs`).
+- **Copier** : Ctrl+C et Ctrl+X mettent aussi le texte du clip dans le presse-papiers du système
+  (`copy_out`, `clipboard_text`). Chaque case donne un caractère : `?` pour un glyphe sans
+  caractère, espace pour une case vide.
+- **Coller** (`Event::Paste(text)`) :
+  - avec l'outil texte et son curseur, le texte est tapé (`paste_text`) ;
+  - **sinon le texte est jeté**, et `Action::Paste` recolle le clip interne sous le pointeur,
+    sinon au coin de la sélection, sinon en (0, 0) (`crates/asciitect_app/src/app.rs`, `edit`).
+  - Sur le bureau, egui-winit n'envoie `Event::Paste` que si le presse-papiers contient du
+    texte non vide, et Ctrl+C, Ctrl+X et Ctrl+V n'y arrivent jamais comme des touches.
+  - **En ligne, chacune arrive deux fois.** eframe envoie d'abord la touche
+    (`eframe-0.36.2/src/web/events.rs`, `on_keydown`), que `Keyboard::resolve` traduit en
+    `Action::Paste`, `Copy` ou `Cut`. Il envoie ensuite l'événement « paste », « copy » ou « cut »
+    de la page (`Event::Paste`, `Copy`, `Cut`). `shortcuts::belongs_to_page` laisse ces touches au
+    navigateur, mais egui les reçoit quand même.
+  - **Défaut existant, à corriger dans ce morceau.** En ligne, Ctrl+X coupe deux fois : le second
+    passage recopie la zone déjà vidée, et ce qui a été coupé est perdu. Avec l'outil texte,
+    Ctrl+V ne tape pas le texte : la touche colle le clip interne et ferme la saisie avant que
+    le texte arrive. Le banc Edge ne l'a jamais vu, puisqu'il n'envoie pas ces touches.
+  - Deux tests existants (`crates/asciitect_app/tests/ui/commands.rs`, vers les lignes 113 et
+    243) copient `#` puis envoient `Event::Paste("x")`. Avec ce morceau, `x` devient un texte
+    venu d'ailleurs : ces tests devront envoyer le texte copié.
+- **Les glyphes** : `Glyph { id, ch: Option<char>, bits }`, et `Font::by_char` donne le glyphe
+  d'un caractère.
+  - Les identifiants **ne sont pas** des points de code en général : il faut toujours chercher
+    par `by_char`.
+  - La police intégrée font8x8 couvre U+0020–007E, U+00A0–00FF, U+2500–257F (cadres) et
+    U+2580–259F (blocs).
+- **Aucune transformation n'existe**, nulle part : ni retourner, ni pivoter.
+- **Raccourcis** : une seule table (`crates/asciitect_app/src/shortcuts.rs` : `Action`, `ALL`,
+  `default_binding`).
+  - Shift+H, Shift+V, Shift+R et Shift+L sont libres.
+  - `L` seul choisit la ligne, `R` seul ne fait rien.
+  - L'aide (F1) liste toute la table.
+- **La bande au-dessus du dessin** (`crates/asciitect_app/src/layout.rs`) :
+  - Sur `main`, elle montre le nom de l'outil, Grid et Transparency, puis une seconde rangée
+    « Floating selection · Apply · Cancel » pendant un collage.
+  - La branche `lot5-sites`, que le lot B du plan `2026-10-17-sortie-propre.md` fusionne dans
+    `main`, retire le nom de l'outil et met Apply et Cancel au bout de la même rangée, pour que
+    rien ne bouge.
+- **La barre d'état** : `bars::status`, et les rappels gris de `bars::reminders`, une fonction
+  pure testée à part.
+
+### 5.5 Retourner et pivoter
+
+Quatre commandes, dans la table des raccourcis :
+
+| Commande | Touche | Effet |
+|---|---|---|
+| Flip horizontally | Shift+H | miroir gauche-droite |
+| Flip vertically | Shift+V | miroir haut-bas |
+| Rotate right | Shift+R | quart de tour dans le sens des aiguilles d'une montre |
+| Rotate left | Shift+L | quart de tour dans l'autre sens |
+
+- **Quand elles agissent.** Il faut une sélection, posée ou collage flottant. Elles agissent
+  alors quel que soit l'outil, sauf dans quatre cas : calque verrouillé, animation en lecture,
+  geste de la souris en cours (un trait, une ligne, un rectangle tracé ou déplacé), saisie de
+  texte en cours (Shift+H y tape « H »). Dans ces cas, et sans sélection, elles sont sans effet
+  et les boutons sont grisés.
+- **Sélection posée.** La commande soulève le contenu du calque courant dans la sélection, le
+  transforme et le pose aussitôt, en **une** étape d'annulation.
+  - Ce que la sélection laisse devient vide.
+  - Les cases vides du bloc transformé sont transparentes, comme pour un déplacement.
+  - Ce qui sort du canevas est coupé ; Ctrl+Z le rend.
+  - La sélection devient le rectangle posé, coupé au canevas.
+- **Annuler et refaire** (décision 11). L'étape d'annulation garde le rectangle de sélection
+  d'avant et celui d'après : Ctrl+Z remet les cases **et** l'ancien rectangle, Ctrl+Y remet les
+  deux nouveaux. Il en va de même pour toute étape qui pose un contenu soulevé ou collé : un
+  déplacement par les flèches ou à la souris, et la pose d'un collage (Ctrl+Z remet la
+  sélection d'avant le collage). Tracer un nouveau rectangle n'est pas une étape et ne change
+  pas. Les étapes qui ne touchent pas la sélection (un trait de crayon…) la laissent comme elle
+  est.
+- **Collage flottant.** La commande transforme le contenu flottant sans ajouter d'étape
+  d'annulation. Il reste flottant, et sa pose reste une seule étape.
+- **Position.**
+  - Retourner garde le rectangle.
+  - Un quart de tour garde le centre : un bloc de W × H en (x, y) devient un bloc de H × W en
+    (x + (W − H) / 2, y + (H − W) / 2), en division entière **tronquée vers zéro**.
+  - Avec cette règle, deux quarts de tour à droite font un demi-tour, et droite puis gauche ou
+    quatre quarts de tour reviennent exactement à la même place.
+- **Couleurs.** Chaque case garde sa couleur et son fond ; seul son glyphe peut changer (5.6).
+
+### 5.6 Correspondance des glyphes
+
+Pour chaque case du bloc transformé, trois questions :
+1. son glyphe a-t-il un caractère ?
+2. ce caractère est-il dans la table de la transformation ?
+3. le caractère correspondant est-il dans la police (`by_char`) ?
+
+Si la réponse est oui aux trois, la case prend ce glyphe. Sinon, elle garde le sien.
+
+La police à consulter est celle du contenu transformé : celle du document pour une sélection
+posée, celle du clip (glyphes collés en attente compris) pour un collage flottant.
+
+**Seul le glyphe attitré d'un caractère change.** Une police peut avoir deux glyphes pour le même
+caractère : un collage venu d'un autre dessin peut en ajouter un, au dessin différent. `by_char`
+n'en rend qu'un, le premier. Un glyphe ne prend part à la correspondance que s'il est celui que
+`by_char` rend pour son caractère. Les autres restent tels quels. Sans cette règle, retourner deux
+fois remplacerait un `/` de dessin différent par le `/` attitré.
+
+Les tables sont des correspondances de caractères Unicode, indépendantes de la police. Elles
+sont écrites dans le cœur, en fonctions pures.
+
+**Signes.** Aucune lettre ni aucun chiffre (`char::is_alphanumeric`) n'entre dans une table.
+
+| Transformation | Paires |
+|---|---|
+| Gauche-droite | `/`↔`\`, `(`↔`)`, `[`↔`]`, `{`↔`}`, `<`↔`>`, `«`↔`»`, `` ` ``↔`´` |
+| Haut-bas | `/`↔`\`, `_`↔`¯`, `!`↔`¡` |
+| Quart de tour | `-`↔`\|`, `/`↔`\` |
+
+`<`, `>` et `^` ne pivotent pas : le quatrième de leur cycle serait `v`, une lettre. Le cycle
+s'arrête donc, et les trois restent tels quels.
+
+**Cadres (U+2500–257F).**
+- Chaque caractère se décrit par ses quatre bras (haut, droite, bas, gauche). Chaque bras est
+  absent, fin, épais ou double.
+- Gauche-droite échange les bras droite et gauche, haut-bas échange haut et bas, et le quart de
+  tour à droite fait passer haut → droite → bas → gauche → haut.
+- Familles à part :
+  - les pointillés (`┄┅┈┉╌╍` horizontaux, `┆┇┊┋╎╏` verticaux) passent de l'horizontale à la
+    verticale au quart de tour, et restent tels quels au miroir ;
+  - les coins arrondis `╭╮╯╰` se comportent comme les coins droits ;
+  - `╱`↔`╲` sous les trois transformations ;
+  - `╳` reste.
+
+Exemples : `┌`↔`┐`, `╒`↔`╕`, `├`↔`┤` (gauche-droite) ; `┌` → `┐` → `┘` → `└` → `┌` (quart de
+tour à droite).
+
+**Blocs (U+2580–259F).**
+- Les quadrants (`▘▝▖▗▀▄▌▐▚▞▙▛▜▟█`) se décrivent par leurs quatre quarts, qui se déplacent comme
+  les bras des cadres. Par exemple, `▀` → `▐` → `▄` → `▌` au quart de tour à droite.
+- Les huitièmes : `▁`↔`▔` (haut-bas), `▏`↔`▕` (gauche-droite), et `▁` → `▏` → `▔` → `▕` → `▁`
+  (quart de tour à droite).
+- Les autres (`▂▃▅▆▇▉▊▋▍▎░▒▓`) restent : leur image n'existe pas.
+
+**Règle des cycles.** Un caractère dont l'image n'existe pas dans le bloc reste tel quel, et
+tout son cycle reste avec lui. C'est ce qui garantit les propriétés ci-dessous.
+
+**Propriétés vérifiées par les tests, pour tout caractère c :**
+- H(H(c)) = c, V(V(c)) = c, L(R(c)) = c et R(R(R(R(c)))) = c ;
+- pour les cadres et les blocs, R(R(c)) = H(V(c)), c'est-à-dire qu'un demi-tour est le même
+  par deux quarts de tour ou par deux retournements. Pour les signes, ce n'est pas toujours
+  vrai : `(` ne pivote pas mais se retourne ;
+- l'image d'un cadre est un cadre, l'image d'un bloc est un bloc ;
+- aucune lettre ni aucun chiffre, ni avant ni après.
+
+La table n'est pas seulement vérifiée contre elle-même : une liste de paires écrite à la main,
+qui contient au moins toutes les paires citées dans cette section, est vérifiée une à une.
+
+### 5.7 Coller un dessin venu d'ailleurs
+
+**Quel contenu coller.** Quand `Event::Paste(text)` arrive sans curseur de texte :
+- Si le texte est celui de la dernière copie faite dans Asciitect, on colle le clip interne,
+  comme aujourd'hui : couleurs, fonds et glyphes sans caractère sont gardés. La comparaison se
+  fait sur `clipboard_text`, après avoir ramené `\r\n` et `\r` à `\n` et retiré les fins de ligne
+  finales des deux côtés.
+- Sinon, le texte devient un clip neuf. Il se colle comme le clip interne :
+  - sous le pointeur, sinon au coin de la sélection, sinon en (0, 0) ;
+  - il flotte et l'outil passe à Select ;
+  - Entrée ou Apply le pose, en une étape ; Échap ou Cancel l'annule.
+
+  Le clip interne n'est pas remplacé. Copier le collage flottant le met dans le clip interne,
+  comme aujourd'hui.
+
+**Lecture du texte.**
+- Une ligne de texte donne une ligne de cases. Les fins de ligne `\r\n`, `\n` et `\r` comptent
+  chacune pour une.
+- Chaque caractère prend une case, avec quatre exceptions :
+  - la tabulation avance jusqu'à la colonne multiple de 8 suivante ;
+  - une séquence d'échappement ANSI (`ESC [` … lettre finale) est retirée sans prendre de case ;
+  - les autres caractères de contrôle (`char::is_control`) sont retirés de la même façon ;
+  - le U+FEFF (marque d'ordre des octets) aussi.
+- Ce que devient chaque caractère :
+  - **un espace**, c'est-à-dire tout `char::is_whitespace` hors fins de ligne et tabulation,
+    espace insécable comprise : une case vide, donc transparente ;
+  - **un caractère présent dans la police** (`by_char`) : ce glyphe, de la couleur de glyphe
+    choisie (la case « Glyph » de la colonne des couleurs), sur un fond transparent ;
+  - **un caractère absent** : une case vide, et il est compté.
+- Le texte n'ajoute aucun glyphe à la police. Les masques « Writes » du morceau 1 ne
+  s'appliquent pas au collage, comme aujourd'hui.
+
+**Recadrage.**
+- Le bloc est recadré sur ses cases non vides : les lignes vides du haut et du bas, et les
+  colonnes vides de gauche et de droite, sont retirées. Le coin haut-gauche de ce qui reste
+  arrive sous le pointeur.
+- Le bloc garde au plus 1 024 colonnes et 1 024 lignes (`MAX_CANVAS`). Le reste, à droite et en
+  bas, est coupé.
+- Si rien ne reste, par exemple un texte fait seulement d'espaces ou de caractères absents, rien
+  ne flotte, et la barre d'état dit pourquoi jusqu'au geste suivant.
+
+**Ce que dit la barre d'état.** Tant que le collage flotte, elle dit en gris ce qui a été perdu,
+par exemple `3 characters not in the font: left empty` et `Cut to 1024 × 1024`. Le message
+disparaît quand le collage est posé ou annulé.
+
+**Couper, copier, coller ne passent que par le presse-papiers.** Dans la fenêtre, les actions
+Cut, Copy et Paste ne viennent plus que des événements `Event::Cut`, `Event::Copy` et
+`Event::Paste`. Quand la table des raccourcis les rend à partir d'une touche, ce qui n'arrive
+qu'en ligne, elles sont ignorées. C'est ce qui corrige le défaut de 5.4 : en ligne, Ctrl+X ne
+coupe plus deux fois, et Ctrl+V tape bien le texte dans l'outil texte.
+
+**Cas inchangés.**
+- Avec l'outil texte et son curseur, le texte est tapé (`paste_text`), comme aujourd'hui.
+- Sur un calque verrouillé, rien n'est collé.
+- En ligne, le comportement est le même.
+
+### 5.8 Les boutons
+
+- **Place.** Dans la bande au-dessus du dessin, après Grid et Transparency : un séparateur, puis
+  quatre boutons à icône dans l'ordre de 5.5, un séparateur, puis Apply et Cancel.
+  - Si `lot5-sites` n'est pas encore dans `main` quand ce morceau se construit, la bande a encore
+    le nom de l'outil en tête et Apply et Cancel sur une seconde rangée qui apparaît pendant un
+    collage. Les quatre boutons vont alors au bout de la première rangée.
+  - Le constructeur se remet à jour sur `main` avant la fusion (contrainte de Mickaël), et la
+    disposition finale est celle de cette section.
+- **Toujours présents**, grisés quand la commande est sans effet (5.5). **Apply et Cancel aussi**
+  (décision 10) : toujours là, grisés hors collage.
+- **Deux lignes si la fenêtre est étroite** (décision 10). La bande passe à la ligne quand la
+  place manque, sous environ 1 050 px de large, et la seule chose qui en décide est la largeur
+  de la fenêtre : jamais la sélection, le collage ou un survol. À 880 × 560, elle a donc toujours
+  deux lignes ; à 1 280 de large, une seule.
+- **Infobulle** : le nom et la touche, comme les autres boutons d'action (`Flip horizontally ·
+  Shift+H`). Un bouton grisé garde la même infobulle.
+- **Icônes** dessinées comme les autres (`crates/asciitect_app/src/icons.rs`) :
+  - pour les retournements, deux triangles de part et d'autre d'un axe en pointillé, l'un plein ;
+  - pour les quarts de tour, une flèche en arc.
+- **Rien ne bouge.** Ni l'apparition, la disparition ou le flottement d'une sélection, ni un
+  survol ne déplacent un widget de la bande ou le canevas (`crates/asciitect_app/tests/ui/steady.rs`
+  quand il existe), à 880 × 560 comme à 1 280 × 800.
+- **Aide.** L'aide (F1) liste les quatre commandes avec leurs touches, par la table des
+  raccourcis.
+
+### 5.9 Contraintes
+
+- Aucune dépendance ajoutée, aucun changement de format de fichier : une transformation écrit des
+  cases ordinaires.
+- Les tables et la lecture du texte sont des fonctions pures d'`asciitect_core`, sans egui.
+- **Le banc Edge ne touche jamais au vrai presse-papiers.** Il n'envoie ni Ctrl+C ni Ctrl+V. Un
+  collage s'y essaie par un événement « paste » fabriqué dans la page (`ClipboardEvent` portant
+  un `DataTransfer`).
+- Les tests d'interface n'écrivent pas non plus dans le presse-papiers du système : ils envoient
+  `Event::Paste` et lisent `OutputCommand::CopyText`, comme `tests/ui/commands.rs`.
+- Les textes visibles sont en anglais, comme le reste de l'interface ; la traduction est un lot à
+  part (`CLAUDE.md` point 6).
+- **Travail parallèle.** Le lot B du plan de sortie touche les mêmes fichiers. Son plan,
+  `docs/superpowers/plans/2026-10-17-sortie-lot-b.md`, n'est pas encore dans `main` : il est
+  sur la branche `claude/laughing-wright-c60ff4`, où ses tâches sont numérotées.
+  - Il fusionne `lot5-sites` : bande sans nom d'outil, `tests/ui/steady.rs`, fenêtres de test au
+    vrai thème.
+  - Il ramène dans l'image la position d'un collage (tâche 3).
+  - Il garde en cache l'image d'une sélection flottante tant que sa clé ne change pas (tâche 5).
+
+  Ce morceau part de `main` tel qu'il est et se remet à jour sur `main` avant la fusion. Il
+  garde alors les règles du lot B, et ajoute ses cas à `steady.rs` s'il existe.
+  **Retourner un collage flottant ne change pas son contour** : la transformation doit donc
+  être signalée comme un changement à la vue, sinon un cache montrerait l'ancien contenu. Pour
+  préparer cela sans attendre le lot B, le contenu flottant porte un compteur de versions, qui
+  augmente à chaque changement de son contenu. Un test
+  le prouve en regardant ce qui est peint à l'écran (coller, retourner : les cases affichées
+  changent), et non l'état interne.
+- Raccourcis :
+  - Shift+L ne choisit pas la ligne, et aucune des quatre touches ne déclenche autre chose ;
+  - pendant la saisie de texte, Shift+H tape « H » ;
+  - `shortcuts::belongs_to_page` laisse ces touches au navigateur comme les autres lettres, et
+    egui les reçoit quand même.
+
+### 5.10 Vérification sans intervention humaine
+
+Tout est rattaché à `verify.ps1`.
+
+**Cœur, tables.**
+- Les propriétés de 5.6 sur tous les caractères de U+0020–007E, U+00A0–00FF et U+2500–259F.
+- La liste de paires écrite à la main.
+- Aucune lettre ni aucun chiffre.
+
+**Cœur, session.**
+- Retourner deux fois, quatre quarts de tour, ou droite puis gauche rendent un document
+  identique.
+- Une étape d'annulation par commande. Ctrl+Z rend les cases **et** le rectangle de sélection
+  d'avant, Ctrl+Y les deux d'après. Même chose pour un déplacement par les flèches, à la souris,
+  et pour la pose d'un collage. Un trait de crayon annulé ne touche pas la sélection.
+- La position du quart de tour sur des blocs de 3 × 2, 2 × 3, 4 × 1 et 1 × 1.
+- Au bord du canevas, le bloc est coupé, puis Ctrl+Z rend tout.
+- Un glyphe sans caractère, ou dont le correspondant manque à la police, reste tel quel.
+- Un second glyphe `/` au dessin différent reste tel quel, et retourner deux fois rend le
+  document identique.
+- Couleurs et fonds suivent leur case.
+- Sans effet : calque verrouillé, pas de sélection, geste de la souris en cours.
+- Un collage flottant est transformé sans étape d'annulation, puis posé en une seule.
+- **La source est entièrement vidée** après la transformation d'une sélection posée de 3 × 2 :
+  c'est le défaut de `placement_changes` décrit en 5.4.
+
+**Cœur, lecture du texte.**
+- Fins de ligne `\r\n` et `\r`, tabulation.
+- Espaces et espace insécable transparents.
+- `ESC [ 31m` retiré.
+- Recadrage.
+- Caractères absents comptés.
+- Un caractère présent est trouvé par `by_char` même quand l'identifiant de son glyphe n'est
+  pas son point de code.
+- Un bloc de 1 100 colonnes est coupé à 1 024.
+- Un texte vide, ou fait seulement d'absents.
+
+**Interface (kittest).**
+- `Event::Paste` d'un texte venu d'ailleurs : il flotte au bon endroit, puis Entrée donne les
+  cases attendues.
+- `Event::Paste` du texte de la dernière copie : couleurs et fonds gardés.
+- Le message de la barre d'état pendant le collage, puis disparu après Apply.
+- Les quatre boutons grisés sans sélection, actifs avec ; un clic retourne. Apply et Cancel
+  grisés hors collage, actifs pendant.
+- À 880 × 560, la bande a deux lignes ; à 1 280 × 800, une seule.
+- La version en ligne, simulée dans la fenêtre de test : la touche Ctrl+V puis `Event::Paste`
+  ne collent qu'une fois ; la touche Ctrl+X puis `Event::Cut` laissent le contenu coupé dans le
+  clip et dans `OutputCommand::CopyText` ; avec l'outil texte, la touche Ctrl+V puis
+  `Event::Paste` tapent le texte.
+- `commands.rs` : les deux tests qui collaient `"x"` collent le texte copié.
+- Shift+H, Shift+V, Shift+R et Shift+L agissent ; Shift+L laisse l'outil courant.
+- En saisie de texte, Shift+H tape « H ».
+- Un collage flottant retourné : les cases peintes à l'écran changent (5.9, cache du lot B).
+- La bande ne bouge pas quand une sélection apparaît, flotte ou disparaît : dans `steady.rs`
+  s'il existe à ce moment, sinon par un test de position des widgets dans `selection.rs`.
+- Tout tient à 880 × 560.
+
+**Banc Edge.** Un scénario colle un petit dessin par un événement « paste » fabriqué, le pose,
+le retourne, et vérifie le résultat.
+
+### 5.11 Disposition (maquette validée par Mickaël le 2026-10-17)
+
+Maquette : `docs/maquettes/7a/selection/maquette-selection.png` (source `index.html` à côté).
+Elle montre quatre états de la bande au-dessus du dessin :
+- **A.** Rien n'est sélectionné : les quatre boutons sont grisés, à leur place.
+- **B.** Une zone est sélectionnée : les boutons s'allument, avec l'infobulle au survol.
+- **C.** Après Shift+H : `><(((º>` devient `<º)))><`, et le `º`, sans miroir, reste tel quel.
+- **D.** Un chat collé depuis le Bloc-notes flotte, ses espaces laissent voir le dessin dessous,
+  et Apply et Cancel suivent les quatre boutons.
+
+Mickaël a choisi « toujours là, grisés sinon » en la voyant. Les icônes de la maquette sont
+indicatives. La maquette n'est pas à l'échelle : à la taille réelle, la bande tient sur une
+ligne au-delà d'environ 1 050 px de large et passe sur deux lignes en dessous (décision 10).
+Apply et Cancel y sont aussi toujours présents, grisés hors collage.
+
+### 5.12 Choix faits par moi, à réviser si besoin
+
+| Choix | Raison | Pour l'annuler |
+|---|---|---|
+| Contenu des tables de signes (5.6), dont `«`↔`»`, `` ` ``↔`´`, `_`↔`¯`, `!`↔`¡` | Vrais miroirs dans la police intégrée | Retirer la paire de la table et de la liste écrite à la main |
+| Shift+H et Shift+V (comme Aseprite), Shift+R et Shift+L | Touches libres et faciles à retenir | Changer `default_binding` ; le lot 5 d les rendra modifiables |
+| Pas de commande « demi-tour » | Deux quarts de tour la font | Une cinquième commande |
+| Les commandes agissent avec n'importe quel outil dès qu'il y a une sélection | Les boutons disent déjà s'ils sont actifs | Les limiter à l'outil Select |
+| Collage d'un texte : espace insécable transparente, tabulation à 8, séquences ANSI retirées | Convention des terminaux, d'où viennent la plupart des dessins ASCII | Changer la lecture du texte |
+| Recadrage sur ce qui est dessiné | Le coin du dessin arrive sous le pointeur, sans marge invisible | Garder lignes et colonnes vides |
+| Limite de 1 024 × 1 024 | Aucun canevas n'est plus grand | La relever |
+| La copie faite dans Asciitect est reconnue en comparant son texte | Seul moyen de garder couleurs et glyphes : egui ne passe que du texte | Toujours coller le texte |
+| Pas de remplacement d'un caractère absent par un équivalent | Règle simple ; la barre d'état dit ce qui manque | Ajouter une petite table d'équivalents |
+| Seul le glyphe attitré d'un caractère (`by_char`) change | Retourner deux fois rend toujours le document identique | Faire changer tous les glyphes du caractère |
+| Tout geste de la souris en cours bloque les commandes | Un seul geste à la fois | Ne bloquer que le geste de l'outil Select |
+| En ligne, Cut, Copy et Paste venus d'une touche sont ignorés | Le navigateur envoie toujours l'événement du presse-papiers ensuite ; c'est ce qui corrige le défaut de 5.4 | Dédoublonner autrement les deux événements |
+| Ctrl+Z remet aussi le rectangle après un glissement à la souris et la pose d'un collage, pas seulement après les flèches | Même règle pour tout ce qui pose un contenu ; Ctrl+Z rend exactement l'état d'avant | Limiter aux flèches et aux quatre commandes |
+| Compteur de versions du contenu flottant | Prépare la clé du cache du lot B sans l'attendre | Le retirer si le lot B signale le changement autrement |
+
+### 5.13 Laissé au constructeur
+
+- Les noms des fonctions, des types et des modules.
+- La forme des tables : `match`, tableaux, ou décomposition en bras calculée.
+- Le texte exact des messages et des infobulles, dans le ton de l'existant.
+- Le dessin des icônes.
+- Le scénario exact du banc Edge, et la façon d'y lire le résultat.

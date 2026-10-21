@@ -373,8 +373,8 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
     if !(1..=MAX_SCALE).contains(&scale) {
         return Err(GifError::BadScale);
     }
-    let width = u64::from(doc.cols()) * u64::from(doc.font.cell_w()) * u64::from(scale);
-    let height = u64::from(doc.rows()) * u64::from(doc.font.cell_h()) * u64::from(scale);
+    let (width, height) = doc.geometry().image_size(doc.cols(), doc.rows());
+    let (width, height) = (width * u64::from(scale), height * u64::from(scale));
     if width > u64::from(u16::MAX)
         || height > u64::from(u16::MAX)
         || width * height > MAX_GIF_PIXELS

@@ -1,6 +1,6 @@
 use asciitect_core::{
-    Cell, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer,
-    MAX_CANVAS, MAX_CELLS, Palette, Rgb, Tag, cell_count, check_cells,
+    Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
+    Layer, MAX_CANVAS, MAX_CELLS, Palette, Rgb, Tag, cell_count, check_cells,
 };
 
 use std::fmt::Write as _;
@@ -35,10 +35,23 @@ fn named_like_a_project(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Serializes a document as a `.asciitect` file: readable text, LF line endings.
+/// Serializes a document as a `.asciitect` file: readable text, LF line endings. Only a drawing
+/// with square cells is written in format 2, with its `cells` line; any other is written in
+/// format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
-    let mut out = String::from("asciitect 1\n");
+    let cells = match doc.cell_shape() {
+        CellShape::Native => None,
+        CellShape::Square => Some("square"),
+    };
+    let mut out = String::from(if cells.is_some() {
+        "asciitect 2\n"
+    } else {
+        "asciitect 1\n"
+    });
     out.push_str(&format!("canvas {} {}\n", doc.cols(), doc.rows()));
+    if let Some(cells) = cells {
+        out.push_str(&format!("cells {cells}\n"));
+    }
     out.push_str(&format!("palette {}\n", doc.palette.len()));
     for rgb in doc.palette.colors() {
         out.push_str(&format!("  {}\n", rgb.to_hex()));
@@ -147,6 +160,7 @@ enum Stage {
 struct Start {
     cols: u32,
     rows: u32,
+    cell_shape: CellShape,
     palette: Palette,
 }
 
@@ -218,6 +232,7 @@ impl ProjectRead {
                         rows: start.rows,
                         palette: start.palette,
                         font,
+                        cell_shape: start.cell_shape,
                         layers,
                         frames,
                         cels,
@@ -234,9 +249,9 @@ impl ProjectRead {
     }
 }
 
-/// The header, the canvas and the palette.
+/// The header, the canvas, the shape of the cells and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    header(lines, "asciitect", "project")?;
+    let format = header(lines, "asciitect", "project", 2)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -245,6 +260,12 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     if !valid.contains(&cols) || !valid.contains(&rows) {
         return Err(lines.error(format!("canvas must be 1 to {MAX_CANVAS} cells per side")));
     }
+    // Format 1 has no `cells` line, and its drawings have native cells.
+    let cell_shape = if format >= 2 {
+        read_cell_shape(lines)?
+    } else {
+        CellShape::Native
+    };
 
     let mut palette = Palette::new();
     for _ in 0..count(lines, "palette")? {
@@ -256,8 +277,20 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     Ok(Start {
         cols,
         rows,
+        cell_shape,
         palette,
     })
+}
+
+/// Reads the `cells <native|square>` line that a format 2 file has after its canvas.
+fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
+    match lines.fields("cells", 1)?[0] {
+        "native" => Ok(CellShape::Native),
+        "square" => Ok(CellShape::Square),
+        other => Err(lines.error(format!(
+            "unknown cell shape \"{other}\": expected native or square"
+        ))),
+    }
 }
 
 /// The layers, the frames and the tags, after the font. A count that puts the drawing over the
@@ -453,10 +486,21 @@ mod tests {
 
     const TINY: &str = "asciitect 1\ncanvas 2 1\npalette 2\n  000000\n  ffffff\nfont 2 2 1\nglyph 35 U+0023\n  #.\n  .#\nlayers 1\nlayer visible unlocked Layer 1\nframes 1\nframe 100\ntags 0\ncel 0 0\n  35:1:- -:-:0\n";
 
+    /// A font of `w` by `h` pixels holding the one glyph `TINY` draws; at 2 by 2 it is the font
+    /// of `TINY`.
+    fn font_of(w: u32, h: u32) -> Font {
+        let mut font = Font::new(w, h).unwrap();
+        let bits = (0..w * h).map(|bit| bit % 3 == 0).collect();
+        font.insert(GlyphId(35), Some('#'), bits).unwrap();
+        font
+    }
+
     fn tiny() -> Document {
-        let mut font = Font::new(2, 2).unwrap();
-        font.insert(GlyphId(35), Some('#'), vec![true, false, false, true])
-            .unwrap();
+        drawn(font_of(2, 2), CellShape::Native)
+    }
+
+    /// The document of `TINY` with another font, and cells of another shape.
+    fn drawn(font: Font, cell_shape: CellShape) -> Document {
         let mut grid = Grid::new(2, 1);
         grid.set(
             0,
@@ -482,6 +526,7 @@ mod tests {
             rows: 1,
             palette: Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]),
             font,
+            cell_shape,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,
@@ -502,6 +547,82 @@ mod tests {
     #[test]
     fn reads_the_documented_text() {
         assert_eq!(read_project(TINY), Ok(tiny()));
+    }
+
+    /// `TINY` as a format 2 file, whose `cells` line says `value`.
+    fn format_2(value: &str) -> String {
+        TINY.replace(
+            "asciitect 1\ncanvas 2 1\n",
+            &format!("asciitect 2\ncanvas 2 1\ncells {value}\n"),
+        )
+    }
+
+    #[test]
+    fn a_native_drawing_is_written_as_before() {
+        // Whatever the font: format 1, and no line more than before this setting existed.
+        let text = write_project(&drawn(font_of(2, 4), CellShape::Native));
+        assert!(
+            text.starts_with("asciitect 1\ncanvas 2 1\npalette "),
+            "{text}"
+        );
+        assert!(!text.contains("cells"), "{text}");
+    }
+
+    #[test]
+    fn a_square_drawing_is_written_in_format_2() {
+        let text = write_project(&drawn(font_of(2, 4), CellShape::Square));
+        assert!(
+            text.starts_with("asciitect 2\ncanvas 2 1\ncells square\npalette "),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_square_drawing_reads_back_identical() {
+        let doc = drawn(font_of(2, 4), CellShape::Square);
+        let read = read_project(&write_project(&doc)).unwrap();
+        assert_eq!(read.cell_shape(), CellShape::Square);
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn a_square_drawing_with_a_square_font_stays_square() {
+        // The font may be given back its tall cells later: the setting is kept as it is.
+        let doc = drawn(font_of(8, 8), CellShape::Square);
+        let text = write_project(&doc);
+        assert!(text.starts_with("asciitect 2\ncanvas 2 1\ncells square\n"));
+        let read = read_project(&text).unwrap();
+        assert_eq!(read.cell_shape(), CellShape::Square);
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn format_1_reads_native() {
+        assert_eq!(read_project(TINY).unwrap().cell_shape(), CellShape::Native);
+    }
+
+    #[test]
+    fn format_2_reads_native_and_square() {
+        for (value, shape) in [("native", CellShape::Native), ("square", CellShape::Square)] {
+            let read = read_project(&format_2(value)).unwrap();
+            assert_eq!(read.cell_shape(), shape, "cells {value}");
+            assert_eq!(read, drawn(font_of(2, 2), shape), "cells {value}");
+        }
+    }
+
+    #[test]
+    fn format_2_needs_the_cells_line() {
+        let error = read_project(&TINY.replace("asciitect 1", "asciitect 2")).unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("cells"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_cell_shape_is_refused() {
+        let error = read_project(&format_2("round")).unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("round"), "{error}");
+        assert!(error.message.contains("native or square"), "{error}");
     }
 
     #[test]
@@ -648,9 +769,15 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 2"),
+                TINY.replace("asciitect 1", "asciitect 3"),
                 Some(1),
-                "newer version",
+                "this project file needs a newer version of Asciitect (format 3)",
+            ),
+            // Format 1 has no `cells` line.
+            (
+                TINY.replace("canvas 2 1\n", "canvas 2 1\ncells square\n"),
+                Some(3),
+                "expected `palette`",
             ),
             (
                 TINY.replace("asciitect 1", "asciitect 0"),

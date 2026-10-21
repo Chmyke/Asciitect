@@ -116,18 +116,18 @@ impl PngJob {
         if !(1..=MAX_SCALE).contains(&scale) {
             return Err(ExportError::BadScale);
         }
-        let unscaled = u64::from(doc.cols())
-            * u64::from(doc.font.cell_w())
-            * u64::from(doc.rows())
-            * u64::from(doc.font.cell_h());
+        let geometry = doc.geometry();
+        let (unscaled_width, unscaled_height) = geometry.image_size(doc.cols(), doc.rows());
+        let unscaled = unscaled_width * unscaled_height;
         if unscaled * u64::from(scale).pow(2) > MAX_PIXELS {
             return Err(ExportError::TooLarge {
                 even_at_scale_one: unscaled > MAX_PIXELS,
             });
         }
-        let width = doc.cols() * doc.font.cell_w() * scale;
-        let height = doc.rows() * doc.font.cell_h() * scale;
-        let row_pixels = u64::from(width) * u64::from(doc.font.cell_h() * scale);
+        // Each side is at most `MAX_PIXELS`, as the other is at least one pixel.
+        let width = unscaled_width as u32 * scale;
+        let height = unscaled_height as u32 * scale;
+        let row_pixels = u64::from(width) * u64::from(geometry.cell_h * scale);
         let band = (BAND_PIXELS / row_pixels).clamp(1, u64::from(doc.rows())) as u32;
         let bytes = Bytes::default();
         let mut encoder = png::Encoder::new(bytes.clone(), width, height);
@@ -223,6 +223,7 @@ fn encoding(error: png::EncodingError) -> ExportError {
 mod tests {
     use super::*;
     use crate::default_font;
+    use asciitect_core::{Cell, CellShape, ColorId, Font, GlyphId, Ink, Session};
 
     fn decode(bytes: &[u8]) -> Image {
         let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
@@ -322,6 +323,80 @@ mod tests {
             panic!("one call runs it all");
         };
         assert_eq!(output, bytes);
+    }
+
+    /// The document with its cells made square.
+    fn squared(doc: Document) -> Document {
+        let mut session = Session::new(doc);
+        assert!(session.set_cell_shape(CellShape::Square));
+        session.doc().clone()
+    }
+
+    /// A document of `cols` by `rows` cells of a 2 by 4 font, square, with a glyph on a
+    /// background in its corners.
+    fn tall_square(cols: u32, rows: u32) -> Document {
+        let mut font = Font::new(2, 4).unwrap();
+        let bits = vec![true, false, false, true, true, true, false, false];
+        font.insert(GlyphId(35), Some('#'), bits).unwrap();
+        let mut doc = Document::new(cols, rows, font).unwrap();
+        let ink = Some(Ink {
+            glyph: GlyphId(35),
+            fg: ColorId(1),
+        });
+        for (x, y) in [(0, 0), (cols as i32 - 1, rows as i32 - 1)] {
+            let cell = Cell {
+                ink,
+                bg: Some(ColorId(2)),
+            };
+            doc.cel_mut(0, 0).unwrap().set(x, y, cell);
+        }
+        squared(doc)
+    }
+
+    #[test]
+    fn a_square_drawing_exports_square_cells() {
+        let doc = tall_square(2, 1);
+        let image = decode(&export_png(&doc, 0, 3).unwrap());
+        assert_eq!((image.width, image.height), (24, 12));
+        assert_eq!(image, asciitect_render::render_frame(&doc, 0, 3).unwrap());
+    }
+
+    #[test]
+    fn a_square_drawing_is_written_band_by_band_like_it_is_rendered() {
+        // Cells of 4 x 4 pixels at scale 8: 32 x 300 cells make 1 024 x 9 600 pixels, in several
+        // bands of whole rows.
+        let doc = Arc::new(tall_square(32, 300));
+        let mut job = PngJob::new(doc.clone(), 0, 8).unwrap();
+        assert!(job.progress().total > 2, "several bands");
+        let bytes = loop {
+            if let Step::Done { output, .. } = job.step().unwrap() {
+                break output;
+            }
+        };
+        let expected = asciitect_render::render_frame(&doc, 0, 8).unwrap();
+        let image = decode(&bytes);
+        // Not `assert_eq!`: a difference would print 40 MB of pixels.
+        assert_eq!(
+            (image.width, image.height),
+            (expected.width, expected.height)
+        );
+        assert!(image == expected, "the bands do not draw the frame");
+    }
+
+    #[test]
+    fn square_cells_can_make_a_drawing_too_large() {
+        // 600 x 512 cells of 8 x 16 pixels fit; of 16 x 16, they outgrow MAX_PIXELS.
+        let native = Document::new(600, 512, Font::new(8, 16).unwrap()).unwrap();
+        assert!(PngJob::new(Arc::new(native.clone()), 0, 1).is_ok());
+        let square = squared(native);
+        let too_large = ExportError::TooLarge {
+            even_at_scale_one: true,
+        };
+        assert_eq!(
+            PngJob::new(Arc::new(square.clone()), 0, 1).err(),
+            Some(too_large.clone())
+        );
+        assert_eq!(export_png(&square, 0, 1).unwrap_err(), too_large);
     }
 
     #[test]
