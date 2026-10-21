@@ -49,10 +49,11 @@ struct Filled {
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
 pub struct Surface {
-    pub onion: bool,
+    /// The frames the onion skin shows, or `None` when it is off.
+    pub onion: Option<crate::animation::OnionSpan>,
     onion_texture: Option<TextureHandle>,
-    /// What the onion texture was last filled for.
-    onion_shown: Option<Filled>,
+    /// What the onion texture was last filled for, and which frames the onion skin showed.
+    onion_shown: Option<(Filled, crate::animation::OnionSpan)>,
     texture: Option<TextureHandle>,
     /// What the texture was last filled for.
     shown: Option<Filled>,
@@ -63,6 +64,35 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Brings the onion texture of `frame` in step with the document, filled and spanned as
+    /// `onion` says: all of it after a change of either, else only the cells that changed.
+    fn sync_onion(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &asciitect_core::Document,
+        frame: usize,
+        onion: (Filled, crate::animation::OnionSpan),
+        changes: Dirty,
+    ) {
+        let (filled, span) = onion;
+        let (shape, step, options) = (filled.display.shape, filled.display.step, filled.options);
+        if self.onion_texture.is_none() || self.onion_shown != Some(onion) || changes == Dirty::All
+        {
+            self.onion_shown = Some(onion);
+            self.onion_texture = crate::animation::onion_image(doc, frame, shape, step, span)
+                .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
+        } else if let Some(texture) = &mut self.onion_texture {
+            // Only the cells that changed: the overlay of a region depends on that region alone.
+            for rect in changes.regions(doc.cols(), doc.rows()) {
+                if let Some((x, y, image)) =
+                    crate::animation::onion_region(doc, frame, rect, shape, step, span)
+                {
+                    texture.set_partial([x as usize, y as usize], color_image(&image), options);
+                }
+            }
+        }
+    }
+
     /// Uploads what changed since the last call, with the cells in the shape the editor shows.
     /// Returns the image size in pixels at scale 1; the texture may hold it reduced (see
     /// `frame::display`). The filters follow the zoom as it stands now, which the frame
@@ -89,24 +119,10 @@ impl Surface {
         };
         self.shown = Some(filled);
         let frame = editor.session.frame();
-        if !self.onion {
+        if let Some(span) = self.onion {
+            self.sync_onion(ctx, doc, frame, (filled, span), onion_changes);
+        } else {
             self.onion_texture = None;
-        } else if self.onion_texture.is_none()
-            || self.onion_shown != Some(filled)
-            || onion_changes == Dirty::All
-        {
-            self.onion_shown = Some(filled);
-            self.onion_texture = crate::animation::onion_image(doc, frame, shape, shown.step)
-                .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
-        } else if let Some(texture) = &mut self.onion_texture {
-            // Only the cells that changed: the overlay of a region depends on that region alone.
-            for rect in onion_changes.regions(doc.cols(), doc.rows()) {
-                if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shape, shown.step)
-                {
-                    texture.set_partial([x as usize, y as usize], color_image(&image), options);
-                }
-            }
         }
         match update_for(doc, shape, frame, dirty, shown.step) {
             Some(Update::Full(image)) => match &mut self.texture {
@@ -628,7 +644,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::blank(6, 4).unwrap();
         let mut surface = Surface {
-            onion: true,
+            onion: Some(crate::animation::OnionSpan::default()),
             ..Surface::default()
         };
         surface.sync(&ctx, &mut editor);
@@ -714,7 +730,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::new(asciitect_core::Document::new(6, 4, tall_font()).unwrap());
         let mut surface = Surface {
-            onion: true,
+            onion: Some(crate::animation::OnionSpan::default()),
             ..Surface::default()
         };
         let native = [48, 64];
@@ -787,7 +803,7 @@ mod tests {
         editor.session.paste(4, 2);
         assert!(editor.session.has_floating_selection());
         let mut surface = Surface {
-            onion: true,
+            onion: Some(crate::animation::OnionSpan::default()),
             ..Surface::default()
         };
         let input = egui::RawInput {

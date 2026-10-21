@@ -89,9 +89,10 @@ const SETUPS: [(&str, Setup); 3] = [
 ];
 
 /// Each command that grows the drawing, with the cells it would make from 6.
-const GROWING: [(&str, Command, u64); 4] = [
+const GROWING: [(&str, Command, u64); 5] = [
     ("an empty frame", |s| s.insert_frame(false), 12),
     ("a duplicate frame", |s| s.insert_frame(true), 12),
+    ("duplicated frames", |s| s.duplicate_frames(0..=0), 12),
     ("a layer", |s| s.insert_layer(), 12),
     (
         "a larger canvas",

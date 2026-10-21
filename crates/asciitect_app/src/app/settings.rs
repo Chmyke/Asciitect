@@ -17,6 +17,10 @@ impl App {
         self.panels.surface.grid = prefs.grid;
         self.panels.surface.transparency = prefs.transparency;
         self.panels.animation.onion = prefs.onion;
+        self.panels.animation.onion_span = crate::animation::OnionSpan {
+            before: prefs.onion_before,
+            after: prefs.onion_after,
+        };
         self.panels.animation.looping = prefs.looping;
         self.panels.animation.active_tab = prefs.animation_tab;
         self.panels.timeline_height = TimelineHeight(prefs.timeline_height);
@@ -75,6 +79,8 @@ impl App {
             grid: self.panels.surface.grid,
             transparency: self.panels.surface.transparency,
             onion: self.panels.animation.onion,
+            onion_before: self.panels.animation.onion_span.before,
+            onion_after: self.panels.animation.onion_span.after,
             looping: self.panels.animation.looping,
             animation_tab: self.panels.animation.active_tab,
             // A collapsed window squeezes the panel: its height is not the person's choice.

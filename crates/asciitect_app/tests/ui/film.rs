@@ -265,7 +265,7 @@ fn frames_clip(reel_limit: usize) -> Reel {
     // The frames one by one, by their cells of the timeline.
     for number in 2..=frames {
         let to = window
-            .get_by_label_contains(&format!("Frame {number}\n"))
+            .get_by_label(&format!("Frame {number}"))
             .rect()
             .center();
         reel.glide(&mut window, to, 4, &format!("to frame {number}"));
