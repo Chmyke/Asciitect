@@ -5,7 +5,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::layout::{GLYPHS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::tool_options::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, FILLED, MIRROR, MIRROR_LEFT_RIGHT,
+    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT,
     MIRROR_TOP_BOTTOM, WRITES, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
 };
 use asciitect_app::{
@@ -126,7 +126,7 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
             group_label(&window, WRITES),
             group_label(&window, FILL_LABEL),
             window.get_by_label(FILLED).rect(),
-            group_label(&window, MIRROR),
+            window.get_by_label(MIRROR_LEFT_RIGHT).rect(),
         ];
         let mut separators_owed = 0;
         for pair in groups.windows(2) {

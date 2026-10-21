@@ -175,9 +175,9 @@ fn timelapse_window(script: &Document) -> Window {
     app.editor = Editor::new(doc);
     app.editor.mark_saved(PathBuf::from("koi.asciitect"));
     app.panels.timeline_height = TimelineHeight(150.0);
-    // 78 points taller than the showcase captures: the two lines of the tool options above the
-    // canvas take them, and the pond keeps its 2x.
-    let mut window = window_sized(app, vec2(1280.0, 878.0));
+    // 34 points taller than the showcase captures: the line of the tool options above the
+    // canvas takes them, and the pond keeps its 2x.
+    let mut window = window_sized(app, vec2(1280.0, 834.0));
     asciitect_app::theme::apply(&window.ctx);
     window.run();
     assert_eq!(window.state().editor.view.zoom, 2.0, "the pond fits at 2x");

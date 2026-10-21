@@ -7,7 +7,10 @@ use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
-use asciitect_app::tool_options::{MIRROR_TOP_BOTTOM, WRITES_GLYPH};
+use asciitect_app::tool_options::{
+    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM,
+    WRITES_GLYPH,
+};
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, vec2};
@@ -76,9 +79,9 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
-    // The strip takes two lines here and the tool options three: 63 points are left for the
-    // drawing, which fits to them. Another line above the canvas, or a taller one, would eat into it.
-    assert!(canvas.height() >= 60.0, "{}", canvas.height());
+    // The strip takes two lines here and the tool options two more: 97 points are left for the
+    // drawing. Another line above the canvas, or a taller one, would eat into it.
+    assert!(canvas.height() >= 95.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, Action::Text.label())
         .rect();
@@ -199,4 +202,47 @@ fn the_version_shows_in_the_help_without_scrolling() {
             "the version is above Close at {size:?}: {version:?} {close:?}"
         );
     }
+}
+
+/// How many rows the line of the tool options takes: its widgets' distinct heights.
+fn option_rows(window: &Window) -> usize {
+    let mut heights: Vec<f32> = [
+        WRITES_GLYPH,
+        FILL_TOUCHING,
+        FILL_EVERYWHERE,
+        FILL_ALL_FRAMES,
+        FILLED,
+        MIRROR_LEFT_RIGHT,
+        MIRROR_TOP_BOTTOM,
+    ]
+    .map(|name| window.get_by_label(name).rect().center().y)
+    .to_vec();
+    heights.sort_by(f32::total_cmp);
+    1 + heights
+        .windows(2)
+        .filter(|pair| pair[1] - pair[0] > 8.0)
+        .count()
+}
+
+/// The line of the tool options is one row at 1280 x 800 and two at the smallest window, where
+/// Writes has the first and Fill, Filled and Mirror the second; the canvas keeps the height it
+/// had before at 1280 x 800 (the 30-point icon toggles cost 12 points of it at 880 x 560).
+#[test]
+fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
+    let wide = window_at(vec2(1280.0, 800.0));
+    assert_eq!(option_rows(&wide), 1);
+    let height = wide.get_by_label("Canvas").rect().height();
+    assert!(height >= 415.0, "canvas {height} high at 1280 x 800");
+
+    let small = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    assert_eq!(option_rows(&small), 2);
+    let writes = small.get_by_label(WRITES_GLYPH).rect().center().y;
+    for name in [FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM] {
+        assert!(
+            small.get_by_label(name).rect().center().y > writes + 8.0,
+            "{name} on the second row"
+        );
+    }
+    let height = small.get_by_label("Canvas").rect().height();
+    assert!(height >= 95.0, "canvas {height} high at 880 x 560");
 }

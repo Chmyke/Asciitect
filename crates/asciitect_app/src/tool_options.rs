@@ -5,8 +5,8 @@
 
 use asciitect_core::{Channel, Session, Tool};
 use eframe::egui::{
-    self, Align2, CursorIcon, Response, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
-    WidgetType,
+    self, Align, Align2, CursorIcon, Layout, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
+    Vec2, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::icons::{self, Icon};
@@ -27,14 +27,20 @@ const WORD_COLOR: &str = "Color";
 /// Short word on the Background toggle: abbreviated so the line fits the smallest window.
 const WORD_BACKGROUND: &str = "Backgr.";
 
+/// Short word on the Fill choice that fills the touching cells: shorter so the line fits.
+const WORD_TOUCHING: &str = "Local";
+
+/// Short word on the Fill choice that fills every matching cell.
+const WORD_EVERYWHERE: &str = "All";
+
+/// Short word on the Fill option that reaches every frame of the layer.
+const WORD_ALL_FRAMES: &str = "Frames";
+
 /// Label before the Fill choices.
 pub const FILL_LABEL: &str = "Fill";
 
 /// Name of the toggle that makes Rectangle and Ellipse fill their inside.
 pub const FILLED: &str = "Filled";
-
-/// Label before the two mirror toggles.
-pub const MIRROR: &str = "Mirror";
 
 /// Name of the toggle for the vertical mirror axis, which reflects left to right.
 pub const MIRROR_LEFT_RIGHT: &str = "Mirror left-right";
@@ -98,7 +104,9 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
         layout::begin_group(ui, fill_new_line);
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
         ui.add_enabled_ui(fills, |ui| {
-            ui.horizontal(|ui| fill_block(ui, session));
+            fixed_row(ui, vec2(fill_width(ui), icon_toggle_size(ui).y), |ui| {
+                fill_block(ui, session)
+            });
         })
         .response
         .on_disabled_hover_text(TIP_FILL_GREYED);
@@ -107,26 +115,40 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
             .iter()
             .any(|tool| matches!(tool, Tool::Rect | Tool::Ellipse));
         ui.add_enabled_ui(shapes, |ui| {
-            ui.horizontal(|ui| filled_block(ui, session));
+            fixed_row(ui, vec2(filled_width(ui), icon_toggle_size(ui).y), |ui| {
+                filled_block(ui, session)
+            });
         });
         layout::begin_group(ui, mirror_new_line);
-        ui.horizontal(|ui| mirror_block(ui, session));
+        fixed_row(ui, vec2(mirror_width(ui), icon_toggle_size(ui).y), |ui| {
+            mirror_block(ui, session)
+        });
     });
+}
+
+/// Runs `add` in a row of exactly `size`, its widgets centred on it, so a group made of one
+/// tall widget sits on the line where its neighbours do, whatever their height.
+fn fixed_row(ui: &mut Ui, size: Vec2, add: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), add);
 }
 
 /// How wide the Filled group is, in points: its one toggle.
 fn filled_width(ui: &Ui) -> f32 {
-    widgets::button_size(ui, &[FILLED]).x
+    icon_toggle_size(ui).x
 }
 
-/// How wide the Mirror group is, in points: its label and its two icon toggles.
+/// How wide the Mirror group is, in points: its two icon toggles.
 fn mirror_width(ui: &Ui) -> f32 {
-    text_width(ui, MIRROR) + ui.spacing().item_spacing.x + 2.0 * icon_toggle_size(ui).x + TOGGLE_GAP
+    2.0 * icon_toggle_size(ui).x + TOGGLE_GAP
 }
 
-/// The size of an icon toggle: a square as tall as the word toggles.
-fn icon_toggle_size(ui: &Ui) -> Vec2 {
-    Vec2::splat(widgets::button_size(ui, &[WORD_GLYPH]).y)
+/// The side of an icon toggle, in points: a little less than the word toggles are tall, so the
+/// line fits the smallest window.
+const ICON_TOGGLE: f32 = 30.0;
+
+/// The size of an icon toggle.
+fn icon_toggle_size(_ui: &Ui) -> Vec2 {
+    Vec2::splat(ICON_TOGGLE)
 }
 
 /// How wide the Writes group is, in points: its label and its three toggles.
@@ -141,11 +163,11 @@ fn fill_width(ui: &Ui) -> f32 {
     let gap = ui.spacing().item_spacing.x;
     text_width(ui, FILL_LABEL)
         + gap
-        + choice_width(ui, FILL_TOUCHING)
+        + choice_width(ui, WORD_TOUCHING)
         + gap
-        + choice_width(ui, FILL_EVERYWHERE)
+        + choice_width(ui, WORD_EVERYWHERE)
         + gap
-        + choice_width(ui, FILL_ALL_FRAMES)
+        + choice_width(ui, WORD_ALL_FRAMES)
 }
 
 /// How wide `text` is in the body font, in points.
@@ -210,17 +232,16 @@ fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, size: Vec2) 
 
 /// The Filled toggle: whether Rectangle and Ellipse paint their inside too.
 fn filled_block(ui: &mut Ui, session: &mut Session) {
-    let size = widgets::button_size(ui, &[FILLED]);
-    let response = toggle(ui, FILLED, FILLED, TIP_FILLED, session.filled, size);
+    let size = icon_toggle_size(ui);
+    let response = icon_toggle(ui, Icon::Filled, FILLED, TIP_FILLED, session.filled, size);
     if response.clicked() {
         session.filled = !session.filled;
     }
     response.on_disabled_hover_text(TIP_FILLED_GREYED);
 }
 
-/// The label `Mirror` and its two icon toggles: the axes of the drawing, lit while they are on.
+/// The two icon toggles of the mirror axes of the drawing, lit while they are on.
 fn mirror_block(ui: &mut Ui, session: &mut Session) {
-    ui.weak(MIRROR);
     ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
     let size = icon_toggle_size(ui);
     let (cols, rows) = (session.doc().cols(), session.doc().rows());
@@ -228,6 +249,7 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
     let left_right = icon_toggle(
         ui,
         Icon::MirrorLeftRight,
+        MIRROR_LEFT_RIGHT,
         MIRROR_LEFT_RIGHT,
         mirror.vertical.is_some(),
         size,
@@ -240,6 +262,7 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
         ui,
         Icon::MirrorTopBottom,
         MIRROR_TOP_BOTTOM,
+        MIRROR_TOP_BOTTOM,
         mirror.horizontal.is_some(),
         size,
     );
@@ -248,8 +271,8 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
     }
 }
 
-/// One toggle shown by an icon, in the look of the word toggles; `name` is also its tooltip.
-fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, on: bool, size: Vec2) -> Response {
+/// One toggle shown by an icon, in the look of the word toggles; `name` is its accessible name and `tip` its tooltip.
+fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
     if ui.is_rect_visible(rect) {
@@ -265,7 +288,7 @@ fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, on: bool, size: Vec2) -> Res
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(name)
+        .on_hover_text(tip)
 }
 
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
@@ -273,13 +296,29 @@ fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, on: bool, size: Vec2) -> Res
 fn fill_block(ui: &mut Ui, session: &mut Session) {
     ui.weak(FILL_LABEL);
     let fill = &mut session.fill;
-    ui.radio_value(&mut fill.everywhere, false, FILL_TOUCHING);
-    ui.radio_value(&mut fill.everywhere, true, FILL_EVERYWHERE);
+    // The short words are shown; the accessible names keep the whole ones.
+    let touching = ui.radio_value(&mut fill.everywhere, false, WORD_TOUCHING);
+    let everywhere_choice = ui.radio_value(&mut fill.everywhere, true, WORD_EVERYWHERE);
     let everywhere = fill.everywhere;
-    ui.add_enabled(
+    touching.widget_info(|| {
+        WidgetInfo::selected(WidgetType::RadioButton, true, !everywhere, FILL_TOUCHING)
+    });
+    everywhere_choice.widget_info(|| {
+        WidgetInfo::selected(WidgetType::RadioButton, true, everywhere, FILL_EVERYWHERE)
+    });
+    let frames = ui.add_enabled(
         everywhere,
-        egui::Checkbox::new(&mut fill.all_frames, FILL_ALL_FRAMES),
+        egui::Checkbox::new(&mut fill.all_frames, WORD_ALL_FRAMES),
     );
+    let all_frames = fill.all_frames;
+    frames.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::Checkbox,
+            everywhere,
+            all_frames,
+            FILL_ALL_FRAMES,
+        )
+    });
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -320,7 +359,7 @@ mod tests {
             label(WRITES).left()..named(WRITES_BACKGROUND).right(),
             label(FILL_LABEL).left()..named(FILL_ALL_FRAMES).right(),
             named(FILLED).left()..named(FILLED).right(),
-            label(MIRROR).left()..named(MIRROR_TOP_BOTTOM).right(),
+            named(MIRROR_LEFT_RIGHT).left()..named(MIRROR_TOP_BOTTOM).right(),
         ];
         for (worked_out, taken) in [writes, fill, filled, mirror].into_iter().zip(taken) {
             let actual = taken.end - taken.start;

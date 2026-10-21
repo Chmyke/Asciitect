@@ -35,10 +35,11 @@ pub enum Icon {
     RotateLeft,
     MirrorLeftRight,
     MirrorTopBottom,
+    Filled,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 26] = [
+    pub const ALL: [Icon; 27] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -65,6 +66,7 @@ impl Icon {
         Self::RotateLeft,
         Self::MirrorLeftRight,
         Self::MirrorTopBottom,
+        Self::Filled,
     ];
 }
 
@@ -322,6 +324,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline.push(outline[0]);
             painter.add(egui::Shape::line(outline, stroke));
             painter.add(egui::Shape::convex_polygon(triangle(1.0), color, stroke));
+        }
+        Icon::Filled => {
+            // A filled rectangle with a filled ellipse overlapping its corner.
+            painter.rect_filled(
+                Rect::from_center_size(at(-3.0, 2.0), vec2(12.0, 9.0)),
+                1.0,
+                color,
+            );
+            painter.add(egui::epaint::EllipseShape::filled(
+                at(4.0, -2.0),
+                vec2(6.0, 5.0),
+                color,
+            ));
         }
         Icon::MirrorLeftRight | Icon::MirrorTopBottom => {
             // A dashed axis with an arc on each side of it, one the mirror image of the other.
