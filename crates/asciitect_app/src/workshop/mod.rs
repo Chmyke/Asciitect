@@ -12,10 +12,12 @@
 //! `Open::ask_preview` asks the job for a preview (`job::Work::Preview`), and a change that
 //! does not rank again (a rule, a glyph choice the ranking ignores) calls `Open::reselect`.
 //! The settings column is drawn by `Open::settings_column`, the shade column by
-//! `Open::shade_column`; the sources come from `source`. What the workshop is left with when
+//! `Open::shade_column`, the footers of both (source line, Cancel, Apply…) by `footer`; the
+//! sources come from `source`. What the workshop is left with when
 //! it closes is remembered (`memory`), in the preferences too. For an animation, the colours
 //! Apply would add are counted over every image while nothing else computes (`Work::Count`).
 
+mod footer;
 mod glyph_sheet;
 mod job;
 mod layout;
@@ -28,16 +30,20 @@ mod source;
 use std::sync::Arc;
 
 use asciitect_convert::{
-    Candidate, ColourSource, Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule,
-    Selection, Settings, Shade, appended_colours, applied_layer, converted, nearest_shapes,
-    new_layer, select, with_rule,
+    Candidate, ColourSource, Colours, Effort, Frames, Locks, Ranked, Recipe, Selection, Shapes,
+    appended_colours, applied_layer, converted, previewed_frame, select, with_rule,
 };
+#[cfg(feature = "testing")]
+use asciitect_convert::{GlyphChoices, Rule, Settings, Shade};
 use asciitect_core::{Document, GlyphId};
+#[cfg(feature = "testing")]
 use asciitect_render::Image;
 use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Rect, Ui, Vec2};
 
 use crate::editor::Editor;
-use crate::frame::{self, Display};
+use crate::frame;
+#[cfg(feature = "testing")]
+use crate::frame::Display;
 use crate::view::{self, View};
 use crate::work::Pilot;
 
@@ -46,7 +52,7 @@ use job::{Computer, Outcome, Work};
 pub use memory::Remembered;
 use preview::Preview;
 use settings_panel::SettingsPanel;
-use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates, text_zone};
+use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates};
 use source::Picture;
 pub use source::{PASTED_NAME, REFERENCE_NAME, WorkshopSource};
 
@@ -91,6 +97,11 @@ impl Default for Tuning {
 /// The result shown: the ranking of the frame shown, kept here so that a click or a choice
 /// selects again while the engine computes, and what its selection made.
 struct Shown {
+    /// The frame the ranking is of, read from its plan: it is shown in that frame of the drawing,
+    /// even once another image is chosen and computes.
+    frame: usize,
+    /// What the ranking was computed with: what the tests read of it.
+    #[cfg(feature = "testing")]
     settings: Settings,
     /// How hard the ranking shown was computed: quickly while a slider is held.
     effort: Effort,
@@ -116,6 +127,9 @@ struct Open {
     candidates: Vec<Candidate>,
     /// The permitted glyphs that look most like the shade's own: they fill the tiles.
     similar: Vec<GlyphId>,
+    /// The shapes of the drawing's glyphs that `similar` is read from, made at the first pick:
+    /// the font does not change while the workshop is open.
+    shapes: Option<Shapes>,
     /// What went wrong, said in the settings column.
     message: Option<String>,
     /// The view the editor had: it comes back when the workshop closes.
@@ -188,6 +202,7 @@ impl Workshop {
             lit: Vec::new(),
             candidates: Vec::new(),
             similar: Vec::new(),
+            shapes: None,
             message,
             view: editor.view,
             ground: crate::reference::ReferenceTexture::default(),
@@ -214,13 +229,18 @@ impl Workshop {
     }
 
     /// Gives the conversion `settings` and computes its preview again.
+    #[cfg(feature = "testing")]
     pub fn set_settings(&mut self, settings: Settings) {
         if let Some(open) = &mut self.state {
-            open.retune(settings);
+            let before = open.tuning.recipe.settings.colours;
+            open.tuning.recipe.settings = settings;
+            open.forget_colours_unless(before);
+            open.ask_preview();
         }
     }
 
     /// Gives the conversion the replacement `rules` and computes its preview again.
+    #[cfg(feature = "testing")]
     pub fn set_rules(&mut self, rules: Vec<Rule>) {
         if let Some(open) = &mut self.state {
             open.tuning.recipe.rules = rules;
@@ -229,6 +249,7 @@ impl Workshop {
     }
 
     /// Gives the conversion the glyph `choices` and computes its preview again.
+    #[cfg(feature = "testing")]
     pub fn set_glyphs(&mut self, choices: GlyphChoices) {
         if let Some(open) = &mut self.state {
             open.tuning.recipe.glyphs = choices;
@@ -305,6 +326,22 @@ impl Workshop {
         self.remembered = remembered;
     }
 
+    /// What the workshop would remember now: the tuning of the open workshop, its glyphs named
+    /// by their characters in `font` (the drawing's), else what it was left with last.
+    ///
+    /// WHY: the window keeps the preferences from this, so that a window closed on an open
+    /// workshop keeps what was tuned in it.
+    pub fn remembered_now(&self, font: &asciitect_core::Font) -> Remembered {
+        match &self.state {
+            Some(open) => Remembered::of(&open.tuning, font),
+            None => self.remembered.clone(),
+        }
+    }
+}
+
+/// What only the tests read of the workshop, or set in it from outside its columns.
+#[cfg(feature = "testing")]
+impl Workshop {
     /// What the workshop says went wrong, if anything.
     pub fn message(&self) -> Option<&str> {
         self.state.as_ref()?.message.as_deref()
@@ -320,18 +357,6 @@ impl Workshop {
         self.computer().is_some_and(Computer::is_counting)
     }
 
-    /// What the workshop would remember now: the tuning of the open workshop, its glyphs named
-    /// by their characters in `font` (the drawing's), else what it was left with last.
-    ///
-    /// WHY: the window keeps the preferences from this, so that a window closed on an open
-    /// workshop keeps what was tuned in it.
-    pub fn remembered_now(&self, font: &asciitect_core::Font) -> Remembered {
-        match &self.state {
-            Some(open) => Remembered::of(&open.tuning, font),
-            None => self.remembered.clone(),
-        }
-    }
-
     /// The jobs of the engine that exist, on a worker or in the frames: at most one.
     pub fn jobs_alive(&self) -> usize {
         Arc::strong_count(&self.alive) - 1
@@ -345,6 +370,11 @@ impl Workshop {
     /// How hard the result shown on the drawing was computed.
     pub fn shown_effort(&self) -> Option<Effort> {
         Some(self.state.as_ref()?.shown.as_ref()?.effort)
+    }
+
+    /// The frame of the drawing the result shown is laid on.
+    pub fn shown_frame(&self) -> Option<usize> {
+        Some(self.state.as_ref()?.shown.as_ref()?.frame)
     }
 
     /// How many cells share the shade picked by a click on the drawing.
@@ -378,6 +408,12 @@ impl Workshop {
         self.state.as_ref()?.preview.image()
     }
 
+    /// How many cels the drawing rendered for the result holds: those of the one frame shown,
+    /// whatever the length of the animation.
+    pub fn preview_cels(&self) -> Option<usize> {
+        self.state.as_ref()?.preview.cels()
+    }
+
     /// What the person tunes, while the workshop is open.
     pub fn tuning(&self) -> Option<&Tuning> {
         Some(&self.state.as_ref()?.tuning)
@@ -396,16 +432,18 @@ enum Asked {
 }
 
 impl Open {
-    /// Gives the conversion `settings` and computes its preview again. The rules name colours
-    /// by their place: when the source of the colours or their count changes, they would name
-    /// others, and go.
-    fn retune(&mut self, settings: Settings) {
-        let recipe = &mut self.tuning.recipe;
-        if recipe.settings.colours != settings.colours {
-            recipe.rules.clear();
+    /// Forgets what names colours by their place once their source or their count is no longer
+    /// `before`: the rules and the shade picked would name others.
+    fn forget_colours_unless(&mut self, before: ColourSource) {
+        if self.tuning.recipe.settings.colours == before {
+            return;
         }
-        recipe.settings = settings;
-        self.ask_preview();
+        self.tuning.recipe.rules.clear();
+        self.picked = None;
+        self.lit.clear();
+        self.candidates.clear();
+        self.similar.clear();
+        self.preview.unlight();
     }
 
     /// Asks the engine for the preview of the tuning as it is now; the latest asked wins.
@@ -448,7 +486,15 @@ impl Open {
                 ranked,
                 colours,
             })) => {
+                // A preview ranks one frame, which its plan names: the result goes in that frame,
+                // whatever image is chosen meanwhile.
+                let frame = match plan.frames {
+                    Frames::One(frame) => frame,
+                    Frames::All => self.tuning.frame,
+                };
                 self.shown = Some(Shown {
+                    frame,
+                    #[cfg(feature = "testing")]
                     settings: plan.settings,
                     effort: plan.effort,
                     selection: select(&ranked, &self.tuning.recipe.choices()),
@@ -536,7 +582,11 @@ impl Open {
             return false;
         };
         match editor.session.apply_conversion(layer) {
-            Ok(()) => true,
+            Ok(()) => {
+                // The person sees what was applied: the frame the workshop showed.
+                editor.session.set_frame(self.tuning.frame);
+                true
+            }
             Err(error) => {
                 self.message = Some(error.to_string());
                 false
@@ -565,18 +615,10 @@ impl Open {
         let doc = editor.session.doc();
         let made = converted(&[&shown.selection], &shown.colours, doc.palette.colors());
         shown.added = made.colors.len();
-        let frame = self.tuning.frame;
-        let layer = new_layer(
-            doc,
-            &self.picture.layer,
-            made,
-            frame,
-            &self.picture.durations,
-        );
-        if let Err(message) = self
-            .preview
-            .show_layer(ctx, doc, &layer, frame, doc.cell_shape())
-        {
+        let shown_frame = previewed_frame(doc, &self.picture.layer, made, shown.frame)
+            .map_err(|error| error.to_string())
+            .and_then(|previewed| self.preview.show_frame(ctx, &previewed, doc.cell_shape()));
+        if let Err(message) = shown_frame {
             self.message = Some(message);
         }
         self.light_shade(ctx, doc);
@@ -661,7 +703,10 @@ impl Open {
         let painter = ui.painter().with_clip_rect(area.intersect(response.rect));
         // The canvas shows the session's frame; over another one, the empty cells of the result
         // would show its cells: the ground is laid again under the result.
-        if editor.session.frame() != self.tuning.frame && self.preview.display().is_some() {
+        let shown = self.shown.as_ref().map(|shown| shown.frame);
+        if shown.is_some_and(|frame| frame != editor.session.frame())
+            && self.preview.display().is_some()
+        {
             let ground = crate::reference::Ground {
                 transparency: false,
                 reference: self.ground.shown(ui.ctx(), image, editor),
@@ -728,13 +773,12 @@ impl Open {
         picked.cells = self.lit.len();
         self.candidates = shade_candidates(&shown.ranked, &self.lit);
         let glyphs = &self.tuning.recipe.glyphs;
-        self.similar = nearest_shapes(
-            &doc.font,
-            doc.cell_shape(),
-            picked.shade.glyph,
-            shade_panel::TILES,
-            |glyph| !glyphs.is_banned(glyph),
-        );
+        let shapes = self
+            .shapes
+            .get_or_insert_with(|| Shapes::new(&doc.font, doc.cell_shape()));
+        self.similar = shapes.nearest(picked.shade.glyph, shade_panel::TILES, |glyph| {
+            !glyphs.is_banned(glyph)
+        });
         self.preview
             .highlight(ctx, &self.lit, doc.cols(), doc.rows());
     }
@@ -744,7 +788,7 @@ impl Open {
     /// is let go.
     fn settings_column(&mut self, ui: &mut Ui, doc: &Document) {
         ui.heading(TITLE);
-        source_line(ui, &self.picture);
+        footer::source_line(ui, &self.picture);
         // Two lines, whatever the message: what follows never moves.
         let width = ui.available_width();
         let (rect, _) =
@@ -765,9 +809,7 @@ impl Open {
                     .inner
             })
             .inner;
-        if self.tuning.recipe.settings.colours != colours {
-            self.tuning.recipe.rules.clear();
-        }
+        self.forget_colours_unless(colours);
         if edited.changed || (self.sliding && !edited.held) {
             self.sliding = edited.changed && edited.held;
             self.ask_preview();
@@ -775,58 +817,13 @@ impl Open {
     }
 
     /// The right column: the shade picked, its replacements and the rules, then at the bottom
-    /// Hold to compare, the click help, what the result is, how far the engine is, Cancel and
-    /// Apply. Returns the button pressed and what the shade column asked.
+    /// the footer (`footer`). Returns the button pressed and what the shade column asked.
     fn shade_column(&mut self, ui: &mut Ui, doc: &Document) -> (Option<Asked>, Option<Action>) {
-        let mut asked = None;
         let applying = self.is_applying();
-        let can_apply = self.computer.is_some() && !applying;
-        let name = self.preview.layer_name();
-        let result = self
-            .added()
-            .map_or_else(String::new, |added| result_line(name, &added.to_string()));
-        // Longer than the line ever gets (the whole name, the most colours): its zone keeps its
-        // height before the first result too.
-        let result_template = result_line(&self.picture.layer, &u16::MAX.to_string());
-        let progress = self
-            .computer
-            .as_ref()
-            .and_then(Computer::progress)
-            .map_or_else(String::new, |progress| {
-                format!("Converting… {} / {}", progress.done, progress.total)
-            });
-        let share = self.picked.map_or_else(String::new, |picked| {
-            format!("{} cells share this shade", picked.cells)
-        });
+        let mut asked = None;
         let mut action = None;
-        let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            let row = Vec2::new(ui.available_width(), layout::button_height(ui));
-            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
-                    asked = Some(Asked::Cancel);
-                }
-                if ui
-                    .add_enabled(can_apply, egui::Button::new("Apply"))
-                    .clicked()
-                {
-                    asked = Some(Asked::Apply);
-                }
-            });
-            // Each zone keeps its place and its height, empty or not.
-            text_zone(ui, &result, &result_template);
-            let most = u32::MAX.to_string();
-            text_zone(ui, &progress, &format!("Converting… {most} / {most}"));
-            text_zone(ui, &share, &format!("{most} cells share this shade"));
-            text_zone(ui, CLICK_HELP, CLICK_HELP);
-            let compare = ui.add_enabled(can_compare, egui::Button::new(shade_panel::COMPARE));
-            let held = compare.is_pointer_button_down_on();
-            if held != self.comparing {
-                self.comparing = held;
-                // The middle was painted before this column: the next frame shows the change.
-                ui.ctx().request_repaint();
-            }
-            self.image_chooser(ui, !applying);
+            asked = self.footer(ui, applying);
             ui.separator();
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 // Greyed while Apply runs, as the settings are.
@@ -844,44 +841,6 @@ impl Open {
         (asked, action)
     }
 
-    /// The choice of the image shown, `Image {i} of {n}` over a slider, in a bottom-up `ui`:
-    /// greyed for a still picture rather than absent, so that nothing moves. A change shows that
-    /// image, which goes in the same frame of the drawing.
-    fn image_chooser(&mut self, ui: &mut Ui, enabled: bool) {
-        let images = self.picture.frames.len().max(1);
-        let mut shown = self.tuning.frame + 1;
-        let width = ui.available_width();
-        let height = ui.spacing().interact_size.y;
-        // Bottom-up: the slider's place first, then the name above it.
-        let (slider_rect, _) =
-            ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let name = format!("Image {shown} of {images}");
-        let most = asciitect_io::MAX_ANIMATION_FRAMES;
-        let template = format!("Image {most} of {most}");
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let zone = ui.ctx().fonts_mut(|fonts| {
-            fonts
-                .layout(template, font, egui::Color32::PLACEHOLDER, width)
-                .size()
-                .y
-        });
-        let (label_rect, _) = ui.allocate_exact_size(Vec2::new(width, zone), egui::Sense::hover());
-        let label = ui.put(label_rect, Label::new(name).wrap());
-        let changed = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
-                ui.spacing_mut().slider_width = width;
-                let slider = egui::Slider::new(&mut shown, 1..=images).show_value(false);
-                ui.add_enabled(enabled && images > 1, slider)
-                    .labelled_by(label.id)
-                    .changed()
-            })
-            .inner;
-        if changed && shown - 1 != self.tuning.frame {
-            self.tuning.frame = shown - 1;
-            self.ask_preview();
-        }
-    }
-
     /// The shade picked, its replacements and the rules.
     fn shade_panel(&mut self, ui: &mut Ui, doc: &Document) -> Option<Action> {
         let shown = self.shown.as_ref();
@@ -897,52 +856,6 @@ impl Open {
         };
         self.shades.show(ui, &seen)
     }
-}
-
-/// The source's line under the title, `{name} · {w} × {h}`, on one line: a name too long for
-/// the column ends early with `…`, the size is always whole; the whole line shows on
-/// hovering it. Nothing is cut.
-fn source_line(ui: &mut Ui, picture: &Picture) {
-    if picture.title.is_empty() {
-        ui.label("");
-        return;
-    }
-    let size = format!(" · {} × {}", picture.size.0, picture.size.1);
-    let whole = format!("{}{size}", picture.title);
-    let width = ui.available_width();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let fits = |text: &str| {
-        ui.ctx().fonts_mut(|fonts| {
-            fonts
-                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
-                .size()
-                .x
-                <= width
-        })
-    };
-    let line = if fits(&whole) {
-        whole.clone()
-    } else {
-        // The longest start of the name that fits with `…` and the size.
-        let chars: Vec<char> = picture.title.chars().collect();
-        let with = |kept: usize| format!("{}…{size}", chars[..kept].iter().collect::<String>());
-        let (mut low, mut high) = (0, chars.len());
-        while low < high {
-            let middle = (low + high).div_ceil(2);
-            if fits(&with(middle)) {
-                low = middle;
-            } else {
-                high = middle - 1;
-            }
-        }
-        with(low)
-    };
-    ui.add(Label::new(line).extend()).on_hover_text(whole);
-}
-
-/// What the result line says of a layer named `name` adding `added` colours.
-fn result_line(name: &str, added: &str) -> String {
-    format!("Result: a new layer “{name}”, {added} colours added to the palette")
 }
 
 /// The height of a line of text, in points.

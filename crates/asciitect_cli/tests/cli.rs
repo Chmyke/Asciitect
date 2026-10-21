@@ -563,6 +563,38 @@ fn convert_reference_writes_the_layer_and_is_the_same_twice() {
 }
 
 #[test]
+fn convert_reference_fills_every_frame_of_an_animation() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = project_with_reference(dir.path(), true);
+    let mut doc = read_project(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    for index in 1..3 {
+        let frame = asciitect_core::Op::Timeline(asciitect_core::TimelineEdit::Frame {
+            index,
+            value: Some(asciitect_core::Frame { duration_ms: 80 }),
+            cels: vec![asciitect_core::Grid::new(doc.cols(), doc.rows())],
+            tags: Vec::new(),
+        });
+        asciitect_core::apply(&mut doc, &frame).unwrap();
+    }
+    std::fs::write(&file, write_project(&doc)).unwrap();
+    let out = dir.path().join("out.asciitect");
+    let output = cli(&["convert-reference", &file, out.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let converted = read_project(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(converted.frames().len(), 3, "no frame is added");
+    let layer = converted.layers().len() - 1;
+    let first = converted.cel(layer, 0).unwrap();
+    assert!(first.cells().iter().any(|cell| !cell.is_empty()));
+    for frame in 1..3 {
+        assert_eq!(
+            converted.cel(layer, frame),
+            Some(first),
+            "the still reference is a backdrop in frame {frame} too"
+        );
+    }
+}
+
+#[test]
 fn convert_reference_seeds_with_zero_unless_told_otherwise() {
     let dir = tempfile::tempdir().unwrap();
     let file = project_with_reference(dir.path(), true);

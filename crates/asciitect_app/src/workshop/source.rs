@@ -5,12 +5,12 @@
 //! pasted picture is fitted over the drawing as an imported reference would be
 //! (`asciitect_core::fitted_rect`), so the two ways place a picture alike.
 
-use asciitect_convert::{Area, ConvertError, Engine, Source, drawing_input, most_cells};
-use asciitect_core::{CellGeometry, Document};
+pub use asciitect_convert::REFERENCE_NAME;
+use asciitect_convert::{
+    Area, ConvertError, Engine, Source, drawing_input, most_cells, reference_input,
+};
+use asciitect_core::{CellGeometry, Document, layer_name};
 use asciitect_io::AnimationFrame;
-
-/// The name of the layer a conversion of the reference makes.
-pub const REFERENCE_NAME: &str = "Reference";
 /// The name of the layer a conversion of a pasted image makes.
 pub const PASTED_NAME: &str = "Pasted image";
 
@@ -32,7 +32,7 @@ pub enum WorkshopSource {
 pub(super) struct Picture {
     /// The name the title shows: the file's, or what the source is; empty for no picture.
     pub title: String,
-    /// The name of the layer it makes, cut by the drawing to 64 characters.
+    /// The name of the layer it makes, as the drawing cuts it (`asciitect_core::layer_name`).
     pub layer: String,
     /// The size of its first frame, in pixels.
     pub size: (u32, u32),
@@ -51,28 +51,15 @@ impl Picture {
     pub fn of(source: WorkshopSource, doc: &Document) -> Result<Self, String> {
         let (title, layer, frames) = match source {
             WorkshopSource::Reference => {
-                let reference = doc
-                    .reference()
-                    .ok_or_else(|| ConvertError::NoFrame.to_string())?;
-                let (x, y, width, height) = reference.rect();
-                let picture = &reference.picture;
+                let laid = reference_input(doc).ok_or_else(|| ConvertError::NoFrame.to_string())?;
+                let first = &laid.frames[0];
                 return Ok(Self {
                     title: REFERENCE_NAME.to_owned(),
-                    layer: REFERENCE_NAME.to_owned(),
-                    size: (picture.width(), picture.height()),
-                    frames: vec![Source {
-                        width: picture.width(),
-                        height: picture.height(),
-                        rgba: picture.rgba().clone(),
-                    }],
-                    // A still picture: its one frame is never added, its duration is unread.
-                    durations: vec![doc.frames()[0].duration_ms],
-                    area: Some(Area {
-                        x,
-                        y,
-                        width,
-                        height,
-                    }),
+                    layer: layer_name(REFERENCE_NAME),
+                    size: (first.width, first.height),
+                    frames: laid.frames,
+                    durations: laid.durations,
+                    area: Some(laid.area),
                 });
             }
             WorkshopSource::File { name, frames } => {
@@ -99,7 +86,7 @@ impl Picture {
         );
         Ok(Self {
             title,
-            layer,
+            layer: layer_name(&layer),
             size,
             durations: frames.iter().map(|frame| frame.duration_ms).collect(),
             frames: frames

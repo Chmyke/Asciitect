@@ -6,7 +6,9 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use asciitect_convert::{Area, ConvertError, Recipe, Settings, Source, convert_to_layer};
+use asciitect_convert::{
+    ConvertError, REFERENCE_NAME, Recipe, Settings, convert_to_layer, reference_input,
+};
 use asciitect_core::{Document, NewLayer};
 use asciitect_io::{
     GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
@@ -213,9 +215,6 @@ fn text(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     write(out, export.text.as_bytes())
 }
 
-/// The name the layer of a converted reference has.
-const REFERENCE_LAYER: &str = "Reference";
-
 /// The reference of a project converted to a new layer with the default settings, as the
 /// workshop of the application does when it opens on the reference with nothing remembered and
 /// Apply is pressed: the same engine, the same effort, the same area. The project is written,
@@ -258,34 +257,19 @@ impl std::fmt::Display for ReferenceError {
 
 /// The layer the default conversion of the reference of `doc` makes, with `settings`: the
 /// reference is the one image, laid where it lies on the drawing, converted in every cell it
-/// covers; the frames of the drawing after the first stay empty on it.
+/// covers, in every frame of the drawing.
 fn reference_layer(doc: &Document, settings: Settings) -> Result<NewLayer, ReferenceError> {
-    let reference = doc.reference().ok_or(ReferenceError::NoReference)?;
-    let (x, y, width, height) = reference.rect();
-    let picture = &reference.picture;
-    let source = Source {
-        width: picture.width(),
-        height: picture.height(),
-        rgba: picture.rgba().clone(),
-    };
-    let area = Area {
-        x,
-        y,
-        width,
-        height,
-    };
-    // A still picture: its one frame is never added to the drawing, so its duration is unread.
-    let durations = [doc.frames()[0].duration_ms];
+    let laid = reference_input(doc).ok_or(ReferenceError::NoReference)?;
     let recipe = Recipe {
         settings,
         ..Recipe::default()
     };
     convert_to_layer(
         doc,
-        vec![source],
-        &durations,
-        area,
-        REFERENCE_LAYER,
+        laid.frames,
+        &laid.durations,
+        laid.area,
+        REFERENCE_NAME,
         &recipe,
     )
     .map_err(ReferenceError::Convert)

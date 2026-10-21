@@ -18,7 +18,7 @@ use asciitect_convert::{
     convert_to_layer, most_cells,
 };
 use asciitect_core::{
-    CellGeometry, CellShape, Dirty, Document, Font, GlyphId, NewLayer, Reference,
+    Cell, CellGeometry, CellShape, ColorId, Dirty, Document, Font, GlyphId, NewLayer, Reference,
 };
 use asciitect_io::AnimationFrame;
 use asciitect_render::Image;
@@ -881,7 +881,7 @@ fn no_label_of_the_settings_column_is_cut() {
     for size in [vec2(1240.0, 820.0), vec2(880.0, 820.0)] {
         let mut app = App::new();
         app.editor = Editor::new(drawing());
-        let mut window = window_sized(app, size);
+        let mut window = styled(window_sized(app, size));
         let before = added_labels(&window, &[]);
         open_workshop(&mut window);
         let mut labels = added_labels(&window, &before);
@@ -902,6 +902,22 @@ fn no_label_of_the_settings_column_is_cut() {
         }
         assert!(labels.iter().any(|(text, _)| text.ends_with("favourite")));
         assert!(labels.iter().any(|(text, _)| text.ends_with("in the ramp")));
+        let left_column = |rect: Rect| rect.right() <= left;
+        assert_buttons_whole(
+            &window,
+            &[
+                "Shape",
+                "Density",
+                "Edges",
+                "Blocks",
+                "Drawing palette",
+                "From image",
+                "Shuffle",
+                "Edit…",
+            ],
+            left_column,
+            size,
+        );
         for (text, rect) in labels {
             // A section heading is small; every other label is body text.
             let style = if text.chars().all(|c| c.is_ascii_uppercase()) {
@@ -922,6 +938,39 @@ fn no_label_of_the_settings_column_is_cut() {
                 rect.width()
             );
         }
+    }
+}
+
+/// Asserts that each button of `names` in the column `inside` says the whole of its text on one
+/// line: as wide as its text and its padding.
+fn assert_buttons_whole(
+    window: &Window,
+    names: &[&str],
+    inside: impl Fn(Rect) -> bool,
+    size: egui::Vec2,
+) {
+    let style = window.ctx.global_style();
+    let font = style.text_styles[&egui::TextStyle::Button].clone();
+    let padding = style.spacing.button_padding.x;
+    for name in names {
+        let rect = window
+            .query_all_by_role(Role::Button)
+            .find(|node| {
+                node.accesskit_node().label().as_deref() == Some(*name) && inside(node.rect())
+            })
+            .unwrap_or_else(|| panic!("a button {name:?} in the column ({size:?})"))
+            .rect();
+        let width = window.ctx.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap((*name).to_owned(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        });
+        assert!(
+            rect.width() + 0.5 >= width + 2.0 * padding,
+            "{name:?} cut: {width} points of text and {padding} of padding in {} ({size:?})",
+            rect.width()
+        );
     }
 }
 
@@ -1396,7 +1445,7 @@ fn no_label_of_the_shade_column_is_cut() {
     for size in [vec2(1240.0, 820.0), vec2(880.0, 820.0)] {
         let mut app = App::new();
         app.editor = Editor::new(textured());
-        let mut window = window_sized(app, size);
+        let mut window = styled(window_sized(app, size));
         let before = added_labels(&window, &[]);
         let picture = textured().reference().unwrap().picture.clone();
         let app = window.state_mut();
@@ -1421,6 +1470,18 @@ fn no_label_of_the_shade_column_is_cut() {
             .editor
             .overlay_left
             .expect("the right column");
+        assert_buttons_whole(
+            &window,
+            &[
+                "Ban glyph",
+                "Favourite glyph",
+                "Hold to compare with the image",
+                "Cancel",
+                "Apply",
+            ],
+            |rect| rect.left() >= right,
+            size,
+        );
         let labels: Vec<(String, Rect)> = added_labels(&window, &before)
             .into_iter()
             .filter(|(_, rect)| rect.left() >= right)
@@ -2317,4 +2378,270 @@ fn nothing_moves_in_the_panels_when_a_shade_is_picked_a_method_changes_or_a_comp
     );
     assert!(is_disabled(&window, Role::Button, "Shuffle"), "greyed");
     assert_eq!(column_widgets(&window), before, "while Apply runs");
+}
+
+// ----- the final review: one frame previewed, a still picture in every frame -----
+
+/// `doc` with `more` frames of 100 ms added at the end.
+fn with_frames(mut doc: Document, more: usize) -> Document {
+    for _ in 0..more {
+        doc.add_frame(100);
+    }
+    doc
+}
+
+#[test]
+fn the_preview_of_a_long_animation_renders_its_one_frame_only() {
+    let mut window = window_with(with_frames(drawing(), 299));
+    assert_eq!(doc(&window).frames().len(), 300);
+    open_workshop(&mut window);
+    assert_eq!(
+        window.state().panels.workshop.preview_cels(),
+        Some(2),
+        "the drawing's layer and the new one, of one frame: not 300 frames of them"
+    );
+    let (shown, image) = preview(&window).expect("a preview");
+    press(&mut window, "Apply");
+    let after = doc(&window);
+    assert_eq!(after.frames().len(), 300);
+    assert!(
+        rendered(&after, shown, 0) == image,
+        "the preview showed frame 0 as Apply makes it"
+    );
+}
+
+#[test]
+fn a_still_picture_fills_every_frame_of_the_drawing_and_one_undo_takes_it_back() {
+    let mut window = window_with(with_frames(drawing(), 2));
+    window.state_mut().editor.session.set_frame(2);
+    window.run();
+    let before = doc(&window);
+    open_workshop(&mut window);
+    let (shown, image) = preview(&window).expect("a preview");
+    press(&mut window, "Apply");
+    let workshop = &window.state().panels.workshop;
+    assert!(!workshop.is_open, "applied: {:?}", workshop.message());
+    let after = doc(&window);
+    assert_eq!(after.frames().len(), 3, "no frame is added");
+    let layer = after.layers().len() - 1;
+    let first = after.cel(layer, 0).unwrap();
+    assert!(first.cells().iter().any(|cell| !cell.is_empty()));
+    for frame in 1..3 {
+        assert_eq!(
+            after.cel(layer, frame),
+            Some(first),
+            "the same backdrop in frame {frame}"
+        );
+    }
+    assert!(rendered(&after, shown, 0) == image, "as the preview showed");
+    assert_eq!(
+        window.state().editor.session.frame(),
+        0,
+        "the canvas shows the frame the workshop showed"
+    );
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run();
+    assert!(doc(&window) == before, "one undo takes it all back");
+    assert!(!can_undo(&window));
+}
+
+/// `count` images of 40 by 20 pixels, each of its own tint, shown 50 ms each.
+fn images(count: usize) -> Vec<AnimationFrame> {
+    (0..count)
+        .map(|i| {
+            let level = (i * 255 / count) as u8;
+            image_of(&tinted(40, 20, [255 - level, level, 120]), 50)
+        })
+        .collect()
+}
+
+/// Clicks image `image` (from 1) of the `images` of the image chooser, a frame for each of the
+/// pointer's events, without waiting for what it computes.
+fn choose_image(window: &mut Window, image: usize, images: usize) {
+    let rect = image_chooser(window).1;
+    // Where egui's slider puts its values: the rail less the radius of its handle at each end.
+    let radius = rect.height() / 2.5;
+    let (left, right) = (rect.left() + radius, rect.right() - radius);
+    let fraction = (image - 1) as f32 / (images - 1) as f32;
+    let at = pos2(left + (right - left) * fraction, rect.center().y);
+    for event in [
+        Event::PointerMoved(at),
+        button(at, PointerButton::Primary, true),
+        button(at, PointerButton::Primary, false),
+    ] {
+        window.event(event);
+        window.step();
+    }
+    // The slider lets the pointer go a frame after the release: a click elsewhere lands then.
+    window.step();
+    window.step();
+}
+
+#[test]
+fn after_apply_the_canvas_shows_the_image_the_workshop_showed() {
+    let mut window = window_with(Document::new(16, 8, asciitect_io::default_font()).unwrap());
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "walk.gif".into(),
+            frames: images(20),
+        },
+    );
+    choose_image(&mut window, 7, 20);
+    settle(&mut window);
+    assert_eq!(image_chooser(&window).0, "Image 7 of 20");
+    assert_eq!(tuning(&window).frame, 6);
+    let (shown, image) = preview(&window).expect("a preview");
+    press(&mut window, "Apply");
+    let workshop = &window.state().panels.workshop;
+    assert!(!workshop.is_open, "applied: {:?}", workshop.message());
+    assert_eq!(
+        window.state().editor.session.frame(),
+        6,
+        "the canvas lands on image 7, as the workshop showed it"
+    );
+    assert!(
+        rendered(&doc(&window), shown, 6) == image,
+        "the preview showed frame 6 as Apply makes it"
+    );
+}
+
+#[test]
+fn a_result_stays_on_the_frame_of_its_image_while_another_image_computes() {
+    // Frame 2 of the drawing has a cell the picture leaves uncovered: it shows whether a
+    // result is laid on frame 0 or on frame 2.
+    let mut base = with_frames(
+        Document::new(32, 32, asciitect_io::default_font()).unwrap(),
+        2,
+    );
+    base.cel_mut(0, 2).unwrap().set(
+        0,
+        0,
+        Cell {
+            ink: None,
+            bg: Some(ColorId(5)),
+        },
+    );
+    let mut window = window_with(base);
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "dance.gif".into(),
+            frames: three_images(),
+        },
+    );
+    // The drawing's palette: no count of every image runs, which would rank image 3 ahead.
+    window.state_mut().panels.workshop.set_settings(Settings {
+        colours: ColourSource::Drawing,
+        ..Settings::default()
+    });
+    settle(&mut window);
+    let shown_frame = |window: &Window| window.state().panels.workshop.shown_frame();
+    let corner = |window: &Window| cell_pixels(&preview_pixels(window), 32, 32, 0, 0);
+    assert_eq!(shown_frame(&window), Some(0));
+    let on_frame_0 = corner(&window);
+    pick_cell(&mut window, 16, 16).expect("a shade is picked");
+    let tile = buttons_ending(&window, " · replace")[0].clone();
+
+    // Image 3 is asked for, a step a frame: its result takes many frames.
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    choose_image(&mut window, 3, 3);
+    assert_eq!(tuning(&window).frame, 2);
+    assert!(window.state().panels.workshop.is_computing());
+    // A rule selects image 1's result again meanwhile: it stays on frame 0.
+    press_once(&mut window, &tile);
+    assert_eq!(rules(&window).len(), 1, "the rule is made");
+    assert!(window.state().panels.workshop.is_computing());
+    assert_eq!(
+        shown_frame(&window),
+        Some(0),
+        "image 1's result, on frame 0"
+    );
+    assert!(
+        corner(&window) == on_frame_0,
+        "laid on frame 0, not on frame 2"
+    );
+
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    settle(&mut window);
+    assert_eq!(
+        shown_frame(&window),
+        Some(2),
+        "image 3's result, on frame 2"
+    );
+    assert!(corner(&window) != on_frame_0, "frame 2 shows its own cell");
+}
+
+#[test]
+fn changing_the_colour_source_or_count_forgets_the_shade_picked() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let forgotten = |window: &Window, change: &str| {
+        let workshop = &window.state().panels.workshop;
+        assert_eq!(workshop.picked_shade(), None, "after {change}");
+        assert!(workshop.lit_cells().is_empty(), "after {change}");
+        assert!(
+            buttons_ending(window, " · replace").is_empty(),
+            "no tile replaces a shade gone, after {change}"
+        );
+    };
+    pick_a_glyph(&mut window);
+    assert!(!buttons_ending(&window, " · replace").is_empty());
+    press(&mut window, "Drawing palette");
+    forgotten(&window, "Drawing palette");
+    pick_a_glyph(&mut window);
+    press(&mut window, "From image");
+    forgotten(&window, "From image");
+    pick_a_glyph(&mut window);
+    type_into(&mut window, "Count", "8");
+    forgotten(&window, "a count of 8");
+    // A setting of the image keeps it.
+    pick_a_glyph(&mut window);
+    click_slider(&mut window, "Brightness", 0.8);
+    assert!(
+        picked(&window).is_some(),
+        "an image setting keeps the shade"
+    );
+}
+
+#[test]
+fn a_long_file_name_takes_no_more_room_than_its_cut() {
+    // 250 characters, and the 64 the drawing keeps: the result line is the same, and so is
+    // the zone it is given.
+    let long: String = "Wide name of a picture "
+        .repeat(11)
+        .chars()
+        .take(250)
+        .collect();
+    let cut: String = long.chars().take(64).collect();
+    let picture = textured().reference().unwrap().picture.clone();
+    let compare_at = |name: &str| {
+        let mut app = App::new();
+        app.editor = Editor::new(textured());
+        let mut window = window_sized(app, vec2(880.0, 820.0));
+        open_on(
+            &mut window,
+            WorkshopSource::File {
+                name: format!("{name}.png"),
+                frames: vec![image_of(&picture, 100)],
+            },
+        );
+        let result = label_starting(&window, "Result: a new layer “").expect("the result line");
+        assert!(
+            result.starts_with(&format!("Result: a new layer “{cut}”, ")),
+            "{result:?}"
+        );
+        window
+            .get_by_role_and_label(Role::Button, "Hold to compare with the image")
+            .rect()
+    };
+    assert_eq!(compare_at(&long), compare_at(&cut));
 }

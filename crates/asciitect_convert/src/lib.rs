@@ -38,8 +38,11 @@ pub use engine::{
     ConvertError, Engine, Frames, Input, MAX_ENGINE_BYTES, MAX_PIXELS, Plan, STEP_UNITS, Stepped,
     most_cells,
 };
-pub use glyphs::{BLOCK_CHARS, GlyphInfo, nearest_shapes};
-pub use layer::{Recipe, applied_layer, convert_to_layer, drawing_input, new_layer};
+pub use glyphs::{BLOCK_CHARS, GlyphInfo, Shapes, nearest_shapes};
+pub use layer::{
+    Laid, REFERENCE_NAME, Recipe, applied_layer, convert_to_layer, drawing_input, new_layer,
+    previewed_frame, reference_input,
+};
 pub use output::{Converted, appended_colours, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
 pub use rank::{Candidate, TOP};

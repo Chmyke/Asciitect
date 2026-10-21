@@ -123,6 +123,7 @@ name = "asciitect_app"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "asciitect_app",
  "asciitect_convert",
  "asciitect_core",
  "asciitect_io",

@@ -202,6 +202,7 @@ impl Computer {
     }
 
     /// Whether a count of the colours of every frame runs.
+    #[cfg(any(test, feature = "testing"))]
     pub fn is_counting(&self) -> bool {
         matches!(self.running, Some((_, Work::Count(_))))
     }

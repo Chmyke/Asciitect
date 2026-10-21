@@ -1,12 +1,14 @@
 //! ROLE: What the workshop shows over the canvas: the drawing as Apply would make it, rendered
 //! by the canvas's own functions, and the cells of the picked shade lit up; or, while Hold to
 //! compare is held, the source picture where it lies, painted as the reference is.
-//! INVARIANTS: Nothing enters the session: the drawing shown is `Document::with_new_layer` of
-//! the drawing, rendered for the frame shown with `frame::display` and `frame::update_for`, so a
-//! texture never exceeds the largest the graphics card takes (a large drawing is shown reduced,
-//! as on the canvas), and the pixels are those the canvas shows once the layer is applied.
+//! INVARIANTS: Nothing enters the session: the drawing shown is the frame shown of the drawing
+//! with the layer (`asciitect_convert::previewed_frame`, one frame however long the animation),
+//! rendered with `frame::display` and `frame::update_for`, so a texture never exceeds the largest
+//! the graphics card takes (a large drawing is shown reduced, as on the canvas), and the pixels
+//! are those the canvas shows of that frame once the layer is applied.
 
-use asciitect_core::{CellShape, Dirty, Document, NewLayer};
+use asciitect_core::{CellShape, Dirty, Document};
+#[cfg(feature = "testing")]
 use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, ColorImage, Painter, Rect, TextureFilter, TextureHandle, TextureOptions,
@@ -31,56 +33,56 @@ const CELL_TEXTURE: TextureOptions = TextureOptions {
 /// The textures painted over the canvas while the workshop is open.
 #[derive(Default)]
 pub struct Preview {
-    /// The drawing as Apply would make it, and the image the texture was filled with.
-    drawing: Option<(TextureHandle, Display, Image)>,
+    /// The frame shown as Apply would make it, and how it was rendered.
+    drawing: Option<(TextureHandle, Display)>,
     /// The cells of the picked shade, one pixel a cell.
     highlight: Option<TextureHandle>,
-    /// The name the layer takes in the drawing shown: the drawing's own cut of it.
-    layer_name: String,
     /// The source picture, as Hold to compare shows it: painted as the reference is.
     source: ReferenceTexture,
+    /// What the tests read of the drawing shown: its pixels, as the texture holds them, and its
+    /// count of cels.
+    #[cfg(feature = "testing")]
+    seen: Option<(Image, usize)>,
 }
 
 impl Preview {
-    /// Shows `doc` with `layer` on top, at frame `frame`, its cells of `shape`.
+    /// Shows `previewed`, a drawing of one frame (`asciitect_convert::previewed_frame`), its
+    /// cells of `shape`.
     ///
     /// # Errors
-    /// When the layer does not fit the drawing (it changed since the layer was computed) or the
-    /// frame cannot be rendered; what was shown stays.
-    pub fn show_layer(
+    /// When the frame cannot be rendered; what was shown stays.
+    pub fn show_frame(
         &mut self,
         ctx: &egui::Context,
-        doc: &Document,
-        layer: &NewLayer,
-        frame: usize,
+        previewed: &Document,
         shape: CellShape,
     ) -> Result<(), String> {
-        let previewed = doc.with_new_layer(layer).map_err(|e| e.to_string())?;
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
-        let display = frame::display(&previewed, shape, max_side);
+        let display = frame::display(previewed, shape, max_side);
         let Some(Update::Full(image)) =
-            frame::update_for(&previewed, shape, frame, Dirty::All, display.step)
+            frame::update_for(previewed, shape, 0, Dirty::All, display.step)
         else {
             return Err(crate::canvas::CANNOT_DISPLAY.to_owned());
         };
         let pixels = color_image(&image);
         let texture = match self.drawing.take() {
-            Some((mut texture, ..)) => {
+            Some((mut texture, _)) => {
                 texture.set(pixels, CANVAS_TEXTURE);
                 texture
             }
             None => ctx.load_texture("workshop-preview", pixels, CANVAS_TEXTURE),
         };
-        self.drawing = Some((texture, display, image));
-        if let Some(layer) = previewed.layers().last() {
-            self.layer_name.clone_from(&layer.name);
+        self.drawing = Some((texture, display));
+        #[cfg(feature = "testing")]
+        {
+            self.seen = Some((image, previewed.cels().len()));
         }
         Ok(())
     }
 
-    /// The name the layer takes in the drawing shown; empty before one is shown.
-    pub fn layer_name(&self) -> &str {
-        &self.layer_name
+    /// Puts the light out: no cell is lit.
+    pub fn unlight(&mut self) {
+        self.highlight = None;
     }
 
     /// Lights up `cells` of a drawing of `cols` by `rows` cells; none puts the light out.
@@ -102,7 +104,7 @@ impl Preview {
     /// Paints what is shown over the drawing lying at `image` on screen.
     pub fn paint(&self, painter: &Painter, image: Rect) {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        if let Some((texture, ..)) = &self.drawing {
+        if let Some((texture, _)) = &self.drawing {
             painter.image(texture.id(), image, uv, Color32::WHITE);
         }
         if let Some(texture) = &self.highlight {
@@ -130,11 +132,18 @@ impl Preview {
 
     /// How the drawing shown was rendered: its size and its reduction.
     pub fn display(&self) -> Option<Display> {
-        self.drawing.as_ref().map(|(_, display, _)| *display)
+        self.drawing.as_ref().map(|(_, display)| *display)
     }
 
     /// The pixels of the drawing shown, as the texture holds them.
+    #[cfg(feature = "testing")]
     pub fn image(&self) -> Option<&Image> {
-        self.drawing.as_ref().map(|(.., image)| image)
+        self.seen.as_ref().map(|(image, _)| image)
+    }
+
+    /// How many cels the drawing shown holds: those of its one frame.
+    #[cfg(feature = "testing")]
+    pub fn cels(&self) -> Option<usize> {
+        self.seen.as_ref().map(|(_, cels)| *cels)
     }
 }

@@ -3,7 +3,7 @@
 
 use asciitect_core::{
     Cell, ColorId, DocError, Document, Font, Frame, GlyphId, Grid, Ink, Layer, NewLayer, Op,
-    OpError, Rgb, Session, Tool, Well, apply,
+    OpError, Rgb, Session, Tool, Well, apply, layer_name,
 };
 
 const ORANGE: Rgb = Rgb::new(201, 102, 3);
@@ -145,6 +145,61 @@ fn a_layer_name_is_cut_to_64_characters_in_the_preview_and_in_the_apply() {
         session.apply_conversion(layer).unwrap();
         assert_eq!(*session.doc(), preview);
     }
+}
+
+#[test]
+fn the_cut_of_a_layer_name_is_one_public_function() {
+    let long = "Wide name of a picture ".repeat(11);
+    assert!(long.chars().count() > 250);
+    let cut = layer_name(&long);
+    assert_eq!(cut, long.chars().take(64).collect::<String>());
+    assert_eq!(layer_name(&"é".repeat(250)), "é".repeat(64));
+    assert_eq!(layer_name("dance"), "dance");
+    let before = drawing();
+    let layer = NewLayer {
+        name: long,
+        ..converted(&before, 2, Vec::new())
+    };
+    let applied = before.with_new_layer(&layer).unwrap();
+    assert_eq!(applied.layers()[1].name, cut, "the edits cut with it");
+}
+
+#[test]
+fn one_frame_of_a_drawing_holds_that_frame_alone() {
+    let mut before = drawing();
+    before.add_layer("Top");
+    for _ in 0..298 {
+        before.add_frame(40);
+    }
+    assert_eq!(before.frames().len(), 300);
+    before
+        .cel_mut(1, 7)
+        .unwrap()
+        .set(2, 2, cell(65, ColorId(3), None));
+    let one = before.one_frame(7);
+    assert_eq!(one.frames(), [Frame { duration_ms: 40 }]);
+    assert_eq!(
+        one.cels().len(),
+        2,
+        "one cel a layer, nothing of the other frames"
+    );
+    assert_eq!(one.cel(0, 0), before.cel(0, 7));
+    assert_eq!(one.cel(1, 0), before.cel(1, 7));
+    assert_eq!(one.layers(), before.layers());
+    assert_eq!(one.palette, before.palette);
+    assert!(one.validate().is_ok());
+    // A frame the drawing does not have yet is empty on every layer.
+    let past = before.one_frame(300);
+    assert_eq!(past.cels(), [Grid::new(4, 3), Grid::new(4, 3)]);
+    // Frame 7 with a layer is frame 7 of the drawing with that layer.
+    let mut whole = converted(&before, 300, Vec::new());
+    let cel = whole.cels[7].clone();
+    let applied = before.with_new_layer(&whole).unwrap();
+    whole.cels = vec![cel];
+    let alone = one.with_new_layer(&whole).unwrap();
+    assert_eq!(alone.cels(), &applied.cels()[7 * 3..8 * 3]);
+    assert_eq!(alone.palette, applied.palette);
+    assert_eq!(alone.layers(), applied.layers());
 }
 
 #[test]

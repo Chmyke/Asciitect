@@ -39,6 +39,14 @@ pub struct Tag {
 /// The most characters the name of a converted layer keeps.
 const MAX_LAYER_NAME_CHARS: usize = 64;
 
+/// The name a converted layer named `name` takes in the drawing: its first 64 characters.
+///
+/// WHY: one cut, read by the edits that add the layer and by whatever shows its name before
+/// (the workshop's result line), so that both say the same name.
+pub fn layer_name(name: &str) -> String {
+    name.chars().take(MAX_LAYER_NAME_CHARS).collect()
+}
+
 /// The layer a conversion makes, ready to join the drawing on top of the others.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewLayer {
@@ -106,7 +114,7 @@ impl NewLayer {
         ops.push(Op::Timeline(TimelineEdit::Layer {
             index: doc.layers.len(),
             value: Some(Layer {
-                name: self.name.chars().take(MAX_LAYER_NAME_CHARS).collect(),
+                name: layer_name(&self.name),
                 visible: true,
                 locked: false,
             }),
@@ -302,6 +310,42 @@ impl Document {
             })?;
         }
         Ok(doc)
+    }
+
+    /// The drawing reduced to its frame `frame`: the cels of every layer there, and the
+    /// palette, font, cell shape, layers and reference as they are; no tag. A frame past the last
+    /// is empty on every layer, as the frames a converted layer adds are. Nothing of the other
+    /// frames is copied.
+    ///
+    /// WHY: what the workshop shows of a conversion is one frame of `with_new_layer`; made from
+    /// this one frame, it costs one frame, however long the animation is, and is drawn by the
+    /// same function as the whole drawing.
+    pub fn one_frame(&self, frame: usize) -> Document {
+        let layers = self.layers.len();
+        let cels = if frame < self.frames.len() {
+            self.cels[frame * layers..(frame + 1) * layers].to_vec()
+        } else {
+            (0..layers)
+                .map(|_| Grid::new(self.cols, self.rows))
+                .collect()
+        };
+        let duration_ms = self
+            .frames
+            .get(frame)
+            .or(self.frames.last())
+            .map_or(100, |frame| frame.duration_ms);
+        Document {
+            cols: self.cols,
+            rows: self.rows,
+            palette: self.palette.clone(),
+            font: self.font.clone(),
+            cell_shape: self.cell_shape,
+            layers: self.layers.clone(),
+            frames: vec![Frame { duration_ms }],
+            cels,
+            tags: Vec::new(),
+            reference: self.reference.clone(),
+        }
     }
 
     /// Canvas width, in cells.

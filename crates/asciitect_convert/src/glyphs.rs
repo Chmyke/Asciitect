@@ -202,7 +202,39 @@ pub fn nearest_shapes(
     count: usize,
     permitted: impl Fn(GlyphId) -> bool,
 ) -> Vec<GlyphId> {
-    let table = GlyphTable::new(font, shape);
+    Shapes::new(font, shape).nearest(of, count, permitted)
+}
+
+/// The masks of the glyphs of a font at a drawing's pitch, made once for many `nearest` calls.
+///
+/// WHY: making them reads every pixel of every glyph, up to 65 536 glyphs of 64 by 64 pixels;
+/// the font of an open workshop never changes, so each pick of a shade need not do it again.
+pub struct Shapes(GlyphTable);
+
+impl Shapes {
+    /// The masks of every glyph of `font` in cells of `shape`.
+    pub fn new(font: &Font, shape: CellShape) -> Self {
+        Self(GlyphTable::new(font, shape))
+    }
+
+    /// `nearest_shapes` of the font these masks were made of.
+    pub fn nearest(
+        &self,
+        of: Option<GlyphId>,
+        count: usize,
+        permitted: impl Fn(GlyphId) -> bool,
+    ) -> Vec<GlyphId> {
+        nearest_in(&self.0, of, count, permitted)
+    }
+}
+
+/// `nearest_shapes` read on the masks of `table`.
+fn nearest_in(
+    table: &GlyphTable,
+    of: Option<GlyphId>,
+    count: usize,
+    permitted: impl Fn(GlyphId) -> bool,
+) -> Vec<GlyphId> {
     let infos = table.infos();
     let (cell_w, cell_h) = table.cell_size();
     let target: Vec<u64> = match of.and_then(|id| infos.iter().position(|info| info.id == id)) {

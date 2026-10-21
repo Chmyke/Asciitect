@@ -18,7 +18,9 @@ mod shape;
 pub use anchor::{Align, Anchor};
 pub use cell_shape::{CellGeometry, CellShape};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
-pub use document::{DocError, Document, DocumentParts, Frame, Layer, NewLayer, Tag, TimelineEdit};
+pub use document::{
+    DocError, Document, DocumentParts, Frame, Layer, NewLayer, Tag, TimelineEdit, layer_name,
+};
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
