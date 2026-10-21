@@ -13,7 +13,7 @@ use asciitect_convert::{ColourSource, Effort, Locks, Method, Rule, Settings, Sha
 use asciitect_core::{CellShape, Dirty, Document, Font, GlyphId, Reference};
 use asciitect_render::Image;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// A picture of `width` by `height` pixels, a gradient of every hue, opaque.
@@ -832,4 +832,85 @@ fn the_settings_stay_in_place_whatever_the_method_or_the_colours() {
     click_slider(&mut window, "Brightness", 0.02);
     click_slider(&mut window, "Contrast", 0.98);
     assert_eq!(places(&window), before, "after values of other widths");
+
+    // The seed, from one digit to the ten of the largest, typed or drawn.
+    press(&mut window, "Shuffle");
+    assert_eq!(places(&window), before, "after Shuffle");
+    window
+        .get_by_role_and_label(Role::SpinButton, "Seed")
+        .focus();
+    window.run();
+    assert_eq!(places(&window), before, "while the seed is edited");
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut window, [Event::Text(u32::MAX.to_string())]);
+    assert_eq!(places(&window), before, "while ten digits are typed");
+    window.key_press(Key::Enter);
+    window.run();
+    assert_eq!(settings(&window).seed, u32::MAX);
+    assert_eq!(places(&window), before, "with a seed of ten digits");
+}
+
+/// The text of every label the workshop added, with the rectangle it was given: the labels
+/// already there before it opened (`before`) are left out.
+fn added_labels(window: &Window, before: &[(String, Rect)]) -> Vec<(String, Rect)> {
+    window
+        .query_all_by_role(Role::Label)
+        .map(|node| {
+            (
+                node.accesskit_node().value().unwrap_or_default(),
+                node.rect(),
+            )
+        })
+        .filter(|label| !before.contains(label))
+        .collect()
+}
+
+#[test]
+fn no_label_of_the_settings_column_is_cut() {
+    // At the narrowest window, where the columns are narrowest too.
+    for size in [vec2(1240.0, 820.0), vec2(880.0, 820.0)] {
+        let mut app = App::new();
+        app.editor = Editor::new(drawing());
+        let mut window = window_sized(app, size);
+        let before = added_labels(&window, &[]);
+        open_workshop(&mut window);
+        let mut labels = added_labels(&window, &before);
+        // The line of the GLYPHS section in Density: the ramp.
+        press(&mut window, "Density");
+        labels.extend(added_labels(&window, &before));
+        let left = window
+            .state()
+            .editor
+            .overlay_right
+            .expect("the left column");
+        labels.retain(|(_, rect)| rect.right() <= left);
+        for name in ["Detail ↔ Texture", "Edge threshold", "Seed", "Count"] {
+            assert!(
+                labels.iter().any(|(text, _)| text == name),
+                "{name} in {labels:?}"
+            );
+        }
+        assert!(labels.iter().any(|(text, _)| text.ends_with("favourite")));
+        assert!(labels.iter().any(|(text, _)| text.ends_with("in the ramp")));
+        for (text, rect) in labels {
+            // A section heading is small; every other label is body text.
+            let style = if text.chars().all(|c| c.is_ascii_uppercase()) {
+                egui::TextStyle::Small
+            } else {
+                egui::TextStyle::Body
+            };
+            let font = window.ctx.global_style().text_styles[&style].clone();
+            let width = window.ctx.fonts_mut(|fonts| {
+                fonts
+                    .layout_no_wrap(text.clone(), font, egui::Color32::WHITE)
+                    .size()
+                    .x
+            });
+            assert!(
+                rect.width() + 0.5 >= width,
+                "{text:?} cut at {} of {width} points ({size:?})",
+                rect.width()
+            );
+        }
+    }
 }

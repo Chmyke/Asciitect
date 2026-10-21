@@ -27,8 +27,19 @@ pub const NO_BLOCKS: &str = "This font has no block glyphs.";
 /// The button that opens the glyph sheet.
 pub const EDIT_GLYPHS: &str = "Edit…";
 
-/// The width of the name before a slider or a field, in points.
-const NAME_WIDTH: f32 = 112.0;
+/// The names before a slider or a field: the column of names is as wide as the widest, so
+/// that none is cut.
+const NAMES: [&str; 9] = [
+    "Edge threshold",
+    "Brightness",
+    "Contrast",
+    "Gamma",
+    "Sharpen",
+    "Detail ↔ Texture",
+    "Count",
+    "Dither",
+    "Variants",
+];
 /// The width kept for the value after a slider, in points.
 const VALUE_WIDTH: f32 = 44.0;
 /// The side of a lock, in points.
@@ -142,10 +153,12 @@ impl SettingsPanel {
             &mut edited,
         );
 
-        section(ui, "GLYPHS", None);
+        // Edit… takes the place a lock has in the other headings: the line below has the whole
+        // width, and its length never moves the button.
+        let heading = section(ui, "GLYPHS", None);
+        let edit = at_the_right(ui, heading, |ui| ui.button(EDIT_GLYPHS));
         let density = settings.method == Method::Density;
-        let summary = glyph_sheet::summary(&doc.font, recipe, density);
-        let edit = beside(ui, &summary, |ui| ui.button(EDIT_GLYPHS));
+        line(ui, &glyph_sheet::summary(&doc.font, recipe, density));
         if edit.clicked() {
             self.sheet.toggle();
         }
@@ -182,8 +195,14 @@ impl SettingsPanel {
         let mut shuffled = false;
         ui.horizontal(|ui| {
             let label = ui.label(SEED);
+            // As wide as the largest seed, typed or not: Shuffle never moves.
+            let width = text_width(ui, &u32::MAX.to_string(), &egui::TextStyle::Body)
+                + 2.0 * ui.spacing().button_padding.x
+                + 8.0;
+            let height = ui.spacing().interact_size.y;
             let field = ui
-                .add(
+                .add_sized(
+                    vec2(width, height),
                     DragValue::new(&mut seed)
                         .range(0..=u32::MAX)
                         .update_while_editing(false),
@@ -305,21 +324,45 @@ fn next_seed(seed: u32, time: f64) -> u32 {
 }
 
 /// The heading of a section, with its lock at the right when it has one; one height either way.
-fn section(ui: &mut Ui, name: &str, lock: Option<&mut bool>) {
+/// Returns the row, whose right end a heading without a lock may give a button.
+fn section(ui: &mut Ui, name: &str, lock: Option<&mut bool>) -> Rect {
     ui.separator();
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), LOCK), Sense::hover());
-    let text = Rect::from_min_max(rect.min, egui::pos2(rect.right() - LOCK, rect.bottom()));
+    let height = ui.spacing().interact_size.y.max(LOCK);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.put(
-        text,
+        rect,
         Label::new(RichText::new(name).small().color(theme::DIM)),
     );
     if let Some(locked) = lock {
         let at = Rect::from_min_size(
-            egui::pos2(rect.right() - LOCK, rect.top()),
+            egui::pos2(rect.right() - LOCK, rect.center().y - LOCK / 2.0),
             Vec2::splat(LOCK),
         );
         lock_button(ui, at, name, locked);
     }
+    rect
+}
+
+/// The control `add` makes, at the right end of `row`.
+fn at_the_right(ui: &mut Ui, row: Rect, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(row)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        add,
+    )
+    .inner
+}
+
+/// The width of `text` on one line in `style`, in points.
+fn text_width(ui: &Ui, text: &str, style: &egui::TextStyle) -> f32 {
+    let font = style.resolve(ui.style());
+    ui.ctx().fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER)
+            .size()
+            .x
+    })
 }
 
 /// The lock of section `name` at `rect`: a click closes or opens it.
@@ -397,11 +440,18 @@ fn gamma(ui: &mut Ui, gamma: &mut u8, edited: &mut Edited) {
     edited.follow(&response);
 }
 
-/// A row with `name` in a fixed width, then the control `add` makes, named by it.
+/// A row with `name` in the width of the widest of `NAMES`, then the control `add` makes,
+/// named by it.
 fn named(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    let names = NAMES
+        .iter()
+        .map(|name| text_width(ui, name, &egui::TextStyle::Body))
+        .fold(0.0, f32::max);
     ui.horizontal(|ui| {
         let height = ui.spacing().interact_size.y;
-        let (rect, _) = ui.allocate_exact_size(vec2(NAME_WIDTH, height), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(names.ceil(), height), Sense::hover());
+        // WHY: the box fits every name, so nothing is ever cut; `truncate` keeps a name that
+        // did not fit off the slider, and lets the test of the column see it.
         let label = ui.put(rect, Label::new(name).truncate());
         ui.spacing_mut().slider_width =
             (ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x).max(40.0);
@@ -410,27 +460,10 @@ fn named(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Resp
     .inner
 }
 
-/// A line of `text`, cut short rather than wrapped.
+/// A line of `text`, whole: never cut (it would wrap rather, which no line of the column needs
+/// at the narrowest column).
 fn line(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(text).truncate());
-}
-
-/// `text` cut short at the left, and the control `add` makes at the right of the row, whose
-/// place never depends on the text.
-fn beside(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui) -> Response) -> Response {
-    let height = ui.spacing().interact_size.y;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let button = 64.0;
-    let left = Rect::from_min_max(rect.min, egui::pos2(rect.right() - button, rect.bottom()));
-    ui.put(left, Label::new(text).truncate());
-    let right = Rect::from_min_max(egui::pos2(rect.right() - button, rect.top()), rect.max);
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(right)
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-        add,
-    )
-    .inner
+    ui.add(Label::new(text).wrap());
 }
 
 #[cfg(test)]
