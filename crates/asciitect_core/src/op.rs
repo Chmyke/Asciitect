@@ -66,6 +66,15 @@ pub enum Op {
     PlaceReference {
         placement: Placement,
     },
+    /// Appends colors to the palette, in order. Applying a conversion adds its colors this way.
+    AppendColors {
+        colors: Vec<Rgb>,
+    },
+    /// Keeps the first `len` palette colors, the inverse of `AppendColors`; refused while a cell
+    /// refers to a color it would remove.
+    TruncatePalette {
+        len: usize,
+    },
 }
 
 impl Op {
@@ -78,7 +87,9 @@ impl Op {
             }
             Self::SetPaletteColor { .. }
             | Self::SetCellShape { .. }
-            | Self::PlaceReference { .. } => 0,
+            | Self::PlaceReference { .. }
+            | Self::TruncatePalette { .. } => 0,
+            Self::AppendColors { colors } => colors.capacity() * std::mem::size_of::<Rgb>(),
             Self::SetReference { reference } => reference
                 .as_ref()
                 .map_or(0, |reference| reference.picture.retained_bytes()),
@@ -114,6 +125,8 @@ pub enum OpError {
     BadCanvas,
     /// The edit places a reference the document does not have.
     NoReference,
+    /// A cell refers to a color the edit would remove from the palette.
+    ColorInUse(ColorId),
 }
 
 impl fmt::Display for OpError {
@@ -125,6 +138,7 @@ impl fmt::Display for OpError {
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadCanvas => write!(f, "the canvas does not fit the document"),
             Self::NoReference => write!(f, "the drawing has no reference"),
+            Self::ColorInUse(id) => write!(f, "color {} is still in use", id.0),
         }
     }
 }
@@ -319,6 +333,37 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 inverse: Op::PlaceReference {
                     placement: previous,
                 },
+                dirty: Dirty::None,
+            })
+        }
+        // WHY: no cell refers to a color past the end of the palette, so neither edit changes
+        // a pixel of the grid.
+        Op::AppendColors { colors } => {
+            let len = doc.palette.len();
+            for &rgb in &colors {
+                doc.palette.push(rgb);
+            }
+            Ok(Applied {
+                changed: !colors.is_empty(),
+                inverse: Op::TruncatePalette { len },
+                dirty: Dirty::None,
+            })
+        }
+        Op::TruncatePalette { len } => {
+            if len > doc.palette.len() {
+                return Err(OpError::UnknownColor(ColorId(len as u32)));
+            }
+            let removed = |id: ColorId| id.0 as usize >= len;
+            for cell in doc.cels().iter().flat_map(Grid::cells) {
+                let mut used = cell.ink.map(|ink| ink.fg).into_iter().chain(cell.bg);
+                if let Some(id) = used.find(|&id| removed(id)) {
+                    return Err(OpError::ColorInUse(id));
+                }
+            }
+            let colors = doc.palette.truncate(len);
+            Ok(Applied {
+                changed: !colors.is_empty(),
+                inverse: Op::AppendColors { colors },
                 dirty: Dirty::None,
             })
         }
@@ -707,6 +752,7 @@ mod tests {
             (OpError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (OpError::UnknownColor(ColorId(99)), "unknown color 99"),
             (OpError::BadCanvas, "the canvas does not fit the document"),
+            (OpError::ColorInUse(ColorId(70)), "color 70 is still in use"),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);
@@ -721,6 +767,14 @@ mod tests {
         }
         let bitmaps = 3 * (64 + std::mem::size_of::<crate::Glyph>());
         assert!(Op::ReplaceFont { font }.retained_bytes() >= bitmaps);
+    }
+
+    #[test]
+    fn appended_colors_are_retained_and_a_truncation_retains_nothing() {
+        let colors = vec![Rgb::new(1, 2, 3); 10];
+        let bytes = 10 * std::mem::size_of::<Rgb>();
+        assert!(Op::AppendColors { colors }.retained_bytes() >= bytes);
+        assert_eq!(Op::TruncatePalette { len: 3 }.retained_bytes(), 0);
     }
 
     #[test]

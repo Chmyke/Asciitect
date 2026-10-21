@@ -199,6 +199,26 @@ impl History {
                 .is_some_and(|group| !group.operations.is_empty())
     }
 
+    /// Forgets the steps to redo from the first one that appends colors to the palette: once
+    /// the palette has grown outside the history, they would put the colors on other ids. The
+    /// steps to redo before it are kept.
+    pub(crate) fn forget_redo_appending_colors(&mut self) {
+        let appends = |group: &Group| {
+            group
+                .operations
+                .iter()
+                .any(|op| matches!(op, Op::AppendColors { colors } if !colors.is_empty()))
+        };
+        // The next step to redo is the last one: the first to append is the last that does.
+        if let Some(index) = self.redo.iter().rposition(appends) {
+            self.kept -= self
+                .redo
+                .drain(..=index)
+                .map(|group| group.bytes)
+                .sum::<usize>();
+        }
+    }
+
     /// Whether `redo` has an edit to reapply.
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()

@@ -5,7 +5,7 @@ pub use timeline::TimelineEdit;
 
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS,
-    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Palette, Placement, Reference,
+    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Op, OpError, Palette, Placement, Reference, Rgb,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -36,6 +36,81 @@ pub struct Tag {
     pub to: usize,
 }
 
+/// The layer a conversion makes, ready to join the drawing on top of the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewLayer {
+    pub name: String,
+    /// Appended to the palette, in order.
+    pub colors: Vec<Rgb>,
+    /// One grid per frame, frames that do not exist yet included.
+    pub cels: Vec<Grid>,
+    /// Durations of the frames to add at the end, in ms.
+    pub new_frames: Vec<u32>,
+    /// The length of the palette the layer was computed against: its first color is
+    /// `ColorId(palette_len)`.
+    pub palette_len: usize,
+}
+
+impl NewLayer {
+    /// Whether the layer fits `doc` as it is, its glyphs read in `font`: the palette, canvas
+    /// and frames it was computed for, and only glyphs and colors it will have.
+    pub(crate) fn check(&self, doc: &Document, font: &Font) -> Result<(), DocError> {
+        let fits = self.palette_len == doc.palette.len()
+            && self.cels.len().checked_sub(self.new_frames.len()) == Some(doc.frames.len())
+            && self
+                .cels
+                .iter()
+                .all(|grid| (grid.cols(), grid.rows()) == (doc.cols, doc.rows));
+        if !fits {
+            return Err(DocError::Outdated);
+        }
+        let colors = self.palette_len + self.colors.len();
+        for cell in self.cels.iter().flat_map(Grid::cells) {
+            if let Some(ink) = cell.ink {
+                if !font.contains(ink.glyph) {
+                    return Err(DocError::UnknownGlyph(ink.glyph));
+                }
+                if ink.fg.0 as usize >= colors {
+                    return Err(DocError::UnknownColor(ink.fg));
+                }
+            }
+            if let Some(bg) = cell.bg
+                && bg.0 as usize >= colors
+            {
+                return Err(DocError::UnknownColor(bg));
+            }
+        }
+        Ok(())
+    }
+
+    /// The edits that add the layer to `doc`, which it fits: its colors, then the missing
+    /// frames, empty on the other layers, then the layer on top, visible and unlocked.
+    pub(crate) fn into_ops(self, doc: &Document) -> Vec<Op> {
+        let empty = || Grid::new(doc.cols, doc.rows);
+        let mut ops = vec![Op::AppendColors {
+            colors: self.colors,
+        }];
+        for (offset, &duration_ms) in self.new_frames.iter().enumerate() {
+            ops.push(Op::Timeline(TimelineEdit::Frame {
+                index: doc.frames.len() + offset,
+                value: Some(Frame { duration_ms }),
+                cels: (0..doc.layers.len()).map(|_| empty()).collect(),
+                tags: doc.tags.clone(),
+            }));
+        }
+        ops.push(Op::Timeline(TimelineEdit::Layer {
+            index: doc.layers.len(),
+            value: Some(Layer {
+                name: self.name,
+                visible: true,
+                locked: false,
+            }),
+            cels: self.cels,
+        }));
+        ops
+    }
+}
+
 /// Why a set of parts does not form a valid document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocError {
@@ -59,6 +134,9 @@ pub enum DocError {
     BadPicture,
     /// The reference's opacity, width or position is outside its limits.
     BadPlacement,
+    /// A converted layer was computed for another state of the drawing: its palette length,
+    /// canvas size or frame count has changed since.
+    Outdated,
 }
 
 impl fmt::Display for DocError {
@@ -83,6 +161,7 @@ impl fmt::Display for DocError {
                 "a reference needs an opacity of 0 to 100, a width of 1 to {MAX_REFERENCE_WIDTH} \
                  pixels and a position within {MAX_REFERENCE_OFFSET} pixels of the corner"
             ),
+            Self::Outdated => write!(f, "the drawing changed since the layer was computed"),
         }
     }
 }
@@ -202,6 +281,22 @@ impl Document {
         }
         self.reference = reference;
         Ok(self)
+    }
+
+    /// The drawing `Session::apply_conversion` makes of this one with `layer`, everything else
+    /// untouched: what a preview of the conversion shows. `DocError::Outdated` when the layer
+    /// was computed for another state of the drawing.
+    pub fn with_new_layer(&self, layer: &NewLayer) -> Result<Document, DocError> {
+        layer.check(self, &self.font)?;
+        let mut doc = self.clone();
+        for op in layer.clone().into_ops(self) {
+            crate::apply_owned(&mut doc, op).map_err(|error| match error {
+                OpError::UnknownGlyph(id) => DocError::UnknownGlyph(id),
+                OpError::UnknownColor(id) => DocError::UnknownColor(id),
+                _ => DocError::Outdated,
+            })?;
+        }
+        Ok(doc)
     }
 
     /// Canvas width, in cells.
@@ -780,6 +875,10 @@ mod tests {
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
             (DocError::BadTag(2), "tag 2 does not fit the frames"),
+            (
+                DocError::Outdated,
+                "the drawing changed since the layer was computed",
+            ),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);

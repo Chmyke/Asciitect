@@ -1,5 +1,6 @@
 mod animation;
 mod colors;
+mod conversion;
 mod fonts;
 mod reference;
 mod resize;
@@ -684,11 +685,13 @@ impl Session {
         let spot = self.history.undo_spot();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
+        let brush = self.brush_colors();
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty, previous);
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
+        self.forget_removed_colors(brush);
         self.go_to(spot);
     }
 
@@ -711,11 +714,13 @@ impl Session {
         let spot = self.history.redo_spot();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
+        let brush = self.brush_colors();
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty, previous);
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
+        self.forget_removed_colors(brush);
         self.go_to(spot);
     }
 
@@ -769,6 +774,8 @@ impl Session {
         if self.doc.palette.len() != before {
             self.revision += 1;
             self.external_epoch += 1;
+            // A step to redo that appends colors would now put them on other ids.
+            self.history.forget_redo_appending_colors();
         }
         id
     }

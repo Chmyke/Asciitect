@@ -35,8 +35,8 @@ impl Rgb {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ColorId(pub u32);
 
-/// The document colors. Entries are appended and edited, never removed,
-/// so a `ColorId` stays valid for the life of the document.
+/// The document colors. Entries are appended and edited; only undoing the edit that appended
+/// them removes some, from the end, once no cell refers to them (`Op::TruncatePalette`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Palette {
     colors: Vec<Rgb>,
@@ -153,6 +153,12 @@ impl Palette {
     pub fn find_or_push(&mut self, rgb: Rgb) -> ColorId {
         self.find(rgb).unwrap_or_else(|| self.push(rgb))
     }
+
+    /// Keeps the first `len` colors and returns the others, in order; none when the palette
+    /// has no more than `len`.
+    pub(crate) fn truncate(&mut self, len: usize) -> Vec<Rgb> {
+        self.colors.split_off(len.min(self.colors.len()))
+    }
 }
 
 #[cfg(test)]
@@ -207,6 +213,16 @@ mod tests {
         unique.sort_by_key(|c| (c.r, c.g, c.b));
         unique.dedup();
         assert_eq!(unique.len(), 64, "no color appears twice");
+    }
+
+    #[test]
+    fn truncate_returns_the_colors_it_removes() {
+        let mut palette = Palette::vga_16();
+        let removed = palette.truncate(14);
+        assert_eq!(palette.len(), 14);
+        assert_eq!(removed, [Rgb::new(255, 255, 85), Rgb::new(255, 255, 255)]);
+        assert!(palette.truncate(20).is_empty());
+        assert_eq!(palette.len(), 14);
     }
 
     #[test]
