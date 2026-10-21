@@ -61,7 +61,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 48] = [
+    pub const ALL: [Icon; 49] = [
         Self::New,
         Self::Open,
         Self::Save,
