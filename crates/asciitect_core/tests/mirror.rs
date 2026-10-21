@@ -444,12 +444,33 @@ fn a_mirrored_fill_acts_when_only_a_reflection_changes() {
 }
 
 #[test]
-fn a_reflected_click_outside_the_canvas_does_nothing() {
-    // The axis lies between columns 1 and 2: the reflection of column 8 is column -5.
+fn a_fill_whose_reflection_is_off_the_canvas_fills_only_its_own_region() {
+    // The axis lies between columns 1 and 2: the reflection of column 8 is column -5, which is
+    // skipped rather than clamped onto the canvas.
     let mut s = drawing(10, 1, vertical(4));
     s.set_tool(Tool::Fill);
     click(&mut s, 8, 0);
+    assert_eq!(
+        char_at(&s, 0, 0),
+        Some('/'),
+        "no clamped reflection in column 0"
+    );
     assert_eq!(row(&s, 0), "//////////");
+}
+
+#[test]
+fn a_fill_pressed_off_the_canvas_does_nothing() {
+    // The axis lies in the middle of column 0: column -1 reflects onto column 1.
+    let mut s = drawing(10, 1, vertical(1));
+    s.set_tool(Tool::Fill);
+    let before = s.revision();
+    click(&mut s, -1, 0);
+    assert_eq!(row(&s, 0), "..........");
+    assert_eq!(s.revision(), before);
+    // The only step is turning the axis on.
+    s.undo();
+    assert_eq!(s.mirror(), Mirror::OFF);
+    assert!(!s.can_undo());
 }
 
 #[test]

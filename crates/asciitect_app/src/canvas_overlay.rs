@@ -166,7 +166,8 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
 }
 
 /// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
-/// would write it through the mask for the copy `reflection`. Free brush colors can preview without entering the palette.
+/// would write it through the mask for the copy `reflection`. Free brush colors can preview
+/// without entering the palette.
 fn brush_composite(
     session: &Session,
     tool: Tool,

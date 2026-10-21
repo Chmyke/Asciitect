@@ -1222,13 +1222,19 @@ impl Session {
     }
 
     /// Whether filling at `point` would change the pressed cell of at least one copy, a free
-    /// color the result takes counting as a change. Looking does not register a free color: a
-    /// no-op fill must leave the document and history alone.
+    /// color the result takes counting as a change. A press off the canvas never fills, even
+    /// where a reflection would land on it: the band around the canvas is not for painting.
+    /// Looking does not register a free color: a no-op fill must leave the document and history
+    /// alone.
     fn can_fill(&self, point: (i32, i32)) -> bool {
         if self.locked() {
             return false;
         }
-        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+        let Some(grid) = self
+            .doc
+            .cel(self.layer, self.frame)
+            .filter(|grid| grid.in_bounds(point.0, point.1))
+        else {
             return false;
         };
         let mirror = self.doc.mirror();
