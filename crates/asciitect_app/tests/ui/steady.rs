@@ -226,13 +226,15 @@ fn hovering_a_button_of_the_animation_tab_moves_nothing() {
 
 #[test]
 fn choosing_another_tool_moves_nothing() {
-    let mut window = window();
-    for tool in TOOLS {
-        let found = change_moves(&mut window, |window| {
-            window.state_mut().perform(tool);
-            window.run();
-        });
-        assert_still(&found);
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        for tool in TOOLS {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(tool);
+                window.run();
+            });
+            assert_still(&found);
+        }
     }
 }
 

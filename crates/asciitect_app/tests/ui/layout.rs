@@ -80,7 +80,8 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
     // The strip takes two lines here and the tool options two more: 97 points are left for the
-    // drawing. Another line above the canvas, or a taller one, would eat into it.
+    // drawing, and the bound keeps 2 of them as a margin on purpose. Another line above the
+    // canvas, or a taller one, would eat into it.
     assert!(canvas.height() >= 95.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, Action::Text.label())

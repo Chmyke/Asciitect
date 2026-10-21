@@ -98,13 +98,13 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
             ui.available_width(),
             gap,
             writes_width(ui),
-            [fill_width(ui), filled_width(ui), mirror_width(ui)],
+            [fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH],
         );
         ui.horizontal(|ui| writes(ui, session));
         layout::begin_group(ui, fill_new_line);
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
         ui.add_enabled_ui(fills, |ui| {
-            fixed_row(ui, vec2(fill_width(ui), icon_toggle_size(ui).y), |ui| {
+            fixed_row(ui, vec2(fill_width(ui), ICON_TOGGLE), |ui| {
                 fill_block(ui, session)
             });
         })
@@ -115,12 +115,12 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
             .iter()
             .any(|tool| matches!(tool, Tool::Rect | Tool::Ellipse));
         ui.add_enabled_ui(shapes, |ui| {
-            fixed_row(ui, vec2(filled_width(ui), icon_toggle_size(ui).y), |ui| {
+            fixed_row(ui, vec2(FILLED_WIDTH, ICON_TOGGLE), |ui| {
                 filled_block(ui, session)
             });
         });
         layout::begin_group(ui, mirror_new_line);
-        fixed_row(ui, vec2(mirror_width(ui), icon_toggle_size(ui).y), |ui| {
+        fixed_row(ui, vec2(MIRROR_WIDTH, ICON_TOGGLE), |ui| {
             mirror_block(ui, session)
         });
     });
@@ -133,23 +133,14 @@ fn fixed_row(ui: &mut Ui, size: Vec2, add: impl FnOnce(&mut Ui)) {
 }
 
 /// How wide the Filled group is, in points: its one toggle.
-fn filled_width(ui: &Ui) -> f32 {
-    icon_toggle_size(ui).x
-}
+const FILLED_WIDTH: f32 = ICON_TOGGLE;
 
 /// How wide the Mirror group is, in points: its two icon toggles.
-fn mirror_width(ui: &Ui) -> f32 {
-    2.0 * icon_toggle_size(ui).x + TOGGLE_GAP
-}
+const MIRROR_WIDTH: f32 = 2.0 * ICON_TOGGLE + TOGGLE_GAP;
 
 /// The side of an icon toggle, in points: a little less than the word toggles are tall, so the
 /// line fits the smallest window.
 const ICON_TOGGLE: f32 = 30.0;
-
-/// The size of an icon toggle.
-fn icon_toggle_size(_ui: &Ui) -> Vec2 {
-    Vec2::splat(ICON_TOGGLE)
-}
 
 /// How wide the Writes group is, in points: its label and its three toggles.
 fn writes_width(ui: &Ui) -> f32 {
@@ -232,7 +223,7 @@ fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, size: Vec2) 
 
 /// The Filled toggle: whether Rectangle and Ellipse paint their inside too.
 fn filled_block(ui: &mut Ui, session: &mut Session) {
-    let size = icon_toggle_size(ui);
+    let size = Vec2::splat(ICON_TOGGLE);
     let response = icon_toggle(ui, Icon::Filled, FILLED, TIP_FILLED, session.filled, size);
     if response.clicked() {
         session.filled = !session.filled;
@@ -243,7 +234,7 @@ fn filled_block(ui: &mut Ui, session: &mut Session) {
 /// The two icon toggles of the mirror axes of the drawing, lit while they are on.
 fn mirror_block(ui: &mut Ui, session: &mut Session) {
     ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
-    let size = icon_toggle_size(ui);
+    let size = Vec2::splat(ICON_TOGGLE);
     let (cols, rows) = (session.doc().cols(), session.doc().rows());
     let mirror = session.mirror();
     let left_right = icon_toggle(
@@ -271,7 +262,8 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
     }
 }
 
-/// One toggle shown by an icon, in the look of the word toggles; `name` is its accessible name and `tip` its tooltip.
+/// One toggle shown by an icon, in the look of the word toggles; `name` is its accessible name
+/// and `tip` its tooltip.
 fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
@@ -339,12 +331,7 @@ mod tests {
             .with_size(egui::vec2(1000.0, 100.0))
             .build_ui_state(
                 |ui, (session, widths): &mut (Session, [f32; 4])| {
-                    *widths = [
-                        writes_width(ui),
-                        fill_width(ui),
-                        filled_width(ui),
-                        mirror_width(ui),
-                    ];
+                    *widths = [writes_width(ui), fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH];
                     show(ui, session);
                 },
                 (session, [0.0; 4]),

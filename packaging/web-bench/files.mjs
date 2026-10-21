@@ -87,7 +87,9 @@ const WINDOWS = {
  * The buttons that can only be clicked, by position, in the window of VIEWPORT. Read on a capture of
  * the page at that size. What makes them move: the size of the window (the side panel is as wide as
  * GLYPHS_WIDTH in layout.rs, at the right edge), the height of the page's banner (30 px) and of the top
- * bar and the tab row above the button, the spacing and font of the theme.
+ * bar and the tab row above the button, the spacing and font of the theme. The Mirror toggle also
+ * moves with the layout of the tool options row (its groups, their widths and where the row breaks),
+ * and the slash with the glyph list of the side panel (the glyphs before it and how many fit a row).
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';

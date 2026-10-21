@@ -21,11 +21,12 @@ pub mod fake_browser;
 pub type Window = Harness<'static, App>;
 
 /// The tools in the order of the tool column.
-pub const TOOLS: [Action; 8] = [
+pub const TOOLS: [Action; 9] = [
     Action::Pencil,
     Action::Eraser,
     Action::Line,
     Action::Rect,
+    Action::Ellipse,
     Action::Fill,
     Action::Picker,
     Action::Select,

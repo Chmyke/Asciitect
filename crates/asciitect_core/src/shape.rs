@@ -463,7 +463,6 @@ mod tests {
     fn an_ellipse_lists_each_cell_once() {
         for (a, b) in boxes() {
             let cells = ellipse_cells(a, b);
-            assert_eq!(sorted(cells.clone()).len(), cells.len(), "{a:?} {b:?}");
             let mut unique = sorted(cells.clone());
             unique.dedup();
             assert_eq!(unique.len(), cells.len(), "{a:?} {b:?}");

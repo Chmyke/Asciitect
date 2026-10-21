@@ -55,8 +55,8 @@ impl Session {
     }
 
     /// `resize_canvas` and `set_cell_shape` as one undo step, the mirror axes recentered as in
-    /// `resize_canvas`. Returns whether content was cut
-    /// off. A bad size is refused before anything is written.
+    /// `resize_canvas`. Returns whether content was cut off. A bad size is refused before
+    /// anything is written.
     pub fn reshape_canvas(
         &mut self,
         cols: u32,
