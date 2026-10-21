@@ -773,6 +773,74 @@ fait à part et l'interface reste vivante. **En ligne, la page est figée pendan
 « Importing image… » à l'écran. C'est le premier défaut à traiter dans un lot de suite : encoder plus
 vite, et estimer la taille avant d'encoder.
 
+### Import plus rapide (2026-10-21)
+
+Branche `claude/charming-colden-0fd5c4`, partie de `e26ca01` : `8b3c153` (la sonde), `eb5ac3b`
+(`BoundedWriter` retiré), `21586a6` (l'encodage). Rien n'est poussé ni fusionné.
+
+**Ce qui change** (`crates/asciitect_io/src/picture.rs`) :
+- le PNG rangé est d'abord compressé en `Compression::Fast` de `png` (fdeflate, environ 50 fois plus
+  rapide), puis en `Balanced` (zlib niveau 6, comme avant) seulement si le rapide dépasse 16 Mio ;
+- avant de compresser toute l'image, chaque compression est essayée sur un échantillon (une bande de
+  32 lignes toutes les 512, un seizième), dont la taille est mise à l'échelle. Si l'estimation
+  dépasse la limite de plus de 5 %, ce PNG n'est pas fabriqué : l'image est réduite sans attendre.
+  Mesurée sur les photos d'essai, l'estimation tombe à moins de 1 % du vrai PNG ;
+- `BoundedWriter` disparaît : png 0.18.1 compresse toute l'image en mémoire avant d'écrire, il
+  n'épargnait aucun travail. La longueur est comparée une fois le PNG fait.
+
+L'image gardée a la même taille qu'avant dans tous les essais. Le PNG reste un PNG RGBA 8 bits non
+entrelacé, relu à l'identique. Il est parfois plus gros, mais toujours sous 16 Mio. Il se décode
+aussi vite (1,24 contre 1,31 ns par octet de pixels) : le budget de lecture d'un projet ne change
+pas.
+
+**Mesures** (ce PC, le 2026-10-21 ; « avant » est `e26ca01`, mesuré le même jour dans les mêmes
+conditions ; mêmes photos que la mesure du 2026-10-18) :
+
+| Photo | Edge : avant → après | Bureau (release) : avant → après |
+|---|---|---|
+| JPEG 48 Mpx, réduite à 2364 × 1773 | 9,2–9,4 s → **2,3–2,7 s** | 8,0 s → 1,3 s |
+| JPEG 12 Mpx, gardée en 4000 × 3000 | 4,1–4,7 s → 4,5–4,9 s | 3,6 s → 3,8 s |
+| synthétique 12 Mpx, réduite à 2000 × 1500 | non mesurée | 2,8 s → 0,2 s |
+| synthétique 48 Mpx, réduite à 2364 × 1773 | non mesurée | 8,8 s → 1,0 s |
+
+Mémoire de pointe de la page dans Edge, inchangée : 472 → 477 Mio (48 Mpx), 353 → 379 Mio
+(12 Mpx). Aucune erreur en console. Dans Edge, le 48 Mpx reste deux fois plus lent que sur le
+bureau ; la répartition de ces 2,4 s n'est pas mesurée (supposé : décodage JPEG sans SIMD,
+réduction, échantillon zlib).
+
+**Mesurer à nouveau** :
+- bureau : `cargo run --release -p asciitect_io --example import_timing [photo.jpg ...]`. Sans
+  fichier, la sonde fabrique deux images de type photo (12 et 48 Mpx) et chronomètre l'import,
+  trois fois chacune ;
+- Edge : même méthode que la mesure du 2026-10-18 (client CDP du banc, `DOM.setFileInputFiles`,
+  temps jusqu'au changement du titre). Le script et les photos sont restés hors du dépôt.
+
+**Ce qui reste lent : le JPEG de 12 Mpx.** Son PNG ne tient sous 16 Mio qu'au niveau 6
+(16,55 Mio, à 1 % de la limite). Le niveau 6 est donc obligatoire, et les échantillons ajoutent
+environ 5 %. En ligne, la page reste figée environ 4,5 s. Supposé, non mesuré sur une vraie photo :
+une photo de téléphone de 12 Mpx dépasse en général 16 Mio même au niveau 6, comme la synthétique.
+Elle est alors réduite de moitié, et c'est rapide. Le vrai frein, c'est la limite de 16 Mio face
+aux photos de 12 Mpx. À trancher par Mickaël, par exemple : garder 16 Mio, ou la monter. À
+32 Mio, la photo de 12 Mpx serait gardée en entier avec son PNG rapide (77 ms d'encodage), et le
+48 Mpx en 4729 × 3547. En revanche, un fichier de projet pourrait peser environ 45 Mo. C'est une
+limite du format 3, donc à fixer avant la première version publique.
+
+**Décisions prises seul** (choix · raison · comment annuler) :
+- **Le PNG rapide est gardé dès qu'il tient.** Raison : c'est lui qui rend l'import rapide.
+  Contrepartie : le fichier du projet grossit, d'environ 12 % pour une photo réduite et jusqu'à
+  3,6 fois pour une image à grands aplats (mais celle-ci reste petite). Annuler : mettre `Balanced`
+  en premier dans `COMPRESSIONS`. L'estimation garde alors son effet : environ 2,5 s sur le bureau
+  pour le 48 Mpx.
+- **Marge de 5 % sur l'estimation** (`ESTIMATE_MARGIN`). Raison : une image dont le PNG tiendrait
+  ne doit pas être réduite sur une estimation. Annuler : changer la constante.
+- **Échantillon : un seizième, en bandes de 32 lignes** (`SAMPLE_BAND_ROWS`, `SAMPLE_STRIDE_ROWS`).
+  Raison : avec des bandes de 8 lignes, la taille était surestimée jusqu'à 7 %. Avec 32 lignes,
+  l'erreur reste sous 1 %, pour environ 5 % du temps d'un encodage complet.
+- **Contrôles rattachés à `verify.ps1`** : ils portent sur les règles, pas sur des durées. Un test
+  compte les PNG que l'encodage demande : un PNG que l'échantillon dit trop gros n'est jamais
+  fabriqué. D'autres vérifient la place des bandes et la précision de l'estimation sur une image de
+  type photo. Les durées sont lues avec la sonde.
+
 ### Ce que Mickaël doit regarder à l'œil
 
 - **Une photo à lui** (téléphone) en `Import image…`, sur le bureau puis dans Edge : le temps
@@ -809,7 +877,8 @@ vite, et estimer la taille avant d'encoder.
   change de largeur, si bien que choisir Reference décale Grid et Transparency, comme Selection le
   fait déjà ; la barre « Floating selection » pousse le dessin vers le bas pendant un déplacement.
 - **Allègements possibles** :
-  - `BoundedWriter` n'arrête pas un encodage : il pourrait disparaître ;
+  - ~~`BoundedWriter` n'arrête pas un encodage : il pourrait disparaître~~ : retiré le 2026-10-21
+    (voir « Import plus rapide ») ;
   - la fin de la lecture d'un projet double la mémoire, au plus 2 × 64 Mio ;
   - `picture.rs` (870 lignes) et `app/src/reference.rs` (environ 750 lignes) pourraient être
     découpés au morceau 3.
