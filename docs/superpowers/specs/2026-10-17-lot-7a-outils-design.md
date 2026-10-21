@@ -1128,8 +1128,10 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
   sien. Une case posée sur un axe (`P` impair) appartient au côté de l'appui : elle garde le
   glyphe du geste, même s'il a un reflet. Un appui posé sur un axe compte du côté gauche (ou
   du haut) ; au croisement des deux axes, dans le quart en haut à gauche. Si la copie
-  propriétaire n'écrit pas cette case, la première qui l'écrit gagne, dans l'ordre : le geste,
-  gauche-droite, haut-bas, diagonale. Conséquence : une ligne tirée par-dessus l'axe reste
+  propriétaire n'écrit pas cette case, la première qui l'écrit gagne, dans l'ordre compté depuis
+  la propriétaire (pour la propriétaire « gauche-droite » : gauche-droite, le geste, diagonale,
+  haut-bas) ; l'ordre fixe (le geste, gauche-droite, haut-bas, diagonale) cassait la symétrie
+  avec deux axes (constaté à l'exécution, 2026-10-21). Conséquence : une ligne tirée par-dessus l'axe reste
   symétrique (`/` à gauche, `\` à droite), au lieu d'un mélange.
 - **Crayon et gomme** : le côté de l'appui est fixé au début du trait, pour tout le trait, et
   la règle vaut pour tout le trait, pas seulement pour chaque bout : le trait retient, pour
@@ -1280,6 +1282,7 @@ poignées de taille du bord : le triangle passe devant celle du milieu (6.8).
 | Choix | Raison | Pour l'annuler |
 |---|---|---|
 | Sur une case partagée, la copie du côté où elle tombe gagne | Le résultat reste symétrique, même pour un trait qui traverse l'axe | Faire toujours gagner le geste |
+| Un clic de remplissage hors de l'image ne fait rien, même si un reflet tomberait dedans | La bande du bord sert aux poignées ; un clic là ne doit jamais peindre | Laisser agir le reflet |
 | Changer la symétrie est une étape d'annulation et marque le dessin modifié | C'est enregistré dans le fichier, comme le pas carré ; un seul mécanisme | La sortir de l'historique |
 | Allumer un axe le remet au milieu, à chaque fois | La décision 3 telle quelle ; simple à prévoir | Garder la dernière place tant que le dessin est ouvert |
 | Une taille changée remet les axes au milieu | Règle prévisible, qui s'annule avec la taille | Garder la place comptée depuis le bord |
