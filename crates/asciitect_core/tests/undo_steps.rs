@@ -213,3 +213,29 @@ fn shrinking_the_canvas_undoes_with_an_axis_the_smaller_canvas_could_not_hold() 
     s.redo();
     assert_eq!((s.doc().cols(), s.mirror()), (20, vertical(20)));
 }
+
+#[test]
+fn a_gesture_and_its_reflections_are_one_step() {
+    let mut s = session();
+    assert!(s.set_mirror(Mirror {
+        vertical: Some(4),
+        horizontal: None,
+    }));
+    s.pointer_down(0, 0);
+    s.pointer_drag(1, 0);
+    s.pointer_drag(0, 1);
+    s.pointer_up(0, 1);
+    assert_eq!(painted(&s), 6);
+    s.undo();
+    assert_eq!(painted(&s), 0);
+    s.set_tool(Tool::Rect);
+    s.pointer_down(0, 0);
+    s.pointer_up(1, 1);
+    assert_eq!(painted(&s), 8);
+    s.undo();
+    assert_eq!(painted(&s), 0);
+    // The mirror itself is the step before.
+    assert_eq!(s.mirror().vertical, Some(4));
+    s.undo();
+    assert_eq!(s.mirror(), Mirror::OFF);
+}

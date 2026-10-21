@@ -170,23 +170,60 @@ fn zingl_flat(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
 
 /// The ellipse inscribed in the box, outline and inside.
 pub fn filled_ellipse_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
-    let outline = ellipse_cells(a, b);
-    let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
-    let mut filled = Vec::new();
-    for y in top..=bottom {
-        let xs = outline.iter().filter(|cell| cell.1 == y).map(|cell| cell.0);
-        let (Some(left), Some(right)) = (xs.clone().min(), xs.max()) else {
-            continue;
-        };
-        filled.extend((left..=right).map(|x| (x, y)));
-    }
-    filled
+    filled_ellipse_within(a, b, Within::EVERYWHERE)
 }
 
 /// Every cell of the box spanned by two corners.
 pub fn filled_rect_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
-    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    filled_rect_within(a, b, Within::EVERYWHERE)
+}
+
+/// The columns and rows, both ends included, a filled shape is limited to: its cells elsewhere
+/// could never be drawn, and a shape dragged far off the canvas would build millions of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Within {
+    pub(crate) x: (i32, i32),
+    pub(crate) y: (i32, i32),
+}
+
+impl Within {
+    /// No limit.
+    pub(crate) const EVERYWHERE: Within = Within {
+        x: (i32::MIN, i32::MAX),
+        y: (i32::MIN, i32::MAX),
+    };
+}
+
+/// `filled_ellipse_cells`, limited to `within`.
+pub(crate) fn filled_ellipse_within(
+    a: (i32, i32),
+    b: (i32, i32),
+    within: Within,
+) -> Vec<(i32, i32)> {
+    let top = a.1.min(b.1);
+    // The leftmost and rightmost outline cell of each row, from the top.
+    let mut rows: Vec<Option<(i32, i32)>> = vec![None; (a.1.max(b.1) - top) as usize + 1];
+    for (x, y) in ellipse_cells(a, b) {
+        let span = &mut rows[(y - top) as usize];
+        *span = Some(span.map_or((x, x), |(left, right)| (left.min(x), right.max(x))));
+    }
+    let mut filled = Vec::new();
+    for (y, span) in (top..).zip(rows) {
+        let Some((left, right)) = span else {
+            continue;
+        };
+        if y < within.y.0 || y > within.y.1 {
+            continue;
+        }
+        filled.extend((left.max(within.x.0)..=right.min(within.x.1)).map(|x| (x, y)));
+    }
+    filled
+}
+
+/// `filled_rect_cells`, limited to `within`.
+pub(crate) fn filled_rect_within(a: (i32, i32), b: (i32, i32), within: Within) -> Vec<(i32, i32)> {
+    let (x0, x1) = (a.0.min(b.0).max(within.x.0), a.0.max(b.0).min(within.x.1));
+    let (y0, y1) = (a.1.min(b.1).max(within.y.0), a.1.max(b.1).min(within.y.1));
     (y0..=y1)
         .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
         .collect()

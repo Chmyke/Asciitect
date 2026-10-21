@@ -32,7 +32,7 @@ fn plain_lines(text: &str) -> String {
 
 /// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
 /// character, provided `id` has a character and is the glyph `by_char` gives for it; else `id`.
-fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
+pub(crate) fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
     let Some(ch) = font.get(id).and_then(|glyph| glyph.ch()) else {
         return id;
     };

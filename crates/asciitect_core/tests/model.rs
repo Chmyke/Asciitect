@@ -3,8 +3,8 @@
 //! and redoing everything gives the last state back.
 
 use asciitect_core::{
-    Align, Anchor, Cell, ColorId, Dirty, Document, Font, GlyphId, Ink, Layer, MAX_CANVAS, Palette,
-    Rgb, Session, Tag, Tool, Well,
+    Align, Anchor, Cell, ColorId, Dirty, Document, FillMode, Font, GlyphId, Ink, Layer, MAX_CANVAS,
+    Mirror, Palette, Reflection, Rgb, Session, Tag, Tool, Well, turned_char,
 };
 
 /// Xorshift: the same seed gives the same session everywhere.
@@ -526,6 +526,132 @@ fn a_one_step_action_is_undone_alone_whatever_gesture_is_open() {
 fn random_sessions_keep_the_document_valid_and_undo_everything_exactly() {
     for seed in 1..=2000 {
         if let Err(problem) = run(seed, 100) {
+            panic!("seed {seed}: {problem}");
+        }
+    }
+}
+
+/// Brush glyphs for the mirror model: pairs that turn, and one that does not.
+const TURNING: [char; 11] = ['/', '\\', '(', ')', '[', ']', '<', '>', '{', '}', '#'];
+
+/// The character a reflection turns `ch` into.
+fn turned(ch: char, reflection: Reflection) -> char {
+    reflection
+        .turns()
+        .iter()
+        .fold(ch, |ch, &turn| turned_char(ch, turn))
+}
+
+/// Whether column (or row) `place` lies on `axis`.
+fn on_axis(axis: Option<u32>, place: i32) -> bool {
+    axis.is_some_and(|axis| i64::from(2 * place + 1) == i64::from(axis))
+}
+
+/// Draws with random tools and random axes on an empty layer; after every gesture, each cell that
+/// is on no axis and whose reflection lies on the canvas holds its reflection's glyph, turned.
+fn mirrored_run(seed: u64, gestures: usize) -> Result<(), String> {
+    let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut font = Font::new(1, 1).unwrap();
+    for ch in TURNING {
+        font.insert(GlyphId(ch as u32), Some(ch), vec![true])
+            .unwrap();
+    }
+    let (cols, rows) = (rng.range(1, 7) as u32, rng.range(1, 7) as u32);
+    let mut s = Session::new(Document::new(cols, rows, font).unwrap());
+    let axis = |rng: &mut Rng, side: u32| {
+        rng.chance(75)
+            .then(|| rng.range(1, 2 * i64::from(side) - 1) as u32)
+    };
+    let mirror = Mirror {
+        vertical: axis(&mut rng, cols),
+        horizontal: axis(&mut rng, rows),
+    };
+    if mirror.is_on() {
+        assert!(s.set_mirror(mirror));
+    }
+    let mut done = Vec::new();
+    for _ in 0..gestures {
+        let tool = rng.pick(&[
+            Tool::Pencil,
+            Tool::Eraser,
+            Tool::Line,
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Fill,
+        ]);
+        s.set_tool(tool);
+        s.brush.glyph = Some(GlyphId(rng.pick(&TURNING) as u32));
+        s.filled = rng.chance(50);
+        s.set_square_shapes(rng.chance(30));
+        s.fill = FillMode {
+            everywhere: rng.chance(50),
+            all_frames: false,
+        };
+        let mut point = || {
+            (
+                rng.range(-2, i64::from(cols) + 1) as i32,
+                rng.range(-2, i64::from(rows) + 1) as i32,
+            )
+        };
+        let press = point();
+        let drags: Vec<_> = (0..3).map(|_| point()).collect();
+        if tool == Tool::Fill {
+            // A fill copy whose cell is off the canvas does nothing, and a flood stops at the
+            // edges: off-centre axes keep the drawing symmetric only for a fill everywhere whose
+            // every copy lands on the canvas. A press on an axis gives its reflection the same
+            // cell, whose glyph need not be symmetric: its copies fill the same cells.
+            let lands = mirror.reflections().into_iter().all(|reflection| {
+                let (x, y) = mirror.reflect(reflection, press);
+                (0..cols as i32).contains(&x) && (0..rows as i32).contains(&y)
+            });
+            if !lands || on_axis(mirror.vertical, press.0) || on_axis(mirror.horizontal, press.1) {
+                continue;
+            }
+            s.fill.everywhere |= mirror != mirror.centered(cols, rows);
+        }
+        s.pointer_down(press.0, press.1);
+        for &(x, y) in &drags {
+            s.pointer_drag(x, y);
+        }
+        let end = drags[2];
+        s.pointer_up(end.0, end.1);
+        done.push((tool, press, drags));
+        let grid = s.doc().cel(0, 0).unwrap();
+        let ch = |x: i32, y: i32| {
+            grid.get(x, y)
+                .unwrap()
+                .ink
+                .map(|ink| char::from_u32(ink.glyph.0).unwrap())
+        };
+        for y in 0..rows as i32 {
+            for x in 0..cols as i32 {
+                if on_axis(mirror.vertical, x) || on_axis(mirror.horizontal, y) {
+                    continue;
+                }
+                for reflection in mirror.reflections() {
+                    let (rx, ry) = mirror.reflect(reflection, (x, y));
+                    if !grid.in_bounds(rx, ry) {
+                        continue;
+                    }
+                    let expected = ch(rx, ry).map(|c| turned(c, reflection));
+                    if ch(x, y) != expected {
+                        return Err(format!(
+                            "{mirror:?} on {cols}x{rows}: cell {x},{y} is {:?}, its {reflection:?} \
+                             {rx},{ry} turned is {expected:?}, after {done:?}",
+                            ch(x, y)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mirrored_drawing_stays_symmetric() {
+    for seed in 1..=1500 {
+        if let Err(problem) = mirrored_run(seed, 25) {
             panic!("seed {seed}: {problem}");
         }
     }

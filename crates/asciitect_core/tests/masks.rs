@@ -1,8 +1,8 @@
 //! Every tool that writes goes through the channel masks, and so do their previews.
 
 use asciitect_core::{
-    Brush, Cell, Channel, ColorId, Document, Font, GlyphId, Ink, Look, Mask, Rgb, Session, Tool,
-    Well,
+    Brush, Cell, Channel, ColorId, Document, Font, GlyphId, Ink, Look, Mask, Mirror, Reflection,
+    Rgb, Session, Tool, Well,
 };
 
 const HASH: GlyphId = GlyphId(35);
@@ -143,7 +143,7 @@ fn the_preview_shows_what_will_be_written() {
         for tool in [Tool::Pencil, Tool::Eraser, Tool::Fill] {
             let mut s = ready();
             s.set_tool(tool);
-            let shown = s.painted_preview(tool, TARGET.0, TARGET.1);
+            let shown = s.painted_preview(tool, TARGET.0, TARGET.1, Reflection::Itself);
             click(&mut s, TARGET);
             let written = screen_look(&s, cell_at(&s, TARGET));
             assert_eq!(shown, Some(written), "{tool:?} under {mask:?}");
@@ -155,7 +155,7 @@ fn the_preview_shows_what_will_be_written() {
                 s.set_tool(tool);
                 s.pointer_down(TARGET.0, TARGET.1);
                 s.pointer_drag(TARGET.0 + 2, TARGET.1 + 1);
-                let shown = s.painted_preview(tool, TARGET.0, TARGET.1);
+                let shown = s.painted_preview(tool, TARGET.0, TARGET.1, Reflection::Itself);
                 s.pointer_up(TARGET.0 + 2, TARGET.1 + 1);
                 let written = screen_look(&s, cell_at(&s, TARGET));
                 assert_eq!(
@@ -172,10 +172,16 @@ fn the_preview_shows_what_will_be_written() {
 fn the_preview_has_nothing_for_other_tools_or_outside_the_canvas() {
     let s = session();
     for tool in [Tool::Picker, Tool::Select, Tool::Text] {
-        assert_eq!(s.painted_preview(tool, TARGET.0, TARGET.1), None);
+        assert_eq!(
+            s.painted_preview(tool, TARGET.0, TARGET.1, Reflection::Itself),
+            None
+        );
     }
     for (x, y) in [(-1, 0), (0, -1), (6, 0), (0, 4)] {
-        assert_eq!(s.painted_preview(Tool::Pencil, x, y), None);
+        assert_eq!(
+            s.painted_preview(Tool::Pencil, x, y, Reflection::Itself),
+            None
+        );
     }
 }
 
@@ -419,4 +425,105 @@ fn the_last_channel_stays_on() {
     assert!(s.mask().has(Channel::Background));
     assert!(!s.mask().has(Channel::Glyph));
     assert!(!s.mask().has(Channel::Color));
+}
+
+/// The left-right axis in the middle of the 6-column drawing: `TARGET` reflects onto (3, 1).
+const MIDDLE: Mirror = Mirror {
+    vertical: Some(6),
+    horizontal: None,
+};
+
+/// Where `TARGET` reflects.
+const REFLECTED: (i32, i32) = (3, 1);
+
+#[test]
+fn reflections_write_through_the_mask() {
+    for mask in masks() {
+        let painted = Cell::from(mask.paint(Look::from(original()), brush()));
+        let erased = Cell::from(mask.erase(Look::from(original())));
+        let mirrored = || {
+            let mut s = session_with(mask);
+            assert!(s.set_mirror(MIDDLE));
+            let mut doc = s.doc().clone();
+            doc.cel_mut(0, 0)
+                .unwrap()
+                .set(REFLECTED.0, REFLECTED.1, original());
+            let mut s = Session::new(doc);
+            s.brush = brush();
+            for channel in [Channel::Glyph, Channel::Color, Channel::Background] {
+                if !mask.has(channel) {
+                    assert!(s.toggle_channel(channel));
+                }
+            }
+            s
+        };
+        for tool in [
+            Tool::Pencil,
+            Tool::Line,
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Fill,
+        ] {
+            let mut s = mirrored();
+            s.set_tool(tool);
+            click(&mut s, TARGET);
+            assert_eq!(cell_at(&s, REFLECTED), painted, "{tool:?} under {mask:?}");
+        }
+        let mut s = mirrored();
+        s.set_tool(Tool::Eraser);
+        click(&mut s, TARGET);
+        assert_eq!(cell_at(&s, REFLECTED), erased, "Eraser under {mask:?}");
+    }
+}
+
+#[test]
+fn the_preview_shows_what_will_be_written_with_the_mirror() {
+    let free_fg = Rgb::new(3, 251, 17);
+    let free_bg = Rgb::new(9, 8, 250);
+    for mask in masks() {
+        let ready = || {
+            let mut s = session_with(mask);
+            assert!(s.set_mirror(MIDDLE));
+            s.set_free_color(Well::Glyph, free_fg);
+            s.set_free_color(Well::Background, free_bg);
+            s
+        };
+        for tool in [Tool::Pencil, Tool::Eraser, Tool::Fill] {
+            let mut s = ready();
+            s.set_tool(tool);
+            let copies = s.hover_copies(TARGET);
+            assert_eq!(copies.len(), 2);
+            let shown: Vec<_> = copies
+                .iter()
+                .map(|&((x, y), r)| s.painted_preview(tool, x, y, r))
+                .collect();
+            click(&mut s, TARGET);
+            let written: Vec<_> = copies
+                .iter()
+                .map(|&(at, _)| Some(screen_look(&s, cell_at(&s, at))))
+                .collect();
+            assert_eq!(shown, written, "{tool:?} under {mask:?}");
+        }
+        for tool in [Tool::Line, Tool::Rect, Tool::Ellipse] {
+            for filled in [false, true] {
+                let mut s = ready();
+                s.filled = filled;
+                s.set_tool(tool);
+                s.pointer_down(TARGET.0, TARGET.1);
+                s.pointer_drag(TARGET.0 + 2, TARGET.1 + 1);
+                let copies = s.preview();
+                assert!(copies.iter().any(|&(_, r)| r == Reflection::LeftRight));
+                let shown: Vec<_> = copies
+                    .iter()
+                    .map(|&((x, y), r)| s.painted_preview(tool, x, y, r))
+                    .collect();
+                s.pointer_up(TARGET.0 + 2, TARGET.1 + 1);
+                let written: Vec<_> = copies
+                    .iter()
+                    .map(|&(at, _)| Some(screen_look(&s, cell_at(&s, at))))
+                    .collect();
+                assert_eq!(shown, written, "{tool:?} filled={filled} under {mask:?}");
+            }
+        }
+    }
 }

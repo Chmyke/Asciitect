@@ -1,7 +1,7 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture and the floating
 //! selection.
 
-use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
+use asciitect_core::{CellGeometry, GlyphId, Reflection, Rgb, Session, Tool};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -119,9 +119,9 @@ pub fn gesture(
         && let Some(at) = editor.hover
         && !doc.layers()[session.layer()].locked
     {
-        points.push(at);
+        points = session.hover_copies(at);
     }
-    for (x, y) in points {
+    for ((x, y), reflection) in points {
         if x < 0 || y < 0 || x >= doc.cols() as i32 || y >= doc.rows() as i32 {
             continue;
         }
@@ -129,7 +129,7 @@ pub fn gesture(
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
-        let (ink, bg) = brush_composite(session, tool, x, y);
+        let (ink, bg) = brush_composite(session, tool, x, y, reflection);
         painter.rect_filled(rect, 0.0, theme::CARD);
         if transparency && bg.is_none() {
             checkerboard(painter, rect.intersect(painter.clip_rect()));
@@ -166,12 +166,13 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
 }
 
 /// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
-/// would write it through the mask. Free brush colors can preview without entering the palette.
+/// would write it through the mask for the copy `reflection`. Free brush colors can preview without entering the palette.
 fn brush_composite(
     session: &Session,
     tool: Tool,
     x: i32,
     y: i32,
+    reflection: Reflection,
 ) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
     let doc = session.doc();
     let mut ink = None;
@@ -194,7 +195,7 @@ fn brush_composite(
         // it is.
         let (above, bg) = if layer == session.layer() {
             session
-                .painted_preview(tool, x, y)
+                .painted_preview(tool, x, y, reflection)
                 .map_or_else(stored, |look| (look.ink, look.bg))
         } else {
             stored()
@@ -426,7 +427,7 @@ mod tests {
         session.brush.glyph = None;
         session.clear_background();
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
             (
                 Some((glyph, session.doc().palette.get(ColorId(1)).unwrap())),
                 session.doc().palette.get(ColorId(2))
@@ -435,7 +436,7 @@ mod tests {
         let free = Rgb::new(1, 9, 7);
         session.set_free_color(Well::Background, free);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
             (None, Some(free))
         );
     }
@@ -463,7 +464,7 @@ mod tests {
         let mut session = over_a_colored_cell();
         let below = session.doc().palette.get(ColorId(2));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0).1,
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself).1,
             below,
             "visible, it shows"
         );
@@ -472,7 +473,10 @@ mod tests {
         lower.visible = false;
         session.update_layer(lower);
         session.set_layer(1);
-        assert_eq!(brush_composite(&session, Tool::Pencil, 0, 0).1, None);
+        assert_eq!(
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself).1,
+            None
+        );
     }
 
     #[test]
@@ -480,7 +484,7 @@ mod tests {
         let mut session = over_a_colored_cell();
         session.set_free_color(Well::Background, Rgb::new(1, 9, 7));
         assert_eq!(
-            brush_composite(&session, Tool::Eraser, 0, 0),
+            brush_composite(&session, Tool::Eraser, 0, 0, Reflection::Itself),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }
@@ -497,7 +501,7 @@ mod tests {
         session.pointer_down_by(Button::Right, 0, 0);
         assert_eq!(preview_tool(&session), Tool::Eraser);
         assert_eq!(
-            brush_composite(&session, preview_tool(&session), 2, 0),
+            brush_composite(&session, preview_tool(&session), 2, 0, Reflection::Itself),
             (None, None)
         );
         assert!(
@@ -534,7 +538,7 @@ mod tests {
         let brush = session.brush_rgb(Well::Glyph).unwrap();
         assert_ne!(Some(brush), session.doc().palette.get(ColorId(1)));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
             (Some((a, brush)), session.doc().palette.get(ColorId(2)))
         );
     }
@@ -546,7 +550,7 @@ mod tests {
         session.brush.fg = ColorId(u32::MAX);
         assert_eq!(session.brush_rgb(Well::Glyph), None);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }

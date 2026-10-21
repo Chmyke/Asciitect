@@ -8,15 +8,16 @@ mod text;
 pub use colors::Well;
 pub use selection::PasteNotice;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::cells::over_the_limit;
 use crate::history::Spot;
+use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId, History, Ink,
-    Look, MAX_CELLS, Mask, Op, Rgb, check_cells, ellipse_cells, filled_ellipse_cells,
-    filled_rect_cells, flood_cells, line_cells, matching_cells, rect_cells, square_corner,
+    Look, MAX_CELLS, Mask, Op, Reflection, Rgb, check_cells, ellipse_cells, flood_cells,
+    line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -133,6 +134,9 @@ struct Drag {
     /// The drag started inside the selection and moves it.
     moving: bool,
     selection_before: Option<CellRect>,
+    /// The cells of a pencil or eraser stroke their owning copy has written so far: the other
+    /// copies leave them alone (see `mirrored_writes`).
+    owned: BTreeSet<(i32, i32)>,
 }
 
 #[derive(Clone)]
@@ -494,12 +498,13 @@ impl Session {
             last: point,
             moving,
             selection_before: self.selection,
+            owned: BTreeSet::new(),
         }));
         match tool {
             Tool::Pencil => self.stroke_brush(&[point]),
             Tool::Eraser => {
                 self.note_erase_refusal();
-                self.stroke_with(&[point], erased(self.mask));
+                self.stroke_erase(&[point]);
             }
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
@@ -534,7 +539,7 @@ impl Session {
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
             Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
-            Tool::Eraser => self.stroke_with(&line_cells(previous, point), erased(self.mask)),
+            Tool::Eraser => self.stroke_erase(&line_cells(previous, point)),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
@@ -571,10 +576,9 @@ impl Session {
             return;
         };
         match drag.tool {
-            Tool::Line => self.paint_brush(&line_cells(drag.start, point)),
-            Tool::Rect | Tool::Ellipse => {
-                let cells = self.shape_cells(&drag, point);
-                self.paint_brush(&cells);
+            Tool::Line | Tool::Rect | Tool::Ellipse => {
+                let writes = self.shape_writes(&drag, point);
+                self.paint_writes(&writes);
             }
             Tool::Select => {
                 if drag.moving {
@@ -594,12 +598,55 @@ impl Session {
         }
     }
 
-    /// Cells the line, rectangle or ellipse being dragged would paint on release.
-    pub fn preview(&self) -> Vec<(i32, i32)> {
-        match self.drag().map(|drag| (drag, drag.tool)) {
-            Some((drag, Tool::Line)) => line_cells(drag.start, drag.last),
-            Some((drag, Tool::Rect | Tool::Ellipse)) => self.shape_cells(drag, drag.last),
-            _ => Vec::new(),
+    /// Cells the gesture would write on release, with the copy that writes each: those of the
+    /// line, rectangle or ellipse being dragged and of their reflections.
+    pub fn preview(&self) -> Vec<((i32, i32), Reflection)> {
+        self.drag()
+            .map_or_else(Vec::new, |drag| self.shape_writes(drag, drag.last))
+    }
+
+    /// The hovered cell of a pencil or eraser and its reflections.
+    pub fn hover_copies(&self, at: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
+        let mirror = self.doc.mirror();
+        mirrored_writes(mirror, at, &mirror.copies(&[at]), &mut BTreeSet::new())
+    }
+
+    /// The cells a Line, Rectangle or Ellipse gesture writes once it reaches `end`, with the copy
+    /// that writes each: what the preview shows and the release writes. Nothing for other tools.
+    fn shape_writes(&self, drag: &Drag, end: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
+        let cells = match drag.tool {
+            Tool::Line => line_cells(drag.start, end),
+            Tool::Rect | Tool::Ellipse => self.shape_cells(drag, end),
+            _ => return Vec::new(),
+        };
+        let mirror = self.doc.mirror();
+        mirrored_writes(
+            mirror,
+            drag.start,
+            &mirror.copies(&cells),
+            &mut BTreeSet::new(),
+        )
+    }
+
+    /// The columns and rows where a cell can land on the canvas, itself or by a reflection: the
+    /// canvas and its reflections across each axis that is on.
+    fn drawable(&self) -> Within {
+        let mirror = self.doc.mirror();
+        let span = |axis: Option<u32>, side: u32| {
+            let last = i64::from(side) - 1;
+            let (low, high) = match axis {
+                Some(axis) => {
+                    let reflected = i64::from(axis) - 1;
+                    ((reflected - last).min(0), reflected.max(last))
+                }
+                None => (0, last),
+            };
+            let fit = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+            (fit(low), fit(high))
+        };
+        Within {
+            x: span(mirror.vertical, self.doc.cols()),
+            y: span(mirror.horizontal, self.doc.rows()),
         }
     }
 
@@ -609,7 +656,8 @@ impl Session {
     }
 
     /// The cells a Rectangle or Ellipse gesture covers once it reaches `end`: squared on screen
-    /// when Shift is held, then outlined or filled by the Filled setting.
+    /// when Shift is held, then outlined or filled by the Filled setting. A filled shape keeps
+    /// only the cells that can land on the canvas (`drawable`); an outline is kept whole.
     fn shape_cells(&self, drag: &Drag, end: (i32, i32)) -> Vec<(i32, i32)> {
         let end = if self.square_shapes {
             let geometry = self.doc.geometry();
@@ -619,9 +667,9 @@ impl Session {
         };
         match (drag.tool, self.filled) {
             (Tool::Ellipse, false) => ellipse_cells(drag.start, end),
-            (Tool::Ellipse, true) => filled_ellipse_cells(drag.start, end),
+            (Tool::Ellipse, true) => filled_ellipse_within(drag.start, end, self.drawable()),
             (_, false) => rect_cells(drag.start, end),
-            (_, true) => filled_rect_cells(drag.start, end),
+            (_, true) => filled_rect_within(drag.start, end, self.drawable()),
         }
     }
 
@@ -760,10 +808,17 @@ impl Session {
         self.drag().map(|drag| drag.tool)
     }
 
-    /// What cell (`x`, `y`) of the current layer would become under `tool`, in screen colors: a
-    /// free color shows before it joins the palette. `None` outside the canvas, and for the
-    /// tools that do not write through the mask.
-    pub fn painted_preview(&self, tool: Tool, x: i32, y: i32) -> Option<Look<Rgb>> {
+    /// What cell (`x`, `y`) of the current layer would become under `tool` written by the copy
+    /// `reflection`, its brush glyph turned, in screen colors: a free color shows before it joins
+    /// the palette. `None` outside the canvas, and for the tools that do not write through the
+    /// mask.
+    pub fn painted_preview(
+        &self,
+        tool: Tool,
+        x: i32,
+        y: i32,
+        reflection: Reflection,
+    ) -> Option<Look<Rgb>> {
         let palette = &self.doc.palette;
         let target = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
         let shown = Look {
@@ -780,7 +835,7 @@ impl Session {
             Tool::Eraser => Some(self.mask.erase(shown)),
             Tool::Pencil | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Fill => {
                 let brush = Brush {
-                    glyph: self.brush.glyph,
+                    glyph: self.reflected_glyph(self.brush.glyph, reflection),
                     fg: self.brush_rgb(Well::Glyph)?,
                     bg: self.brush_rgb(Well::Background),
                 };
@@ -1084,41 +1139,110 @@ impl Session {
         }
     }
 
-    /// `write_with`, for the pencil or eraser stroke in progress: the cells join its step.
-    fn stroke_with(&mut self, points: &[(i32, i32)], rule: impl Fn(Cell) -> Cell) {
-        if let Some(op) = self.rule_edit(self.frame, points, rule) {
+    /// The edit that gives each cell of `writes` of the frame `frame` the cell `rule` makes of it
+    /// for the copy that writes it: `rule_edit`, for a gesture and its reflections.
+    fn mirrored_edit(
+        &self,
+        frame: usize,
+        writes: &[((i32, i32), Reflection)],
+        rule: impl Fn(Reflection, Cell) -> Cell,
+    ) -> Option<Op> {
+        let grid = self.doc.cel(self.layer, frame)?;
+        self.cell_edit(
+            frame,
+            writes.iter().filter_map(|&((x, y), reflection)| {
+                grid.get(x, y)
+                    .map(|target| (x, y, rule(reflection, target)))
+            }),
+        )
+    }
+
+    /// `glyph` as the copy `reflection` paints it: turned by each of its flips.
+    fn reflected_glyph(&self, glyph: Option<GlyphId>, reflection: Reflection) -> Option<GlyphId> {
+        glyph.map(|id| {
+            reflection.turns().iter().fold(id, |id, &turn| {
+                selection::turned_glyph(&self.doc.font, id, turn)
+            })
+        })
+    }
+
+    /// The rule of the brush for each copy of a gesture that writes `writes`, its glyph turned
+    /// for each copy; its free colors join the palette only when a cell takes them.
+    fn brush_rule(
+        &mut self,
+        writes: &[((i32, i32), Reflection)],
+    ) -> impl Fn(Reflection, Cell) -> Cell + use<> {
+        let points: Vec<(i32, i32)> = writes.iter().map(|&(point, _)| point).collect();
+        let brush = self.resolve_brush(&points, self.brush.glyph);
+        let brushes = Reflection::ALL.map(|reflection| Brush {
+            glyph: self.reflected_glyph(brush.glyph, reflection),
+            ..brush
+        });
+        let mask = self.mask;
+        move |reflection, target| painted(mask, brushes[reflection.index()])(target)
+    }
+
+    /// The cells the pencil or eraser stroke in progress writes along `points`, with the copy
+    /// that writes each; the stroke remembers the cells their owner wrote.
+    fn stroke_writes(&mut self, points: &[(i32, i32)]) -> Vec<((i32, i32), Reflection)> {
+        let mirror = self.doc.mirror();
+        let Some(Gesture::Pointer(drag)) = &mut self.gesture else {
+            return Vec::new();
+        };
+        mirrored_writes(mirror, drag.start, &mirror.copies(points), &mut drag.owned)
+    }
+
+    /// Paints the pencil stroke in progress along `points`, with its reflections: the cells join
+    /// its step. A stroke that misses the canvas changes nothing.
+    fn stroke_brush(&mut self, points: &[(i32, i32)]) {
+        let writes = self.stroke_writes(points);
+        let rule = self.brush_rule(&writes);
+        if let Some(op) = self.mirrored_edit(self.frame, &writes, rule) {
             self.record(op);
         }
     }
 
-    /// Paints with the brush. Its free colors join the palette only when a cell takes them: a
-    /// stroke that misses the canvas changes nothing.
-    fn paint_brush(&mut self, points: &[(i32, i32)]) {
-        let brush = self.resolve_brush(points, self.brush.glyph);
-        self.write_with(points, painted(self.mask, brush));
+    /// Erases along `points` for the eraser stroke in progress, with its reflections: the cells
+    /// join its step.
+    fn stroke_erase(&mut self, points: &[(i32, i32)]) {
+        let writes = self.stroke_writes(points);
+        let rule = erased(self.mask);
+        if let Some(op) = self.mirrored_edit(self.frame, &writes, |_, target| rule(target)) {
+            self.record(op);
+        }
     }
 
-    /// `paint_brush`, for the pencil stroke in progress.
-    fn stroke_brush(&mut self, points: &[(i32, i32)]) {
-        let brush = self.resolve_brush(points, self.brush.glyph);
-        self.stroke_with(points, painted(self.mask, brush));
+    /// Paints with the brush the cells of `writes`, each turned for the copy that writes it, as
+    /// one edit.
+    fn paint_writes(&mut self, writes: &[((i32, i32), Reflection)]) {
+        let rule = self.brush_rule(writes);
+        if let Some(op) = self.mirrored_edit(self.frame, writes, rule) {
+            self.commit(op);
+        }
     }
 
-    /// Whether filling at `point` would change the pressed cell, a free color the result takes
-    /// counting as a change. Looking does not register a free color: a no-op fill must leave
-    /// the document and history alone.
+    /// Whether filling at `point` would change the pressed cell of at least one copy, a free
+    /// color the result takes counting as a change. Looking does not register a free color: a
+    /// no-op fill must leave the document and history alone.
     fn can_fill(&self, point: (i32, i32)) -> bool {
         if self.locked() {
             return false;
         }
-        let Some(target) = self
-            .doc
-            .cel(self.layer, self.frame)
-            .and_then(|grid| grid.get(point.0, point.1))
-        else {
+        let Some(grid) = self.doc.cel(self.layer, self.frame) else {
             return false;
         };
-        let glyph = self.brush.glyph;
+        let mirror = self.doc.mirror();
+        mirror.reflections().into_iter().any(|reflection| {
+            let (x, y) = mirror.reflect(reflection, point);
+            grid.get(x, y).is_some_and(|target| {
+                self.brush_changes(target, self.reflected_glyph(self.brush.glyph, reflection))
+            })
+        })
+    }
+
+    /// Whether the brush with `glyph` would change `target`, a free color the result takes
+    /// counting as a change.
+    fn brush_changes(&self, target: Cell, glyph: Option<GlyphId>) -> bool {
         let free_fg = self
             .free_fg
             .filter(|_| self.mask.takes_brush_fg(target, glyph.is_some()));
@@ -1143,20 +1267,30 @@ impl Session {
 
     /// Fills at `point`: the cells equal to the pressed one on the channels of the mask, touching
     /// it or, with `fill.everywhere`, anywhere in the cel, and with `fill.all_frames` in every
-    /// frame of the layer. One undo step, which returns to the layer and frame it started on.
-    /// `can_fill` has said the pressed cell changes, and cells equal on the masked channels are
-    /// written alike, so the free colors are resolved on the pressed cell alone.
+    /// frame of the layer. Each copy of the mirror does the same from its reflected cell with its
+    /// turned glyph, unless that cell is off the canvas; every region is found on the drawing as
+    /// it was before the click, then the shared-cell rule picks the copy of each cell. One undo
+    /// step, which returns to the layer and frame it started on. Cells equal on the masked
+    /// channels are written alike, so the free colors are resolved on the pressed cells alone.
     fn fill(&mut self, point: (i32, i32)) {
         let (layer, home) = (self.layer, self.frame);
-        let Some(model) = self
-            .doc
-            .cel(layer, home)
-            .and_then(|grid| grid.get(point.0, point.1))
-        else {
+        let mirror = self.doc.mirror();
+        let Some(grid) = self.doc.cel(layer, home) else {
             return;
         };
-        let brush = self.resolve_brush(&[point], self.brush.glyph);
-        let rule = painted(self.mask, brush);
+        let presses: Vec<(Reflection, (i32, i32), Cell)> = mirror
+            .reflections()
+            .into_iter()
+            .filter_map(|reflection| {
+                let at = mirror.reflect(reflection, point);
+                grid.get(at.0, at.1).map(|model| (reflection, at, model))
+            })
+            .collect();
+        let pressed: Vec<((i32, i32), Reflection)> = presses
+            .iter()
+            .map(|&(reflection, at, _)| (at, reflection))
+            .collect();
+        let rule = self.brush_rule(&pressed);
         let frames = if self.fill.everywhere && self.fill.all_frames {
             0..self.doc.frames().len()
         } else {
@@ -1167,12 +1301,19 @@ impl Session {
             let Some(grid) = self.doc.cel(layer, frame) else {
                 continue;
             };
-            let region = if self.fill.everywhere {
-                matching_cells(grid, model, self.mask)
-            } else {
-                flood_cells(grid, point, self.mask)
-            };
-            edits.extend(self.rule_edit(frame, &region, &rule));
+            let copies: Vec<(Reflection, Vec<(i32, i32)>)> = presses
+                .iter()
+                .map(|&(reflection, at, model)| {
+                    let region = if self.fill.everywhere {
+                        matching_cells(grid, model, self.mask)
+                    } else {
+                        flood_cells(grid, at, self.mask)
+                    };
+                    (reflection, region)
+                })
+                .collect();
+            let writes = mirrored_writes(mirror, point, &copies, &mut BTreeSet::new());
+            edits.extend(self.mirrored_edit(frame, &writes, &rule));
         }
         if edits.is_empty() {
             return;
@@ -1208,7 +1349,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Font, Palette};
+    use crate::{Font, Palette, filled_ellipse_cells, filled_rect_cells};
 
     fn document() -> Document {
         let mut font = Font::new(1, 1).unwrap();
@@ -1223,6 +1364,14 @@ mod tests {
 
     fn at(session: &Session, x: i32, y: i32) -> Cell {
         session.doc().cel(0, 0).unwrap().get(x, y).unwrap()
+    }
+
+    /// `cells` as the preview gives them without a mirror: each written by the gesture itself.
+    fn itself(cells: Vec<(i32, i32)>) -> Vec<((i32, i32), Reflection)> {
+        cells
+            .into_iter()
+            .map(|cell| (cell, Reflection::Itself))
+            .collect()
     }
 
     fn click(session: &mut Session, x: i32, y: i32) {
@@ -1310,7 +1459,7 @@ mod tests {
         s.tool = Tool::Line;
         s.pointer_down(0, 0);
         s.pointer_drag(3, 3);
-        assert_eq!(s.preview(), vec![(0, 0), (1, 1), (2, 2), (3, 3)]);
+        assert_eq!(s.preview(), itself(vec![(0, 0), (1, 1), (2, 2), (3, 3)]));
         assert_eq!(painted(&s), 0, "nothing is written before release");
         s.pointer_up(3, 3);
         assert_eq!(painted(&s), 4);
@@ -1389,7 +1538,7 @@ mod tests {
         s.tool = Tool::Rect;
         s.pointer_down(0, 0);
         s.pointer_drag(5, 3);
-        assert_eq!(s.preview(), rect_cells((0, 0), (7, 3)));
+        assert_eq!(s.preview(), itself(rect_cells((0, 0), (7, 3))));
         s.pointer_up(5, 3);
         assert_eq!(painted_cells(&s), inside(rect_cells((0, 0), (7, 3))));
     }
@@ -1412,7 +1561,7 @@ mod tests {
         s.tool = Tool::Ellipse;
         s.pointer_down(1, 1);
         s.pointer_drag(7, 5);
-        assert_eq!(s.preview(), ellipse_cells((1, 1), (7, 5)));
+        assert_eq!(s.preview(), itself(ellipse_cells((1, 1), (7, 5))));
         assert!(painted_cells(&s).is_empty(), "nothing before release");
         assert!(s.cancel_pointer_gesture());
         assert!(s.preview().is_empty());
