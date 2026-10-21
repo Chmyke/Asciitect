@@ -4,6 +4,7 @@
 
 - **New** · Copy some ASCII art from anywhere, paste it in, and it becomes a drawing you can move around.
 - **New** · Flip or rotate a selection and the characters turn with it: a `/` really does become a `\`.
+- **New** · A roomier timeline: up to 1,000 frames, speed set in frames per second, one duration for many frames at once, drag and drop, and onion skin you can dial in.
 
 ## 0.1.1 · 2026-10-17
 

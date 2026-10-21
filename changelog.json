@@ -12,6 +12,11 @@
         "tag": "new",
         "en": "Flip or rotate a selection and the characters turn with it: a / really does become a \\.",
         "fr": "Retournez ou faites pivoter une sélection, les caractères suivent : un / devient bien un \\."
+      },
+      {
+        "tag": "new",
+        "en": "A roomier timeline: up to 1,000 frames, speed set in frames per second, one duration for many frames at once, drag and drop, and onion skin you can dial in.",
+        "fr": "Une timeline plus spacieuse : jusqu'à 1 000 images, la vitesse en images par seconde, une durée pour plusieurs images d'un coup, le glisser-déposer et une pelure d'oignon réglable."
       }
     ]
   },
