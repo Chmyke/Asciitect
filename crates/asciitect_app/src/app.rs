@@ -68,6 +68,8 @@ pub struct App {
     /// How long work such as a PNG export advances: a worker on the desktop, the frames in a
     /// page; tests drive it in frames.
     pub pilot: crate::work::Pilot,
+    /// The rules of the browser's backup copy of the drawing; idle without a browser.
+    online_backup: crate::browser::backup::OnlineBackup,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -92,6 +94,7 @@ impl Default for App {
             warned: false,
             awaiting: None,
             pilot: crate::work::Pilot::default(),
+            online_backup: Default::default(),
         }
     }
 }
@@ -161,6 +164,7 @@ impl App {
         self.receive();
         self.window(ui.ctx());
         self.backup(ui.ctx());
+        self.keep_online_copy(ui.ctx());
         self.keyboard(ui.ctx());
         let notice = self.notice.as_deref();
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
@@ -426,6 +430,8 @@ impl App {
                 editor.mark_saved(path);
                 self.replace_editor(editor);
             }
+            Answer::RecoverOnline(id) => self.recover_online(&id),
+            Answer::DiscardOnlineBackups(ids) => self.discard_online(&ids),
         }
     }
 

@@ -1,13 +1,16 @@
 //! What the page can do for the editor, as a small interface. The steps of the browser version
 //! (asking for a file, the file that arrives later, a download, the settings, the warning
-//! before leaving) are ordinary code written against it, compiled everywhere, and replayed on
-//! the desktop with a stand-in. Only the browser build's own layer calls the real browser, and
-//! no rule lives there.
+//! before leaving, the backup copy of the drawing) are ordinary code written against it,
+//! compiled everywhere, and replayed on the desktop with a stand-in. Only the browser build's
+//! own layer calls the real browser, and no rule lives there.
 
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::preferences::PreferencesStore;
+
+pub mod backup;
+pub mod memory;
 
 /// The biggest file the editor reads from the browser, in bytes. A file above it is refused
 /// before it is read.
@@ -169,6 +172,15 @@ impl Requests {
     }
 }
 
+/// A copy of a drawing that a tab of this browser left behind when it went.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EarlierBackup {
+    /// What names the copy to the browser; it means nothing else.
+    pub id: String,
+    /// When the copy was last written, in milliseconds since 1970, by the page's clock.
+    pub saved_at: f64,
+}
+
 /// What the browser knows how to do. Every call returns at once: a file chosen arrives later,
 /// through `take_arrival`.
 pub trait Browser {
@@ -197,6 +209,38 @@ pub trait Browser {
 
     /// Raises or lowers the browser's confirmation before the tab is closed, reloaded or left.
     fn warn_before_leaving(&self, warn: bool);
+
+    /// The copies that tabs now gone left behind, oldest first, as found when the page opened.
+    /// Empty when there is none or the browser's storage cannot be read.
+    fn earlier_backups(&self) -> Vec<EarlierBackup>;
+
+    /// The text of the earlier copy `id`, a project file, as read when the page opened. `None`
+    /// only when this tab already adopted or discarded it, or when the page keeps no backup. It is
+    /// not told whether another tab took the same copy meanwhile: two tabs that opened together
+    /// can both recover it, and nothing is lost, since each one's adoption re-keys the text
+    /// under its own tab.
+    fn earlier_backup_text(&self, id: &str) -> Option<String>;
+
+    /// Keeps `text`, a project file, as this tab's copy, replacing the one it kept before. The
+    /// call returns at once and the browser answers later, so a refusal may show in
+    /// `backup_problem` only after the call: the reason stays there until a copy is kept.
+    fn store_backup(&self, text: &str);
+
+    /// Makes the earlier copy `id` this tab's copy, replacing the one it kept before, then removes
+    /// it as an earlier one: the work is never without a copy. Like `store_backup`, it ends later,
+    /// and a failure shows in `backup_problem` after the call.
+    fn adopt_backup(&self, id: &str);
+
+    /// Removes this tab's copy, and forgets why a copy could not be kept: there is nothing left to
+    /// keep. One already gone is fine.
+    fn drop_backup(&self);
+
+    /// Deletes the earlier copies `ids`. One already gone is fine; the others still go.
+    fn discard_backups(&self, ids: &[String]);
+
+    /// Why the last copy could not be kept, in words that follow "Automatic backup failed: ";
+    /// `None` once a copy is kept.
+    fn backup_problem(&self) -> Option<String>;
 }
 
 /// The settings of the browser version: the page's memory, behind the same store as the

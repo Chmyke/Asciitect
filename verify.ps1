@@ -1,8 +1,13 @@
 # Single authoritative verification command for Asciitect.
 # It builds the browser folder and tries it in a headless Edge (needs wasm-bindgen, Node 22+, Edge).
-# With -Installer, also builds the release program and its installer, and tests it for real.
-param([switch]$Installer)
+# With -Linux, also builds the two Linux archives (x86-64 and ARM64), cross-builds the workspace
+# tests for Linux ARM64, runs them on the Raspberry Pi over SSH and installs and uninstalls both
+# archives there (scripts/check-linux.ps1; needs Zig, cargo-zigbuild and the Pi).
+# With -Installer, also builds the release program and its installer, and tests it for real;
+# -Installer implies -Linux, since the program that gets approved must also pass on Linux.
+param([switch]$Installer, [switch]$Linux)
 $ErrorActionPreference = 'Stop'
+if ($Installer) { $Linux = $true }
 
 # -Installer approves a commit: a modified tracked file would put into the program something
 # that no commit holds. Untracked files do not count, as in build-installer.ps1.
@@ -20,20 +25,45 @@ try {
     if ($Installer) { Assert-Committed }
     # PITFALL: never run cargo from Git Bash on Windows; its link.exe shadows MSVC.
     . (Join-Path $PSScriptRoot 'scripts/toolchain.ps1')
+    # The Rust that Cargo.toml asks for (rust-version): a newer Clippy would fail on warnings nobody has read.
+    & (Join-Path $PSScriptRoot 'scripts/check-rust-version.ps1')
     # Never let a stray bless flag rewrite the golden reference during verification.
     if (Test-Path Env:ASCIITECT_BLESS) { Remove-Item Env:ASCIITECT_BLESS }
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo clippy --workspace --all-targets --locked -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
-    cargo test --workspace --locked
+    # Linux code is linted on every run, as Shotoshot does; linking it needs Zig and runs only with -Linux.
+    cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The program as it ships: --all-targets turns on the test hooks (a dev-dependency asks for them),
+    # so the code built without them is linted only here.
+    cargo clippy --workspace --locked -- -D warnings
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # On the PC the crash tests must find a window, so not finding one is a failure here. On the
+    # Pi they skip, which is why scripts/linux/run-tests.sh never sets this.
+    # The value found is put back whatever happens (a Ctrl+C included), or the variable is removed.
+    $previousWindow = $env:ASCIITECT_REQUIRE_WINDOW
+    try {
+        $env:ASCIITECT_REQUIRE_WINDOW = '1'
+        cargo test --workspace --locked
+        $testExit = $LASTEXITCODE
+    } finally {
+        $env:ASCIITECT_REQUIRE_WINDOW = $previousWindow
+    }
+    if ($testExit -ne 0) { exit 1 }
     # What Windows shows for the program, read on the binary the tests just built.
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
     & (Join-Path $PSScriptRoot 'scripts/notices.ps1') -Check
-    # The tools that fill the site folder (packaging/site/*.test.mjs).
-    node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs')
+    # The tools that fill the site folder (packaging/site/*.test.mjs), and the changelog tool.
+    node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs') (Join-Path $PSScriptRoot 'scripts/changelog.test.mjs')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The changelog itself: valid, an entry for the version of Cargo.toml, CHANGELOG.md up to date.
+    node (Join-Path $PSScriptRoot 'scripts/changelog.mjs') check
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The tools of the browser bench (packaging/web-bench/*.test.mjs): how it finds the program in the web folder.
+    node --test (Join-Path $PSScriptRoot 'packaging/web-bench/*.test.mjs')
     if ($LASTEXITCODE -ne 0) { exit 1 }
     # The artwork of the showcase: every project still opens and renders, and the pieces drawn
     # with characters keep to them. Rendered with the CLI the tests built.
@@ -49,6 +79,8 @@ try {
     & (Join-Path $PSScriptRoot 'packaging/build-web.ps1')
     # The folder is tried for real in a headless Edge.
     & (Join-Path $PSScriptRoot 'packaging/test-web.ps1')
+    # The workspace tests, cross-built for Linux ARM64 and run on the Raspberry Pi.
+    if ($Linux) { & (Join-Path $PSScriptRoot 'scripts/check-linux.ps1') }
     if ($Installer) {
         Assert-Committed
         $reports = Join-Path $PSScriptRoot 'target/reports'
@@ -57,6 +89,7 @@ try {
         if (Test-Path -LiteralPath $passed) { Remove-Item -LiteralPath $passed -Force }
         cargo build --release --locked -p asciitect_app
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        & (Join-Path $PSScriptRoot 'scripts/check-no-test-hooks.ps1') -Path (Join-Path $PSScriptRoot 'target/release/asciitect.exe')
         [void](New-Item -ItemType Directory -Force $reports)
         $hash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/release/asciitect.exe') -Algorithm SHA256).Hash
         [IO.File]::WriteAllText((Join-Path $reports 'verified-sha256.txt'), $hash, (New-Object Text.UTF8Encoding($false)))
@@ -70,5 +103,6 @@ try {
         # online only the program of this commit with this hash.
         [IO.File]::WriteAllText($passed, "$commit`n$hash`n", (New-Object Text.UTF8Encoding($false)))
     }
+    if (-not $Linux) { Write-Output 'Linux: not run on the Pi (verify.ps1 -Linux runs it)' }
     Write-Output 'PASS'
 } finally { Pop-Location }

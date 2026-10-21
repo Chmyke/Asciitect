@@ -7,21 +7,32 @@
 // the picture; and what the browser itself reports (files downloaded, file chooser, confirmation
 // before leaving). Nothing in the program exists for this bench.
 // Never send Ctrl+C, Ctrl+X or Ctrl+V here: a headless Edge writes to the real clipboard.
-// The scenarios about files, and how they name the buttons they press, are in files.mjs.
+// The scenarios about files, and how they name the buttons they press, are in files.mjs; those about the
+// browser's backup copy of the drawing are in backup.mjs.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
+import { backupScenarios } from './backup.mjs';
 import { Browser, abortAll, sleep } from './cdp.mjs';
 import { fileScenarios } from './files.mjs';
+import { webProgram } from './web-folder.mjs';
 
 const site = resolve(process.argv[2] ?? '.');
 const cli = process.argv[3] ? resolve(process.argv[3]) : '';
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : '';
-if (!existsSync(join(site, 'asciitect_bg.wasm')) || !existsSync(cli)) {
+// The glue and the program of the folder, by their fingerprinted names (asciitect-<fp>.js, asciitect_bg-<fp>.wasm).
+let program;
+try { program = webProgram(site); } catch (error) { console.error(`FAIL ${error.message}`); }
+if (!program || !existsSync(cli)) {
   console.error('usage: node bench.mjs <folder built by packaging/build-web.ps1> <asciitect-cli.exe built by cargo>');
   process.exit(2);
 }
+// The export that allocates, as the shipped glue names it: the release program is stripped, and then
+// wasm-bindgen gives its internal exports numbered names (__wbindgen_export) instead of the
+// descriptive ones (__wbindgen_malloc). The glue always hands the allocator to passStringToWasm0.
+const allocator = /passStringToWasm0\(\w+, wasm\.(\w+), wasm\.\w+\)/.exec(readFileSync(join(site, program.glue), 'utf8'))?.[1];
+if (!allocator) { console.error('FAIL the glue of the program does not name its allocator'); process.exit(2); }
 // A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
 // not end the browser it started.
 setTimeout(() => { console.error('FAIL the bench did not finish in 8 minutes'); abortAll(); process.exit(1); }, 480000).unref();
@@ -32,28 +43,34 @@ process.on('SIGINT', () => { abortAll(); process.exit(1); });
 
 export const MESSAGE = 'This browser cannot run Asciitect. The desktop app can. Download the desktop app →';
 export const STOPPED = 'Asciitect stopped. Unsaved changes are lost. Reload Download the desktop app →';
+export const MEMORY = 'Asciitect ran out of memory: this drawing is too big for the browser. Unsaved changes are lost. Reload Download the desktop app →';
+export const MEMORY_KEPT = 'Asciitect ran out of memory: this drawing is too big for the browser. Reload: your drawing will be offered from its last backup. Reload Download the desktop app →';
+export const FAILED = 'Asciitect could not be loaded. Check your connection, then reload. Reload Download the desktop app →';
 export const CTRL = 2;
 const VIEW = { x: 0, y: 0, width: 1280, height: 800 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.txt': 'text/plain' };
 
 /**
  * Serves `dir` on 127.0.0.1 under `prefix` only: a page that asks for an absolute path gets a 404,
- * as it would in a sub-folder of a real site. `hidden` names files that answer 404.
+ * as it would in a sub-folder of a real site. `hidden` is a Set of the names of the files that answer
+ * 404; it is returned with the server, so that a scenario can empty it (the network comes back).
+ * `replaced` maps the name of a file to the bytes the server answers instead of its content, with the
+ * content type of its extension (a program file that is not WebAssembly, for instance).
  */
-function serve(dir, { prefix = '', hidden = [] } = {}) {
+function serve(dir, { prefix = '', hidden = new Set(), replaced = new Map() } = {}) {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     const inside = path.startsWith(prefix + '/') ? path.slice(prefix.length + 1) : null;
     const file = inside === null ? null : join(dir, inside === '' ? 'index.html' : inside);
-    if (!file || !file.startsWith(dir) || hidden.includes(inside) || !existsSync(file) || !statSync(file).isFile()) {
+    if (!file || !file.startsWith(dir) || hidden.has(inside) || !existsSync(file) || !statSync(file).isFile()) {
       res.writeHead(404); res.end('not found'); return;
     }
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-    res.end(readFileSync(file));
+    res.end(replaced.has(inside) ? replaced.get(inside) : readFileSync(file));
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => {
     const origin = `http://127.0.0.1:${server.address().port}`;
-    ok({ origin, url: origin + prefix, close: () => server.close() });
+    ok({ origin, url: origin + prefix, hidden, close: () => server.close() });
   }));
 }
 
@@ -136,8 +153,23 @@ export async function stroke(b) {
 
 /** The folder as a site would hold it: in a sub-folder, never at the root. */
 export const main = await serve(site, { prefix: '/some/sub-folder' });
-const withoutProgram = await serve(site, { prefix: '/some/sub-folder', hidden: ['asciitect_bg.wasm'] });
-const withoutGlue = await serve(site, { prefix: '/some/sub-folder', hidden: ['asciitect.js'] });
+/** These two answer 404 for the program, and for the glue script, until a scenario empties their `hidden`. */
+const withoutProgram = await serve(site, { prefix: '/some/sub-folder', hidden: new Set([program.wasm]) });
+const withoutGlue = await serve(site, { prefix: '/some/sub-folder', hidden: new Set([program.glue]) });
+/** This one answers the program file with a few bytes that are not WebAssembly (the right content type, a broken file). */
+const withBrokenProgram = await serve(site, { prefix: '/some/sub-folder', replaced: new Map([[program.wasm, Buffer.from('this is not WebAssembly')]]) });
+
+// The names of the two files are the fingerprint of their bytes (the glue first, then the program),
+// and the page names both of them, once each: a page that names another file loads another build.
+{
+  console.log('\n## the program files carry their fingerprint, and the page names them');
+  const bytes = Buffer.concat([readFileSync(join(site, program.glue)), readFileSync(join(site, program.wasm))]);
+  const expected = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+  check('the fingerprint of the file names is the SHA-256 of the glue and the program', program.fingerprint === expected, `${program.fingerprint}, expected ${expected}`);
+  const page = readFileSync(join(site, 'index.html'), 'utf8');
+  const cited = [program.glue, program.wasm].map((name) => page.split(name).length - 1);
+  check('index.html names the glue and the program, once each', cited.join() === '1,1', `${program.glue}: ${cited[0]}, ${program.wasm}: ${cited[1]}`);
+}
 
 /** Records every change of body[data-state] with what is displayed then, from before the page runs. */
 const RECORDER = `(() => {
@@ -203,7 +235,7 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   check('the canvas shows and holds a WebGL 2 context', (await canvasDisplay(b)) === 'block' && (await b.eval(`document.getElementById('asciitect_canvas').getContext('webgl2') instanceof WebGL2RenderingContext`)));
   check('the console is silent: no error, no warning', noisy(b).length === 0, JSON.stringify(noisy(b)));
   const foreign = b.requests.filter((url) => !url.startsWith(main.url + '/') && !url.startsWith('data:'));
-  check('the page asked only for its own files', foreign.length === 0 && b.requests.some((url) => url.endsWith('/asciitect_bg.wasm')), JSON.stringify(foreign));
+  check('the page asked only for its own files', foreign.length === 0 && b.requests.some((url) => url.endsWith('/' + program.wasm)), JSON.stringify(foreign));
   await stroke(b);
   check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
   // A smaller window: the software goes on.
@@ -258,33 +290,115 @@ await scenario('JavaScript switched off', { scriptsOff: true }, async (b) => {
   await unsupported(b);
 });
 
-await scenario('the program file is missing', { server: withoutProgram }, async (b) => {
+// A browser that has no WebAssembly at all cannot run Asciitect, whatever its network does.
+await scenario('a browser without WebAssembly', { inject: ['delete globalThis.WebAssembly;'] }, async (b) => {
+  check('WebAssembly is really gone', (await b.eval('typeof WebAssembly')) === 'undefined');
   await waitState(b, 'unsupported');
   await unsupported(b);
 });
 
-await scenario('the glue script is missing', { server: withoutGlue }, async (b) => {
+/** The Reload button of the panel that shows (a panel carries its own), pressed as a person would. */
+async function pressReload(b) {
+  const loaded = b.waitFor('Page.loadEventFired', 15000);
+  await b.eval(`[...document.querySelectorAll('.panel')].find((p) => getComputedStyle(p).display !== 'none').querySelector('.reload').click()`).catch(() => { /* the page went away under the call */ });
+  await loaded;
+}
+
+/**
+ * A file of the program that cannot be fetched is a failure of the network, not a browser that cannot
+ * run Asciitect: the page says so, offers Reload, and the program starts once the file is back.
+ */
+async function failedThenReloaded(b, server) {
+  await waitState(b, 'failed');
+  const shown = await panels(b);
+  check('the failure panel replaces the software', JSON.stringify(shown) === JSON.stringify([FAILED]), JSON.stringify(shown));
+  check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
+  check('nothing was thrown', !b.console.some((m) => m.level === 'exception'), JSON.stringify(noisy(b)));
+  server.hidden.clear();
+  await pressReload(b);
+  await waitState(b, 'running');
+  check('Reload starts the software once the file is back', (await panels(b)).length === 0, JSON.stringify(await panels(b)));
+}
+
+await scenario('the program file is missing: the panel shows, Reload starts once it is back', { server: withoutProgram }, (b) => failedThenReloaded(b, withoutProgram));
+
+await scenario('the glue script is missing: the panel shows, Reload starts once it is back', { server: withoutGlue }, (b) => failedThenReloaded(b, withoutGlue));
+
+// The file arrives, but the browser cannot compile it: that is not the network (Reload would give the
+// same file again), the browser cannot run Asciitect, and the page says so.
+await scenario('a program the browser cannot compile', { server: withBrokenProgram }, async (b) => {
   await waitState(b, 'unsupported');
   await unsupported(b);
+  check('the broken program file was fetched: the failure is the compiling, not the network', b.requests.some((url) => url.endsWith('/' + program.wasm)));
 });
+
+/**
+ * Presses the Reload button that shows and tells which dialog the browser opened meanwhile: the
+ * type of the first one, or 'none' when it opened none within 3 s. A dialog is accepted, so that the
+ * page goes on. `reload` says whether the page then loaded again.
+ */
+async function reloadWatchingDialogs(b) {
+  // Every promise gets its handler at once: one that fails while the bench is looking elsewhere
+  // must not end the bench as an unhandled rejection.
+  const asked = b.waitFor('Page.javascriptDialogOpening', 3000).then((dialog) => dialog.type, () => 'none');
+  const loaded = pressReload(b).then(() => 'loaded', (error) => `not loaded: ${error.message}`);
+  const dialog = await asked;
+  if (dialog !== 'none') await b.send('Page.handleJavaScriptDialog', { accept: true });
+  return { dialog, reload: await loaded };
+}
 
 // No input makes the shipped program fail. Its glue does hand over the module's exports when
-// init() is called again: an impossible allocation (4 GiB) then aborts it. That is a trap, not a
-// panic; the panic hook itself is proved once, by hand (plan, task 6).
-await scenario('the program stops: the panel shows, Reload starts again', { inject: [KEY_RECORDER] }, async (b) => {
+// init() is called again: an allocation the browser cannot give then ends the program. Two requests
+// of just under 2 GiB (the biggest a Rust layout can hold): a WebAssembly memory is 4 GiB at most, so
+// the second one is refused whatever the machine, and the first is refused too where the machine
+// cannot give 2 GiB. A request over isize::MAX (0xffffff00 is one) never reaches the allocator:
+// wasm-bindgen refuses it before asking, and the page would not be told that memory ran short.
+// A refused allocation ends in a trap, not a panic; the panic hook itself is proved once, by hand
+// (plan, task 6).
+await scenario('the program stops: the panel says it ran out of memory, Reload asks nothing and starts again', { inject: [KEY_RECORDER] }, async (b) => {
   await waitState(b, 'running');
-  await b.eval(`import('./asciitect.js').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.__wbindgen_malloc(0xffffff00, 1); }, 0); return true; })`);
-  await waitState(b, 'stopped');
-  check('the stop panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
+  // An unsaved drawing: a page that was still running would ask before it is left.
+  await stroke(b);
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  await b.eval(`import('./${program.glue}').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.${allocator}(0x7fffffff, 1); wasm.${allocator}(0x7fffffff, 1); }, 0); return true; })`);
+  await waitState(b, 'out-of-memory');
+  check('the memory panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([MEMORY]), JSON.stringify(await panels(b)));
   check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
   await letter(b, 'e', CTRL);
   const ctrlE = await lastKey(b);
   check('a stopped page gives Ctrl+E back to the browser', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === false, JSON.stringify(ctrlE));
-  const loaded = b.waitFor('Page.loadEventFired', 15000);
-  await b.eval(`document.getElementById('reload').click()`).catch(() => { /* the page went away under the call */ });
-  await loaded;
+  const { dialog, reload } = await reloadWatchingDialogs(b);
+  check('Reload of a stopped page opens no confirmation of the browser', dialog === 'none', dialog);
+  check('the page loads again', reload === 'loaded', reload);
   await waitState(b, 'running');
   check('Reload starts the software again', (await panels(b)).length === 0);
+});
+
+// A trap that is not about memory: the browser reports it as an uncaught WebAssembly.RuntimeError,
+// and the page says only that Asciitect stopped.
+await scenario('a trap that is not about memory shows the stop panel', {}, async (b) => {
+  await waitState(b, 'running');
+  await stroke(b);
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  await b.eval(`setTimeout(() => { throw new WebAssembly.RuntimeError('unreachable'); })`);
+  await waitState(b, 'stopped');
+  check('the stop panel says that Asciitect stopped, not that it ran out of memory', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
+  check('the canvas is hidden', (await canvasDisplay(b)) === 'none');
+  const { dialog, reload } = await reloadWatchingDialogs(b);
+  check('Reload of a stopped page opens no confirmation of the browser', dialog === 'none', dialog);
+  check('the page loads again', reload === 'loaded', reload);
+  await waitState(b, 'running');
+  check('Reload starts the software again', (await panels(b)).length === 0);
+});
+
+// The panic hook of the program shows the stop panel first, and the abort that follows reaches the page as a
+// WebAssembly.RuntimeError. Even if the browser refused memory before, the panel the program chose stays.
+await scenario('a stop the program announced is left as it is when its trap reaches the page', {}, async (b) => {
+  await waitState(b, 'running');
+  await b.eval(`setTimeout(() => { document.body.dataset.state = 'stopped'; window.asciitectOutOfMemory(); throw new WebAssembly.RuntimeError('unreachable'); })`);
+  await sleep(500);
+  check('the page is still stopped, not out of memory', (await b.eval('document.body.dataset.state')) === 'stopped', await b.eval('document.body.dataset.state'));
+  check('the stop panel says that Asciitect stopped', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
 });
 
 // The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
@@ -407,16 +521,16 @@ await scenario('the banner sits above the canvas and opens the showcase in a new
     const inBanner = [...document.querySelectorAll('#banner a')].map(info);
     const accent = getComputedStyle(document.querySelector('#banner a.download')).color;
     return { inBanner, accent, all: [...document.querySelectorAll('a')].map(info), base: location.href,
-             screens: ['unsupported', 'stopped'].map((id) => document.querySelectorAll('#' + id + ' a').length) };
+             screens: ['unsupported', 'stopped', 'failed'].map((id) => document.querySelectorAll('#' + id + ' a').length) };
   })()`);
   const showcase = new URL('../', links.base).href;
   check('the banner has a link to the showcase and a link to the download', links.inBanner.length === 2 && links.inBanner[0].attr === '../' && links.inBanner[1].attr === '../#download', JSON.stringify(links.inBanner));
   check('the links resolve to the showcase and its download section', links.inBanner[0]?.href === showcase && links.inBanner[1]?.href === showcase + '#download', JSON.stringify(links.inBanner.map((l) => l.href)));
   check('the showcase link carries the brand: the name and ONLINE', /^Asciitect\s*ONLINE$/.test(links.inBanner[0]?.text ?? ''), links.inBanner[0]?.text);
   check('the download link of the banner is in the accent colour', links.accent === 'rgb(88, 166, 255)', links.accent);
-  check('the unsupported and the stopped screens each link to the download', links.screens.join() === '1,1', links.screens.join());
+  check('the unsupported, the stopped and the failed screens each link to the download', links.screens.join() === '1,1,1', links.screens.join());
   const unsafe = links.all.filter((l) => l.target !== '_blank' || !/\bnoopener\b/.test(l.rel));
-  check('every link opens in a new tab with noopener (a drawing is never lost)', links.all.length === 4 && unsafe.length === 0, JSON.stringify(unsafe));
+  check('every link opens in a new tab with noopener (a drawing is never lost)', links.all.length === 5 && unsafe.length === 0, JSON.stringify(unsafe));
   const tabs = await strays(b);
   check('no link was followed', tabs.length === 0, JSON.stringify(tabs));
 
@@ -426,12 +540,12 @@ await scenario('the banner sits above the canvas and opens the showcase in a new
   check('the table has English and French with the same keys', JSON.stringify(Object.keys(table).sort()) === '["en","fr"]' && JSON.stringify(Object.keys(table.fr).sort()) === JSON.stringify(keys), JSON.stringify(Object.keys(table.fr)));
   const unmatched = keys.filter((k) => placeholders(table.en[k]) !== placeholders(table.fr[k]) || !table.en[k] || !table.fr[k]);
   check('no text is empty and both languages carry the same placeholders', unmatched.length === 0, JSON.stringify(unmatched));
-  const wanted = ['banner.get', 'screen.loading', 'screen.unsupported', 'screen.stopped', 'screen.reload', 'screen.download'];
+  const wanted = ['banner.get', 'screen.loading', 'screen.unsupported', 'screen.stopped', 'screen.memory', 'screen.lost', 'screen.kept', 'screen.failed', 'screen.reload', 'screen.download'];
   check('the table holds the keys of the banner and of the screens', wanted.every((k) => keys.includes(k)), JSON.stringify(keys));
 
-  // The banner stays on every screen, and the two screens that stop the software carry their own link.
+  // The banner stays on every screen, and the screens that stop the software carry their own link.
   const screens = {};
-  for (const state of ['loading', 'unsupported', 'stopped']) {
+  for (const state of ['loading', 'unsupported', 'stopped', 'out-of-memory', 'failed']) {
     await b.eval(`document.body.dataset.state = '${state}'`);
     screens[state] = await b.eval(`(() => {
       const banner = document.getElementById('banner').getBoundingClientRect();
@@ -440,8 +554,8 @@ await scenario('the banner sits above the canvas and opens the showcase in a new
       return { banner: banner.height, panelTop: panel.top, link: link ? link.getAttribute('href') : null };
     })()`);
   }
-  check('the banner shows on the loading, unsupported and stopped screens, above them', Object.values(screens).every((s) => s.banner === 30 && s.panelTop >= 30), JSON.stringify(screens));
-  check('the unsupported and stopped screens show the download link, the loading one does not', screens.loading.link === null && screens.unsupported.link === '../#download' && screens.stopped.link === '../#download', JSON.stringify(screens));
+  check('the banner shows on the loading, unsupported, stopped, out-of-memory and failed screens, above them', Object.values(screens).every((s) => s.banner === 30 && s.panelTop >= 30), JSON.stringify(screens));
+  check('the unsupported, stopped, out-of-memory and failed screens show the download link, the loading one does not', screens.loading.link === null && ['unsupported', 'stopped', 'out-of-memory', 'failed'].every((state) => screens[state].link === '../#download'), JSON.stringify(screens));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
@@ -451,12 +565,32 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
   await textsAre(b, 'fr');
   const banner = await b.eval(`[...document.querySelectorAll('#banner a')].map((a) => a.innerText.replace(/\\s+/g, ' ').trim())`);
   check('the banner reads in French', banner[1] === "Télécharger l'application →", JSON.stringify(banner));
+  // The failure panel, shown as the page itself would show it, reads in French too.
+  await b.eval(`document.body.dataset.state = 'failed'`);
+  const failed = await panels(b);
+  const wanted = "Asciitect n'a pas pu se charger. Vérifiez votre connexion, puis rechargez. Recharger Télécharger l'application de bureau →";
+  check('the failure panel reads in French', JSON.stringify(failed) === JSON.stringify([wanted]), JSON.stringify(failed));
+  // So do the two stop panels: the cause (stopped, or out of memory) and what it costs.
+  await b.eval(`document.body.dataset.state = 'stopped'`);
+  const stopped = await panels(b);
+  const wantedStopped = "Asciitect s'est arrêté. Les modifications non enregistrées sont perdues. Recharger Télécharger l'application de bureau →";
+  check('the stop panel reads in French', JSON.stringify(stopped) === JSON.stringify([wantedStopped]), JSON.stringify(stopped));
+  await b.eval(`document.body.dataset.state = 'out-of-memory'`);
+  const memory = await panels(b);
+  const wantedMemory = "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur. Les modifications non enregistrées sont perdues. Recharger Télécharger l'application de bureau →";
+  check('the memory panel reads in French', JSON.stringify(memory) === JSON.stringify([wantedMemory]), JSON.stringify(memory));
+  // With a backup copy kept, the cost is not a loss: the drawing will be offered again.
+  await b.eval(`document.body.dataset.backup = 'kept'`);
+  const kept = await panels(b);
+  const wantedKept = "Asciitect a manqué de mémoire : ce dessin est trop grand pour le navigateur. Rechargez : votre dessin vous sera proposé depuis sa dernière copie de secours. Recharger Télécharger l'application de bureau →";
+  check('the memory panel with a backup reads in French', JSON.stringify(kept) === JSON.stringify([wantedKept]), JSON.stringify(kept));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
-await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
+const files = await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
+await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 
-main.close(); withoutProgram.close(); withoutGlue.close();
+main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();
 if (scenariosRun === 0) check(`some scenario matches --only "${only}"`, false, 'none ran');
 console.log(`\n${failures === 0 ? 'ALL CHECKS PASSED' : failures + ' CHECK(S) FAILED'}`);
 process.exit(failures === 0 ? 0 : 1);

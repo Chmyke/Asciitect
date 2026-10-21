@@ -2,6 +2,10 @@
 #   build-site.ps1 -Site <path of the site repository>
 # It refuses unless "verify.ps1 -Installer" passed, installer test included, on this very commit
 # (HEAD) with the release program now in target/release (target/reports/installer-passed.txt).
+# It also refuses a version without its changelog entry (scripts/changelog.mjs check), and a
+# version already built here from other program sources: new content means a new number. The
+# local tag v<version>, set at the end of the first successful run, records what a number holds;
+# "git tag -d v<version>" frees a number that was built but never deployed.
 # It builds the installer (build-installer.ps1 refuses unless "verify.ps1 -Installer" approved
 # the release program on this very commit, HEAD), the browser folder, the films, the artwork
 # and a capture of the online application (capture-online.mjs, in Edge).
@@ -56,6 +60,22 @@ try {
         throw "The installer of this program has not passed its test on commit $($head): run verify.ps1 -Installer."
     }
 
+    # No version ships without its entry in changelog.json, and CHANGELOG.md must follow it.
+    node (Join-Path $root 'scripts/changelog.mjs') check
+    if ($LASTEXITCODE -ne 0) { throw "changelog.json is not ready for version $version (see above)." }
+    # The sources of what goes online: a number already built from other sources is refused.
+    $programPaths = @('crates', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'packaging/asciitect.iss',
+        'packaging/web', 'packaging/THIRD-PARTY-NOTICES.txt')
+    $tag = "v$version"
+    $tagged = git -C $root rev-parse -q --verify "refs/tags/$tag^{commit}"
+    if ($tagged) {
+        git -C $root diff --quiet $tagged $head -- @programPaths
+        if ($LASTEXITCODE -eq 1) {
+            throw "Version $version was built from commit $tagged and the program has changed since: give it a new number (Cargo.toml and changelog.json)."
+        }
+        if ($LASTEXITCODE -ne 0) { throw "Cannot compare HEAD with tag $tag." }
+    }
+
     Invoke-Step 'Installer' (Join-Path $root 'packaging/build-installer.ps1')
     Invoke-Step 'Browser folder' (Join-Path $root 'packaging/build-web.ps1')
     $films = Join-Path $work 'films'
@@ -103,6 +123,11 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "stamp.mjs failed (exit code $LASTEXITCODE)." }
     } else {
         Write-Output "No $page yet: files copied, stamping skipped. Run this command again once the page exists."
+    }
+    if (-not $tagged) {
+        git -C $root tag $tag $head
+        if ($LASTEXITCODE -ne 0) { throw "Cannot set tag $tag on $head." }
+        Write-Output "Version $version is now tied to commit $head (tag $tag)."
     }
     Write-Output "Site folder filled: $target"
 } catch {

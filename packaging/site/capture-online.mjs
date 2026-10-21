@@ -10,6 +10,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, extname, join, resolve } from 'node:path';
 import { Browser, abortAll, sleep } from '../web-bench/cdp.mjs';
+import { webProgram } from '../web-bench/web-folder.mjs';
 
 const [webArg, projectArg, outArg] = process.argv.slice(2);
 if (!webArg || !projectArg || !outArg) {
@@ -19,9 +20,9 @@ if (!webArg || !projectArg || !outArg) {
 const web = resolve(webArg);
 const project = resolve(projectArg);
 const out = resolve(outArg);
-for (const [what, path] of [['the program', join(web, 'asciitect_bg.wasm')], ['the project', project]]) {
-  if (!existsSync(path)) { console.error(`capture-online: ${what} is missing: ${path}`); process.exit(2); }
-}
+// The program has a fingerprinted name: webProgram() finds it, and refuses a folder that holds none or several.
+try { webProgram(web); } catch (error) { console.error(`capture-online: ${error.message}`); process.exit(2); }
+if (!existsSync(project)) { console.error(`capture-online: the project is missing: ${project}`); process.exit(2); }
 const WIDTH = 1280;
 const HEIGHT = 800;
 const CTRL = 2;

@@ -3,10 +3,15 @@
 //! stand-in.
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+use asciitect_io::read_project;
+use eframe::egui;
 
 use super::{App, Output};
 use crate::browser::{Arrival, FileKind, PickedFile};
 use crate::dialogs::{Dialog, Pending};
+use crate::editor::Editor;
 use crate::exchange::{
     FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
 };
@@ -125,6 +130,58 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// Keeps the browser's copy of the drawing by the rules of `OnlineBackup`, offers the copies
+    /// that tabs now gone left, and says in the status bar why a copy could not be kept while
+    /// there is something to lose. Called every frame; the page is woken up for the next check.
+    pub(super) fn keep_online_copy(&mut self, ctx: &egui::Context) {
+        let Some(browser) = self.browser.clone() else {
+            return;
+        };
+        // The offer waits for the first moment no window is in the way.
+        if !self.modal_open()
+            && let Some(backups) = self.online_backup.take_offer(browser.as_ref())
+        {
+            self.dialog = Some(Dialog::RecoverOnline {
+                backups,
+                confirming: false,
+            });
+        }
+        let now = ctx.input(|input| input.time);
+        let wait = self.online_backup.tick(now, &self.editor, browser.as_ref());
+        self.notice = browser
+            .backup_problem()
+            .filter(|_| self.has_unsaved_work())
+            .map(|problem| format!("Automatic backup failed: {problem}"));
+        ctx.request_repaint_after(Duration::from_secs_f64(wait));
+    }
+
+    /// Opens the browser's earlier copy `id`. It becomes this tab's copy at once, then the earlier
+    /// one goes: the work is never without a copy. A copy that is gone or unreadable is said so
+    /// and changes nothing.
+    pub(super) fn recover_online(&mut self, id: &str) {
+        let Some(browser) = self.browser.clone() else {
+            return;
+        };
+        let Some(text) = browser.earlier_backup_text(id) else {
+            return self.fail("This backup is no longer available.".to_owned());
+        };
+        match read_project(&text) {
+            Ok(doc) => {
+                self.replace_editor(Editor::recovered(doc));
+                browser.adopt_backup(id);
+                self.online_backup.recovered(&self.editor);
+            }
+            Err(error) => self.fail(format!("The browser's backup cannot be read: {error}")),
+        }
+    }
+
+    /// Deletes the browser's earlier copies `ids`.
+    pub(super) fn discard_online(&mut self, ids: &[String]) {
+        if let Some(browser) = &self.browser {
+            browser.discard_backups(ids);
         }
     }
 
