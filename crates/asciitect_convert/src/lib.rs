@@ -34,6 +34,7 @@ pub use colours::Colours;
 pub use engine::Starts;
 pub use engine::{
     ConvertError, Engine, Frames, Input, MAX_ENGINE_BYTES, MAX_PIXELS, Plan, STEP_UNITS, Stepped,
+    most_cells,
 };
 pub use glyphs::{BLOCK_CHARS, GlyphInfo};
 pub use output::{Converted, converted};

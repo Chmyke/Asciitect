@@ -61,8 +61,29 @@ pub const MAX_PIXELS: u64 = 1 << 26;
 /// allocation does not fail politely: on wasm32 it stops the page. A conversion it cannot hold
 /// is refused at once instead (`ConvertError::TooLarge`), before anything is allocated. What
 /// else the engine holds is small beside these: the glyphs of the font, at most 65 536 pixels
-/// kept for the colours, the rankings it is asked for.
+/// kept for the colours, and the ranking of the one frame a preview shows (`Frames::One`
+/// drops those of the others). `Frames::All` through `set` keeps the ranking of every frame,
+/// which this bound does not count: it is for a few frames.
 pub const MAX_ENGINE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The most cells a drawing to convert may have, for cells of `cell_w` by `cell_h` pixels (the
+/// pitch of the drawing) and `frames` frames: no more than `MAX_PIXELS` pixels, and the image
+/// planes of one frame with the selections of every frame within `MAX_ENGINE_BYTES`. What
+/// `Engine::new` checks, besides `MAX_CANVAS` cells on a side; what the workshop says when it
+/// refuses ("at most {n} cells at this pitch").
+pub fn most_cells(cell_w: u32, cell_h: u32, frames: usize) -> u64 {
+    let cell_pixels = u64::from(cell_w) * u64::from(cell_h);
+    let by_pixels = MAX_PIXELS.checked_div(cell_pixels).unwrap_or(u64::MAX);
+    // What a cell costs: its pixels in the planes of one frame, its selection in every frame.
+    let by_memory = cell_pixels
+        .checked_mul(PLANE_BYTES)
+        .zip(SELECTION_BYTES.checked_mul(frames as u64))
+        .and_then(|(planes, selections)| planes.checked_add(selections))
+        .map_or(0, |per_cell| {
+            MAX_ENGINE_BYTES.checked_div(per_cell).unwrap_or(u64::MAX)
+        });
+    by_pixels.min(by_memory)
+}
 
 /// The bytes of image planes a frame holds per drawing pixel: its samples, its adjusted picture
 /// and its edge map.
@@ -571,21 +592,10 @@ impl Engine {
             return Err(ConvertError::EmptyGrid);
         }
         let geometry = CellGeometry::of(&font, shape);
-        let pixels = u64::from(cols)
-            .checked_mul(u64::from(geometry.cell_w))
-            .and_then(|width| width.checked_mul(u64::from(rows)))
-            .and_then(|area| area.checked_mul(u64::from(geometry.cell_h)));
-        let selections = (u64::from(cols) * u64::from(rows))
-            .checked_mul(SELECTION_BYTES)
-            .and_then(|frame| frame.checked_mul(frames.len() as u64));
-        let held = pixels
-            .and_then(|pixels| pixels.checked_mul(PLANE_BYTES))
-            .zip(selections)
-            .and_then(|(planes, selections)| planes.checked_add(selections));
+        let cells = u64::from(cols) * u64::from(rows);
         if cols > MAX_CANVAS
             || rows > MAX_CANVAS
-            || pixels.is_none_or(|pixels| pixels > MAX_PIXELS)
-            || held.is_none_or(|bytes| bytes > MAX_ENGINE_BYTES)
+            || cells > most_cells(geometry.cell_w, geometry.cell_h, frames.len())
         {
             return Err(ConvertError::TooLarge);
         }
@@ -640,11 +650,24 @@ impl Engine {
     }
 
     /// What to compute next; every stage whose inputs are unchanged is kept. It ends the apply
-    /// work, done or not: its selections go.
+    /// work, done or not: its selections go. With `Frames::One`, every other frame lets go of its
+    /// ranking, done or under way: going back to a frame ranks it again.
+    ///
+    /// WHY: the person may look at any frame of a long animation in turn; a ranking is a dozen
+    /// times the size of a selection, and the rankings of every frame looked at would not fit
+    /// the memory `MAX_ENGINE_BYTES` counts.
     ///
     /// Cheap: nothing is computed here. A frame of `Frames::One` beyond the last ranks nothing.
     pub fn set(&mut self, plan: &Plan) {
         self.apply = None;
+        if let Frames::One(shown) = plan.frames {
+            for (index, frame) in self.frames.iter_mut().enumerate() {
+                if index != shown {
+                    frame.ranking = None;
+                    frame.ranked = None;
+                }
+            }
+        }
         if self.plan.as_ref() == Some(plan) {
             return;
         }
@@ -721,6 +744,15 @@ impl Engine {
     #[cfg(any(test, feature = "testing"))]
     pub fn peak_plane_bytes(&self) -> u64 {
         self.peak_planes
+    }
+
+    /// The frames that hold a ranking, complete or under way.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn frames_ranked(&self) -> usize {
+        self.frames
+            .iter()
+            .filter(|frame| frame.ranked.is_some() || frame.ranking.is_some())
+            .count()
     }
 
     /// The pixels kept so far to draw the colours of the image from.

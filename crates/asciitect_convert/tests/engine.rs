@@ -14,7 +14,7 @@ use asciitect_convert::testing::{
 use asciitect_convert::{
     Area, Choices, ColourSource, ConvertError, Effort, Engine, Frames, GlyphChoices, Input,
     MAX_ENGINE_BYTES, Method, Plan, Ranked, Rule, STEP_UNITS, Selection, Settings, Shade, Source,
-    Stepped, TOP, converted, select,
+    Stepped, TOP, converted, most_cells, select,
 };
 use asciitect_core::{Cell, CellGeometry, CellShape, Font, GlyphId, Palette, Rgb};
 use asciitect_io::{Job, Progress, Step, advance};
@@ -1004,8 +1004,9 @@ fn a_plan_left_and_taken_up_again_ends_as_that_plan_alone() {
         "the colours of A were kept beside the clustering of B"
     );
     assert_eq!(
-        starts.rankings, 2,
-        "the ranking of the first frame went on where it was left"
+        starts.rankings, 3,
+        "B, a preview of the second frame, let go of the ranking of the first under way: it \
+         starts again"
     );
 
     let mut alone = fresh();
@@ -1268,6 +1269,75 @@ fn an_image_slider_does_not_adjust_whole_frames_for_the_colours() {
         );
         before = after;
     }
+}
+
+#[test]
+fn a_preview_keeps_the_ranking_of_the_frame_it_shows_only() {
+    let frames: Vec<Source> = (0..6).map(|k| scene(32, 32, 70 + k)).collect();
+    let mut engine = Engine::new(input(frames, 4, 2, vga(), ega())).unwrap();
+    let settings = Settings {
+        colours: ColourSource::FromImage(8),
+        ..Settings::default()
+    };
+    for frame in 0..6 {
+        engine.set(&plan(settings, Frames::One(frame)));
+        assert!(
+            engine.frames_ranked() <= 1,
+            "frame {frame}: the others let go"
+        );
+        run(&mut engine);
+        assert_eq!(engine.frames_ranked(), 1, "frame {frame}");
+        assert!(engine.ranked(frame).is_some());
+    }
+    // Going back to a frame ranks it again.
+    let rankings = engine.starts().rankings;
+    engine.set(&plan(settings, Frames::One(0)));
+    run(&mut engine);
+    assert_eq!(engine.starts().rankings, rankings + 1);
+    assert_eq!(engine.frames_ranked(), 1);
+    // Every frame, through `set`, keeps every ranking, as documented.
+    engine.set(&plan(settings, Frames::All));
+    run(&mut engine);
+    assert_eq!(engine.frames_ranked(), 6);
+}
+
+#[test]
+fn most_cells_is_the_limit_engine_new_checks() {
+    let frame = picture(16, 16, |_, _| [1, 2, 3, 255]);
+    // A drawing of exactly `cells` cells, each side within `MAX_CANVAS`, when there is one.
+    let shape_of = |cells: u64| {
+        (cells.div_ceil(1024)..=1024)
+            .find(|rows| cells.is_multiple_of(*rows) && cells / rows <= 1024)
+            .map(|rows| ((cells / rows) as u32, rows as u32))
+    };
+    let mut checked = 0;
+    for count in [1, 2, 3, 7, 40, 100, 333, 1000, 4000, 5000, 8000] {
+        let most = most_cells(8, 16, count);
+        let (Some((cols, rows)), Some((over_cols, over_rows))) =
+            (shape_of(most), shape_of(most + 1))
+        else {
+            continue;
+        };
+        let frames =
+            |cols: u32, rows: u32| input(vec![frame.clone(); count], cols, rows, vga(), ega());
+        assert!(
+            Engine::new(frames(cols, rows)).is_ok(),
+            "{count} frames: {most} cells pass"
+        );
+        assert_eq!(
+            Engine::new(frames(over_cols, over_rows)).err(),
+            Some(ConvertError::TooLarge),
+            "{count} frames: {} cells do not",
+            most + 1
+        );
+        checked += 1;
+    }
+    assert!(checked >= 3, "{checked} frame counts had both sizes");
+    // One frame of VGA cells natively: about 116 000 cells; squared (16 by 16), half as many.
+    assert_eq!(most_cells(8, 16, 1), 536_870_912 / (128 * 36 + 12));
+    assert_eq!(most_cells(16, 16, 1), 536_870_912 / (256 * 36 + 12));
+    // More frames, fewer cells: 120 by 60 cells fit 5 829 frames, not 5 830.
+    assert!(most_cells(8, 16, 5_829) >= 7_200 && most_cells(8, 16, 5_830) < 7_200);
 }
 
 #[test]
