@@ -1100,7 +1100,7 @@ mod tests {
         // One byte too many, and not a line of base64 to follow.
         let error = read_project(&format!("{before}png {}\n", limit + 1)).unwrap_err();
         assert_eq!(error.line, png_line + 1, "{error}");
-        assert_eq!(error.message, "the reference image is larger than 16 MiB");
+        assert_eq!(error.message, "the reference image is larger than 32 MiB");
         // At the limit it is read: here, until the file ends, for the lines are not there.
         let error = read_project(&format!("{before}png {limit}\n")).unwrap_err();
         assert!(!error.message.contains("larger than"), "{error}");
