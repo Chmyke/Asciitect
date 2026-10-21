@@ -261,7 +261,8 @@ pub fn show(
                 asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
                 crate::tool_options::show(ui, &mut editor.session);
             });
-        panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
+        panels.surface.onion = (panels.animation.onion && !panels.animation.playback.is_playing())
+            .then_some(panels.animation.onion_span);
         canvas::show(
             ui,
             editor,

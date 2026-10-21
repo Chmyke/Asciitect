@@ -365,7 +365,14 @@ fn typing_in_a_layer_name_fires_no_shortcut() {
     let mut window = window();
     click(&mut window, 1, 1);
     ctrl(&mut window, Key::A);
+    // Renaming is an entry of the menu of the layer's name.
+    window.get_by_label("Layer 1").click_secondary();
+    window.run();
     press(&mut window, "Rename layer");
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the selection Delete would erase is still there"
+    );
     window
         .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
         .click();

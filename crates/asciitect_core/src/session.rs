@@ -300,6 +300,8 @@ pub struct Session {
     paste_notice: Option<PasteNotice>,
     text_cursor: Option<TextCursor>,
     revision: u64,
+    /// Grows by one each time the frames change, and at each undo or redo.
+    frames_revision: u64,
     external_epoch: u64,
     /// What each view has not seen yet, by `ViewId` number.
     unseen: Vec<Dirty>,
@@ -368,6 +370,7 @@ impl Session {
             paste_notice: None,
             text_cursor: None,
             revision: 0,
+            frames_revision: 0,
             external_epoch: 0,
             unseen: vec![Dirty::All],
         }
@@ -389,6 +392,13 @@ impl Session {
     /// Grows by one each time the document changes.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Grows by one each time the frames change (one added, removed or moved, a duration), and
+    /// at each undo or redo, whatever it takes back: what refers to frames by their place holds
+    /// as long as this does not move. Drawing, layers and colors leave it alone.
+    pub fn frames_revision(&self) -> u64 {
+        self.frames_revision
     }
 
     /// The current document state, to compare with the state last saved.
@@ -881,6 +891,9 @@ impl Session {
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
         self.changed(dirty, previous);
+        if self.history.state_id() != previous {
+            self.frames_revision += 1;
+        }
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
@@ -910,6 +923,9 @@ impl Session {
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
         self.changed(dirty, previous);
+        if self.history.state_id() != previous {
+            self.frames_revision += 1;
+        }
         self.forget_if_resized(size);
         self.clamp_active_cel();
         self.validate_brush_glyph();
@@ -1073,7 +1089,18 @@ impl Session {
         // An edit is recorded over the drawing's own font, never over one being tried.
         self.cancel_font_trial();
         let previous = self.history.state_id();
+        let frames = matches!(
+            op,
+            Op::Timeline(
+                crate::TimelineEdit::Frame { .. }
+                    | crate::TimelineEdit::MoveFrame { .. }
+                    | crate::TimelineEdit::Duration { .. }
+            )
+        );
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
+            if frames && self.history.state_id() != previous {
+                self.frames_revision += 1;
+            }
             self.changed(dirty, previous);
         }
     }

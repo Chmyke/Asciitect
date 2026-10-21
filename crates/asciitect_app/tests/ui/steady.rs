@@ -505,20 +505,31 @@ fn duration_field(window: &Window) -> Rect {
         .rect()
 }
 
-/// Renames the current layer through the timeline, as a person types it.
-fn rename_layer(window: &mut Window, name: &str) {
-    let old = window.state().editor.session.doc().layers()[window.state().editor.session.layer()]
-        .name
-        .clone();
-    window
-        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(&old))
-        .click();
-    window.run();
+/// Opens the name field of the current layer, as a double-click on its name does.
+fn open_layer_name(window: &mut Window) {
+    let session = &window.state().editor.session;
+    let old = session.doc().layers()[session.layer()].name.clone();
+    let pos = window
+        .get_by_role_and_label(Role::Button, &old)
+        .rect()
+        .center();
+    send(
+        window,
+        [
+            Event::PointerMoved(pos),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+        ],
+    );
+}
+
+/// Types `name` in the open name field, as a person types it, and keeps it with Enter.
+fn type_layer_name(window: &mut Window, name: &str) {
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
     send(window, [Event::Text(name.into())]);
-    window
-        .get_by_role_and_label(Role::Button, "Apply name")
-        .click();
+    window.key_press(Key::Enter);
     window.run();
 }
 
@@ -597,8 +608,7 @@ fn ten_layers_move_nothing() {
         for count in 2..=10 {
             // A new layer takes the top row: the rows of the others go down one, as asked,
             // but no column may widen, and nothing else may move.
-            let layer_row =
-                |name: &str| name.starts_with("Button \"Layer ") || name.contains(" · F");
+            let layer_row = |name: &str| name.contains(" \"Layer ");
             send(&mut window, [Event::PointerGone]);
             let before = places(&window);
             window.state_mut().editor.session.insert_layer().unwrap();
@@ -616,7 +626,7 @@ fn ten_layers_move_nothing() {
                 found.join("\n")
             );
         }
-        assert!(window.query_by_label("L10 · F2").is_some());
+        assert!(window.query_by_label("Layer 10, frame 2").is_some());
     }
 }
 
@@ -624,15 +634,20 @@ fn ten_layers_move_nothing() {
 fn renaming_a_layer_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);
-        let found = change_moves(&mut window, |window| {
-            window
-                .get_by_role_and_label(Role::Button, "Rename layer")
-                .click();
-            window.run();
-        });
+        let name = window.get_by_role_and_label(Role::Button, "Layer 1").rect();
+        let found = change_moves(&mut window, open_layer_name);
         assert_still(&found);
+        let field = window
+            .get_by(|node| {
+                node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+            })
+            .rect();
+        assert!(
+            name.expand(0.5).contains_rect(field),
+            "the field {field:?} stays in the place of the name {name:?}"
+        );
         let found = change_moves(&mut window, |window| {
-            rename_layer(window, "The far mountains behind the clouds")
+            type_layer_name(window, "The far mountains behind the clouds")
         });
         assert_still(&found);
         assert_eq!(
@@ -1275,6 +1290,37 @@ fn moving_the_pointer_from_cell_to_cell_moves_nothing_in_the_status_bar() {
     }
 }
 
+/// A window at `size` with three frames and three layers, the second frame current.
+fn three_by_three(size: eframe::egui::Vec2) -> Window {
+    let mut window = window_at(size);
+    let session = &mut window.state_mut().editor.session;
+    session.insert_frame(false).unwrap();
+    session.insert_frame(false).unwrap();
+    session.insert_layer().unwrap();
+    session.insert_layer().unwrap();
+    session.set_frame(1);
+    window.run();
+    window
+}
+
+#[test]
+fn toggling_loop_and_onion_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        for label in ["Loop playback", "Onion skin", "Onion skin", "Loop playback"] {
+            let found = change_moves(&mut window, |window| {
+                window.get_by_label(label).click();
+                window.run();
+            });
+            assert!(
+                found.is_empty(),
+                "{label} at {size:?}:\n{}",
+                found.join("\n")
+            );
+        }
+    }
+}
+
 #[test]
 fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
     let mut window = window();
@@ -1466,4 +1512,100 @@ fn editing_a_swatch_by_double_click_and_picker_moves_nothing() {
     });
     assert!(window.state().editor.session.palette_edit().is_none());
     assert_still(&found);
+}
+
+#[test]
+fn opening_the_onion_settings_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let found = change_moves_in_every_frame(
+            &mut window,
+            |window| window.get_by_label("Onion skin settings").click(),
+            |window| {
+                window.run();
+            },
+        );
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+        assert!(window.query_by_label("Onion frames before").is_some());
+    }
+}
+
+#[test]
+fn picking_frames_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label("Frame 1").click();
+            window.run();
+            window
+                .get_by_label("Frame 3")
+                .click_modifiers(Modifiers::SHIFT);
+            window.run();
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+    }
+}
+
+#[test]
+fn a_greyed_button_turning_active_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        window.get_by_label("Frame 1").click();
+        window.run();
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label("Frame 2").click();
+            window.run();
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+    }
+}
+
+#[test]
+fn a_drag_in_progress_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let from = window.get_by_label("Frame 1").rect().center();
+        let to = window.get_by_label("Frame 3").rect().center();
+        let found = change_moves(&mut window, |window| {
+            let mut events = vec![
+                Event::PointerMoved(from),
+                button(from, PointerButton::Primary, true),
+            ];
+            for step in 1..=6 {
+                events.push(Event::PointerMoved(
+                    from + (to - from) * (step as f32 / 6.0),
+                ));
+            }
+            send(window, events);
+        });
+        assert!(found.is_empty(), "at {size:?}:\n{}", found.join("\n"));
+        send(&mut window, [button(to, PointerButton::Primary, false)]);
+    }
+}
+
+#[test]
+fn hovering_the_timeline_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        window.get_by_label("Animation").click();
+        window.run();
+        assert_still(&hover_moves(&mut window));
+    }
+}
+
+#[test]
+fn a_huge_duration_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .state_mut()
+                .editor
+                .session
+                .set_frame_duration(4_000_000_000);
+            window.run();
+        });
+        assert_still(&found);
+        assert!(window.query_by_label("< 0.01 fps").is_some());
+    }
 }

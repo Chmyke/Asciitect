@@ -587,6 +587,37 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
+/**
+ * Where the timeline is in the 1280 x 800 window of the bench, read on a capture of it: the number of
+ * frame 1, and the entry "Duplicate frame" of the menu a right click on it opens.
+ */
+const TIMELINE = { frame: { x: 268, y: 532 }, duplicate: { x: 325, y: 575 } };
+
+await scenario("a right click on the timeline opens its menu, not the browser's", { inject: [MENU_RECORDER] }, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  const where = `at ${JSON.stringify(TIMELINE)}: has the layout moved? read TIMELINE again`;
+  const mouse = (type, at, button, buttons) => b.send('Input.dispatchMouseEvent', { type, ...at, button, ...(buttons === undefined ? {} : { buttons }), clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await mouse('mouseMoved', TIMELINE.frame, 'none');
+  const hovered = await settled(b);
+  await mouse('mousePressed', TIMELINE.frame, 'right', 2);
+  await mouse('mouseReleased', TIMELINE.frame, 'right');
+  const open = await settled(b);
+  const menus = await b.eval('window.__menus');
+  check("the browser's own menu is held back", menus.length === 1 && menus[0].prevented === true, JSON.stringify(menus));
+  check('the menu of the frame shows (the picture changes)', open !== hovered, open !== hovered ? '' : where);
+  await mouse('mouseMoved', TIMELINE.duplicate, 'none');
+  await sleep(200);
+  await mouse('mousePressed', TIMELINE.duplicate, 'left', 1);
+  await mouse('mouseReleased', TIMELINE.duplicate, 'left');
+  const starred = 'Untitled * \u2014 Asciitect';
+  const title = await titleBecomes(b, starred);
+  check('its entry Duplicate frame changes the drawing (star in the title)', title === starred, title === starred ? title : `${title} ${where}`);
+  const tabs = await strays(b);
+  check('no browser tab opened', tabs.length === 0, JSON.stringify(tabs));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
 const files = await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
 await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 

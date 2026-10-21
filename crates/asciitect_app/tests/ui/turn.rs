@@ -217,7 +217,7 @@ fn during_playback_the_buttons_are_greyed_and_a_turn_neither_acts_nor_stops_it()
     // Two frames with the same drawing, so that a turn would show whichever one plays.
     window.get_by_label("Duplicate frame").click();
     window.run();
-    window.get_by_label("Frame 1\n100 ms").click();
+    window.get_by_label("Frame 1").click();
     window.run();
     drag(&mut window, &[(0, 0), (1, 0)]);
     assert!(window.state().editor.session.selection().is_some());

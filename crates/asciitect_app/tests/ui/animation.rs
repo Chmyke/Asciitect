@@ -1,8 +1,10 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
-use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, vec2};
-use egui_kittest::kittest::{NodeT, Queryable};
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{
+    DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -40,21 +42,301 @@ fn animation_and_typographer_share_the_right_panel() {
 }
 
 #[test]
-fn changing_visibility_during_rename_never_renames_a_different_layer() {
+fn the_name_field_never_renames_another_layer() {
     let mut w = window();
-    w.get_by_label("Add layer").click();
+    press(&mut w, "Add layer");
+    press(&mut w, "Move layer down");
+    double_click(&mut w, "Layer 2");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("X".into())]);
+    assert!(name_field_shows(&w, "X"));
+    // The move undone: the place of the field now holds the other layer.
+    w.state_mut().editor.session.undo();
     w.run();
-    w.get_by_label("Rename layer").click();
+    w.key_press(Key::Enter);
     w.run();
-    // Top layer is first; toggle visibility of the bottom layer.
-    let boxes: Vec<_> = w.query_all_by_label("Visible").collect();
-    boxes[1].click();
-    w.run();
-    if let Some(apply) = w.query_by_label("Apply name") {
-        apply.click();
-        w.run();
+    let doc = w.state().editor.session.doc();
+    assert!(doc.layers().iter().all(|layer| layer.name != "X"));
+}
+
+#[test]
+fn a_click_elsewhere_keeps_the_typed_name() {
+    for elsewhere in ["a cel", "the canvas", "Add frame"] {
+        let mut w = window();
+        double_click(&mut w, "Layer 1");
+        w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        send(&mut w, [Event::Text("Sky".into())]);
+        match elsewhere {
+            "a cel" => press(&mut w, "Layer 1, frame 1"),
+            "the canvas" => click(&mut w, 2, 2),
+            label => press(&mut w, label),
+        }
+        let name = &w.state().editor.session.doc().layers()[0].name;
+        assert_eq!(name, "Sky", "after a click on {elsewhere}");
     }
-    assert_eq!(w.state().editor.session.doc().layers()[0].name, "Layer 1");
+}
+
+#[test]
+fn picked_frames_hold_through_other_edits() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    pick(&mut w, 2, 5);
+    press(&mut w, "Layer 1 visible");
+    assert_eq!(picked(&w), 1..=4, "hiding a layer");
+    press(&mut w, "Layer 1 visible");
+    click(&mut w, 2, 2);
+    assert_eq!(picked(&w), 1..=4, "drawing on the canvas");
+    w.state_mut().editor.session.undo();
+    w.run();
+    assert_eq!(picked(&w), frame(&w)..=frame(&w), "an undo");
+}
+
+#[test]
+fn a_click_in_the_empty_corner_reaches_nothing_under_it() {
+    let mut w = window();
+    for _ in 1..100 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    press(&mut w, "Last frame");
+    let icon = w.get_by_label("Move layer down").rect();
+    let empty = pos2(icon.right() + 20.0, icon.center().y);
+    send(
+        &mut w,
+        [
+            Event::PointerMoved(empty),
+            button(empty, PointerButton::Primary, true),
+            button(empty, PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(frame(&w), 99);
+}
+
+#[test]
+fn an_undo_during_a_drag_drops_nothing() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    let from = w.get_by_label("Layer 2").rect().center();
+    let to = w.get_by_label("Layer 1").rect().center() + vec2(0.0, 10.0);
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=6 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 6.0),
+        ));
+    }
+    send(&mut w, events);
+    w.state_mut().editor.session.undo();
+    w.run();
+    let before = w.state().editor.session.doc().clone();
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(w.state().editor.session.doc(), &before);
+}
+
+/// Two clicks in a row on the widget named `label`, one frame each: a double-click. Time
+/// passes first: egui counts a click within 0.6 s of the one before last as a triple click, so
+/// a button pressed just before would turn the double-click into one.
+fn double_click(w: &mut Window, label: &str) {
+    for _ in 0..40 {
+        w.step();
+    }
+    let pos = w.get_by_label(label).rect().center();
+    send(
+        w,
+        [
+            Event::PointerMoved(pos),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+            button(pos, PointerButton::Primary, true),
+            button(pos, PointerButton::Primary, false),
+        ],
+    );
+}
+
+/// The widget named `label` is drawn as holding something: a cel with a drawing.
+fn mark(w: &Window, label: &str) -> String {
+    w.get_by_label(label)
+        .accesskit_node()
+        .value()
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_grid_marks_drawn_cels_and_names_each_one() {
+    let mut w = window();
+    click(&mut w, 1, 1);
+    assert_eq!(mark(&w, "Layer 1, frame 1"), "drawn");
+    assert_eq!(
+        w.get_by_label("Layer 1, frame 1")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True),
+        "the current cel"
+    );
+    press(&mut w, "Add frame");
+    assert_eq!(mark(&w, "Layer 1, frame 2"), "empty");
+    assert_eq!(
+        w.get_by_label("Layer 1, frame 1")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+}
+
+#[test]
+fn a_double_click_renames_a_layer_in_place() {
+    let mut w = window();
+    let name = |w: &Window| w.state().editor.session.doc().layers()[0].name.clone();
+    double_click(&mut w, "Layer 1");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sky".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(name(&w), "Sky");
+    assert!(
+        w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Sky"))
+            .is_none(),
+        "the field closes"
+    );
+    double_click(&mut w, "Sky");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sea".into())]);
+    w.key_press(Key::Escape);
+    w.run();
+    assert_eq!(name(&w), "Sky", "Esc cancels");
+    double_click(&mut w, "Sky");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    w.key_press(Key::Backspace);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(name(&w), "Sky", "an empty name is refused");
+}
+
+#[test]
+fn the_eye_and_the_lock_leave_the_current_layer_alone() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    press(&mut w, "Layer 1 visible");
+    let session = &w.state().editor.session;
+    assert!(!session.doc().layers()[0].visible);
+    assert_eq!(session.layer(), 1);
+    press(&mut w, "Layer 1 locked");
+    assert!(w.state().editor.session.doc().layers()[0].locked);
+    assert_eq!(w.state().editor.session.layer(), 1);
+    assert!(
+        !w.get_by_label("Delete layer")
+            .accesskit_node()
+            .is_disabled()
+    );
+    press(&mut w, "Layer 2 locked");
+    assert!(
+        w.get_by_label("Delete layer")
+            .accesskit_node()
+            .is_disabled(),
+        "a locked current layer cannot be deleted"
+    );
+}
+
+#[test]
+fn shift_click_selects_frames_in_a_row() {
+    let mut w = window();
+    for _ in 1..10 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    press(&mut w, "Frame 3");
+    let shift_click = |w: &mut Window, label: &str| {
+        w.get_by_label(label).click_modifiers(Modifiers::SHIFT);
+        w.run();
+    };
+    shift_click(&mut w, "Frame 8");
+    let selected = |w: &Window| {
+        let session = &w.state().editor.session;
+        w.state().panels.animation.selection.frames(
+            session.frame(),
+            session.frames_revision(),
+            session.doc().frames().len(),
+        )
+    };
+    assert_eq!(selected(&w), 2..=7);
+    assert_eq!(frame(&w), 7);
+    shift_click(&mut w, "Frame 6");
+    assert_eq!(selected(&w), 2..=5, "the start stays where it was");
+    press(&mut w, "Frame 9");
+    assert_eq!(selected(&w), 8..=8);
+}
+
+#[test]
+fn undo_after_a_group_action_leaves_a_single_valid_frame() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    press(&mut w, "Frame 3");
+    w.get_by_label("Frame 5").click_modifiers(Modifiers::SHIFT);
+    w.run();
+    w.state_mut()
+        .editor
+        .session
+        .duplicate_frames(2..=4)
+        .unwrap();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    let session = &w.state().editor.session;
+    assert_eq!(session.doc().frames().len(), 6);
+    let current = session.frame();
+    assert!(current < 6);
+    assert_eq!(
+        w.state().panels.animation.selection.frames(
+            current,
+            session.frames_revision(),
+            session.doc().frames().len()
+        ),
+        current..=current
+    );
+}
+
+#[test]
+fn a_thousand_frames_build_only_the_visible_columns() {
+    let mut doc = asciitect_app::editor::Editor::blank(24, 14)
+        .unwrap()
+        .session
+        .into_document();
+    for _ in 1..1000 {
+        doc.add_frame(100);
+    }
+    for l in 1..10 {
+        doc.add_layer(&format!("Layer {}", l + 1));
+    }
+    let mut app = App::new();
+    app.editor = asciitect_app::editor::Editor::new(doc);
+    let mut w = window_of(app);
+    let headers = |w: &Window| {
+        w.query_all(By::new())
+            .filter(|node| {
+                node.accesskit_node().label().is_some_and(|label| {
+                    label
+                        .strip_prefix("Frame ")
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+                })
+            })
+            .count()
+    };
+    assert!(headers(&w) < 60, "{} headers built", headers(&w));
+    press(&mut w, "Last frame");
+    assert!(
+        w.query_by_label("Frame 1000").is_some(),
+        "the last frame is brought into view"
+    );
+    assert!(w.query_by_label("Frame 1").is_none());
+    assert!(headers(&w) < 60);
 }
 
 #[test]
@@ -62,19 +344,40 @@ fn timeline_is_usable_at_the_minimum_window_size() {
     let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
     assert!(canvas.height() >= 95.0, "{canvas:?}");
-    for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {
+    let middle = w.get_by_label("Play").rect().center().y;
+    for label in BAR {
         let rect = w.get_by_label(label).rect();
         assert!(
             rect.right() <= MIN_WINDOW[0] && rect.bottom() <= MIN_WINDOW[1],
             "{label}: {rect:?}"
         );
+        assert_eq!(rect.center().y, middle, "{label} on the row of Play");
     }
+    let rect = w.get_by_label("Add layer").rect();
+    assert!(rect.right() <= MIN_WINDOW[0] && rect.bottom() <= MIN_WINDOW[1]);
     let pixels = w.get_by_label("Glyph pixels").rect();
     assert!(pixels.bottom() <= MIN_WINDOW[1], "glyph editor: {pixels:?}");
 }
 
+/// The buttons of the bar of the timeline, from left to right.
+const BAR: [&str; 13] = [
+    "First frame",
+    "Previous frame",
+    "Play",
+    "Next frame",
+    "Last frame",
+    "Loop playback",
+    "Onion skin",
+    "Onion skin settings",
+    "Add frame",
+    "Duplicate frame",
+    "Delete frame",
+    "Move frame left",
+    "Move frame right",
+];
+
 #[test]
-fn the_first_row_of_the_timeline_stands_on_one_center_line() {
+fn the_bar_of_the_timeline_stands_on_one_center_line() {
     let w = window();
     let middle = |role: Role, text: &str| {
         w.get_by(|node| {
@@ -87,11 +390,11 @@ fn the_first_row_of_the_timeline_stands_on_one_center_line() {
     };
     let play = middle(Role::Button, "Play");
     for (role, text) in [
-        (Role::Label, "Timeline"),
         (Role::Button, "Next frame"),
-        (Role::CheckBox, "Onion skin"),
-        (Role::Label, "Duration"),
+        (Role::Button, "Onion skin"),
         (Role::SpinButton, "100 ms"),
+        (Role::Label, "10 fps"),
+        (Role::Button, "Move frame right"),
     ] {
         let y = middle(role, text);
         assert!(
@@ -99,6 +402,129 @@ fn the_first_row_of_the_timeline_stands_on_one_center_line() {
             "{text} centered at {y}, Play at {play}"
         );
     }
+}
+
+#[test]
+fn play_and_pause_share_one_button() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    let play = w.get_by_label("Play").rect();
+    press(&mut w, "Play");
+    assert_eq!(w.get_by_label("Pause").rect(), play);
+}
+
+#[test]
+fn first_and_last_frame_go_to_the_ends() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    press(&mut w, "Add frame");
+    press(&mut w, "Frame 2");
+    press(&mut w, "Last frame");
+    assert_eq!(frame(&w), 2);
+    press(&mut w, "First frame");
+    assert_eq!(frame(&w), 0);
+}
+
+/// Picks frames `from` to `to`, numbered from 1, as a click then a Shift + click do.
+fn pick(w: &mut Window, from: usize, to: usize) {
+    press(w, &format!("Frame {from}"));
+    w.get_by_label(&format!("Frame {to}"))
+        .click_modifiers(Modifiers::SHIFT);
+    w.run();
+}
+
+fn picked(w: &Window) -> std::ops::RangeInclusive<usize> {
+    let session = &w.state().editor.session;
+    w.state().panels.animation.selection.frames(
+        session.frame(),
+        session.frames_revision(),
+        session.doc().frames().len(),
+    )
+}
+
+#[test]
+fn a_new_duration_applies_to_every_selected_frame() {
+    let mut w = window();
+    for _ in 1..4 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    pick(&mut w, 2, 3);
+    w.get_by_value("100 ms").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("250".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let durations = |w: &Window| -> Vec<u32> {
+        let doc = w.state().editor.session.doc();
+        doc.frames().iter().map(|f| f.duration_ms).collect()
+    };
+    assert_eq!(durations(&w), [100, 250, 250, 100]);
+    assert!(w.query_by_label("4 fps").is_some());
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(durations(&w), [100; 4], "one undo for the group");
+}
+
+#[test]
+fn group_actions_follow_the_selection() {
+    let mut w = window();
+    for _ in 1..6 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    let count = |w: &Window| w.state().editor.session.doc().frames().len();
+    pick(&mut w, 2, 3);
+    press(&mut w, "Duplicate frame");
+    assert_eq!(count(&w), 8);
+    assert_eq!(picked(&w), 3..=4);
+    assert_eq!(frame(&w), 3);
+    press(&mut w, "Move frame left");
+    assert_eq!(
+        picked(&w),
+        2..=3,
+        "the group moved together and stays picked"
+    );
+    press(&mut w, "Delete frame");
+    assert_eq!(count(&w), 6);
+    assert_eq!(picked(&w), frame(&w)..=frame(&w));
+}
+
+#[test]
+fn one_frame_greys_what_cannot_be_done() {
+    let mut w = window();
+    for label in ["Delete frame", "Move frame left", "Move frame right"] {
+        assert!(
+            w.get_by_label(label).accesskit_node().is_disabled(),
+            "{label}"
+        );
+    }
+    for label in ["First frame", "Last frame", "Previous frame", "Next frame"] {
+        press(&mut w, label);
+        assert_eq!(frame(&w), 0, "{label}");
+    }
+    pick(&mut w, 1, 1);
+    assert!(
+        w.get_by_label("Delete frame")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn the_onion_settings_change_the_canvas_at_once() {
+    let mut w = window();
+    press(&mut w, "Onion skin settings");
+    let before = w.get_by_label("Onion frames before");
+    before.click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("2".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let span = w.state().panels.animation.onion_span;
+    assert_eq!((span.before, span.after), (2, 1));
 }
 
 #[test]
@@ -160,7 +586,7 @@ fn play_is_greyed_with_one_frame_and_the_canvas_stays_editable() {
 fn play_shows_the_frames_in_turn_and_pause_holds_the_one_on_screen() {
     let mut w = window();
     press(&mut w, "Add frame");
-    press(&mut w, "Frame 1\n100 ms");
+    press(&mut w, "Frame 1");
     assert_eq!(frame(&w), 0);
     press(&mut w, "Play");
     assert!(
@@ -184,7 +610,7 @@ fn play_shows_the_frames_in_turn_and_pause_holds_the_one_on_screen() {
 fn without_loop_playback_stops_on_the_last_frame() {
     let mut w = window();
     press(&mut w, "Add frame");
-    press(&mut w, "Frame 1\n100 ms");
+    press(&mut w, "Frame 1");
     press(&mut w, "Loop playback");
     press(&mut w, "Play");
     // Over half a second, past both frames' 200 ms.
@@ -243,40 +669,32 @@ fn layers_move_up_and_down_and_are_chosen_by_name_or_by_cel() {
     };
     let layer = |w: &Window| w.state().editor.session.layer();
     assert_eq!(names(&w), ["Layer 1", "Layer 2"]);
-    press(&mut w, "Layer down");
+    press(&mut w, "Move layer down");
     assert_eq!(names(&w), ["Layer 2", "Layer 1"]);
     assert_eq!(layer(&w), 0, "the moved layer stays the edited one");
-    press(&mut w, "Layer up");
+    press(&mut w, "Move layer up");
     assert_eq!(names(&w), ["Layer 1", "Layer 2"]);
     assert_eq!(layer(&w), 1);
     press(&mut w, "Layer 1");
     assert_eq!(layer(&w), 0);
     press(&mut w, "Add frame");
-    press(&mut w, "L2 · F1");
+    press(&mut w, "Layer 2, frame 1");
     assert_eq!((layer(&w), frame(&w)), (1, 0));
-}
-
-#[test]
-fn a_layer_takes_the_name_typed_for_it() {
-    let mut w = window();
-    press(&mut w, "Rename layer");
-    w.get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1"))
-        .click();
-    w.run();
-    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
-    send(&mut w, [Event::Text("Sky".into())]);
-    press(&mut w, "Apply name");
-    assert_eq!(w.state().editor.session.doc().layers()[0].name, "Sky");
-    assert!(w.query_by_label("Apply name").is_none(), "the field closes");
 }
 
 #[test]
 fn drawing_while_a_layer_is_renamed_closes_the_name_field() {
     let mut w = window();
-    press(&mut w, "Rename layer");
-    assert!(w.query_by_label("Apply name").is_some());
+    let field = |w: &Window| {
+        w.query_by(|node| {
+            node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+        })
+        .is_some()
+    };
+    double_click(&mut w, "Layer 1");
+    assert!(field(&w));
     click(&mut w, 2, 2);
-    assert!(w.query_by_label("Apply name").is_none());
+    assert!(!field(&w));
     assert_eq!(w.state().editor.session.doc().layers()[0].name, "Layer 1");
 }
 
@@ -290,7 +708,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     w.key_press(Key::Enter);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 250);
-    assert!(w.query_by_label("Frame 1\n250 ms").is_some());
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
@@ -345,4 +762,255 @@ fn adding_a_frame_past_the_budget_says_so_in_the_status_bar() {
         w.query_by_label_contains("Too many cells").is_none(),
         "a stroke ends the notice"
     );
+}
+
+/// The menu entry named `label`: the menu's own button, wider than the icon of the same name.
+fn menu_entry(w: &mut Window, label: &str) {
+    let entry = w
+        .query_all_by_label(label)
+        .find(|node| node.rect().width() > 40.0)
+        .unwrap_or_else(|| panic!("no menu entry {label}"));
+    entry.click();
+    w.run();
+}
+
+#[test]
+fn a_right_click_on_a_frame_offers_its_actions() {
+    let mut w = window();
+    press(&mut w, "Add frame");
+    press(&mut w, "Frame 1");
+    w.get_by_label("Frame 2").click_secondary();
+    w.run();
+    assert_eq!(frame(&w), 1, "the frame clicked becomes current");
+    menu_entry(&mut w, "Duplicate frame");
+    assert_eq!(w.state().editor.session.doc().frames().len(), 3);
+    assert_eq!(frame(&w), 2);
+}
+
+#[test]
+fn a_right_click_on_a_layer_offers_rename() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    w.get_by_label("Layer 1").click_secondary();
+    w.run();
+    assert_eq!(w.state().editor.session.layer(), 0);
+    menu_entry(&mut w, "Rename layer");
+    assert!(
+        w.query_by(
+            |node| node.role() == Role::TextInput && node.value().as_deref() == Some("Layer 1")
+        )
+        .is_some()
+    );
+}
+
+/// A window with one frame per duration, in order: the durations tell the frames apart.
+fn frames_lasting(durations: &[u32]) -> Window {
+    let mut w = window();
+    for _ in 1..durations.len() {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    for (f, ms) in durations.iter().enumerate() {
+        w.state_mut().editor.session.set_frame(f);
+        w.state_mut().editor.session.set_frame_duration(*ms);
+    }
+    w.state_mut().editor.session.set_frame(0);
+    w.run();
+    w
+}
+
+fn durations(w: &Window) -> Vec<u32> {
+    let doc = w.state().editor.session.doc();
+    doc.frames().iter().map(|f| f.duration_ms).collect()
+}
+
+/// Presses on `from`, moves in small steps to `to`, then releases, one event a frame.
+fn drag_to(w: &mut Window, from: Pos2, to: Pos2) {
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
+    }
+    events.push(button(to, PointerButton::Primary, false));
+    send(w, events);
+}
+
+/// A point in the right half of the widget named `label`.
+fn right_half(w: &Window, label: &str) -> Pos2 {
+    let rect = w.get_by_label(label).rect();
+    pos2(rect.right() - rect.width() / 4.0, rect.center().y)
+}
+
+#[test]
+fn dragging_a_frame_moves_it() {
+    let mut w = frames_lasting(&[100, 200, 300, 400]);
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = right_half(&w, "Frame 3");
+    drag_to(&mut w, from, to);
+    assert_eq!(durations(&w), [200, 300, 100, 400]);
+    assert_eq!(frame(&w), 2, "the frame dragged stays current");
+    w.state_mut().editor.session.undo();
+    assert_eq!(durations(&w), [100, 200, 300, 400]);
+}
+
+#[test]
+fn dragging_a_picked_frame_moves_the_group() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    pick(&mut w, 2, 3);
+    let from = w.get_by_label("Frame 2").rect().center();
+    let to = right_half(&w, "Frame 5");
+    drag_to(&mut w, from, to);
+    assert_eq!(durations(&w), [100, 400, 500, 200, 300, 600]);
+}
+
+#[test]
+fn dragging_a_layer_moves_it() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    press(&mut w, "Add layer");
+    let from = w.get_by_label("Layer 3").rect().center();
+    let bottom = w.get_by_label("Layer 1").rect();
+    let to = pos2(bottom.center().x, bottom.bottom() - bottom.height() / 4.0);
+    drag_to(&mut w, from, to);
+    let names: Vec<String> = w
+        .state()
+        .editor
+        .session
+        .doc()
+        .layers()
+        .iter()
+        .map(|layer| layer.name.clone())
+        .collect();
+    assert_eq!(names, ["Layer 3", "Layer 1", "Layer 2"]);
+}
+
+#[test]
+fn esc_cancels_a_drag() {
+    let mut w = frames_lasting(&[100, 200, 300]);
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = right_half(&w, "Frame 3");
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
+    }
+    send(&mut w, events);
+    w.key_press(Key::Escape);
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(durations(&w), [100, 200, 300]);
+}
+
+/// Presses `pressed` on `from` and moves in small steps to `to`, without releasing.
+fn hold_and_move(w: &mut Window, pressed: PointerButton, from: Pos2, to: Pos2) {
+    let mut events = vec![Event::PointerMoved(from), button(from, pressed, true)];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
+    }
+    send(w, events);
+}
+
+#[test]
+fn only_the_left_button_drags_a_frame_or_a_layer() {
+    for (from, to) in [("Frame 1", "Frame 3"), ("Layer 2", "Layer 1")] {
+        for pressed in [PointerButton::Secondary, PointerButton::Middle] {
+            let mut w = frames_lasting(&[100, 200, 300]);
+            press(&mut w, "Add layer");
+            press(&mut w, "Frame 2");
+            let before = w.state().editor.session.doc().clone();
+            let (start, end) = (w.get_by_label(from).rect().center(), right_half(&w, to));
+            hold_and_move(&mut w, pressed, start, end);
+            assert!(
+                !DragAndDrop::has_any_payload(&w.ctx),
+                "{pressed:?} on {from} drags nothing"
+            );
+            assert_eq!(frame(&w), 1, "{pressed:?} on {from} leaves the frame");
+            send(&mut w, [button(end, pressed, false)]);
+            assert_eq!(w.state().editor.session.doc(), &before);
+        }
+        let mut w = frames_lasting(&[100, 200, 300]);
+        press(&mut w, "Add layer");
+        let (start, end) = (w.get_by_label(from).rect().center(), right_half(&w, to));
+        hold_and_move(&mut w, PointerButton::Primary, start, end);
+        assert!(
+            DragAndDrop::has_any_payload(&w.ctx),
+            "the left button drags {from}"
+        );
+    }
+}
+
+#[test]
+fn a_name_field_scrolled_out_of_view_keeps_the_typed_name_and_closes() {
+    let mut w = window();
+    for _ in 1..10 {
+        press(&mut w, "Add layer");
+    }
+    double_click(&mut w, "Layer 10");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("Sky".into())]);
+    assert!(name_field_shows(&w, "Sky"));
+    let over = w.get_by_label("Layer 10, frame 1").rect().center();
+    let wheel = |lines: f32| Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, lines),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    assert!(
+        w.query_by_label("Layer 1").is_none(),
+        "the bottom starts hidden"
+    );
+    send(&mut w, [Event::PointerMoved(over), wheel(-40.0)]);
+    assert!(
+        w.query_by_label("Layer 1").is_some(),
+        "scrolled to the bottom"
+    );
+    assert!(w.query_by_label("Layer 10, frame 1").is_none());
+    assert_eq!(w.state().editor.session.doc().layers()[9].name, "Sky");
+    send(&mut w, [wheel(40.0)]);
+    assert!(
+        w.query_by_label("Sky").is_some(),
+        "scrolled back to the top"
+    );
+    assert!(
+        !name_field_shows(&w, "Sky"),
+        "no field is left open without the keyboard"
+    );
+}
+
+/// A layer's name field is open and holds `name`.
+fn name_field_shows(w: &Window, name: &str) -> bool {
+    w.query_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some(name))
+        .is_some()
+}
+
+#[test]
+fn a_drop_outside_the_grid_changes_nothing() {
+    let mut w = frames_lasting(&[100, 200, 300]);
+    let before = w.state().editor.session.doc().clone();
+    let from = w.get_by_label("Frame 1").rect().center();
+    let to = cell_center(&w, 2, 2);
+    drag_to(&mut w, from, to);
+    assert_eq!(w.state().editor.session.doc(), &before);
+}
+
+#[test]
+fn the_help_lists_the_timeline_gestures() {
+    let mut w = window();
+    w.state_mut()
+        .perform(asciitect_app::shortcuts::Action::Help);
+    w.run();
+    for (what, how) in asciitect_app::animation::GESTURES {
+        assert!(w.query_by_label(what).is_some(), "{what}");
+        assert!(w.query_by_label(how).is_some(), "{how}");
+    }
+    assert!(w.query_by_label("Double-click its name").is_some());
 }

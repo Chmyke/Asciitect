@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use asciitect_core::Tool;
 
+use crate::animation::OnionSpan;
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
 
@@ -40,6 +41,9 @@ pub struct Preferences {
     pub grid: bool,
     pub transparency: bool,
     pub onion: bool,
+    /// How many frames the onion skin shows before the current one, and after it.
+    pub onion_before: u8,
+    pub onion_after: u8,
     pub looping: bool,
     /// The right panel shows Animation rather than Typographer.
     pub animation_tab: bool,
@@ -61,6 +65,8 @@ impl Default for Preferences {
             grid: false,
             transparency: false,
             onion: false,
+            onion_before: OnionSpan::default().before,
+            onion_after: OnionSpan::default().after,
             looping: true,
             animation_tab: false,
             timeline_height: DEFAULT_TIMELINE_HEIGHT,
@@ -90,6 +96,8 @@ impl Preferences {
         out.push_str(&format!("grid {}\n", flag(self.grid)));
         out.push_str(&format!("transparency {}\n", flag(self.transparency)));
         out.push_str(&format!("onion {}\n", flag(self.onion)));
+        out.push_str(&format!("onion-before {}\n", self.onion_before));
+        out.push_str(&format!("onion-after {}\n", self.onion_after));
         out.push_str(&format!("looping {}\n", flag(self.looping)));
         out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab)));
         out.push_str(&format!("timeline-height {}\n", self.timeline_height));
@@ -127,6 +135,8 @@ impl Preferences {
                 "grid" => keep(&mut prefs.grid, flag_of(value)),
                 "transparency" => keep(&mut prefs.transparency, flag_of(value)),
                 "onion" => keep(&mut prefs.onion, flag_of(value)),
+                "onion-before" => keep(&mut prefs.onion_before, onion_count(value)),
+                "onion-after" => keep(&mut prefs.onion_after, onion_count(value)),
                 "looping" => keep(&mut prefs.looping, flag_of(value)),
                 "animation-tab" => keep(&mut prefs.animation_tab, flag_of(value)),
                 "timeline-height" => keep(
@@ -211,6 +221,11 @@ fn keep<T>(slot: &mut T, value: Option<T>) {
 
 fn flag(on: bool) -> &'static str {
     if on { "1" } else { "0" }
+}
+
+/// A count of onion skin frames, within what the timeline offers.
+fn onion_count(value: &str) -> Option<u8> {
+    value.parse().ok().filter(|count| *count <= OnionSpan::MAX)
 }
 
 fn flag_of(value: &str) -> Option<bool> {
@@ -419,6 +434,8 @@ mod tests {
             grid: true,
             transparency: true,
             onion: true,
+            onion_before: 2,
+            onion_after: 3,
             looping: false,
             animation_tab: true,
             timeline_height: 260.5,
@@ -437,6 +454,8 @@ mod tests {
         grid 1\n\
         transparency 1\n\
         onion 1\n\
+        onion-before 2\n\
+        onion-after 3\n\
         looping 0\n\
         animation-tab 1\n\
         timeline-height 260.5\n\
@@ -445,6 +464,18 @@ mod tests {
         export-format gif\n\
         export-scale 2\n\
         export-loop 0\n";
+
+    #[test]
+    fn an_onion_span_out_of_bounds_or_missing_gives_one_and_one() {
+        for text in [
+            "asciitect-preferences 1\nonion 1\n",
+            "asciitect-preferences 1\nonion-before 9\nonion-after x\n",
+            "asciitect-preferences 1\nonion-before -1\nonion-after 6\n",
+        ] {
+            let prefs = Preferences::from_text(text);
+            assert_eq!((prefs.onion_before, prefs.onion_after), (1, 1), "{text}");
+        }
+    }
 
     #[test]
     fn writes_the_documented_text() {
@@ -789,6 +820,8 @@ mod tests {
              grid 0\n\
              transparency 0\n\
              onion 0\n\
+             onion-before 1\n\
+             onion-after 1\n\
              looping 1\n\
              animation-tab 0\n\
              timeline-height 210\n\
