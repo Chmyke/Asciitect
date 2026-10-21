@@ -2106,3 +2106,62 @@ fn the_workshop_reopens_with_its_last_settings_locks_seed_and_glyph_choices() {
     let ramp: Vec<GlyphId> = [' ', '-'].map(|c| font.by_char(c).unwrap()).to_vec();
     assert_eq!(opened.recipe.ramp, Some(ramp));
 }
+
+#[test]
+fn a_window_closed_on_the_open_workshop_keeps_what_was_tuned_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new().with_preferences(Preferences::default(), Some(file.clone()));
+    app.editor = Editor::new(drawing());
+    let mut window = window_of(app);
+    open_workshop(&mut window);
+    window.state_mut().panels.workshop.set_settings(Settings {
+        seed: 4242,
+        ..Settings::default()
+    });
+    // The settings are written once they settle, the workshop still open.
+    for _ in 0..90 {
+        window.step();
+    }
+    assert!(window.state().panels.workshop.is_open);
+    let text = std::fs::read_to_string(&file).expect("the preferences were written");
+    assert!(text.contains("convert-seed 4242\n"), "{text}");
+    assert_eq!(preferences::load(&file).convert.settings.seed, 4242);
+}
+
+#[test]
+fn the_count_of_the_colours_of_every_image_runs_unsaid() {
+    let mut window = window_with(Document::new(16, 8, asciitect_io::default_font()).unwrap());
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "dance.gif".into(),
+            frames: three_images(),
+        },
+    );
+    // A change, computed a step a frame: the preview is said, then the count is not.
+    let workshop = &mut window.state_mut().panels.workshop;
+    workshop.set_pilot(Pilot::InFrame { budget: 1 });
+    workshop.set_settings(Settings {
+        brightness: 30,
+        ..Settings::default()
+    });
+    let (mut said, mut counting) = (false, 0);
+    for _ in 0..5000 {
+        window.step();
+        let progress = label_starting(&window, "Converting… ").is_some();
+        if window.state().panels.workshop.is_counting() {
+            counting += 1;
+            assert!(!progress, "a count is not said");
+        } else {
+            said |= progress;
+        }
+        if !window.state().panels.workshop.is_computing() {
+            break;
+        }
+    }
+    assert!(said, "the preview's progress is said");
+    assert!(counting > 1, "the count ran over several frames");
+    window.run();
+    assert!(label_starting(&window, "Result: a new layer “dance”, ").is_some());
+}

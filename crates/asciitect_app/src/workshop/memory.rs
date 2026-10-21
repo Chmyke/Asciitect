@@ -86,7 +86,12 @@ impl Remembered {
                 settings,
                 glyphs,
                 rules: Vec::new(),
-                ramp: self.ramp.as_deref().map(|ramp| ids(font, ramp)),
+                // A ramp the font has none of is no ramp: every glyph again.
+                ramp: self
+                    .ramp
+                    .as_deref()
+                    .map(|ramp| ids(font, ramp))
+                    .filter(|ramp| !ramp.is_empty()),
             },
             locks: self.locks,
             count: self.count.clamp(2, 64),
@@ -285,6 +290,17 @@ mod tests {
             Some(vec![id(&other, 'x')]),
             "a character the font lacks is let go"
         );
+    }
+
+    #[test]
+    fn a_ramp_the_font_has_none_of_is_every_glyph_again() {
+        let mut font = Font::new(8, 16).unwrap();
+        font.push(Some('x'), vec![false; 128]).unwrap();
+        let remembered = Remembered {
+            ramp: Some(vec!['#', '@']),
+            ..Remembered::default()
+        };
+        assert_eq!(remembered.tuning(&font, true).recipe.ramp, None);
     }
 
     #[test]

@@ -89,7 +89,10 @@ impl App {
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
             export_loop: self.export_settings.looping,
-            convert: self.panels.workshop.remembered().clone(),
+            convert: self
+                .panels
+                .workshop
+                .remembered_now(&self.editor.session.doc().font),
         }
     }
 

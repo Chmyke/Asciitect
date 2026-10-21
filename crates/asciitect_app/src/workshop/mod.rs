@@ -315,6 +315,23 @@ impl Workshop {
         self.computer().is_some_and(Computer::is_busy)
     }
 
+    /// Whether the engine counts, unasked, the colours of every image of an animation.
+    pub fn is_counting(&self) -> bool {
+        self.computer().is_some_and(Computer::is_counting)
+    }
+
+    /// What the workshop would remember now: the tuning of the open workshop, its glyphs named
+    /// by their characters in `font` (the drawing's), else what it was left with last.
+    ///
+    /// WHY: the window keeps the preferences from this, so that a window closed on an open
+    /// workshop keeps what was tuned in it.
+    pub fn remembered_now(&self, font: &asciitect_core::Font) -> Remembered {
+        match &self.state {
+            Some(open) => Remembered::of(&open.tuning, font),
+            None => self.remembered.clone(),
+        }
+    }
+
     /// The jobs of the engine that exist, on a worker or in the frames: at most one.
     pub fn jobs_alive(&self) -> usize {
         Arc::strong_count(&self.alive) - 1

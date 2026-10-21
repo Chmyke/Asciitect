@@ -191,9 +191,19 @@ impl Computer {
             || matches!(self.pending, Some(Work::Apply(_)))
     }
 
-    /// How far the job under way is.
+    /// How far the job under way is; nothing for a count.
+    ///
+    /// WHY: a count is not said: it runs while the person does nothing, on its own account.
     pub fn progress(&self) -> Option<Progress> {
-        self.running.as_ref().map(|(runner, _)| runner.progress())
+        match &self.running {
+            Some((_, Work::Count(_))) | None => None,
+            Some((runner, _)) => Some(runner.progress()),
+        }
+    }
+
+    /// Whether a count of the colours of every frame runs.
+    pub fn is_counting(&self) -> bool {
+        matches!(self.running, Some((_, Work::Count(_))))
     }
 
     /// The engine, when it is at home.
