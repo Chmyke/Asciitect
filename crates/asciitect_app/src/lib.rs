@@ -24,6 +24,7 @@ pub mod glyphs;
 pub mod icon;
 pub mod icons;
 pub mod layout;
+pub mod mirror_axis;
 pub mod picker;
 pub mod preferences;
 #[cfg(not(target_arch = "wasm32"))]

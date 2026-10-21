@@ -27,10 +27,10 @@ pub const BORDER_HINT: &str = "Drag a canvas border to resize one side.";
 const SQUARE_CELLS_TIP: &str = "Widen or heighten each cell to a square; glyphs keep their size";
 
 /// Side of a canvas handle, in points.
-const HANDLE_SIZE: f32 = 10.0;
+pub(crate) const HANDLE_SIZE: f32 = 10.0;
 
 /// How far a handle's center lies outside the canvas image, in points.
-const HANDLE_OFFSET: f32 = 9.0;
+pub(crate) const HANDLE_OFFSET: f32 = 9.0;
 
 /// How far from the canvas image the handles reach, in points: the canvas is fitted into the
 /// area minus this on every side, so that they stay inside it.

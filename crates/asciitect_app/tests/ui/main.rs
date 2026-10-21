@@ -18,6 +18,7 @@ mod gif_export;
 mod glyphs;
 mod layout;
 mod masks;
+mod mirror;
 mod onion;
 mod paste_text;
 mod playback;

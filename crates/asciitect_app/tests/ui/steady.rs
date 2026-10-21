@@ -301,6 +301,52 @@ fn hovering_filled_and_mirror_moves_nothing() {
     }
 }
 
+#[test]
+fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
+    use asciitect_app::mirror_axis::Axis;
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        for name in ["Mirror left-right", "Mirror top-bottom"] {
+            window.get_by_label(name).click();
+            window.run();
+        }
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            let center = window.get_by_label(axis.name()).rect().center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+            });
+            assert_still(&found);
+            // The handle goes with its axis, on purpose; nothing else moves, during the drag
+            // or after it.
+            let others = |found: Vec<String>| -> Vec<String> {
+                found
+                    .into_iter()
+                    .filter(|found| !found.contains(axis.name()))
+                    .collect()
+            };
+            let to = center + vec2(25.0, 25.0);
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            send(
+                &mut window,
+                [
+                    Event::PointerMoved(center),
+                    button(center, PointerButton::Primary, true),
+                    Event::PointerMoved(to),
+                ],
+            );
+            assert!(
+                window.state().editor.axis_drag.is_some(),
+                "{size:?} {axis:?}"
+            );
+            assert_still(&others(moves(&before, &places(&window))));
+            send(&mut window, [button(to, PointerButton::Primary, false)]);
+            send(&mut window, [Event::PointerGone]);
+            assert_still(&others(moves(&before, &places(&window))));
+        }
+    }
+}
+
 /// Draws a cell, selects it, copies it and pastes it: the paste floats until applied.
 fn float_a_paste(window: &mut Window) {
     let session = &mut window.state_mut().editor.session;

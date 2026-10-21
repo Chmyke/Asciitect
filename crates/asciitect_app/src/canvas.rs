@@ -10,7 +10,7 @@ use eframe::egui::{
 use crate::editor::Editor;
 use crate::frame::{Display, Update, color_image, display, update_for};
 use crate::view::{self, View};
-use crate::{resize, theme};
+use crate::{mirror_axis, resize, theme};
 
 /// Shown instead of a canvas that cannot be drawn: one of its cels does not match it, which no
 /// file read gives (a canvas too large for one texture is shown reduced).
@@ -192,11 +192,21 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .hover_pos()
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
+    let mut hovered_axis = None;
     if editable {
         if !panning {
             gestures(ui, &response, editor, image);
         }
         hovered_handle = resize::handles(ui, editor, area, image);
+        // After the resize band: an axis handle lies over it and takes the pointer there.
+        hovered_axis = mirror_axis::handles(ui, editor, area, image);
+    } else {
+        // A panel or the playback took the canvas: an axis being dragged goes back.
+        editor.axis_drag = None;
+    }
+    // The pointer moves an axis, not a brush: no hovered cell, no preview of its copies.
+    if editor.axis_drag.is_some() {
+        editor.hover = None;
     }
     if response.hovered() {
         let icon = if panning {
@@ -210,6 +220,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     paint(ui, &painter, area, image, editor, surface);
     if editable {
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
+        mirror_axis::paint(&painter, editor, area, image, hovered_axis);
     }
 }
 

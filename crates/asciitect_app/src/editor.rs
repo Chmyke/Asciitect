@@ -8,6 +8,7 @@ use eframe::egui::Pos2;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk_stamp::DiskStamp;
+use crate::mirror_axis::AxisDrag;
 use crate::resize::Handle;
 use crate::view::View;
 
@@ -68,6 +69,8 @@ pub struct Editor {
     pub resize_preview: Option<ResizePreview>,
     /// The canvas handle being dragged, if any.
     pub handle_drag: Option<HandleDrag>,
+    /// The mirror axis being dragged by its handle, if any.
+    pub axis_drag: Option<AxisDrag>,
     /// `session.revision()` right after a resize that cut content off.
     cropped_at: Option<u64>,
 }
@@ -90,6 +93,7 @@ impl Editor {
             wheel: 0.0,
             resize_preview: None,
             handle_drag: None,
+            axis_drag: None,
             cropped_at: None,
         }
     }
