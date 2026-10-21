@@ -394,7 +394,12 @@ fn both_sizes() -> [eframe::egui::Vec2; 2] {
 /// moves the one after it.
 fn two_frames(size: eframe::egui::Vec2) -> Window {
     let mut window = window_at(size);
-    window.state_mut().editor.session.insert_frame(false);
+    window
+        .state_mut()
+        .editor
+        .session
+        .insert_frame(false)
+        .unwrap();
     window.state_mut().editor.session.set_frame(0);
     window.run();
     window
@@ -510,7 +515,7 @@ fn ten_layers_move_nothing() {
                 |name: &str| name.starts_with("Button \"Layer ") || name.contains(" · F");
             send(&mut window, [Event::PointerGone]);
             let before = places(&window);
-            window.state_mut().editor.session.insert_layer();
+            window.state_mut().editor.session.insert_layer().unwrap();
             window.run();
             let found = moves_by(&before, &places(&window), |name, was, now| {
                 if layer_row(name) {

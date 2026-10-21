@@ -3,8 +3,10 @@ use std::fmt;
 mod timeline;
 pub use timeline::TimelineEdit;
 
+use crate::cells::over_the_limit;
 use crate::{
-    Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette,
+    Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
+    Palette, check_cells,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -46,6 +48,13 @@ pub enum DocError {
     NoFrame,
     /// The number of cels is not layers times frames.
     CelCount,
+    /// Layers × frames × columns × rows is over the limit.
+    TooManyCells {
+        /// What the drawing would hold, `u64::MAX` when the product overflows.
+        cells: u64,
+        /// The most cells a drawing may hold here.
+        limit: u64,
+    },
     /// A cel does not have the canvas size.
     CelSize,
     /// A cell refers to a glyph the font does not have.
@@ -63,6 +72,9 @@ impl fmt::Display for DocError {
             Self::NoLayer => write!(f, "a document needs at least one layer"),
             Self::NoFrame => write!(f, "a document needs at least one frame"),
             Self::CelCount => write!(f, "expected one cel per layer and frame"),
+            Self::TooManyCells { cells, limit } => {
+                write!(f, "too many cells: {}", over_the_limit(*cells, *limit))
+            }
             Self::CelSize => write!(f, "a cel does not match the canvas size"),
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
@@ -158,7 +170,29 @@ impl Document {
 
     /// Builds a document from its parts, or returns the first problem `validate` finds.
     pub fn from_parts(parts: DocumentParts) -> Result<Self, DocError> {
-        let doc = Self {
+        let doc = Self::assemble(parts);
+        doc.validate()?;
+        Ok(doc)
+    }
+
+    /// For a reader that checked every cell against the font and the palette while it built the
+    /// grids: checks everything else (sizes, counts, tags, the cell budget).
+    ///
+    /// WHY: `from_parts` walks every cell again, which a drawing of tens of millions of cells
+    /// pays for in one block, long after the reader paid for each cell as it came. A cell the
+    /// reader did not check is the caller's mistake, and loud in development.
+    pub fn from_checked_cells(parts: DocumentParts) -> Result<Self, DocError> {
+        let doc = Self::assemble(parts);
+        doc.validate_structure()?;
+        debug_assert!(
+            doc.validate().is_ok(),
+            "a reader of checked cells handed over a cell the font or the palette lacks"
+        );
+        Ok(doc)
+    }
+
+    fn assemble(parts: DocumentParts) -> Self {
+        Self {
             cols: parts.cols,
             rows: parts.rows,
             palette: parts.palette,
@@ -168,9 +202,7 @@ impl Document {
             frames: parts.frames,
             cels: parts.cels,
             tags: parts.tags,
-        };
-        doc.validate()?;
-        Ok(doc)
+        }
     }
 
     /// Canvas width, in cells.
@@ -246,8 +278,10 @@ impl Document {
     }
 
     fn cel_index(&self, layer: usize, frame: usize) -> Option<usize> {
-        (layer < self.layers.len() && frame < self.frames.len())
-            .then(|| frame * self.layers.len() + layer)
+        if layer >= self.layers.len() || frame >= self.frames.len() {
+            return None;
+        }
+        frame.checked_mul(self.layers.len())?.checked_add(layer)
     }
 
     /// Adds an empty layer on top and returns its index.
@@ -271,6 +305,7 @@ impl Document {
     }
 
     /// Appends an empty frame and returns its index.
+    #[cfg(any(test, feature = "testing"))]
     pub fn add_frame(&mut self, duration_ms: u32) -> usize {
         for _ in 0..self.layers.len() {
             self.cels.push(Grid::new(self.cols, self.rows));
@@ -360,6 +395,13 @@ impl Document {
 
     /// Checks every structural invariant and every glyph and color reference.
     pub fn validate(&self) -> Result<(), DocError> {
+        self.validate_structure()?;
+        self.validate_references()
+    }
+
+    /// Everything `validate` checks but what the cells hold: the canvas, the counts, the cell
+    /// budget, the size of each cel, the tags. Costs a step per cel, not per cell.
+    fn validate_structure(&self) -> Result<(), DocError> {
         let valid = 1..=MAX_CANVAS;
         if !valid.contains(&self.cols) || !valid.contains(&self.rows) {
             return Err(DocError::BadCanvasSize);
@@ -370,32 +412,50 @@ impl Document {
         if self.frames.is_empty() {
             return Err(DocError::NoFrame);
         }
-        if self.cels.len() != self.layers.len() * self.frames.len() {
+        // The product of two lengths can wrap on a 32-bit target: checked, so that it never
+        // matches a short list of cels by accident.
+        let expected = self.layers.len().checked_mul(self.frames.len());
+        if expected != Some(self.cels.len()) {
             return Err(DocError::CelCount);
         }
-        for grid in &self.cels {
-            if grid.cols() != self.cols || grid.rows() != self.rows {
-                return Err(DocError::CelSize);
-            }
-            for cell in grid.cells() {
-                if let Some(ink) = cell.ink {
-                    if !self.font.contains(ink.glyph) {
-                        return Err(DocError::UnknownGlyph(ink.glyph));
-                    }
-                    if !self.palette.contains(ink.fg) {
-                        return Err(DocError::UnknownColor(ink.fg));
-                    }
-                }
-                if let Some(bg) = cell.bg
-                    && !self.palette.contains(bg)
-                {
-                    return Err(DocError::UnknownColor(bg));
-                }
-            }
+        // Before any walk over the cells: a drawing too large to hold is refused unread.
+        check_cells(
+            self.layers.len(),
+            self.frames.len(),
+            self.cols,
+            self.rows,
+            MAX_CELLS,
+        )?;
+        if self
+            .cels
+            .iter()
+            .any(|grid| grid.cols() != self.cols || grid.rows() != self.rows)
+        {
+            return Err(DocError::CelSize);
         }
         for (index, tag) in self.tags.iter().enumerate() {
             if tag.from > tag.to || tag.to >= self.frames.len() {
                 return Err(DocError::BadTag(index));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every glyph and color a cell refers to must exist: the walk over every cell.
+    fn validate_references(&self) -> Result<(), DocError> {
+        for cell in self.cels.iter().flat_map(Grid::cells) {
+            if let Some(ink) = cell.ink {
+                if !self.font.contains(ink.glyph) {
+                    return Err(DocError::UnknownGlyph(ink.glyph));
+                }
+                if !self.palette.contains(ink.fg) {
+                    return Err(DocError::UnknownColor(ink.fg));
+                }
+            }
+            if let Some(bg) = cell.bg
+                && !self.palette.contains(bg)
+            {
+                return Err(DocError::UnknownColor(bg));
             }
         }
         Ok(())
@@ -656,11 +716,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn from_parts_refuses_each_broken_structure() {
-        assert!(Document::from_parts(parts()).is_ok());
-        type Breakage = fn(&mut DocumentParts);
-        let cases: [(Breakage, DocError); 7] = [
+    type Breakage = fn(&mut DocumentParts);
+
+    /// Each way the structure of the parts can be broken, and the error it is.
+    fn broken_structures() -> [(Breakage, DocError); 8] {
+        [
             (|p| p.cols = 0, DocError::BadCanvasSize),
             (|p| p.rows = MAX_CANVAS + 1, DocError::BadCanvasSize),
             (|p| p.layers.clear(), DocError::NoLayer),
@@ -668,8 +728,23 @@ mod tests {
             (|p| p.cels.push(Grid::new(2, 1)), DocError::CelCount),
             (|p| p.cels.clear(), DocError::CelCount),
             (|p| p.cels[0] = Grid::new(1, 1), DocError::CelSize),
-        ];
-        for (index, (break_it, expected)) in cases.into_iter().enumerate() {
+            (
+                |p| {
+                    p.tags.push(Tag {
+                        name: "late".into(),
+                        from: 0,
+                        to: 1,
+                    })
+                },
+                DocError::BadTag(0),
+            ),
+        ]
+    }
+
+    #[test]
+    fn from_parts_refuses_each_broken_structure() {
+        assert!(Document::from_parts(parts()).is_ok());
+        for (index, (break_it, expected)) in broken_structures().into_iter().enumerate() {
             let mut broken = parts();
             break_it(&mut broken);
             assert_eq!(
@@ -678,6 +753,92 @@ mod tests {
                 "case {index}"
             );
         }
+    }
+
+    /// 48 frames of a 1024 by 1024 grid held once: 50,331,648 cells, over every budget.
+    fn over_the_budget(cell: Cell) -> DocumentParts {
+        let mut shared = Grid::new(MAX_CANVAS, MAX_CANVAS);
+        shared.set(0, 0, cell);
+        let mut huge = parts();
+        huge.cols = MAX_CANVAS;
+        huge.rows = MAX_CANVAS;
+        huge.frames = vec![Frame { duration_ms: 100 }; 48];
+        huge.cels = vec![shared; 48];
+        huge
+    }
+
+    const OVER_THE_BUDGET: DocError = DocError::TooManyCells {
+        cells: 50_331_648,
+        limit: MAX_CELLS,
+    };
+
+    #[test]
+    fn from_checked_cells_refuses_each_broken_structure() {
+        assert_eq!(
+            Document::from_checked_cells(parts()),
+            Document::from_parts(parts())
+        );
+        for (index, (break_it, expected)) in broken_structures().into_iter().enumerate() {
+            let mut broken = parts();
+            break_it(&mut broken);
+            assert_eq!(
+                Document::from_checked_cells(broken).unwrap_err(),
+                expected,
+                "case {index}"
+            );
+        }
+        // The budget is a structure check too: the reader's cells being right does not make a
+        // drawing too large to hold any smaller.
+        assert_eq!(
+            Document::from_checked_cells(over_the_budget(Cell::EMPTY)).unwrap_err(),
+            OVER_THE_BUDGET
+        );
+    }
+
+    // Proves two things at once. The structure is right and only a cell is stray, so a
+    // `from_checked_cells` that walked the cells itself would return `Err(UnknownGlyph)` and
+    // this test would fail for want of a panic; and a debug build still checks the reader's
+    // promise, by the assertion at the end of `from_checked_cells`.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "a reader of checked cells")]
+    fn from_checked_cells_is_loud_in_development_about_a_cell_nobody_checked() {
+        let mut stray = parts();
+        stray.cels[0].set(
+            0,
+            0,
+            Cell {
+                ink: ink(9),
+                bg: None,
+            },
+        );
+        let _ = Document::from_checked_cells(stray);
+    }
+
+    #[test]
+    fn validate_refuses_a_document_over_the_budget_before_reading_its_cells() {
+        // Its first cell names a glyph the font lacks, so only a budget checked before the walk
+        // over the cells can be the answer.
+        let huge = over_the_budget(Cell {
+            ink: ink(9),
+            bg: None,
+        });
+        assert_eq!(Document::from_parts(huge).unwrap_err(), OVER_THE_BUDGET);
+    }
+
+    #[test]
+    fn a_wrong_number_of_cels_is_reported_before_the_budget() {
+        // 70,000 layers and frames promise more cells than any budget allows, but a single cel
+        // is there: the missing cels are the first thing wrong.
+        let mut broken = parts();
+        broken.layers = vec![broken.layers[0].clone(); 70_000];
+        broken.frames = vec![Frame { duration_ms: 100 }; 70_000];
+        broken.cols = MAX_CANVAS;
+        broken.rows = MAX_CANVAS;
+        assert_eq!(
+            Document::from_parts(broken).unwrap_err(),
+            DocError::CelCount
+        );
     }
 
     #[test]
@@ -694,6 +855,14 @@ mod tests {
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
             (DocError::BadTag(2), "tag 2 does not fit the frames"),
+            (
+                DocError::TooManyCells {
+                    cells: 52_428_800,
+                    limit: 50_000_000,
+                },
+                "too many cells: 52,428,800 is over the limit of 50,000,000 \
+                 (layers × frames × width × height)",
+            ),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);

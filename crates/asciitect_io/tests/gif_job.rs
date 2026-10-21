@@ -4,9 +4,9 @@ mod support;
 
 use std::sync::Arc;
 
-use asciitect_core::{Document, Font};
+use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
 use asciitect_io::{GifJob, GifOptions, Job, Progress, Step, advance, export_gif};
-use support::{animated, fnv1a, gif_cases};
+use support::{Lcg, animated, fnv1a, gif_cases};
 
 /// A case name with the length and hash of its file, or the message of its error.
 type Pinned = (&'static str, Result<(usize, u64), &'static str>);
@@ -28,6 +28,83 @@ const PINNED: [Pinned; 7] = [
         Err("GIF: too many colors for exact export: at most 256 colors per image"),
     ),
 ];
+
+/// An animation of 64 x 32 cells of one pixel in which each image differs from the one before
+/// by a block of cells, `(x, y, width, height)`: one cell, a few, exactly half of the image, a
+/// little over half, all of it, and a few again. With `clear`, an image holds only its block and
+/// is transparent elsewhere, so the block is also the area an image draws.
+fn block_changes(clear: bool) -> Document {
+    const BLOCKS: [(i32, i32, i32, i32); 6] = [
+        (10, 5, 1, 1),
+        (20, 10, 8, 4),
+        (0, 0, 32, 32),
+        (0, 0, 43, 32),
+        (0, 0, 64, 32),
+        (30, 8, 2, 2),
+    ];
+    const COLORS: u32 = 8;
+    let mut doc = Document::new(64, 32, Font::new(1, 1).unwrap()).unwrap();
+    doc.palette = Palette::from_colors(
+        (0..COLORS as u8)
+            .map(|n| Rgb::new(n * 30, 255 - n * 20, n * n * 3))
+            .collect(),
+    );
+    let mut rng = Lcg(7);
+    // The color of each cell; every cell of a block takes another color than it had, so the
+    // block is exactly the area that changes.
+    let mut grid: Vec<Option<u32>> = (0..64 * 32)
+        .map(|_| (!clear).then(|| rng.below(COLORS)))
+        .collect();
+    for frame in 0..=BLOCKS.len() {
+        if frame > 0 {
+            doc.add_frame(100);
+            let (left, top, width, height) = BLOCKS[frame - 1];
+            if clear {
+                grid.iter_mut().for_each(|color| *color = None);
+            }
+            for y in top..top + height {
+                for x in left..left + width {
+                    let slot = &mut grid[(y * 64 + x) as usize];
+                    *slot = Some(match *slot {
+                        Some(old) => (old + 1 + rng.below(COLORS - 1)) % COLORS,
+                        None => rng.below(COLORS),
+                    });
+                }
+            }
+        } else if clear {
+            grid[20 * 64 + 40] = Some(rng.below(COLORS));
+        }
+        for (index, color) in grid.iter().enumerate() {
+            let (x, y) = ((index % 64) as i32, (index / 64) as i32);
+            let bg = color.map(ColorId);
+            doc.cel_mut(0, frame)
+                .unwrap()
+                .set(x, y, Cell { ink: None, bg });
+        }
+    }
+    doc
+}
+
+/// Length and FNV-1a of the files `block_changes` gives, opaque then transparent, read off the
+/// export when it still encoded the whole image beside every changed area, however small.
+/// Skipping that second encoding for a small area must leave these files as they are.
+const PINNED_BLOCKS: [(usize, u64); 2] = [(8_050, 0xa48c61c381cc3c71), (5_665, 0x7bdbe3602bfee802)];
+
+#[test]
+fn images_changing_a_block_make_the_files_they_always_made() {
+    let options = GifOptions {
+        scale: 2,
+        looping: true,
+    };
+    for (clear, (len, hash)) in [false, true].into_iter().zip(PINNED_BLOCKS) {
+        let done = export_gif(&block_changes(clear), options).unwrap();
+        assert_eq!(
+            (done.bytes.len(), fnv1a(&done.bytes)),
+            (len, hash),
+            "clear: {clear}"
+        );
+    }
+}
 
 /// Runs a job to its end with `budget` units per call; returns the bytes and the call count.
 fn run(doc: &Document, options: GifOptions, budget: u64) -> (Result<Vec<u8>, String>, usize) {

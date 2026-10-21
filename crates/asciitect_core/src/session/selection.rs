@@ -617,3 +617,168 @@ impl Session {
         self.commit_floating();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! One pair of fonts goes through both ways of matching the glyphs of one font to those of
+    //! another: replacing the document's font (`Session::use_font`) and pasting cells copied
+    //! under another font (`Clip::remap_font`). These tests pin both rules as they stand. Font
+    //! replacement matches a named glyph by its character alone and an anonymous one by its
+    //! drawing, one for one, taking the last of identical glyphs; a paste matches by character and
+    //! drawing and takes the first. That anonymous glyphs match one for one is documented intent
+    //! (`use_font`'s doc comment). Whether taking the last is intended is an open question: it may
+    //! only be how `Vec::pop` behaves.
+    use super::*;
+
+    /// A 2x2 drawing from four bits, row by row, the first pixel being the highest bit.
+    fn small(bits: u8) -> Vec<bool> {
+        (0..4).map(|i| (bits >> (3 - i)) & 1 == 1).collect()
+    }
+
+    /// A 4x4 drawing from sixteen bits, row by row, the first pixel being the highest bit.
+    fn large(bits: u16) -> Vec<bool> {
+        (0..16).map(|i| (bits >> (15 - i)) & 1 == 1).collect()
+    }
+
+    /// What `small(bits)` becomes in 4x4 cells: every pixel grows into a 2x2 block.
+    fn doubled(bits: u8) -> Vec<bool> {
+        let small = small(bits);
+        (0..16).map(|i| small[(i / 8) * 2 + (i % 4) / 2]).collect()
+    }
+
+    /// The font the glyphs come from: three named glyphs and six drawing symbols, 2x2 pixels.
+    fn source_font() -> Font {
+        let mut font = Font::new(2, 2).unwrap();
+        for (id, ch, bits) in [
+            (7, Some('A'), 0b1001),
+            (8, Some('B'), 0b1100),
+            (9, Some('D'), 0b0110),
+            (90, None, 0b0100),
+            (91, None, 0b0010),
+            (92, None, 0b0001),
+            (93, None, 0b0001),
+            (94, None, 0b1000),
+            (95, None, 0b0010),
+        ] {
+            font.insert(GlyphId(id), ch, small(bits)).unwrap();
+        }
+        font
+    }
+
+    /// The font they go to, 4x4 pixels.
+    fn target_font() -> Font {
+        let mut font = Font::new(4, 4).unwrap();
+        for (id, ch, bits) in [
+            // An 'A' drawn otherwise than the source's.
+            (3, Some('A'), large(0xFFFF)),
+            // A 'B' drawn as the source's, once resampled.
+            (8, Some('B'), doubled(0b1100)),
+            // A drawing symbol that is the source's 90 once resampled.
+            (5, None, doubled(0b0100)),
+            // The id of the source's 91, another drawing.
+            (91, None, large(0x0F0F)),
+            // A character the source does not have.
+            (6, Some('C'), large(0x1248)),
+            // The only drawing that the source's twins 92 and 93 resemble.
+            (40, None, doubled(0b0001)),
+            // Two drawing symbols alike, the source's 94 once resampled, another between them.
+            (20, None, doubled(0b1000)),
+            (22, None, large(0x6996)),
+            (21, None, doubled(0b1000)),
+        ] {
+            font.insert(GlyphId(id), ch, bits).unwrap();
+        }
+        font
+    }
+
+    type Entry = (u32, Option<char>, String);
+
+    /// A glyph as one line, its pixels shown as `#` and `.`, so that a failure can be read.
+    fn entry(id: u32, ch: Option<char>, bits: Vec<bool>) -> Entry {
+        (
+            id,
+            ch,
+            bits.iter().map(|&on| if on { '#' } else { '.' }).collect(),
+        )
+    }
+
+    fn sheet(font: &Font) -> Vec<Entry> {
+        font.glyphs()
+            .iter()
+            .map(|glyph| entry(glyph.id().0, glyph.ch(), glyph.bits().to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn replacing_the_font_matches_a_character_by_itself_and_a_symbol_by_its_drawing_once() {
+        let mut s = Session::new(Document::new(1, 1, source_font()).unwrap());
+        s.use_font(target_font()).unwrap();
+        let mut expected = vec![
+            // Named glyphs keep their ids and take the target's drawing of their character, even
+            // when it differs ('A'); without that character, they are resampled ('D').
+            entry(7, Some('A'), large(0xFFFF)),
+            entry(8, Some('B'), doubled(0b1100)),
+            entry(9, Some('D'), doubled(0b0110)),
+            // Symbols keep their ids and are resampled: a match in the target is used up, so the
+            // twin 93 finds nothing left of 40, and 95 finds nothing like 91.
+            entry(90, None, doubled(0b0100)),
+            entry(91, None, doubled(0b0010)),
+            entry(92, None, doubled(0b0001)),
+            entry(93, None, doubled(0b0001)),
+            entry(94, None, doubled(0b1000)),
+            entry(95, None, doubled(0b0010)),
+        ];
+        // The target glyphs nothing used join in sheet order. 20 and 21 draw alike and 94 uses
+        // one up: the last, 21, so that 20 is the one that joins.
+        expected.extend([
+            entry(96, None, large(0x0F0F)),
+            entry(97, Some('C'), large(0x1248)),
+            entry(98, None, doubled(0b1000)),
+            entry(99, None, large(0x6996)),
+        ]);
+        assert_eq!(sheet(&s.doc().font), expected);
+    }
+
+    #[test]
+    fn pasting_matches_a_glyph_by_its_character_and_drawing_and_reuses_the_first() {
+        let mut s = Session::new(Document::new(9, 1, target_font()).unwrap());
+        let source = source_font();
+        let ids = [7, 8, 9, 90, 91, 92, 93, 94, 95];
+        s.clipboard = Some(Clip {
+            w: ids.len() as u32,
+            h: 1,
+            cells: ids
+                .iter()
+                .map(|&id| Cell {
+                    ink: Some(Ink {
+                        glyph: GlyphId(id),
+                        fg: ColorId(0),
+                    }),
+                    bg: None,
+                })
+                .collect(),
+            font: source,
+        });
+        s.paste(0, 0);
+        let pasted: Vec<u32> = (0..ids.len() as i32)
+            .map(|x| s.selection_preview_at(x, 0).unwrap().ink.unwrap().glyph.0)
+            .collect();
+        // 'A' and 'D' are drawn as no glyph of the target is, and 91 shares neither the drawing
+        // of the target's 91 nor of any other: each joins, 95 sharing what 91 brought. 'B' is the
+        // target's 8 and 90 its 5. The twins 92 and 93 both take 40, and 94 the first of 20 and
+        // 21.
+        assert_eq!(pasted, [92, 8, 93, 5, 94, 40, 40, 20, 94]);
+        let mut expected = sheet(&target_font());
+        expected.extend([
+            entry(92, Some('A'), doubled(0b1001)),
+            entry(93, Some('D'), doubled(0b0110)),
+            entry(94, None, doubled(0b0010)),
+        ]);
+        assert_eq!(sheet(s.selection_preview_font()), expected);
+        assert_eq!(
+            sheet(&s.doc().font),
+            sheet(&target_font()),
+            "the document waits for the paste to be confirmed"
+        );
+    }
+}

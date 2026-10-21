@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::op::glyph_dirty;
 use crate::{Dirty, Font, FontError, GlyphId, Op, line_cells};
 
 use super::{Gesture, Session, clamp};
@@ -10,6 +11,10 @@ pub(super) struct GlyphStroke {
     id: GlyphId,
     last: (i32, i32),
     ink: bool,
+    /// The cells that show the glyph, priced once when the stroke begins. No edit can change a
+    /// cell during a stroke: a pointer press and every other editing call end it first
+    /// (`finish_glyph_stroke`, `begin_gesture`), and a committed edit does too (`one_step`).
+    footprint: Dirty,
 }
 
 /// Fonts being tried on the drawing: the drawing shows the last one, the history does not
@@ -62,12 +67,14 @@ impl Session {
         }
         self.finish_palette_edit();
         self.cancel_pointer_gesture();
+        let footprint = glyph_dirty(&self.doc, id);
         self.begin_gesture(Gesture::Glyph(GlyphStroke {
             id,
             last: (x, y),
             ink,
+            footprint,
         }));
-        self.paint_glyph_segment(id, (x, y), (x, y), ink);
+        self.paint_glyph_segment(id, &footprint, (x, y), (x, y), ink);
         true
     }
 
@@ -77,9 +84,9 @@ impl Session {
         let Some(Gesture::Glyph(stroke)) = &mut self.gesture else {
             return;
         };
-        let (id, ink) = (stroke.id, stroke.ink);
+        let (id, ink, footprint) = (stroke.id, stroke.ink, stroke.footprint);
         let previous = std::mem::replace(&mut stroke.last, point);
-        self.paint_glyph_segment(id, previous, point, ink);
+        self.paint_glyph_segment(id, &footprint, previous, point, ink);
     }
 
     /// Closes the undo step of the glyph stroke; its pixels already belong to committed
@@ -255,15 +262,28 @@ impl Session {
             && (y as u32) < self.doc.font.cell_h()
     }
 
-    fn paint_glyph_segment(&mut self, id: GlyphId, from: (i32, i32), to: (i32, i32), ink: bool) {
+    fn paint_glyph_segment(
+        &mut self,
+        id: GlyphId,
+        footprint: &Dirty,
+        from: (i32, i32),
+        to: (i32, i32),
+        ink: bool,
+    ) {
         let changes = line_cells(from, to)
             .into_iter()
             .filter(|&(x, y)| {
                 self.glyph_pixel_inside(x, y) && self.doc.font.pixel(id, x as u32, y as u32) != ink
             })
             .map(|(x, y)| (y as u32 * self.doc.font.cell_w() + x as u32, ink))
-            .collect();
-        self.record(Op::SetGlyphPixels { id, changes });
+            .collect::<Vec<_>>();
+        // A segment over pixels already as they should be changes nothing: it is not boxed.
+        let footprint = (!changes.is_empty()).then(|| Box::new(*footprint));
+        self.record(Op::SetGlyphPixels {
+            id,
+            changes,
+            footprint,
+        });
     }
 }
 
@@ -320,6 +340,38 @@ mod tests {
         s.redo();
         assert_eq!(s.doc(), &edited);
         assert_eq!(s.state_id(), edited_id);
+    }
+
+    #[test]
+    fn a_glyph_stroke_prices_its_footprint_once_at_its_start() {
+        let mut s = session();
+        let shows = Cell {
+            ink: Some(Ink {
+                glyph: A,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        s.doc.cel_mut(0, 0).unwrap().set(0, 0, shows);
+        s.take_dirty();
+        s.begin_glyph_stroke(A, 0, 0, true);
+        let at_the_start = s.take_dirty();
+        assert_eq!(
+            at_the_start,
+            Dirty::Cells(CellRect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1
+            })
+        );
+        // No edit can change a cell during a stroke, since a pointer press or any other edit ends
+        // the stroke first.
+        // Changing one behind its back shows that a segment does not look at the cells again.
+        s.doc.cel_mut(0, 0).unwrap().set(2, 1, shows);
+        s.drag_glyph_stroke(3, 0);
+        assert!(s.doc().font.pixel(A, 3, 0));
+        assert_eq!(s.take_dirty(), at_the_start);
     }
 
     #[test]

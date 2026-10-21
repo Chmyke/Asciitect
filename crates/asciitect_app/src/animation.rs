@@ -158,11 +158,11 @@ impl AnimationPanel {
             ui.set_row_height(row);
             if ui.button("Add frame").clicked() {
                 self.playback.stop();
-                editor.session.insert_frame(false);
+                editor.session.insert_frame(false).ok();
             }
             if ui.button("Duplicate frame").clicked() {
                 self.playback.stop();
-                editor.session.insert_frame(true);
+                editor.session.insert_frame(true).ok();
             }
             if ui
                 .add_enabled(
@@ -195,7 +195,7 @@ impl AnimationPanel {
             ui.set_row_height(row);
             if ui.button("Add layer").clicked() {
                 self.playback.stop();
-                editor.session.insert_layer();
+                editor.session.insert_layer().ok();
                 self.rename = None;
             }
             let layer = editor.session.layer();

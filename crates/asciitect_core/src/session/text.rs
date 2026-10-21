@@ -19,12 +19,17 @@ impl Session {
     }
 
     /// Writes the glyph standing for `ch` at the cursor, through the mask, and advances.
-    /// Characters the font does not have are skipped.
+    /// Characters the font does not have are skipped. On a locked layer nothing is written and
+    /// the cursor stays where it is: the refusal is noted, see `refused()`.
     pub fn type_char(&mut self, ch: char) {
         let Some(cursor) = self.text_cursor else {
             return;
         };
         self.erase_refused = None;
+        if self.locked() {
+            self.refuse(Refused::LayerLocked);
+            return;
+        }
         let Some(glyph) = self.doc.font.by_char(ch) else {
             return;
         };
@@ -45,13 +50,20 @@ impl Session {
         }
     }
 
-    /// Moves the cursor back one column and erases the cell there as the eraser would, unless the
-    /// layer is locked; does nothing in the first column.
+    /// Moves the cursor back one column and erases the cell there as the eraser would; does
+    /// nothing in the first column. On a locked layer the cursor stays where it is and the
+    /// refusal is noted, see `refused()`.
     pub fn text_backspace(&mut self) {
         let Some(cursor) = self.text_cursor else {
             return;
         };
         if cursor.x <= 0 {
+            return;
+        }
+        if self.locked() {
+            // Returns before `note_erase_refusal`, so the lock is the one reason given, not also a
+            // mask that would erase nothing.
+            self.refuse(Refused::LayerLocked);
             return;
         }
         let cursor = TextCursor {
@@ -63,9 +75,14 @@ impl Session {
         self.text_cursor = Some(cursor);
     }
 
-    /// Pastes text as one edit. CRLF is one newline; unavailable characters are skipped.
+    /// Pastes text as one edit. CRLF is one newline; unavailable characters are skipped. On a
+    /// locked layer nothing happens but the refusal being noted, see `refused()`.
     pub fn paste_text(&mut self, text: &str) {
-        if !self.accepts_text() || self.locked() {
+        if !self.accepts_text() {
+            return;
+        }
+        if self.locked() {
+            self.refuse(Refused::LayerLocked);
             return;
         }
         self.finish_glyph_stroke();

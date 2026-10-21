@@ -156,7 +156,7 @@ impl<'a> Components<'a> {
 
 /// The table ttf-parser's `Face` keeps for `tag`: the last record with that tag wins, and one
 /// whose end overflows is skipped.
-fn table<'a>(face: &Face<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
+pub(super) fn table<'a>(face: &Face<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
     let raw = face.raw_face();
     let mut found = None;
     for record in raw.table_records {
@@ -175,123 +175,8 @@ fn table<'a>(face: &Face<'a>, tag: &[u8; 4]) -> Option<&'a [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import_font::test_fonts::{cff_font, font, font_listed, number, word};
     use crate::{ImportError, ImportOptions, import_ttf};
-
-    fn word(out: &mut Vec<u8>, value: u16) {
-        out.extend_from_slice(&value.to_be_bytes());
-    }
-
-    fn long(out: &mut Vec<u8>, value: u32) {
-        out.extend_from_slice(&value.to_be_bytes());
-    }
-
-    /// A TrueType font of `glyphs` (glyph 0 is the missing one) where each `(character,
-    /// glyph)` pair is mapped one to one.
-    fn font(glyphs: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> {
-        font_listed(glyphs, map, false)
-    }
-
-    /// The same font, its table directory sorted by tag or, when `reversed`, not.
-    fn font_listed(glyphs: &[Vec<u8>], map: &[(char, u16)], reversed: bool) -> Vec<u8> {
-        let (mut glyf, mut loca) = (Vec::new(), Vec::new());
-        for glyph in glyphs {
-            long(&mut loca, glyf.len() as u32);
-            glyf.extend_from_slice(glyph);
-            glyf.resize(glyf.len().next_multiple_of(4), 0);
-        }
-        long(&mut loca, glyf.len() as u32);
-        let outlines = vec![(*b"glyf", glyf), (*b"loca", loca)];
-        sfnt(0x0001_0000, glyphs.len() as u16, map, outlines, reversed)
-    }
-
-    /// A font of `count` glyphs drawn by the `outlines` tables, with the tables every font has.
-    fn sfnt(
-        version: u32,
-        count: u16,
-        map: &[(char, u16)],
-        outlines: Vec<([u8; 4], Vec<u8>)>,
-        reversed: bool,
-    ) -> Vec<u8> {
-        let mut head = Vec::new();
-        for value in [0x0001_0000, 0x0001_0000, 0, 0x5F0F_3CF5] {
-            long(&mut head, value);
-        }
-        word(&mut head, 0);
-        word(&mut head, 1000); // units per em
-        head.extend_from_slice(&[0; 24]);
-        for value in [0, 8, 2, 1, 0] {
-            word(&mut head, value); // ... long offsets in `loca`
-        }
-        let mut hhea = Vec::new();
-        long(&mut hhea, 0x0001_0000);
-        word(&mut hhea, 800);
-        word(&mut hhea, (-200i16) as u16);
-        hhea.extend_from_slice(&[0; 26]);
-        word(&mut hhea, count);
-        let mut maxp = Vec::new();
-        long(&mut maxp, 0x0000_5000);
-        word(&mut maxp, count);
-        let mut hmtx = Vec::new();
-        for _ in 0..count {
-            word(&mut hmtx, 500);
-            word(&mut hmtx, 0);
-        }
-        // A format 12 character map, one group per run of characters mapped to consecutive
-        // glyphs.
-        let mut groups: Vec<[u32; 3]> = Vec::new();
-        for &(ch, glyph) in map {
-            let (ch, glyph) = (ch as u32, u32::from(glyph));
-            match groups.last_mut() {
-                Some([first, last, start]) if *last + 1 == ch && *start + ch - *first == glyph => {
-                    *last = ch;
-                }
-                _ => groups.push([ch, ch, glyph]),
-            }
-        }
-        let mut cmap = Vec::new();
-        for value in [0, 1, 3, 10] {
-            word(&mut cmap, value);
-        }
-        long(&mut cmap, 12);
-        word(&mut cmap, 12);
-        word(&mut cmap, 0);
-        long(&mut cmap, 16 + 12 * groups.len() as u32);
-        long(&mut cmap, 0);
-        long(&mut cmap, groups.len() as u32);
-        for group in groups {
-            for value in group {
-                long(&mut cmap, value);
-            }
-        }
-        let mut tables = vec![
-            (*b"cmap", cmap),
-            (*b"head", head),
-            (*b"hhea", hhea),
-            (*b"hmtx", hmtx),
-            (*b"maxp", maxp),
-        ];
-        tables.extend(outlines);
-        tables.sort_by_key(|(tag, _)| *tag);
-        if reversed {
-            tables.reverse();
-        }
-        let mut out = Vec::new();
-        long(&mut out, version);
-        for value in [tables.len() as u16, 0, 0, 0] {
-            word(&mut out, value);
-        }
-        let mut body = Vec::new();
-        for (tag, data) in &tables {
-            out.extend_from_slice(tag);
-            long(&mut out, 0);
-            long(&mut out, (12 + 16 * tables.len() + body.len()) as u32);
-            long(&mut out, data.len() as u32);
-            body.extend_from_slice(data);
-            body.resize(body.len().next_multiple_of(4), 0);
-        }
-        out.extend(body);
-        out
-    }
 
     /// A triangle.
     fn drawn() -> Vec<u8> {
@@ -622,58 +507,6 @@ mod tests {
             ..options()
         };
         assert_eq!(import_ttf(&bytes, options), Err(ImportError::ResourceLimit));
-    }
-
-    /// A number in a CFF charstring, from -1131 to 1131.
-    fn number(out: &mut Vec<u8>, value: i32) {
-        match value {
-            -107..=107 => out.push((value + 139) as u8),
-            108..=1131 => {
-                out.extend_from_slice(&[((value - 108) / 256 + 247) as u8, (value - 108) as u8])
-            }
-            _ => out.extend_from_slice(&[((-value - 108) / 256 + 251) as u8, (-value - 108) as u8]),
-        }
-    }
-
-    /// An OpenType font whose CFF outlines are `charstrings`, glyph 0 first.
-    fn cff_font(charstrings: &[Vec<u8>], map: &[(char, u16)]) -> Vec<u8> {
-        let index = |items: &[Vec<u8>]| {
-            let mut out = Vec::new();
-            word(&mut out, items.len() as u16);
-            if items.is_empty() {
-                return out;
-            }
-            out.push(1); // one-byte offsets
-            let mut offset = 1;
-            out.push(offset);
-            for item in items {
-                offset += item.len() as u8;
-                out.push(offset);
-            }
-            for item in items {
-                out.extend_from_slice(item);
-            }
-            out
-        };
-        // Header, no names, a top DICT that only locates the charstrings, no strings, no
-        // global subroutines: the charstrings start 17 bytes in.
-        let mut cff = vec![1, 0, 4, 1];
-        cff.extend(index(&[]));
-        let mut top = Vec::new();
-        number(&mut top, 17);
-        top.push(17); // CharStrings
-        cff.extend(index(&[top]));
-        cff.extend(index(&[]));
-        cff.extend(index(&[]));
-        assert_eq!(cff.len(), 17);
-        cff.extend(index(charstrings));
-        sfnt(
-            u32::from_be_bytes(*b"OTTO"),
-            charstrings.len() as u16,
-            map,
-            vec![(*b"CFF ", cff)],
-            false,
-        )
     }
 
     #[test]

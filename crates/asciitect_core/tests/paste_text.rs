@@ -252,7 +252,7 @@ fn the_nothing_notice_ends_with_the_next_gesture_whatever_it_is() {
     assert_eq!(s.paste_notice(), None, "redo");
 
     s.paste_system_text("é", 0, 0);
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     assert_eq!(s.paste_notice(), None, "a frame change");
 }
 

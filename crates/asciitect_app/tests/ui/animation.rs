@@ -311,3 +311,38 @@ fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
         .count();
     assert_eq!(notes, 0);
 }
+
+#[test]
+fn adding_a_frame_past_the_budget_says_so_in_the_status_bar() {
+    let mut w = window();
+    let (layers, frames, cols, rows) = {
+        let doc = w.state().editor.session.doc();
+        (
+            doc.layers().len(),
+            doc.frames().len(),
+            doc.cols(),
+            doc.rows(),
+        )
+    };
+    let cells = asciitect_core::cell_count(layers, frames, cols, rows);
+    let over = asciitect_core::cell_count(layers, frames + 1, cols, rows);
+    w.state_mut().editor.session.set_cell_budget(cells);
+    let refusal = format!(
+        "Too many cells: {over} is over the limit of {cells} (layers × frames × width × height)"
+    );
+    assert!(
+        w.query_by_label_contains("Too many cells").is_none(),
+        "nothing was refused yet"
+    );
+    press(&mut w, "Add frame");
+    assert_eq!(w.state().editor.session.doc().frames().len(), frames);
+    assert!(
+        w.query_by_label(&refusal).is_some(),
+        "the status bar says why the frame was not added"
+    );
+    click(&mut w, 1, 1);
+    assert!(
+        w.query_by_label_contains("Too many cells").is_none(),
+        "a stroke ends the notice"
+    );
+}

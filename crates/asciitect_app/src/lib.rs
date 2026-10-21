@@ -28,6 +28,7 @@ pub mod picker;
 pub mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod recovery;
+mod refusals;
 pub mod resize;
 pub mod shortcuts;
 #[cfg(not(target_arch = "wasm32"))]

@@ -243,6 +243,7 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
             ui.separator();
             ui.colored_label(theme::RED, notice);
         }
+        crate::refusals::show(ui, &editor.session);
     });
 }
 
