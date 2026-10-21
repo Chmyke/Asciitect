@@ -14,17 +14,20 @@
 //! The settings column is drawn by `Open::settings_column`, the shade column by
 //! `Open::shade_column`; the sources come from `source`.
 
+mod glyph_sheet;
 mod job;
 mod layout;
 mod preview;
+mod settings_panel;
 mod source;
 
 use std::sync::Arc;
 
 use asciitect_convert::{
-    Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Selection, Settings, Shade,
+    Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule, Selection, Settings, Shade,
     applied_layer, converted, new_layer, select,
 };
+use asciitect_core::Document;
 use asciitect_render::Image;
 use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Ui, Vec2};
 
@@ -36,6 +39,7 @@ use crate::work::Pilot;
 pub use job::EngineJob;
 use job::{Computer, Outcome, Work};
 use preview::Preview;
+use settings_panel::SettingsPanel;
 use source::Picture;
 pub use source::{PASTED_NAME, REFERENCE_NAME, WorkshopSource};
 
@@ -75,6 +79,8 @@ pub struct Tuning {
 /// selects again while the engine computes, and what its selection made.
 struct Shown {
     settings: Settings,
+    /// How hard the ranking shown was computed: quickly while a slider is held.
+    effort: Effort,
     ranked: Arc<Ranked>,
     colours: Arc<Colours>,
     selection: Selection,
@@ -103,6 +109,8 @@ struct Open {
     fit: bool,
     /// Whether a slider is held: the previews are then computed quickly.
     sliding: bool,
+    /// The settings column.
+    panel: SettingsPanel,
 }
 
 /// The workshop. `open` it on a source, `show` it every frame while `is_open`.
@@ -137,10 +145,16 @@ impl Workshop {
             }
             Err(message) => (Picture::default(), Err(message)),
         };
+        // Without an engine nothing is computed: Blocks is not said to be missing then.
+        let has_blocks = match &engine {
+            Ok(engine) => engine.has_blocks(),
+            Err(_) => true,
+        };
         let (computer, message) = match engine {
             Ok(engine) => (Some(Computer::new(engine, self.pilot, &self.alive)), None),
             Err(message) => (None, Some(message)),
         };
+        let panel = SettingsPanel::new(has_blocks, &tuning.recipe.settings);
         let mut open = Box::new(Open {
             picture,
             tuning,
@@ -153,6 +167,7 @@ impl Workshop {
             ground: crate::reference::ReferenceTexture::default(),
             fit: true,
             sliding: false,
+            panel,
         });
         open.ask_preview();
         self.state = Some(open);
@@ -170,7 +185,14 @@ impl Workshop {
     /// Gives the conversion `settings` and computes its preview again.
     pub fn set_settings(&mut self, settings: Settings) {
         if let Some(open) = &mut self.state {
-            open.tuning.recipe.settings = settings;
+            open.retune(settings);
+        }
+    }
+
+    /// Gives the conversion the replacement `rules` and computes its preview again.
+    pub fn set_rules(&mut self, rules: Vec<Rule>) {
+        if let Some(open) = &mut self.state {
+            open.tuning.recipe.rules = rules;
             open.ask_preview();
         }
     }
@@ -185,7 +207,9 @@ impl Workshop {
         let shown = layout::window(ctx, |ui, columns| {
             let middle = layout::middle(ui, columns);
             open.middle(ui, &middle, editor);
-            layout::column(ui, columns.left, |ui| open.settings_column(ui));
+            layout::column(ui, columns.left, |ui| {
+                open.settings_column(ui, editor.session.doc());
+            });
             let asked = layout::column(ui, columns.right, |ui| open.shade_column(ui));
             (columns, asked)
         });
@@ -244,6 +268,11 @@ impl Workshop {
         Some(self.state.as_ref()?.shown.as_ref()?.settings)
     }
 
+    /// How hard the result shown on the drawing was computed.
+    pub fn shown_effort(&self) -> Option<Effort> {
+        Some(self.state.as_ref()?.shown.as_ref()?.effort)
+    }
+
     /// How many cells share the shade picked by a click on the drawing.
     pub fn shade_cells(&self) -> Option<usize> {
         Some(self.state.as_ref()?.picked?.1)
@@ -277,6 +306,18 @@ enum Asked {
 }
 
 impl Open {
+    /// Gives the conversion `settings` and computes its preview again. The rules name colours
+    /// by their place: when the source of the colours or their count changes, they would name
+    /// others, and go.
+    fn retune(&mut self, settings: Settings) {
+        let recipe = &mut self.tuning.recipe;
+        if recipe.settings.colours != settings.colours {
+            recipe.rules.clear();
+        }
+        recipe.settings = settings;
+        self.ask_preview();
+    }
+
     /// Asks the engine for the preview of the tuning as it is now; the latest asked wins.
     fn ask_preview(&mut self) {
         let effort = if self.sliding {
@@ -314,6 +355,7 @@ impl Open {
             })) => {
                 self.shown = Some(Shown {
                     settings: plan.settings,
+                    effort: plan.effort,
                     selection: select(&ranked, &self.tuning.recipe.choices()),
                     ranked,
                     colours,
@@ -445,8 +487,10 @@ impl Open {
         self.picked = Some((shade, cells.len()));
     }
 
-    /// The left column: the title and what went wrong, then the settings.
-    fn settings_column(&mut self, ui: &mut Ui) {
+    /// The left column: the title and what went wrong, then the settings of `doc`'s
+    /// conversion. A change computes again, quickly while a slider is held and fully once it
+    /// is let go.
+    fn settings_column(&mut self, ui: &mut Ui, doc: &Document) {
         ui.heading(TITLE);
         let picture = &self.picture;
         let source = if picture.title.is_empty() {
@@ -466,6 +510,18 @@ impl Open {
             ui.put(rect, Label::new(message.as_str()).wrap());
         }
         ui.separator();
+        let colours = self.tuning.recipe.settings.colours;
+        let edited = egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| self.panel.show(ui, doc, &mut self.tuning))
+            .inner;
+        if self.tuning.recipe.settings.colours != colours {
+            self.tuning.recipe.rules.clear();
+        }
+        if edited.changed || (self.sliding && !edited.held) {
+            self.sliding = edited.changed && edited.held;
+            self.ask_preview();
+        }
     }
 
     /// The right column: the shade picked, then at the bottom what the result is, how far the

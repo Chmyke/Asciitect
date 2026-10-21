@@ -8,11 +8,12 @@ use asciitect_app::editor::Editor;
 use asciitect_app::frame::{self, Display, Update};
 use asciitect_app::view::View;
 use asciitect_app::work::Pilot;
-use asciitect_convert::{Settings, most_cells};
-use asciitect_core::{Dirty, Document, Font, Reference};
+use asciitect_app::workshop::Tuning;
+use asciitect_convert::{ColourSource, Effort, Locks, Method, Rule, Settings, Shade, most_cells};
+use asciitect_core::{CellShape, Dirty, Document, Font, GlyphId, Reference};
 use asciitect_render::Image;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// A picture of `width` by `height` pixels, a gradient of every hue, opaque.
@@ -414,4 +415,421 @@ fn a_click_on_the_drawing_picks_a_shade_and_draws_nothing() {
     window.get_by_label(&format!("{cells} cells share this shade"));
     assert!(doc(&window) == before, "the drawing is unchanged");
     assert!(!can_undo(&window), "the click drew nothing");
+}
+
+// ----- the settings column -----
+
+fn tuning(window: &Window) -> Tuning {
+    window
+        .state()
+        .panels
+        .workshop
+        .tuning()
+        .expect("the workshop is open")
+        .clone()
+}
+
+fn settings(window: &Window) -> Settings {
+    tuning(window).recipe.settings
+}
+
+fn shown_settings(window: &Window) -> Option<Settings> {
+    window.state().panels.workshop.shown_settings()
+}
+
+/// The point at `fraction` of the width of the slider named `name`.
+fn on_slider(window: &Window, name: &str, fraction: f32) -> Pos2 {
+    let rect = window.get_by_role_and_label(Role::Slider, name).rect();
+    pos2(rect.left() + rect.width() * fraction, rect.center().y)
+}
+
+/// A click on the slider named `name`, at `fraction` of its width.
+fn click_slider(window: &mut Window, name: &str, fraction: f32) {
+    let at = on_slider(window, name, fraction);
+    send(
+        window,
+        [
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ],
+    );
+}
+
+fn is_disabled(window: &Window, role: Role, name: &str) -> bool {
+    window
+        .get_by_role_and_label(role, name)
+        .accesskit_node()
+        .is_disabled()
+}
+
+/// Types `text` into the number field named `name`, in place of what it holds.
+fn type_into(window: &mut Window, name: &str, text: &str) {
+    window.get_by_role_and_label(Role::SpinButton, name).focus();
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(window, [Event::Text(text.into())]);
+    window.key_press(Key::Enter);
+    window.run();
+}
+
+#[test]
+fn each_section_follows_its_setting() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    assert_eq!(settings(&window), Settings::default(), "the CLI's defaults");
+    assert!(
+        is_disabled(&window, Role::Slider, "Edge threshold"),
+        "greyed, not hidden, when the method is not Edges"
+    );
+    type Read = fn(Settings) -> i32;
+    let sliders: [(&str, Read); 7] = [
+        ("Brightness", |s| i32::from(s.brightness)),
+        ("Contrast", |s| i32::from(s.contrast)),
+        ("Gamma", |s| i32::from(s.gamma)),
+        ("Sharpen", |s| i32::from(s.sharpen)),
+        ("Detail ↔ Texture", |s| i32::from(s.texture)),
+        ("Dither", |s| i32::from(s.dither)),
+        ("Variants", |s| i32::from(s.variants)),
+    ];
+    for (name, read) in sliders {
+        let before = settings(&window);
+        click_slider(&mut window, name, 0.9);
+        let after = settings(&window);
+        assert!(read(after) > read(before), "{name}: {after:?}");
+        assert_eq!(after.seed, 0, "{name} draws nothing");
+        assert_eq!(
+            shown_settings(&window),
+            Some(after),
+            "{name} computed again"
+        );
+    }
+
+    press(&mut window, "Edges");
+    assert_eq!(settings(&window).method, Method::Edges);
+    assert!(!is_disabled(&window, Role::Slider, "Edge threshold"));
+    let before = settings(&window).edge_threshold;
+    click_slider(&mut window, "Edge threshold", 0.9);
+    assert!(settings(&window).edge_threshold > before);
+    assert_eq!(shown_settings(&window), Some(settings(&window)));
+    for (name, method) in [
+        ("Density", Method::Density),
+        ("Blocks", Method::Blocks),
+        ("Shape", Method::Shape),
+    ] {
+        press(&mut window, name);
+        assert_eq!(settings(&window).method, method);
+        assert_eq!(shown_settings(&window), Some(settings(&window)), "{name}");
+    }
+
+    press(&mut window, "Drawing palette");
+    assert_eq!(settings(&window).colours, ColourSource::Drawing);
+    assert!(is_disabled(&window, Role::SpinButton, "Count"));
+    assert_eq!(shown_settings(&window), Some(settings(&window)));
+    press(&mut window, "From image");
+    assert_eq!(settings(&window).colours, ColourSource::FromImage(16));
+    type_into(&mut window, "Count", "24");
+    assert_eq!(settings(&window).colours, ColourSource::FromImage(24));
+    assert_eq!(shown_settings(&window), Some(settings(&window)));
+    // Back from the drawing's palette, the count is the one left.
+    press(&mut window, "Drawing palette");
+    press(&mut window, "From image");
+    assert_eq!(settings(&window).colours, ColourSource::FromImage(24));
+}
+
+#[test]
+fn a_held_slider_previews_quickly_and_its_release_computes_fully() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let effort = |window: &Window| window.state().panels.workshop.shown_effort();
+    assert_eq!(
+        effort(&window),
+        Some(Effort::Full),
+        "opening computes fully"
+    );
+    let (from, to) = (
+        on_slider(&window, "Contrast", 0.5),
+        on_slider(&window, "Contrast", 0.8),
+    );
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
+    );
+    let held = settings(&window);
+    assert!(held.contrast > 0, "the slider moved: {held:?}");
+    assert_eq!(shown_settings(&window), Some(held));
+    assert_eq!(effort(&window), Some(Effort::Preview), "quick while held");
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(settings(&window), held, "letting go changes nothing");
+    assert_eq!(shown_settings(&window), Some(held));
+    assert_eq!(effort(&window), Some(Effort::Full), "fully once let go");
+}
+
+#[test]
+fn shuffle_draws_the_unlocked_sections_and_the_seed_brings_a_draw_back() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    for section in ["SIZE", "GLYPHS"] {
+        assert!(
+            window.query_by_label(&format!("Lock {section}")).is_none(),
+            "the dice never touch {section}: no lock"
+        );
+    }
+    // Image values the dice never draw, so that a kept section shows.
+    let odd = Settings {
+        brightness: 77,
+        contrast: -77,
+        sharpen: 99,
+        ..Settings::default()
+    };
+    window.state_mut().panels.workshop.set_settings(odd);
+    window.run();
+    window.get_by_label("Lock IMAGE").hover();
+    window.run_steps(60);
+    window.get_by_label("Lock this section against Shuffle");
+    press(&mut window, "Lock IMAGE");
+    let locks = tuning(&window).locks;
+    assert_eq!(
+        locks,
+        Locks {
+            image: true,
+            ..Locks::default()
+        }
+    );
+
+    press(&mut window, "Shuffle");
+    let drawn = settings(&window);
+    assert_ne!(drawn.seed, odd.seed, "a new seed");
+    assert_eq!(drawn, odd.shuffled(drawn.seed, locks, true));
+    assert_eq!(
+        (drawn.brightness, drawn.contrast, drawn.sharpen),
+        (77, -77, 99),
+        "the locked section kept its values"
+    );
+    assert_eq!(shown_settings(&window), Some(drawn));
+
+    press(&mut window, "Shuffle");
+    let other = settings(&window);
+    assert_ne!(other.seed, drawn.seed, "every Shuffle draws anew");
+
+    type_into(&mut window, "Seed", &drawn.seed.to_string());
+    assert_eq!(settings(&window), drawn, "the seed brought the draw back");
+    assert_eq!(shown_settings(&window), Some(drawn));
+}
+
+/// A font of 8 by 16 pixels with a space, a dash and a letter: no block to draw with.
+fn font_without_blocks() -> Font {
+    let mut font = Font::new(8, 16).unwrap();
+    font.push(Some(' '), vec![false; 128]).unwrap();
+    let mut dash = vec![false; 128];
+    dash[8 * 8..8 * 8 + 8].fill(true);
+    font.push(Some('-'), dash).unwrap();
+    let mut letter = vec![false; 128];
+    for y in 4..12 {
+        letter[y * 8 + 2] = true;
+        letter[y * 8 + 5] = true;
+    }
+    font.push(Some('n'), letter).unwrap();
+    font
+}
+
+#[test]
+fn blocks_is_greyed_without_block_glyphs() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    assert!(
+        !is_disabled(&window, Role::Button, "Blocks"),
+        "the font has blocks"
+    );
+    press(&mut window, "Cancel");
+
+    let mut window = window_with(drawing_of(16, 8, font_without_blocks()));
+    open_workshop(&mut window);
+    assert!(is_disabled(&window, Role::Button, "Blocks"));
+    let tip = "This font has no block glyphs.";
+    assert!(window.query_by_label(tip).is_none());
+    window.get_by_role_and_label(Role::Button, "Blocks").hover();
+    window.run_steps(60);
+    window.get_by_label(tip);
+    assert_eq!(settings(&window).method, Method::Shape);
+}
+
+fn glyph_id(window: &Window, ch: char) -> GlyphId {
+    let font = &window.state().editor.session.doc().font;
+    font.glyphs()
+        .iter()
+        .find(|glyph| glyph.ch() == Some(ch))
+        .expect("the font has the glyph")
+        .id()
+}
+
+fn glyph_count(window: &Window) -> usize {
+    window.state().editor.session.doc().font.glyphs().len()
+}
+
+#[test]
+fn the_glyph_sheet_bans_and_favours_by_click() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let n = glyph_count(&window);
+    let a = glyph_id(&window, 'a');
+    window.get_by_label(&format!("{n} allowed · 0 banned · 0 favourite"));
+    press(&mut window, "Edit…");
+    press(&mut window, "Glyph a · allowed");
+    assert!(tuning(&window).recipe.glyphs.is_banned(a));
+    window.get_by_label(&format!("{} allowed · 1 banned · 0 favourite", n - 1));
+    assert!(!window.state().panels.workshop.is_computing());
+    press(&mut window, "Glyph a · banned");
+    let glyphs = tuning(&window).recipe.glyphs;
+    assert!(glyphs.is_favourite(a) && !glyphs.is_banned(a));
+    window.get_by_label(&format!("{} allowed · 0 banned · 1 favourite", n - 1));
+    press(&mut window, "Glyph a · favourite");
+    assert_eq!(tuning(&window).recipe.glyphs, Default::default());
+    window.get_by_label("Glyph a · allowed");
+    window.get_by_label(&format!("{n} allowed · 0 banned · 0 favourite"));
+}
+
+#[test]
+fn in_density_the_glyph_sheet_edits_the_ramp_and_leaves_the_bans_alone() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let n = glyph_count(&window);
+    let a = glyph_id(&window, 'a');
+    let b = glyph_id(&window, 'b');
+    press(&mut window, "Edit…");
+    press(&mut window, "Glyph b · allowed");
+    let bans = tuning(&window).recipe.glyphs;
+    assert!(bans.is_banned(b));
+
+    press(&mut window, "Density");
+    assert_eq!(
+        tuning(&window).recipe.ramp,
+        None,
+        "every glyph to start with"
+    );
+    window.get_by_label(&format!("{n} glyphs in the ramp"));
+    if window.query_by_label("Glyph a · in the ramp").is_none() {
+        press(&mut window, "Edit…");
+    }
+    press(&mut window, "Glyph a · in the ramp");
+    let tuned = tuning(&window).recipe;
+    let ramp = tuned.ramp.expect("a ramp of its own");
+    assert_eq!(ramp.len(), n - 1);
+    assert!(!ramp.contains(&a));
+    assert_eq!(tuned.glyphs, bans, "the bans are left alone");
+    window.get_by_label(&format!("{} glyphs in the ramp", n - 1));
+    window.get_by_label("Glyph a · out of the ramp");
+    assert_eq!(shown_settings(&window), Some(settings(&window)));
+
+    press(&mut window, "Glyph a · out of the ramp");
+    let ramp = tuning(&window).recipe.ramp.expect("a ramp");
+    assert_eq!(ramp.len(), n);
+    assert!(ramp.contains(&a));
+
+    press(&mut window, "Shape");
+    assert_eq!(tuning(&window).recipe.glyphs, bans);
+    if window.query_by_label("Glyph b · banned").is_none() {
+        press(&mut window, "Edit…");
+    }
+    window.get_by_label("Glyph b · banned");
+}
+
+#[test]
+fn changing_the_colour_source_or_count_clears_the_rules() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let rule = Rule {
+        from: Shade::flat(0),
+        to: Shade::flat(1),
+    };
+    let set_rule = |window: &mut Window| {
+        window.state_mut().panels.workshop.set_rules(vec![rule]);
+        window.run();
+        assert_eq!(tuning(window).recipe.rules, [rule]);
+    };
+    set_rule(&mut window);
+    click_slider(&mut window, "Brightness", 0.8);
+    assert_eq!(
+        tuning(&window).recipe.rules,
+        [rule],
+        "an image setting keeps the rules"
+    );
+    press(&mut window, "Drawing palette");
+    assert!(
+        tuning(&window).recipe.rules.is_empty(),
+        "the source changed"
+    );
+    set_rule(&mut window);
+    press(&mut window, "From image");
+    assert!(
+        tuning(&window).recipe.rules.is_empty(),
+        "the source changed"
+    );
+    set_rule(&mut window);
+    type_into(&mut window, "Count", "8");
+    assert_eq!(settings(&window).colours, ColourSource::FromImage(8));
+    assert!(tuning(&window).recipe.rules.is_empty(), "the count changed");
+}
+
+#[test]
+fn the_size_line_says_cells_and_pitch() {
+    let mut window = window_with(drawing_of(120, 60, tall_font()));
+    open_workshop(&mut window);
+    window.get_by_label("120 × 60 cells · pitch native 8×16");
+    press(&mut window, "Cancel");
+
+    let mut window = window_with(drawing_of(16, 8, tall_font()));
+    assert!(
+        window
+            .state_mut()
+            .editor
+            .session
+            .set_cell_shape(CellShape::Square)
+    );
+    window.run();
+    open_workshop(&mut window);
+    window.get_by_label("16 × 8 cells · pitch square 16×16");
+}
+
+#[test]
+fn the_settings_stay_in_place_whatever_the_method_or_the_colours() {
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let places = |window: &Window| {
+        let left = window
+            .state()
+            .editor
+            .overlay_right
+            .expect("the left column");
+        let mut rects: Vec<(String, Rect)> = Vec::new();
+        for role in [Role::Button, Role::Slider, Role::SpinButton, Role::CheckBox] {
+            for node in window.query_all_by_role(role) {
+                let rect = node.rect();
+                if rect.right() <= left {
+                    rects.push((node.accesskit_node().label().unwrap_or_default(), rect));
+                }
+            }
+        }
+        rects
+    };
+    let before = places(&window);
+    assert!(before.len() > 15, "{before:?}");
+    for name in [
+        "Edges",
+        "Density",
+        "Blocks",
+        "Drawing palette",
+        "Shape",
+        "From image",
+    ] {
+        press(&mut window, name);
+        assert_eq!(places(&window), before, "after {name}");
+    }
+    click_slider(&mut window, "Brightness", 0.02);
+    click_slider(&mut window, "Contrast", 0.98);
+    assert_eq!(places(&window), before, "after values of other widths");
 }
