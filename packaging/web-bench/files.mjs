@@ -91,8 +91,12 @@ const WINDOWS = {
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
+const MIRROR_TOGGLE = 'Mirror left-right toggle of the tool options';
+const SLASH_GLYPH = 'the slash in the glyph list of the side panel';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
+  [MIRROR_TOGGLE]: { x: 819, y: 133 },
+  [SLASH_GLYPH]: { x: 1022, y: 259 },
 };
 
 /**
@@ -849,6 +853,59 @@ export async function fileScenarios(kit) {
       // Ctrl+A made the canvas the selection, so the flip moved the two-column block to the right edge:
       // both lines are indented, and by the same amount. An indent of 0 would prove nothing.
       check('both lines moved to the same indent (Ctrl+A flipped the whole canvas, not a line of it)', lines.length === 2 && indent(lines[0]) > 0 && indent(lines[0]) === indent(lines[1]), JSON.stringify(lines));
+    }
+    silent(b);
+  });
+
+  // A drawing in mirror: the toggle of the tool options and the glyph `/` are reached by position (the
+  // page has no accessibility tree), in the window of VIEWPORT. One click of the pencil on the left half
+  // of the 80 x 25 canvas must put a `/` there and its turned copy, a `\`, on the other side of the
+  // axis, which the file then keeps as `asciitect 3` and `mirror 80 -`.
+  await fileScenario('a drawing in mirror is saved with its axis and found again when it is opened', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    const at = async (x, y) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await sleep(200);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await sleep(400);
+    };
+    // The toggle at half scale: the part of the picture that shows whether it is lit.
+    const toggle = (pic) => {
+      const rows = [];
+      for (let y = 58; y < 76; y++) rows.push(pic.subarray((y * 640 + 400) * 3, (y * 640 + 418) * 3));
+      return Buffer.concat(rows);
+    };
+    await park(b);
+    const off = toggle((await still(b))[0]);
+    await at(CLICKS[MIRROR_TOGGLE].x, CLICKS[MIRROR_TOGGLE].y);
+    await at(CLICKS[SLASH_GLYPH].x, CLICKS[SLASH_GLYPH].y);
+    await at(373, 311); // column 10, row 5 of the canvas
+    await park(b);
+    const lit = toggle((await still(b))[0]);
+    check('the Mirror left-right toggle lights up (its picture changes)', !off.equals(lit));
+    check('the stroke made the drawing modified (the title has a star)', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    await ctrl(b, 's');
+    await enter(b);
+    const file = await page.download('Untitled.asciitect');
+    check('Ctrl+S then Enter downloads Untitled.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const text = readFileSync(file, 'utf8');
+      const lines = text.split(/\r?\n/);
+      const head = lines.slice(0, 4);
+      check('the file is format 3 with its canvas, cells and one axis in the middle', JSON.stringify(head) === JSON.stringify(['asciitect 3', 'canvas 80 25', 'cells native', 'mirror 80 -']), JSON.stringify(head));
+      // A cell is "glyph:ink:background", or "." when empty. The glyph ids of the default font are the code points.
+      const first = lines.indexOf('cel 0 0') + 1;
+      const written = [];
+      for (let r = 0; r < 25; r++) lines[first + r].trim().split(/\s+/).forEach((cell, c) => { if (cell !== '.') written.push(`${r},${c}=${cell.split(':')[0]}`); });
+      check('one slash (47) on the left and its turned copy, a backslash (92), on the mirrored column', JSON.stringify(written) === JSON.stringify(['5,10=47', '5,69=92']), JSON.stringify(written));
+      ran('asciitect-cli check accepts the downloaded file', run('check', file));
+      const { chose, title } = await opened(page, file, 'Untitled');
+      check('the file is opened again under its name, without a star', chose && title === 'Untitled \u2014 Asciitect', `${chose} ${title}`);
+      await park(b);
+      const again = toggle((await still(b))[0]);
+      check('the toggle is lit again: the axis came back with the file', again.equals(lit) && !again.equals(off));
     }
     silent(b);
   });
