@@ -77,6 +77,18 @@ pub fn middle(ui: &mut Ui, columns: Columns) -> egui::Response {
     ui.allocate_rect(columns.middle, Sense::click_and_drag())
 }
 
+/// The height a button of one line takes: its text and its padding, at least `interact_size.y`.
+///
+/// WHY: a row sized lower than its buttons grows with each one, and egui centres each next
+/// button on the taller row (they stand at several heights); at the bottom of a column the
+/// buttons hang below the row, out of the column.
+pub fn button_height(ui: &Ui) -> f32 {
+    // Rounded up: a button lays its text out on whole pixels, a little taller than the style.
+    (ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y)
+        .ceil()
+        .max(ui.spacing().interact_size.y)
+}
+
 /// A column at `rect`, framed as the font panel is, holding `content` from its top.
 pub fn column<T>(ui: &mut Ui, rect: Rect, content: impl FnOnce(&mut Ui) -> T) -> T {
     let style = ui.ctx().global_style();

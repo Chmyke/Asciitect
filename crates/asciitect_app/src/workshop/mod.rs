@@ -801,7 +801,8 @@ impl Open {
         let mut action = None;
         let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.horizontal(|ui| {
+            let row = Vec2::new(ui.available_width(), layout::button_height(ui));
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 if ui.button("Cancel").clicked() {
                     asked = Some(Asked::Cancel);
                 }

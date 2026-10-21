@@ -14,6 +14,7 @@ use eframe::egui::{
 
 use super::Tuning;
 use super::glyph_sheet::{self, Sheet};
+use super::layout::button_height;
 use crate::theme;
 
 /// The name of the seed field.
@@ -40,8 +41,9 @@ const NAMES: [&str; 9] = [
     "Dither",
     "Variants",
 ];
-/// The width kept for the value after a slider, in points.
-const VALUE_WIDTH: f32 = 44.0;
+/// The widest value a slider or a field of the column shows: every value box is as wide as it,
+/// so that no value moves the edge of its box (Brightness and Contrast go down to -100).
+const WIDEST_VALUE: &str = "-100";
 /// The side of a lock, in points.
 const LOCK: f32 = 18.0;
 
@@ -228,7 +230,7 @@ impl SettingsPanel {
 
     /// The buttons of the methods, of one width; Blocks is greyed without block glyphs.
     fn methods(&self, ui: &mut Ui, settings: &mut Settings, edited: &mut Edited) {
-        let height = ui.spacing().interact_size.y;
+        let height = button_height(ui);
         let spacing = ui.spacing().item_spacing.x;
         let width = (ui.available_width() - 3.0 * spacing) / 4.0;
         ui.horizontal(|ui| {
@@ -251,7 +253,7 @@ impl SettingsPanel {
 /// Where the colours come from, and how many the picture gives: `kept`, the count From image
 /// gives back while the drawing's palette is used.
 fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edited) {
-    let height = ui.spacing().interact_size.y;
+    let height = button_height(ui);
     let spacing = ui.spacing().item_spacing.x;
     let width = (ui.available_width() - spacing) / 2.0;
     let from_image = matches!(settings.colours, ColourSource::FromImage(_));
@@ -448,8 +450,14 @@ fn named(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Resp
         // WHY: the box fits every name, so nothing is ever cut; `truncate` keeps a name that
         // did not fit off the slider, and lets the test of the column see it.
         let label = ui.put(rect, Label::new(name).truncate());
+        // A value box is at least `interact_size.x` wide: as wide as the widest value, it keeps
+        // one width whatever it shows.
+        let value = text_width(ui, WIDEST_VALUE, &egui::TextStyle::Body)
+            + 2.0 * ui.spacing().button_padding.x;
+        let value = value.ceil().max(ui.spacing().interact_size.x);
+        ui.spacing_mut().interact_size.x = value;
         ui.spacing_mut().slider_width =
-            (ui.available_width() - VALUE_WIDTH - ui.spacing().item_spacing.x).max(40.0);
+            (ui.available_width() - value - ui.spacing().item_spacing.x).max(40.0);
         add(ui).labelled_by(label.id)
     })
     .inner

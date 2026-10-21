@@ -2165,3 +2165,156 @@ fn the_count_of_the_colours_of_every_image_runs_unsaid() {
     window.run();
     assert!(label_starting(&window, "Result: a new layer “dance”, ").is_some());
 }
+
+// ----- nothing moves -----
+
+/// `window` with the program's own look, as main.rs gives it: sizes and places depend on it.
+/// The same as `common::styled` on `main` (tests/ui/steady.rs), which this branch predates.
+fn styled(mut window: Window) -> Window {
+    asciitect_app::theme::apply(&window.ctx);
+    window
+        .ctx
+        .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+    window.run();
+    window
+}
+
+/// The rectangles of every widget of both columns, the bottom of the right one included
+/// (Hold to compare, the image chooser, Cancel, Apply), sorted, in hundredths of a point; the
+/// crosses of the rules, which come and go with them, left out.
+fn column_widgets(window: &Window) -> Vec<(i32, i32, i32, i32)> {
+    let editor = &window.state().editor;
+    let left = editor.overlay_right.expect("the left column");
+    let right = editor.overlay_left.expect("the right column");
+    let mut rects = Vec::new();
+    for role in [Role::Button, Role::Slider, Role::SpinButton, Role::CheckBox] {
+        for node in window.query_all_by_role(role) {
+            let rect = node.rect();
+            let crossed = node
+                .accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Remove rule"));
+            if (rect.right() <= left || rect.left() >= right) && !crossed {
+                rects.push((
+                    (rect.left() * 100.0).round() as i32,
+                    (rect.top() * 100.0).round() as i32,
+                    (rect.width() * 100.0).round() as i32,
+                    (rect.height() * 100.0).round() as i32,
+                ));
+            }
+        }
+    }
+    rects.sort_unstable();
+    rects
+}
+
+#[test]
+fn nothing_moves_in_the_panels_when_a_shade_is_picked_a_method_changes_or_a_computation_runs() {
+    // At the smallest window, Cancel and Apply lie whole inside the right column.
+    let mut app = App::new();
+    app.editor = Editor::new(textured());
+    let mut small = styled(window_sized(app, asciitect_app::layout::MIN_WINDOW.into()));
+    open_workshop(&mut small);
+    let screen = small.ctx.content_rect();
+    for name in ["Cancel", "Apply"] {
+        let rect = small.get_by_role_and_label(Role::Button, name).rect();
+        assert!(
+            rect.bottom() <= screen.bottom() - 1.0
+                && rect.left() >= small.state().editor.overlay_left.unwrap(),
+            "{name} at {rect:?} in {screen:?}"
+        );
+    }
+
+    let mut window = styled(window_with(textured()));
+    open_workshop(&mut window);
+    let before = column_widgets(&window);
+    assert!(before.len() > 40, "{before:?}");
+    for label in [
+        "Cancel",
+        "Apply",
+        "Hold to compare with the image",
+        "Shuffle",
+        "Edit…",
+        "Shape",
+        "Ban glyph",
+    ] {
+        window.get_by_role_and_label(Role::Button, label);
+    }
+    image_chooser(&window);
+    // The buttons of a row stand at one height.
+    for row in [
+        &["Shape", "Density", "Edges", "Blocks"][..],
+        &["Drawing palette", "From image"],
+        &["Cancel", "Apply"],
+    ] {
+        let tops: Vec<f32> = row
+            .iter()
+            .map(|name| {
+                window
+                    .get_by_role_and_label(Role::Button, name)
+                    .rect()
+                    .top()
+            })
+            .collect();
+        assert!(
+            tops.iter().all(|top| (top - tops[0]).abs() < 0.01),
+            "{row:?} at {tops:?}"
+        );
+    }
+
+    pick_a_glyph(&mut window);
+    assert_eq!(column_widgets(&window), before, "after a shade is picked");
+
+    for method in ["Density", "Edges", "Blocks", "Shape"] {
+        press(&mut window, method);
+        assert_eq!(column_widgets(&window), before, "after {method}");
+    }
+
+    // A computation running, a step a frame.
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    window.state_mut().panels.workshop.set_settings(Settings {
+        contrast: 40,
+        ..Settings::default()
+    });
+    window.step();
+    assert!(window.state().panels.workshop.is_computing());
+    assert_eq!(column_widgets(&window), before, "while it computes");
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    settle(&mut window);
+    assert_eq!(column_widgets(&window), before, "once computed");
+
+    pick_a_glyph(&mut window);
+    replace_by_the_first_tile(&mut window);
+    assert_eq!(rules(&window).len(), 1);
+    assert_eq!(column_widgets(&window), before, "after a rule is added");
+    press(&mut window, "Remove rule 1");
+    assert!(rules(&window).is_empty());
+    assert_eq!(column_widgets(&window), before, "after the rule is removed");
+
+    // Apply running, on settings never ranked: the columns are greyed, in their places.
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    window.state_mut().panels.workshop.set_settings(Settings {
+        contrast: -35,
+        ..Settings::default()
+    });
+    press_once(&mut window, "Apply");
+    window.step();
+    assert!(
+        window.state().panels.workshop.is_computing(),
+        "Apply is computing"
+    );
+    assert!(is_disabled(&window, Role::Button, "Shuffle"), "greyed");
+    assert_eq!(column_widgets(&window), before, "while Apply runs");
+}

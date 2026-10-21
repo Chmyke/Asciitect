@@ -103,10 +103,19 @@ const FONTS_BUTTON = 'Fonts button of the side panel';
 // Import image comes after a look at the picture (see the scenario).
 const REFERENCE_BUTTON = 'Reference image button of the top bar';
 const IMPORT_IMAGE = 'Import image button of the reference panel';
+// The conversion workshop: Convert reference… in the reference panel (once an image is there), then
+// in the workshop, whose two columns are docked to the left and right edges of the page, the
+// Contrast slider of the left column (at 85 % of its width) and Apply at the bottom of the right one.
+const CONVERT_REFERENCE = 'Convert reference… button of the reference panel';
+const CONTRAST = 'Contrast slider of the workshop, at 85 %';
+const APPLY = 'Apply button of the workshop';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
+  [CONVERT_REFERENCE]: { x: 340, y: 301 },
+  [CONTRAST]: { x: 360, y: 505 },
+  [APPLY]: { x: 919, y: 774 },
 };
 
 /**
@@ -392,6 +401,34 @@ export async function fileScenarios(kit) {
     await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     await sleep(600);
     return hovered;
+  }
+  /**
+   * Clicks a named position after the pointer has rested on it; returns the time of the release, from
+   * which `restAfter` counts.
+   */
+  async function timedClick(b, name) {
+    const { x, y } = CLICKS[name];
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await sleep(300);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    return Date.now();
+  }
+  /**
+   * Waits, as `still` does, for the picture to rest after something that began at `t0`, and says when
+   * the resting picture first showed: `ms` after `t0`, give or take the time between two pictures
+   * (`step`, the mean of that wait). Returns the pictures of the resting state too.
+   */
+  async function restAfter(b, t0, quiet = 1000, limit = 60000) {
+    const keys = new Set();
+    let lastNew = Date.now(), shots = 0;
+    for (; Date.now() - t0 < limit; shots++) {
+      const key = createHash('sha1').update(await shotOf(b)).digest('hex');
+      if (!keys.has(key)) { keys.add(key); lastNew = Date.now(); } else if (Date.now() - lastNew >= quiet) {
+        return { ms: lastNew - t0, step: Math.round((Date.now() - t0) / (shots + 1)), pictures: await seen(b, 300) };
+      }
+    }
+    throw new Error(`the picture was still changing after ${limit} ms`);
   }
   /**
    * Clicks the Fonts button of the side panel and checks that the font window came up: the picture
@@ -684,6 +721,68 @@ export async function fileScenarios(kit) {
     const left = differing(canvasOf(back[0]), canvasOf(shown[0]));
     check('it shows the image again: its canvas is the one of the page after the import', apart(back.map(canvasOf), without.map(canvasOf)) && near(canvasOf(back[0]), canvasOf(shown[0])), `${left} pixels of the half-size canvas differ from the page after the import`);
     check('neither the saves nor the export left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
+    silent(b);
+  });
+
+  await fileScenario('a reference is converted in the page exactly as asciitect-cli converts it', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    // The project of the scenario above: a new drawing with the checker imported under it, saved. Each
+    // scenario has an Edge of its own, with a new profile: the workshop opens on its default settings,
+    // those of asciitect-cli convert-reference.
+    await click(b, REFERENCE_BUTTON);
+    await still(b);
+    const chose = await page.choose(REFERENCE, () => click(b, IMPORT_IMAGE));
+    check('Import image takes the checker', chose && (await titleBecomes(b, 'Untitled * — Asciitect')) === 'Untitled * — Asciitect', `${JSON.stringify(page.chooser.at(-1))}: ${await b.eval('document.title')}`);
+    await park(b);
+    await still(b, 1000, 60000);
+    await ctrl(b, 's');
+    await typeText(b, 'traced');
+    await enter(b);
+    const traced = await page.download('traced.asciitect');
+    check('the drawing with its reference is saved as traced.asciitect', !!traced && (await titleBecomes(b, 'traced — Asciitect')) === 'traced — Asciitect', JSON.stringify(page.downloads));
+    await park(b);
+    const plain = await still(b);
+    const where = (name) => `clicked at ${JSON.stringify(CLICKS[name])} in a ${VIEWPORT.width} x ${VIEWPORT.height} window: has the layout moved? read CLICKS again`;
+    /** Opens the workshop from the reference panel; returns how long its first result took to show. */
+    const openWorkshop = async (what) => {
+      await click(b, REFERENCE_BUTTON);
+      const panel = await still(b);
+      const t0 = await timedClick(b, CONVERT_REFERENCE);
+      await park(b); // off the columns: no hover or tooltip comes after the result
+      const shown = await restAfter(b, t0);
+      check(`${what}: Convert reference… opens the workshop, its result over the drawing (the picture changes)`, apart(shown.pictures, panel) && apart(shown.pictures, plain), where(CONVERT_REFERENCE));
+      return shown;
+    };
+    const first = await openWorkshop('first time');
+    console.log(`   measure: from Convert reference… to the first result shown: ${first.ms} ms (pictures every ${first.step} ms)`);
+    await timedClick(b, APPLY);
+    check('Apply closes the workshop and puts a new layer in the drawing (the title has a star)', (await titleBecomes(b, 'traced * — Asciitect')) === 'traced * — Asciitect', `${await b.eval('document.title')}: ${where(APPLY)}`);
+    await park(b);
+    await still(b);
+    await ctrl(b, 's');
+    await typeText(b, 'converted');
+    await enter(b);
+    const converted = await page.download('converted.asciitect');
+    check('the converted drawing is saved as converted.asciitect', !!converted, JSON.stringify(page.downloads));
+    if (converted && traced) {
+      check('the converted drawing is not the drawing before (Apply added its layer)', !same(converted, traced));
+      const ref = page.path('by-the-cli.asciitect');
+      ran('asciitect-cli convert-reference of traced.asciitect ran', run('convert-reference', traced, ref));
+      identical('the file is identical, byte for byte, to asciitect-cli convert-reference of the saved project: the page and the desktop compute the same cells', converted, ref);
+      ran('asciitect-cli check accepts the downloaded file', run('check', converted));
+    }
+    // A slider moved in the workshop: how long its full result takes to show; then Escape changes nothing.
+    await park(b);
+    const saved = await still(b);
+    const again = await openWorkshop('second time');
+    const t0 = await timedClick(b, CONTRAST);
+    const moved = await restAfter(b, t0);
+    check('a click on the Contrast slider computes another result (the picture changes)', apart(moved.pictures, again.pictures), where(CONTRAST));
+    console.log(`   measure: from a click on a slider to its full result shown: ${moved.ms} ms (pictures every ${moved.step} ms)`);
+    await escape(b);
+    await park(b);
+    check('Escape closes the workshop and leaves the drawing as saved (no star, the page as before)', within(await still(b), saved) && (await b.eval('document.title')) === 'converted — Asciitect', await b.eval('document.title'));
     silent(b);
   });
 
