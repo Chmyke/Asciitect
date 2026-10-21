@@ -1029,28 +1029,29 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
   éteint la symétrie, survole ou fait glisser une poignée (règle de Mickaël du 2026-10-17) ;
   un dessin sans symétrie dont le fichier change d'un octet.
 
-### 6.4 Le code, tel qu'il est (constaté le 2026-10-21 sur `79fac75`)
+### 6.4 Le code, tel qu'il est (constaté le 2026-10-21 sur `d26b39f`, `main` `13e09a2` compris)
 
 - **Outils** : `enum Tool { Pencil, Eraser, Line, Rect, Fill, Picker, Select, Text }`
-  (`crates/asciitect_core/src/session.rs:24`). L'outil est fixé à l'appui (`Drag`, 119) ;
-  `pointer_down_by` (389), `pointer_drag` (467), `pointer_up_by` (503). Au relâchement, Line et
+  (`crates/asciitect_core/src/session.rs:27`). L'outil est fixé à l'appui (`Drag`, 122) ;
+  `pointer_down_by` (441), `pointer_drag` (519), `pointer_up_by` (555). Au relâchement, Line et
   Rect écrivent `paint_brush(&line_cells(..))` ou `paint_brush(&rect_cells(..))` ; Échap annule
-  (`cancel_pointer_gesture`, 485).
+  (`cancel_pointer_gesture`, 537).
 - **Formes** : `line_cells` (Bresenham) et `rect_cells` (bord seul, chaque case une fois) dans
   `crates/asciitect_core/src/shape.rs`, en coordonnées de cases, sans géométrie de pixels. Un
-  seul glyphe, celui du pinceau ; aucune contrainte Maj ; `canvas.rs gestures()` (276) ne lit
+  seul glyphe, celui du pinceau ; aucune contrainte Maj ; `canvas.rs gestures()` (319) ne lit
   aucune touche de modification.
-- **Écriture** : `paint_brush` (960) → `resolve_brush` → `write_with` → `rule_edit` →
-  `cell_edit` (900 : calque verrouillé ignoré, cases hors image retirées, doublons fondus, cases
+- **Écriture** : `paint_brush` (1059) → `resolve_brush` → `write_with` → `rule_edit` →
+  `cell_edit` (999 : calque verrouillé ignoré, cases hors image retirées, doublons fondus, cases
   inchangées filtrées) → `commit` → `one_step`, une étape d'annulation. Crayon et gomme passent
   par `stroke_brush` et un groupe ouvert par `begin_gesture` / `end_gesture`. Masques :
   `Mask::paint` et `Mask::erase` (`mask.rs`). Remplissage : `FillMode { everywhere,
-  all_frames }`.
-- **Aperçu** : `Session::preview()` (533) rend les cases d'un tracé de Line ou Rect ;
-  `canvas_overlay::gesture()` les peint par `painted_preview` (630), à travers le masque ;
+  all_frames }` ; l'appui ne fait rien si `can_fill` (1073) dit que la case pressée ne
+  changerait pas.
+- **Aperçu** : `Session::preview()` (585) rend les cases d'un tracé de Line ou Rect ;
+  `canvas_overlay::gesture()` les peint par `painted_preview` (729), à travers le masque ;
   crayon et gomme montrent aussi la case survolée.
 - **Clic droit** : `set_right_tool` refuse Select et Text ; `ToolSettings { right_tool, mask,
-  fill }` (66) suit les nouveaux dessins en mémoire ; seul l'outil du clic droit survit à un
+  fill }` (69) suit les nouveaux dessins en mémoire ; seul l'outil du clic droit survit à un
   relancement (`preferences.rs`, noms par `tool_name` / `tool_of`).
 - **Reflets de caractères** : `Turn` et `turned_char` (`crates/asciitect_core/src/turn.rs`) ;
   `turned_glyph` (`session/selection.rs:35`) ne change que le glyphe attitré d'un caractère
@@ -1065,13 +1066,14 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
 - **Fichier** : texte strict, ligne à ligne (`crates/asciitect_io/src/project.rs`) :
   `asciitect 1` pour un dessin natif, `asciitect 2` + `cells square` pour un dessin carré,
   « needs a newer version » au-delà.
-- **Ligne des options** : Writes et Fill sont encore dans la colonne des couleurs
-  (`colors.rs`). Le lot B (branche `claude/laughing-wright-c60ff4`, dit prêt à fusionner) les
-  déplace dans `tool_options.rs`, une ligne sous la bande, où chaque groupe est toujours là et
-  grisé quand il est sans effet.
+- **Ligne des options** : depuis le lot B (dans `main`), Writes et Fill sont sur une ligne à
+  eux sous la bande (`crates/asciitect_app/src/tool_options.rs`) ; chaque groupe est toujours
+  là, grisé quand il est sans effet, et la ligne passe à la ligne par groupes
+  (`layout::group_breaks`). Les tests « rien ne bouge » sont dans
+  `crates/asciitect_app/tests/ui/steady.rs`.
 - **Barre d'outils** : `tools.rs TOOLS` (8 boutons), icônes dessinées en formes egui
   (`icons.rs`), noms et touches dans `shortcuts.rs` (Rect = U ; O seul est libre, Ctrl+O ouvre).
-- **Listes de tous les outils** à compléter : `session.rs` (436 et 643), `preferences.rs`,
+- **Listes de tous les outils** à compléter : `session.rs` (les `match` sur `Tool`), `preferences.rs`,
   `shortcuts.rs` (191 et son test), `tools::TOOLS`, `core/tests/model.rs`.
 
 ### 6.5 Ellipse et rectangle plein
@@ -1099,9 +1101,11 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
   l'état de Maj au relâchement décide.
 - Le cadre garde son coin à la case de l'appui et s'étend vers le pointeur. Sa largeur et sa
   hauteur, en cases, sont choisies pour que `colonnes × cell_w` et `lignes × cell_h` soient les
-  plus proches possible, la plus grande des deux dimensions tirées décidant. Exemples : police
-  8 × 16 native, un cadre de 4 lignes a 8 colonnes ; police 8 × 8 ou cases carrées, autant de
-  lignes que de colonnes.
+  plus proches possible. La plus grande des deux dimensions tirées décide, **mesurée à l'écran**
+  (en pixels, pas en cases) : le cadre couvre toujours le pointeur. Exemples : police 8 × 16
+  native, un cadre de 4 lignes a 8 colonnes, et un glissement de 6 colonnes sur 4 lignes
+  (48 contre 64 pixels) donne 8 × 4 ; police 8 × 8 ou cases carrées, autant de lignes que de
+  colonnes.
 - Ce qui sort de l'image est coupé, comme aujourd'hui.
 
 ### 6.7 La symétrie : règle d'écriture
@@ -1121,16 +1125,25 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
 - **Cases hors de l'image** : retirées.
 - **Quand plusieurs copies tombent sur la même case**, celle qui « possède » ce côté de l'axe
   gagne : le geste lui-même du côté (ou dans le quart) où l'appui a commencé, chaque reflet du
-  sien. Une case posée sur un axe (`P` impair) appartient au côté de l'appui. Si la copie
+  sien. Une case posée sur un axe (`P` impair) appartient au côté de l'appui : elle garde le
+  glyphe du geste, même s'il a un reflet. Un appui posé sur un axe compte du côté gauche (ou
+  du haut) ; au croisement des deux axes, dans le quart en haut à gauche. Si la copie
   propriétaire n'écrit pas cette case, la première qui l'écrit gagne, dans l'ordre : le geste,
   gauche-droite, haut-bas, diagonale. Conséquence : une ligne tirée par-dessus l'axe reste
   symétrique (`/` à gauche, `\` à droite), au lieu d'un mélange.
-- **Crayon et gomme** : le côté de l'appui est fixé au début du trait, pour tout le trait.
+- **Crayon et gomme** : le côté de l'appui est fixé au début du trait, pour tout le trait, et
+  la règle vaut pour tout le trait, pas seulement pour chaque bout : le trait retient, pour
+  chaque case, si sa copie propriétaire l'a déjà écrite. Un reflet n'écrase jamais une case que
+  sa propriétaire a écrite plus tôt dans le même trait ; la propriétaire, elle, écrase toujours.
+  Exemple : un `/` posé à gauche reste `/` quand le crayon passe ensuite sur son reflet, à
+  droite de l'axe.
 - **Remplissage** : chaque copie agit comme un clic sur sa case reflétée, avec son glyphe
   retourné, en « Touching cells » comme en « Everywhere », et sur toutes les images si « All
   frames » est coché. Toutes les zones sont calculées sur l'image d'avant le clic, puis la
   règle de la case partagée s'applique. Exemple : sur un dessin symétrique, « Everywhere » sur
-  un `(` avec un pinceau `[` change aussi les `)` en `]`.
+  un `(` avec un pinceau `[` change aussi les `)` en `]`. Le clic agit dès qu'une des copies
+  change au moins une case, même si la case pressée ne change pas ; une copie dont la case
+  reflétée sort de l'image ne fait rien.
 - **Masques** : chaque copie écrit à travers les masques Writes, comme le geste.
 - **Annulation** : un geste et ses reflets font une seule étape.
 - **Aperçu** : la ligne, le rectangle et l'ellipse montrent toutes leurs copies pendant le
@@ -1180,9 +1193,8 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
 - **Taille du canevas** : quand le canevas change de taille, chaque axe allumé revient au milieu
   de la nouvelle image, dans la même étape d'annulation que le changement de taille. Ctrl+Z
   rend l'ancienne taille et l'ancienne place.
-- **Si le lot B n'est pas dans `main`** quand on arrive à l'interface : « Filled » et « Mirror »
-  vont sous Writes et Fill dans la colonne des couleurs, puis rejoignent `tool_options.rs` à la
-  remise à jour sur `main` avant la fusion. La disposition finale est celle de cette section.
+- **Place** : dans `tool_options.rs`, chacun comme un groupe de plus que la ligne garde entier
+  quand elle passe à la ligne (`layout::group_breaks`).
 
 ### 6.10 Le fichier
 
@@ -1214,8 +1226,7 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
   la future table de traduction.
 - Bureau et navigateur identiques.
 - Rien ne bouge : chaque nouvel élément réserve sa place (`widgets::steady_*`), testé dans
-  `tests/ui/steady.rs` (arrivé avec `lot5-sites` ; s'il n'est pas encore dans `main`, les tests
-  vont dans le fichier de tests de l'interface le plus proche et le rejoignent à la fusion).
+  `crates/asciitect_app/tests/ui/steady.rs`.
 
 ### 6.12 Vérification sans intervention humaine
 
@@ -1229,7 +1240,9 @@ Tout est rattaché à `verify.ps1`.
   de l'image retirées ; exemples de la règle de la case partagée (ligne par-dessus l'axe,
   crayon qui traverse, quatre quarts) ; sessions au hasard (`core/tests/model.rs`) : sur un
   calque vide, après tout geste avec des axes au hasard et un pinceau pris parmi des
-  caractères qui ont un reflet, le calque est égal à son propre reflet.
+  caractères qui ont un reflet, le calque est égal à son propre reflet, hors des cases posées
+  sur un axe et des cases dont le reflet sort de l'image ; un `/` posé puis repassé par un
+  crayon qui traverse l'axe reste `/`.
 - **Masques** : les reflets respectent les masques (`every_writing_tool_respects_the_mask`
   étendu à l'ellipse et à la symétrie) ; l'aperçu montre ce qui sera écrit
   (`the_preview_shows_what_will_be_written`, idem).
@@ -1276,6 +1289,10 @@ poignées de taille du bord : le triangle passe devant celle du milieu (6.8).
 | Le remplissage se reflète par clics reflétés, « Everywhere » compris | « Tout ce qui dessine se reflète » (décision 4), et l'exemple `(` / `)` le rend utile | Ignorer la symétrie pour Fill « Everywhere » |
 | Violet pour l'axe | Distinct du bleu de la sélection et de l'orange du collage | Changer la couleur du thème |
 | Maj se lit en direct et au relâchement | Comme les logiciels de dessin | Ne la lire qu'à l'appui |
+| Avec Maj, la plus grande dimension se mesure à l'écran | Le cadre couvre toujours le pointeur | La mesurer en cases |
+| Une case sur un axe garde le glyphe du geste ; un appui sur un axe compte à gauche (en haut) | On voit ce qu'on a posé ; une règle fixe | Ne rien écrire sur l'axe, ou n'y écrire que les glyphes sans reflet |
+| Un trait de crayon retient ses cases pour toute sa durée | Le côté de l'appui reste maître pendant tout le trait | Appliquer la règle bout par bout |
+| Un clic de remplissage agit si une seule copie change quelque chose | Sinon l'exemple `(` / `)` échouerait quand la case pressée a déjà le pinceau | Garder le refus sur la seule case pressée |
 
 ### 6.15 Laissé au constructeur
 
