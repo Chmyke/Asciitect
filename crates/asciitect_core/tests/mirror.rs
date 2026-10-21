@@ -346,6 +346,41 @@ fn a_pencil_going_back_and_forth_across_the_axis_keeps_each_side() {
 }
 
 #[test]
+fn the_hover_during_a_stroke_shows_what_the_stroke_writes() {
+    let mut s = drawing(10, 1, vertical(10));
+    s.pointer_down(4, 0);
+    s.pointer_drag(6, 0);
+    // Back over cells the stroke already owns: it writes nothing there, so nothing shows.
+    assert_eq!(s.hover_copies((5, 0)), vec![]);
+    s.pointer_drag(5, 0);
+    assert_eq!(row(&s, 0), r"...\/\/...");
+    // A cell the stroke has not reached shows with the copy that writes it.
+    let ahead: BTreeMap<_, _> = s.hover_copies((8, 0)).into_iter().collect();
+    s.pointer_drag(8, 0);
+    s.pointer_up(8, 0);
+    let written = |x: i32| {
+        s.doc()
+            .cel(0, 0)
+            .unwrap()
+            .get(x, 0)
+            .unwrap()
+            .ink
+            .map(|i| i.glyph)
+    };
+    for (&(x, _), &reflection) in &ahead {
+        let expected = match reflection {
+            Reflection::Itself => glyph('/'),
+            _ => glyph('\\'),
+        };
+        assert_eq!(written(x), Some(expected), "cell {x} as {reflection:?}");
+    }
+    assert_eq!(ahead.len(), 2, "{ahead:?}");
+    // Outside a stroke, the hovered cell is the press.
+    let idle: BTreeMap<_, _> = s.hover_copies((5, 0)).into_iter().collect();
+    assert_eq!(idle[&(5, 0)], Reflection::Itself);
+}
+
+#[test]
 fn four_reflections_with_both_axes() {
     let mut s = drawing(6, 4, both(6, 4));
     click(&mut s, 0, 0);

@@ -605,10 +605,17 @@ impl Session {
             .map_or_else(Vec::new, |drag| self.shape_writes(drag, drag.last))
     }
 
-    /// The hovered cell of a pencil or eraser and its reflections.
+    /// The hovered cell of a pencil or eraser and its reflections, as the stroke would write
+    /// them: during a stroke, the copies follow its press and leave the cells it owns alone.
     pub fn hover_copies(&self, at: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
         let mirror = self.doc.mirror();
-        mirrored_writes(mirror, at, &mirror.copies(&[at]), &mut BTreeSet::new())
+        let copies = mirror.copies(&[at]);
+        match self.drag() {
+            Some(drag) if matches!(drag.tool, Tool::Pencil | Tool::Eraser) => {
+                mirrored_writes(mirror, drag.start, &copies, &mut drag.owned.clone())
+            }
+            _ => mirrored_writes(mirror, at, &copies, &mut BTreeSet::new()),
+        }
     }
 
     /// The cells a Line, Rectangle or Ellipse gesture writes once it reaches `end`, with the copy

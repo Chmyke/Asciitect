@@ -280,6 +280,9 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             if !fits {
                 return Err(OpError::BadCanvas);
             }
+            if !doc.mirror().fits(cols, rows) {
+                return Err(OpError::BadMirror);
+            }
             for grid in &cels {
                 for &cell in grid.cells() {
                     check_cell(doc, cell)?;
@@ -538,6 +541,40 @@ mod tests {
             previous,
             "the original allocation belongs to undo"
         );
+    }
+
+    #[test]
+    fn a_canvas_too_small_for_an_axis_that_is_on_is_refused() {
+        let mut doc = Document::new(3, 2, crate::Font::new(1, 1).unwrap()).unwrap();
+        let mirror = Mirror {
+            vertical: Some(5),
+            horizontal: None,
+        };
+        apply(&mut doc, &Op::SetMirror { mirror }).unwrap();
+        let before = doc.clone();
+        let narrower = Op::ReplaceCanvas {
+            cols: 2,
+            rows: 2,
+            cels: vec![Grid::new(2, 2)],
+        };
+        assert_eq!(apply(&mut doc, &narrower).unwrap_err(), OpError::BadMirror);
+        assert_eq!(doc, before);
+        // Taller fits the vertical axis: allowed.
+        let taller = Op::ReplaceCanvas {
+            cols: 3,
+            rows: 4,
+            cels: vec![Grid::new(3, 4)],
+        };
+        assert!(apply(&mut doc, &taller).is_ok());
+        // With the axes off, any size goes.
+        apply(
+            &mut doc,
+            &Op::SetMirror {
+                mirror: Mirror::OFF,
+            },
+        )
+        .unwrap();
+        assert!(apply(&mut doc, &narrower).is_ok());
     }
     use crate::{Font, Grid, Ink};
 
