@@ -135,6 +135,38 @@ fn apply_is_one_undo_step_and_matches_the_preview() {
 }
 
 #[test]
+fn opening_on_another_frame_with_a_floating_paste_leaves_the_session_as_it_was() {
+    let mut window = window_with(drawing());
+    let session = &mut window.state_mut().editor.session;
+    session.insert_frame(false);
+    session.pointer_down(1, 1);
+    session.pointer_up(1, 1);
+    session.select_all();
+    session.copy();
+    session.paste(3, 2);
+    window.run();
+    let state = |window: &Window| {
+        let session = &window.state().editor.session;
+        (
+            session.can_undo(),
+            session.frame(),
+            session.selection(),
+            session.has_floating_selection(),
+        )
+    };
+    let before = doc(&window);
+    let seen = state(&window);
+    assert_eq!(seen.1, 1, "on the second frame");
+    assert!(seen.3, "a paste floats");
+    open_workshop(&mut window);
+    assert!(preview(&window).is_some(), "the result of frame 0 is shown");
+    assert_eq!(state(&window), seen, "opening touched the session");
+    press(&mut window, "Cancel");
+    assert!(doc(&window) == before, "the drawing is unchanged");
+    assert_eq!(state(&window), seen, "Cancel left the session as it was");
+}
+
+#[test]
 fn escape_closes_and_changes_nothing() {
     let mut window = window_with(drawing());
     let before = doc(&window);

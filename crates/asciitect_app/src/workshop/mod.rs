@@ -5,7 +5,8 @@
 //! INVARIANTS: Nothing enters the session before Apply: the result is painted over the canvas,
 //! so nothing can be saved, exported or backed up before it is applied. Cancel and Escape close
 //! the workshop at any time, while it computes or applies too, and change nothing: its job is
-//! dropped with it. The view and the frame shown come back as they were.
+//! dropped with it. The view comes back as it was; the session (its frame, selection, floating
+//! paste, edit under way) is never touched before Apply.
 //!
 //! WHERE LATER WORK GOES: what the person tunes lives in `Tuning`; after a change of it,
 //! `Open::ask_preview` asks the job for a preview (`job::Work::Preview`), and a change that
@@ -93,9 +94,11 @@ struct Open {
     picked: Option<(Shade, usize)>,
     /// What went wrong, said in the settings column.
     message: Option<String>,
-    /// The view and the frame the editor had: they come back when the workshop closes.
+    /// The view the editor had: it comes back when the workshop closes.
     view: View,
-    frame: usize,
+    /// The reference as the canvas shows it, laid under the result when the canvas shows
+    /// another frame than the one the result is of.
+    ground: crate::reference::ReferenceTexture,
     /// The drawing is to be fitted between the columns once they are laid out.
     fit: bool,
     /// Whether a slider is held: the previews are then computed quickly.
@@ -114,7 +117,8 @@ pub struct Workshop {
 
 impl Workshop {
     /// Opens on `source`, starting from `remembered`, and starts computing the preview. The
-    /// drawing is fitted between the columns; the view and the frame come back on closing.
+    /// drawing is fitted between the columns; the view comes back on closing. The session is
+    /// left as it is: its frame, its selection, a paste floating, an edit under way.
     pub fn open(&mut self, editor: &mut Editor, source: WorkshopSource, remembered: &Remembered) {
         let doc = editor.session.doc();
         let tuning = Tuning {
@@ -146,11 +150,10 @@ impl Workshop {
             picked: None,
             message,
             view: editor.view,
-            frame: editor.session.frame(),
+            ground: crate::reference::ReferenceTexture::default(),
             fit: true,
             sliding: false,
         });
-        editor.session.set_frame(open.tuning.frame);
         open.ask_preview();
         self.state = Some(open);
         self.is_open = true;
@@ -210,11 +213,10 @@ impl Workshop {
         None
     }
 
-    /// Closes, dropping whatever computes: the view and the frame come back.
+    /// Closes, dropping whatever computes: the view comes back.
     fn close(&mut self, editor: &mut Editor) {
         if let Some(open) = self.state.take() {
             editor.view = open.view;
-            editor.session.set_frame(open.frame);
         }
         editor.overlay_right = None;
         editor.overlay_left = None;
@@ -414,6 +416,15 @@ impl Open {
             self.pick(ui.ctx(), editor, x, y);
         }
         let painter = ui.painter().with_clip_rect(area.intersect(response.rect));
+        // The canvas shows the session's frame; over another one, the empty cells of the result
+        // would show its cells: the ground is laid again under the result.
+        if editor.session.frame() != self.tuning.frame && self.preview.display().is_some() {
+            let ground = crate::reference::Ground {
+                transparency: false,
+                reference: self.ground.shown(ui.ctx(), image, editor),
+            };
+            ground.paint(&painter, image);
+        }
         self.preview.paint(&painter, image);
     }
 

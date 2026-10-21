@@ -107,6 +107,9 @@ pub struct Computer {
     running: Option<(Runner<EngineJob>, Work)>,
     /// The latest work asked for while a job ran.
     pending: Option<Work>,
+    /// The latest preview asked while Apply runs or waits: it never takes Apply's place, and
+    /// waits for Apply to be handed back (a refused Apply leaves the workshop open).
+    after_apply: Option<Work>,
     pilot: Pilot,
     /// What each job holds while it exists.
     alive: Weak<()>,
@@ -119,6 +122,7 @@ impl Computer {
             engine: Some(Box::new(engine)),
             running: None,
             pending: None,
+            after_apply: None,
             pilot,
             alive: Arc::downgrade(alive),
         }
@@ -130,14 +134,18 @@ impl Computer {
     }
 
     /// Asks for `work`: it replaces whatever waited, and starts at the next `poll` once the
-    /// engine is at home.
+    /// engine is at home. Once Apply is asked, waiting or running, a preview never replaces it:
+    /// the latest preview asked waits until Apply is handed back.
     pub fn ask(&mut self, work: Work) {
-        self.pending = Some(work);
+        match work {
+            Work::Preview(_) if self.is_applying() => self.after_apply = Some(work),
+            work => self.pending = Some(work),
+        }
     }
 
     /// Whether work runs or waits.
     pub fn is_busy(&self) -> bool {
-        self.running.is_some() || self.pending.is_some()
+        self.running.is_some() || self.pending.is_some() || self.after_apply.is_some()
     }
 
     /// Whether Apply runs or waits.
@@ -180,7 +188,10 @@ impl Computer {
                 }
             }
         }
-        if !matches!(outcome, Some(Outcome::Applied)) {
+        if matches!(outcome, Some(Outcome::Applied)) {
+            // Starts at the next poll, should the drawing refuse the layer.
+            self.pending = self.after_apply.take();
+        } else {
             self.start_pending()?;
         }
         Ok(outcome)
@@ -323,6 +334,41 @@ mod tests {
         assert_eq!(shown, [10, 30]);
         assert_eq!(Arc::strong_count(&alive), 1, "no job left");
         assert!(computer.engine().is_some(), "the engine is back home");
+    }
+
+    #[test]
+    fn a_preview_asked_after_apply_never_takes_its_place() {
+        let ctx = egui::Context::default();
+        let alive = Arc::new(());
+        let mut computer = Computer::new(engine(), Pilot::InFrame { budget: 1 }, &alive);
+        // Apply waits behind a preview under way, then a preview is asked: Apply stays.
+        computer.ask(Work::Preview(plan(10)));
+        assert!(computer.poll(&ctx).unwrap().is_none());
+        computer.ask(Work::Apply(Recipe::default()));
+        computer.ask(Work::Preview(plan(20)));
+        assert!(computer.is_applying(), "Apply still waits");
+        let mut outcomes = Vec::new();
+        for _ in 0..10_000 {
+            match computer.poll(&ctx).unwrap() {
+                Some(Outcome::Ranked { plan, .. }) => {
+                    outcomes.push(format!("preview {}", plan.settings.brightness));
+                }
+                Some(Outcome::Applied) => {
+                    outcomes.push("apply".to_owned());
+                    // A preview asked while Apply runs waits too.
+                    assert!(!computer.is_applying());
+                }
+                None => {}
+            }
+            if computer.is_applying() {
+                computer.ask(Work::Preview(plan(30)));
+                assert!(computer.is_applying(), "a preview never demotes Apply");
+            }
+            if !computer.is_busy() {
+                break;
+            }
+        }
+        assert_eq!(outcomes, ["preview 10", "apply", "preview 30"]);
     }
 
     #[test]
