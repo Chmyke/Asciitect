@@ -4,7 +4,8 @@ mod timeline;
 pub use timeline::TimelineEdit;
 
 use crate::{
-    Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, Palette,
+    Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS,
+    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Palette, Placement, Reference,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -54,6 +55,10 @@ pub enum DocError {
     UnknownColor(ColorId),
     /// The tag at this index ends before it starts or after the last frame.
     BadTag(usize),
+    /// A picture has no pixel, or its pixels do not fill four bytes each.
+    BadPicture,
+    /// The reference's opacity, width or position is outside its limits.
+    BadPlacement,
 }
 
 impl fmt::Display for DocError {
@@ -67,6 +72,17 @@ impl fmt::Display for DocError {
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadTag(index) => write!(f, "tag {index} does not fit the frames"),
+            Self::BadPicture => {
+                write!(
+                    f,
+                    "a picture is at least 1 by 1 pixel and holds 4 bytes per pixel"
+                )
+            }
+            Self::BadPlacement => write!(
+                f,
+                "a reference needs an opacity of 0 to 100, a width of 1 to {MAX_REFERENCE_WIDTH} \
+                 pixels and a position within {MAX_REFERENCE_OFFSET} pixels of the corner"
+            ),
         }
     }
 }
@@ -112,6 +128,9 @@ pub struct Document {
     cels: Vec<Grid>,
     /// Named frame ranges; `validate` checks that they fit the frames.
     pub tags: Vec<Tag>,
+    /// The picture laid under the cells to trace over. It is no layer: nothing that is drawn,
+    /// flattened or exported reads it.
+    reference: Option<Reference>,
 }
 
 /// One cell of a frame, from what its visible layers hold there, top layer first: the first
@@ -153,6 +172,7 @@ impl Document {
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![Grid::new(cols, rows)],
             tags: Vec::new(),
+            reference: None,
         })
     }
 
@@ -168,9 +188,20 @@ impl Document {
             frames: parts.frames,
             cels: parts.cels,
             tags: parts.tags,
+            reference: None,
         };
         doc.validate()?;
         Ok(doc)
+    }
+
+    /// The same document holding `reference` (or none), or `DocError::BadPlacement` when its
+    /// placement is outside the limits. The one way to build a document that has a reference.
+    pub fn with_reference(mut self, reference: Option<Reference>) -> Result<Self, DocError> {
+        if reference.as_ref().is_some_and(|r| !r.placement.is_valid()) {
+            return Err(DocError::BadPlacement);
+        }
+        self.reference = reference;
+        Ok(self)
     }
 
     /// Canvas width, in cells.
@@ -188,6 +219,11 @@ impl Document {
         self.cell_shape
     }
 
+    /// The picture laid under the cells, or `None` when there is none.
+    pub fn reference(&self) -> Option<&Reference> {
+        self.reference.as_ref()
+    }
+
     /// The size of a cell in pixels and the place of the glyph in it, from the font and the
     /// cell shape.
     pub fn geometry(&self) -> CellGeometry {
@@ -197,6 +233,20 @@ impl Document {
     /// Gives the cells another shape and returns the previous one.
     pub(crate) fn set_cell_shape(&mut self, shape: CellShape) -> CellShape {
         std::mem::replace(&mut self.cell_shape, shape)
+    }
+
+    /// Swaps in another reference (or none) and returns the previous one. The caller guarantees
+    /// a valid placement.
+    pub(crate) fn set_reference(&mut self, reference: Option<Reference>) -> Option<Reference> {
+        std::mem::replace(&mut self.reference, reference)
+    }
+
+    /// The placement of the reference, writable, or `None` when there is no reference. The
+    /// caller guarantees a valid placement.
+    pub(crate) fn placement_mut(&mut self) -> Option<&mut Placement> {
+        self.reference
+            .as_mut()
+            .map(|reference| &mut reference.placement)
     }
 
     /// All layers, bottom first.
@@ -397,6 +447,13 @@ impl Document {
             if tag.from > tag.to || tag.to >= self.frames.len() {
                 return Err(DocError::BadTag(index));
             }
+        }
+        if self
+            .reference
+            .as_ref()
+            .is_some_and(|reference| !reference.placement.is_valid())
+        {
+            return Err(DocError::BadPlacement);
         }
         Ok(())
     }
@@ -675,6 +732,35 @@ mod tests {
             assert_eq!(
                 Document::from_parts(broken).unwrap_err(),
                 expected,
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_refuses_a_reference_placed_outside_its_limits() {
+        let picture = crate::Picture::new(1, 1, vec![0; 4].into(), vec![0].into()).unwrap();
+        let mut doc = Document::from_parts(parts()).unwrap();
+        assert_eq!(
+            doc.reference(),
+            None,
+            "a document from parts has no reference"
+        );
+        doc.reference = Some(Reference::fitted(picture, 16, 8));
+        assert_eq!(doc.validate(), Ok(()));
+        type Breakage = fn(&mut Placement);
+        let cases: [Breakage; 4] = [
+            |p| p.opacity = 101,
+            |p| p.width = 0,
+            |p| p.width = MAX_REFERENCE_WIDTH + 1,
+            |p| p.y = MAX_REFERENCE_OFFSET + 1,
+        ];
+        for (index, break_it) in cases.into_iter().enumerate() {
+            let mut broken = doc.clone();
+            break_it(broken.placement_mut().unwrap());
+            assert_eq!(
+                broken.validate(),
+                Err(DocError::BadPlacement),
                 "case {index}"
             );
         }

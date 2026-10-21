@@ -5,6 +5,7 @@ use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
+use crate::reference::Ground;
 use crate::{theme, view};
 
 pub fn tool_name(tool: Tool) -> &'static str {
@@ -17,6 +18,7 @@ pub fn tool_name(tool: Tool) -> &'static str {
         Tool::Picker => "Picker",
         Tool::Select => "Selection",
         Tool::Text => "Text",
+        Tool::Reference => "Reference",
     }
 }
 
@@ -87,7 +89,7 @@ pub fn gesture(
     image: Rect,
     editor: &Editor,
     sheet: &mut GlyphSheet,
-    transparency: bool,
+    ground: &Ground,
 ) {
     let session = &editor.session;
     let doc = session.doc();
@@ -110,19 +112,17 @@ pub fn gesture(
             continue;
         }
         let (ink, bg) = brush_composite(session, tool, x, y);
-        painter.rect_filled(rect, 0.0, theme::CARD);
-        if transparency && bg.is_none() {
-            checkerboard(painter, rect.intersect(painter.clip_rect()));
-        }
         if let Some(rgb) = bg {
             painter.rect_filled(rect, 0.0, color(rgb));
+        } else {
+            ground.paint(painter, rect);
         }
         if let Some((id, rgb)) = ink {
             let place = glyph_box(rect, geometry);
             glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
         }
     }
-    selection(ui, painter, image, editor, sheet, transparency, geometry);
+    selection(ui, painter, image, editor, sheet, ground, geometry);
 }
 
 /// Only sample visible cells: moving even a full canvas never rebuilds a full preview. Its cells
@@ -133,7 +133,7 @@ fn selection(
     image: Rect,
     editor: &Editor,
     sheet: &mut GlyphSheet,
-    transparency: bool,
+    ground: &Ground,
     geometry: CellGeometry,
 ) {
     let session = &editor.session;
@@ -171,11 +171,10 @@ fn selection(
                 continue;
             };
             let rect = view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1);
-            painter.rect_filled(rect, 0.0, theme::CARD);
             if let Some(rgb) = cell.bg.and_then(|id| doc.palette.get(id)) {
                 painter.rect_filled(rect, 0.0, color(rgb));
-            } else if transparency {
-                checkerboard(painter, rect.intersect(painter.clip_rect()));
+            } else {
+                ground.paint(painter, rect);
             }
             if let Some(ink) = cell.ink
                 && let Some(rgb) = doc.palette.get(ink.fg)
@@ -307,7 +306,7 @@ mod tests {
         let mut sheet = GlyphSheet::default();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.painter().clone();
-            gesture(ui, &painter, image, editor, &mut sheet, false);
+            gesture(ui, &painter, image, editor, &mut sheet, &Ground::default());
         });
         let boxes = output
             .shapes

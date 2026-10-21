@@ -2,9 +2,11 @@
 //! valid and what changed on screen was reported; undoing everything gives the drawing back,
 //! and redoing everything gives the last state back.
 
+use std::sync::Arc;
+
 use asciitect_core::{
     Align, Anchor, Cell, ColorId, Dirty, Document, Font, GlyphId, Ink, Layer, MAX_CANVAS, Palette,
-    Rgb, Session, Tag, Tool, Well,
+    Picture, Placement, Rgb, Session, Tag, Tool, Well,
 };
 
 /// Xorshift: the same seed gives the same session everywhere.
@@ -95,6 +97,36 @@ fn coordinate(rng: &mut Rng, size: u32) -> i32 {
     }
 }
 
+/// A picture of 1 to 8 pixels a side, random pixels and a stand-in for its PNG.
+fn small_picture(rng: &mut Rng) -> Picture {
+    let (width, height) = (rng.range(1, 8) as u32, rng.range(1, 8) as u32);
+    let rgba: Arc<[u8]> = (0..width * height * 4)
+        .map(|_| rng.below(256) as u8)
+        .collect();
+    Picture::new(width, height, rgba, vec![0x89, b'P', b'N', b'G'].into()).unwrap()
+}
+
+/// A placement over and around a small drawing, now and then one outside the limits, which the
+/// session must refuse.
+fn placement(rng: &mut Rng) -> Placement {
+    if rng.chance(5) {
+        return Placement {
+            x: i32::MAX,
+            y: i32::MIN,
+            width: 0,
+            opacity: 255,
+            visible: true,
+        };
+    }
+    Placement {
+        x: rng.range(-300, 300) as i32,
+        y: rng.range(-300, 300) as i32,
+        width: rng.range(1, 400) as u32,
+        opacity: rng.below(101) as u8,
+        visible: rng.chance(70),
+    }
+}
+
 /// One public action of the session, chosen at random; returns its name.
 fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
     let (cols, rows) = (s.doc().cols(), s.doc().rows());
@@ -105,7 +137,7 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
         .iter()
         .map(|glyph| glyph.id())
         .collect();
-    match rng.below(40) {
+    match rng.below(48) {
         0..=2 => {
             s.set_tool(rng.pick(&[
                 Tool::Pencil,
@@ -116,6 +148,7 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 Tool::Picker,
                 Tool::Select,
                 Tool::Text,
+                Tool::Reference,
             ]));
             "set_tool"
         }
@@ -299,6 +332,36 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
             }
             "add glyph"
         }
+        37..=38 => {
+            s.set_reference(small_picture(rng));
+            "set_reference"
+        }
+        39..=41 => {
+            // Now and then the very placement it already has: that one records nothing.
+            let current = s.reference().map(|reference| reference.placement);
+            let next = match current {
+                Some(current) if rng.chance(20) => current,
+                _ => placement(rng),
+            };
+            s.place_reference(next);
+            "place_reference"
+        }
+        42 => {
+            if rng.chance(50) {
+                s.begin_reference_gesture();
+            } else {
+                s.end_reference_gesture();
+            }
+            "reference gesture"
+        }
+        43 => {
+            s.toggle_reference();
+            "toggle_reference"
+        }
+        44 => {
+            s.remove_reference();
+            "remove_reference"
+        }
         _ => {
             let _ = s.use_font(font(rng));
             "use_font"
@@ -473,6 +536,9 @@ const ONE_STEP: &[&str] = &[
     "update_layer",
     "add glyph",
     "use_font",
+    "set_reference",
+    "toggle_reference",
+    "remove_reference",
 ];
 
 /// Replays `seed` action by action; whenever a one-step action changed the drawing, a single

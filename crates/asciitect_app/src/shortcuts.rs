@@ -33,7 +33,9 @@ pub enum Action {
     Picker,
     Select,
     Text,
+    ReferenceTool,
     SwapColors,
+    ToggleReference,
     Help,
 }
 
@@ -62,7 +64,7 @@ const fn ctrl(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 28] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -87,7 +89,9 @@ impl Action {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::ReferenceTool,
         Self::SwapColors,
+        Self::ToggleReference,
         Self::Help,
     ];
 
@@ -118,7 +122,9 @@ impl Action {
             Self::Picker => "Color picker",
             Self::Select => "Select",
             Self::Text => "Text",
+            Self::ReferenceTool => "Reference tool",
             Self::SwapColors => "Swap colors",
+            Self::ToggleReference => "Show or hide the reference",
             Self::Help => "Shortcuts and credits",
         }
     }
@@ -159,7 +165,9 @@ impl Action {
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
+            Self::ReferenceTool => plain(Key::P),
             Self::SwapColors => plain(Key::X),
+            Self::ToggleReference => plain(Key::H),
             Self::Help => plain(Key::F1),
         }
     }
@@ -174,6 +182,7 @@ impl Action {
             Self::Picker => Some(Tool::Picker),
             Self::Select => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
+            Self::ReferenceTool => Some(Tool::Reference),
             _ => None,
         }
     }
@@ -405,6 +414,7 @@ mod tests {
             Tool::Picker,
             Tool::Select,
             Tool::Text,
+            Tool::Reference,
         ] {
             assert!(tools.contains(&tool), "{tool:?}");
         }

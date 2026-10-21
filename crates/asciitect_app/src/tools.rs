@@ -14,8 +14,9 @@ pub const RIGHT_BADGE: &str = "Right-click tool";
 pub const RIGHT_TIP_SET: &str = "Right-click: set as right-click tool";
 /// Tooltip line of the button that already is the right-click tool.
 pub const RIGHT_TIP_IS: &str = "This is the right-click tool";
-/// Tooltip line of a tool that needs more than one click.
-pub const RIGHT_TIP_NEVER: &str = "Select and Text cannot be the right-click tool";
+/// Tooltip line of a tool the right button refuses: Select and Text need more than one click,
+/// Reference writes no cell.
+pub const RIGHT_TIP_NEVER: &str = "Select, Text and Reference cannot be the right-click tool";
 
 /// The letter on the badge.
 const BADGE_LETTER: &str = "R";
@@ -25,7 +26,7 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 8] = [
+const TOOLS: [(Icon, Action); 9] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
     (Icon::Line, Action::Line),
@@ -34,12 +35,13 @@ const TOOLS: [(Icon, Action); 8] = [
     (Icon::Picker, Action::Picker),
     (Icon::Select, Action::Select),
     (Icon::Text, Action::Text),
+    (Icon::Reference, Action::ReferenceTool),
 ];
 
 /// The tooltip of a tool button: its name and key, then what a right-click on it does.
 pub fn tool_tip(keys: Keyboard, action: Action, right_tool: Tool) -> String {
     let line = match action.tool() {
-        Some(Tool::Select | Tool::Text) => RIGHT_TIP_NEVER,
+        Some(Tool::Select | Tool::Text | Tool::Reference) => RIGHT_TIP_NEVER,
         tool if tool == Some(right_tool) => RIGHT_TIP_IS,
         _ => RIGHT_TIP_SET,
     };
@@ -115,12 +117,23 @@ mod tests {
             tip(Action::Eraser, Tool::Eraser),
             "Eraser · E\nThis is the right-click tool"
         );
-        for action in [Action::Select, Action::Text] {
+        for action in [Action::Select, Action::Text, Action::ReferenceTool] {
             assert!(
                 tip(action, Tool::Eraser).ends_with(RIGHT_TIP_NEVER),
                 "{action:?}"
             );
         }
+        assert_eq!(
+            tip(Action::ReferenceTool, Tool::Eraser),
+            "Reference tool · P\nSelect, Text and Reference cannot be the right-click tool"
+        );
+        assert_eq!(
+            crate::dialogs::MOUSE_HELP[1],
+            (
+                "Right-click on a tool",
+                "Makes it the right-click tool (not Select, Text or Reference)"
+            )
+        );
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub enum FileKind {
     /// A font: a bitmap font, `.asciifont`, or an outline font to convert, `.ttf` or `.otf`
     /// (see `is_outline_font`).
     Font,
+    /// An image to lay under the drawing: PNG, JPEG or GIF.
+    Image,
 }
 
 impl FileKind {
@@ -29,6 +31,7 @@ impl FileKind {
         match self {
             Self::Project => ".asciitect",
             Self::Font => ".asciifont,.ttf,.otf",
+            Self::Image => ".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif",
         }
     }
 
@@ -37,15 +40,17 @@ impl FileKind {
         match self {
             Self::Project => "Project file",
             Self::Font => "Font file",
+            Self::Image => "Image file",
         }
     }
 
     /// The biggest file of this kind called `name` the editor takes, in bytes: a bigger one is
-    /// refused before it is read. An outline font is held to what the importer accepts, every
-    /// other file to `MAX_FILE_BYTES`.
+    /// refused before it is read. An outline font and an image are held to what their importer
+    /// accepts, every other file to `MAX_FILE_BYTES`.
     pub fn limit(self, name: &str) -> u64 {
         match self {
             Self::Font if is_outline_font(name) => asciitect_io::MAX_IMPORT_BYTES as u64,
+            Self::Image => asciitect_io::MAX_IMAGE_FILE_BYTES as u64,
             Self::Project | Self::Font => MAX_FILE_BYTES,
         }
     }
@@ -72,6 +77,16 @@ pub fn is_outline_font(name: &str) -> bool {
         .is_some_and(|extension| {
             extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")
         })
+}
+
+/// Whether an item a paste hands over, of `kind` (`"file"` or `"string"`) and of the media
+/// type the browser gives it, is an image to take: a file whose type starts with `image/`, in
+/// any case. Which images can be read is the importer's business, not the paste's.
+pub fn is_pasted_image(kind: &str, media_type: &str) -> bool {
+    kind == "file"
+        && media_type
+            .get(..6)
+            .is_some_and(|start| start.eq_ignore_ascii_case("image/"))
 }
 
 /// Whether a file of `size` bytes, as the browser reports it (a floating-point number), is above
@@ -111,6 +126,8 @@ pub enum Arrival {
         /// What went wrong, in words that follow the name.
         reason: String,
     },
+    /// The paste waited for held no image: text, or nothing.
+    NoImage,
 }
 
 impl Arrival {
@@ -182,6 +199,16 @@ pub trait Browser {
     /// Only answers to the latest request are kept (see `request_file`).
     fn take_arrival(&self) -> Option<Arrival>;
 
+    /// Waits for the person to paste an image in the page: the next paste answers this request,
+    /// with the image it holds sent as a file, held to the limit of `FileKind::Image`, or with
+    /// `Arrival::NoImage` when it holds none; either way the wait is over. Like `request_file`,
+    /// it discards the arrivals of earlier requests, and a later request replaces it. A paste
+    /// nobody asked for sends nothing.
+    fn arm_paste(&self);
+
+    /// Stops waiting for the paste `arm_paste` asked for: a paste from now on sends nothing.
+    fn disarm_paste(&self);
+
     /// Hands `bytes` to the person as a downloaded file called `name`. Whether the browser
     /// writes it is not known to the page; an error says, with the name, that the download
     /// could not even start.
@@ -221,8 +248,55 @@ mod tests {
     fn each_kind_offers_its_own_extensions_and_one_chooser_takes_every_font() {
         assert_eq!(FileKind::Project.accept(), ".asciitect");
         assert_eq!(FileKind::Font.accept(), ".asciifont,.ttf,.otf");
+        assert_eq!(
+            FileKind::Image.accept(),
+            ".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif"
+        );
         assert_eq!(FileKind::Project.noun(), "Project file");
         assert_eq!(FileKind::Font.noun(), "Font file");
+        assert_eq!(FileKind::Image.noun(), "Image file");
+    }
+
+    #[test]
+    fn an_image_is_held_to_what_the_importer_reads_whatever_its_name() {
+        for name in ["photo.png", "photo.jpg", "photo", "image.ttf"] {
+            assert_eq!(
+                FileKind::Image.limit(name),
+                asciitect_io::MAX_IMAGE_FILE_BYTES as u64,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            FileKind::Image.too_large("photo.png"),
+            "Image file exceeds the 64 MiB limit."
+        );
+    }
+
+    #[test]
+    fn a_paste_takes_a_file_of_any_image_type_and_nothing_else() {
+        for media_type in [
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "IMAGE/PNG",
+        ] {
+            assert!(is_pasted_image("file", media_type), "{media_type}");
+        }
+        assert!(
+            !is_pasted_image("string", "image/png"),
+            "text that names one"
+        );
+        for media_type in [
+            "text/plain",
+            "text/html",
+            "application/pdf",
+            "",
+            "image",
+            "imagé/",
+        ] {
+            assert!(!is_pasted_image("file", media_type), "{media_type}");
+        }
     }
 
     #[test]

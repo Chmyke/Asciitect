@@ -9,7 +9,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::vec2;
 use egui_kittest::kittest::Queryable;
 
-const TOOLS: [Action; 8] = [
+const TOOLS: [Action; 9] = [
     Action::Pencil,
     Action::Eraser,
     Action::Line,
@@ -18,6 +18,7 @@ const TOOLS: [Action; 8] = [
     Action::Picker,
     Action::Select,
     Action::Text,
+    Action::ReferenceTool,
 ];
 
 #[test]
@@ -68,7 +69,7 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
     let last_tool = window
-        .get_by_role_and_label(Role::Button, Action::Text.label())
+        .get_by_role_and_label(Role::Button, TOOLS[TOOLS.len() - 1].label())
         .rect();
     assert!(
         last_tool.bottom() <= MIN_WINDOW[1],

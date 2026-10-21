@@ -1,6 +1,7 @@
 //! ROLE: The dialog of a long piece of work the window waits for: its progress, and Cancel.
-//! INVARIANTS: The work is polled once a frame while the dialog shows; closing the dialog drops
-//! the runner, which cancels the work.
+//! INVARIANTS: The work is polled once a frame while the dialog shows, an image's only from the
+//! frame after the one that first painted the dialog whole (laid out, faded in); Cancel wins over
+//! work that ends in the same frame; closing the dialog drops the runner, which cancels the work.
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
+use crate::reference_panel::{IMPORTING, ImportPictureJob, import_failure};
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -33,6 +35,16 @@ pub enum Work {
         name: String,
         path: std::path::PathBuf,
     },
+    /// An image being read into the reference, in one step; `name`, the file's, starts its
+    /// error messages, and a pasted image has none.
+    Picture {
+        runner: Runner<ImportPictureJob>,
+        name: Option<String>,
+        /// The frame that first painted the dialog whole. WHY: the job is asked for its result
+        /// only in a later frame, so that the dialog shows before the image is read; in a page,
+        /// reading it holds the frame it runs in, and the screen keeps the frame before.
+        painted_in: Option<u64>,
+    },
 }
 
 impl Work {
@@ -40,6 +52,7 @@ impl Work {
         match self {
             Self::Png { .. } => "Exporting PNG",
             Self::Open { .. } => "Opening project",
+            Self::Picture { .. } => IMPORTING,
         }
     }
 
@@ -47,6 +60,7 @@ impl Work {
         match self {
             Self::Png { runner, .. } => runner.progress(),
             Self::Open { runner, .. } => runner.progress(),
+            Self::Picture { runner, .. } => runner.progress(),
         }
     }
 }
@@ -56,7 +70,12 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
     let progress = work.progress();
     let fraction = progress.done as f32 / progress.total.max(1) as f32;
     ui.add(egui::ProgressBar::new(fraction).show_percentage());
-    let answer = match work {
+    // WHY: read before the work is polled, so that a Cancel pressed wins even in the frame in
+    // which the work ends: nothing it made is then used.
+    if ui.button("Cancel").clicked() {
+        return Some(Answer::Cancel);
+    }
+    match work {
         Work::Png { runner, to } => match runner.poll(ui.ctx()) {
             Poll::Running => None,
             Poll::Done(bytes) => Some(Answer::PngReady {
@@ -75,9 +94,32 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
             Poll::Failed(error) => Some(Answer::Failed(format!("{name}: {error}"))),
             Poll::Lost => Some(Answer::Cancel),
         },
-    };
-    if answer.is_some() {
-        return answer;
+        Work::Picture {
+            runner,
+            name,
+            painted_in,
+        } => {
+            let frame = ui.ctx().cumulative_frame_nr();
+            match *painted_in {
+                Some(painted) if frame > painted => match runner.poll(ui.ctx()) {
+                    Poll::Running => None,
+                    Poll::Done(imported) => Some(Answer::Imported(imported)),
+                    Poll::Failed(error) => {
+                        Some(Answer::Failed(import_failure(name.as_deref(), &error)))
+                    }
+                    Poll::Lost => Some(Answer::Cancel),
+                },
+                _ => {
+                    // A sizing pass lays the dialog out without painting it, and a dialog fades
+                    // in: until it is opaque, the frame would show it barely there.
+                    let whole = ui.is_visible() && !ui.is_sizing_pass() && ui.opacity() >= 1.0;
+                    if painted_in.is_none() && whole {
+                        *painted_in = Some(frame);
+                    }
+                    ui.ctx().request_repaint();
+                    None
+                }
+            }
+        }
     }
-    ui.button("Cancel").clicked().then_some(Answer::Cancel)
 }

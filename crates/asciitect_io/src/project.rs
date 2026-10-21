@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::fontblock::{FontRead, write_font};
+use crate::referenceblock::{ReferenceRead, write_reference};
 use crate::text::{FormatError, LineIndex, Lines, header};
 
 /// The extension of a project file.
@@ -32,20 +33,22 @@ fn named_like_a_project(path: &Path) -> bool {
 }
 
 /// Serializes a document as a `.asciitect` file: readable text, LF line endings. Only a drawing
-/// with square cells is written in format 2, with its `cells` line; any other is written in
-/// format 1, byte for byte as it always was.
+/// with a reference picture is written in format 3, which has the `cells` line and, after the
+/// cels, the picture; any other with square cells is written in format 2, with its `cells` line;
+/// any other is written in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
-    let cells = match doc.cell_shape() {
-        CellShape::Native => None,
-        CellShape::Square => Some("square"),
+    let format = match (doc.reference(), doc.cell_shape()) {
+        (Some(_), _) => 3,
+        (None, CellShape::Square) => 2,
+        (None, CellShape::Native) => 1,
     };
-    let mut out = String::from(if cells.is_some() {
-        "asciitect 2\n"
-    } else {
-        "asciitect 1\n"
-    });
+    let mut out = format!("asciitect {format}\n");
     out.push_str(&format!("canvas {} {}\n", doc.cols(), doc.rows()));
-    if let Some(cells) = cells {
+    if format >= 2 {
+        let cells = match doc.cell_shape() {
+            CellShape::Native => "native",
+            CellShape::Square => "square",
+        };
         out.push_str(&format!("cells {cells}\n"));
     }
     out.push_str(&format!("palette {}\n", doc.palette.len()));
@@ -91,6 +94,9 @@ pub fn write_project(doc: &Document) -> String {
             }
         }
     }
+    if let Some(reference) = doc.reference() {
+        write_reference(&mut out, reference);
+    }
     out
 }
 
@@ -134,10 +140,14 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
 }
 
 /// A project being read a slice of the file at a time: the start up to the font, the glyphs
-/// of the font, then the layers, frames and tags, then the cels row by row.
+/// of the font, then the layers, frames and tags, then the cels row by row, then, in format 3,
+/// the reference picture.
 #[derive(Default)]
 pub(crate) struct ProjectRead {
     stage: Stage,
+    /// The work units the last call to `read` spent on anything but text: the rows of a
+    /// picture it decoded.
+    work: u64,
 }
 
 #[derive(Default)]
@@ -149,11 +159,13 @@ enum Stage {
         font: FontRead,
     },
     Cels(Box<Cels>),
+    Reference(Box<Referenced>),
     Finished,
 }
 
 /// What comes before the font.
 struct Start {
+    format: u32,
     cols: u32,
     rows: u32,
     cell_shape: CellShape,
@@ -172,6 +184,12 @@ struct Cels {
     open: Option<(Grid, u32)>,
 }
 
+/// A format 3 file whose drawing is read, and the reference picture being read.
+struct Referenced {
+    parts: DocumentParts,
+    block: ReferenceRead,
+}
+
 impl ProjectRead {
     /// Reads on until the text up to byte `until` is read, or the end; returns the document
     /// once its last line is read. After the document or an error, the reading is over.
@@ -180,11 +198,17 @@ impl ProjectRead {
         lines: &mut Lines,
         until: usize,
     ) -> Result<Option<Document>, FormatError> {
+        self.work = 0;
         let read = self.read_on(lines, until);
         if !matches!(read, Ok(None)) {
             self.stage = Stage::Finished;
         }
         read
+    }
+
+    /// The work units, other than reading text, the last call to `read` spent.
+    pub(crate) fn work(&self) -> u64 {
+        self.work
     }
 
     fn read_on(
@@ -212,7 +236,6 @@ impl ProjectRead {
                         self.stage = Stage::Cels(cels);
                         return Ok(None);
                     }
-                    lines.expect_end()?;
                     let Cels {
                         start,
                         font,
@@ -222,7 +245,7 @@ impl ProjectRead {
                         cels,
                         ..
                     } = *cels;
-                    return Document::from_parts(DocumentParts {
+                    let parts = DocumentParts {
                         cols: start.cols,
                         rows: start.rows,
                         palette: start.palette,
@@ -232,9 +255,26 @@ impl ProjectRead {
                         frames,
                         cels,
                         tags,
-                    })
-                    .map(Some)
-                    .map_err(|e| lines.error(e.to_string()));
+                    };
+                    if start.format < 3 {
+                        lines.expect_end()?;
+                        return Document::from_parts(parts)
+                            .map(Some)
+                            .map_err(|e| lines.error(e.to_string()));
+                    }
+                    let block = ReferenceRead::begin(lines)?;
+                    self.stage = Stage::Reference(Box::new(Referenced { parts, block }));
+                }
+                Stage::Reference(mut open) => {
+                    let Some(reference) = open.block.read(lines, until, &mut self.work)? else {
+                        self.stage = Stage::Reference(open);
+                        return Ok(None);
+                    };
+                    lines.expect_end()?;
+                    return Document::from_parts(open.parts)
+                        .and_then(|doc| doc.with_reference(Some(reference)))
+                        .map(Some)
+                        .map_err(|e| lines.error(e.to_string()));
                 }
                 Stage::Finished => {
                     return Err(lines.error("the project was already read"));
@@ -246,7 +286,7 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", "project", 2)?;
+    let format = header(lines, "asciitect", "project", 3)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -255,7 +295,7 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     if !valid.contains(&cols) || !valid.contains(&rows) {
         return Err(lines.error(format!("canvas must be 1 to {MAX_CANVAS} cells per side")));
     }
-    // Format 1 has no `cells` line, and its drawings have native cells.
+    // Format 1 has no `cells` line, and its drawings have native cells; formats 2 and 3 have it.
     let cell_shape = if format >= 2 {
         read_cell_shape(lines)?
     } else {
@@ -270,6 +310,7 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
         palette.push(rgb);
     }
     Ok(Start {
+        format,
         cols,
         rows,
         cell_shape,
@@ -447,6 +488,9 @@ fn read_cell(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::picture::{MAX_PICTURE_PNG_BYTES, noisy_rgba};
+    use crate::{base64, picture_from_rgba};
+    use asciitect_core::{Placement, Reference};
 
     const TINY: &str = "asciitect 1\ncanvas 2 1\npalette 2\n  000000\n  ffffff\nfont 2 2 1\nglyph 35 U+0023\n  #.\n  .#\nlayers 1\nlayer visible unlocked Layer 1\nframes 1\nframe 100\ntags 0\ncel 0 0\n  35:1:- -:-:0\n";
 
@@ -673,6 +717,399 @@ mod tests {
         assert!(!is_project_path(&dir.path().join("plain.png")));
     }
 
+    /// A reference to a `width` by `height` picture of noise, placed as the test asks.
+    fn reference_of(width: u32, height: u32, placement: Placement) -> Reference {
+        let picture = picture_from_rgba(width, height, noisy_rgba(width, height, 5)).unwrap();
+        Reference { picture, placement }
+    }
+
+    const PLACED: Placement = Placement {
+        x: 3,
+        y: -4,
+        width: 7,
+        opacity: 50,
+        visible: true,
+    };
+
+    /// `drawn` with a reference.
+    fn referenced(font: Font, cell_shape: CellShape, reference: Reference) -> Document {
+        drawn(font, cell_shape)
+            .with_reference(Some(reference))
+            .unwrap()
+    }
+
+    /// A valid format 3 file of a one pixel reference, and the number from 0 of its `png` line.
+    fn format_3() -> (String, usize) {
+        let doc = referenced(font_of(2, 2), CellShape::Native, reference_of(1, 1, PLACED));
+        let text = write_project(&doc);
+        let png_line = text.lines().position(|l| l.starts_with("png ")).unwrap();
+        (text, png_line)
+    }
+
+    /// The file `text` with everything from its `png` line on replaced by `png`.
+    fn with_png(text: &str, png: &[u8]) -> String {
+        let cut = text.find("\npng ").unwrap() + 1;
+        let lines: String = png
+            .chunks(768)
+            .map(|chunk| format!("  {}\n", base64::encode(chunk)))
+            .collect();
+        format!("{}png {}\n{lines}", &text[..cut], png.len())
+    }
+
+    /// An 8-bit PNG of `width` by `height` clear pixels, of the color type given.
+    fn plain_png(width: u32, height: u32, color: png::ColorType) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(color);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        let row = width as usize * color.samples();
+        writer
+            .write_image_data(&vec![0; row * height as usize])
+            .unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_drawing_with_a_reference_is_written_in_format_3() {
+        let reference = reference_of(1, 1, PLACED);
+        let png = reference.picture.png().clone();
+        let doc = referenced(font_of(2, 2), CellShape::Native, reference);
+        // Format 3 always has its `cells` line, then the block after the last cel.
+        let expected = format!(
+            "{}reference 3 -4 7 50 visible\npng {}\n  {}\n",
+            TINY.replace(
+                "asciitect 1\ncanvas 2 1\n",
+                "asciitect 3\ncanvas 2 1\ncells native\n"
+            ),
+            png.len(),
+            base64::encode(&png)
+        );
+        assert_eq!(write_project(&doc), expected);
+        // The picture is stored as it is, not encoded again.
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let square = referenced(font_of(2, 4), CellShape::Square, reference_of(1, 1, PLACED));
+        let text = write_project(&square);
+        assert!(
+            text.starts_with("asciitect 3\ncanvas 2 1\ncells square\npalette "),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_base64_of_a_picture_is_cut_in_lines_of_1024_characters() {
+        let reference = reference_of(60, 50, PLACED);
+        let png = reference.picture.png().clone();
+        assert!(
+            png.len() > 2 * 768 && !png.len().is_multiple_of(768),
+            "{} bytes",
+            png.len()
+        );
+        let text = write_project(&referenced(font_of(2, 2), CellShape::Native, reference));
+        let (_, block) = text.split_once("\npng ").unwrap();
+        let mut lines = block.lines();
+        assert_eq!(lines.next(), Some(png.len().to_string().as_str()));
+        let data: Vec<&str> = lines.collect();
+        assert_eq!(data.len(), png.len().div_ceil(768));
+        let (last, full) = data.split_last().unwrap();
+        for line in full {
+            assert_eq!(line.len(), 2 + 1024);
+            assert!(line.starts_with("  "));
+        }
+        assert!(last.len() < 2 + 1024, "{last:?}");
+        assert!(text.ends_with('\n'), "a file ends with its last line");
+    }
+
+    #[test]
+    fn a_reference_reads_back_identical() {
+        let hidden = Placement {
+            x: -1_048_576,
+            y: 1_048_576,
+            width: 65_536,
+            opacity: 0,
+            visible: false,
+        };
+        let opaque = Placement {
+            opacity: 100,
+            ..PLACED
+        };
+        for placement in [PLACED, hidden, opaque] {
+            for (font, shape) in [
+                (font_of(2, 2), CellShape::Native),
+                (font_of(2, 4), CellShape::Square),
+            ] {
+                for (w, h) in [(1, 1), (40, 30), (3, 400)] {
+                    let doc = referenced(font.clone(), shape, reference_of(w, h, placement));
+                    let read = read_project(&write_project(&doc)).unwrap();
+                    assert_eq!(read.cell_shape(), shape);
+                    assert_eq!(read.reference(), doc.reference());
+                    assert_eq!(read, doc);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_read_is_written_back_byte_for_byte() {
+        // No encoding again of the picture, to change a file that was only opened and saved.
+        let reference = reference_of(40, 30, PLACED);
+        let text = write_project(&referenced(font_of(2, 2), CellShape::Native, reference));
+        let read = read_project(&text).unwrap();
+        assert_eq!(write_project(&read), text);
+    }
+
+    #[test]
+    fn a_drawing_without_a_reference_is_written_as_before() {
+        // Without a reference, formats 1 and 2 are the very text they always were.
+        assert_eq!(write_project(&tiny()), TINY);
+        let native = referenced(font_of(2, 2), CellShape::Native, reference_of(2, 2, PLACED));
+        assert_eq!(write_project(&native.with_reference(None).unwrap()), TINY);
+        let square = referenced(font_of(2, 4), CellShape::Square, reference_of(2, 2, PLACED));
+        let text = write_project(&square.with_reference(None).unwrap());
+        assert!(text.starts_with("asciitect 2\ncanvas 2 1\ncells square\n"));
+        assert!(
+            !text.contains("reference") && !text.contains("png"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn format_3_has_its_cells_line() {
+        let (text, _) = format_3();
+        let error = read_project(&text.replace("cells native\n", "")).unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("cells"), "{error}");
+        let square = text.replace("cells native", "cells square");
+        assert_eq!(
+            read_project(&square).unwrap().cell_shape(),
+            CellShape::Square
+        );
+    }
+
+    #[test]
+    fn format_3_needs_its_reference() {
+        // The file ends where the block should begin: the empty line after the last newline is
+        // the line that does not say `reference`.
+        let (text, png_line) = format_3();
+        let reference_line = png_line - 1;
+        let without = &text[..text.find("reference 3").unwrap()];
+        let error = read_project(without).unwrap_err();
+        assert_eq!(error.line, without.matches('\n').count() + 1, "{error}");
+        assert_eq!(error.line, reference_line + 1, "{error}");
+        assert!(error.message.contains("expected `reference`"), "{error}");
+        // The `png` line is as necessary.
+        let lines: Vec<&str> = text.lines().collect();
+        let only_placement = format!("{}\n", lines[..png_line].join("\n"));
+        let error = read_project(&only_placement).unwrap_err();
+        assert_eq!(error.line, png_line + 1, "{error}");
+        assert!(error.message.contains("expected `png`"), "{error}");
+    }
+
+    #[test]
+    fn formats_1_and_2_have_no_reference() {
+        // A block after the cels of an older format is content the format does not have.
+        let (text, _) = format_3();
+        let older = [
+            text.replace("asciitect 3", "asciitect 2"),
+            text.replace(
+                "asciitect 3\ncanvas 2 1\ncells native\n",
+                "asciitect 1\ncanvas 2 1\n",
+            ),
+        ];
+        for text in older {
+            let error = read_project(&text).unwrap_err();
+            let block = text
+                .lines()
+                .position(|l| l.starts_with("reference"))
+                .unwrap();
+            assert_eq!(error.line, block + 1, "{error}");
+            assert!(error.message.contains("unexpected content"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_broken_reference_block_is_refused_on_its_line() {
+        let (text, png_line) = format_3();
+        let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        let reference_line = png_line - 1;
+        let change = |at: usize, line: &str| {
+            let mut edited = lines.clone();
+            edited[at] = line.to_owned();
+            format!("{}\n", edited.join("\n"))
+        };
+        let data = lines[png_line + 1].clone();
+        let bytes: usize = lines[png_line]
+            .strip_prefix("png ")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let last_line = text.matches('\n').count() + 1;
+        let on_reference = reference_line + 1;
+        let on_png = png_line + 1;
+        let on_data = png_line + 2;
+        let cases: Vec<(String, usize, &str)> = vec![
+            (
+                change(reference_line, "reference 3 -4 7 50"),
+                on_reference,
+                "`reference` takes 5 value(s)",
+            ),
+            (
+                change(reference_line, "reference 3 -4 7 50 shown"),
+                on_reference,
+                "visible or hidden",
+            ),
+            (
+                change(reference_line, "reference 3 -4 7 101 visible"),
+                on_reference,
+                "opacity",
+            ),
+            (
+                change(reference_line, "reference 3 -4 7 -1 visible"),
+                on_reference,
+                "not a valid number",
+            ),
+            (
+                change(reference_line, "reference 3 -4 0 50 visible"),
+                on_reference,
+                "width",
+            ),
+            (
+                change(reference_line, "reference 3 -4 65537 50 visible"),
+                on_reference,
+                "width",
+            ),
+            (
+                change(reference_line, "reference 1048577 -4 7 50 visible"),
+                on_reference,
+                "position",
+            ),
+            (
+                change(reference_line, "reference 3 -1048577 7 50 visible"),
+                on_reference,
+                "position",
+            ),
+            (
+                change(reference_line, "reference 3 -4.5 7 50 visible"),
+                on_reference,
+                "not a valid number",
+            ),
+            (
+                change(png_line, &format!("png {}", bytes - 1)),
+                on_data,
+                "longer than",
+            ),
+            (change(png_line, "png many"), on_png, "not a valid number"),
+            (change(png_line, "pnk 10"), on_png, "expected `png`"),
+            (
+                change(png_line + 1, &format!("{}!", &data[..data.len() - 1])),
+                on_data,
+                "expected a line of base64",
+            ),
+            (
+                change(png_line + 1, &data[..data.len() - 1]),
+                on_data,
+                "expected a line of base64",
+            ),
+            (
+                change(png_line + 1, ""),
+                on_data,
+                "expected a line of base64",
+            ),
+            (format!("{text}junk\n"), last_line, "unexpected content"),
+        ];
+        for (broken, line, needle) in cases {
+            let error = read_project(&broken).unwrap_err();
+            assert_eq!(error.line, line, "{broken:?} gave {error}");
+            assert!(error.message.contains(needle), "{broken:?} gave {error}");
+        }
+        // Trailing blank lines are as harmless after the block as after the cels.
+        assert!(read_project(&format!("{text}\n\n")).is_ok());
+    }
+
+    #[test]
+    fn a_padded_line_must_end_the_picture() {
+        // `=` only ever ends the whole picture: the writer pads nothing before that.
+        let (text, png_line) = format_3();
+        let png = reference_of(1, 1, PLACED).picture.png().clone();
+        let split = text.replace(
+            &base64::encode(&png),
+            &format!(
+                "{}\n  {}",
+                base64::encode(&png[..4]),
+                base64::encode(&png[4..])
+            ),
+        );
+        assert_ne!(split, text);
+        let error = read_project(&split).unwrap_err();
+        assert_eq!(error.line, png_line + 2, "{error}");
+        assert!(error.message.contains("last line"), "{error}");
+    }
+
+    #[test]
+    fn a_reference_that_is_not_an_rgba_png_is_refused() {
+        let (text, png_line) = format_3();
+        let gray = plain_png(2, 2, png::ColorType::Grayscale);
+        let error = read_project(&with_png(&text, &gray)).unwrap_err();
+        assert_eq!(error.line, png_line + 1, "the line of `png`: {error}");
+        assert_eq!(
+            error.message,
+            "the reference image must be an 8-bit RGBA PNG"
+        );
+        // Nor is what is no image at all, or nothing.
+        for bytes in [&b"not a picture"[..], &b""[..]] {
+            let error = read_project(&with_png(&text, bytes)).unwrap_err();
+            assert_eq!(error.line, png_line + 1, "{error}");
+            assert_eq!(
+                error.message,
+                "the reference image must be an 8-bit RGBA PNG"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_larger_than_a_limit_of_a_picture_is_refused() {
+        // Wider than a picture may be: a small file, since the pixels are all alike.
+        let (text, png_line) = format_3();
+        let wide = plain_png(8193, 1, png::ColorType::Rgba);
+        let error = read_project(&with_png(&text, &wide)).unwrap_err();
+        assert_eq!(error.line, png_line + 1, "{error}");
+        assert!(error.message.contains("larger than 8192 pixels"), "{error}");
+    }
+
+    #[test]
+    fn a_damaged_png_is_refused_on_its_png_line() {
+        let (text, png_line) = format_3();
+        let picture = reference_of(40, 30, PLACED).picture;
+        let png = picture.png();
+        let error = read_project(&with_png(&text, &png[..png.len() / 2])).unwrap_err();
+        assert_eq!(error.line, png_line + 1, "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("the reference image is damaged: "),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_reference_larger_than_the_limit_is_refused_before_reading_it() {
+        let (text, png_line) = format_3();
+        let limit = MAX_PICTURE_PNG_BYTES;
+        let before = &text[..text.find("\npng ").unwrap() + 1];
+        // One byte too many, and not a line of base64 to follow.
+        let error = read_project(&format!("{before}png {}\n", limit + 1)).unwrap_err();
+        assert_eq!(error.line, png_line + 1, "{error}");
+        assert_eq!(error.message, "the reference image is larger than 16 MiB");
+        // At the limit it is read: here, until the file ends, for the lines are not there.
+        let error = read_project(&format!("{before}png {limit}\n")).unwrap_err();
+        assert!(!error.message.contains("larger than"), "{error}");
+        assert!(error.line > png_line + 1, "{error}");
+        // A number past what a size can hold is not a number.
+        let error = read_project(&format!("{before}png 99999999999999999999\n")).unwrap_err();
+        assert!(error.message.contains("not a valid number"), "{error}");
+    }
+
     #[test]
     fn rejects_bad_files_with_the_line_number() {
         let cases: Vec<(String, Option<usize>, &str)> = vec![
@@ -684,9 +1121,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 3"),
+                TINY.replace("asciitect 1", "asciitect 4"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 3)",
+                "this project file needs a newer version of Asciitect (format 4)",
             ),
             // Format 1 has no `cells` line.
             (

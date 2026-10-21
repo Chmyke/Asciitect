@@ -122,6 +122,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 name = "asciitect_app"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "asciitect_core",
  "asciitect_io",
  "asciitect_render",
@@ -178,6 +179,7 @@ dependencies = [
  "png",
  "tempfile",
  "ttf-parser",
+ "zune-jpeg",
 ]
 
 [[package]]

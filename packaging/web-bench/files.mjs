@@ -27,7 +27,9 @@
 // it was (see `focusLost`).
 // The one place the focus cannot reach is the Fonts button of the side panel: it is the 109th stop of
 // the page, behind the whole palette, and moves with every swatch. It is clicked at a position
-// (CLICKS below), in a window of a size fixed by the bench, and its effect is checked right away.
+// (CLICKS below), in a window of a size fixed by the bench, and its effect is checked right away. The
+// Reference image button of the top bar and the Import image button of the panel it opens are clicked
+// the same way: the panel is a popup that hangs under its button, at the left edge of the page.
 //
 // HOW PICTURES ARE COMPARED
 // The page is never drawn twice to the exact pixel (a few pixels of the colour picker change from one
@@ -51,6 +53,9 @@ export const ANIMATION = join(REPO, 'packaging', 'web-bench', 'animation.asciite
 // A drawing with square cells (format 2) and an 8 x 16 font. The test bench_fixtures.rs in
 // asciitect_io checks that it is exactly what the program writes.
 export const SQUARE = join(REPO, 'packaging', 'web-bench', 'square.asciitect');
+// A picture of 64 x 32 pixels in two colours (an 8 x 8 checker): small enough to be imported without
+// being reduced, and as plain as a picture gets, so that what it does to the page can only be it.
+export const REFERENCE = join(REPO, 'packaging', 'web-bench', 'reference.png');
 export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel-Regular.ttf');
 
 const start = (n) => ({ start: n });
@@ -59,6 +64,8 @@ const end = (n) => ({ end: n });
 const BUILT_IN_FONTS = 10;
 /** Whether a chooser's `accept` list offers every font the one Open font button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
+/** Whether a chooser's `accept` list offers PNG, JPEG and GIF files, the three kinds of image the program reads. */
+const allImages = (accept = '') => ['.png', '.jpg', '.jpeg', '.gif'].every((ext) => accept.split(',').includes(ext));
 
 /**
  * The buttons of each window that has no key shortcut, by their place in the focus order.
@@ -91,8 +98,15 @@ const WINDOWS = {
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
+// The Reference image button of the top bar, and the Import image button of the panel it opens. The
+// panel hangs under its button, at the left, and only shows the frame after the click: a click on
+// Import image comes after a look at the picture (see the scenario).
+const REFERENCE_BUTTON = 'Reference image button of the top bar';
+const IMPORT_IMAGE = 'Import image button of the reference panel';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
+  [REFERENCE_BUTTON]: { x: 276, y: 47 },
+  [IMPORT_IMAGE]: { x: 326, y: 87 },
 };
 
 /**
@@ -225,6 +239,21 @@ export async function fileScenarios(kit) {
     }
     throw new Error(`the picture was still changing after ${limit} ms`);
   }
+  /**
+   * The canvas alone, cut out of a picture (the page at half size, 640 pixels wide): between the tool
+   * bar and the side panel, above the timeline. The rest of the page changes with the title bar's
+   * buttons (Undo) and the panels, whatever the drawing is.
+   */
+  const CANVAS = { x0: 107, y0: 56, x1: 499, y1: 281 };
+  const canvasOf = (pic) => Buffer.concat(Array.from({ length: CANVAS.y1 - CANVAS.y0 }, (_, row) => pic.subarray(((CANVAS.y0 + row) * 640 + CANVAS.x0) * 3, ((CANVAS.y0 + row) * 640 + CANVAS.x1) * 3)));
+  /** How many pixels of `a` differ from those of `b` by more than SAME_LEVEL: `near` only says whether they are few. */
+  const differing = (a, b) => {
+    let different = 0;
+    for (let i = 0; i < a.length; i += 3) {
+      if (Math.abs(a[i] - b[i]) > SAME_LEVEL || Math.abs(a[i + 1] - b[i + 1]) > SAME_LEVEL || Math.abs(a[i + 2] - b[i + 2]) > SAME_LEVEL) different++;
+    }
+    return different;
+  };
   /** Every picture of `some` is one of `all`. */
   const within = (some, all) => some.every((p) => all.some((q) => near(p, q)));
   /** No picture of `a` is one of `b`. */
@@ -565,6 +594,96 @@ export async function fileScenarios(kit) {
     }
     check('Export closed the window (the page is as before)', within(await still(b), plain));
     check('neither the save nor the export left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
+    silent(b);
+  });
+
+  await fileScenario('a reference image is imported under the drawing, saved in format 3 and never exported', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    // A drawing with empty cells, which the image shows through: the cells of sample, animation and square all
+    // have an opaque background, under which an image would be hidden and could not be seen at all.
+    await stroke(b);
+    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await ctrl(b, 's');
+    await typeText(b, 'plain');
+    await enter(b);
+    const plainFile = await page.download('plain.asciitect');
+    check('the drawing is saved as plain.asciitect, before any image', !!plainFile && (await titleBecomes(b, 'plain \u2014 Asciitect')) === 'plain \u2014 Asciitect', JSON.stringify(page.downloads));
+    await park(b);
+    const plain = await still(b);
+    const hovered = await click(b, REFERENCE_BUTTON);
+    const panel = await still(b);
+    const where = (name) => `clicked at ${JSON.stringify(CLICKS[name])} in a ${VIEWPORT.width} x ${VIEWPORT.height} window: has the layout moved? read CLICKS again`;
+    check('the Reference image button of the top bar opens its panel (the picture changes)', apart(panel, plain) && apart(panel, hovered), where(REFERENCE_BUTTON));
+    // The panel is open: the click on Import image asks the browser for a file, and the file chosen is read.
+    const chose = await page.choose(REFERENCE, () => click(b, IMPORT_IMAGE));
+    check('Import image opens the file chooser of the browser, for PNG, JPEG and GIF images', chose && allImages(page.chooser.at(-1).accept), `${JSON.stringify(page.chooser.at(-1))}: ${where(IMPORT_IMAGE)}`);
+    await park(b);
+    const laid = await still(b, 1000, 60000);
+    check('the title has a star: importing an image is a change of the drawing', (await titleBecomes(b, 'plain * \u2014 Asciitect')) === 'plain * \u2014 Asciitect', await b.eval('document.title'));
+    // Under the cells: the canvas alone is compared (the Undo button and the star change the rest of the page).
+    const under = differing(canvasOf(laid[0]), canvasOf(plain[0]));
+    check('the canvas changes: the image shows through the empty cells', apart(laid.map(canvasOf), plain.map(canvasOf)) && under > 5000, `${under} pixels of the half-size canvas differ`);
+    await ctrl(b, 's');
+    await typeText(b, 'traced');
+    await enter(b);
+    const traced = await page.download('traced.asciitect');
+    check('Ctrl+S then a new name downloads traced.asciitect', !!traced, JSON.stringify(page.downloads));
+    check('the title is traced, without a star', (await titleBecomes(b, 'traced \u2014 Asciitect')) === 'traced \u2014 Asciitect', await b.eval('document.title'));
+    const linesOf = (file) => readFileSync(file, 'latin1').split('\n');
+    if (plainFile) {
+      const lines = linesOf(plainFile);
+      check('the file saved before the import is format 1 or 2, with no reference in it', /^asciitect [12]$/.test(lines[0]) && !lines.some((line) => line.startsWith('reference ') || line.startsWith('png ')), lines[0]);
+    }
+    if (traced) {
+      ran('asciitect-cli check accepts the downloaded file', run('check', traced));
+      // Format 3: the lines of format 2 (the cells, the cels) and, after the last cel, the reference block.
+      const lines = linesOf(traced);
+      const block = lines.findIndex((line) => line.startsWith('reference '));
+      check('the file is format 3, with its cells line and one reference line', lines[0] === 'asciitect 3' && lines.includes('cells native') && block > 0 && lines.filter((line) => line.startsWith('reference ')).length === 1, lines.slice(0, 4).join(' / '));
+      check('the reference is placed at 50 % and visible', /^reference -?\d+ -?\d+ \d+ 50 visible$/.test(lines[block] ?? ''), lines[block]);
+      const length = Number(/^png (\d+)$/.exec(lines[block + 1] ?? '')?.[1]);
+      const stored = Buffer.from(lines.slice(block + 2).map((line) => line.trim()).join(''), 'base64');
+      check('the png line promises the bytes the base64 lines hold', length > 0 && stored.length === length, `${length} promised, ${stored.length} held`);
+      // The image of the file is the one that was chosen, not reduced (64 x 32 fits), as an 8-bit RGBA PNG.
+      const header = stored.subarray(12, 29);
+      const kept = stored.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) && header.toString('latin1', 0, 4) === 'IHDR';
+      check('what the file holds is an 8-bit RGBA PNG of 64 x 32 pixels', kept && header.readUInt32BE(4) === 64 && header.readUInt32BE(8) === 32 && header[12] === 8 && header[13] === 6, kept ? JSON.stringify([...header.subarray(4, 14)]) : 'not a PNG');
+    }
+    // The page with the image, once the window of the export has come and gone.
+    await park(b);
+    const shown = await still(b);
+    await ctrl(b, 'e');
+    const dialog = await still(b);
+    check('Ctrl+E opens the export window (the picture changes)', apart(dialog, shown));
+    const focus = focusIn(page, WINDOWS.export);
+    // The window opens on PNG at scale 4, the defaults of asciitect-cli render.
+    await focus.press('Export');
+    const png = await page.download('traced.png');
+    check('Export downloads traced.png', !!png, JSON.stringify(page.downloads));
+    if (png && plainFile && traced) {
+      const fromPlain = page.path('from-plain.png');
+      const fromTraced = page.path('from-traced.png');
+      ran('asciitect-cli render of the file saved before the image ran', run('render', plainFile, fromPlain, '--frame', '0', '--scale', '4'));
+      ran('asciitect-cli render of the file saved with the image ran', run('render', traced, fromTraced, '--frame', '0', '--scale', '4'));
+      identical('the PNG is identical to asciitect-cli render --frame 0 --scale 4 of the saved file', png, fromTraced);
+      identical('the PNG is the one of the same drawing before the image: the image is not in the export', png, fromPlain);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), shown));
+    // Opened again: the image comes out of the file. The drawing in between is the one saved before the image, so
+    // that the reopening shows (the title changes) and the image cannot be a leftover of the session.
+    const first = await opened(page, plainFile, 'plain');
+    check('the file saved before the image is opened, under its name, without a star', first.chose && first.title === 'plain \u2014 Asciitect', first.title);
+    await park(b);
+    const without = await still(b);
+    check('it shows no image: its canvas is the one of the drawing before the import', near(canvasOf(without[0]), canvasOf(plain[0])), `${differing(canvasOf(without[0]), canvasOf(plain[0]))} pixels of the half-size canvas differ`);
+    const second = await opened(page, traced, 'traced');
+    check('the file saved with the image is opened, under its name, without a star', second.chose && second.title === 'traced \u2014 Asciitect', second.title);
+    await park(b);
+    const back = await still(b);
+    const left = differing(canvasOf(back[0]), canvasOf(shown[0]));
+    check('it shows the image again: its canvas is the one of the page after the import', apart(back.map(canvasOf), without.map(canvasOf)) && near(canvasOf(back[0]), canvasOf(shown[0])), `${left} pixels of the half-size canvas differ from the page after the import`);
+    check('neither the saves nor the export left the drawing modified (leaving asks nothing)', (await page.leave()).asked.length === 0);
     silent(b);
   });
 
