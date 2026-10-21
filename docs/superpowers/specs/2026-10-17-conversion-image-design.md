@@ -109,7 +109,9 @@ tient. La version du format augmente ; un ancien fichier s'ouvre sans référenc
 grande alourdit le fichier et les copies de secours. [constructeur] Fixer une taille maximale
 claire (un message, rien d'écrasé), cohérente avec la limite de 16 Mio des polices. [Mickaël,
 2026-10-17] Une image qui dépasse est **réduite** à l'import, avec un message, plutôt que
-refusée.
+refusée. [Mickaël, 2026-10-22] La limite du PNG rangé passe de 16 à **32 Mio**, pour qu'une
+photo de 12 Mpx soit gardée entière et importée sans attente. Un projet peut alors peser
+environ 45 Mo de plus que son dessin.
 
 ## 5. L'atelier de conversion
 

@@ -19,9 +19,11 @@ pub const MAX_PICTURE_SIDE: u32 = 8192;
 /// The most pixels a picture holds in all: 64 MiB of RGBA.
 pub const MAX_PICTURE_PIXELS: u64 = 16_777_216;
 
-/// The most bytes the PNG of a stored picture may be. WHY: kept as large as an imported font
-/// file may be (`MAX_IMPORT_BYTES`), so that what a project holds as one block is of one order.
-pub const MAX_PICTURE_PNG_BYTES: usize = 16 * 1024 * 1024;
+/// The most bytes the PNG of a stored picture may be. WHY: Mickaël's choice of 2026-10-22, so
+/// that a photograph of 12 million pixels, whose fast PNG is about 23 MiB, is kept whole and
+/// at once; at 16 MiB it was halved, or compressed for seconds. Its base64 takes about 45 MB of
+/// a project, which the browser version opens up to 64 MiB.
+pub const MAX_PICTURE_PNG_BYTES: usize = 32 * 1024 * 1024;
 
 /// The most bytes an image file may be to be imported: the size of the files the browser
 /// version opens (`MAX_FILE_BYTES` of the application).
@@ -640,7 +642,7 @@ mod tests {
 
     #[test]
     fn a_png_beyond_its_limit_is_too_large() {
-        // The limit is a parameter of the encoding, so that this needs no 16 MiB picture. Noise
+        // The limit is a parameter of the encoding, so that this needs no 32 MiB picture. Noise
         // does not compress, whatever the compression.
         let rgba = noisy_rgba(40, 30, 3);
         let png = encode_stored(40, 30, &rgba, usize::MAX).unwrap();
@@ -652,7 +654,7 @@ mod tests {
         );
         assert_eq!(
             ImageError::TooLarge.to_string(),
-            "the reference image is larger than 16 MiB"
+            "the reference image is larger than 32 MiB"
         );
     }
 

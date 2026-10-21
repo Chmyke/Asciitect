@@ -437,23 +437,42 @@ fn pixels_that_are_not_the_size_they_claim_are_refused() {
     }
 }
 
-#[test]
-fn a_picture_whose_png_would_be_too_large_is_halved_until_it_fits() {
-    // Noise does not compress: at 2200 x 2200 pixels, its PNG is 18 MiB, over the 16 MiB a
-    // project may keep, though the picture is within every other limit.
+/// `width` by `height` pixels of noise, which does not compress: its PNG is about as large as
+/// its pixels.
+fn noise(width: usize, height: usize) -> Vec<u8> {
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let noise: Vec<u8> = (0..2200 * 2200 * 4)
+    (0..width * height * 4)
         .map(|_| {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
             (state >> 29) as u8
         })
-        .collect();
-    let imported = import_picture(&rgba_png(2200, 2200, &noise)).unwrap();
-    assert_eq!(imported.reduced_from, Some((2200, 2200)));
+        .collect()
+}
+
+#[test]
+fn a_picture_whose_png_is_under_32_mib_is_kept_whole() {
+    // At 2200 x 2200 pixels, the PNG of noise is 18 MiB: over what a project kept before
+    // 2026-10-22, within the 32 MiB it keeps now.
+    let imported = import_picture(&rgba_png(2200, 2200, &noise(2200, 2200))).unwrap();
+    assert_eq!(imported.reduced_from, None);
+    let png = imported.picture.png().len();
+    assert!(
+        png > 16 << 20 && png <= MAX_PICTURE_PNG_BYTES,
+        "{png} bytes"
+    );
+    assert_eq!(MAX_PICTURE_PNG_BYTES, 32 << 20);
+}
+
+#[test]
+fn a_picture_whose_png_would_be_too_large_is_halved_until_it_fits() {
+    // At 3200 x 3200 pixels, the PNG of noise is 39 MiB, over the 32 MiB a project may keep,
+    // though the picture is within every other limit.
+    let imported = import_picture(&rgba_png(3200, 3200, &noise(3200, 3200))).unwrap();
+    assert_eq!(imported.reduced_from, Some((3200, 3200)));
     let picture = imported.picture;
-    assert_eq!((picture.width(), picture.height()), (1100, 1100));
+    assert_eq!((picture.width(), picture.height()), (1600, 1600));
     assert!(picture.png().len() <= MAX_PICTURE_PNG_BYTES);
 }
 
