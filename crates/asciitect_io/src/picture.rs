@@ -6,7 +6,7 @@
 //! no float, so that a picture reduced on one target is the same on every other.
 
 use std::fmt;
-use std::io::{self, Cursor, Write};
+use std::io::Cursor;
 use std::sync::Arc;
 
 use asciitect_core::Picture;
@@ -93,40 +93,6 @@ pub fn picture_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Pictu
         .map_err(|error| ImageError::Unreadable(error.to_string()))
 }
 
-/// Refuses the write that would make the PNG longer than it may be, so that the encoding fails
-/// as `Overflow` and keeps nothing more; it does not cut the encoding short: png 0.18 compresses
-/// the whole image in memory before it writes any of it.
-struct BoundedWriter {
-    bytes: Vec<u8>,
-    max: usize,
-}
-
-/// The error `BoundedWriter` gives, to tell it from any other.
-#[derive(Debug)]
-struct Overflow;
-
-impl fmt::Display for Overflow {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the PNG is larger than it may be")
-    }
-}
-
-impl std::error::Error for Overflow {}
-
-impl Write for BoundedWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.max - self.bytes.len() {
-            return Err(io::Error::other(Overflow));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The PNG of `rgba`, or `TooLarge` when it is longer than `max_bytes`.
 fn encode_stored(
     width: u32,
@@ -134,27 +100,28 @@ fn encode_stored(
     rgba: &[u8],
     max_bytes: usize,
 ) -> Result<Vec<u8>, ImageError> {
-    let mut out = BoundedWriter {
-        bytes: Vec::new(),
-        max: max_bytes,
-    };
+    let png = encode(width, height, rgba)?;
+    if png.len() > max_bytes {
+        return Err(ImageError::TooLarge);
+    }
+    Ok(png)
+}
+
+/// `rgba` as the 8-bit RGBA, non-interlaced PNG a project stores.
+/// WHY: made in memory and measured once whole: png 0.18 compresses the whole image before it
+/// writes any of it, so a writer that refused to go past a limit would not save the work.
+fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
+    let mut png = Vec::new();
     let written = (|| {
-        let mut encoder = png::Encoder::new(&mut out, width, height);
+        let mut encoder = png::Encoder::new(&mut png, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
         writer.write_image_data(rgba)?;
         writer.finish()
     })();
-    match written {
-        Ok(()) => Ok(out.bytes),
-        Err(png::EncodingError::IoError(error))
-            if error.get_ref().is_some_and(|inner| inner.is::<Overflow>()) =>
-        {
-            Err(ImageError::TooLarge)
-        }
-        Err(error) => Err(ImageError::Unreadable(error.to_string())),
-    }
+    written.map_err(|error| ImageError::Unreadable(error.to_string()))?;
+    Ok(png)
 }
 
 /// The same picture at most `max_side` wide and high and `max_pixels` in all, by area
