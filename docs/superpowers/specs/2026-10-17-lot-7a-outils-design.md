@@ -1,12 +1,12 @@
-# Lot 7 a — outils : découpage, morceau 5 (message d'échec), morceau 1 (masques, clic droit, remplissage), morceau 2 (cases carrées) et morceau 3 (retourner, pivoter, coller)
+# Lot 7 a — outils : découpage, morceau 5 (message d'échec), morceau 1 (masques, clic droit, remplissage), morceau 2 (cases carrées), morceau 3 (retourner, pivoter, coller) et morceau 4 (ellipse, rectangle plein, symétrie)
 
-Date : 2026-10-17. Décisions de Mickaël par questions à choix, dans la session de veille des
+Date : 2026-10-17 (morceau 4 : 2026-10-21). Décisions de Mickaël par questions à choix, dans la session de veille des
 reproches d'utilisateurs. Sources : `CLAUDE.md` points 7 a, 8 a et 9 c ;
 `research_notes/Audit concurrentiel éditeurs ASCII/thaum_painter.md` (l'idée vient de Thaum
 Painter) ; `reports/Reproches utilisateurs ASCII et pixel art.md` (les retours qui la
 soutiennent, identifiants `Rxxxx` de la base `reports/… base.xlsx`).
 
-Le morceau 4 sera cadré plus tard, dans sa propre section ajoutée à ce document.
+Le morceau 4 a été cadré le 2026-10-21, dans sa propre session (section 6).
 
 ---
 
@@ -21,7 +21,7 @@ l'un après l'autre, comme le lot 5. Ordre choisi par Mickaël : **5 → 1 → 2
 | 1 | Masques de canaux, outil du clic droit, remplissage enrichi | codé (section 3) |
 | 2 | Pas carré (`CLAUDE.md` 8 a) | codé (section 4) |
 | 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | codé (section 5) |
-| 4 | Ellipse, rectangle plein, symétrie avec axe visible | à cadrer |
+| 4 | Ellipse, rectangle plein, symétrie avec axe visible | cadré (section 6) |
 
 La conversion d'image (`docs/superpowers/specs/2026-10-17-conversion-image-design.md`) dépend des
 morceaux 1 et 2 : son « remplacement rapide » s'appuie sur le remplissage « remplacer partout »
@@ -964,3 +964,323 @@ Apply et Cancel y sont aussi toujours présents, grisés hors collage.
 - Le texte exact des messages et des infobulles, dans le ton de l'existant.
 - Le dessin des icônes.
 - Le scénario exact du banc Edge, et la façon d'y lire le résultat.
+
+---
+
+## 6. Morceau 4 — ellipse, rectangle plein, symétrie avec axe visible
+
+### 6.1 Intention
+
+Trois gestes que les artistes réclament (reproches R1120, R1519, R0507 pour les formes ; R0910,
+R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ensemble :
+- **Rectangle plein** : aujourd'hui le rectangle ne trace que son bord ; plein, il remplit aussi
+  l'intérieur avec le même pinceau.
+- **Ellipse** : on tire un cadre comme pour le rectangle, l'ovale s'inscrit dedans. Un cadre
+  carré à l'écran donne un cercle, même avec des cases deux fois plus hautes que larges.
+- **Symétrie** : on dessine d'un côté d'un axe tracé sur l'image, le reflet se dessine en même
+  temps de l'autre côté, caractères retournés (`/` devient `\`). Pour un visage, un vaisseau, un
+  cadre décoratif. Aucun éditeur ASCII lu n'a de symétrie (`research_notes/Audit concurrentiel
+  éditeurs ASCII/editeurs_bureau.md`, Q5) : c'est un trait distinctif, et la table des reflets
+  du morceau 3 le rend propre à l'ASCII.
+
+### 6.2 Décisions de Mickaël (2026-10-21, questions à choix, maquette vue)
+
+1. **Contour ou plein** : deux outils, Rectangle et **Ellipse**, et une case **« Filled »**
+   commune aux deux, dans la ligne des options des outils, toujours là, grisée hors de ces deux
+   outils. Écarté : quatre outils séparés (comme Aseprite), une touche maintenue.
+2. **Symétries** : **gauche-droite, haut-bas, ou les deux** (quatre reflets). Écarté :
+   gauche-droite seulement ; diagonales et rotations.
+3. **Place de l'axe** : **au milieu de l'image à l'activation, déplaçable** en le faisant
+   glisser, par demi-case. Écarté : toujours au milieu ; posé d'un clic.
+4. **Outils qui se reflètent** : **tous ceux qui dessinent** — crayon, gomme, ligne,
+   rectangle, ellipse, remplissage. Pipette, sélection et texte non. Écarté : crayon et gomme
+   seuls ; le texte aussi.
+5. **Mémoire** : la symétrie et la place des axes sont **enregistrées dans le fichier**, comme
+   les cases carrées. Un ancien fichier s'ouvre sans symétrie. Écarté : oubliées à la
+   fermeture ; gardées par le programme pour tous les dessins.
+6. **Maj** maintenue pendant le tracé d'un rectangle ou d'une ellipse donne un **carré ou un
+   cercle parfait à l'écran**, cases hautes comprises. Écarté : pas de contrainte ; Maj et Alt
+   (depuis le centre).
+7. **Place des interrupteurs de symétrie** : dans la **ligne des options des outils** (celle du
+   lot B), après Writes, Fill et Filled. Écarté : la bande près de Grid ; la barre d'outils.
+8. **Déplacer un axe** : par sa **poignée**, un triangle **hors de l'image**, au bord. Écarté :
+   attraper la ligne elle-même ; Alt + glisser.
+9. **Maquette validée telle quelle** : bouton Ellipse sous Rectangle, **touche O**, « Filled »
+   dans la ligne d'options, axe en pointillé violet. Écarté : l'ellipse sur Maj+U.
+
+### 6.3 Buts, non-buts, anti-buts
+
+- **Buts** : tracer une ellipse ou un cercle, en contour ou plein ; remplir un rectangle ;
+  obtenir d'un geste un carré ou un cercle qui le sont à l'écran ; dessiner avec un, deux ou
+  quatre reflets autour d'axes visibles et déplaçables, caractères retournés ; retrouver ses axes
+  en rouvrant le dessin ; tout cela sur l'un ou l'autre bouton de la souris, à travers les
+  masques Writes, sur le bureau comme dans le navigateur.
+- **Non-buts** (ce morceau) : Maj sur la ligne (angles de 45°) ; tracer depuis le centre ; un
+  contour d'une autre épaisseur, ou d'un autre glyphe que le remplissage ; des caractères
+  choisis selon la pente (`-`, `/`, `|`) le long d'une ellipse ou d'une ligne ; des symétries
+  en diagonale ou en rotation (mandala) ; un axe oblique ; refléter le texte, un collage, une
+  sélection qui flotte, les retournements et quarts de tour ; une touche par défaut pour les
+  interrupteurs de symétrie (le lot 5 d rendra les touches modifiables) ; montrer l'axe dans
+  un export.
+- **Anti-buts** : un geste avec symétrie qui laisse un dessin non symétrique là où il a écrit,
+  hors des caractères sans reflet ; un aperçu qui montre autre chose que ce qui sera écrit ;
+  une lettre ou un chiffre qui change dans un reflet ; un trait qui commence sur la poignée
+  d'un axe et dessine, ou l'inverse ; un widget ou le dessin qui bouge quand on allume ou
+  éteint la symétrie, survole ou fait glisser une poignée (règle de Mickaël du 2026-10-17) ;
+  un dessin sans symétrie dont le fichier change d'un octet.
+
+### 6.4 Le code, tel qu'il est (constaté le 2026-10-21 sur `79fac75`)
+
+- **Outils** : `enum Tool { Pencil, Eraser, Line, Rect, Fill, Picker, Select, Text }`
+  (`crates/asciitect_core/src/session.rs:24`). L'outil est fixé à l'appui (`Drag`, 119) ;
+  `pointer_down_by` (389), `pointer_drag` (467), `pointer_up_by` (503). Au relâchement, Line et
+  Rect écrivent `paint_brush(&line_cells(..))` ou `paint_brush(&rect_cells(..))` ; Échap annule
+  (`cancel_pointer_gesture`, 485).
+- **Formes** : `line_cells` (Bresenham) et `rect_cells` (bord seul, chaque case une fois) dans
+  `crates/asciitect_core/src/shape.rs`, en coordonnées de cases, sans géométrie de pixels. Un
+  seul glyphe, celui du pinceau ; aucune contrainte Maj ; `canvas.rs gestures()` (276) ne lit
+  aucune touche de modification.
+- **Écriture** : `paint_brush` (960) → `resolve_brush` → `write_with` → `rule_edit` →
+  `cell_edit` (900 : calque verrouillé ignoré, cases hors image retirées, doublons fondus, cases
+  inchangées filtrées) → `commit` → `one_step`, une étape d'annulation. Crayon et gomme passent
+  par `stroke_brush` et un groupe ouvert par `begin_gesture` / `end_gesture`. Masques :
+  `Mask::paint` et `Mask::erase` (`mask.rs`). Remplissage : `FillMode { everywhere,
+  all_frames }`.
+- **Aperçu** : `Session::preview()` (533) rend les cases d'un tracé de Line ou Rect ;
+  `canvas_overlay::gesture()` les peint par `painted_preview` (630), à travers le masque ;
+  crayon et gomme montrent aussi la case survolée.
+- **Clic droit** : `set_right_tool` refuse Select et Text ; `ToolSettings { right_tool, mask,
+  fill }` (66) suit les nouveaux dessins en mémoire ; seul l'outil du clic droit survit à un
+  relancement (`preferences.rs`, noms par `tool_name` / `tool_of`).
+- **Reflets de caractères** : `Turn` et `turned_char` (`crates/asciitect_core/src/turn.rs`) ;
+  `turned_glyph` (`session/selection.rs:35`) ne change que le glyphe attitré d'un caractère
+  (`by_char`). Ces tables sont celles du morceau 3.
+- **Géométrie d'une case** : `CellGeometry::of(font, shape)` (`cell_shape.rs:37`), `cell_w` et
+  `cell_h` ; à l'écran, une case mesure `cell_w × cell_h` à l'échelle près.
+- **Bord du canevas** : huit poignées carrées de 10 points, à 9 points de l'image
+  (`crates/asciitect_app/src/resize.rs`), toujours là quand le dessin est modifiable ; **toute la
+  bande du bord** se tire pour redimensionner (`hit_rect`) ; le canevas laisse cette marge
+  (`HANDLE_GUTTER`, 14 points). La poignée du milieu de chaque côté tombe sur la place par
+  défaut d'un axe.
+- **Fichier** : texte strict, ligne à ligne (`crates/asciitect_io/src/project.rs`) :
+  `asciitect 1` pour un dessin natif, `asciitect 2` + `cells square` pour un dessin carré,
+  « needs a newer version » au-delà.
+- **Ligne des options** : Writes et Fill sont encore dans la colonne des couleurs
+  (`colors.rs`). Le lot B (branche `claude/laughing-wright-c60ff4`, dit prêt à fusionner) les
+  déplace dans `tool_options.rs`, une ligne sous la bande, où chaque groupe est toujours là et
+  grisé quand il est sans effet.
+- **Barre d'outils** : `tools.rs TOOLS` (8 boutons), icônes dessinées en formes egui
+  (`icons.rs`), noms et touches dans `shortcuts.rs` (Rect = U ; O seul est libre, Ctrl+O ouvre).
+- **Listes de tous les outils** à compléter : `session.rs` (436 et 643), `preferences.rs`,
+  `shortcuts.rs` (191 et son test), `tools::TOOLS`, `core/tests/model.rs`.
+
+### 6.5 Ellipse et rectangle plein
+
+- **Cadre** : de la case de l'appui à la case du pointeur, bornes comprises, comme le rectangle.
+- **Ellipse en contour** : les cases de l'ellipse inscrite dans le cadre. Propriétés exigées :
+  - chaque case une fois, toutes dans le cadre, et au moins une sur chacun des quatre côtés ;
+  - symétrique gauche-droite et haut-bas dans son cadre ;
+  - fermée et sans trou : chaque case touche la suivante (par un côté ou un coin), et un cadre
+    d'au moins 3 × 3 donne une boucle ;
+  - fine : aucun carré de 2 × 2 cases pleines, sauf quand le cadre a 2 cases ou moins de large
+    ou de haut ;
+  - un cadre d'une seule ligne ou d'une seule colonne donne ce segment ; 1 × 1, une case.
+- **Ellipse pleine** : le contour et tout l'intérieur ; sur chaque ligne, ses cases se suivent
+  sans trou.
+- **Rectangle plein** : toutes les cases du cadre.
+- **Pinceau** : contour et intérieur reçoivent le même glyphe et les mêmes couleurs, à travers
+  les masques Writes, comme le rectangle aujourd'hui.
+- **Geste** : aperçu pendant le glissement avec le vrai rendu (comme la ligne et le rectangle),
+  Échap annule, écriture au relâchement en une étape d'annulation. Sur l'un ou l'autre bouton.
+
+### 6.6 Maj : carré et cercle parfaits à l'écran
+
+- Pour Rectangle et Ellipse seulement, pendant le glissement : l'aperçu suit Maj en direct, et
+  l'état de Maj au relâchement décide.
+- Le cadre garde son coin à la case de l'appui et s'étend vers le pointeur. Sa largeur et sa
+  hauteur, en cases, sont choisies pour que `colonnes × cell_w` et `lignes × cell_h` soient les
+  plus proches possible, la plus grande des deux dimensions tirées décidant. Exemples : police
+  8 × 16 native, un cadre de 4 lignes a 8 colonnes ; police 8 × 8 ou cases carrées, autant de
+  lignes que de colonnes.
+- Ce qui sort de l'image est coupé, comme aujourd'hui.
+
+### 6.7 La symétrie : règle d'écriture
+
+- **État** : deux axes indépendants, chacun allumé ou éteint, avec une place :
+  - l'axe **vertical** fait le reflet gauche-droite ; sa place `P` se compte en demi-cases depuis
+    le bord gauche, de 1 à `2 × colonnes − 1` : `P` pair passe entre deux colonnes, `P` impair
+    au milieu d'une colonne ;
+  - la colonne `c` se reflète en `P − 1 − c` ; l'axe horizontal fait de même avec les lignes.
+- **Copies d'un geste** : le geste lui-même, plus son reflet gauche-droite si l'axe vertical est
+  allumé, son reflet haut-bas si l'axe horizontal l'est, et le reflet des deux (la diagonale)
+  si les deux le sont : jusqu'à quatre copies.
+- **Glyphe d'une copie** : celui du pinceau, retourné par la table du morceau 3
+  (`Turn::FlipHorizontal`, `Turn::FlipVertical`, les deux pour la diagonale), par la même règle
+  que `turned_glyph` : un caractère sans reflet, une lettre, un chiffre ou un glyphe sans
+  caractère restent tels quels. Les couleurs ne changent pas. La gomme efface ses reflets.
+- **Cases hors de l'image** : retirées.
+- **Quand plusieurs copies tombent sur la même case**, celle qui « possède » ce côté de l'axe
+  gagne : le geste lui-même du côté (ou dans le quart) où l'appui a commencé, chaque reflet du
+  sien. Une case posée sur un axe (`P` impair) appartient au côté de l'appui. Si la copie
+  propriétaire n'écrit pas cette case, la première qui l'écrit gagne, dans l'ordre : le geste,
+  gauche-droite, haut-bas, diagonale. Conséquence : une ligne tirée par-dessus l'axe reste
+  symétrique (`/` à gauche, `\` à droite), au lieu d'un mélange.
+- **Crayon et gomme** : le côté de l'appui est fixé au début du trait, pour tout le trait.
+- **Remplissage** : chaque copie agit comme un clic sur sa case reflétée, avec son glyphe
+  retourné, en « Touching cells » comme en « Everywhere », et sur toutes les images si « All
+  frames » est coché. Toutes les zones sont calculées sur l'image d'avant le clic, puis la
+  règle de la case partagée s'applique. Exemple : sur un dessin symétrique, « Everywhere » sur
+  un `(` avec un pinceau `[` change aussi les `)` en `]`.
+- **Masques** : chaque copie écrit à travers les masques Writes, comme le geste.
+- **Annulation** : un geste et ses reflets font une seule étape.
+- **Aperçu** : la ligne, le rectangle et l'ellipse montrent toutes leurs copies pendant le
+  glissement ; le crayon et la gomme montrent la case survolée et ses reflets. L'aperçu et
+  l'écriture passent par la même fonction des copies.
+- **Calque verrouillé** : rien, comme aujourd'hui.
+- **Ne se reflètent pas** : pipette, sélection, texte, collage, sélection qui flotte,
+  retournements et quarts de tour.
+
+### 6.8 L'axe à l'écran et sa poignée
+
+- **L'axe** : un trait en pointillé violet sur toute la hauteur (ou la largeur) de l'image, à
+  sa place exacte, entre deux colonnes ou au milieu d'une colonne, par-dessus les cases et la
+  grille. Il n'est dans aucun export, vignette, film ou rendu du CLI.
+- **La poignée** : un petit triangle violet pointé vers l'image, dans la bande du bord, hors
+  de l'image : au-dessus du bord haut pour l'axe vertical, à gauche du bord gauche pour l'axe
+  horizontal. Elle n'est montrée que si ce bord de l'image est à l'écran, comme les poignées
+  de taille.
+- **Faire glisser** : sur la surface du triangle, la poignée de l'axe passe avant la bande de
+  redimensionnement ; partout ailleurs, la bande redimensionne comme avant. L'axe suit le
+  pointeur par demi-case, sans sortir de `1 … 2 × colonnes − 1`. Curseur de redimensionnement
+  horizontal (ou vertical) au survol et pendant le glissement, infobulle « Drag to move the
+  axis ». Échap pendant le glissement remet l'axe où il était. Le relâchement fait une étape
+  d'annulation, sauf si l'axe n'a pas bougé.
+- **La poignée du milieu du bord** : quand l'axe est au milieu, le triangle est dessiné
+  par-dessus elle et prend le pointeur ; ce côté se redimensionne par le reste de la bande.
+- **Rien ne bouge** : allumer ou éteindre un axe, survoler ou faire glisser sa poignée ne
+  déplace ni un widget ni le dessin. La bande du bord a déjà sa place (`HANDLE_GUTTER`).
+
+### 6.9 Les réglages : l'outil Ellipse, « Filled », « Mirror »
+
+- **Outil Ellipse** : un bouton juste après Rectangle dans la barre d'outils ; touche **O** ;
+  nom « Ellipse », infobulle « Ellipse · O » ; il peut aller sur le clic droit ; il s'enregistre
+  dans les préférences comme outil du clic droit ; l'aide (F1) le liste par la table des
+  raccourcis.
+- **« Filled »** : un interrupteur dans la ligne des options, après le groupe Fill. Une seule
+  valeur pour Rectangle et Ellipse. Toujours là, grisé quand ni Rectangle ni Ellipse n'est sur
+  l'un des deux boutons, avec une infobulle qui dit pourquoi, comme Fill. Il vit avec les
+  réglages des outils (`ToolSettings`) et se garde comme Fill : il suit un nouveau dessin, pas
+  un relancement.
+- **« Mirror »** : au bout de la ligne des options, un libellé « Mirror » puis deux
+  interrupteurs à icône : « Mirror left-right » (axe vertical) et « Mirror top-bottom » (axe
+  horizontal). Toujours actifs, quel que soit l'outil : ce sont des réglages du dessin.
+  Allumer un axe le place au milieu de l'image (`P = colonnes`, ou `lignes`), à chaque fois.
+- **Changer la symétrie** (allumer, éteindre, déplacer un axe) fait une étape d'annulation et
+  marque le dessin modifié, comme le pas carré : c'est un réglage enregistré dans le fichier.
+- **Taille du canevas** : quand le canevas change de taille, chaque axe allumé revient au milieu
+  de la nouvelle image, dans la même étape d'annulation que le changement de taille. Ctrl+Z
+  rend l'ancienne taille et l'ancienne place.
+- **Si le lot B n'est pas dans `main`** quand on arrive à l'interface : « Filled » et « Mirror »
+  vont sous Writes et Fill dans la colonne des couleurs, puis rejoignent `tool_options.rs` à la
+  remise à jour sur `main` avant la fusion. La disposition finale est celle de cette section.
+
+### 6.10 Le fichier
+
+- **Aucun axe allumé** : le dessin s'écrit exactement comme aujourd'hui (format 1, ou format 2
+  s'il est carré), octet pour octet.
+- **Au moins un axe allumé** : format 3. Première ligne `asciitect 3`, puis `canvas`, puis la
+  ligne `cells native` ou `cells square` (obligatoire, comme en format 2), puis la ligne
+  `mirror <v> <h>` (obligatoire en format 3) : `<v>` est la place de l'axe vertical en
+  demi-cases, ou `-` s'il est éteint ; `<h>` de même pour l'axe horizontal. Exemple :
+  `mirror 80 -` pour un canevas de 80 colonnes, reflet gauche-droite au milieu.
+- **Lecture** : format 3 → `cells` puis `mirror` ; une place hors de `1 … 2 × n − 1`, ou une
+  valeur qui n'est ni un nombre ni `-`, est refusée avec un message qui la nomme ; `mirror - -`
+  est accepté (aucun axe). Format 4 et plus → « needs a newer version ». Une version d'avant ce
+  morceau refuse proprement un dessin symétrique (« needs a newer version of Asciitect
+  (format 3) ») et lit tous les autres.
+- La lecture de l'en-tête passe à un maximum de 3 pour un dessin ; `.asciifont` reste au format 1.
+- La copie de secours, l'enregistrement en ligne et le CLI passent par la même écriture ; le
+  rendu du CLI ignore la symétrie.
+
+### 6.11 Contraintes
+
+- Les formes (ellipse, rectangle plein), la contrainte de Maj, les copies d'un geste, la règle
+  de la case partagée et la lecture/écriture vivent dans `asciitect_core` et `asciitect_io`, en
+  fonctions pures testées sans interface.
+- Une seule fonction donne les copies d'un geste, pour l'écriture et pour l'aperçu.
+- Une seule fonction donne le cadre contraint par Maj, à partir de `CellGeometry`.
+- Le changement de symétrie est une opération de l'historique, comme `SetCellShape`.
+- Aucune dépendance nouvelle. Textes de l'interface en anglais, en phrases entières, prêts pour
+  la future table de traduction.
+- Bureau et navigateur identiques.
+- Rien ne bouge : chaque nouvel élément réserve sa place (`widgets::steady_*`), testé dans
+  `tests/ui/steady.rs` (arrivé avec `lot5-sites` ; s'il n'est pas encore dans `main`, les tests
+  vont dans le fichier de tests de l'interface le plus proche et le rejoignent à la fusion).
+
+### 6.12 Vérification sans intervention humaine
+
+Tout est rattaché à `verify.ps1`.
+- **Formes** : pour tous les cadres jusqu'à 12 × 12, dans les quatre sens de tracé, et quelques
+  grands, l'ellipse en contour vérifie chaque propriété de 6.5 ; l'ellipse pleine contient le
+  contour, n'a pas de trou et ses lignes sont continues ; le rectangle plein donne tout le cadre.
+- **Maj** : table de cadres contraints pour les géométries 8 × 16 native, 8 × 8, 8 × 16 en
+  cases carrées et 16 × 8, dans les quatre sens.
+- **Symétrie** : table des reflets d'une case pour `P` pair et impair, et au bord ; cases hors
+  de l'image retirées ; exemples de la règle de la case partagée (ligne par-dessus l'axe,
+  crayon qui traverse, quatre quarts) ; sessions au hasard (`core/tests/model.rs`) : sur un
+  calque vide, après tout geste avec des axes au hasard et un pinceau pris parmi des
+  caractères qui ont un reflet, le calque est égal à son propre reflet.
+- **Masques** : les reflets respectent les masques (`every_writing_tool_respects_the_mask`
+  étendu à l'ellipse et à la symétrie) ; l'aperçu montre ce qui sera écrit
+  (`the_preview_shows_what_will_be_written`, idem).
+- **Historique** : un geste et ses reflets font une étape ; allumer, éteindre, déplacer un axe
+  en font une ; une taille changée remet l'axe au milieu et Ctrl+Z rend les deux.
+- **Fichier** : un dessin sans axe s'écrit à l'identique (tests existants inchangés) ;
+  aller-retour en format 3, natif et carré ; places refusées au bord et au-delà ; `mirror - -`
+  accepté ; format 4 refusé avec « newer version ».
+- **Interface** (kittest) : bouton Ellipse et touche O ; « Filled » grisé ou actif selon l'outil
+  de chaque bouton ; un interrupteur Mirror allumé peint l'axe à sa place ; glisser le triangle
+  déplace l'axe par demi-case ; le triangle prend le glissement devant la poignée du milieu, et
+  la bande redimensionne ailleurs ; Maj + glisser une ellipse écrit un cercle ; un export PNG
+  ne contient pas l'axe ; rien ne bouge en allumant, survolant et faisant glisser, à 880 × 560
+  comme à 1 280 × 800.
+- **Navigateur** : un scénario du banc Edge allume « Mirror left-right », trace une ligne avec
+  `/` du côté gauche, enregistre : le fichier est en format 3 avec sa ligne `mirror`, la case
+  reflétée porte `\`, et le dessin rouvert garde son axe.
+
+### 6.13 Disposition (maquette validée par Mickaël le 2026-10-21)
+
+Maquette : `docs/maquettes/7a/formes/maquette-formes.png` (source `index.html` à côté). Quatre
+états :
+- **A.** Rectangle choisi, « Filled » allumé : le bouton Ellipse sous Rectangle, « Filled » et
+  « Mirror » au bout de la ligne des options.
+- **B.** Symétrie gauche-droite : l'axe violet et sa poignée au-dessus de l'image ; la moitié
+  droite d'un vaisseau se dessine en reflet, `/` devenant `\`.
+- **C.** Les deux axes : un coin dessiné, trois reflets ; infobulle de la poignée.
+- **D.** Ellipse avec Maj sur des cases 8 × 16 : un cercle, puis le même plein.
+
+Les icônes sont indicatives, et la maquette n'est pas à l'échelle. Elle ne montre pas les
+poignées de taille du bord : le triangle passe devant celle du milieu (6.8).
+
+### 6.14 Choix faits par moi, à réviser si besoin
+
+| Choix | Raison | Pour l'annuler |
+|---|---|---|
+| Sur une case partagée, la copie du côté où elle tombe gagne | Le résultat reste symétrique, même pour un trait qui traverse l'axe | Faire toujours gagner le geste |
+| Changer la symétrie est une étape d'annulation et marque le dessin modifié | C'est enregistré dans le fichier, comme le pas carré ; un seul mécanisme | La sortir de l'historique |
+| Allumer un axe le remet au milieu, à chaque fois | La décision 3 telle quelle ; simple à prévoir | Garder la dernière place tant que le dessin est ouvert |
+| Une taille changée remet les axes au milieu | Règle prévisible, qui s'annule avec la taille | Garder la place comptée depuis le bord |
+| Le triangle passe devant la poignée de taille du milieu | Toute la bande du bord redimensionne déjà | Déplacer l'une ou l'autre poignée |
+| Pas de triangle quand son bord est hors de l'écran | Comme les poignées de taille ; il ne vole jamais un trait | Le coller au bord visible |
+| « Filled » se garde comme Fill (nouveau dessin oui, relancement non) | Même règle pour toutes les options des outils | L'ajouter aux préférences |
+| Le remplissage se reflète par clics reflétés, « Everywhere » compris | « Tout ce qui dessine se reflète » (décision 4), et l'exemple `(` / `)` le rend utile | Ignorer la symétrie pour Fill « Everywhere » |
+| Violet pour l'axe | Distinct du bleu de la sélection et de l'orange du collage | Changer la couleur du thème |
+| Maj se lit en direct et au relâchement | Comme les logiciels de dessin | Ne la lire qu'à l'appui |
+
+### 6.15 Laissé au constructeur
+
+- Les noms des fonctions, des types et des modules.
+- L'algorithme de l'ellipse, tant que les propriétés de 6.5 tiennent.
+- Le dessin des icônes, la valeur exacte du violet et le motif du pointillé.
+- Le texte exact des infobulles, dans le ton de l'existant.
+- Le découpage en tâches, et le scénario exact du banc Edge.

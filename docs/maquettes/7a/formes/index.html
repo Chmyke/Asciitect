@@ -1,0 +1,168 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.35 "Segoe UI",sans-serif;padding:18px;width:1100px}
+h1{font-size:15px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 22px}
+.cap{color:#8b98a5;font-size:12px;margin:0 0 6px;min-height:32px}
+.cap b{color:#e6edf3}
+.shot{border:1px solid #283039;background:#0d1117;width:536px;position:relative}
+.win{display:flex}
+.tools{background:#161b22;width:34px;padding:6px 4px;display:flex;flex-direction:column;gap:4px;border-right:1px solid #283039}
+.main{flex:1;min-width:0}
+.strip{background:#161b22;padding:5px 8px;display:flex;align-items:center;gap:5px;height:24px;flex-wrap:nowrap}
+.strip2{border-top:1px solid #1c232c}
+.tg{padding:3px 7px;border-radius:4px;background:#1c232c;font-size:12px;white-space:nowrap}
+.tg.on{background:#1f3a5c;color:#e6edf3}
+.tg.off{color:#4a5562;background:#161b22;border:1px solid #283039;padding:2px 6px}
+.lbl{color:#8b98a5;font-size:12px;margin-right:1px}
+.sep{width:1px;height:18px;background:#283039;margin:0 2px}
+.ib{width:24px;height:22px;border-radius:4px;background:#1c232c;display:flex;align-items:center;justify-content:center;flex:none}
+.ib svg{width:16px;height:16px;stroke:#e6edf3;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ib.off{background:#161b22;border:1px solid #283039}
+.ib.off svg{stroke:#4a5562}
+.ib.on{background:#1f3a5c}
+.tools .ib{width:26px;height:24px}
+.new{outline:2px dashed #d29922;outline-offset:2px;border-radius:5px;display:flex;gap:4px;align-items:center}
+.canvas{height:196px;display:flex;align-items:center;justify-content:center;background:#0d1117;position:relative}
+.art{position:relative;background:#000;padding:0;font:16px/18px Consolas,monospace;white-space:pre;color:#f0c674}
+.axv{position:absolute;top:-14px;bottom:-4px;width:0;border-left:1.5px dashed #d2a8ff}
+.axh{position:absolute;left:-14px;right:-4px;height:0;border-top:1.5px dashed #d2a8ff}
+.hv{position:absolute;top:-16px;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid #d2a8ff;margin-left:-6px}
+.hh{position:absolute;left:-16px;width:0;height:0;border-top:6px solid transparent;border-bottom:6px solid transparent;border-left:9px solid #d2a8ff;margin-top:-6px}
+.frame{position:absolute;border:1.5px dashed #58a6ff}
+.tip{position:absolute;background:#1c232c;border:1px solid #283039;border-radius:4px;padding:3px 7px;font-size:11px;color:#e6edf3;white-space:nowrap;z-index:3}
+.cur{position:absolute;color:#e6edf3;font-size:14px}
+.dim{color:#f0c674}
+.legend{margin-top:16px;color:#8b98a5;font-size:12px;line-height:1.5}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>Lot 7a, morceau 4 : ellipse, rectangle plein, symétrie avec axe visible</h1>
+<p class="sub">La fenêtre telle qu'elle sera après le lot B : la bande au-dessus du dessin, puis la ligne des options des outils (Writes, Fill). Ajouts entourés en pointillé orange. Maquette pas à l'échelle, icônes indicatives.</p>
+<div class="grid">
+
+<div>
+ <p class="cap"><b>A. Rectangle choisi, « Filled » allumé.</b> Le bouton Ellipse arrive sous Rectangle. « Filled » est toujours là, grisé hors Rectangle et Ellipse. La symétrie a ses deux interrupteurs au bout de la ligne.</p>
+ <div class="shot"><div class="win">
+  <div class="tools" id="toolsA"></div>
+  <div class="main">
+   <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span><span class="ib off" data-i="h"></span><span class="ib off" data-i="v"></span><span class="ib off" data-i="r"></span><span class="ib off" data-i="l"></span><span class="sep"></span><span class="tg off">Apply</span><span class="tg off">Cancel</span></div>
+   <div class="strip strip2"><span class="lbl">Writes</span><span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg on">Backgr.</span><span class="sep"></span><span class="tg off">Fill: Touching</span><span class="sep"></span>
+    <span class="new"><span class="tg on">Filled</span></span><span class="sep"></span>
+    <span class="new"><span class="lbl">Mirror</span><span class="ib" data-i="mv"></span><span class="ib" data-i="mh"></span></span></div>
+   <div class="canvas"><div class="art" id="artA"></div></div>
+  </div>
+ </div></div>
+</div>
+
+<div>
+ <p class="cap"><b>B. Symétrie gauche-droite.</b> L'axe se voit en pointillé violet. Tu dessines la moitié gauche ; la droite se dessine en même temps, caractères retournés : <b>/</b> devient <b>\</b>.</p>
+ <div class="shot"><div class="win">
+  <div class="tools" id="toolsB"></div>
+  <div class="main">
+   <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span><span class="ib off" data-i="h"></span><span class="ib off" data-i="v"></span><span class="ib off" data-i="r"></span><span class="ib off" data-i="l"></span><span class="sep"></span><span class="tg off">Apply</span><span class="tg off">Cancel</span></div>
+   <div class="strip strip2"><span class="lbl">Writes</span><span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg on">Backgr.</span><span class="sep"></span><span class="tg off">Fill: Touching</span><span class="sep"></span>
+    <span class="new"><span class="tg off">Filled</span></span><span class="sep"></span>
+    <span class="new"><span class="lbl">Mirror</span><span class="ib on" data-i="mv"></span><span class="ib" data-i="mh"></span></span></div>
+   <div class="canvas"><div class="art" id="artB"></div></div>
+  </div>
+ </div>
+ <div class="tip" style="left:452px;top:84px">Mirror left-right</div>
+ </div>
+</div>
+
+<div>
+ <p class="cap"><b>C. Les deux axes : quatre reflets.</b> Tu dessines le coin en haut à gauche, les trois autres suivent. Chaque axe a sa poignée (triangle) au bord de l'image : on la fait glisser pour déplacer l'axe, par demi-case.</p>
+ <div class="shot"><div class="win">
+  <div class="tools" id="toolsC"></div>
+  <div class="main">
+   <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span><span class="ib off" data-i="h"></span><span class="ib off" data-i="v"></span><span class="ib off" data-i="r"></span><span class="ib off" data-i="l"></span><span class="sep"></span><span class="tg off">Apply</span><span class="tg off">Cancel</span></div>
+   <div class="strip strip2"><span class="lbl">Writes</span><span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg on">Backgr.</span><span class="sep"></span><span class="tg off">Fill: Touching</span><span class="sep"></span>
+    <span class="new"><span class="tg off">Filled</span></span><span class="sep"></span>
+    <span class="new"><span class="lbl">Mirror</span><span class="ib on" data-i="mv"></span><span class="ib on" data-i="mh"></span></span></div>
+   <div class="canvas"><div class="art" id="artC"></div></div>
+  </div>
+ </div>
+ <div class="tip" style="left:300px;top:118px">Drag to move the axis</div>
+ </div>
+</div>
+
+<div>
+ <p class="cap"><b>D. Ellipse avec Maj, cases deux fois plus hautes que larges.</b> Le cadre tiré (pointillé bleu) reste carré à l'écran : l'ellipse devient un cercle. À droite, la même avec « Filled ».</p>
+ <div class="shot"><div class="win">
+  <div class="tools" id="toolsD"></div>
+  <div class="main">
+   <div class="strip"><span class="tg on">Grid</span><span class="tg">Transparency</span><span class="sep"></span><span class="ib off" data-i="h"></span><span class="ib off" data-i="v"></span><span class="ib off" data-i="r"></span><span class="ib off" data-i="l"></span><span class="sep"></span><span class="tg off">Apply</span><span class="tg off">Cancel</span></div>
+   <div class="strip strip2"><span class="lbl">Writes</span><span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg on">Backgr.</span><span class="sep"></span><span class="tg off">Fill: Touching</span><span class="sep"></span>
+    <span class="new"><span class="tg">Filled</span></span><span class="sep"></span>
+    <span class="new"><span class="lbl">Mirror</span><span class="ib" data-i="mv"></span><span class="ib" data-i="mh"></span></span></div>
+   <div class="canvas"><div class="art" id="artD"></div></div>
+  </div>
+ </div></div>
+</div>
+
+</div>
+<p class="legend">Barre d'outils, de haut en bas : crayon, gomme, ligne, rectangle, <span>ellipse (touche O)</span>, remplissage, pipette, sélection, texte. « Filled » sert au rectangle et à l'ellipse, sur l'un ou l'autre bouton de la souris. Les deux interrupteurs « Mirror » : axe vertical (reflet gauche-droite) et axe horizontal (reflet haut-bas) ; les deux allumés donnent quatre reflets. La symétrie et la place des axes sont enregistrées avec le dessin. Crayon, gomme, ligne, rectangle, ellipse et remplissage se reflètent ; pipette, sélection et texte non.</p>
+<script>
+const I={
+ h:'<path d="M8 1.5v13" stroke-dasharray="1.6 1.8"/><path d="M6.5 3 1.5 8l5 5z" style="fill:currentColor"/><path d="M9.5 3l5 5-5 5z"/>',
+ v:'<path d="M1.5 8h13" stroke-dasharray="1.6 1.8"/><path d="M3 6.5 8 1.5l5 5z" style="fill:currentColor"/><path d="M3 9.5l5 5 5-5z"/>',
+ r:'<path d="M13 8.5A5 5 0 1 1 10.5 4"/><path d="M8.6 1.6 11 4 8.4 6"/>',
+ l:'<path d="M3 8.5A5 5 0 1 0 5.5 4"/><path d="M7.4 1.6 5 4 7.6 6"/>',
+ mv:'<path d="M8 1v14" stroke-dasharray="1.6 1.8"/><path d="M5.5 4C3 5 3 11 5.5 12"/><path d="M10.5 4C13 5 13 11 10.5 12"/>',
+ mh:'<path d="M1 8h14" stroke-dasharray="1.6 1.8"/><path d="M4 5.5C5 3 11 3 12 5.5"/><path d="M4 10.5C5 13 11 13 12 10.5"/>',
+ pen:'<path d="M3 13l1-3 7-7 2 2-7 7z"/>',
+ era:'<path d="M3 11l5-6 5 4-4 4H5z"/><path d="M6 13h7"/>',
+ line:'<path d="M3 13 13 3"/>',
+ rect:'<rect x="2.5" y="3.5" width="11" height="9"/>',
+ ell:'<ellipse cx="8" cy="8" rx="5.5" ry="4.5"/>',
+ fill:'<path d="M3 8l5-5 5 5-5 5z"/><path d="M13 10c1 1.5 1 3 0 3s-1-1.5 0-3z"/>',
+ pick:'<path d="M3 13l6-6"/><path d="M8 5l3-3 3 3-3 3z"/>',
+ sel:'<rect x="2.5" y="3.5" width="11" height="9" stroke-dasharray="2 2"/>',
+ txt:'<path d="M4 4h8M8 4v9"/>'};
+document.querySelectorAll('[data-i]').forEach(e=>{e.innerHTML='<svg viewBox="0 0 16 16">'+I[e.dataset.i]+'</svg>'});
+function tools(id,active){
+ const el=document.getElementById(id);
+ ['pen','era','line','rect','ell','fill','pick','sel','txt'].forEach(k=>{
+  const b=document.createElement('span');b.className='ib'+(k===active?' on':'');
+  b.innerHTML='<svg viewBox="0 0 16 16">'+I[k]+'</svg>';
+  if(k==='ell'){const w=document.createElement('span');w.className='new';w.style.alignSelf='center';w.appendChild(b);el.appendChild(w)}else el.appendChild(b);
+ });
+}
+tools('toolsA','rect');tools('toolsB','pen');tools('toolsC','pen');tools('toolsD','ell');
+const CW=8.8,CH=18;
+// A: a filled rectangle and an outline one, on a small canvas
+document.getElementById('artA').textContent=
+"                          \n  ########      ########  \n  ########      #      #  \n  ########      #      #  \n  ########      ########  \n                          \n                          ";
+// B: a ship, left half drawn, right half its reflection
+const B=document.getElementById('artB');
+B.textContent="                \n       /\\       \n      /  \\      \n     |    |     \n    /|    |\\    \n   /_|____|_\\   \n                ";
+B.insertAdjacentHTML('beforeend','<div class="axv" style="left:'+(8*CW)+'px"></div><div class="hv" style="left:'+(8*CW)+'px"></div><div class="cur" style="left:'+(1.2*CW)+'px;top:'+(3.6*CH)+'px">✎</div>');
+// C: a corner ornament, top-left drawn, three reflections
+const C=document.getElementById('artC');
+const Q=["       ","  +--- ","  |/   "];
+const hf={'/':'\\','\\':'/'};
+const mir=r=>[...r].reverse().map(c=>hf[c]||c).join('');
+const upper=Q.map(r=>r+mir(r));
+const bot=upper.slice().reverse().map(r=>[...r].map(c=>hf[c]||c).join(''));
+C.textContent=upper.concat(bot).join('\n');
+C.insertAdjacentHTML('beforeend','<div class="axv" style="left:'+(7*CW)+'px"></div><div class="hv" style="left:'+(7*CW)+'px"></div><div class="axh" style="top:'+(3*CH)+'px"></div><div class="hh" style="top:'+(3*CH)+'px"></div>');
+// D: an outline circle and a filled one, on 8x16-like cells
+function ell(W,H,filled,ch){
+ const cx=(W-1)/2,cy=(H-1)/2,rx=W/2,ry=H/2;
+ const ins=(x,y)=>x>=0&&y>=0&&x<W&&y<H&&((x-cx)/rx)**2+((y-cy)/ry)**2<=1;
+ const rows=[];
+ for(let y=0;y<H;y++){let r='';for(let x=0;x<W;x++){
+  const i=ins(x,y);const edge=i&&(!ins(x-1,y)||!ins(x+1,y)||!ins(x,y-1)||!ins(x,y+1));
+  r+=(filled?i:edge)?ch:' ';}rows.push(r)}
+ return rows;
+}
+const W=15,H=7,a=ell(W,H,false,'o'),b=ell(W,H,true,'#');
+const D=document.getElementById('artD');
+const lines=[' '.repeat(2*W+7)];
+for(let y=0;y<H;y++)lines.push('  '+a[y]+'   '+b[y]+'  ');
+lines.push(' '.repeat(2*W+7));
+D.textContent=lines.join('\n');
+D.insertAdjacentHTML('beforeend','<div class="frame" style="left:'+(2*CW)+'px;top:'+(1*CH)+'px;width:'+(W*CW)+'px;height:'+(H*CH)+'px"></div><div class="cur" style="left:'+((2+W)*CW-2)+'px;top:'+((1+H)*CH-6)+'px">⇧</div>');
+</script>
+</body></html>
