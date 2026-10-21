@@ -9,7 +9,7 @@ use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
-use crate::reference_panel::{IMPORTING, ImportPictureJob, import_failure};
+use crate::reference_panel::{IMPORTING, ImageRead, ImportPictureJob, import_failure};
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -35,8 +35,8 @@ pub enum Work {
         name: String,
         path: std::path::PathBuf,
     },
-    /// An image being read into the reference, in one step; `name`, the file's, starts its
-    /// error messages, and a pasted image has none.
+    /// An image being read into the reference, or for the conversion workshop, in one step;
+    /// `name`, the file's, starts its error messages, and a pasted image has none.
     Picture {
         runner: Runner<ImportPictureJob>,
         name: Option<String>,
@@ -103,7 +103,11 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
             match *painted_in {
                 Some(painted) if frame > painted => match runner.poll(ui.ctx()) {
                     Poll::Running => None,
-                    Poll::Done(imported) => Some(Answer::Imported(imported)),
+                    Poll::Done(ImageRead::Reference(imported)) => Some(Answer::Imported(imported)),
+                    Poll::Done(ImageRead::Frames(frames)) => Some(Answer::Decoded {
+                        frames,
+                        name: name.clone(),
+                    }),
                     Poll::Failed(error) => {
                         Some(Answer::Failed(import_failure(name.as_deref(), &error)))
                     }

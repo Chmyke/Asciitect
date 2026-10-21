@@ -113,6 +113,33 @@ fn file_kind(bytes: &[u8]) -> Result<Kind, ImageError> {
 /// A blocking call too: the reduction and the PNG it stores take up to about a second for a
 /// large photograph.
 pub fn import_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Imported, ImageError> {
+    check_rgba(width, height, &rgba)?;
+    fit(Raster {
+        width,
+        height,
+        rgba,
+    })
+}
+
+/// The one image of 100 ms that `width` by `height` straight RGBA pixels make, such as an image
+/// the clipboard holds, to be converted: what `decode_animation` gives for a PNG. The pixels are
+/// not reduced; they are refused as `import_rgba` refuses them.
+pub fn animation_from_rgba(
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+) -> Result<Vec<AnimationFrame>, ImageError> {
+    check_rgba(width, height, &rgba)?;
+    Ok(vec![AnimationFrame {
+        width,
+        height,
+        rgba: rgba.into(),
+        duration_ms: 100,
+    }])
+}
+
+/// Refuses `rgba` unless it is `width` by `height` pixels of four bytes, neither side zero.
+fn check_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<(), ImageError> {
     // WHY: u128 holds the area of any two `u32` sides times four, so a huge claim cannot wrap
     // around into a length that happens to match.
     let wanted = u128::from(width) * u128::from(height) * 4;
@@ -122,11 +149,7 @@ pub fn import_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Imported, I
             rgba.len()
         )));
     }
-    fit(Raster {
-        width,
-        height,
-        rgba,
-    })
+    Ok(())
 }
 
 /// The kinds of file that are read.
@@ -611,6 +634,22 @@ mod tests {
             })
             .collect();
         rows.join("/")
+    }
+
+    #[test]
+    fn clipboard_pixels_to_convert_are_one_image_of_100_ms_or_refused() {
+        let frames = animation_from_rgba(3, 2, letters().rgba).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!((frames[0].width, frames[0].height), (3, 2));
+        assert_eq!(&*frames[0].rgba, &letters().rgba[..]);
+        assert_eq!(frames[0].duration_ms, 100);
+        for (width, height, bytes) in [(3, 2, 4), (0, 2, 0), (3, 0, 0)] {
+            assert_eq!(
+                animation_from_rgba(width, height, vec![0; bytes]).unwrap_err(),
+                import_rgba(width, height, vec![0; bytes]).unwrap_err(),
+                "refused as an import is"
+            );
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::preferences::{Keeper, Preferences};
 use crate::recovery::Autosave;
 use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
-use crate::workshop::{Remembered, WorkshopSource};
+use crate::workshop::WorkshopSource;
 
 /// An export the export dialog asked for.
 enum Output {
@@ -65,6 +65,9 @@ pub struct App {
     /// The kind of file last asked of the browser and not answered yet. The first answer takes
     /// it (a later one is dropped); a cancelled chooser leaves it set until the next request.
     awaiting: Option<FileKind>,
+    /// Whether the image awaited from the page is to be converted rather than laid under the
+    /// drawing.
+    converting: bool,
     /// How long work such as a PNG export advances: a worker on the desktop, the frames in a
     /// page; tests drive it in frames.
     pub pilot: crate::work::Pilot,
@@ -91,6 +94,7 @@ impl Default for App {
             browser: None,
             warned: false,
             awaiting: None,
+            converting: false,
             pilot: crate::work::Pilot::default(),
         }
     }
@@ -114,13 +118,7 @@ impl App {
     /// paste in the page; on the desktop, through the system's dialog or clipboard.
     fn reference_request(&mut self, request: ReferenceRequest) {
         if request == ReferenceRequest::ConvertReference {
-            let workshop = &mut self.panels.workshop;
-            workshop.set_pilot(self.pilot);
-            workshop.open(
-                &mut self.editor,
-                WorkshopSource::Reference,
-                &Remembered::default(),
-            );
+            self.open_workshop(WorkshopSource::Reference);
             return;
         }
         match self.browser {
@@ -131,6 +129,14 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             None => {}
         }
+    }
+
+    /// Opens the conversion workshop on `source`, where the person left it last time.
+    fn open_workshop(&mut self, source: WorkshopSource) {
+        let workshop = &mut self.panels.workshop;
+        let remembered = workshop.remembered().clone();
+        workshop.set_pilot(self.pilot);
+        workshop.open(&mut self.editor, source, &remembered);
     }
 
     pub fn new() -> Self {
@@ -435,6 +441,20 @@ impl App {
                     self.dialog = Some(Dialog::Notice(notice));
                 }
             }
+            Answer::Decoded { frames, name } => {
+                let source = match name {
+                    // The file's name, not the folders before it (a path on the desktop).
+                    Some(name) => WorkshopSource::File {
+                        name: std::path::Path::new(&name).file_name().map_or_else(
+                            || name.clone(),
+                            |file| file.to_string_lossy().into_owned(),
+                        ),
+                        frames,
+                    },
+                    None => WorkshopSource::Pasted { frames },
+                };
+                self.open_workshop(source);
+            }
         }
     }
 
@@ -609,7 +629,10 @@ impl App {
         self.panels.fonts = crate::fonts::FontPanel::default();
         self.panels.fonts.set_browser(self.browser.is_some());
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
+        // What the workshop remembers belongs to the person, not to the file.
+        let remembered = self.panels.workshop.remembered().clone();
         self.panels.workshop = crate::workshop::Workshop::default();
+        self.panels.workshop.remember(remembered);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {
             autosave.document_replaced();

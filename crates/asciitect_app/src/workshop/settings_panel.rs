@@ -74,21 +74,14 @@ impl Edited {
 pub struct SettingsPanel {
     /// Whether the font has a block glyph: without one, Blocks is greyed.
     has_blocks: bool,
-    /// The count of colours drawn from the picture, kept while the drawing's palette is used.
-    count: u8,
     sheet: Sheet,
 }
 
 impl SettingsPanel {
-    /// The column of a workshop whose font has block glyphs or not (`has_blocks`), starting
-    /// from `settings`.
-    pub fn new(has_blocks: bool, settings: &Settings) -> Self {
+    /// The column of a workshop whose font has block glyphs or not (`has_blocks`).
+    pub fn new(has_blocks: bool) -> Self {
         Self {
             has_blocks,
-            count: match settings.colours {
-                ColourSource::FromImage(count) => count,
-                ColourSource::Drawing => default_count(),
-            },
             sheet: Sheet::default(),
         }
     }
@@ -97,10 +90,15 @@ impl SettingsPanel {
     pub fn show(&mut self, ui: &mut Ui, doc: &Document, tuning: &mut Tuning) -> Edited {
         let mut edited = Edited::default();
         if let ColourSource::FromImage(count) = tuning.recipe.settings.colours {
-            self.count = count;
+            tuning.count = count;
         }
         self.seed(ui, tuning, &mut edited);
-        let Tuning { recipe, locks, .. } = tuning;
+        let Tuning {
+            recipe,
+            locks,
+            count,
+            ..
+        } = tuning;
         let settings = &mut recipe.settings;
 
         section(ui, "METHOD", Some(&mut locks.method));
@@ -170,7 +168,7 @@ impl SettingsPanel {
         let settings = &mut recipe.settings;
 
         section(ui, "COLOURS", Some(&mut locks.colours));
-        self.colours(ui, settings, &mut edited);
+        colours(ui, settings, count, &mut edited);
 
         section(ui, "DITHER", Some(&mut locks.dither));
         slider(
@@ -248,49 +246,42 @@ impl SettingsPanel {
             }
         });
     }
-
-    /// Where the colours come from, and how many the picture gives.
-    fn colours(&mut self, ui: &mut Ui, settings: &mut Settings, edited: &mut Edited) {
-        let height = ui.spacing().interact_size.y;
-        let spacing = ui.spacing().item_spacing.x;
-        let width = (ui.available_width() - spacing) / 2.0;
-        let from_image = matches!(settings.colours, ColourSource::FromImage(_));
-        ui.horizontal(|ui| {
-            for (source, name) in [
-                (ColourSource::Drawing, "Drawing palette"),
-                (ColourSource::FromImage(self.count), "From image"),
-            ] {
-                let selected = from_image == matches!(source, ColourSource::FromImage(_));
-                let button = Button::new(name).selected(selected);
-                if ui.add_sized(vec2(width, height), button).clicked() && !selected {
-                    settings.colours = source;
-                    edited.changed = true;
-                }
-            }
-        });
-        let mut count = self.count;
-        let field = named(ui, "Count", |ui| {
-            ui.add_enabled(
-                from_image,
-                DragValue::new(&mut count)
-                    .range(2..=64)
-                    .update_while_editing(false),
-            )
-        });
-        edited.held |= field.is_pointer_button_down_on();
-        if field.changed() && count != self.count {
-            self.count = count;
-            settings.colours = ColourSource::FromImage(count);
-            edited.changed = true;
-        }
-    }
 }
 
-/// The count of colours of the default settings: the one From image starts at.
-fn default_count() -> u8 {
-    match Settings::default().colours {
-        ColourSource::FromImage(count) => count,
-        ColourSource::Drawing => 16,
+/// Where the colours come from, and how many the picture gives: `kept`, the count From image
+/// gives back while the drawing's palette is used.
+fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edited) {
+    let height = ui.spacing().interact_size.y;
+    let spacing = ui.spacing().item_spacing.x;
+    let width = (ui.available_width() - spacing) / 2.0;
+    let from_image = matches!(settings.colours, ColourSource::FromImage(_));
+    ui.horizontal(|ui| {
+        for (source, name) in [
+            (ColourSource::Drawing, "Drawing palette"),
+            (ColourSource::FromImage(*kept), "From image"),
+        ] {
+            let selected = from_image == matches!(source, ColourSource::FromImage(_));
+            let button = Button::new(name).selected(selected);
+            if ui.add_sized(vec2(width, height), button).clicked() && !selected {
+                settings.colours = source;
+                edited.changed = true;
+            }
+        }
+    });
+    let mut count = *kept;
+    let field = named(ui, "Count", |ui| {
+        ui.add_enabled(
+            from_image,
+            DragValue::new(&mut count)
+                .range(2..=64)
+                .update_while_editing(false),
+        )
+    });
+    edited.held |= field.is_pointer_button_down_on();
+    if field.changed() && count != *kept {
+        *kept = count;
+        settings.colours = ColourSource::FromImage(count);
+        edited.changed = true;
     }
 }
 

@@ -24,8 +24,8 @@ pub use gif_export::{
     GifError, GifExport, GifJob, GifOptions, GifPlayback, export_gif, gif_dimensions,
 };
 pub use image_import::{
-    AnimationFrame, Imported, MAX_ANIMATION_BYTES, MAX_ANIMATION_FRAMES, decode_animation,
-    import_picture, import_rgba,
+    AnimationFrame, Imported, MAX_ANIMATION_BYTES, MAX_ANIMATION_FRAMES, animation_from_rgba,
+    decode_animation, import_picture, import_rgba,
 };
 pub use import_font::{
     FontImportJob, ImportError, ImportOptions, MAX_IMPORT_BYTES, MAX_IMPORT_GLYPHS,

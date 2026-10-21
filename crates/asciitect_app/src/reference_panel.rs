@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use asciitect_core::{Placement, Session};
-use asciitect_io::{ImageError, Imported, Job, Progress, Step};
+use asciitect_io::{AnimationFrame, ImageError, Imported, Job, Progress, Step};
 use eframe::egui::{
     self, Button, Checkbox, Id, LayerId, Popup, PopupCloseBehavior, Rect, Response, Slider, Ui,
 };
@@ -26,6 +26,10 @@ pub const BUTTON_TIP: &str = "Reference and conversion";
 pub const CONVERT: &str = "Convert";
 /// The panel's way to the conversion workshop, on the reference.
 pub const CONVERT_REFERENCE: &str = "Convert reference…";
+/// The panel's way to the conversion workshop, on an image file.
+pub const CONVERT_IMAGE: &str = "Convert image…";
+/// The panel's way to the conversion workshop, on the clipboard's image.
+pub const CONVERT_PASTED: &str = "Convert pasted image";
 /// The panel's way to an image file.
 pub const IMPORT: &str = "Import image…";
 /// The panel's way to the clipboard's image.
@@ -70,6 +74,18 @@ pub enum ReferenceRequest {
     Paste,
     /// The conversion workshop, on the reference.
     ConvertReference,
+    /// The conversion workshop, on an image file chosen by the person.
+    ConvertImage,
+    /// The conversion workshop, on the image of the clipboard.
+    ConvertPasted,
+}
+
+impl ReferenceRequest {
+    /// Whether the image asked for goes to the conversion workshop rather than under the
+    /// drawing.
+    pub fn converts(self) -> bool {
+        matches!(self, Self::ConvertImage | Self::ConvertPasted)
+    }
 }
 
 /// Where a drag of the opacity slider stands.
@@ -179,6 +195,12 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
     {
         request = Some(ReferenceRequest::ConvertReference);
     }
+    if ui.button(CONVERT_IMAGE).clicked() {
+        request = Some(ReferenceRequest::ConvertImage);
+    }
+    if ui.button(CONVERT_PASTED).clicked() {
+        request = Some(ReferenceRequest::ConvertPasted);
+    }
     request
 }
 
@@ -234,12 +256,23 @@ enum Source {
     },
 }
 
-/// Reads an image into a picture that fits a drawing file, in one step: `import_picture` of a
-/// file's bytes, or `import_rgba` of the clipboard's pixels. Either can take about a second for a
-/// large photograph, so the window runs it through `work::Runner`.
+/// What reading an image gives.
+pub enum ImageRead {
+    /// A picture that fits a drawing file: the reference.
+    Reference(Imported),
+    /// Every image of it, as decoded, with their durations: what the workshop converts.
+    Frames(Vec<AnimationFrame>),
+}
+
+/// Reads an image, in one step: into a picture that fits a drawing file, by `import_picture` of
+/// a file's bytes or `import_rgba` of the clipboard's pixels; or, for the conversion workshop,
+/// into its images, by `decode_animation` or `animation_from_rgba`. Either can take about a
+/// second for a large photograph, so the window runs it through `work::Runner`.
 pub struct ImportPictureJob {
     /// What is left to read; `None` once the step has run.
     source: Option<Source>,
+    /// Whether the image is read to be converted rather than laid under the drawing.
+    converts: bool,
     progress: Progress,
 }
 
@@ -258,34 +291,57 @@ impl ImportPictureJob {
         })
     }
 
+    /// The same reading, for the conversion workshop: every image, as decoded.
+    pub fn for_conversion(self) -> Self {
+        Self {
+            converts: true,
+            ..self
+        }
+    }
+
     fn of(source: Source) -> Self {
         Self {
             source: Some(source),
+            converts: false,
             progress: Progress { done: 0, total: 1 },
         }
     }
 }
 
 impl Job for ImportPictureJob {
-    type Output = Imported;
+    type Output = ImageRead;
     type Error = ImageError;
 
-    fn step(&mut self) -> Result<Step<Imported>, ImageError> {
-        let imported = match self.source.take() {
-            Some(Source::File(bytes)) => asciitect_io::import_picture(&bytes)?,
-            Some(Source::Pixels {
-                width,
-                height,
-                rgba,
-            }) => asciitect_io::import_rgba(width, height, rgba)?,
-            None => {
+    fn step(&mut self) -> Result<Step<ImageRead>, ImageError> {
+        let read = match (self.source.take(), self.converts) {
+            (Some(Source::File(bytes)), false) => {
+                ImageRead::Reference(asciitect_io::import_picture(&bytes)?)
+            }
+            (Some(Source::File(bytes)), true) => {
+                ImageRead::Frames(asciitect_io::decode_animation(&bytes)?)
+            }
+            (
+                Some(Source::Pixels {
+                    width,
+                    height,
+                    rgba,
+                }),
+                converts,
+            ) => {
+                if converts {
+                    ImageRead::Frames(asciitect_io::animation_from_rgba(width, height, rgba)?)
+                } else {
+                    ImageRead::Reference(asciitect_io::import_rgba(width, height, rgba)?)
+                }
+            }
+            (None, _) => {
                 return Err(ImageError::Unreadable("it was read already".to_owned()));
             }
         };
         self.progress.done = 1;
         Ok(Step::Done {
             cost: 1,
-            output: imported,
+            output: read,
         })
     }
 
@@ -311,7 +367,11 @@ mod tests {
             ImportPictureJob::pixels(3, 2, RED.repeat(6)),
         ] {
             assert_eq!(job.progress(), Progress { done: 0, total: 1 });
-            let Ok(Step::Done { output, .. }) = job.step() else {
+            let Ok(Step::Done {
+                output: ImageRead::Reference(output),
+                ..
+            }) = job.step()
+            else {
                 panic!("one step reads it");
             };
             assert_eq!((output.picture.width(), output.picture.height()), (3, 2));
@@ -319,6 +379,29 @@ mod tests {
             assert_eq!(job.progress(), Progress { done: 1, total: 1 });
             assert!(job.step().is_err(), "a finished job refuses more steps");
             assert_eq!(job.progress(), Progress { done: 1, total: 1 });
+        }
+    }
+
+    #[test]
+    fn for_conversion_the_job_reads_every_image_as_decoded() {
+        let png = asciitect_io::picture_from_rgba(3, 2, RED.repeat(6))
+            .unwrap()
+            .png()
+            .clone();
+        for mut job in [
+            ImportPictureJob::file(png).for_conversion(),
+            ImportPictureJob::pixels(3, 2, RED.repeat(6)).for_conversion(),
+        ] {
+            let Ok(Step::Done {
+                output: ImageRead::Frames(frames),
+                ..
+            }) = job.step()
+            else {
+                panic!("one step reads its images");
+            };
+            assert_eq!(frames.len(), 1);
+            assert_eq!((frames[0].width, frames[0].height), (3, 2));
+            assert_eq!(&*frames[0].rgba, &RED.repeat(6)[..]);
         }
     }
 

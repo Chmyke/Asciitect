@@ -8,6 +8,7 @@
 //! another; how it runs stays here.
 
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use asciitect_convert::{Colours, Engine, Frames, Plan, Ranked, Recipe};
@@ -24,11 +25,14 @@ pub struct EngineJob {
     progress: Progress,
     /// Held while the job exists: the workshop counts the jobs alive by it.
     _alive: Arc<()>,
+    /// Once raised, the job hands the engine back at its next step, its work left undone.
+    stop: Option<Arc<AtomicBool>>,
 }
 
 impl EngineJob {
-    /// The job that steps `engine` until the work set on it is done.
-    fn new(engine: Box<Engine>, alive: Arc<()>) -> Self {
+    /// The job that steps `engine` until the work set on it is done, or until `stop` is
+    /// raised, if it has one.
+    fn new(engine: Box<Engine>, alive: Arc<()>, stop: Option<Arc<AtomicBool>>) -> Self {
         let (steps, total) = engine.progress();
         Self {
             engine: Some(engine),
@@ -37,6 +41,7 @@ impl EngineJob {
                 total: total.saturating_sub(steps).max(1),
             },
             _alive: alive,
+            stop,
         }
     }
 }
@@ -51,6 +56,18 @@ impl Job for EngineJob {
     /// # Panics
     /// When stepped again after it handed the engine back, which a `Runner` never does.
     fn step(&mut self) -> Result<Step<Box<Engine>>, Infallible> {
+        if self
+            .stop
+            .as_ref()
+            .is_some_and(|stop| stop.load(Ordering::Relaxed))
+        {
+            self.progress.done = self.progress.total;
+            let output = self
+                .engine
+                .take()
+                .expect("a job that handed its engine back is not stepped again");
+            return Ok(Step::Done { cost: 1, output });
+        }
         let engine = self
             .engine
             .as_mut()
@@ -84,10 +101,16 @@ pub enum Work {
     Preview(Plan),
     /// Rank and select every frame with this recipe, for Apply.
     Apply(Recipe),
+    /// The work of Apply, done to count the colours every frame uses: it is asked only when
+    /// nothing else is, and anything asked after it stops it.
+    Count(Recipe),
 }
 
 /// What a finished piece of work hands back.
 pub enum Outcome {
+    /// Every frame is selected with this recipe: the engine holds their selections until the
+    /// next poll, which starts nothing.
+    Counted(Recipe),
     /// The ranking of the frame a preview plan asked for, and the colours it names.
     Ranked {
         plan: Plan,
@@ -110,6 +133,8 @@ pub struct Computer {
     /// The latest preview asked while Apply runs or waits: it never takes Apply's place, and
     /// waits for Apply to be handed back (a refused Apply leaves the workshop open).
     after_apply: Option<Work>,
+    /// What stops the count under way, if one runs.
+    stop: Option<Arc<AtomicBool>>,
     pilot: Pilot,
     /// What each job holds while it exists.
     alive: Weak<()>,
@@ -123,6 +148,7 @@ impl Computer {
             running: None,
             pending: None,
             after_apply: None,
+            stop: None,
             pilot,
             alive: Arc::downgrade(alive),
         }
@@ -135,11 +161,22 @@ impl Computer {
 
     /// Asks for `work`: it replaces whatever waited, and starts at the next `poll` once the
     /// engine is at home. Once Apply is asked, waiting or running, a preview never replaces it:
-    /// the latest preview asked waits until Apply is handed back.
+    /// the latest preview asked waits until Apply is handed back. A count is taken only while
+    /// nothing runs or waits, and gives way to any other work: a count under way stops at its
+    /// next step.
     pub fn ask(&mut self, work: Work) {
         match work {
-            Work::Preview(_) if self.is_applying() => self.after_apply = Some(work),
-            work => self.pending = Some(work),
+            Work::Count(_) if self.is_busy() => {}
+            Work::Count(_) => self.pending = Some(work),
+            work => {
+                if let Some(stop) = &self.stop {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                match work {
+                    Work::Preview(_) if self.is_applying() => self.after_apply = Some(work),
+                    work => self.pending = Some(work),
+                }
+            }
         }
     }
 
@@ -178,21 +215,30 @@ impl Computer {
                 Poll::Running => return Ok(None),
                 Poll::Done(engine) => {
                     let (_, work) = self.running.take().expect("a job was running");
-                    outcome = Self::outcome(&engine, work);
+                    // A count stopped gives nothing: its work was left undone.
+                    let stopped = self
+                        .stop
+                        .take()
+                        .is_some_and(|stop| stop.load(Ordering::Relaxed));
+                    if !stopped {
+                        outcome = Self::outcome(&engine, work);
+                    }
                     self.engine = Some(engine);
                 }
                 Poll::Failed(never) => match never {},
                 Poll::Lost => {
                     self.running = None;
+                    self.stop = None;
                     return Err(LOST.to_owned());
                 }
             }
         }
-        if matches!(outcome, Some(Outcome::Applied)) {
+        match outcome {
             // Starts at the next poll, should the drawing refuse the layer.
-            self.pending = self.after_apply.take();
-        } else {
-            self.start_pending()?;
+            Some(Outcome::Applied) => self.pending = self.after_apply.take(),
+            // The engine stays at home until the next poll, for its selections to be read.
+            Some(Outcome::Counted(_)) => {}
+            _ => self.start_pending()?,
         }
         Ok(outcome)
     }
@@ -212,6 +258,7 @@ impl Computer {
                 })
             }
             Work::Apply(_) => Some(Outcome::Applied),
+            Work::Count(recipe) => Some(Outcome::Counted(recipe)),
         }
     }
 
@@ -226,12 +273,13 @@ impl Computer {
         let mut engine = self.engine.take().expect("the engine is at home");
         match &work {
             Work::Preview(plan) => engine.set(plan),
-            Work::Apply(recipe) => recipe.start_apply(&mut engine),
+            Work::Apply(recipe) | Work::Count(recipe) => recipe.start_apply(&mut engine),
         }
+        self.stop = matches!(work, Work::Count(_)).then(|| Arc::new(AtomicBool::new(false)));
         // The workshop holds the strong handle while it is open; a job made after it closed
         // counts for nothing.
         let alive = self.alive.upgrade().unwrap_or_default();
-        match Runner::start(EngineJob::new(engine, alive), self.pilot) {
+        match Runner::start(EngineJob::new(engine, alive, self.stop.clone()), self.pilot) {
             Ok(runner) => {
                 self.running = Some((runner, work));
                 Ok(())
@@ -292,7 +340,7 @@ mod tests {
     fn the_job_counts_its_steps_against_a_total_that_never_shrinks_and_ends_at_it() {
         let mut engine = Box::new(engine());
         engine.set(&plan(0));
-        let mut job = EngineJob::new(engine, Arc::new(()));
+        let mut job = EngineJob::new(engine, Arc::new(()), None);
         let mut last = job.progress();
         assert!(last.total >= 1);
         loop {
@@ -358,6 +406,7 @@ mod tests {
                     // A preview asked while Apply runs waits too.
                     assert!(!computer.is_applying());
                 }
+                Some(Outcome::Counted(_)) => outcomes.push("count".to_owned()),
                 None => {}
             }
             if computer.is_applying() {
@@ -369,6 +418,60 @@ mod tests {
             }
         }
         assert_eq!(outcomes, ["preview 10", "apply", "preview 30"]);
+    }
+
+    #[test]
+    fn a_count_waits_for_quiet_and_gives_way_to_anything_asked_after_it() {
+        let ctx = egui::Context::default();
+        let alive = Arc::new(());
+        let mut computer = Computer::new(engine(), Pilot::InFrame { budget: 1 }, &alive);
+        computer.ask(Work::Preview(plan(10)));
+        computer.ask(Work::Count(Recipe::default()));
+        let mut outcomes: Vec<String> = Vec::new();
+        let named = |outcome: Option<Outcome>| match outcome {
+            Some(Outcome::Ranked { plan, .. }) => {
+                Some(format!("preview {}", plan.settings.brightness))
+            }
+            Some(Outcome::Counted(_)) => Some("count".to_owned()),
+            Some(Outcome::Applied) => Some("apply".to_owned()),
+            None => None,
+        };
+        for _ in 0..10_000 {
+            outcomes.extend(named(computer.poll(&ctx).unwrap()));
+            if !computer.is_busy() {
+                break;
+            }
+        }
+        assert_eq!(
+            outcomes,
+            ["preview 10"],
+            "a count is not asked over other work"
+        );
+        // Asked in quiet, then a preview while it runs: the count stops, the preview is shown.
+        computer.ask(Work::Count(Recipe::default()));
+        outcomes.extend(named(computer.poll(&ctx).unwrap()));
+        assert!(computer.is_busy(), "the count runs");
+        computer.ask(Work::Preview(plan(20)));
+        for _ in 0..10_000 {
+            outcomes.extend(named(computer.poll(&ctx).unwrap()));
+            assert!(Arc::strong_count(&alive) <= 2, "never two jobs");
+            if !computer.is_busy() {
+                break;
+            }
+        }
+        // Then a count left alone ends, and the engine holds every frame's selection.
+        computer.ask(Work::Count(Recipe::default()));
+        for _ in 0..10_000 {
+            let outcome = computer.poll(&ctx).unwrap();
+            let counted = matches!(outcome, Some(Outcome::Counted(_)));
+            outcomes.extend(named(outcome));
+            if counted {
+                let engine = computer.engine().expect("at home after a count");
+                assert!(engine.selections().is_some());
+                break;
+            }
+        }
+        assert_eq!(outcomes, ["preview 10", "preview 20", "count"]);
     }
 
     #[test]

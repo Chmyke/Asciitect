@@ -31,6 +31,7 @@ impl App {
         }
         // A tool the preferences cannot name leaves the session's own right-click tool.
         self.editor.session.set_right_tool(prefs.right_tool);
+        self.panels.workshop.remember(prefs.convert.clone());
         self.keeper = Keeper::new(prefs, store);
         self
     }
@@ -88,6 +89,7 @@ impl App {
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
             export_loop: self.export_settings.looping,
+            convert: self.panels.workshop.remembered().clone(),
         }
     }
 

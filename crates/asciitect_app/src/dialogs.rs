@@ -214,6 +214,12 @@ pub enum Answer {
     },
     /// An image was read: it becomes the reference.
     Imported(asciitect_io::Imported),
+    /// An image was read to be converted: the workshop opens on its images. `name` is the
+    /// file's; a pasted image has none.
+    Decoded {
+        frames: Vec<asciitect_io::AnimationFrame>,
+        name: Option<String>,
+    },
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.

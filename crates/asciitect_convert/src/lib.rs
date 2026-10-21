@@ -40,7 +40,7 @@ pub use engine::{
 };
 pub use glyphs::{BLOCK_CHARS, GlyphInfo, nearest_shapes};
 pub use layer::{Recipe, applied_layer, convert_to_layer, drawing_input, new_layer};
-pub use output::{Converted, converted};
+pub use output::{Converted, appended_colours, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
 pub use rank::{Candidate, TOP};
 pub use sample::{Area, Source};

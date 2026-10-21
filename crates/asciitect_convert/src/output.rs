@@ -37,6 +37,39 @@ pub struct Converted {
 /// colours and drew with 20 adds 20 at most, and none the drawing has. The used ones are found
 /// first, over every selection, so that the images of an animation share their entries.
 pub fn converted(selections: &[&Selection], colours: &Colours, palette: &[Rgb]) -> Converted {
+    let (colors, ids) = appended(selections, colours, palette);
+    let grids = selections
+        .iter()
+        .map(|selection| {
+            let mut grid = Grid::new(selection.cols(), selection.rows());
+            for y in 0..selection.rows() {
+                for x in 0..selection.cols() {
+                    let cell = selection
+                        .shade(x, y)
+                        .and_then(|shade| cell_of(shade, &ids))
+                        .unwrap_or(Cell::EMPTY);
+                    grid.set(x as i32, y as i32, cell);
+                }
+            }
+            grid
+        })
+        .collect();
+    Converted { colors, grids }
+}
+
+/// The colours `converted` would append to `palette` for `selections`, without making their
+/// grids: what a conversion of many frames adds, told before it is applied.
+pub fn appended_colours(selections: &[&Selection], colours: &Colours, palette: &[Rgb]) -> Vec<Rgb> {
+    appended(selections, colours, palette).0
+}
+
+/// The colours to append to `palette` for `selections`, and the entry of each place of
+/// `colours` (`None` for a place no cell uses).
+fn appended(
+    selections: &[&Selection],
+    colours: &Colours,
+    palette: &[Rgb],
+) -> (Vec<Rgb>, Vec<Option<ColorId>>) {
     let used = used_places(selections, colours.len());
 
     let mut known: BTreeMap<u32, u32> = BTreeMap::new();
@@ -58,24 +91,7 @@ pub fn converted(selections: &[&Selection], colours: &Colours, palette: &[Rgb]) 
         }
         ids.push(Some(ColorId(id)));
     }
-
-    let grids = selections
-        .iter()
-        .map(|selection| {
-            let mut grid = Grid::new(selection.cols(), selection.rows());
-            for y in 0..selection.rows() {
-                for x in 0..selection.cols() {
-                    let cell = selection
-                        .shade(x, y)
-                        .and_then(|shade| cell_of(shade, &ids))
-                        .unwrap_or(Cell::EMPTY);
-                    grid.set(x as i32, y as i32, cell);
-                }
-            }
-            grid
-        })
-        .collect();
-    Converted { colors, grids }
+    (colors, ids)
 }
 
 /// Which of `count` places some cell of some selection draws with: the background of every
@@ -193,6 +209,11 @@ mod tests {
             out.colors,
             [black, red],
             "used and missing, in the order of the colours"
+        );
+        assert_eq!(
+            appended_colours(&[&sel], &colours, &palette),
+            out.colors,
+            "told without the grids"
         );
         assert_eq!(out.grids.len(), 1);
         let grid = &out.grids[0];

@@ -2,15 +2,25 @@
 //! a runner, shows its result on the drawing between its two panels, and applies it as one
 //! undo step; Cancel and Escape change nothing, even while it computes.
 
+use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
+use asciitect_app::browser::FileKind;
 use asciitect_app::editor::Editor;
+use asciitect_app::files::{ClipboardImage, Picker};
 use asciitect_app::frame::{self, Display, Update};
+use asciitect_app::preferences::{self, Preferences};
 use asciitect_app::view::View;
 use asciitect_app::work::Pilot;
-use asciitect_app::workshop::{Tuning, WorkshopSource};
-use asciitect_convert::{ColourSource, Effort, Locks, Method, Rule, Settings, Shade, most_cells};
-use asciitect_core::{CellShape, Dirty, Document, Font, GlyphId, Reference};
+use asciitect_app::workshop::{Remembered, Tuning, WorkshopSource};
+use asciitect_convert::{
+    Area, ColourSource, Effort, Locks, Method, Recipe, Rule, Settings, Shade, Source,
+    convert_to_layer, most_cells,
+};
+use asciitect_core::{
+    CellGeometry, CellShape, Dirty, Document, Font, GlyphId, NewLayer, Reference,
+};
+use asciitect_io::AnimationFrame;
 use asciitect_render::Image;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
@@ -1578,4 +1588,521 @@ fn nothing_changes_the_conversion_while_it_applies() {
         rendered(&doc(&window), shown, 0) == image,
         "the layer is what the preview showed when Apply was pressed"
     );
+}
+
+// ----- animated GIFs, the ways in, and what the workshop remembers -----
+
+/// A picture of `width` by `height` pixels, a ramp of `tint` from dark to light.
+fn tinted(width: u32, height: u32, tint: [u8; 3]) -> asciitect_core::Picture {
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let level = (x + y) * 255 / (width + height).max(1);
+            let [r, g, b] = tint.map(|c| (u32::from(c) * level / 255) as u8);
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    asciitect_io::picture_from_rgba(width, height, rgba).unwrap()
+}
+
+/// `picture` as an image of an animation shown `duration_ms`.
+fn image_of(picture: &asciitect_core::Picture, duration_ms: u32) -> AnimationFrame {
+    AnimationFrame {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: picture.rgba().clone(),
+        duration_ms,
+    }
+}
+
+/// Three images of 40 by 20 pixels, red, green and blue, shown 40, 250 and 60 ms.
+fn three_images() -> Vec<AnimationFrame> {
+    [
+        ([255, 40, 40], 40),
+        ([40, 255, 40], 250),
+        ([40, 40, 255], 60),
+    ]
+    .map(|(tint, ms)| image_of(&tinted(40, 20, tint), ms))
+    .to_vec()
+}
+
+/// Opens the workshop on `source` with nothing remembered, and lets it finish computing.
+fn open_on(window: &mut Window, source: WorkshopSource) {
+    let app = window.state_mut();
+    app.panels.workshop.set_pilot(app.pilot);
+    app.panels
+        .workshop
+        .open(&mut app.editor, source, &Default::default());
+    settle(window);
+}
+
+/// Runs frames until the workshop computes nothing more.
+fn settle(window: &mut Window) {
+    for _ in 0..500 {
+        window.step();
+        if !window.state().panels.workshop.is_computing() {
+            break;
+        }
+    }
+    assert!(!window.state().panels.workshop.is_computing(), "settled");
+    window.run();
+}
+
+/// The label whose text is `text`.
+fn label_of<'a>(window: &'a Window, text: &'a str) -> egui_kittest::Node<'a> {
+    window
+        .query_all_by_value(text)
+        .find(|node| node.accesskit_node().role() == Role::Label)
+        .unwrap_or_else(|| panic!("a label {text:?}"))
+}
+
+/// The text of the label whose text starts with `start`.
+fn label_starting(window: &Window, start: &str) -> Option<String> {
+    window
+        .query_all_by_role(Role::Label)
+        .filter_map(|node| node.accesskit_node().value())
+        .find(|text| text.starts_with(start))
+}
+
+/// The layer the command line makes of `images` over `doc`, with the default recipe.
+fn by_the_cli(doc: &Document, images: &[AnimationFrame], name: &str) -> NewLayer {
+    let (width, height) =
+        CellGeometry::of(&doc.font, doc.cell_shape()).image_size(doc.cols(), doc.rows());
+    let first = &images[0];
+    let (x, y, w, h) =
+        asciitect_core::fitted_rect(first.width, first.height, width as u32, height as u32);
+    let sources = images
+        .iter()
+        .map(|image| Source {
+            width: image.width,
+            height: image.height,
+            rgba: image.rgba.clone(),
+        })
+        .collect();
+    let durations: Vec<u32> = images.iter().map(|image| image.duration_ms).collect();
+    let area = Area {
+        x,
+        y,
+        width: w,
+        height: h,
+    };
+    convert_to_layer(doc, sources, &durations, area, name, &Recipe::default()).unwrap()
+}
+
+#[test]
+fn a_gif_becomes_one_frame_per_image_with_its_durations() {
+    let mut window = window_with(Document::new(16, 8, asciitect_io::default_font()).unwrap());
+    window.state_mut().editor.session.insert_frame(false);
+    window.run();
+    let before = doc(&window);
+    let kept: Vec<u32> = before.frames().iter().map(|f| f.duration_ms).collect();
+    assert_eq!(kept.len(), 2);
+    let images = three_images();
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "dance.gif".into(),
+            frames: images.clone(),
+        },
+    );
+    press(&mut window, "Apply");
+    let workshop = &window.state().panels.workshop;
+    assert!(!workshop.is_open, "applied: {:?}", workshop.message());
+    let after = doc(&window);
+    let durations: Vec<u32> = after.frames().iter().map(|f| f.duration_ms).collect();
+    assert_eq!(
+        durations,
+        [kept[0], kept[1], 60],
+        "the frames there keep theirs, the one added takes its image's"
+    );
+    let expected = before
+        .with_new_layer(&by_the_cli(&before, &images, "dance"))
+        .unwrap();
+    assert!(
+        after == expected,
+        "image i in frame i, as the command line does"
+    );
+    let layer = after.layers().len() - 1;
+    let cels: Vec<_> = (0..3)
+        .map(|f| after.cel(layer, f).unwrap().clone())
+        .collect();
+    assert!(
+        cels.iter()
+            .all(|cel| cel.cells().iter().any(|c| !c.is_empty()))
+    );
+    assert!(
+        cels[0] != cels[1] && cels[1] != cels[2],
+        "each frame its image"
+    );
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run();
+    assert!(doc(&window) == before, "one undo takes the frames back too");
+}
+
+#[test]
+fn the_footer_counts_the_colours_of_every_image_of_a_gif() {
+    let mut window = window_with(Document::new(16, 8, asciitect_io::default_font()).unwrap());
+    let before = doc(&window);
+    // The first image of one colour, the others of many: the image shown needs few.
+    let mut images = three_images();
+    let flat = asciitect_io::picture_from_rgba(40, 20, [200, 30, 30, 255].repeat(800)).unwrap();
+    images[0] = image_of(&flat, 40);
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "dance.gif".into(),
+            frames: images.clone(),
+        },
+    );
+    let start = "Result: a new layer “dance”, ";
+    let line = label_starting(&window, start).expect("the result line");
+    let count: usize = line
+        .trim_start_matches(start)
+        .trim_end_matches(" colours added to the palette")
+        .parse()
+        .unwrap_or_else(|_| panic!("{line:?}"));
+    let first_alone = by_the_cli(&before, &images[..1], "dance").colors.len();
+    assert!(
+        count > first_alone,
+        "{count} counts the other images, the first alone adds {first_alone}"
+    );
+    press(&mut window, "Apply");
+    let added = doc(&window).palette.len() - before.palette.len();
+    assert_eq!(count, added, "the footer said what Apply adds");
+}
+
+/// The slider that chooses the image shown: its name, where it is, and whether it is greyed.
+fn image_chooser(window: &Window) -> (String, Rect, bool) {
+    let node = window
+        .query_all_by_role(Role::Slider)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Image "))
+        })
+        .expect("the image chooser");
+    let label = node.accesskit_node().label().unwrap_or_default();
+    (label, node.rect(), node.accesskit_node().is_disabled())
+}
+
+#[test]
+fn the_image_shown_can_be_chosen() {
+    // A still picture: the chooser is there, greyed.
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let (name, still, disabled) = image_chooser(&window);
+    assert_eq!(name, "Image 1 of 1");
+    assert!(disabled, "one image to show");
+    press(&mut window, "Cancel");
+
+    let mut window = window_with(Document::new(16, 8, asciitect_io::default_font()).unwrap());
+    open_on(
+        &mut window,
+        WorkshopSource::File {
+            name: "dance.gif".into(),
+            frames: three_images(),
+        },
+    );
+    let (name, rect, disabled) = image_chooser(&window);
+    assert_eq!(name, "Image 1 of 3");
+    assert!(!disabled);
+    assert_eq!(rect, still, "in the place it has for a still picture");
+    let first = preview_pixels(&window);
+    let at = rect.center();
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ],
+    );
+    settle(&mut window);
+    assert_eq!(image_chooser(&window).0, "Image 2 of 3");
+    assert_eq!(tuning(&window).frame, 1);
+    let (shown, second) = preview(&window).expect("a preview");
+    assert!(second != first, "the second image is shown");
+    press(&mut window, "Apply");
+    assert!(
+        rendered(&doc(&window), shown, 1) == second,
+        "the preview showed frame 1 as Apply makes it"
+    );
+}
+
+#[test]
+fn the_source_line_keeps_the_size_whole_with_a_long_file_name() {
+    let name = format!("{}.gif", "Wide name of a picture ".repeat(4));
+    for size in [vec2(1240.0, 820.0), vec2(880.0, 820.0)] {
+        let mut app = App::new();
+        app.editor = Editor::blank(16, 8).unwrap();
+        let mut window = window_sized(app, size);
+        open_on(
+            &mut window,
+            WorkshopSource::File {
+                name: name.clone(),
+                frames: three_images(),
+            },
+        );
+        let left = window
+            .state()
+            .editor
+            .overlay_right
+            .expect("the left column");
+        let (text, rect) = window
+            .query_all_by_role(Role::Label)
+            .filter_map(|node| Some((node.accesskit_node().value()?, node.rect())))
+            .find(|(text, rect)| text.ends_with(" · 40 × 20") && rect.right() <= left)
+            .expect("the source line");
+        assert!(text.starts_with("Wide name"), "{text:?}");
+        assert!(text.contains('…'), "the name is shortened: {text:?}");
+        let font = window.ctx.global_style().text_styles[&egui::TextStyle::Body].clone();
+        let width = window.ctx.fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(text.clone(), font, egui::Color32::WHITE)
+                .size()
+                .x
+        });
+        assert!(rect.width() + 0.5 >= width, "{text:?} cut ({size:?})");
+        // The whole line on hovering it.
+        label_of(&window, &text).hover();
+        window.run_steps(60);
+        window.get_by_label_contains(&format!("{name} · 40 × 20"));
+    }
+}
+
+/// Answers the image dialog with one file, and the clipboard with one image, or with nothing.
+#[derive(Default)]
+struct Images {
+    file: Option<std::path::PathBuf>,
+    clipboard: Option<ClipboardImage>,
+}
+
+impl Picker for Images {
+    fn open_project(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save_project(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn save_png(&self, _: &str) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn pick_image(&self) -> Option<std::path::PathBuf> {
+        self.file.clone()
+    }
+
+    fn clipboard_image(&self) -> Option<ClipboardImage> {
+        self.clipboard.clone()
+    }
+}
+
+/// Opens the reference panel and presses `entry`.
+fn from_the_panel(window: &mut Window, entry: &str) {
+    press(window, "Reference image");
+    press(window, entry);
+}
+
+/// Waits for the image read through a dialog to open the workshop.
+fn wait_for_the_workshop(window: &mut Window) {
+    settle_after(window, "the workshop", |window| {
+        window.state().panels.workshop.is_open
+    });
+    settle(window);
+}
+
+#[test]
+fn convert_image_reads_a_file_and_convert_pasted_image_reads_the_clipboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sunset.png");
+    std::fs::write(&file, tinted(40, 20, [255, 128, 0]).png()).unwrap();
+    let broken = dir.path().join("notes.png");
+    std::fs::write(&broken, b"hello").unwrap();
+    let pixels = tinted(30, 10, [0, 128, 255]).rgba().to_vec();
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    app.picker = Box::new(Images {
+        file: Some(file),
+        clipboard: Some(ClipboardImage {
+            width: 30,
+            height: 10,
+            rgba: pixels,
+        }),
+    });
+    let mut window = window_of(app);
+    press(&mut window, "Reference image");
+    assert!(is_disabled(&window, Role::Button, "Convert reference…"));
+    assert!(!is_disabled(&window, Role::Button, "Convert image…"));
+    assert!(!is_disabled(&window, Role::Button, "Convert pasted image"));
+    press(&mut window, "Convert image…");
+    wait_for_the_workshop(&mut window);
+    label_of(&window, "sunset.png · 40 × 20");
+    let layers = doc(&window).layers().len();
+    press(&mut window, "Apply");
+    let after = doc(&window);
+    assert_eq!(after.layers().len(), layers + 1);
+    assert_eq!(after.layers().last().unwrap().name, "sunset");
+    assert!(
+        after.reference().is_none(),
+        "the image is not the reference"
+    );
+
+    from_the_panel(&mut window, "Convert pasted image");
+    wait_for_the_workshop(&mut window);
+    label_of(&window, "Pasted image · 30 × 10");
+    press(&mut window, "Apply");
+    assert_eq!(doc(&window).layers().last().unwrap().name, "Pasted image");
+
+    // An image that cannot be read says so as an import does, and opens nothing.
+    let before = doc(&window);
+    window.state_mut().picker = Box::new(Images {
+        file: Some(broken.clone()),
+        clipboard: None,
+    });
+    from_the_panel(&mut window, "Convert image…");
+    settle_after(&mut window, "the message", |window| {
+        !matches!(
+            window.state().dialog,
+            Some(asciitect_app::dialogs::Dialog::Working(_))
+        )
+    });
+    let message = format!(
+        "{}: This file is not a PNG, JPEG or GIF image.",
+        broken.display()
+    );
+    assert!(window.query_by_label(&message).is_some(), "{message}");
+    press(&mut window, "OK");
+    from_the_panel(&mut window, "Convert pasted image");
+    assert!(
+        window
+            .query_by_label("The clipboard holds no image.")
+            .is_some()
+    );
+    press(&mut window, "OK");
+    assert!(!window.state().panels.workshop.is_open);
+    assert!(doc(&window) == before, "nothing changed");
+
+    // In a page: the browser's chooser, then a paste.
+    let browser = FakeBrowser::new();
+    let mut window = window_in_browser(&browser);
+    from_the_panel(&mut window, "Convert image…");
+    assert_eq!(*browser.requests.borrow(), [FileKind::Image]);
+    browser.deliver_file("cat.png", tinted(40, 20, [200, 50, 90]).png().to_vec());
+    wait_for_the_workshop(&mut window);
+    label_of(&window, "cat.png · 40 × 20");
+    press(&mut window, "Cancel");
+    from_the_panel(&mut window, "Convert pasted image");
+    assert_eq!(browser.pastes.get(), 1);
+    assert!(
+        window
+            .query_by_label("Press Ctrl+V to paste the image.")
+            .is_some()
+    );
+    browser.deliver_file("image.png", tinted(4, 2, [9, 9, 9]).png().to_vec());
+    wait_for_the_workshop(&mut window);
+    label_of(&window, "Pasted image · 4 × 2");
+    press(&mut window, "Cancel");
+    // An import asked afterwards lays the image under the drawing, as before.
+    from_the_panel(&mut window, "Import image…");
+    browser.deliver_file("photo.png", tinted(40, 20, [1, 2, 3]).png().to_vec());
+    settle_after(&mut window, "the reference", |window| {
+        window.state().editor.session.reference().is_some()
+    });
+    assert!(!window.state().panels.workshop.is_open);
+}
+
+#[test]
+fn the_workshop_reopens_with_its_last_settings_locks_seed_and_glyph_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new().with_preferences(Preferences::default(), Some(file.clone()));
+    app.editor = Editor::new(drawing());
+    let mut window = window_of(app);
+    open_workshop(&mut window);
+    let chosen = Settings {
+        method: Method::Edges,
+        brightness: 20,
+        gamma: 14,
+        colours: ColourSource::FromImage(24),
+        dither: 30,
+        seed: 777,
+        ..Settings::default()
+    };
+    window.state_mut().panels.workshop.set_settings(chosen);
+    window.run();
+    // Back to the drawing's palette: the count of 24 is kept for From image.
+    press(&mut window, "Drawing palette");
+    press(&mut window, "Lock IMAGE");
+    let mut glyphs = asciitect_convert::GlyphChoices::default();
+    glyphs.ban(glyph_id(&window, 'A'));
+    glyphs.favour(glyph_id(&window, 'B'));
+    let workshop = &mut window.state_mut().panels.workshop;
+    workshop.set_glyphs(glyphs.clone());
+    workshop.set_rules(vec![Rule {
+        from: Shade::flat(0),
+        to: Shade::flat(1),
+    }]);
+    settle(&mut window);
+    let left = tuning(&window);
+    assert_eq!(left.recipe.settings.colours, ColourSource::Drawing);
+    assert_eq!(left.count, 24);
+    assert!(left.locks.image);
+    press(&mut window, "Cancel");
+
+    open_workshop(&mut window);
+    let back = tuning(&window);
+    assert_eq!(
+        back.recipe.settings, left.recipe.settings,
+        "the settings and seed"
+    );
+    assert_eq!(back.locks, left.locks);
+    assert_eq!(back.count, 24);
+    assert_eq!(back.recipe.glyphs, glyphs);
+    assert!(back.recipe.rules.is_empty(), "the rules are not remembered");
+    press(&mut window, "From image");
+    assert_eq!(settings(&window).colours, ColourSource::FromImage(24));
+    press(&mut window, "Cancel");
+
+    // Written in the preferences, by character, and back at the next launch on another font.
+    for _ in 0..90 {
+        window.step();
+    }
+    let stored = preferences::load(&file);
+    assert_eq!(stored.convert.banned, ['A']);
+    assert_eq!(stored.convert.favourite, ['B']);
+    let mut app = App::new().with_preferences(stored, None);
+    app.editor = Editor::new(drawing_of(16, 8, tall_font()));
+    let mut window = window_of(app);
+    open_workshop(&mut window);
+    let next = tuning(&window);
+    assert_eq!(next.recipe.settings.seed, 777);
+    assert_eq!(next.recipe.settings.colours, ColourSource::FromImage(24));
+    assert!(next.locks.image);
+    let font = &window.state().editor.session.doc().font;
+    assert!(next.recipe.glyphs.is_banned(font.by_char('A').unwrap()));
+    assert!(next.recipe.glyphs.is_favourite(font.by_char('B').unwrap()));
+
+    // A remembered ramp comes back by character; Blocks without blocks is Shape.
+    let remembered = Remembered {
+        settings: Settings {
+            method: Method::Blocks,
+            ..Settings::default()
+        },
+        ramp: Some(vec![' ', '-']),
+        ..Remembered::default()
+    };
+    let mut window = window_with(drawing_of(16, 8, font_without_blocks()));
+    let app = window.state_mut();
+    app.panels.workshop.set_pilot(app.pilot);
+    app.panels
+        .workshop
+        .open(&mut app.editor, WorkshopSource::Reference, &remembered);
+    settle(&mut window);
+    let opened = tuning(&window);
+    assert_eq!(opened.recipe.settings.method, Method::Shape);
+    let font = &window.state().editor.session.doc().font;
+    let ramp: Vec<GlyphId> = [' ', '-'].map(|c| font.by_char(c).unwrap()).to_vec();
+    assert_eq!(opened.recipe.ramp, Some(ramp));
 }

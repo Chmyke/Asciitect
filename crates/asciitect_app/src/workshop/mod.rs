@@ -12,11 +12,14 @@
 //! `Open::ask_preview` asks the job for a preview (`job::Work::Preview`), and a change that
 //! does not rank again (a rule, a glyph choice the ranking ignores) calls `Open::reselect`.
 //! The settings column is drawn by `Open::settings_column`, the shade column by
-//! `Open::shade_column`; the sources come from `source`.
+//! `Open::shade_column`; the sources come from `source`. What the workshop is left with when
+//! it closes is remembered (`memory`), in the preferences too. For an animation, the colours
+//! Apply would add are counted over every image while nothing else computes (`Work::Count`).
 
 mod glyph_sheet;
 mod job;
 mod layout;
+mod memory;
 mod preview;
 mod settings_panel;
 mod shade_panel;
@@ -25,8 +28,9 @@ mod source;
 use std::sync::Arc;
 
 use asciitect_convert::{
-    Candidate, Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule, Selection,
-    Settings, Shade, applied_layer, converted, nearest_shapes, new_layer, select, with_rule,
+    Candidate, ColourSource, Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule,
+    Selection, Settings, Shade, appended_colours, applied_layer, converted, nearest_shapes,
+    new_layer, select, with_rule,
 };
 use asciitect_core::{Document, GlyphId};
 use asciitect_render::Image;
@@ -39,6 +43,7 @@ use crate::work::Pilot;
 
 pub use job::EngineJob;
 use job::{Computer, Outcome, Work};
+pub use memory::Remembered;
 use preview::Preview;
 use settings_panel::SettingsPanel;
 use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates, text_zone};
@@ -50,14 +55,6 @@ pub const TITLE: &str = "Convert image";
 /// What the middle says before a cell is clicked.
 pub const CLICK_HELP: &str = "Click a cell to replace every cell of the same shade";
 
-/// What the person left the workshop with last time: where it starts.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Remembered {
-    pub settings: Settings,
-    pub locks: Locks,
-    pub glyphs: GlyphChoices,
-}
-
 /// What came of the workshop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkshopEvent {
@@ -68,13 +65,27 @@ pub enum WorkshopEvent {
 }
 
 /// Everything the person tunes: the recipe of the conversion (settings, seed, glyph choices,
-/// rules, Density ramp), the locks of the dice and the frame of the picture shown.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// rules, Density ramp), the locks of the dice, the count of colours From image gives back and
+/// the frame of the picture shown.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tuning {
     pub recipe: Recipe,
     pub locks: Locks,
+    /// The count of colours drawn from the picture, kept while the drawing's palette is used.
+    pub count: u8,
     /// The picture frame shown, which goes in the same frame of the drawing.
     pub frame: usize,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Self {
+            recipe: Recipe::default(),
+            locks: Locks::default(),
+            count: memory::default_count(),
+            frame: 0,
+        }
+    }
 }
 
 /// The result shown: the ranking of the frame shown, kept here so that a click or a choice
@@ -126,6 +137,9 @@ struct Open {
     compared: Option<Rect>,
     /// The frame of the source compared, as a picture the reference painting takes.
     source: Option<(usize, asciitect_core::Picture)>,
+    /// The recipe the colours of every image were last counted for, and how many Apply would
+    /// add with it (`None` when the count could not be made).
+    counted: Option<(Recipe, Option<usize>)>,
 }
 
 /// The workshop. `open` it on a source, `show` it every frame while `is_open`.
@@ -136,6 +150,8 @@ pub struct Workshop {
     pilot: Pilot,
     /// Held by every job of the engine while it exists: what `jobs_alive` counts.
     alive: Arc<()>,
+    /// What the workshop was left with when it last closed: where the window opens it next.
+    remembered: Remembered,
 }
 
 impl Workshop {
@@ -144,15 +160,6 @@ impl Workshop {
     /// left as it is: its frame, its selection, a paste floating, an edit under way.
     pub fn open(&mut self, editor: &mut Editor, source: WorkshopSource, remembered: &Remembered) {
         let doc = editor.session.doc();
-        let tuning = Tuning {
-            recipe: Recipe {
-                settings: remembered.settings,
-                glyphs: remembered.glyphs.clone(),
-                ..Recipe::default()
-            },
-            locks: remembered.locks,
-            frame: 0,
-        };
         let (picture, engine) = match Picture::of(source, doc) {
             Ok(picture) => {
                 let engine = picture.engine(doc);
@@ -165,11 +172,12 @@ impl Workshop {
             Ok(engine) => engine.has_blocks(),
             Err(_) => true,
         };
+        let tuning = remembered.tuning(&doc.font, has_blocks);
         let (computer, message) = match engine {
             Ok(engine) => (Some(Computer::new(engine, self.pilot, &self.alive)), None),
             Err(message) => (None, Some(message)),
         };
-        let panel = SettingsPanel::new(has_blocks, &tuning.recipe.settings);
+        let panel = SettingsPanel::new(has_blocks);
         let mut open = Box::new(Open {
             picture,
             tuning,
@@ -190,6 +198,7 @@ impl Workshop {
             comparing: false,
             compared: None,
             source: None,
+            counted: None,
         });
         open.ask_preview();
         self.state = Some(open);
@@ -269,18 +278,31 @@ impl Workshop {
             self.close(editor);
             return Some(WorkshopEvent::Applied);
         }
+        open.count_colours();
         None
     }
 
-    /// Closes, dropping whatever computes: the view comes back.
+    /// Closes, dropping whatever computes: the view comes back, and what the person tuned is
+    /// remembered for the next time.
     fn close(&mut self, editor: &mut Editor) {
         if let Some(open) = self.state.take() {
             editor.view = open.view;
+            self.remembered = Remembered::of(&open.tuning, &editor.session.doc().font);
         }
         editor.overlay_right = None;
         editor.overlay_left = None;
         editor.fit_pending = false;
         self.is_open = false;
+    }
+
+    /// What the workshop was left with when it last closed, or what `remember` gave it.
+    pub fn remembered(&self) -> &Remembered {
+        &self.remembered
+    }
+
+    /// Starts the next openings from `remembered`: what the preferences kept.
+    pub fn remember(&mut self, remembered: Remembered) {
+        self.remembered = remembered;
     }
 
     /// What the workshop says went wrong, if anything.
@@ -423,11 +445,66 @@ impl Open {
                 false
             }
             Ok(Some(Outcome::Applied)) => self.land(editor),
+            Ok(Some(Outcome::Counted(recipe))) => {
+                // The engine stays at home this frame, holding the selection of every image.
+                let added = computer.engine().and_then(|engine| {
+                    let selections: Vec<&Selection> = engine.selections()?.iter().collect();
+                    let palette = editor.session.doc().palette.colors();
+                    let colours = engine.selection_colours()?;
+                    Some(appended_colours(&selections, colours, palette).len())
+                });
+                self.counted = Some((recipe, added));
+                ctx.request_repaint();
+                false
+            }
             Err(message) => {
                 self.computer = None;
                 self.message = Some(message);
                 false
             }
+        }
+    }
+
+    /// Counts, while nothing else computes, the colours Apply would add with every image of an
+    /// animation: the preview selects one image only, and the others may use colours it does
+    /// not. Anything asked afterwards stops the count (`Computer::ask`).
+    ///
+    /// WHY: only for an animation whose colours come from the picture: one image is all the
+    /// preview needs, and the drawing's own palette adds nothing.
+    fn count_colours(&mut self) {
+        let recipe = &self.tuning.recipe;
+        let wanted = self.picture.frames.len() > 1
+            && matches!(recipe.settings.colours, ColourSource::FromImage(_))
+            && !self.sliding
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|shown| shown.effort == Effort::Full)
+            && self
+                .counted
+                .as_ref()
+                .is_none_or(|(counted, _)| counted != recipe);
+        if let Some(computer) = &mut self.computer
+            && wanted
+            && !computer.is_busy()
+        {
+            computer.ask(Work::Count(recipe.clone()));
+        }
+    }
+
+    /// The colours Apply would add to the palette, as far as they are known: those of the image
+    /// shown for a still picture or the drawing's palette, those of every image once counted
+    /// for an animation.
+    fn added(&self) -> Option<usize> {
+        let shown = self.shown.as_ref()?;
+        let one_is_all = self.picture.frames.len() <= 1
+            || self.tuning.recipe.settings.colours == ColourSource::Drawing;
+        if one_is_all {
+            return Some(shown.added);
+        }
+        match &self.counted {
+            Some((recipe, added)) if *recipe == self.tuning.recipe => *added,
+            _ => None,
         }
     }
 
@@ -650,16 +727,7 @@ impl Open {
     /// is let go.
     fn settings_column(&mut self, ui: &mut Ui, doc: &Document) {
         ui.heading(TITLE);
-        let picture = &self.picture;
-        let source = if picture.title.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "{} · {} × {}",
-                picture.title, picture.size.0, picture.size.1
-            )
-        };
-        ui.add(Label::new(source).truncate());
+        source_line(ui, &self.picture);
         // Two lines, whatever the message: what follows never moves.
         let width = ui.available_width();
         let (rect, _) =
@@ -697,9 +765,9 @@ impl Open {
         let applying = self.is_applying();
         let can_apply = self.computer.is_some() && !applying;
         let name = self.preview.layer_name();
-        let result = self.shown.as_ref().map_or_else(String::new, |shown| {
-            result_line(name, &shown.added.to_string())
-        });
+        let result = self
+            .added()
+            .map_or_else(String::new, |added| result_line(name, &added.to_string()));
         // Longer than the line ever gets (the whole name, the most colours): its zone keeps its
         // height before the first result too.
         let result_template = result_line(&self.picture.layer, &u16::MAX.to_string());
@@ -740,6 +808,7 @@ impl Open {
                 // The middle was painted before this column: the next frame shows the change.
                 ui.ctx().request_repaint();
             }
+            self.image_chooser(ui, !applying);
             ui.separator();
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 // Greyed while Apply runs, as the settings are.
@@ -757,6 +826,44 @@ impl Open {
         (asked, action)
     }
 
+    /// The choice of the image shown, `Image {i} of {n}` over a slider, in a bottom-up `ui`:
+    /// greyed for a still picture rather than absent, so that nothing moves. A change shows that
+    /// image, which goes in the same frame of the drawing.
+    fn image_chooser(&mut self, ui: &mut Ui, enabled: bool) {
+        let images = self.picture.frames.len().max(1);
+        let mut shown = self.tuning.frame + 1;
+        let width = ui.available_width();
+        let height = ui.spacing().interact_size.y;
+        // Bottom-up: the slider's place first, then the name above it.
+        let (slider_rect, _) =
+            ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        let name = format!("Image {shown} of {images}");
+        let most = asciitect_io::MAX_ANIMATION_FRAMES;
+        let template = format!("Image {most} of {most}");
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let zone = ui.ctx().fonts_mut(|fonts| {
+            fonts
+                .layout(template, font, egui::Color32::PLACEHOLDER, width)
+                .size()
+                .y
+        });
+        let (label_rect, _) = ui.allocate_exact_size(Vec2::new(width, zone), egui::Sense::hover());
+        let label = ui.put(label_rect, Label::new(name).wrap());
+        let changed = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
+                ui.spacing_mut().slider_width = width;
+                let slider = egui::Slider::new(&mut shown, 1..=images).show_value(false);
+                ui.add_enabled(enabled && images > 1, slider)
+                    .labelled_by(label.id)
+                    .changed()
+            })
+            .inner;
+        if changed && shown - 1 != self.tuning.frame {
+            self.tuning.frame = shown - 1;
+            self.ask_preview();
+        }
+    }
+
     /// The shade picked, its replacements and the rules.
     fn shade_panel(&mut self, ui: &mut Ui, doc: &Document) -> Option<Action> {
         let shown = self.shown.as_ref();
@@ -772,6 +879,47 @@ impl Open {
         };
         self.shades.show(ui, &seen)
     }
+}
+
+/// The source's line under the title, `{name} · {w} × {h}`, on one line: a name too long for
+/// the column ends early with `…`, the size is always whole; the whole line shows on
+/// hovering it. Nothing is cut.
+fn source_line(ui: &mut Ui, picture: &Picture) {
+    if picture.title.is_empty() {
+        ui.label("");
+        return;
+    }
+    let size = format!(" · {} × {}", picture.size.0, picture.size.1);
+    let whole = format!("{}{size}", picture.title);
+    let width = ui.available_width();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let fits = |text: &str| {
+        ui.ctx().fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+                <= width
+        })
+    };
+    let line = if fits(&whole) {
+        whole.clone()
+    } else {
+        // The longest start of the name that fits with `…` and the size.
+        let chars: Vec<char> = picture.title.chars().collect();
+        let with = |kept: usize| format!("{}…{size}", chars[..kept].iter().collect::<String>());
+        let (mut low, mut high) = (0, chars.len());
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            if fits(&with(middle)) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        with(low)
+    };
+    ui.add(Label::new(line).extend()).on_hover_text(whole);
 }
 
 /// What the result line says of a layer named `name` adding `added` colours.

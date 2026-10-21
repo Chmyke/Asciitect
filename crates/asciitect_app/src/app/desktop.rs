@@ -54,11 +54,11 @@ impl App {
         }
     }
 
-    /// Reads the image the person chooses, or the clipboard's, into the reference; or says why it
-    /// cannot. The image's path is not kept.
+    /// Reads the image the person chooses, or the clipboard's, into the reference or for the
+    /// conversion workshop; or says why it cannot. The image's path is not kept.
     pub(super) fn reference_request_with_picker(&mut self, request: ReferenceRequest) {
         let (job, named) = match request {
-            ReferenceRequest::Import => {
+            ReferenceRequest::Import | ReferenceRequest::ConvertImage => {
                 let Some(path) = self.picker.pick_image() else {
                     return;
                 };
@@ -75,15 +75,22 @@ impl App {
                     Err(error) => return self.fail(format!("{}: {error}", path.display())),
                 }
             }
-            ReferenceRequest::Paste => match self.picker.clipboard_image() {
-                Some(image) => (
-                    ImportPictureJob::pixels(image.width, image.height, image.rgba),
-                    None,
-                ),
-                None => return self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
-            },
+            ReferenceRequest::Paste | ReferenceRequest::ConvertPasted => {
+                match self.picker.clipboard_image() {
+                    Some(image) => (
+                        ImportPictureJob::pixels(image.width, image.height, image.rgba),
+                        None,
+                    ),
+                    None => return self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
+                }
+            }
             // Reads no image: the window opens the workshop itself (`App::reference_request`).
             ReferenceRequest::ConvertReference => return,
+        };
+        let job = if request.converts() {
+            job.for_conversion()
+        } else {
+            job
         };
         self.start_import(job, named);
     }
