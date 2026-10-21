@@ -401,4 +401,145 @@ demanderait environ 3 Go.
 
 ## État
 
-(À remplir à l'exécution.)
+Fait le 2026-10-22, sur la branche `conversion-image` (tâches 0 à 7). Le compte rendu de chaque
+tâche est dans `.superpowers/sdd/2026-10-17-conversion-3-atelier/` (`task-N-report.md`), le
+journal des décisions dans `progress.md` au même endroit.
+
+### Verdict
+
+`verify.ps1` : **PASS** (2026-10-22 : 1 623 tests Rust verts, 5 ignorés comme avant ; 228 contrôles Edge, tous
+verts). Le banc Edge passe en entier, avec le nouveau scénario
+`a reference is converted in the page exactly as asciitect-cli converts it` : le fichier que la
+page enregistre après Apply est identique, octet pour octet, à celui qu'écrit
+`asciitect-cli convert-reference` sur le même projet. Le navigateur et le bureau calculent donc
+les mêmes cases.
+
+### Mesures dans le navigateur
+
+Edge sans écran, page compilée comme en ligne, sur ce PC. Le dessin est celui du banc : 80 × 25
+cases de 8×8 (2 000 cases), avec le damier de 64 × 32 pixels en référence, réglages par défaut.
+
+| Ce qui est mesuré | Temps |
+|---|---|
+| De `Convert reference…` au premier résultat affiché (l'atelier s'ouvre, le moteur se prépare, puis calcule) | 0,50 s (497 ms ; 499 ms à un autre essai) |
+| D'un clic sur un curseur (Contrast) à son résultat complet affiché | 0,15 s (152 ms ; 167 ms à un autre essai) |
+
+Le banc photographie la page en boucle : la précision est d'une photo, environ 0,1 s. Pour
+comparer, le bureau mettait 0,09 s pour un aperçu rapide et 0,13 s pour un résultat complet sur
+120 × 60 cases (7 200 cases, morceau 2). Le navigateur reste donc sous la demi-seconde à
+l'ouverture et sous le quart de seconde pour un curseur, sur un dessin plus petit. Une mesure sur
+120 × 60 cases dans le navigateur reste à faire si le ressenti sur le PC le demande.
+
+### Écarts au plan, tâche par tâche
+
+- **Tâche 0** : le moteur garde les plans d'**une** image à la fois (pas deux) ; une fonction
+  publique `most_cells(cell_w, cell_h, frames)` donne la limite de cases, l'atelier ne refait
+  pas le calcul.
+- **Tâche 1** : une erreur unique `Outdated` (palette, taille ou nombre d'images changés depuis
+  le calcul) ; le calque converti devient le calque édité, comme un calque ajouté à la main.
+- **Tâche 2** : les images d'un GIF sont gardées en pixels bruts, pas en PNG ; deux messages
+  d'erreur nouveaux pour les GIF trop longs ou trop lourds ; `convert-reference` refuse seulement
+  d'écrire sur le projet qu'il lit.
+- **Tâche 3** : pas de barre en bas au milieu : le résultat, la progression, Cancel et Apply sont
+  au pied de la colonne de droite, pour ne pas couvrir le dessin. Sur une fenêtre étroite, les
+  colonnes rétrécissent à égalité (au moins 240 points chacune) et le milieu garde 160 points.
+- **Tâche 4** : la planche des glyphes s'ouvre en fenêtre flottante sous `Edit…` (en ligne, elle
+  pousserait les sections du dessous). Textes inventés pour Density : `{n} glyphs in the ramp`,
+  `in the ramp`, `out of the ramp`. La graine et Shuffle sont en haut de la colonne. Gamma
+  s'affiche de 0,2 à 5,0. Les réglages défilent dans la colonne sur une petite fenêtre.
+- **Tâche 5** : les vignettes de glyphes lisent toutes les cases de la nuance ; une vignette ne
+  change que le glyphe (encre et fond gardés) ; après une règle, la nuance choisie suit le
+  résultat de la règle. Ban et Favourite se défont d'un second clic.
+- **Tâche 6** : le décompte des couleurs d'un GIF se fait en arrière-plan, sans le dire ; le pied
+  reste vide tant qu'il n'est pas connu. Le choix de l'image montrée est un curseur
+  `Image {i} of {n}`. Un nom de fichier long est raccourci avec `…`, entier au survol.
+- **Tâche 7** :
+  - le test « rien ne bouge » a trouvé trois défauts, corrigés : les cases de valeur des curseurs
+    changeaient de largeur avec leur valeur (« 0 » ou « -100 ») et débordaient de 2 points ;
+    les quatre boutons de méthode, et les deux de COLOURS, étaient à des hauteurs différentes
+    (chaque bouton plus haut que sa rangée l'agrandissait) ; Cancel et Apply sortaient en bas de
+    la fenêtre de 6 points sur la plus petite fenêtre (et dans Edge, de 10 points). Les cases de
+    valeur ont maintenant la largeur de « -100 », les rangées de boutons la hauteur d'un bouton.
+    Pour annuler : `WIDEST_VALUE` et `layout::button_height` ;
+  - le test applique le thème du programme lui-même (`styled`, copié de `common::styled` de
+    `main`, que cette branche n'a pas encore) : à la fusion, garder celui de `common` ;
+  - le scénario Edge fabrique lui-même le projet avec référence, comme le scénario du morceau 1
+    (nouveau dessin, damier importé, Ctrl+S), au lieu d'un fichier de plus dans le dépôt.
+
+### Décisions prises par le contrôleur (choix · raison · comment annuler)
+
+- **R-pre1** : le compteur d'octets du moteur est visible sous la fonction `testing` · les tests
+  d'intégration ne voient pas `cfg(test)` · rien à annuler.
+- **R-pre2** : `MAX_ENGINE_BYTES` reste 512 Mio ; la limite compte les plans d'une image et les
+  sélections de toutes · c'est la règle du plan · l'ancien test à 16/17 images reviendrait.
+- **R-pre3** : `NewLayer` porte `palette_len`, la longueur de palette du calcul · sans lui, une
+  palette agrandie entre-temps passerait inaperçue · un champ à retirer.
+- **R-pre4** : la tâche 1 lance `cargo test -p asciitect_core --test conversion --test model` ·
+  cargo ne prend qu'un filtre de nom · rien à annuler.
+- **R-pre5** : `AnimationFrame` porte des pixels bruts · encoder en PNG est le plus cher d'un
+  import, et ces images ne vont jamais dans un fichier · les envelopper dans `Picture` plus tard.
+- **R-pre6** : l'aire ajustée d'une image importée vient d'une seule fonction, `fitted_rect`,
+  que `Reference::fitted` appelle aussi · deux copies de la règle divergeraient.
+- **R-pre7** : la ligne de commande et l'atelier ouvert sans préférences partent des mêmes
+  valeurs (réglages par défaut, graine 0, calque `Reference`) · sinon le banc Edge ne pourrait
+  pas comparer octet pour octet · rien à annuler.
+- **R-pre8** : les tests de pixels comparent une image calculée par le processeur · les tests
+  qui rendent par la carte graphique sont ignorés ici · rien à annuler.
+- **R-pre9** : la tâche 3 ajoute `Convert reference…`, la tâche 6 les deux autres entrées · pas
+  de bouton sans effet entre deux commits.
+- Le refus « at most {n} cells » dépend du nombre d'images : le moteur expose `most_cells`, que
+  l'atelier appelle · l'atelier ne recopie jamais la formule · une petite fonction publique.
+- La coupe du nom de calque à 64 caractères vit une seule fois, dans le cœur · l'aperçu et Apply
+  coupent pareil · deux copies (CLI, atelier) sinon.
+- **Une image fixe convertie sur un dessin de plusieurs images va dans l'image 1 seulement** ; les
+  autres images reçoivent une cel vide, dans la ligne de commande et dans l'atelier · lecture
+  littérale de la spec 5.6 · si Mickaël la veut sur toutes les images, changer les deux
+  constructeurs (un endroit chacun), le banc suit.
+- Le libellé `Detail ↔ Texture` coupé est corrigé tout de suite · « jamais de texte coupé ».
+- **Huit vignettes de glyphes** : d'abord les candidats du moteur pour la nuance, puis les glyphes
+  permis de forme la plus proche, favoris d'abord, jamais un glyphe banni · la spec promet 8
+  glyphes « les plus proches » et l'exemple de Mickaël (A → V) parle de forme · remplacer par un
+  classement du moteur dans les couleurs de la nuance si le résultat déçoit.
+- Une échelle de Density vide est oubliée (rien), et le décompte d'arrière-plan d'un GIF n'affiche
+  pas « Converting… » · deux impasses visibles, peu coûteuses à corriger.
+
+### Petits points reportés, à connaître
+
+- Le moteur ne compte pas dans sa limite les classements en cours pendant Apply ni le mégaoctet
+  des échantillons (écrit dans le code).
+- L'aperçu garde une copie de l'image de résultat (environ 60 Mo sur une grande toile) que seuls
+  les tests lisent ; le document est cloné à chaque résultat.
+- Le choix d'une nuance recalcule les candidats de chaque case sur le fil de l'interface, et
+  reconstruit la table des glyphes à chaque clic (à surveiller avec une grosse police TTF).
+- Une nuance choisie avant un changement du nombre de couleurs peut afficher `#??????`.
+- Une image collée n'a pas la limite de 256 Mio des GIF ; le décodage d'un GIF monte à environ
+  trois fois cette limite en mémoire.
+- Chaque réglage posé recalcule, pour un GIF, le décompte de toutes les images (en arrière-plan,
+  interruptible). À chronométrer sur le PC avec un GIF de 100 images ou plus.
+- `workshop/mod.rs` dépasse 900 lignes.
+
+### À faire à la fusion
+
+- **Quand le lot A sera dans `main`** : `apply_conversion` doit passer par son budget de cases
+  (ajout d'un calque et d'images).
+- Le moteur refuse au-delà d'environ **116 000 cases VGA 8×16 en natif (58 000 en carré)** :
+  plafond de 512 Mio. L'atelier le dit avec `This drawing is too large to convert (at most {n}
+  cells at this pitch).` sans rien changer.
+- Garder `common::styled` de `main` et retirer la copie locale de `tests/ui/workshop.rs`.
+
+### Ce que Mickaël doit regarder à l'œil
+
+Rien de ceci ne se voit dans les tests (ils ne dessinent pas l'écran) :
+
+1. Les deux colonnes à la taille de sa fenêtre, puis sur une fenêtre étroite (880 points) :
+   lisibilité, rien de coupé, le dessin au milieu.
+2. Les cadenas et leur infobulle, la planche des glyphes qui s'ouvre sous `Edit…`.
+3. Les huit vignettes de glyphes sur une photo douce (un ciel, une peau).
+4. Un GIF de 100 images ou plus : le curseur `Image {i} of {n}`, le nombre de couleurs du pied
+   qui arrive après un moment, la durée d'Apply.
+5. `Hold to compare with the image` : l'image s'affiche bien à la place du résultat.
+6. Les trois entrées `Convert reference…`, `Convert image…`, `Convert pasted image`, sur le
+   bureau et dans Edge.
+7. Un nom de fichier très long : la ligne de la source et la ligne du résultat.
+8. Les titres de section centrés dans la colonne de gauche (METHOD, SIZE…) et le mot « Seed »
+   un peu plus haut que sa case : vus sur une capture d'Edge, à garder ou non.
