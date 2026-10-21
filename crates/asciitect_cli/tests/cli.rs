@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use asciitect_core::{Cell, ColorId, Document, Ink};
+use asciitect_core::{Cell, ColorId, Document, Ink, Reference};
 use asciitect_io::{
     GifOptions, ImportOptions, default_font, export_gif, export_png, export_text, import_ttf,
-    write_font_file, write_project,
+    picture_from_rgba, read_project, write_font_file, write_project,
 };
 
 fn cli(args: &[&str]) -> Output {
@@ -492,6 +492,138 @@ fn no_command_writes_over_a_project() {
     );
 }
 
+/// A 16 by 8 cells project whose reference is a picture of the size of the drawing, a red to
+/// blue gradient with a bright disc; none when `reference` is false.
+fn project_with_reference(dir: &Path, reference: bool) -> String {
+    let mut doc = Document::new(16, 8, default_font()).unwrap();
+    if reference {
+        let (width, height) = doc.geometry().image_size(doc.cols(), doc.rows());
+        let (width, height) = (width as u32, height as u32);
+        let mut rgba = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let inside = (x.abs_diff(width / 2)).pow(2) + (y.abs_diff(height / 2)).pow(2) < 400;
+                let (r, g, b) = if inside {
+                    (250, 240, 120)
+                } else {
+                    ((x * 255 / width) as u8, 40, 255 - (y * 255 / height) as u8)
+                };
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        let picture = picture_from_rgba(width, height, rgba).unwrap();
+        let reference = Reference::fitted(picture, width, height);
+        doc = doc.with_reference(Some(reference)).unwrap();
+    }
+    let path = dir.join("traced.asciitect");
+    std::fs::write(&path, write_project(&doc)).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn convert_reference_writes_the_layer_and_is_the_same_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = project_with_reference(dir.path(), true);
+    let before = read_project(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let (first, second) = (
+        dir.path().join("a.asciitect"),
+        dir.path().join("b.asciitect"),
+    );
+    for out in [&first, &second] {
+        let output = cli(&["convert-reference", &file, out.to_str().unwrap()]);
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let bytes = std::fs::read(&first).unwrap();
+    assert_eq!(bytes, std::fs::read(&second).unwrap(), "the same bytes");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        write_project(&before),
+        "the input is untouched"
+    );
+
+    let doc = read_project(&String::from_utf8(bytes).unwrap()).unwrap();
+    assert_eq!(doc.layers().len(), before.layers().len() + 1);
+    let layer = doc.layers().last().unwrap();
+    assert_eq!(layer.name, "Reference");
+    assert!(layer.visible && !layer.locked);
+    assert!(
+        doc.palette.len() > before.palette.len(),
+        "colours are added"
+    );
+    assert_eq!(doc.reference(), before.reference(), "the reference stays");
+    let cel = doc.cel(doc.layers().len() - 1, 0).unwrap();
+    let painted = cel.cells().iter().filter(|cell| cell.bg.is_some()).count();
+    assert_eq!(
+        painted,
+        (doc.cols() * doc.rows()) as usize,
+        "the picture covers the drawing: every cell has a background"
+    );
+    // The layers below are what they were.
+    assert_eq!(doc.cel(0, 0), before.cel(0, 0));
+}
+
+#[test]
+fn convert_reference_seeds_with_zero_unless_told_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = project_with_reference(dir.path(), true);
+    let out = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (plain, zero, other) = (out("p.asciitect"), out("z.asciitect"), out("o.asciitect"));
+    for args in [
+        vec!["convert-reference", &file, &plain],
+        vec!["convert-reference", &file, &zero, "--seed", "0"],
+        vec!["convert-reference", &file, &other, "--seed", "7"],
+    ] {
+        let output = cli(&args);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+    }
+    assert_eq!(
+        std::fs::read(&plain).unwrap(),
+        std::fs::read(&zero).unwrap(),
+        "the default seed is 0"
+    );
+    // With no variants the seed reaches nothing but the dice: the layer is still sound.
+    let doc = read_project(&std::fs::read_to_string(&other).unwrap()).unwrap();
+    assert_eq!(doc.layers().len(), 2);
+}
+
+#[test]
+fn convert_reference_fails_without_writing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = project_with_reference(dir.path(), false);
+    let out = dir.path().join("out.asciitect");
+    let out = out.to_str().unwrap();
+    let output = cli(&["convert-reference", &bare, out]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output).trim(),
+        "error: the project has no reference image"
+    );
+    let file = project_with_reference(dir.path(), true);
+    for (args, needle) in [
+        (vec!["--seed", "x"], "is not a number"),
+        (vec!["--seed", "-1"], "out of range"),
+        (vec!["--seed"], "needs a value"),
+        (vec!["--bogus", "1"], "usage:"),
+    ] {
+        let mut all = vec!["convert-reference", file.as_str(), out];
+        all.extend(args);
+        let output = cli(&all);
+        assert_eq!(output.status.code(), Some(1), "{all:?}");
+        assert!(
+            stderr(&output).contains(needle),
+            "{all:?}: {}",
+            stderr(&output)
+        );
+    }
+    // It never writes over the project it reads.
+    let before = std::fs::read(&file).unwrap();
+    let output = cli(&["convert-reference", &file, &file]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("refusing to overwrite the input"));
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert!(!Path::new(out).exists());
+}
+
 #[test]
 fn the_usage_lists_every_command() {
     let output = cli(&[]);
@@ -501,6 +633,7 @@ fn the_usage_lists_every_command() {
         "export-gif",
         "export-text",
         "import-font",
+        "convert-reference",
     ] {
         assert!(
             stderr(&output).contains(&format!("asciitect-cli {command} ")),

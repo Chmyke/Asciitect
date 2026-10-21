@@ -36,9 +36,14 @@ pub struct Tag {
     pub to: usize,
 }
 
+/// The most characters the name of a converted layer keeps.
+const MAX_LAYER_NAME_CHARS: usize = 64;
+
 /// The layer a conversion makes, ready to join the drawing on top of the others.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewLayer {
+    /// Cut to its first 64 characters when the layer joins the drawing, so that the preview and
+    /// the apply agree.
     pub name: String,
     /// Appended to the palette, in order.
     pub colors: Vec<Rgb>,
@@ -101,7 +106,7 @@ impl NewLayer {
         ops.push(Op::Timeline(TimelineEdit::Layer {
             index: doc.layers.len(),
             value: Some(Layer {
-                name: self.name,
+                name: self.name.chars().take(MAX_LAYER_NAME_CHARS).collect(),
                 visible: true,
                 locked: false,
             }),

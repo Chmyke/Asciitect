@@ -9,8 +9,9 @@ use asciitect_core::{
     Cell, ColorId, Document, Font, GlyphId, Ink, Palette, Placement, Reference, Rgb, Tag,
 };
 use asciitect_io::{
-    GifOptions, GifPlayback, MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE, export_gif, import_picture,
-    picture_from_rgba, read_font_file, read_project, write_font_file, write_project,
+    GifOptions, GifPlayback, MAX_ANIMATION_FRAMES, MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE,
+    decode_animation, export_gif, import_picture, picture_from_rgba, read_font_file, read_project,
+    write_font_file, write_project,
 };
 
 /// Xorshift: the same seed gives the same cases everywhere.
@@ -346,8 +347,24 @@ fn byte_damages(bytes: &[u8], seed: u64, cases: usize) -> Vec<Vec<u8>> {
 /// none panics. WHY: a panic in the import ends the program and loses the drawing.
 fn survives_damage(name: &str, image: &[u8], seed: u64) {
     assert!(import_picture(image).is_ok(), "{name} is a valid image");
+    assert!(decode_animation(image).is_ok(), "{name} is a valid image");
     for case in byte_damages(image, seed, 150) {
         let shown = format!("{case:?}");
+        // The images to convert are read by the same decoders: refused or sound, never a panic.
+        match catch_unwind(AssertUnwindSafe(|| decode_animation(&case))) {
+            Err(_) => panic!("the animation reading panicked on a damaged {name}: {shown}"),
+            Ok(Ok(frames)) => {
+                assert!(
+                    !frames.is_empty() && frames.len() <= MAX_ANIMATION_FRAMES,
+                    "{shown}"
+                );
+                for frame in &frames {
+                    let bytes = frame.width as usize * frame.height as usize * 4;
+                    assert_eq!(frame.rgba.len(), bytes, "{shown}");
+                }
+            }
+            Ok(Err(_)) => {}
+        }
         match catch_unwind(AssertUnwindSafe(|| import_picture(&case))) {
             Err(_) => panic!("the import panicked on a damaged {name}: {shown}"),
             Ok(Ok(imported)) => {

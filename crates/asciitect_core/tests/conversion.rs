@@ -125,6 +125,29 @@ fn the_new_layer_is_on_top_visible_and_named() {
 }
 
 #[test]
+fn a_layer_name_is_cut_to_64_characters_in_the_preview_and_in_the_apply() {
+    let before = drawing();
+    // Characters, not bytes: each is two bytes long.
+    let long: String = ('a'..='z').chain('A'..='Z').cycle().take(70).collect();
+    let accented = "é".repeat(70);
+    for (name, expected) in [
+        (long.clone(), long.chars().take(64).collect::<String>()),
+        (accented.clone(), "é".repeat(64)),
+        ("é".repeat(64), "é".repeat(64)),
+    ] {
+        let layer = NewLayer {
+            name,
+            ..converted(&before, 2, Vec::new())
+        };
+        let preview = before.with_new_layer(&layer).unwrap();
+        assert_eq!(preview.layers()[1].name, expected);
+        let mut session = Session::new(before.clone());
+        session.apply_conversion(layer).unwrap();
+        assert_eq!(*session.doc(), preview);
+    }
+}
+
+#[test]
 fn missing_frames_are_added_with_their_durations() {
     let before = drawing();
     let mut session = Session::new(before.clone());

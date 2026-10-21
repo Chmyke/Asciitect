@@ -6,10 +6,14 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use asciitect_core::Document;
+use asciitect_convert::{
+    Choices, ConvertError, Effort, Engine, Frames, GlyphChoices, Input, Plan, Settings, Source,
+    converted,
+};
+use asciitect_core::{Document, Grid, NewLayer, Rgb};
 use asciitect_io::{
     GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
-    is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file,
+    is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file, write_project,
 };
 
 const USAGE: &str = "usage:
@@ -18,10 +22,11 @@ const USAGE: &str = "usage:
   asciitect-cli export-gif <file.asciitect> <out.gif> [--scale N] [--loop on|off]
   asciitect-cli export-text <file.asciitect> <out.txt> [--frame N]
   asciitect-cli import-font <font.ttf|font.otf> <out.asciifont> [--cell-w N] [--cell-h N] [--size PX] [--threshold N]
+  asciitect-cli convert-reference <in.asciitect> <out.asciitect> [--seed N]
   asciitect-cli --help
 defaults: render --frame 0 --scale 4; export-gif --scale 4 --loop on; export-text --frame 0;
-  import-font --cell-w 8 --cell-h 16 --size 14 --threshold 128
-no command writes over an .asciitect file.";
+  import-font --cell-w 8 --cell-h 16 --size 14 --threshold 128; convert-reference --seed 0
+no command writes over the project it reads, and only convert-reference writes a project.";
 
 /// The scale the PNG export of the application opens with.
 const PNG_SCALE: u32 = 4;
@@ -56,6 +61,9 @@ fn run(args: &[String]) -> Result<String, String> {
         [command, file, out, options @ ..] if command == "export-gif" => gif(file, out, options),
         [command, file, out, options @ ..] if command == "export-text" => text(file, out, options),
         [command, file, out, options @ ..] if command == "import-font" => font(file, out, options),
+        [command, file, out, options @ ..] if command == "convert-reference" => {
+            convert_reference(file, out, options)
+        }
         [flag] if flag == "--help" || flag == "-h" => Ok(USAGE.to_owned()),
         _ => Err(USAGE.to_owned()),
     }
@@ -206,6 +214,110 @@ fn text(file: &str, out: &str, options: &[String]) -> Result<String, String> {
     refuse_to_overwrite_input(file, out, "project")?;
     let export = export_text(&doc, frame).map_err(|e| e.to_string())?;
     write(out, export.text.as_bytes())
+}
+
+/// The name the layer of a converted reference has.
+const REFERENCE_LAYER: &str = "Reference";
+
+/// The reference of a project converted to a new layer with the default settings, as the
+/// workshop of the application does when it opens on the reference with nothing remembered and
+/// Apply is pressed: the same engine, the same effort, the same area. The project is written,
+/// with the layer, to `out`.
+fn convert_reference(file: &str, out: &str, options: &[String]) -> Result<String, String> {
+    let mut settings = Settings::default();
+    each_option(options, |option, value| {
+        match option {
+            "--seed" => settings.seed = number(option, value)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    })?;
+    let doc = load(file)?;
+    if matches!(
+        (std::fs::canonicalize(file), std::fs::canonicalize(out)),
+        (Ok(input), Ok(output)) if input == output
+    ) {
+        return Err(format!("{out}: refusing to overwrite the input project"));
+    }
+    let layer = reference_layer(&doc, settings).map_err(|e| e.to_string())?;
+    let converted = doc.with_new_layer(&layer).map_err(|e| e.to_string())?;
+    written(out, save_atomic(Path::new(out), &write_project(&converted)))
+}
+
+/// Why a reference could not be converted.
+enum ReferenceError {
+    NoReference,
+    Convert(ConvertError),
+}
+
+impl std::fmt::Display for ReferenceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoReference => f.write_str("the project has no reference image"),
+            Self::Convert(error) => error.fmt(f),
+        }
+    }
+}
+
+/// The layer the default conversion of the reference of `doc` makes, with `settings`: the
+/// reference is the one image, laid where it lies on the drawing, converted in every cell it
+/// covers; the frames of the drawing after the first stay empty on it.
+fn reference_layer(doc: &Document, settings: Settings) -> Result<NewLayer, ReferenceError> {
+    let reference = doc.reference().ok_or(ReferenceError::NoReference)?;
+    let (x, y, width, height) = reference.rect();
+    let picture = &reference.picture;
+    let palette: Vec<Rgb> = doc.palette.colors().to_vec();
+    let mut engine = Engine::new(Input {
+        frames: vec![Source {
+            width: picture.width(),
+            height: picture.height(),
+            rgba: picture.rgba().clone(),
+        }],
+        area: asciitect_convert::Area {
+            x,
+            y,
+            width,
+            height,
+        },
+        cols: doc.cols(),
+        rows: doc.rows(),
+        font: doc.font.clone(),
+        shape: doc.cell_shape(),
+        palette: palette.clone(),
+    })
+    .map_err(ReferenceError::Convert)?;
+    let plan = Plan {
+        settings,
+        glyphs: GlyphChoices::default(),
+        effort: Effort::Full,
+        frames: Frames::All,
+        ramp: None,
+    };
+    let glyphs = GlyphChoices::default();
+    engine.start_apply(
+        &plan,
+        &Choices {
+            glyphs: &glyphs,
+            rules: &[],
+            variants: settings.variants,
+            seed: settings.seed,
+        },
+    );
+    while !engine.step().done {}
+    let (Some(selections), Some(colours)) = (engine.selections(), engine.selection_colours())
+    else {
+        unreachable!("the apply work is done once a step says so");
+    };
+    let made = converted(&selections.iter().collect::<Vec<_>>(), colours, &palette);
+    let mut cels = made.grids;
+    cels.resize_with(doc.frames().len(), || Grid::new(doc.cols(), doc.rows()));
+    Ok(NewLayer {
+        name: REFERENCE_LAYER.to_owned(),
+        colors: made.colors,
+        cels,
+        new_frames: Vec::new(),
+        palette_len: palette.len(),
+    })
 }
 
 /// An outline font converted as the font panel of the application converts it, written as an

@@ -6,8 +6,8 @@ use std::io::Write;
 
 use asciitect_core::Picture;
 use asciitect_io::{
-    ImageError, MAX_DECODED_PIXELS, MAX_IMAGE_FILE_BYTES, MAX_PICTURE_PNG_BYTES, MAX_PICTURE_SIDE,
-    import_picture, import_rgba,
+    AnimationFrame, ImageError, MAX_ANIMATION_FRAMES, MAX_DECODED_PIXELS, MAX_IMAGE_FILE_BYTES,
+    MAX_PICTURE_PNG_BYTES, MAX_PICTURE_SIDE, decode_animation, import_picture, import_rgba,
 };
 
 const PLAIN_JPEG: &[u8] = include_bytes!("data/plain.jpg");
@@ -618,5 +618,191 @@ fn a_gif_without_any_image_is_refused() {
     assert_eq!(
         import_picture(&gif_without_image(0, 3)),
         Err(ImageError::Unreadable("its screen has no size".to_owned()))
+    );
+}
+
+/// An image of an animated GIF: its (left, top, width, height), palette indices, disposal
+/// method and delay in hundredths of a second.
+type GifImage<'a> = ((u16, u16, u16, u16), &'a [u8], gif::DisposalMethod, u16);
+
+/// A GIF of `screen` size and the palette red, green, blue, made of `images`.
+fn animated_gif(screen: (u16, u16), images: &[GifImage]) -> Vec<u8> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(
+            &mut out,
+            screen.0,
+            screen.1,
+            &[255, 0, 0, 0, 255, 0, 0, 0, 255],
+        )
+        .unwrap();
+        for &((left, top, width, height), indices, dispose, delay) in images {
+            let frame = gif::Frame {
+                left,
+                top,
+                width,
+                height,
+                buffer: Cow::Borrowed(indices),
+                dispose,
+                delay,
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    out
+}
+
+/// The pixels of an animation frame, as `[r, g, b, a]` each.
+fn pixels_of(frame: &AnimationFrame) -> Vec<[u8; 4]> {
+    assert_eq!(
+        frame.rgba.len(),
+        frame.width as usize * frame.height as usize * 4
+    );
+    frame.rgba.as_chunks::<4>().0.to_vec()
+}
+
+#[test]
+fn a_gif_gives_every_image_with_its_duration() {
+    use gif::DisposalMethod::Keep;
+    let bytes = animated_gif(
+        (2, 1),
+        &[
+            ((0, 0, 2, 1), &[0, 1], Keep, 0),
+            ((0, 0, 2, 1), &[1, 2], Keep, 5),
+            ((0, 0, 2, 1), &[2, 0], Keep, 20),
+        ],
+    );
+    let frames = decode_animation(&bytes).unwrap();
+    // A delay of 0 (and 1) plays as 100 ms in the browsers: so it does here.
+    let durations: Vec<u32> = frames.iter().map(|frame| frame.duration_ms).collect();
+    assert_eq!(durations, [100, 50, 200]);
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    assert_eq!(pixels_of(&frames[0]), [red, green]);
+    assert_eq!(pixels_of(&frames[1]), [green, blue]);
+    assert_eq!(pixels_of(&frames[2]), [blue, red]);
+    for frame in &frames {
+        assert_eq!((frame.width, frame.height), (2, 1));
+    }
+    // A delay of one hundredth plays as 100 ms too; two hundredths as 20.
+    let ones = animated_gif(
+        (1, 1),
+        &[((0, 0, 1, 1), &[0], Keep, 1), ((0, 0, 1, 1), &[0], Keep, 2)],
+    );
+    let durations: Vec<u32> = decode_animation(&ones)
+        .unwrap()
+        .iter()
+        .map(|frame| frame.duration_ms)
+        .collect();
+    assert_eq!(durations, [100, 20]);
+}
+
+#[test]
+fn disposal_methods_compose_the_images_as_browsers_do() {
+    use gif::DisposalMethod::{Background, Keep, Previous};
+    let bytes = animated_gif(
+        (2, 1),
+        &[
+            // The whole screen red, kept.
+            ((0, 0, 2, 1), &[0, 0], Keep, 10),
+            // Green over the left pixel; the image is cleared before the next one.
+            ((0, 0, 1, 1), &[1], Background, 10),
+            // Blue on the right pixel, the left one clear; this image is then taken back.
+            ((1, 0, 1, 1), &[2], Previous, 10),
+            // Green on the left: the right pixel is red again, not blue.
+            ((0, 0, 1, 1), &[1], Keep, 10),
+        ],
+    );
+    let frames = decode_animation(&bytes).unwrap();
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    assert_eq!(frames.len(), 4);
+    assert_eq!(pixels_of(&frames[0]), [red, red]);
+    assert_eq!(pixels_of(&frames[1]), [green, red]);
+    let third = pixels_of(&frames[2]);
+    assert_eq!(third[0][3], 0, "Background left the pixel clear");
+    assert_eq!(third[1], blue);
+    assert_eq!(pixels_of(&frames[3]), [green, red]);
+}
+
+#[test]
+fn a_transparent_pixel_of_an_image_leaves_what_is_below() {
+    use gif::DisposalMethod::Keep;
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, 2, 1, &[255, 0, 0, 0, 255, 0]).unwrap();
+        let red = gif::Frame {
+            width: 2,
+            height: 1,
+            buffer: Cow::Borrowed(&[0, 0]),
+            dispose: Keep,
+            ..gif::Frame::default()
+        };
+        encoder.write_frame(&red).unwrap();
+        let hole = gif::Frame {
+            width: 2,
+            height: 1,
+            buffer: Cow::Borrowed(&[1, 0]),
+            transparent: Some(1),
+            dispose: Keep,
+            ..gif::Frame::default()
+        };
+        encoder.write_frame(&hole).unwrap();
+    }
+    let frames = decode_animation(&out).unwrap();
+    let red = [255, 0, 0, 255];
+    assert_eq!(pixels_of(&frames[1]), [red, red]);
+}
+
+#[test]
+fn a_gif_with_too_many_images_is_refused() {
+    use gif::DisposalMethod::Keep;
+    let one: GifImage = ((0, 0, 1, 1), &[0u8][..], Keep, 1);
+    let images = vec![one; MAX_ANIMATION_FRAMES + 1];
+    let error = decode_animation(&animated_gif((1, 1), &images)).unwrap_err();
+    assert_eq!(error, ImageError::TooManyFrames);
+    assert_eq!(
+        error.to_string(),
+        "This GIF has too many images to convert (at most 1000)."
+    );
+    // The most there may be is read.
+    let frames = decode_animation(&animated_gif((1, 1), &images[..MAX_ANIMATION_FRAMES])).unwrap();
+    assert_eq!(frames.len(), MAX_ANIMATION_FRAMES);
+}
+
+#[test]
+fn a_png_or_a_jpeg_gives_one_image_of_a_tenth_of_a_second() {
+    let png = rgba_png(2, 1, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    for bytes in [png.as_slice(), PLAIN_JPEG] {
+        let frames = decode_animation(bytes).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].duration_ms, 100);
+    }
+    let frames = decode_animation(&png).unwrap();
+    assert_eq!((frames[0].width, frames[0].height), (2, 1));
+    assert_eq!(&frames[0].rgba[..], &[1, 2, 3, 4, 5, 6, 7, 8]);
+    // The photograph is turned as its EXIF says, as an import turns it.
+    let turned = decode_animation(ORIENT6_JPEG).unwrap();
+    let picture = imported(ORIENT6_JPEG);
+    assert_eq!(
+        (turned[0].width, turned[0].height),
+        (picture.width(), picture.height())
+    );
+    assert_eq!(&turned[0].rgba[..], &picture.rgba()[..]);
+}
+
+#[test]
+fn what_is_no_image_is_refused_as_an_import_refuses_it() {
+    assert_eq!(decode_animation(b"hello"), Err(ImageError::NotAnImage));
+    assert_eq!(
+        decode_animation(&gif_without_image(4, 3)),
+        Err(ImageError::Unreadable("it holds no image".to_owned()))
+    );
+    assert_eq!(
+        decode_animation(&gif_without_image(60_000, 60_000)),
+        Err(ImageError::TooManyPixels)
     );
 }

@@ -1,5 +1,6 @@
 //! ROLE: Reads an image file (PNG, JPEG or GIF) into the picture a project keeps as its
-//! reference, reducing it when it is too large to be kept.
+//! reference, reducing it when it is too large to be kept; and every image of a GIF, composed
+//! as a browser shows it, to convert them.
 //! INVARIANTS: The kind of a file is told by its first bytes, never by its name; the size an
 //! image claims is checked against `MAX_DECODED_PIXELS` before any buffer of pixels is made, so
 //! that a small file cannot ask for gigabytes; a picture made here is within every limit of
@@ -8,6 +9,7 @@
 use std::fmt::Display;
 use std::io::Cursor;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 
 use asciitect_core::Picture;
 use zune_jpeg::JpegDecoder;
@@ -39,6 +41,61 @@ pub struct Imported {
 /// This is a blocking call: for a large photograph it takes up to about a second, so the
 /// application runs it off its interface thread.
 pub fn import_picture(bytes: &[u8]) -> Result<Imported, ImageError> {
+    let raster = match file_kind(bytes)? {
+        Kind::Png => decode_png(bytes)?,
+        Kind::Jpeg => decode_jpeg(bytes)?,
+        Kind::Gif => decode_gif(bytes)?,
+    };
+    import_rgba(raster.width, raster.height, raster.rgba)
+}
+
+/// The most images of a GIF that are read to be converted.
+pub const MAX_ANIMATION_FRAMES: usize = 1000;
+
+/// The most bytes of pixels the images of a GIF may take once composed on its screen, all of
+/// them: 256 MiB of RGBA, as much as one image of `MAX_DECODED_PIXELS` pixels.
+pub const MAX_ANIMATION_BYTES: u64 = 256 * 1024 * 1024;
+
+/// One image of an animation: straight 8-bit RGBA pixels, row by row, and how long it shows.
+/// WHY: raw pixels, not a `Picture`: a picture carries the PNG it is stored as, which costs far
+/// more than the decoding and which an image to convert never needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnimationFrame {
+    pub width: u32,
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub rgba: Arc<[u8]>,
+    pub duration_ms: u32,
+}
+
+/// Every image of a GIF composed on its logical screen (disposal methods applied), with its
+/// duration; a PNG or JPEG gives one frame of 100 ms.
+///
+/// An image of a GIF is drawn over the previous screen, its clear pixels leaving what is below,
+/// and is then kept, cleared or taken back as it asks, as a browser shows it. A delay of 0 or 1
+/// hundredths of a second plays as 100 ms, as in the browsers. A GIF over `MAX_ANIMATION_FRAMES`
+/// images is `ImageError::TooManyFrames`, one whose composed images would take more than
+/// `MAX_ANIMATION_BYTES` is `ImageError::AnimationTooLarge`. The other limits and refusals, and
+/// the EXIF turn of a JPEG, are those of `import_picture`; the images are not reduced.
+///
+/// A blocking call, as `import_picture` is.
+pub fn decode_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError> {
+    let raster = match file_kind(bytes)? {
+        Kind::Png => decode_png(bytes)?,
+        Kind::Jpeg => decode_jpeg(bytes)?,
+        Kind::Gif => return decode_gif_animation(bytes),
+    };
+    Ok(vec![AnimationFrame {
+        width: raster.width,
+        height: raster.height,
+        rgba: raster.rgba.into(),
+        duration_ms: 100,
+    }])
+}
+
+/// The kind of file `bytes` is, refused when it is none that is read or is larger than an image
+/// file may be.
+fn file_kind(bytes: &[u8]) -> Result<Kind, ImageError> {
     let kind = Kind::of(bytes).ok_or(ImageError::NotAnImage)?;
     if bytes.len() > MAX_IMAGE_FILE_BYTES {
         return Err(unreadable(format!(
@@ -46,12 +103,7 @@ pub fn import_picture(bytes: &[u8]) -> Result<Imported, ImageError> {
             MAX_IMAGE_FILE_BYTES >> 20
         )));
     }
-    let raster = match kind {
-        Kind::Png => decode_png(bytes)?,
-        Kind::Jpeg => decode_jpeg(bytes)?,
-        Kind::Gif => decode_gif(bytes)?,
-    };
-    import_rgba(raster.width, raster.height, raster.rgba)
+    Ok(kind)
 }
 
 /// Makes a picture of `width` by `height` straight RGBA pixels, row by row, such as an image the
@@ -343,8 +395,9 @@ fn oriented(raster: Raster, orientation: u8) -> Result<Raster, ImageError> {
     })
 }
 
-/// A GIF's first image drawn on its logical screen, clear everywhere else.
-fn decode_gif(bytes: &[u8]) -> Result<Raster, ImageError> {
+/// The decoder of a GIF, and the size of its logical screen, refused when the screen claims more
+/// pixels than `MAX_DECODED_PIXELS` or none.
+fn gif_decoder(bytes: &[u8]) -> Result<OpenedGif<'_>, ImageError> {
     // The most memory the decoder may use for one image: what a screen of the largest size
     // takes, so that an image larger than its screen cannot ask for more.
     const IMAGE_BYTES: NonZeroU64 = NonZeroU64::new(MAX_DECODED_PIXELS * 4).unwrap();
@@ -352,37 +405,148 @@ fn decode_gif(bytes: &[u8]) -> Result<Raster, ImageError> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     options.set_memory_limit(gif::MemoryLimit::Bytes(IMAGE_BYTES));
-    let mut decoder = options.read_info(Cursor::new(bytes)).map_err(unreadable)?;
+    let decoder = options.read_info(Cursor::new(bytes)).map_err(unreadable)?;
     let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
     check_size(width, height)?;
     if width == 0 || height == 0 {
         return Err(unreadable("its screen has no size"));
     }
-    let (screen_width, screen_height) = (width as usize, height as usize);
+    Ok(OpenedGif {
+        decoder,
+        screen: (width as usize, height as usize),
+    })
+}
+
+/// A GIF whose header is read: its decoder, and the width and height of its screen.
+struct OpenedGif<'a> {
+    decoder: gif::Decoder<Cursor<&'a [u8]>>,
+    screen: (usize, usize),
+}
+
+/// Where an image of a GIF lies on its screen once it is cut where it passes the screen, as a
+/// browser shows it: its first column and row on the screen, and how many of each remain. No
+/// column when the image lies wholly beside the screen.
+/// WHY: the decoder does not check where the image lies, so there may be nothing to copy, and
+/// the start of a row would point past the pixels.
+fn visible(screen: (usize, usize), frame: &gif::Frame) -> (usize, usize, usize, usize) {
+    let (left, top) = (usize::from(frame.left), usize::from(frame.top));
+    let columns = usize::from(frame.width).min(screen.0.saturating_sub(left));
+    let rows = usize::from(frame.height).min(screen.1.saturating_sub(top));
+    if columns == 0 {
+        return (left, top, 0, 0);
+    }
+    (left, top, columns, rows)
+}
+
+/// Draws the image of a GIF on `canvas`, a screen of straight RGBA. With `over`, its clear
+/// pixels leave what is below them; without, they are copied, which on a clear screen is the
+/// same.
+fn paint(canvas: &mut [u8], screen: (usize, usize), frame: &gif::Frame, over: bool) {
+    let (left, top, columns, rows) = visible(screen, frame);
+    let frame_width = usize::from(frame.width);
+    for row in 0..rows {
+        let from = row * frame_width * 4;
+        let to = ((top + row) * screen.0 + left) * 4;
+        let source = &frame.buffer[from..from + columns * 4];
+        let target = &mut canvas[to..to + columns * 4];
+        if over {
+            let (target, source) = (target.as_chunks_mut::<4>().0, source.as_chunks::<4>().0);
+            for (pixel, drawn) in target.iter_mut().zip(source) {
+                if drawn[3] != 0 {
+                    *pixel = *drawn;
+                }
+            }
+        } else {
+            target.copy_from_slice(source);
+        }
+    }
+}
+
+/// Makes the place of the image of a GIF clear again, as a browser does for the disposal method
+/// "restore to background".
+fn clear(canvas: &mut [u8], screen: (usize, usize), frame: &gif::Frame) {
+    let (left, top, columns, rows) = visible(screen, frame);
+    for row in 0..rows {
+        let to = ((top + row) * screen.0 + left) * 4;
+        canvas[to..to + columns * 4].fill(0);
+    }
+}
+
+/// A GIF's first image drawn on its logical screen, clear everywhere else.
+fn decode_gif(bytes: &[u8]) -> Result<Raster, ImageError> {
+    let OpenedGif {
+        mut decoder,
+        screen: (screen_width, screen_height),
+    } = gif_decoder(bytes)?;
     let frame = decoder
         .read_next_frame()
         .map_err(unreadable)?
         .ok_or_else(|| unreadable("it holds no image"))?;
     let mut rgba = zeroed(screen_width * screen_height * 4)?;
-    // The image is cut where it passes the screen, as a browser shows it.
-    let (left, top) = (usize::from(frame.left), usize::from(frame.top));
-    let (frame_width, frame_height) = (usize::from(frame.width), usize::from(frame.height));
-    let columns = frame_width.min(screen_width.saturating_sub(left));
-    let rows = frame_height.min(screen_height.saturating_sub(top));
-    // WHY: the decoder does not check where the image lies, so it may lie wholly beside the
-    // screen: there is nothing to copy then, and the start of a row would point past the pixels.
-    if columns > 0 {
-        for row in 0..rows {
-            let from = row * frame_width * 4;
-            let to = ((top + row) * screen_width + left) * 4;
-            rgba[to..to + columns * 4].copy_from_slice(&frame.buffer[from..from + columns * 4]);
-        }
-    }
+    paint(&mut rgba, (screen_width, screen_height), frame, false);
     Ok(Raster {
-        width,
-        height,
+        width: screen_width as u32,
+        height: screen_height as u32,
         rgba,
     })
+}
+
+/// Refuses an animation that would hold more than `MAX_ANIMATION_BYTES` of pixels once it has
+/// `frames` images of `frame_bytes` bytes each.
+fn check_animation_bytes(frame_bytes: u64, frames: usize) -> Result<(), ImageError> {
+    if frame_bytes.saturating_mul(frames as u64) > MAX_ANIMATION_BYTES {
+        return Err(ImageError::AnimationTooLarge);
+    }
+    Ok(())
+}
+
+/// How long an image of a GIF shows, in milliseconds, for a delay of `delay` hundredths of a
+/// second. WHY: the browsers play a delay of 0 or 1 as 100 ms (the study of the 10 ms GIFs).
+fn duration_ms(delay: u16) -> u32 {
+    match delay {
+        0 | 1 => 100,
+        delay => u32::from(delay) * 10,
+    }
+}
+
+/// Every image of a GIF composed on its screen, in order, each with its duration.
+fn decode_gif_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError> {
+    let OpenedGif {
+        mut decoder,
+        screen,
+    } = gif_decoder(bytes)?;
+    let (screen_width, screen_height) = screen;
+    let frame_bytes = screen_width * screen_height * 4;
+    let mut canvas = zeroed(frame_bytes)?;
+    let mut frames: Vec<AnimationFrame> = Vec::new();
+    while let Some(image) = decoder.read_next_frame().map_err(unreadable)? {
+        if frames.len() == MAX_ANIMATION_FRAMES {
+            return Err(ImageError::TooManyFrames);
+        }
+        check_animation_bytes(frame_bytes as u64, frames.len() + 1)?;
+        // The screen as it was, for the image that asks for it back once it was shown.
+        let before = (image.dispose == gif::DisposalMethod::Previous).then(|| canvas.clone());
+        paint(&mut canvas, screen, image, true);
+        frames.push(AnimationFrame {
+            width: screen_width as u32,
+            height: screen_height as u32,
+            rgba: Arc::from(canvas.as_slice()),
+            duration_ms: duration_ms(image.delay),
+        });
+        match image.dispose {
+            gif::DisposalMethod::Background => clear(&mut canvas, screen, image),
+            gif::DisposalMethod::Previous => {
+                if let Some(before) = before {
+                    canvas = before;
+                }
+            }
+            _ => {}
+        }
+    }
+    if frames.is_empty() {
+        return Err(unreadable("it holds no image"));
+    }
+    Ok(frames)
 }
 
 /// The picture of `raster` once it is within every limit, and the size it was if it had to be
@@ -472,6 +636,34 @@ mod tests {
                 raster.width as usize * raster.height as usize * 4
             );
         }
+    }
+
+    #[test]
+    fn an_animation_may_hold_at_most_its_bytes_of_pixels() {
+        let frame = MAX_ANIMATION_BYTES / 4;
+        assert_eq!(check_animation_bytes(frame, 4), Ok(()));
+        assert_eq!(
+            check_animation_bytes(frame, 5),
+            Err(ImageError::AnimationTooLarge)
+        );
+        // A claim too large for a u64 is still a refusal, not a wrap-around.
+        assert_eq!(
+            check_animation_bytes(u64::MAX, 2),
+            Err(ImageError::AnimationTooLarge)
+        );
+        assert_eq!(
+            ImageError::AnimationTooLarge.to_string(),
+            "This GIF is too large to convert."
+        );
+    }
+
+    #[test]
+    fn a_delay_of_nothing_or_one_plays_as_a_tenth_of_a_second() {
+        let durations: Vec<u32> = [0, 1, 2, 5, 20, u16::MAX]
+            .into_iter()
+            .map(duration_ms)
+            .collect();
+        assert_eq!(durations, [100, 100, 20, 50, 200, 655_350]);
     }
 
     #[test]

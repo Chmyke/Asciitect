@@ -44,6 +44,10 @@ pub enum ImageError {
     TooManyPixels,
     /// The PNG a project would store is larger than `MAX_PICTURE_PNG_BYTES`.
     TooLarge,
+    /// A GIF holds more images than `MAX_ANIMATION_FRAMES`: it is not decoded to convert it.
+    TooManyFrames,
+    /// The pixels of a GIF's images, composed, would take more than `MAX_ANIMATION_BYTES`.
+    AnimationTooLarge,
 }
 
 impl fmt::Display for ImageError {
@@ -61,6 +65,12 @@ impl fmt::Display for ImageError {
                 "the reference image is larger than {} MiB",
                 MAX_PICTURE_PNG_BYTES >> 20
             ),
+            Self::TooManyFrames => write!(
+                f,
+                "This GIF has too many images to convert (at most {}).",
+                crate::image_import::MAX_ANIMATION_FRAMES
+            ),
+            Self::AnimationTooLarge => write!(f, "This GIF is too large to convert."),
         }
     }
 }
