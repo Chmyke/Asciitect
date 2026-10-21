@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 
 use super::Tuning;
-use super::glyph_sheet::{self, Sheet};
+use super::glyph_sheet::Sheet;
 use super::layout::button_height;
 use crate::theme;
 
@@ -158,7 +158,7 @@ impl SettingsPanel {
         let heading = section(ui, "GLYPHS", None);
         let edit = at_the_right(ui, heading, |ui| ui.button(EDIT_GLYPHS));
         let density = settings.method == Method::Density;
-        line(ui, &glyph_sheet::summary(&doc.font, recipe, density));
+        line(ui, self.sheet.summary(&doc.font, recipe, density));
         if edit.clicked() {
             self.sheet.toggle();
         }
