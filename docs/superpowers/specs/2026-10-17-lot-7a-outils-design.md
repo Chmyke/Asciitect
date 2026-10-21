@@ -21,7 +21,7 @@ l'un après l'autre, comme le lot 5. Ordre choisi par Mickaël : **5 → 1 → 2
 | 1 | Masques de canaux, outil du clic droit, remplissage enrichi | codé (section 3) |
 | 2 | Pas carré (`CLAUDE.md` 8 a) | codé (section 4) |
 | 3 | Sélection : retourner, pivoter avec correspondance des glyphes, coller un dessin ASCII venu d'ailleurs | codé (section 5) |
-| 4 | Ellipse, rectangle plein, symétrie avec axe visible | cadré (section 6) |
+| 4 | Ellipse, rectangle plein, symétrie avec axe visible | codé (section 6) |
 
 La conversion d'image (`docs/superpowers/specs/2026-10-17-conversion-image-design.md`) dépend des
 morceaux 1 et 2 : son « remplacement rapide » s'appuie sur le remplissage « remplacer partout »

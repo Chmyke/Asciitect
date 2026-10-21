@@ -491,4 +491,53 @@ son test dans la tâche indiquée.
 
 ## État
 
-(À remplir à la tâche 8.)
+**Verdict, 2026-10-22 :** `verify.ps1` passe sur `681c50a`, la branche remise à jour sur `main`
+`095e90a` (lot C : copie de secours en ligne, archives Linux, journal des versions) :
+- 1 632 tests, aucun échec (5 ignorés, ceux du film, comme avant) ;
+- banc Edge entièrement vert, dont le nouveau scénario du dessin en miroir.
+
+**Déroulé :**
+- Sept tâches de code, chacune faite puis relue par un sous-agent (sonnet ; opus pour les reflets
+  et les poignées). Une ronde de correction à la tâche 4.
+- Tâche 5 : la ligne des options passait sur trois rangées à 880 × 560 (dessin de 63 points de
+  haut). **Décision de Mickaël (A1, ligne compacte)** : « Filled » en icône seule, « Mirror »
+  réduit à ses deux icônes, mots de Fill raccourcis à l'écran (« Local », « All », « Frames » ;
+  les noms complets restent dans les infobulles et l'accessibilité). Une rangée à 1 280 × 800
+  (dessin de 415 points, comme avant), deux à 880 × 560.
+- Relecture d'ensemble (opus) : « prête après corrections ». Une vague de huit corrections, relue :
+  Ctrl+Z pendant le glissement d'un axe, aperçu du crayon qui repasse sur un reflet, garde de
+  `ReplaceCanvas`, Ellipse dans les tests « rien ne bouge » aux deux tailles, nettoyages.
+- Remise à jour sur `main` : un conflit dans `files.mjs` (le scénario et le `return` de `main`
+  gardés tous les deux).
+
+**Arbitrages pris en route** (chacun : le choix, la raison, ce qu'il coûte s'il est faux) :
+- **Ordre de repli compté depuis la propriétaire** (spec 6.7 corrigée) : l'ordre fixe cassait la
+  symétrie avec deux axes. Coût : aucun avec un seul axe.
+- **Un clic de remplissage hors de l'image ne fait rien**, même si un reflet tomberait dedans : la
+  bande du bord sert aux poignées. Le crayon, lui, peut peindre un reflet depuis l'extérieur.
+- **Remplissage pas toujours symétrique** quand l'axe est décentré ou l'appui sur l'axe : la zone
+  s'arrête au bord de l'image. Inhérent à la règle de la spec.
+- **Formes pleines limitées à l'image et à ses reflets** : un glissement très loin aurait
+  construit des millions de cases à chaque image.
+- **Dessin de 97 points (et non 109) à 880 × 560** : les icônes de 30 points restent cliquables.
+- **Pas d'aperçu des reflets pendant qu'on fait glisser un axe** ; **axes et poignées cachés quand
+  le dessin n'est pas modifiable** (lecture, panneau de taille), comme les poignées de taille.
+- **Un glissement d'axe s'arrête** dès que la symétrie ou la taille change sous lui (Ctrl+Z,
+  ouverture d'un fichier) : rien n'est appliqué au relâchement.
+- **Petites ellipses** : un cadre de 2 cases ou moins de large ou de haut est rempli en entier ;
+  une ellipse de 4 lignes de haut (8 × 4) ressemble à un rectangle arrondi, seule forme possible
+  sans bloc de 2 × 2.
+
+**Reports, sans gravité :**
+- Le banc Edge atteint l'interrupteur et le glyphe `/` par leur position à l'écran : à revoir si
+  la ligne des options ou la liste des glyphes bougent. La poignée de l'axe n'y est pas exercée.
+- La priorité de la poignée sur la bande de taille tient à l'ordre d'enregistrement egui (commenté).
+- Pas de test d'interface qui lâche Maj au milieu d'un glissement (le cœur le couvre).
+
+**À regarder à l'œil par Mickaël :**
+- Dessiner un visage avec « Mirror left-right », puis les deux axes ; un trait qui traverse l'axe.
+- Faire glisser une poignée, surtout celle posée sur la petite poignée de taille du milieu.
+- Maj + Ellipse avec la police 8 × 16 : un cercle ; « Filled » sur le rectangle et l'ellipse.
+- La ligne des options : icônes « Filled » et « Mirror », mots « Local / All / Frames », dans une
+  fenêtre étroite et en plein écran.
+- Le même dessin en miroir dans Edge, enregistré puis rouvert.
