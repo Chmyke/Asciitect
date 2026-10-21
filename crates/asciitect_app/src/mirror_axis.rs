@@ -89,11 +89,24 @@ impl Axis {
 }
 
 /// The axis being dragged: where it was, and where the pointer has it now, in half cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AxisDrag {
     pub axis: Axis,
     pub from: u32,
     pub at: u32,
+    /// Where the pointer was pressed, on screen.
+    pub start: Pos2,
+    /// The axes and the canvas size at the press: the drag only holds while they stay.
+    pub mirror: Mirror,
+    pub size: (u32, u32),
+}
+
+impl AxisDrag {
+    /// Whether the drawing is still as it was at the press: an undo, a redo or a resize in the
+    /// middle of the drag makes it stale.
+    fn holds(&self, mirror: Mirror, size: (u32, u32)) -> bool {
+        self.mirror == mirror && self.size == size
+    }
 }
 
 /// Where the axis at `at` half cells crosses the image on screen: an x for the vertical axis,
@@ -127,9 +140,13 @@ pub fn handle_rect(
 
 /// Where each axis shows: the dragged one where the pointer has it, the others where they lie.
 fn shown(editor: &Editor, axis: Axis) -> Option<u32> {
+    let mirror = editor.session.mirror();
+    let doc = editor.session.doc();
     match editor.axis_drag {
-        Some(drag) if drag.axis == axis => Some(drag.at),
-        _ => axis.of(editor.session.mirror()),
+        Some(drag) if drag.axis == axis && drag.holds(mirror, (doc.cols(), doc.rows())) => {
+            Some(drag.at)
+        }
+        _ => axis.of(mirror),
     }
 }
 
@@ -154,10 +171,19 @@ pub fn handles(ui: &mut Ui, editor: &mut Editor, area: Rect, image: Rect) -> Opt
         if response.hovered() {
             hovered = Some(axis);
         }
+        let mirror = editor.session.mirror();
         if response.drag_started_by(PointerButton::Primary)
-            && let Some(at) = axis.of(editor.session.mirror())
+            && let Some(at) = axis.of(mirror)
+            && let Some(start) = ui.input(|i| i.pointer.press_origin())
         {
-            editor.axis_drag = Some(AxisDrag { axis, from: at, at });
+            editor.axis_drag = Some(AxisDrag {
+                axis,
+                from: at,
+                at,
+                start,
+                mirror,
+                size: (cols, rows),
+            });
         }
     }
     follow_drag(ui, editor, image, cols, rows);
@@ -165,26 +191,31 @@ pub fn handles(ui: &mut Ui, editor: &mut Editor, area: Rect, image: Rect) -> Opt
 }
 
 /// Moves the dragged axis with the pointer, by half cells within the image. Escape puts it back
-/// where it was; the release applies it, as one undo step, when it moved.
+/// where it was; the release applies it, as one undo step, when it moved. A drag whose axes or
+/// canvas changed under it (an undo, a redo) ends without a step.
 fn follow_drag(ui: &Ui, editor: &mut Editor, image: Rect, cols: u32, rows: u32) {
     let Some(mut drag) = editor.axis_drag else {
         return;
     };
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    if ui.input(|i| i.key_pressed(Key::Escape))
+        || !drag.holds(editor.session.mirror(), (cols, rows))
+    {
         editor.axis_drag = None;
         return;
+    }
+    // The travel since the press, so that grabbing the triangle off its tip makes no jump. The
+    // pointer of this frame counts, the release frame's too; off the window, the axis stays.
+    if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
+        drag.at = moved_to(drag.axis, drag.from, pos - drag.start, image, cols, rows);
     }
     if !ui.input(|i| i.pointer.primary_down()) {
         editor.axis_drag = None;
         if drag.at != drag.from {
-            let mirror = drag.axis.moved(editor.session.mirror(), drag.at);
-            editor.session.set_mirror(mirror);
+            editor
+                .session
+                .set_mirror(drag.axis.moved(drag.mirror, drag.at));
         }
         return;
-    }
-    // The travel since the press, so that grabbing the triangle off its tip makes no jump.
-    if let Some(travel) = ui.input(|i| i.pointer.total_drag_delta()) {
-        drag.at = moved_to(drag.axis, drag.from, travel, image, cols, rows);
     }
     editor.axis_drag = Some(drag);
 }

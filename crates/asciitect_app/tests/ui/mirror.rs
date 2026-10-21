@@ -12,7 +12,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::{App, dialogs::Dialog, theme};
 use asciitect_core::{Mirror, Session};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{CursorIcon, Event, Key, PointerButton, Pos2, Shape, Vec2, vec2};
+use eframe::egui::{CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Shape, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
 
 /// A window on a blank 16 x 8 drawing whose axes are already at `mirror`, with nothing to undo.
@@ -343,4 +343,80 @@ fn an_exported_png_has_no_axis() {
             .any(|p| p[..3] == [violet.r(), violet.g(), violet.b()]),
         "no violet pixel"
     );
+}
+
+/// Ctrl+Z, with the command modifier, as one event.
+fn undo_key() -> Event {
+    Event::Key {
+        key: Key::Z,
+        physical_key: Some(Key::Z),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }
+}
+
+#[test]
+fn undo_during_an_axis_drag_wins() {
+    let mut window = mirrored(Mirror {
+        vertical: None,
+        horizontal: Some(8),
+    });
+    // "Mirror left-right" turned on: the step Ctrl+Z takes back.
+    assert!(window.state_mut().editor.session.set_mirror(MIDDLE));
+    window.run();
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Axis::Vertical);
+    let to = from + vec2(cell.x * 2.0, 0.0);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(to),
+        ],
+    );
+    assert!(window.state().editor.axis_drag.is_some());
+    send(&mut window, [undo_key()]);
+    assert_eq!(mirror(&window).vertical, None, "the undo turned it off");
+    assert_eq!(axis_places(&window).0, Vec::<f32>::new(), "no axis painted");
+    send(&mut window, [button(to, PointerButton::Primary, false)]);
+    assert_eq!(window.state().editor.axis_drag, None);
+    assert_eq!(
+        mirror(&window).vertical,
+        None,
+        "the release turns nothing on"
+    );
+    assert!(window.state().editor.session.can_redo(), "the redo is kept");
+    window.state_mut().editor.session.redo();
+    assert_eq!(mirror(&window), MIDDLE);
+}
+
+#[test]
+fn the_release_frame_moves_the_axis_to_the_pointer() {
+    let mut window = mirrored(MIDDLE);
+    let cell = cell_size(&window);
+    let from = handle_center(&window, Axis::Vertical);
+    // Half a cell: one half cell, and the drag has begun.
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+            Event::PointerMoved(from + vec2(cell.x * 0.5, 0.0)),
+        ],
+    );
+    assert_eq!(
+        window.state().editor.axis_drag.map(|drag| drag.at),
+        Some(17)
+    );
+    // One frame moves the pointer a cell further and releases it there.
+    let to = from + vec2(cell.x * 1.5, 0.0);
+    window.input_mut().events.extend([
+        Event::PointerMoved(to),
+        button(to, PointerButton::Primary, false),
+    ]);
+    window.run();
+    assert_eq!(window.state().editor.axis_drag, None);
+    assert_eq!(mirror(&window).vertical, Some(19));
 }
