@@ -604,6 +604,12 @@ de A et B dans `main` (le lot B réécrit le bloc Fill de `colors.rs`). À noter
 `f234ed6`) : 1 062 tests, 4 ignorés comme avant (969 tests avant le lot), clippy natif et wasm
 propres, banc Edge complet (« ALL CHECKS PASSED »). Rien n'est fusionné ni poussé.
 
+**Remise à jour sur `main` (2026-10-21)** : `main` fusionné deux fois dans la branche (`929fee5`
+jusqu'à `3e29f8b`, puis `4b19138` jusqu'à `79fac75`). Six conflits d'imports et d'ajouts
+voisins (cases carrées, collage de texte), les deux côtés gardés ; un test de collage de `main`
+traite maintenant le refus de `insert_frame`. **`verify.ps1` : PASS** sur `4b19138` : 1 315 tests,
+5 ignorés (comme `main`), banc Edge complet.
+
 Exécution : 13 tâches, chacune relue (spec et qualité), quatre tours de correction (tâches 3, 9,
 10, 13), relecture d'ensemble « prête à fusionner » sans défaut critique ni important, une vague
 de finitions relue. Implémenteurs et relecteurs sonnet, re-relectures ciblées haiku.
