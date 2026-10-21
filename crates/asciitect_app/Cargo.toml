@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
+asciitect_convert = { path = "../asciitect_convert" }
 asciitect_render = { path = "../asciitect_render" }
 asciitect_io = { path = "../asciitect_io" }
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }

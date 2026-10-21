@@ -41,6 +41,7 @@ pub mod web_browser;
 #[cfg(target_arch = "wasm32")]
 pub mod web_keys;
 pub mod work;
+pub mod workshop;
 
 pub use app::App;
 pub use bars::{

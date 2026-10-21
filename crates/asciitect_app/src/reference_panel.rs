@@ -18,8 +18,14 @@ use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::shortcuts::{Action, Keyboard};
 
-/// Name and tooltip of the button of the top bar.
+/// Name of the button of the top bar.
 pub const BUTTON: &str = "Reference image";
+/// Tooltip of the button of the top bar: its panel also converts.
+pub const BUTTON_TIP: &str = "Reference and conversion";
+/// The heading of the panel's conversions.
+pub const CONVERT: &str = "Convert";
+/// The panel's way to the conversion workshop, on the reference.
+pub const CONVERT_REFERENCE: &str = "Convert reference…";
 /// The panel's way to an image file.
 pub const IMPORT: &str = "Import image…";
 /// The panel's way to the clipboard's image.
@@ -62,6 +68,8 @@ pub enum ReferenceRequest {
     Import,
     /// The image of the clipboard.
     Paste,
+    /// The conversion workshop, on the reference.
+    ConvertReference,
 }
 
 /// Where a drag of the opacity slider stands.
@@ -88,7 +96,7 @@ pub struct ReferencePanel {
 impl ReferencePanel {
     /// The button of the top bar; a click opens or closes the panel under it.
     pub fn button(&mut self, ui: &mut Ui) {
-        let response = icons::button(ui, Icon::Reference, BUTTON, BUTTON, self.open, true);
+        let response = icons::button(ui, Icon::Reference, BUTTON, BUTTON_TIP, self.open, true);
         if response.clicked() {
             self.open = !self.open;
         }
@@ -162,6 +170,14 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
     }
     if ui.add_enabled(enabled, Button::new(REMOVE)).clicked() {
         editor.session.remove_reference();
+    }
+    ui.separator();
+    ui.strong(CONVERT);
+    if ui
+        .add_enabled(enabled, Button::new(CONVERT_REFERENCE))
+        .clicked()
+    {
+        request = Some(ReferenceRequest::ConvertReference);
     }
     request
 }

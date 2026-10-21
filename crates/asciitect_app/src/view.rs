@@ -112,13 +112,15 @@ pub fn zoom_label(zoom: f32) -> String {
 const MIN_UNCOVERED: f32 = 96.0;
 
 /// The part of the canvas `area` left visible by a panel lying over its left side up to
-/// `cover_right`.
-pub fn uncovered(area: Rect, cover_right: Option<f32>) -> Rect {
-    match cover_right {
-        Some(right) if right > area.min.x && area.max.x - right >= MIN_UNCOVERED => {
-            Rect::from_min_max(Pos2::new(right, area.min.y), area.max)
-        }
-        _ => area,
+/// `cover_right` and one lying over its right side from `cover_left`; when that part is
+/// narrower than `MIN_UNCOVERED`, the whole area.
+pub fn uncovered(area: Rect, cover_right: Option<f32>, cover_left: Option<f32>) -> Rect {
+    let left = cover_right.map_or(area.min.x, |right| right.max(area.min.x));
+    let right = cover_left.map_or(area.max.x, |left| left.min(area.max.x));
+    if right - left >= MIN_UNCOVERED {
+        Rect::from_min_max(Pos2::new(left, area.min.y), Pos2::new(right, area.max.y))
+    } else {
+        area
     }
 }
 
@@ -165,20 +167,44 @@ mod tests {
     #[test]
     fn what_a_panel_over_the_canvas_leaves_visible_is_the_part_right_of_it() {
         let area = Rect::from_min_max(pos2(200.0, 50.0), pos2(1000.0, 700.0));
-        assert_eq!(uncovered(area, None), area);
+        assert_eq!(uncovered(area, None, None), area);
         assert_eq!(
-            uncovered(area, Some(150.0)),
+            uncovered(area, Some(150.0), None),
             area,
             "a panel left of the canvas hides none of it"
         );
         assert_eq!(
-            uncovered(area, Some(480.0)),
+            uncovered(area, Some(480.0), None),
             Rect::from_min_max(pos2(480.0, 50.0), pos2(1000.0, 700.0))
         );
         assert_eq!(
-            uncovered(area, Some(990.0)),
+            uncovered(area, Some(990.0), None),
             area,
             "too little is left: the drawing keeps the whole area"
+        );
+    }
+
+    #[test]
+    fn what_two_panels_leave_visible_is_the_part_between_them() {
+        let area = Rect::from_min_max(pos2(200.0, 50.0), pos2(1000.0, 700.0));
+        assert_eq!(
+            uncovered(area, None, Some(760.0)),
+            Rect::from_min_max(pos2(200.0, 50.0), pos2(760.0, 700.0)),
+            "a panel over the right side"
+        );
+        assert_eq!(
+            uncovered(area, None, Some(1100.0)),
+            area,
+            "a panel right of the canvas hides none of it"
+        );
+        assert_eq!(
+            uncovered(area, Some(480.0), Some(760.0)),
+            Rect::from_min_max(pos2(480.0, 50.0), pos2(760.0, 700.0))
+        );
+        assert_eq!(
+            uncovered(area, Some(480.0), Some(540.0)),
+            area,
+            "too little is left between them: the drawing keeps the whole area"
         );
     }
 

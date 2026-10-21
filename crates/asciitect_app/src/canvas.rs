@@ -126,7 +126,7 @@ impl Surface {
     }
 }
 
-fn color_image(image: &Image) -> egui::ColorImage {
+pub(crate) fn color_image(image: &Image) -> egui::ColorImage {
     let size = [image.width as usize, image.height as usize];
     egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
 }
@@ -142,13 +142,14 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     };
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
+    editor.canvas_area = Some(area);
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.
     // The handles sit around the image: leave them room, or they would fall outside the area.
-    // A panel over the left of the canvas leaves the rest: the drawing is fitted there.
+    // Panels over the sides of the canvas leave the rest: the drawing is fitted there.
     if editor.fit_pending && ui.ctx().cumulative_pass_nr() > 0 {
-        let visible = view::uncovered(area, editor.overlay_right);
+        let visible = view::uncovered(area, editor.overlay_right, editor.overlay_left);
         let room = visible.size() - Vec2::splat(2.0 * resize::HANDLE_GUTTER);
         editor.view = View {
             zoom: view::fit(room, image_px, ppp),
@@ -235,8 +236,9 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Space pans only while egui drags the left button: after a tap of the other button ended that
-/// drag, the stroke goes on and Space waits for the next press. Returns whether it pans.
-fn zoom_and_pan(
+/// drag, the stroke goes on and Space waits for the next press. Returns whether it pans. The
+/// conversion workshop, which lies over the canvas, moves the view with it too.
+pub(crate) fn zoom_and_pan(
     ui: &Ui,
     response: &Response,
     editor: &mut Editor,

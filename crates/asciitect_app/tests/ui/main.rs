@@ -39,3 +39,4 @@ mod web_open;
 mod web_save;
 mod web_session;
 mod web_shortcuts;
+mod workshop;

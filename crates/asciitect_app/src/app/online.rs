@@ -129,6 +129,8 @@ impl App {
                     self.dialog = Some(Dialog::Paste);
                 }
             }
+            // Reads no image: the window opens the workshop itself (`App::reference_request`).
+            ReferenceRequest::ConvertReference => {}
         }
     }
 

@@ -82,6 +82,8 @@ impl App {
                 ),
                 None => return self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
             },
+            // Reads no image: the window opens the workshop itself (`App::reference_request`).
+            ReferenceRequest::ConvertReference => return,
         };
         self.start_import(job, named);
     }

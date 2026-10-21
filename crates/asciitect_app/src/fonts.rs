@@ -101,10 +101,10 @@ const DOCUMENT_FONT: &str = "Document font";
 
 /// The width of what the panel holds, and its margin and border, in points. The panel lies on the
 /// left edge of the window: its right edge is known before it is first drawn.
-const PANEL_WIDTH: f32 = 460.0;
-const PANEL_MARGIN: f32 = 8.0;
-const PANEL_BORDER: f32 = 1.0;
-const PANEL_RIGHT: f32 = PANEL_WIDTH + 2.0 * (PANEL_MARGIN + PANEL_BORDER);
+pub(crate) const PANEL_WIDTH: f32 = 460.0;
+pub(crate) const PANEL_MARGIN: f32 = 8.0;
+pub(crate) const PANEL_BORDER: f32 = 1.0;
+pub(crate) const PANEL_RIGHT: f32 = PANEL_WIDTH + 2.0 * (PANEL_MARGIN + PANEL_BORDER);
 
 impl FontPanel {
     /// Opens the panel on the drawing's own font; every font previewed from now on is tried on

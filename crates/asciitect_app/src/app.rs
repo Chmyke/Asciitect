@@ -22,6 +22,7 @@ use crate::preferences::{Keeper, Preferences};
 use crate::recovery::Autosave;
 use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
+use crate::workshop::{Remembered, WorkshopSource};
 
 /// An export the export dialog asked for.
 enum Output {
@@ -112,6 +113,16 @@ impl App {
     /// Does what the reference panel asked for: in a page, through the browser's chooser or a
     /// paste in the page; on the desktop, through the system's dialog or clipboard.
     fn reference_request(&mut self, request: ReferenceRequest) {
+        if request == ReferenceRequest::ConvertReference {
+            let workshop = &mut self.panels.workshop;
+            workshop.set_pilot(self.pilot);
+            workshop.open(
+                &mut self.editor,
+                WorkshopSource::Reference,
+                &Remembered::default(),
+            );
+            return;
+        }
         match self.browser {
             Some(_) => self.reference_request_online(request),
             #[cfg(not(target_arch = "wasm32"))]
@@ -159,10 +170,14 @@ impl App {
         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
     }
 
-    /// Whether a window over the editor takes the person's attention: a dialog, the font panel
-    /// or the new-glyph window. Playback stops and shortcuts wait while one is open.
+    /// Whether a window over the editor takes the person's attention: a dialog, the font panel,
+    /// the new-glyph window or the conversion workshop. Playback stops and shortcuts wait while
+    /// one is open.
     fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open
+        self.dialog.is_some()
+            || self.panels.fonts.is_open
+            || self.panels.glyph_editor.new_open
+            || self.panels.workshop.is_open
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -186,6 +201,8 @@ impl App {
             self.reference_request(request);
         }
         if self.dialog.is_none() {
+            // Applied or closed, the workshop leaves nothing for the window to do.
+            let _ = self.panels.workshop.show(ui.ctx(), &mut self.editor);
             if let Some(request) = self.panels.fonts.show(ui.ctx(), &mut self.editor) {
                 self.font_request(request);
             }
@@ -592,6 +609,7 @@ impl App {
         self.panels.fonts = crate::fonts::FontPanel::default();
         self.panels.fonts.set_browser(self.browser.is_some());
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
+        self.panels.workshop = crate::workshop::Workshop::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {
             autosave.document_replaced();
