@@ -407,8 +407,8 @@ journal des décisions dans `progress.md` au même endroit.
 
 ### Verdict
 
-`verify.ps1` : **PASS** (2026-10-22 : 1 623 tests Rust verts, 5 ignorés comme avant ; 228 contrôles Edge, tous
-verts). Le banc Edge passe en entier, avec le nouveau scénario
+`verify.ps1` : **PASS** (2026-10-22, après les correctifs de la revue finale : 1 642 tests Rust
+verts, 5 ignorés comme avant ; 228 contrôles Edge, tous verts). Le banc Edge passe en entier, avec le nouveau scénario
 `a reference is converted in the page exactly as asciitect-cli converts it` : le fichier que la
 page enregistre après Apply est identique, octet pour octet, à celui qu'écrit
 `asciitect-cli convert-reference` sur le même projet. Le navigateur et le bureau calculent donc
@@ -491,10 +491,12 @@ l'ouverture et sous le quart de seconde pour un curseur, sur un dessin plus peti
   l'atelier appelle · l'atelier ne recopie jamais la formule · une petite fonction publique.
 - La coupe du nom de calque à 64 caractères vit une seule fois, dans le cœur · l'aperçu et Apply
   coupent pareil · deux copies (CLI, atelier) sinon.
-- **Une image fixe convertie sur un dessin de plusieurs images va dans l'image 1 seulement** ; les
-  autres images reçoivent une cel vide, dans la ligne de commande et dans l'atelier · lecture
-  littérale de la spec 5.6 · si Mickaël la veut sur toutes les images, changer les deux
-  constructeurs (un endroit chacun), le banc suit.
+- **Une image fixe convertie sur un dessin de plusieurs images va dans toutes les images** :
+  la même grille dans chacune, comme un décor fixe, cohérent avec la référence qui vaut pour
+  tout le dessin. C'est la décision de Mickaël du 2026-10-22 (question à choix, réponse « Toutes
+  les images ») ; elle remplace la règle « l'image 1 seulement ». Elle vit à un seul endroit,
+  `asciitect_convert::layer::new_layer`, que la ligne de commande et l'atelier partagent. Un GIF
+  ne change pas : l'image i va dans l'image i.
 - Le libellé `Detail ↔ Texture` coupé est corrigé tout de suite · « jamais de texte coupé ».
 - **Huit vignettes de glyphes** : d'abord les candidats du moteur pour la nuance, puis les glyphes
   permis de forme la plus proche, favoris d'abord, jamais un glyphe banni · la spec promet 8
@@ -503,20 +505,46 @@ l'ouverture et sous le quart de seconde pour un curseur, sur un dessin plus peti
 - Une échelle de Density vide est oubliée (rien), et le décompte d'arrière-plan d'un GIF n'affiche
   pas « Converting… » · deux impasses visibles, peu coûteuses à corriger.
 
+### Correctifs de la revue finale (2026-10-22)
+
+La revue de toute la branche a relevé deux défauts importants, une décision à appliquer et huit
+petits points. Tous sont corrigés, chacun avec son test.
+
+- **L'aperçu ne fabrique plus qu'une image.** Avant, chaque résultat construisait le calque
+  entier (une grille par image du dessin) et clonait le dessin, pour n'en afficher qu'une. Sur
+  une animation de 1 000 images, cela faisait des centaines de Mo à chaque clic, sur le fil de
+  l'interface : fatal dans le navigateur. Maintenant, `previewed_frame` pose la grille sur un
+  dessin réduit à l'image montrée (`Document::one_frame`), par le même `with_new_layer`
+  qu'Apply. Un test sur 300 images vérifie que l'aperçu ne tient qu'une image.
+- **Le compte de l'échelle Density se fait une fois.** Il cherchait chaque glyphe dans l'échelle
+  à chaque image affichée : des milliards de comparaisons avec une grosse police TTF. L'échelle
+  est maintenant un ensemble trié, refait seulement quand elle change.
+- **Une image fixe va dans toutes les images** (décision ci-dessus). Après Apply, le dessin
+  montre l'image que l'atelier montrait : pour un GIF, après « Image 7 of 20 », on arrive sur
+  l'image 7.
+- Petits points : la nuance choisie s'oublie avec les règles quand la source ou le nombre de
+  couleurs change (plus de `#??????`) ; la coupe du nom de calque à 64 caractères est une
+  fonction publique du cœur, `layer_name`, que la ligne du résultat utilise aussi ; un résultat
+  reste dans l'image de son calcul, même si on change d'image pendant qu'un autre calcule ; la
+  table des formes des glyphes se fait une fois par atelier, au premier clic ; la référence est
+  lue par une seule fonction, `reference_input`, pour la ligne de commande et l'atelier ; les
+  pieds des colonnes sont dans `workshop/footer.rs` (`mod.rs` passe sous 900 lignes) ; les tests
+  « rien de coupé » vérifient aussi les textes des boutons, avec l'allure du programme. Aucun
+  bouton n'était coupé.
+- Ce que seuls les tests lisent (la copie de l'image d'aperçu, environ 60 Mo sur une grande
+  toile, et les réglages posés de l'extérieur) est sous la fonction `testing` d'`asciitect_app`.
+  Le programme livré ne les porte plus.
+
 ### Petits points reportés, à connaître
 
 - Le moteur ne compte pas dans sa limite les classements en cours pendant Apply ni le mégaoctet
   des échantillons (écrit dans le code).
-- L'aperçu garde une copie de l'image de résultat (environ 60 Mo sur une grande toile) que seuls
-  les tests lisent ; le document est cloné à chaque résultat.
-- Le choix d'une nuance recalcule les candidats de chaque case sur le fil de l'interface, et
-  reconstruit la table des glyphes à chaque clic (à surveiller avec une grosse police TTF).
-- Une nuance choisie avant un changement du nombre de couleurs peut afficher `#??????`.
+- Le choix d'une nuance recalcule les candidats de chaque case sur le fil de l'interface (à
+  surveiller avec une grosse police TTF).
 - Une image collée n'a pas la limite de 256 Mio des GIF ; le décodage d'un GIF monte à environ
   trois fois cette limite en mémoire.
 - Chaque réglage posé recalcule, pour un GIF, le décompte de toutes les images (en arrière-plan,
   interruptible). À chronométrer sur le PC avec un GIF de 100 images ou plus.
-- `workshop/mod.rs` dépasse 900 lignes.
 
 ### À faire à la fusion
 
@@ -543,3 +571,5 @@ Rien de ceci ne se voit dans les tests (ils ne dessinent pas l'écran) :
 7. Un nom de fichier très long : la ligne de la source et la ligne du résultat.
 8. Les titres de section centrés dans la colonne de gauche (METHOD, SIZE…) et le mot « Seed »
    un peu plus haut que sa case : vus sur une capture d'Edge, à garder ou non.
+9. La référence convertie sur un dessin de plusieurs images : le même décor dans chaque image ;
+   et, après Apply sur un GIF, le dessin qui montre l'image choisie dans l'atelier.
