@@ -6,6 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Hooks for the end-to-end tests of what the program does when it dies (see `failure`): two
+# environment variables that make it panic and write its message to a file. Never on in the
+# program that is shipped; `cargo test` turns it on through the dev-dependency below.
+test-hooks = []
+
 [[bin]]
 name = "asciitect"
 path = "src/main.rs"
@@ -16,13 +22,23 @@ asciitect_render = { path = "../asciitect_render" }
 asciitect_io = { path = "../asciitect_io" }
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }
 
-# Without its default features, eframe needs a window system named on Linux.
+# Without its default features, eframe needs a window system named on Linux. `winit` is named
+# here only to switch on one of its features in the copy eframe uses (the features of a crate are
+# the union of what each dependent asks for): `wayland-csd-adwaita` draws a GNOME-style title bar,
+# with the title and the buttons, on Wayland compositors that leave the window's frame to the
+# window (GNOME's Mutter does). `log` is how the library of the file dialogs says that none
+# could open (see `files`).
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { version = "0.36.2", default-features = false, features = ["x11", "wayland"] }
+winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
+log = "0.4"
 
-# Native file dialogs; the browser build has none (lot 5).
+# Native file dialogs; the browser build has none (lot 5). The dialogs are parented to the
+# window, whose handle `raw-window-handle` names (already in Cargo.lock through eframe and rfd,
+# which neither re-exports it).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.17.2"
+raw-window-handle = "0.6"
 
 # The browser build (lot 5 b): talks to the page through the browser's own interfaces.
 # All five are already in Cargo.lock through eframe.
@@ -37,6 +53,9 @@ web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPrope
 winresource = "0.1"
 
 [dev-dependencies]
+# The package asks the feature of itself: it is on whenever the tests are built (the binary the
+# end-to-end tests start included) and in no build that is not for tests.
+asciitect_app = { path = ".", features = ["test-hooks"] }
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 egui_kittest = { version = "0.36.2", features = ["wgpu"] }
 # Names the image type that egui_kittest hands back when it renders a window (feature wgpu).

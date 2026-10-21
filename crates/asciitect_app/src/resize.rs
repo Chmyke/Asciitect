@@ -1,10 +1,10 @@
 //! Ways to change the canvas size: the button in the top bar with the small panel it opens,
 //! and the handles around the canvas.
 
-use asciitect_core::{Align, Anchor, MAX_CANVAS};
+use asciitect_core::{Align, Anchor, CellGeometry, CellShape, MAX_CANVAS};
 use eframe::egui::{
-    CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect, Sense, Stroke,
-    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Checkbox, CursorIcon, Key, Painter, PointerButton, Popup, PopupCloseBehavior, Pos2, Rect,
+    Response, Sense, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::dialogs::number;
@@ -13,6 +13,18 @@ use crate::theme;
 
 /// Name of the button that applies the size asked for.
 pub const APPLY: &str = "Apply";
+
+/// Name of the box that gives the cells the shape of a square.
+pub const SQUARE_CELLS: &str = "Square cells";
+
+/// What the line under the Square cells box says when the font's cells are square already.
+pub const ALREADY_SQUARE: &str = "Your font's cells are already square";
+
+/// The sentence under the size panel's fields; its width is the panel's width.
+pub const BORDER_HINT: &str = "Drag a canvas border to resize one side.";
+
+/// What hovering the Square cells box says.
+const SQUARE_CELLS_TIP: &str = "Widen or heighten each cell to a square; glyphs keep their size";
 
 /// Side of a canvas handle, in points.
 const HANDLE_SIZE: f32 = 10.0;
@@ -158,20 +170,73 @@ pub fn size_label(cols: u32, rows: u32) -> String {
     format!("{cols} × {rows}")
 }
 
-/// What the size panel keeps between frames: whether it is open, and the size asked for.
+/// What the Square cells box says about the size of a cell, for a font whose glyphs measure
+/// `glyph_w` by `glyph_h` pixels, once its cells have `shape`. A font whose glyphs are square
+/// already has nothing to ask for, whatever the shape.
+pub fn cell_line(glyph_w: u32, glyph_h: u32, shape: CellShape) -> String {
+    if glyph_w == glyph_h {
+        return ALREADY_SQUARE.to_owned();
+    }
+    let cell = CellGeometry::new(glyph_w, glyph_h, shape);
+    let (w, h) = (cell.cell_w, cell.cell_h);
+    match shape {
+        CellShape::Native => format!("Each cell: {w} × {h} pixels"),
+        CellShape::Square => {
+            format!("Each cell: {w} × {h} pixels (glyphs stay {glyph_w} × {glyph_h}, centered)")
+        }
+    }
+}
+
+/// What the size panel keeps between frames: whether it is open, and the size and the cell
+/// shape asked for.
 #[derive(Default)]
 pub struct ResizePanel {
     pub open: bool,
     pub cols: u32,
     pub rows: u32,
     pub anchor: Anchor,
+    /// Whether the Square cells box is checked.
+    pub square: bool,
+}
+
+/// The cell shape that the Square cells box asks for, as it is `checked` or not.
+fn shape_of(checked: bool) -> CellShape {
+    if checked {
+        CellShape::Square
+    } else {
+        CellShape::Native
+    }
+}
+
+/// Pins the width of the size panel to that of its hint, so that it is the same whatever the box
+/// says: the grey line, which can be longer, wraps inside it.
+fn pin_width(ui: &mut Ui) {
+    let font = TextStyle::Body.resolve(ui.style());
+    let hint = ui
+        .painter()
+        .layout_no_wrap(BORDER_HINT.to_owned(), font, theme::TEXT);
+    ui.set_max_width(hint.size().x.ceil());
+}
+
+/// The Square cells box, and under it the size of a cell once it is as checked. `enabled` is
+/// false where the box could not change anything: the font's cells are square and the drawing's
+/// are not. `glyph` is the width and height of the font's glyphs, in pixels. Returns the box.
+fn square_cells(ui: &mut Ui, checked: &mut bool, enabled: bool, glyph: (u32, u32)) -> Response {
+    let checkbox = ui
+        .add_enabled(enabled, Checkbox::new(checked, SQUARE_CELLS))
+        .on_hover_text(SQUARE_CELLS_TIP);
+    ui.weak(cell_line(glyph.0, glyph.1, shape_of(*checked)));
+    checkbox
 }
 
 /// The button showing the canvas size; a click opens or closes the panel under it.
-/// While the panel is open the editor previews the size it asks for.
+/// While the panel is open the editor previews the size and the cell shape it asks for.
 pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let doc = editor.session.doc();
     let (cols, rows) = (doc.cols(), doc.rows());
+    let glyph = (doc.font.cell_w(), doc.font.cell_h());
+    // Keyed on the drawing, not on the box: a square drawing can always go back to native.
+    let can_change_shape = glyph.0 != glyph.1 || doc.cell_shape() == CellShape::Square;
     let button = ui
         .button(size_label(cols, rows))
         .on_hover_text("Canvas size");
@@ -180,6 +245,7 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         panel.open = !panel.open;
         if panel.open {
             (panel.cols, panel.rows, panel.anchor) = (cols, rows, Anchor::CENTER);
+            panel.square = doc.cell_shape() == CellShape::Square;
             just_opened = true;
         }
     }
@@ -187,16 +253,21 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         .open_bool(&mut panel.open)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
+            pin_width(ui);
             number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
             number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
-            ui.weak("Drag a canvas border to resize one side.");
-            // The Enter that opened the panel is not an Apply.
-            let enter = !just_opened && ui.input(|i| i.key_pressed(Key::Enter));
+            let square_box = square_cells(ui, &mut panel.square, can_change_shape, glyph);
+            ui.weak(BORDER_HINT);
+            // The Enter that opened the panel is not an Apply, and on the box it only toggles it.
+            let enter =
+                !just_opened && !square_box.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.button(APPLY).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);
     if applied {
-        editor.resize(panel.cols, panel.rows, panel.anchor).ok();
+        editor
+            .reshape(panel.cols, panel.rows, panel.anchor, shape_of(panel.square))
+            .ok();
         panel.open = false;
     }
     // A handle drag on the canvas owns the preview while it lasts; the panel is shut then.
@@ -205,6 +276,7 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
             cols: panel.cols,
             rows: panel.rows,
             anchor: panel.anchor,
+            shape: shape_of(panel.square),
         });
     } else if editor.handle_drag.is_none() {
         editor.resize_preview = None;
@@ -293,6 +365,7 @@ fn follow_drag(ui: &Ui, editor: &mut Editor, image: Rect, finished: bool) {
             cols: size.0,
             rows: size.1,
             anchor: drag.handle.anchor(),
+            shape: editor.session.doc().cell_shape(),
         });
     }
 }
@@ -347,6 +420,22 @@ pub fn paint_handles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_line_tells_the_cell_size() {
+        use CellShape::{Native, Square};
+        assert_eq!(cell_line(8, 16, Native), "Each cell: 8 × 16 pixels");
+        assert_eq!(
+            cell_line(8, 16, Square),
+            "Each cell: 16 × 16 pixels (glyphs stay 8 × 16, centered)"
+        );
+        assert_eq!(
+            cell_line(16, 8, Square),
+            "Each cell: 16 × 16 pixels (glyphs stay 16 × 8, centered)"
+        );
+        assert_eq!(cell_line(8, 8, Square), ALREADY_SQUARE);
+        assert_eq!(cell_line(8, 8, Native), ALREADY_SQUARE);
+    }
 
     #[test]
     fn a_visible_border_can_be_dragged_when_its_middle_is_offscreen() {

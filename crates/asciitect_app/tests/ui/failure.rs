@@ -2,8 +2,9 @@
 //! file instead of a box (`ASCIITECT_TEST_REPORT`), and the process must end by itself. The
 //! program runs with its own data folder, so the real backups of the user are never touched.
 //! The window is created hidden. A machine that cannot open one at all (no OpenGL, a bare
-//! remote session) gets the start-up message instead; the tests then say so and stop, since
-//! they cannot reach the crash they are after.
+//! remote session, no display) gets the start-up message instead; the tests then say so on
+//! stderr (`SKIPPED:`) and stop, since they cannot reach the crash they are after. Where
+//! `ASCIITECT_REQUIRE_WINDOW=1` is set, they fail instead.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -52,11 +53,30 @@ fn crash(mode: &str, appdata: &Path) -> Run {
     Run { status, report }
 }
 
-/// True (after saying so) when the machine could not open a window, so that the crash was
-/// never reached: the start-up message of a window that does not open, whatever the cause.
-fn no_window(run: &Run) -> bool {
-    let none = run.report.contains("needs a graphics driver")
-        || run.report.contains("could not open its window");
+/// Whether the crash test that got `report` stops there, because the machine could not open a
+/// window and the crash was never reached. Only the start-up messages that blame the graphics
+/// driver (Windows) or the graphical session (Linux) say so: any other report, even one about
+/// the window, is what the test is there to judge. Where a window is `required`, no window is
+/// a failure, so that a test which can never reach its crash cannot pass for a green one.
+fn no_window(report: &str, required: bool) -> bool {
+    let none = report.contains("needs a graphics driver")
+        || report.contains("Start it inside a graphical session");
+    assert!(
+        !(none && required),
+        "{REQUIRE_WINDOW}=1, but no window can be opened on this machine: {report}"
+    );
+    none
+}
+
+/// Set to `1` on a machine that must be able to open a window: there, a crash test that cannot
+/// reach its crash fails instead of stopping.
+const REQUIRE_WINDOW: &str = "ASCIITECT_REQUIRE_WINDOW";
+
+/// True (after saying so) when `run` stopped for want of a window, so that the crash was never
+/// reached.
+fn skipped(run: &Run) -> bool {
+    let required = std::env::var(REQUIRE_WINDOW).is_ok_and(|value| value == "1");
+    let none = no_window(&run.report, required);
     if none {
         // Straight to stderr: `eprintln!` is captured by the test harness and would hide the
         // skip whenever the test passes.
@@ -92,7 +112,7 @@ fn a_panic_at_the_first_frame_ends_the_program_with_a_message_and_leaves_other_s
     let appdata = tempfile::tempdir().unwrap();
     let (backup, bytes) = leftover_backup(appdata.path());
     let run = crash("frame", appdata.path());
-    if no_window(&run) {
+    if skipped(&run) {
         return;
     }
     assert!(!run.status.success());
@@ -117,7 +137,7 @@ fn a_panic_at_the_first_frame_ends_the_program_with_a_message_and_leaves_other_s
 fn a_panic_before_the_app_exists_is_told_as_a_start_failure() {
     let appdata = tempfile::tempdir().unwrap();
     let run = crash("start", appdata.path());
-    if no_window(&run) {
+    if skipped(&run) {
         return;
     }
     assert!(!run.status.success());
@@ -131,4 +151,49 @@ fn a_panic_before_the_app_exists_is_told_as_a_start_failure() {
         run.report
             .contains("Details: ASCIITECT_TEST_CRASH=start at ")
     );
+}
+
+/// The report of a program whose start-up said `message`.
+fn reported(message: &asciitect_app::failure::Message) -> String {
+    format!("{}\n\n{}", message.title, message.body)
+}
+
+/// The start-up message for `error` on `os`, as the program writes it to the report.
+fn start_up_report(error: &eframe::Error, os: eframe::egui::os::OperatingSystem) -> String {
+    reported(&asciitect_app::failure::startup_message_for(error, os))
+}
+
+#[test]
+fn no_window_stops_on_the_messages_of_a_missing_driver_or_session_only() {
+    use eframe::egui::os::OperatingSystem;
+    let no_opengl = eframe::Error::OpenGL(String::from("no OpenGL 2.0").into());
+    for os in [OperatingSystem::Windows, OperatingSystem::Nix] {
+        let report = start_up_report(&no_opengl, os);
+        assert!(no_window(&report, false), "{os:?}: {report}");
+    }
+    // The same program, failing for another reason, is what the test is there to judge.
+    let other = eframe::Error::AppCreation("no icon".into());
+    for os in [OperatingSystem::Windows, OperatingSystem::Nix] {
+        let report = start_up_report(&other, os);
+        assert!(!no_window(&report, false), "{os:?}: {report}");
+    }
+    assert!(!no_window(
+        "Asciitect can't start\n\nAsciitect could not start.\n\nDetails: ASCIITECT_TEST_CRASH=start at x.rs:1:1",
+        false
+    ));
+}
+
+#[test]
+fn no_window_lets_a_crash_through_whether_a_window_is_required_or_not() {
+    let crash = "Asciitect stopped\n\nAsciitect stopped because of an internal error.";
+    assert!(!no_window(crash, false));
+    assert!(!no_window(crash, true));
+}
+
+#[test]
+#[should_panic(expected = "ASCIITECT_REQUIRE_WINDOW")]
+fn no_window_is_a_failure_when_a_window_is_required() {
+    let no_opengl = eframe::Error::OpenGL(String::from("no OpenGL 2.0").into());
+    let report = start_up_report(&no_opengl, eframe::egui::os::OperatingSystem::Windows);
+    no_window(&report, true);
 }

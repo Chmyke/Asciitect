@@ -1,6 +1,6 @@
 use asciitect_core::{
-    Cell, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink, Layer,
-    MAX_CANVAS, Palette, Rgb, Tag,
+    Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
+    Layer, MAX_CANVAS, MAX_CELLS, Palette, Rgb, Tag, cell_count, check_cells,
 };
 
 use std::fmt::Write as _;
@@ -22,19 +22,36 @@ pub fn is_project_path(path: &Path) -> bool {
 }
 
 fn named_like_a_project(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    let Some(name) = path.file_name() else {
         return false;
     };
+    // WHY: a file name is not always text (bytes on Linux, 16-bit units on Windows). The lossy
+    // reading replaces only what is not Unicode; the extension, the dots and the spaces are
+    // ASCII and survive, so such a name is still recognized instead of escaping the refusal.
+    let name = name.to_string_lossy();
     let name = name.trim_end_matches(['.', ' ']);
     Path::new(name)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Serializes a document as a `.asciitect` file: readable text, LF line endings.
+/// Serializes a document as a `.asciitect` file: readable text, LF line endings. Only a drawing
+/// with square cells is written in format 2, with its `cells` line; any other is written in
+/// format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
-    let mut out = String::from("asciitect 1\n");
+    let cells = match doc.cell_shape() {
+        CellShape::Native => None,
+        CellShape::Square => Some("square"),
+    };
+    let mut out = String::from(if cells.is_some() {
+        "asciitect 2\n"
+    } else {
+        "asciitect 1\n"
+    });
     out.push_str(&format!("canvas {} {}\n", doc.cols(), doc.rows()));
+    if let Some(cells) = cells {
+        out.push_str(&format!("cells {cells}\n"));
+    }
     out.push_str(&format!("palette {}\n", doc.palette.len()));
     for rgb in doc.palette.colors() {
         out.push_str(&format!("  {}\n", rgb.to_hex()));
@@ -143,6 +160,7 @@ enum Stage {
 struct Start {
     cols: u32,
     rows: u32,
+    cell_shape: CellShape,
     palette: Palette,
 }
 
@@ -208,11 +226,13 @@ impl ProjectRead {
                         cels,
                         ..
                     } = *cels;
-                    return Document::from_parts(DocumentParts {
+                    // Every cell was checked as it was read.
+                    return Document::from_checked_cells(DocumentParts {
                         cols: start.cols,
                         rows: start.rows,
                         palette: start.palette,
                         font,
+                        cell_shape: start.cell_shape,
                         layers,
                         frames,
                         cels,
@@ -229,9 +249,9 @@ impl ProjectRead {
     }
 }
 
-/// The header, the canvas and the palette.
+/// The header, the canvas, the shape of the cells and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    header(lines, "asciitect", "project")?;
+    let format = header(lines, "asciitect", "project", 2)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -240,6 +260,12 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     if !valid.contains(&cols) || !valid.contains(&rows) {
         return Err(lines.error(format!("canvas must be 1 to {MAX_CANVAS} cells per side")));
     }
+    // Format 1 has no `cells` line, and its drawings have native cells.
+    let cell_shape = if format >= 2 {
+        read_cell_shape(lines)?
+    } else {
+        CellShape::Native
+    };
 
     let mut palette = Palette::new();
     for _ in 0..count(lines, "palette")? {
@@ -251,17 +277,33 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     Ok(Start {
         cols,
         rows,
+        cell_shape,
         palette,
     })
 }
 
-/// The layers, the frames and the tags, after the font.
+/// Reads the `cells <native|square>` line that a format 2 file has after its canvas.
+fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
+    match lines.fields("cells", 1)?[0] {
+        "native" => Ok(CellShape::Native),
+        "square" => Ok(CellShape::Square),
+        other => Err(lines.error(format!(
+            "unknown cell shape \"{other}\": expected native or square"
+        ))),
+    }
+}
+
+/// The layers, the frames and the tags, after the font. A count that puts the drawing over the
+/// cell budget is refused on its own line, before any line it announces is read and long before
+/// the first grid is allocated.
 fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, FormatError> {
     let mut layers = Vec::new();
     let layer_count = count(lines, "layers")?;
     if layer_count == 0 {
         return Err(lines.error(DocError::NoLayer.to_string()));
     }
+    // One frame at least, so layers alone over the budget are refused here, not at `frames`.
+    check_budget(lines, layer_count, 1, &start)?;
     for _ in 0..layer_count {
         const EXPECTED: &str = "expected `layer <visible|hidden> <unlocked|locked> <name>`";
         let line = lines.next_line()?;
@@ -288,6 +330,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     if frame_count == 0 {
         return Err(lines.error(DocError::NoFrame.to_string()));
     }
+    check_budget(lines, layer_count, frame_count, &start)?;
     for _ in 0..frame_count {
         let fields = lines.fields("frame", 1)?;
         frames.push(Frame {
@@ -324,12 +367,38 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     })
 }
 
+/// Refuses `layers` × `frames` cels of the canvas in `start` if they are over the cell budget,
+/// as an error at the line last read.
+fn check_budget(
+    lines: &Lines,
+    layers: usize,
+    frames: usize,
+    start: &Start,
+) -> Result<(), FormatError> {
+    check_cells(layers, frames, start.cols, start.rows, MAX_CELLS)
+        .map_err(|e| lines.error(e.to_string()))
+}
+
 impl Cels {
     /// Reads cels, frame by frame and layer by layer, row by row, until all are read or the
     /// text up to byte `until` is. Returns whether all are read.
     fn read(&mut self, lines: &mut Lines, until: usize) -> Result<bool, FormatError> {
         let (cols, rows) = (self.start.cols, self.start.rows);
-        let total = self.layers.len() * self.frames.len();
+        // `read_timeline` kept the cels within the budget, so the product fits; it is still
+        // checked, since a wrapped product would be 0 on a 32-bit target and end the reading
+        // with no cel at all.
+        let total = self
+            .layers
+            .len()
+            .checked_mul(self.frames.len())
+            .ok_or_else(|| {
+                let cells = cell_count(self.layers.len(), self.frames.len(), cols, rows);
+                let refusal = DocError::TooManyCells {
+                    cells,
+                    limit: MAX_CELLS,
+                };
+                lines.error(refusal.to_string())
+            })?;
         while self.cels.len() < total && lines.offset() < until {
             let (mut grid, y) = match self.open.take() {
                 Some(open) => open,
@@ -417,10 +486,21 @@ mod tests {
 
     const TINY: &str = "asciitect 1\ncanvas 2 1\npalette 2\n  000000\n  ffffff\nfont 2 2 1\nglyph 35 U+0023\n  #.\n  .#\nlayers 1\nlayer visible unlocked Layer 1\nframes 1\nframe 100\ntags 0\ncel 0 0\n  35:1:- -:-:0\n";
 
+    /// A font of `w` by `h` pixels holding the one glyph `TINY` draws; at 2 by 2 it is the font
+    /// of `TINY`.
+    fn font_of(w: u32, h: u32) -> Font {
+        let mut font = Font::new(w, h).unwrap();
+        let bits = (0..w * h).map(|bit| bit % 3 == 0).collect();
+        font.insert(GlyphId(35), Some('#'), bits).unwrap();
+        font
+    }
+
     fn tiny() -> Document {
-        let mut font = Font::new(2, 2).unwrap();
-        font.insert(GlyphId(35), Some('#'), vec![true, false, false, true])
-            .unwrap();
+        drawn(font_of(2, 2), CellShape::Native)
+    }
+
+    /// The document of `TINY` with another font, and cells of another shape.
+    fn drawn(font: Font, cell_shape: CellShape) -> Document {
         let mut grid = Grid::new(2, 1);
         grid.set(
             0,
@@ -446,6 +526,7 @@ mod tests {
             rows: 1,
             palette: Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]),
             font,
+            cell_shape,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,
@@ -466,6 +547,82 @@ mod tests {
     #[test]
     fn reads_the_documented_text() {
         assert_eq!(read_project(TINY), Ok(tiny()));
+    }
+
+    /// `TINY` as a format 2 file, whose `cells` line says `value`.
+    fn format_2(value: &str) -> String {
+        TINY.replace(
+            "asciitect 1\ncanvas 2 1\n",
+            &format!("asciitect 2\ncanvas 2 1\ncells {value}\n"),
+        )
+    }
+
+    #[test]
+    fn a_native_drawing_is_written_as_before() {
+        // Whatever the font: format 1, and no line more than before this setting existed.
+        let text = write_project(&drawn(font_of(2, 4), CellShape::Native));
+        assert!(
+            text.starts_with("asciitect 1\ncanvas 2 1\npalette "),
+            "{text}"
+        );
+        assert!(!text.contains("cells"), "{text}");
+    }
+
+    #[test]
+    fn a_square_drawing_is_written_in_format_2() {
+        let text = write_project(&drawn(font_of(2, 4), CellShape::Square));
+        assert!(
+            text.starts_with("asciitect 2\ncanvas 2 1\ncells square\npalette "),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_square_drawing_reads_back_identical() {
+        let doc = drawn(font_of(2, 4), CellShape::Square);
+        let read = read_project(&write_project(&doc)).unwrap();
+        assert_eq!(read.cell_shape(), CellShape::Square);
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn a_square_drawing_with_a_square_font_stays_square() {
+        // The font may be given back its tall cells later: the setting is kept as it is.
+        let doc = drawn(font_of(8, 8), CellShape::Square);
+        let text = write_project(&doc);
+        assert!(text.starts_with("asciitect 2\ncanvas 2 1\ncells square\n"));
+        let read = read_project(&text).unwrap();
+        assert_eq!(read.cell_shape(), CellShape::Square);
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn format_1_reads_native() {
+        assert_eq!(read_project(TINY).unwrap().cell_shape(), CellShape::Native);
+    }
+
+    #[test]
+    fn format_2_reads_native_and_square() {
+        for (value, shape) in [("native", CellShape::Native), ("square", CellShape::Square)] {
+            let read = read_project(&format_2(value)).unwrap();
+            assert_eq!(read.cell_shape(), shape, "cells {value}");
+            assert_eq!(read, drawn(font_of(2, 2), shape), "cells {value}");
+        }
+    }
+
+    #[test]
+    fn format_2_needs_the_cells_line() {
+        let error = read_project(&TINY.replace("asciitect 1", "asciitect 2")).unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("cells"), "{error}");
+    }
+
+    #[test]
+    fn an_unknown_cell_shape_is_refused() {
+        let error = read_project(&format_2("round")).unwrap_err();
+        assert_eq!(error.line, 3, "{error}");
+        assert!(error.message.contains("round"), "{error}");
+        assert!(error.message.contains("native or square"), "{error}");
     }
 
     #[test]
@@ -542,6 +699,55 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_project_named_in_bytes_that_are_not_utf8_is_still_a_project() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        // A Linux file name is bytes: `café` in Latin-1 is not UTF-8, and it is still saved
+        // as a project.
+        for name in [
+            &b"caf\xe9.asciitect"[..],
+            b"caf\xe9.ASCIITECT",
+            b"caf\xe9.asciitect. ",
+            b"dir/\xff\xfe.AsciiTect",
+        ] {
+            assert!(
+                is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+        for name in [&b"caf\xe9.txt"[..], b"caf\xe9.asciitect.txt", b"caf\xe9"] {
+            assert!(
+                !is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_project_named_with_an_unpaired_surrogate_is_still_a_project() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        // A Windows file name is 16-bit units, and nothing forces them to pair up.
+        let named = |units: &[u16], extension: &str| {
+            let mut name = units.to_vec();
+            name.extend(extension.encode_utf16());
+            OsString::from_wide(&name)
+        };
+        for extension in [".asciitect", ".ASCIITECT", ".asciitect. "] {
+            let name = named(&[0xD800], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+            let name = named(&[b'a' as u16, 0xDC00, b'b' as u16], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+        }
+        for extension in [".txt", ".asciitect.txt", ""] {
+            let name = named(&[0xD800], extension);
+            assert!(!is_project_path(Path::new(&name)), "{name:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_link_to_a_project_is_a_project_path() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("other.asciitect");
@@ -563,9 +769,15 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 2"),
+                TINY.replace("asciitect 1", "asciitect 3"),
                 Some(1),
-                "newer version",
+                "this project file needs a newer version of Asciitect (format 3)",
+            ),
+            // Format 1 has no `cells` line.
+            (
+                TINY.replace("canvas 2 1\n", "canvas 2 1\ncells square\n"),
+                Some(3),
+                "expected `palette`",
             ),
             (
                 TINY.replace("asciitect 1", "asciitect 0"),
@@ -655,5 +867,91 @@ mod tests {
             }
             assert!(error.message.contains(needle), "{text:?} gave {error}");
         }
+    }
+
+    /// `TINY` up to its `layers` line, on a canvas of `cols` × `rows`, then `layers` and `frames`
+    /// lines declaring these counts followed by that many layer and frame lines: the file a
+    /// reader meets when the counts, not the cels, are what is large. It stops before the cels.
+    fn declaring(cols: u32, rows: u32, layers: usize, frames: usize) -> String {
+        let start = TINY.split("layers 1").next().unwrap();
+        let mut text = start.replace("canvas 2 1", &format!("canvas {cols} {rows}"));
+        text.push_str(&format!("layers {layers}\n"));
+        text.push_str(&"layer visible unlocked L\n".repeat(layers));
+        text.push_str(&format!("frames {frames}\n"));
+        text.push_str(&"frame 100\n".repeat(frames));
+        text.push_str("tags 0\n");
+        text
+    }
+
+    /// The 1-based number of the `frames` line of a file made by `declaring`: the `layers`
+    /// line is the 10th of `TINY`, then come the layer lines.
+    fn frames_line(layers: usize) -> usize {
+        10 + layers + 1
+    }
+
+    #[test]
+    fn a_file_over_the_budget_is_refused_at_its_frames_line() {
+        // 24 layers fit by themselves (25,165,824 cells); the second frame is what goes over.
+        let text = declaring(1024, 1024, 24, 2);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, frames_line(24), "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn layers_alone_over_the_budget_are_refused_at_their_own_line() {
+        let text = declaring(1024, 1024, 48, 1);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 10, "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_file_whose_counts_multiply_past_the_address_space_is_refused_quickly() {
+        // 65,536 layers × 65,536 frames is 2^32 cels: 0 once wrapped to 32 bits, so a browser
+        // would have taken the file for an empty one. It is about 2 MB of text.
+        let text = declaring(1, 1, 65_536, 65_536);
+        assert!(text.len() > 2_000_000, "{}", text.len());
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, frames_line(65_536), "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 4,294,967,296 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_absurd_layer_count_is_refused_before_its_lines_are_read() {
+        let start = TINY.split("layers 1").next().unwrap();
+        let text = format!("{start}layers 18446744073709551615\n");
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 10, "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 18,446,744,073,709,551,615 is over the limit"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn counts_within_the_budget_go_on_to_the_cels() {
+        // 4 layers × 5 frames × 5 × 5 is far under the budget, so the reader gets past the
+        // counts and asks for the first cel, which this file does not have.
+        let text = declaring(5, 5, 4, 5);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.message, "expected `cel`", "{error}");
     }
 }

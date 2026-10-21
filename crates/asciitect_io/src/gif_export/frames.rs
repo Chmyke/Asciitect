@@ -62,18 +62,15 @@ pub(super) fn write(
         if transparent { None } else { previous },
         transparent,
     );
-    let full = encoded(whole)?;
-    // PERF: A crop covering the whole image would encode the same bytes again, and lose.
-    let mut chosen = if region == whole {
-        full
-    } else {
-        let cropped = encoded(region)?;
-        if cropped.buffer.len() < full.buffer.len() {
-            cropped
-        } else {
-            full
+    let mut chosen = encoded(region)?;
+    // PERF: Encoding the whole image as well compresses most of it a second time, for a chance
+    // to win that only a change covering half of the image or more has.
+    if worth_trying_whole(region, whole) {
+        let full = encoded(whole)?;
+        if chosen.buffer.len() >= full.buffer.len() {
+            chosen = full;
         }
-    };
+    }
     while delay > 0 {
         // A last block under the minimum would play slow: the one before it leaves it enough.
         let block = if delay > u64::from(u16::MAX) {
@@ -88,6 +85,17 @@ pub(super) fn write(
         delay -= u64::from(chosen.delay);
     }
     Ok(())
+}
+
+/// Whether the whole image is worth encoding as well as `region` (the area that changed), to keep
+/// the smaller of the two. The half cut is a heuristic, not a proof: a region under half of the
+/// image has far fewer pixels to compress and compresses smaller almost always, but compression
+/// is not strictly monotone, so it is not certain. From half of the image the whole one can win,
+/// so both are tried. A region that is the whole image is encoded once.
+fn worth_trying_whole(region: (u32, u32, u32, u32), whole: (u32, u32, u32, u32)) -> bool {
+    let area = |(_, _, width, height): (u32, u32, u32, u32)| u64::from(width) * u64::from(height);
+    let (region, whole) = (area(region), area(whole));
+    region < whole && 2 * region >= whole
 }
 
 fn bounds(image: &Image, previous: Option<&Image>, transparent: bool) -> (u32, u32, u32, u32) {
@@ -153,4 +161,52 @@ fn frame(
         buffer: Cow::Owned(indices),
         ..gif::Frame::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_whole_image_is_tried_when_the_change_covers_half_of_it_or_more() {
+        let whole = (0, 0, 10, 4);
+        // Exactly half of the 40 pixels, wherever it lies and however it is cut.
+        assert!(worth_trying_whole((0, 0, 5, 4), whole));
+        assert!(worth_trying_whole((5, 0, 5, 4), whole));
+        assert!(worth_trying_whole((0, 2, 10, 2), whole));
+        // More than half.
+        assert!(worth_trying_whole((0, 0, 7, 3), whole));
+        assert!(worth_trying_whole((1, 1, 9, 3), whole));
+        // Far less than half.
+        assert!(!worth_trying_whole((3, 2, 1, 1), whole));
+        // Of 20 pixels, 10 are half and 9 are one pixel less than half.
+        let small = (0, 0, 5, 4);
+        assert!(worth_trying_whole((0, 1, 5, 2), small));
+        assert!(!worth_trying_whole((1, 1, 3, 3), small));
+        // Of 25 pixels, 12 are the last area under half and 15 the first rectangle over it.
+        let odd = (0, 0, 5, 5);
+        assert!(!worth_trying_whole((0, 0, 4, 3), odd));
+        assert!(worth_trying_whole((0, 0, 5, 3), odd));
+        // The change is the whole image: it is encoded once, there is nothing to try beside it.
+        assert!(!worth_trying_whole(whole, whole));
+    }
+
+    #[test]
+    fn areas_are_compared_without_overflowing_even_for_the_largest_image() {
+        let whole = (0, 0, u32::from(u16::MAX), u32::from(u16::MAX));
+        assert!(worth_trying_whole(
+            (0, 0, u32::from(u16::MAX), 40_000),
+            whole
+        ));
+        // The image has an odd number of pixels: one row less than half, then one row more.
+        assert!(!worth_trying_whole(
+            (0, 0, u32::from(u16::MAX), 32_767),
+            whole
+        ));
+        assert!(worth_trying_whole(
+            (0, 0, u32::from(u16::MAX), 32_768),
+            whole
+        ));
+        assert!(!worth_trying_whole(whole, whole));
+    }
 }

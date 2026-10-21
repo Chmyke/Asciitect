@@ -5,7 +5,7 @@ use std::fmt;
 
 pub use crate::dirty::Dirty;
 
-use crate::{Cell, CellRect, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
+use crate::{Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
 
 /// A new value for the cell at column `x`, row `y` of a cel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,18 @@ pub enum Op {
         id: GlyphId,
         /// Pairs of a row-major pixel index and whether that pixel is lit.
         changes: Vec<(u32, bool)>,
+        /// Where the cells that show the glyph lie, when already known. The edit leaves every
+        /// cell alone, and history replays edits in order, so the inverse, undo and redo keep it.
+        ///
+        /// WHY: finding them scans every cell of every frame, and a stroke edits the glyph once
+        /// per pointer move. Every cell edit is an `Op` in the linear `History`, and a glyph edit
+        /// or its inverse is only ever (re)applied once the edits made after it are undone, so
+        /// the cells are then exactly as they were when it was first applied: what was priced
+        /// then still holds. `None` scans.
+        ///
+        /// Boxed, since a `Dirty` is 132 bytes (its tile bitmap) and every `Op` of the history
+        /// would weigh as much as the largest variant.
+        footprint: Option<Box<Dirty>>,
     },
     /// Replaces a font while keeping every glyph referred to by the drawing available.
     ReplaceFont {
@@ -48,6 +60,11 @@ pub enum Op {
         /// One grid of `cols` by `rows` per layer and frame, in `Document::cels` order.
         cels: Vec<Grid>,
     },
+    /// Gives the cells another shape, native or square. Only the pixel size of a cell changes;
+    /// the cells themselves stay as they are.
+    SetCellShape {
+        shape: CellShape,
+    },
 }
 
 impl Op {
@@ -58,9 +75,14 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
-            Self::SetPaletteColor { .. } => 0,
-            Self::SetGlyphPixels { changes, .. } => {
+            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } => 0,
+            Self::SetGlyphPixels {
+                changes, footprint, ..
+            } => {
                 changes.capacity() * std::mem::size_of::<(u32, bool)>()
+                    + footprint
+                        .as_ref()
+                        .map_or(0, |_| std::mem::size_of::<Dirty>())
             }
             Self::ReplaceFont { font } => font.retained_bytes(),
             Self::ReplaceCanvas { cels, .. } => {
@@ -175,7 +197,11 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 },
             })
         }
-        Op::SetGlyphPixels { id, mut changes } => {
+        Op::SetGlyphPixels {
+            id,
+            mut changes,
+            footprint,
+        } => {
             let glyph = doc.font.get(id).ok_or(OpError::UnknownGlyph(id))?;
             if changes
                 .iter()
@@ -192,6 +218,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                     inverse: Op::SetGlyphPixels {
                         id,
                         changes: Vec::new(),
+                        footprint,
                     },
                     dirty: Dirty::None,
                 });
@@ -201,10 +228,17 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 std::mem::swap(&mut bits[*index as usize], ink);
             }
             changes.reverse();
+            // A footprint already known goes on to the inverse as it is: no new box.
+            let footprint = footprint.unwrap_or_else(|| Box::new(glyph_dirty(doc, id)));
+            let dirty = *footprint;
             Ok(Applied {
                 changed: true,
-                inverse: Op::SetGlyphPixels { id, changes },
-                dirty: glyph_dirty(doc, id),
+                inverse: Op::SetGlyphPixels {
+                    id,
+                    changes,
+                    footprint: Some(footprint),
+                },
+                dirty,
             })
         }
         Op::ReplaceFont { font } => {
@@ -253,11 +287,21 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 dirty: if same { Dirty::None } else { Dirty::All },
             })
         }
+        Op::SetCellShape { shape } => {
+            let previous = doc.set_cell_shape(shape);
+            let same = previous == shape;
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::SetCellShape { shape: previous },
+                dirty: if same { Dirty::None } else { Dirty::All },
+            })
+        }
     }
 }
 
 /// Every reference can affect rendering, including other frames and occluded layers.
-fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
+/// Scans every cell of every frame: price it once and carry it in `Op::SetGlyphPixels`.
+pub(crate) fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
     let mut dirty = Dirty::None;
     for grid in doc.cels() {
         for (index, cell) in grid.cells().iter().enumerate() {
@@ -297,6 +341,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_op_stays_as_small_as_it_was_before_glyph_edits_carried_a_footprint() {
+        // WHY: every step of the history holds its operations by value, so the largest variant
+        // sets the size of each one. 72 bytes is what an `Op` weighed before glyph edits carried
+        // a footprint; an inline `Dirty` is 132 bytes (its tile bitmap) and took every `Op` to
+        // about 160. The footprint is boxed instead, and counted in `retained_bytes`.
+        assert!(
+            std::mem::size_of::<Op>() <= 72,
+            "an Op weighs {} bytes",
+            std::mem::size_of::<Op>()
+        );
+    }
+
+    #[test]
+    fn a_boxed_footprint_is_counted_in_the_bytes_a_glyph_edit_retains() {
+        // The history sums these to know when to forget its oldest steps: the box is heap too.
+        let edit = |footprint| Op::SetGlyphPixels {
+            id: GlyphId(1),
+            changes: vec![(0, false), (1, true)],
+            footprint,
+        };
+        let without = edit(None).retained_bytes();
+        let with = edit(Some(Box::new(Dirty::All))).retained_bytes();
+        assert_eq!(with - without, std::mem::size_of::<Dirty>());
+    }
+
+    #[test]
     fn glyph_pixel_edits_are_atomic_and_restore_repeated_pixels_in_order() {
         let mut doc = doc();
         let original = doc.clone();
@@ -305,7 +375,8 @@ mod tests {
                 &mut doc,
                 &Op::SetGlyphPixels {
                     id: GlyphId(1),
-                    changes: vec![(0, false), (1, false)]
+                    changes: vec![(0, false), (1, false)],
+                    footprint: None,
                 }
             )
             .unwrap_err(),
@@ -317,12 +388,86 @@ mod tests {
             &Op::SetGlyphPixels {
                 id: GlyphId(1),
                 changes: vec![(0, false), (0, true), (0, false)],
+                footprint: None,
             },
         )
         .unwrap();
         assert!(!doc.font.pixel(GlyphId(1), 0, 0));
         apply(&mut doc, &applied.inverse).unwrap();
         assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn a_glyph_edit_uses_the_footprint_it_carries() {
+        let mut doc = doc();
+        // The glyph is shown at (2, 1); the footprint names (0, 0), so it can only come from
+        // the op: nothing was scanned.
+        doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1));
+        let known = Dirty::Cells(CellRect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        });
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(1),
+                changes: vec![(0, false)],
+                footprint: Some(Box::new(known)),
+            },
+        )
+        .unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.dirty, known);
+        let Op::SetGlyphPixels {
+            footprint, changes, ..
+        } = &applied.inverse
+        else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(footprint.as_deref(), Some(&known), "the inverse keeps it");
+        assert_eq!(changes, &[(0, true)]);
+        let redone = apply(&mut doc, &applied.inverse).unwrap();
+        assert_eq!(redone.dirty, known);
+        let Op::SetGlyphPixels { footprint, .. } = redone.inverse else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(
+            footprint.as_deref(),
+            Some(&known),
+            "and so does the inverse of the inverse"
+        );
+    }
+
+    #[test]
+    fn a_glyph_edit_without_a_footprint_finds_every_cell_that_shows_the_glyph() {
+        let mut doc = doc();
+        doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1));
+        let shown = Dirty::Cells(CellRect {
+            x: 2,
+            y: 1,
+            w: 1,
+            h: 1,
+        });
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(1),
+                changes: vec![(0, false)],
+                footprint: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(applied.dirty, shown);
+        let Op::SetGlyphPixels { footprint, .. } = applied.inverse else {
+            panic!("a glyph edit inverts to a glyph edit")
+        };
+        assert_eq!(
+            footprint.as_deref(),
+            Some(&shown),
+            "the scan is kept for the inverse"
+        );
     }
 
     #[test]
@@ -570,6 +715,36 @@ mod tests {
         assert_eq!(applied.dirty, Dirty::All);
         apply(&mut doc, &applied.inverse).unwrap();
         assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn a_new_cell_shape_dirties_everything_and_is_reversible() {
+        let mut doc = doc();
+        let original = doc.clone();
+        let square = Op::SetCellShape {
+            shape: CellShape::Square,
+        };
+        assert_eq!(square.retained_bytes(), 0);
+        let applied = apply(&mut doc, &square).unwrap();
+        assert_eq!(doc.cell_shape(), CellShape::Square);
+        assert!(applied.changed);
+        assert_eq!(applied.dirty, Dirty::All);
+        apply(&mut doc, &applied.inverse).unwrap();
+        assert_eq!(doc, original);
+    }
+
+    #[test]
+    fn the_cell_shape_it_already_has_changes_nothing() {
+        let mut doc = doc();
+        let applied = apply(
+            &mut doc,
+            &Op::SetCellShape {
+                shape: CellShape::Native,
+            },
+        )
+        .unwrap();
+        assert!(!applied.changed);
+        assert_eq!(applied.dirty, Dirty::None);
     }
 
     #[test]

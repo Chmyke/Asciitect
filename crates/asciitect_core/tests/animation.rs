@@ -13,9 +13,9 @@ fn undo_structure_cancels_the_gesture_before_retargeting_the_active_cel() {
     for layer in [true, false] {
         let mut s = session();
         if layer {
-            s.insert_layer();
+            s.insert_layer().unwrap();
         } else {
-            s.insert_frame(false);
+            s.insert_frame(false).unwrap();
         }
         s.set_tool(asciitect_core::Tool::Line);
         s.pointer_down(0, 0);
@@ -54,7 +54,7 @@ fn duration_drag_is_one_undo_step_and_frame_changes_close_it() {
     assert_eq!(s.doc().frames()[0].duration_ms, 350);
     s.begin_duration_edit();
     s.set_frame_duration(400);
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     s.undo();
     assert_eq!(s.doc().frames().len(), 1);
     assert_eq!(s.doc().frames()[0].duration_ms, 400);
@@ -67,11 +67,11 @@ fn frames_duplicate_all_layers_and_round_trip_history() {
     let mut s = session();
     s.pointer_down(0, 0);
     s.pointer_up(0, 0);
-    s.insert_layer();
+    s.insert_layer().unwrap();
     s.pointer_down(1, 0);
     s.pointer_up(1, 0);
     let before = s.doc().clone();
-    s.insert_frame(true);
+    s.insert_frame(true).unwrap();
     assert_eq!(s.frame(), 1);
     for l in 0..2 {
         assert_eq!(s.doc().cel(l, 0), s.doc().cel(l, 1));
@@ -98,10 +98,10 @@ fn layers_and_frames_reorder_without_losing_cells() {
     s.pointer_down(0, 0);
     s.pointer_up(0, 0);
     let marked = s.doc().cel(0, 0).unwrap().clone();
-    s.insert_layer();
+    s.insert_layer().unwrap();
     s.move_layer(0);
     assert_eq!(s.doc().cel(1, 0), Some(&marked));
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     s.move_frame(0);
     assert_eq!(s.doc().cel(1, 1), Some(&marked));
     s.delete_layer();
@@ -119,7 +119,7 @@ fn layers_and_frames_reorder_without_losing_cells() {
 #[test]
 fn switching_frames_ends_the_old_stroke_and_locked_layers_ignore_paint() {
     let mut s = session();
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     s.set_frame(0);
     s.pointer_down(0, 0);
     s.set_frame(1);
@@ -164,7 +164,7 @@ fn existing_tags_stay_valid_and_undo_restores_them_exactly() {
     });
     let mut s = Session::new(d);
     let before = s.doc().clone();
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     assert!(s.doc().validate().is_ok());
     s.undo();
     assert_eq!(s.doc(), &before);
@@ -199,7 +199,7 @@ fn span(s: &Session) -> (usize, usize) {
 #[test]
 fn inserting_a_frame_before_a_tag_shifts_it() {
     let mut s = tagged(1, 2);
-    s.insert_frame(false);
+    s.insert_frame(false).unwrap();
     assert_eq!(s.frame(), 1, "the new frame follows the first one");
     assert_eq!(span(&s), (2, 3));
 }

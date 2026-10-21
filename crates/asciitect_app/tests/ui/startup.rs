@@ -1,5 +1,7 @@
 //! Launching with a project: what a double-click on a drawing does.
 use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::common::*;
 use asciitect_app::App;
@@ -233,4 +235,67 @@ fn the_window_eframe_runs_draws_the_editor() {
     window.run();
     window.get_by_label("Canvas");
     window.get_by_label("16 × 8 cells");
+}
+
+/// Real time the program may take to answer a question that needs no window. A program that
+/// opened its window instead would never end by itself.
+const QUICK: Duration = Duration::from_secs(5);
+
+/// Runs the real program with `args` and returns what it printed. No display or data folder is
+/// needed: the answer comes before anything of the window is touched.
+fn ask_the_program(args: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_asciitect"))
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let deadline = Instant::now() + QUICK;
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            return child.wait_with_output().unwrap();
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("`asciitect {args:?}` did not answer within {QUICK:?}: it opened its window");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[test]
+fn help_and_version_answer_without_a_window() {
+    let version = format!(
+        "asciitect {}
+",
+        env!("CARGO_PKG_VERSION")
+    );
+    for flag in ["--version", "-V"] {
+        let output = ask_the_program(&[flag]);
+        assert_eq!(output.status.code(), Some(0), "{flag}");
+        assert_eq!(text(&output.stdout), version, "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+    }
+    for flag in ["--help", "-h"] {
+        let output = ask_the_program(&[flag]);
+        assert_eq!(output.status.code(), Some(0), "{flag}");
+        assert!(text(&output.stdout).contains("Usage: asciitect"), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+    }
+}
+
+#[test]
+fn an_unknown_option_is_refused_on_the_error_output_with_status_2() {
+    let output = ask_the_program(&["--frobnicate"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let message = text(&output.stderr);
+    assert!(message.contains("--frobnicate"), "{message}");
+    assert!(message.contains("--help"), "{message}");
 }

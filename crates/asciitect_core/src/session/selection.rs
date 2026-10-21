@@ -1,7 +1,8 @@
 //! Selection, clipboard and temporary placement.
 
 use super::*;
-use crate::{Font, FontError};
+use crate::history::Selections;
+use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
     clip: Clip,
@@ -10,7 +11,80 @@ pub(super) struct Floating {
     pending_font: Option<Font>,
 }
 
+/// What the status bar says about the last paste of a text, while it matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasteNotice {
+    /// The paste floats, but `missing` characters were not in the font and became empty cells,
+    /// and `cut` tells whether what passed the largest canvas was dropped.
+    Lost { missing: usize, cut: bool },
+    /// The text had nothing to draw, so nothing floats.
+    Nothing,
+}
+
+/// A text with `\n` for every line end and none at its end: two texts that differ only by what a
+/// system clipboard changes in transit read the same.
+fn plain_lines(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_end_matches('\n')
+        .to_owned()
+}
+
+/// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
+/// character, provided `id` has a character and is the glyph `by_char` gives for it; else `id`.
+fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
+    let Some(ch) = font.get(id).and_then(|glyph| glyph.ch()) else {
+        return id;
+    };
+    if font.by_char(ch) != Some(id) {
+        return id;
+    }
+    font.by_char(turned_char(ch, turn)).unwrap_or(id)
+}
+
+/// Where the top-left corner of a `w` by `h` block at `at` goes when it is turned: a flip keeps
+/// it, a quarter turn keeps the centre, with the half difference cut towards zero.
+fn turned_origin(at: (i32, i32), w: u32, h: u32, turn: Turn) -> (i32, i32) {
+    if !turn.swaps_sides() {
+        return at;
+    }
+    let half = (w as i32 - h as i32) / 2;
+    clamp(at.0.saturating_add(half), at.1.saturating_sub(half))
+}
+
 impl Clip {
+    /// The clip flipped or turned by `turn`; each glyph is replaced as `turned_glyph` says, in
+    /// the font of the clip, which holds the glyphs a paste is still waiting to bring.
+    fn turned(&self, turn: Turn) -> Clip {
+        let (w, h) = (self.w, self.h);
+        let (new_w, new_h) = if turn.swaps_sides() { (h, w) } else { (w, h) };
+        let mut glyphs: BTreeMap<GlyphId, GlyphId> = BTreeMap::new();
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for y in 0..new_h {
+            for x in 0..new_w {
+                let (from_x, from_y) = match turn {
+                    Turn::FlipHorizontal => (w - 1 - x, y),
+                    Turn::FlipVertical => (x, h - 1 - y),
+                    Turn::RotateRight => (y, h - 1 - x),
+                    Turn::RotateLeft => (w - 1 - y, x),
+                };
+                let mut cell = self.cells[(from_y * w + from_x) as usize];
+                if let Some(ink) = &mut cell.ink {
+                    ink.glyph = *glyphs
+                        .entry(ink.glyph)
+                        .or_insert_with(|| turned_glyph(&self.font, ink.glyph, turn));
+                }
+                cells.push(cell);
+            }
+        }
+        Clip {
+            w: new_w,
+            h: new_h,
+            cells,
+            font: self.font.clone(),
+        }
+    }
+
     /// Rebinds copied masks without changing any existing glyph in the destination font.
     fn remap_font(&mut self, target: &Font) -> Result<Option<Font>, FontError> {
         if self.font.same_data(target) {
@@ -121,9 +195,15 @@ impl Session {
         self.tool = tool;
     }
 
-    /// Cancels only the unfinished selection gesture, preserving its original selection.
+    /// Cancels only the unfinished selection gesture, preserving its original selection; it also
+    /// ends a paste notice (`Nothing` always, `Lost` with its floating paste).
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
+        // A notice about a floating paste ends with it; one about a paste that drew nothing, with
+        // the next gesture, of which this is one.
+        if floating || self.paste_notice == Some(PasteNotice::Nothing) {
+            self.paste_notice = None;
+        }
         let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
         if selecting && let Some(Gesture::Pointer(drag)) = self.end_gesture() {
             self.selection = drag.selection_before;
@@ -137,6 +217,7 @@ impl Session {
         if self.floating.is_none() {
             return;
         }
+        self.paste_notice = None;
         let changes = self.placement_changes();
         let Some(floating) = self.floating.take() else {
             return;
@@ -149,15 +230,23 @@ impl Session {
         }
         self.finish_glyph_stroke();
         self.finish_palette_edit();
-        self.one_step(|session| session.place(&floating, changes));
         let (x, y) = floating.at;
-        self.selection = self.clip_rect(
+        let after = self.clip_rect(
             (x, y),
             (
                 x + floating.clip.w as i32 - 1,
                 y + floating.clip.h as i32 - 1,
             ),
         );
+        let selections = Selections {
+            before: self.selection,
+            after,
+        };
+        self.one_step(|session| {
+            session.history.set_selections(selections);
+            session.place(&floating, changes);
+        });
+        self.selection = after;
     }
 
     /// Writes the floating cells, and the glyphs of the clipboard they use.
@@ -209,6 +298,7 @@ impl Session {
                 source: Some(rect),
                 pending_font: None,
             });
+            self.floating_revision += 1;
         }
     }
 
@@ -239,11 +329,11 @@ impl Session {
         let Some(floating) = &self.floating else {
             return changes;
         };
-        if let Some(source) = floating.source {
-            for (index, cell) in floating.clip.cells.iter().enumerate() {
-                if !cell.is_empty() {
-                    let x = source.x as i32 + (index as u32 % floating.clip.w) as i32;
-                    let y = source.y as i32 + (index as u32 / floating.clip.w) as i32;
+        let grid = self.doc.cel(self.layer, self.frame);
+        // The source rectangle is emptied whatever shape the clip has taken since it was lifted.
+        if let (Some(source), Some(grid)) = (floating.source, grid) {
+            for (x, y) in rect_points(source) {
+                if grid.get(x, y).is_some_and(|cell| !cell.is_empty()) {
                     changes.insert((x, y), Cell::EMPTY);
                 }
             }
@@ -257,7 +347,7 @@ impl Session {
                 }
             }
         }
-        if let Some(grid) = self.doc.cel(self.layer, self.frame) {
+        if let Some(grid) = grid {
             changes.retain(|&(x, y), cell| grid.get(x, y) != Some(*cell));
         }
         changes
@@ -373,6 +463,7 @@ impl Session {
     /// Empty clipboard cells leave the canvas untouched.
     pub fn paste(&mut self, x: i32, y: i32) {
         if self.locked() {
+            self.refuse_paste(None);
             return;
         }
         let Some(mut clip) = self
@@ -381,11 +472,75 @@ impl Session {
             .filter(|clip| clip.cells.iter().any(|cell| !cell.is_empty()))
             .cloned()
         else {
+            self.refuse_paste(None);
             return;
         };
         let Ok(pending_font) = clip.remap_font(&self.doc.font) else {
+            self.refuse_paste(None);
             return;
         };
+        self.float_clip(clip, x, y, pending_font);
+    }
+
+    /// Pastes the text of the system clipboard: the clipboard of this session when the text is
+    /// its own, else the text read as a drawing; either floats at (`x`, `y`).
+    pub fn paste_system_text(&mut self, text: &str, x: i32, y: i32) {
+        if self
+            .clipboard_text()
+            .is_some_and(|own| plain_lines(&own) == plain_lines(text))
+        {
+            self.paste(x, y);
+            return;
+        }
+        if self.locked() {
+            self.refuse_paste(None);
+            return;
+        }
+        let mut art = read_text_art(text, &self.doc.font, self.brush.fg);
+        if art.cells.is_empty() {
+            self.refuse_paste(Some(PasteNotice::Nothing));
+            return;
+        }
+        // A free glyph color joins the palette now, and the brush takes it: the cells follow.
+        self.resolve_free_colors(true, false);
+        for ink in art.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
+            ink.fg = self.brush.fg;
+        }
+        let clip = Clip {
+            w: art.w,
+            h: art.h,
+            cells: art.cells,
+            font: self.doc.font.clone(),
+        };
+        self.float_clip(clip, x, y, None);
+        // Set after `float_clip`, which clears the notice when it drops the floating before.
+        if art.missing > 0 || art.cut {
+            self.paste_notice = Some(PasteNotice::Lost {
+                missing: art.missing,
+                cut: art.cut,
+            });
+        }
+    }
+
+    /// What the status bar says about the last paste of a text, while it matters: a lost
+    /// character or a cut lives as long as the paste floats, an empty one until the next gesture.
+    pub fn paste_notice(&self) -> Option<PasteNotice> {
+        self.paste_notice
+    }
+
+    /// Settles the notice of a paste that was refused: it becomes `notice`, unless a paste floats,
+    /// which a refused attempt leaves as it is, notice included.
+    fn refuse_paste(&mut self, notice: Option<PasteNotice>) {
+        if self.floating.is_none() {
+            self.paste_notice = notice;
+        }
+    }
+
+    /// Makes `clip` the floating paste with its corner at (`x`, `y`): any selection gesture
+    /// is cancelled (which ends the notice of the paste it replaces), a stroke and text entry end,
+    /// and the tool becomes Select. `pending_font` holds the glyphs the clip still has to bring
+    /// into the document.
+    fn float_clip(&mut self, clip: Clip, x: i32, y: i32, pending_font: Option<Font>) {
         self.cancel_selection_gesture();
         // A run of durations goes on around the paste; a stroke ends.
         if !matches!(self.gesture, Some(Gesture::Durations)) {
@@ -399,6 +554,50 @@ impl Session {
             source: None,
             pending_font,
         });
+        self.floating_revision += 1;
+    }
+
+    /// Counts the changes of the floating content (a new paste, a lift, a turn), so that a view
+    /// keeping a picture of it knows when to draw it again.
+    pub fn floating_revision(&self) -> u64 {
+        self.floating_revision
+    }
+
+    /// Whether `turn_selection` would act: a selection or a floating paste, on an unlocked
+    /// layer, with no pointer gesture under way and no text being typed.
+    pub fn can_turn_selection(&self) -> bool {
+        (self.selection.is_some() || self.floating.is_some())
+            && !self.locked()
+            && !matches!(self.gesture, Some(Gesture::Pointer(_)))
+            && !self.accepts_text()
+    }
+
+    /// Flips or turns the selected cells: a floating paste in place, without an undo step;
+    /// cells of the layer by lifting and laying them back at once, as one undo step.
+    pub fn turn_selection(&mut self, turn: Turn) {
+        if !self.can_turn_selection() {
+            return;
+        }
+        if let Some(floating) = &mut self.floating {
+            floating.at = turned_origin(floating.at, floating.clip.w, floating.clip.h, turn);
+            floating.clip = floating.clip.turned(turn);
+            self.floating_revision += 1;
+            return;
+        }
+        let Some(rect) = self.selection else {
+            return;
+        };
+        let Some(clip) = self.selected_clip() else {
+            return;
+        };
+        let at = turned_origin((rect.x as i32, rect.y as i32), rect.w, rect.h, turn);
+        self.floating = Some(Floating {
+            clip: clip.turned(turn),
+            at,
+            source: Some(rect),
+            pending_font: None,
+        });
+        self.commit_floating();
     }
 
     /// Moves the selected cells; what they leave behind becomes empty.
@@ -416,5 +615,170 @@ impl Session {
         self.begin_selection_move((rect.x as i32, rect.y as i32));
         self.offset_floating(dx, dy);
         self.commit_floating();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! One pair of fonts goes through both ways of matching the glyphs of one font to those of
+    //! another: replacing the document's font (`Session::use_font`) and pasting cells copied
+    //! under another font (`Clip::remap_font`). These tests pin both rules as they stand. Font
+    //! replacement matches a named glyph by its character alone and an anonymous one by its
+    //! drawing, one for one, taking the last of identical glyphs; a paste matches by character and
+    //! drawing and takes the first. That anonymous glyphs match one for one is documented intent
+    //! (`use_font`'s doc comment). Whether taking the last is intended is an open question: it may
+    //! only be how `Vec::pop` behaves.
+    use super::*;
+
+    /// A 2x2 drawing from four bits, row by row, the first pixel being the highest bit.
+    fn small(bits: u8) -> Vec<bool> {
+        (0..4).map(|i| (bits >> (3 - i)) & 1 == 1).collect()
+    }
+
+    /// A 4x4 drawing from sixteen bits, row by row, the first pixel being the highest bit.
+    fn large(bits: u16) -> Vec<bool> {
+        (0..16).map(|i| (bits >> (15 - i)) & 1 == 1).collect()
+    }
+
+    /// What `small(bits)` becomes in 4x4 cells: every pixel grows into a 2x2 block.
+    fn doubled(bits: u8) -> Vec<bool> {
+        let small = small(bits);
+        (0..16).map(|i| small[(i / 8) * 2 + (i % 4) / 2]).collect()
+    }
+
+    /// The font the glyphs come from: three named glyphs and six drawing symbols, 2x2 pixels.
+    fn source_font() -> Font {
+        let mut font = Font::new(2, 2).unwrap();
+        for (id, ch, bits) in [
+            (7, Some('A'), 0b1001),
+            (8, Some('B'), 0b1100),
+            (9, Some('D'), 0b0110),
+            (90, None, 0b0100),
+            (91, None, 0b0010),
+            (92, None, 0b0001),
+            (93, None, 0b0001),
+            (94, None, 0b1000),
+            (95, None, 0b0010),
+        ] {
+            font.insert(GlyphId(id), ch, small(bits)).unwrap();
+        }
+        font
+    }
+
+    /// The font they go to, 4x4 pixels.
+    fn target_font() -> Font {
+        let mut font = Font::new(4, 4).unwrap();
+        for (id, ch, bits) in [
+            // An 'A' drawn otherwise than the source's.
+            (3, Some('A'), large(0xFFFF)),
+            // A 'B' drawn as the source's, once resampled.
+            (8, Some('B'), doubled(0b1100)),
+            // A drawing symbol that is the source's 90 once resampled.
+            (5, None, doubled(0b0100)),
+            // The id of the source's 91, another drawing.
+            (91, None, large(0x0F0F)),
+            // A character the source does not have.
+            (6, Some('C'), large(0x1248)),
+            // The only drawing that the source's twins 92 and 93 resemble.
+            (40, None, doubled(0b0001)),
+            // Two drawing symbols alike, the source's 94 once resampled, another between them.
+            (20, None, doubled(0b1000)),
+            (22, None, large(0x6996)),
+            (21, None, doubled(0b1000)),
+        ] {
+            font.insert(GlyphId(id), ch, bits).unwrap();
+        }
+        font
+    }
+
+    type Entry = (u32, Option<char>, String);
+
+    /// A glyph as one line, its pixels shown as `#` and `.`, so that a failure can be read.
+    fn entry(id: u32, ch: Option<char>, bits: Vec<bool>) -> Entry {
+        (
+            id,
+            ch,
+            bits.iter().map(|&on| if on { '#' } else { '.' }).collect(),
+        )
+    }
+
+    fn sheet(font: &Font) -> Vec<Entry> {
+        font.glyphs()
+            .iter()
+            .map(|glyph| entry(glyph.id().0, glyph.ch(), glyph.bits().to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn replacing_the_font_matches_a_character_by_itself_and_a_symbol_by_its_drawing_once() {
+        let mut s = Session::new(Document::new(1, 1, source_font()).unwrap());
+        s.use_font(target_font()).unwrap();
+        let mut expected = vec![
+            // Named glyphs keep their ids and take the target's drawing of their character, even
+            // when it differs ('A'); without that character, they are resampled ('D').
+            entry(7, Some('A'), large(0xFFFF)),
+            entry(8, Some('B'), doubled(0b1100)),
+            entry(9, Some('D'), doubled(0b0110)),
+            // Symbols keep their ids and are resampled: a match in the target is used up, so the
+            // twin 93 finds nothing left of 40, and 95 finds nothing like 91.
+            entry(90, None, doubled(0b0100)),
+            entry(91, None, doubled(0b0010)),
+            entry(92, None, doubled(0b0001)),
+            entry(93, None, doubled(0b0001)),
+            entry(94, None, doubled(0b1000)),
+            entry(95, None, doubled(0b0010)),
+        ];
+        // The target glyphs nothing used join in sheet order. 20 and 21 draw alike and 94 uses
+        // one up: the last, 21, so that 20 is the one that joins.
+        expected.extend([
+            entry(96, None, large(0x0F0F)),
+            entry(97, Some('C'), large(0x1248)),
+            entry(98, None, doubled(0b1000)),
+            entry(99, None, large(0x6996)),
+        ]);
+        assert_eq!(sheet(&s.doc().font), expected);
+    }
+
+    #[test]
+    fn pasting_matches_a_glyph_by_its_character_and_drawing_and_reuses_the_first() {
+        let mut s = Session::new(Document::new(9, 1, target_font()).unwrap());
+        let source = source_font();
+        let ids = [7, 8, 9, 90, 91, 92, 93, 94, 95];
+        s.clipboard = Some(Clip {
+            w: ids.len() as u32,
+            h: 1,
+            cells: ids
+                .iter()
+                .map(|&id| Cell {
+                    ink: Some(Ink {
+                        glyph: GlyphId(id),
+                        fg: ColorId(0),
+                    }),
+                    bg: None,
+                })
+                .collect(),
+            font: source,
+        });
+        s.paste(0, 0);
+        let pasted: Vec<u32> = (0..ids.len() as i32)
+            .map(|x| s.selection_preview_at(x, 0).unwrap().ink.unwrap().glyph.0)
+            .collect();
+        // 'A' and 'D' are drawn as no glyph of the target is, and 91 shares neither the drawing
+        // of the target's 91 nor of any other: each joins, 95 sharing what 91 brought. 'B' is the
+        // target's 8 and 90 its 5. The twins 92 and 93 both take 40, and 94 the first of 20 and
+        // 21.
+        assert_eq!(pasted, [92, 8, 93, 5, 94, 40, 40, 20, 94]);
+        let mut expected = sheet(&target_font());
+        expected.extend([
+            entry(92, Some('A'), doubled(0b1001)),
+            entry(93, Some('D'), doubled(0b0110)),
+            entry(94, None, doubled(0b0010)),
+        ]);
+        assert_eq!(sheet(s.selection_preview_font()), expected);
+        assert_eq!(
+            sheet(&s.doc().font),
+            sheet(&target_font()),
+            "the document waits for the paste to be confirmed"
+        );
     }
 }

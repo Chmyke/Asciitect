@@ -13,7 +13,12 @@ impl Playback {
     pub fn stop(&mut self) {
         self.started = None;
     }
+    /// Starts playing from `frame`. Fewer than two frames start nothing: looping on one would
+    /// never stop, and the canvas stays frozen while playing.
     pub fn start(&mut self, now: f64, frame: usize, frames: &[Frame]) {
+        if frames.len() < 2 {
+            return;
+        }
         self.started = Some(now);
         self.offset_ms = frames
             .iter()

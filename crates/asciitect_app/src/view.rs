@@ -96,6 +96,13 @@ pub fn zoom_out(zoom: f32) -> f32 {
     }
 }
 
+/// Every step of the zoom scale, from `MIN_ZOOM` to `MAX_ZOOM`.
+pub fn zoom_steps() -> impl Iterator<Item = f32> {
+    std::iter::successors(Some(MIN_ZOOM), |&zoom| {
+        (zoom < MAX_ZOOM).then(|| zoom_in(zoom))
+    })
+}
+
 /// The zoom as the bar shows it: `¼×`, `½×`, then `3×`.
 pub fn zoom_label(zoom: f32) -> String {
     if zoom == MIN_ZOOM {
@@ -104,6 +111,21 @@ pub fn zoom_label(zoom: f32) -> String {
         "½×".into()
     } else {
         format!("{zoom}×")
+    }
+}
+
+/// The least width a panel over the canvas must leave for the drawing to be fitted beside it;
+/// with less, the drawing keeps the whole canvas area.
+const MIN_UNCOVERED: f32 = 96.0;
+
+/// The part of the canvas `area` left visible by a panel lying over its left side up to
+/// `cover_right`.
+pub fn uncovered(area: Rect, cover_right: Option<f32>) -> Rect {
+    match cover_right {
+        Some(right) if right > area.min.x && area.max.x - right >= MIN_UNCOVERED => {
+            Rect::from_min_max(Pos2::new(right, area.min.y), area.max)
+        }
+        _ => area,
     }
 }
 
@@ -146,6 +168,34 @@ mod tests {
     }
 
     const IMAGE: Vec2 = vec2(64.0, 32.0);
+
+    #[test]
+    fn the_zoom_steps_run_from_a_quarter_to_the_largest() {
+        let steps: Vec<f32> = zoom_steps().collect();
+        assert_eq!(steps[..4], [MIN_ZOOM, 0.5, 1.0, 2.0]);
+        assert_eq!(steps.last(), Some(&MAX_ZOOM));
+        assert_eq!(steps.len(), 2 + MAX_ZOOM as usize);
+    }
+
+    #[test]
+    fn what_a_panel_over_the_canvas_leaves_visible_is_the_part_right_of_it() {
+        let area = Rect::from_min_max(pos2(200.0, 50.0), pos2(1000.0, 700.0));
+        assert_eq!(uncovered(area, None), area);
+        assert_eq!(
+            uncovered(area, Some(150.0)),
+            area,
+            "a panel left of the canvas hides none of it"
+        );
+        assert_eq!(
+            uncovered(area, Some(480.0)),
+            Rect::from_min_max(pos2(480.0, 50.0), pos2(1000.0, 700.0))
+        );
+        assert_eq!(
+            uncovered(area, Some(990.0)),
+            area,
+            "too little is left: the drawing keeps the whole area"
+        );
+    }
 
     #[test]
     fn the_image_is_centered_and_scaled_by_the_zoom() {

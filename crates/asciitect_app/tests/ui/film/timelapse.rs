@@ -4,8 +4,8 @@
 //! frame 0 is the empty canvas, each next frame the canvas once a pass of paint is done, and a
 //! frame's duration the screen time the clip gives to that pass. The scenario finds what each
 //! pass changed, picks every brush in the panels (glyph sheet, wells, palette) and paints the
-//! changed cells with the pencil, a row at a time; a first pass that covers an empty canvas in
-//! one color is a click of the fill tool. After each pass the canvas must equal its frame.
+//! changed cells with the pencil, a row at a time; a first pass that covers an empty canvas
+//! with one brush is a click of the fill tool. After each pass the canvas must equal its frame.
 //!
 //! Only some of the window's frames become images, spread over the pass by the work done:
 //! that is what speeds the clip up. Every cell is still painted by pointer events.
@@ -17,7 +17,7 @@ use asciitect_app::colors::{NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH};
 use asciitect_app::glyphs::{NO_GLYPH, glyph_name};
 use asciitect_app::layout::TimelineHeight;
 use asciitect_core::{
-    Cell, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Tool, Well,
+    Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Tool, Well,
 };
 use eframe::egui::{Modifiers, MouseWheelUnit, Rect, TouchPhase};
 use egui_kittest::kittest::NodeT;
@@ -158,6 +158,7 @@ fn timelapse_window(script: &Document) -> Window {
         rows: script.rows(),
         palette: script.palette.clone(),
         font: script.font.clone(),
+        cell_shape: script.cell_shape(),
         layers: vec![Layer {
             name: "Pond".to_owned(),
             visible: true,
@@ -172,7 +173,9 @@ fn timelapse_window(script: &Document) -> Window {
     app.editor = Editor::new(doc);
     app.editor.mark_saved(PathBuf::from("koi.asciitect"));
     app.panels.timeline_height = TimelineHeight(150.0);
-    let mut window = window_sized(app, vec2(1280.0, 800.0));
+    // 34 points taller than the showcase captures: the line of the tool options above the
+    // canvas takes them, and the pond keeps its 2x.
+    let mut window = window_sized(app, vec2(1280.0, 834.0));
     asciitect_app::theme::apply(&window.ctx);
     window.run();
     assert_eq!(window.state().editor.view.zoom, 2.0, "the pond fits at 2x");
@@ -585,6 +588,7 @@ fn a_pass_paints_each_brush_by_rows_in_the_order_of_the_sheet() {
         rows: 2,
         palette: Document::new(1, 1, font.clone()).unwrap().palette,
         font,
+        cell_shape: CellShape::Native,
         layers: vec![Layer {
             name: "Pond".to_owned(),
             visible: true,

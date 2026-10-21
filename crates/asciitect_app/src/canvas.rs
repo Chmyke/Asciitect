@@ -1,7 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
 use asciitect_core::{Button, Dirty, ViewId};
-use asciitect_render::Image;
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
@@ -9,7 +8,7 @@ use eframe::egui::{
 };
 
 use crate::editor::Editor;
-use crate::frame::{Display, Update, display, update_for};
+use crate::frame::{Display, Update, color_image, display, update_for};
 use crate::view::{self, View};
 use crate::{resize, theme};
 
@@ -17,85 +16,111 @@ use crate::{resize, theme};
 /// file read gives (a canvas too large for one texture is shown reduced).
 pub const CANNOT_DISPLAY: &str = "This canvas cannot be displayed. It can still be saved.";
 
-/// Crisp pixels when the image is enlarged, averaged pixels when it is reduced below 1:1.
-pub const CANVAS_TEXTURE: TextureOptions = TextureOptions {
-    magnification: TextureFilter::Nearest,
-    minification: TextureFilter::Linear,
-    wrap_mode: TextureWrapMode::ClampToEdge,
-    mipmap_mode: Some(TextureFilter::Linear),
-};
+/// The filters of the canvas texture: crisp pixels when the image is enlarged, averaged pixels
+/// when it is reduced below 1:1. `zoom` is screen pixels per image pixel, `step` the image
+/// pixels the texture holds per pixel of its own (see `frame::display`). Screen pixels are the
+/// display's own, not egui points: the density of the screen (`pixels_per_point`, below 1 in a
+/// browser zoomed out) is already in the zoom, which `View::image_rect` divides by it.
+///
+/// The reduced view gets mipmaps, which a quarter-size view needs to average four pixels per
+/// side, not two. Others go without: egui_glow rebuilds every level of the texture after each
+/// upload, however small, and an enlarged view never reads them.
+pub fn canvas_texture(zoom: f32, step: u32) -> TextureOptions {
+    let reduced = zoom * (step as f32) < 1.0;
+    TextureOptions {
+        magnification: TextureFilter::Nearest,
+        minification: TextureFilter::Linear,
+        wrap_mode: TextureWrapMode::ClampToEdge,
+        mipmap_mode: reduced.then_some(TextureFilter::Linear),
+    }
+}
 
 /// The onion skin's own account of the session's changes.
 const ONION_VIEW: ViewId = ViewId(1);
+
+/// What a texture was filled for: how the frame was shown, and the filters it was given. A
+/// texture filled for one `Filled` is filled again for any other.
+#[derive(Clone, Copy, PartialEq)]
+struct Filled {
+    display: Display,
+    options: TextureOptions,
+}
 
 /// The current frame as a texture, kept in step with the session.
 #[derive(Default)]
 pub struct Surface {
     pub onion: bool,
     onion_texture: Option<TextureHandle>,
-    /// How the frame was shown when the onion texture was last filled.
-    onion_display: Option<Display>,
+    /// What the onion texture was last filled for.
+    onion_shown: Option<Filled>,
     texture: Option<TextureHandle>,
-    /// How the frame was shown when the texture was last filled.
-    shown: Option<Display>,
+    /// What the texture was last filled for.
+    shown: Option<Filled>,
     pub grid: bool,
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
+    floating: crate::canvas_overlay::Floating,
 }
 
 impl Surface {
-    /// Uploads what changed since the last call. Returns the image size in pixels at scale 1;
-    /// the texture may hold it reduced (see `frame::display`).
+    /// Uploads what changed since the last call, with the cells in the shape the editor shows.
+    /// Returns the image size in pixels at scale 1; the texture may hold it reduced (see
+    /// `frame::display`). The filters follow the zoom as it stands now, which the frame
+    /// changes later: `show` asks for another frame when that makes them wrong.
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
         let dirty = editor.session.take_dirty();
         let onion_changes = editor.session.take_changes(ONION_VIEW);
+        self.floating.sync(&mut editor.session);
+        let shape = editor.shown_shape();
         let doc = editor.session.doc();
-        let shown = display(doc, max_side);
-        // A first texture, or a canvas shown at another size, needs the whole image.
-        let dirty = if self.texture.is_none() || self.shown != Some(shown) {
+        let shown = display(doc, shape, max_side);
+        let options = canvas_texture(editor.view.zoom, shown.step);
+        let filled = Filled {
+            display: shown,
+            options,
+        };
+        // A first texture, or a canvas shown at another size, in other cells or with other
+        // filters, needs the whole image: the graphics card takes the filters from an upload.
+        let dirty = if self.texture.is_none() || self.shown != Some(filled) {
             Dirty::All
         } else {
             dirty
         };
-        self.shown = Some(shown);
+        self.shown = Some(filled);
         let frame = editor.session.frame();
         if !self.onion {
             self.onion_texture = None;
         } else if self.onion_texture.is_none()
-            || self.onion_display != Some(shown)
+            || self.onion_shown != Some(filled)
             || onion_changes == Dirty::All
         {
-            self.onion_display = Some(shown);
-            self.onion_texture = crate::animation::onion_image(doc, frame, shown.step)
-                .map(|image| ctx.load_texture("onion-skin", color_image(&image), CANVAS_TEXTURE));
+            self.onion_shown = Some(filled);
+            self.onion_texture = crate::animation::onion_image(doc, frame, shape, shown.step)
+                .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
             for rect in onion_changes.regions(doc.cols(), doc.rows()) {
                 if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shown.step)
+                    crate::animation::onion_region(doc, frame, rect, shape, shown.step)
                 {
-                    texture.set_partial(
-                        [x as usize, y as usize],
-                        color_image(&image),
-                        CANVAS_TEXTURE,
-                    );
+                    texture.set_partial([x as usize, y as usize], color_image(&image), options);
                 }
             }
         }
-        match update_for(doc, frame, dirty, shown.step) {
+        match update_for(doc, shape, frame, dirty, shown.step) {
             Some(Update::Full(image)) => match &mut self.texture {
-                Some(texture) => texture.set(color_image(&image), CANVAS_TEXTURE),
+                Some(texture) => texture.set(color_image(&image), options),
                 None => {
                     let image = color_image(&image);
-                    let texture = ctx.load_texture("canvas", image, CANVAS_TEXTURE);
+                    let texture = ctx.load_texture("canvas", image, options);
                     self.texture = Some(texture);
                 }
             },
             Some(Update::Patch { x, y, image }) => {
                 if let Some(texture) = &mut self.texture {
                     let at = [x as usize, y as usize];
-                    texture.set_partial(at, color_image(&image), CANVAS_TEXTURE);
+                    texture.set_partial(at, color_image(&image), options);
                 }
             }
             Some(Update::Patches(patches)) => {
@@ -104,7 +129,7 @@ impl Surface {
                         texture.set_partial(
                             [patch.x as usize, patch.y as usize],
                             color_image(&patch.image),
-                            CANVAS_TEXTURE,
+                            options,
                         );
                     }
                 }
@@ -121,9 +146,13 @@ impl Surface {
     }
 }
 
-fn color_image(image: &Image) -> egui::ColorImage {
-    let size = [image.width as usize, image.height as usize];
-    egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba)
+impl Surface {
+    /// Whether the texture's filters, chosen for the zoom of its last upload, no longer suit
+    /// `zoom`.
+    fn filters_stale(&self, zoom: f32) -> bool {
+        self.shown
+            .is_some_and(|filled| filled.options != canvas_texture(zoom, filled.display.step))
+    }
 }
 
 /// Shows the canvas in the rest of `ui` and forwards gestures to the session, unless
@@ -134,21 +163,29 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
         return;
     };
-    let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+    // Not focusable (`Sense::drag()` would be): a canvas that Tab stopped on would hold the
+    // focus, and with it Enter and the arrows, until something else took it.
+    let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.
     // The handles sit around the image: leave them room, or they would fall outside the area.
+    // A panel over the left of the canvas leaves the rest: the drawing is fitted there.
     if editor.fit_pending && ui.ctx().cumulative_pass_nr() > 0 {
-        let room = area.size() - Vec2::splat(2.0 * resize::HANDLE_GUTTER);
+        let visible = view::uncovered(area, editor.overlay_right);
+        let room = visible.size() - Vec2::splat(2.0 * resize::HANDLE_GUTTER);
         editor.view = View {
             zoom: view::fit(room, image_px, ppp),
-            pan: Vec2::ZERO,
+            pan: visible.center() - area.center(),
         };
         editor.fit_pending = false;
     }
     let panning = zoom_and_pan(ui, &response, editor, area, image_px, ppp);
+    // The textures were filled for the zoom of the last frame, and it may have changed since.
+    if surface.filters_stale(editor.view.zoom) {
+        ui.ctx().request_repaint();
+    }
     let image = editor.view.image_rect(area, image_px, ppp);
     let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
     editor.hover = response
@@ -214,6 +251,17 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
     }
     steps
 }
+
+/// What the help window tells of the canvas: what happens, then how. Keep it in step with
+/// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
+pub const GESTURES: [(&str, &str); 6] = [
+    ("Zoom", "Wheel"),
+    ("Pan", "Space + drag · Middle drag"),
+    ("Move the selection", "Drag inside it"),
+    ("Cancel a shape or selection", "Esc while dragging"),
+    ("New line of text", "Enter"),
+    ("Stop typing", "Esc while typing"),
+];
 
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Space pans only while egui drags the left button: after a tap of the other button ended that
@@ -349,6 +397,17 @@ fn paint(
         &mut surface.preview_sheet,
         surface.transparency,
     );
+    // Over the onion skin and the brush preview, which it covers where it changes cells.
+    if let Some(filled) = surface.shown {
+        surface.floating.paint(
+            painter,
+            image,
+            session,
+            filled.display,
+            filled.options,
+            surface.transparency,
+        );
+    }
     if surface.grid {
         crate::canvas_overlay::grid(painter, image, cols, rows);
     }
@@ -393,6 +452,9 @@ fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::ResizePreview;
+    use crate::test_fonts::tall_font;
+    use asciitect_core::{Anchor, CellShape};
 
     /// Takes the canvas texture changes egui would send to the graphics card, with the
     /// filters each one asks for.
@@ -420,12 +482,54 @@ mod tests {
 
     #[test]
     fn the_canvas_is_crisp_when_enlarged_and_smooth_when_reduced() {
-        assert_eq!(CANVAS_TEXTURE.magnification, TextureFilter::Nearest);
-        assert_eq!(CANVAS_TEXTURE.minification, TextureFilter::Linear);
-        assert!(
-            CANVAS_TEXTURE.mipmap_mode.is_some(),
+        for (zoom, step) in [(32.0, 1), (1.0, 1), (0.5, 1), (0.25, 2)] {
+            let options = canvas_texture(zoom, step);
+            assert_eq!(options.magnification, TextureFilter::Nearest);
+            assert_eq!(options.minification, TextureFilter::Linear);
+        }
+    }
+
+    #[test]
+    fn mipmaps_are_asked_only_when_a_texel_is_smaller_than_a_screen_pixel() {
+        let mipmaps = |zoom, step| canvas_texture(zoom, step).mipmap_mode;
+        assert_eq!(mipmaps(32.0, 1), None);
+        assert_eq!(mipmaps(1.0, 1), None, "one to one");
+        assert_eq!(mipmaps(0.5, 1), Some(TextureFilter::Linear));
+        assert_eq!(
+            mipmaps(0.25, 1),
+            Some(TextureFilter::Linear),
             "a quarter-size view averages four pixels per side, not two"
         );
+        // A reduced texture holds `step` image pixels in each of its own.
+        assert_eq!(mipmaps(0.5, 2), None, "one to one");
+        assert_eq!(mipmaps(1.0, 2), None);
+        assert_eq!(mipmaps(0.25, 2), Some(TextureFilter::Linear));
+    }
+
+    /// The mipmaps follow the size of a texel on the display, whatever the density of the screen:
+    /// the image is drawn `zoom` display pixels per image pixel on a screen of any
+    /// `pixels_per_point`, so multiplying the zoom by it again would blur a browser zoomed out
+    /// at 1:1 and leave a half-size view on a two-pixel-a-point screen unaveraged.
+    #[test]
+    fn the_mipmaps_follow_the_texel_on_the_display_whatever_the_screen_density() {
+        let image_px = Vec2::new(48.0, 32.0);
+        let area = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1000.0));
+        for pixels_per_point in [0.8, 1.0, 1.5, 2.0] {
+            for (zoom, step) in [(0.25, 1), (0.5, 1), (1.0, 1), (4.0, 1), (0.25, 2), (0.5, 2)] {
+                let view = View {
+                    zoom,
+                    ..View::default()
+                };
+                let drawn = view.image_rect(area, image_px, pixels_per_point).width();
+                // Display pixels across the image, over the texels the texture holds across it.
+                let texel_on_display = drawn * pixels_per_point / (image_px.x / step as f32);
+                assert_eq!(
+                    canvas_texture(zoom, step).mipmap_mode.is_some(),
+                    texel_on_display < 1.0,
+                    "zoom {zoom}, step {step}, {pixels_per_point} pixels a point"
+                );
+            }
+        }
     }
 
     #[test]
@@ -435,13 +539,224 @@ mod tests {
         let mut surface = Surface::default();
         assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 32)));
         // Every upload carries the filters again: the graphics card re-applies them each time.
-        assert_eq!(deltas(&ctx), vec![(None, [48, 32], CANVAS_TEXTURE)]);
+        let options = canvas_texture(1.0, 1);
+        assert_eq!(deltas(&ctx), vec![(None, [48, 32], options)]);
         editor.session.pointer_down(2, 1);
         editor.session.pointer_up(2, 1);
         surface.sync(&ctx, &mut editor);
-        assert_eq!(deltas(&ctx), vec![(Some([16, 8]), [8, 8], CANVAS_TEXTURE)]);
+        assert_eq!(deltas(&ctx), vec![(Some([16, 8]), [8, 8], options)]);
         surface.sync(&ctx, &mut editor);
         assert_eq!(uploads(&ctx), vec![], "nothing changed");
+    }
+
+    /// Paints the brush's glyph in the cell (`x`, `y`).
+    fn paint_cell(editor: &mut Editor, x: i32, y: i32) {
+        editor.session.pointer_down(x, y);
+        editor.session.pointer_up(x, y);
+    }
+
+    #[test]
+    fn at_one_to_one_a_painted_cell_uploads_without_mipmaps() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        uploads(&ctx);
+        paint_cell(&mut editor, 2, 1);
+        surface.sync(&ctx, &mut editor);
+        let patch = deltas(&ctx);
+        assert_eq!(patch.len(), 1);
+        assert_eq!(patch[0].0, Some([16, 8]));
+        // egui_glow would rebuild every level of the texture after this upload.
+        assert_eq!(patch[0].2.mipmap_mode, None);
+    }
+
+    #[test]
+    fn below_one_to_one_the_texture_has_mipmaps_after_one_full_upload() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        uploads(&ctx);
+        editor.view.zoom = 0.5;
+        surface.sync(&ctx, &mut editor);
+        let mipmapped = canvas_texture(0.5, 1);
+        assert_eq!(mipmapped.mipmap_mode, Some(TextureFilter::Linear));
+        assert_eq!(
+            deltas(&ctx),
+            vec![(None, [48, 32], mipmapped)],
+            "one whole upload, though no cell changed"
+        );
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![], "nothing changed");
+        paint_cell(&mut editor, 2, 1);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(deltas(&ctx), vec![(Some([16, 8]), [8, 8], mipmapped)]);
+    }
+
+    #[test]
+    fn a_canvas_first_shown_reduced_has_mipmaps() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        editor.view.zoom = 0.25;
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        let options = canvas_texture(0.25, 1);
+        assert_eq!(options.mipmap_mode, Some(TextureFilter::Linear));
+        assert_eq!(deltas(&ctx), vec![(None, [48, 32], options)]);
+    }
+
+    #[test]
+    fn back_at_one_to_one_the_mipmaps_go_with_one_whole_upload() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        editor.view.zoom = 0.5;
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        uploads(&ctx);
+        editor.view.zoom = 1.0;
+        surface.sync(&ctx, &mut editor);
+        let options = canvas_texture(1.0, 1);
+        assert_eq!(options.mipmap_mode, None);
+        assert_eq!(deltas(&ctx), vec![(None, [48, 32], options)]);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![], "nothing changed");
+    }
+
+    #[test]
+    fn the_onion_skin_changes_filters_with_the_canvas() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface {
+            onion: true,
+            ..Surface::default()
+        };
+        surface.sync(&ctx, &mut editor);
+        let plain = canvas_texture(1.0, 1);
+        assert_eq!(
+            deltas(&ctx),
+            vec![(None, [48, 32], plain), (None, [48, 32], plain)]
+        );
+        editor.view.zoom = 0.5;
+        surface.sync(&ctx, &mut editor);
+        let mipmapped = canvas_texture(0.5, 1);
+        assert_eq!(
+            deltas(&ctx),
+            vec![(None, [48, 32], mipmapped), (None, [48, 32], mipmapped)]
+        );
+    }
+
+    #[test]
+    fn the_surface_says_when_the_zoom_wants_other_filters() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let mut surface = Surface::default();
+        assert!(!surface.filters_stale(0.5), "nothing is shown yet");
+        surface.sync(&ctx, &mut editor);
+        assert!(!surface.filters_stale(1.0));
+        assert!(!surface.filters_stale(2.0), "the same filters");
+        assert!(surface.filters_stale(0.5));
+        editor.view.zoom = 0.5;
+        surface.sync(&ctx, &mut editor);
+        assert!(!surface.filters_stale(0.25));
+        assert!(surface.filters_stale(1.0));
+    }
+
+    #[test]
+    fn a_zoom_set_after_the_upload_asks_for_another_frame() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(80, 25).unwrap();
+        let mut surface = Surface::default();
+        // A window much smaller than the 640 x 200 drawing: fitting it reduces it.
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 200.0))),
+            ..egui::RawInput::default()
+        };
+        let frame = |editor: &mut Editor, surface: &mut Surface| {
+            let output = ctx.run_ui(input(), |ui| show(ui, editor, surface, true));
+            let wait = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            output.drop_without_applying_deltas();
+            wait
+        };
+        // The drawing is fitted to the window at the start, and egui asks for a few frames then;
+        // at rest it asks for none.
+        for _ in 0..4 {
+            frame(&mut editor, &mut surface);
+        }
+        assert!(editor.view.zoom < 1.0, "fitted to the window");
+        assert_eq!(frame(&mut editor, &mut surface), std::time::Duration::MAX);
+        // Back at full size, then fitted again within one frame: the texture is filled for the
+        // full size and the frame ends with the drawing reduced.
+        editor.view.zoom = 1.0;
+        editor.fit_pending = true;
+        let wait = frame(&mut editor, &mut surface);
+        assert!(editor.view.zoom < 1.0);
+        assert_eq!(
+            wait,
+            std::time::Duration::ZERO,
+            "the texture still has the filters of the full size"
+        );
+        // egui answers a request with two frames. The first gives the texture the right
+        // filters, and neither asks for more.
+        frame(&mut editor, &mut surface);
+        assert_eq!(frame(&mut editor, &mut surface), std::time::Duration::MAX);
+    }
+
+    /// The sizes of the textures uploaded since the last call, smallest first.
+    fn uploaded_sizes(ctx: &egui::Context) -> Vec<[usize; 2]> {
+        let mut sizes: Vec<_> = uploads(ctx).into_iter().map(|(_, size)| size).collect();
+        sizes.sort();
+        sizes
+    }
+
+    #[test]
+    fn the_canvas_and_the_onion_skin_show_the_previewed_shape() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(asciitect_core::Document::new(6, 4, tall_font()).unwrap());
+        let mut surface = Surface {
+            onion: true,
+            ..Surface::default()
+        };
+        let native = [48, 64];
+        let square = [96, 64];
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 64)));
+        assert_eq!(
+            uploaded_sizes(&ctx),
+            [native, native],
+            "canvas and onion skin"
+        );
+        // While the size panel previews square cells, both are drawn again as such.
+        editor.resize_preview = Some(ResizePreview {
+            cols: 6,
+            rows: 4,
+            anchor: Anchor::CENTER,
+            shape: CellShape::Square,
+        });
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(uploaded_sizes(&ctx), [square, square]);
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(
+            uploaded_sizes(&ctx),
+            Vec::<[usize; 2]>::new(),
+            "nothing changed"
+        );
+        // Closing the panel without applying brings the drawing's own shape back.
+        editor.resize_preview = None;
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 64)));
+        assert_eq!(uploaded_sizes(&ctx), [native, native]);
+    }
+
+    #[test]
+    fn a_new_font_redraws_a_square_drawing_whole() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        editor.session.set_cell_shape(CellShape::Square);
+        let mut surface = Surface::default();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((48, 32)));
+        uploads(&ctx);
+        editor.session.use_font(tall_font()).unwrap();
+        assert_eq!(surface.sync(&ctx, &mut editor), Some((96, 64)));
+        assert_eq!(uploads(&ctx), vec![(None, [96, 64])]);
     }
 
     #[test]
@@ -454,6 +769,87 @@ mod tests {
         editor = Editor::blank(3, 2).unwrap();
         assert_eq!(surface.sync(&ctx, &mut editor), Some((24, 16)));
         assert_eq!(uploads(&ctx), vec![(None, [24, 16])]);
+    }
+
+    #[test]
+    fn the_floating_selection_covers_the_onion_skin_only_where_it_changes_cells() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(12, 6).unwrap();
+        editor.fit_pending = false;
+        // A glyph in the first and the third cell of a row, none in the second.
+        paint_cell(&mut editor, 0, 0);
+        paint_cell(&mut editor, 2, 0);
+        editor.session.tool = asciitect_core::Tool::Select;
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_drag(2, 0);
+        editor.session.pointer_up(2, 0);
+        editor.session.copy();
+        editor.session.paste(4, 2);
+        assert!(editor.session.has_floating_selection());
+        let mut surface = Surface {
+            onion: true,
+            ..Surface::default()
+        };
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| show(ui, &mut editor, &mut surface, true));
+        let meshes: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => Some(mesh.clone()),
+                _ => None,
+            })
+            .collect();
+        let sent: Vec<_> = output
+            .textures_delta
+            .set
+            .drain()
+            .flat_map(|(id, deltas)| deltas.into_iter().map(move |delta| (id, delta)))
+            .collect();
+        output.drop_without_applying_deltas();
+        let drawn = |size: Vec2| {
+            meshes
+                .iter()
+                .enumerate()
+                .filter(|(_, mesh)| {
+                    mesh.texture_id != egui::TextureId::default()
+                        && mesh.calc_bounds().size() == size
+                })
+                .map(|(index, mesh)| (index, mesh.calc_bounds()))
+                .collect::<Vec<_>>()
+        };
+        // The canvas texture, then the onion skin, both the size of the drawing: 12 x 6 cells.
+        let [(_, image), (onion, _)] = drawn(Vec2::new(96.0, 48.0)).try_into().expect("two");
+        // The selection comes after both, with the ground under what it changes right ahead.
+        let [(piece, rect)] = drawn(Vec2::new(24.0, 8.0))
+            .try_into()
+            .expect("the selection");
+        assert_eq!(rect.min, image.min + Vec2::new(32.0, 16.0));
+        let ground = &meshes[piece - 1];
+        assert_eq!(ground.texture_id, egui::TextureId::default());
+        assert!(onion < piece - 1, "the onion skin is under both");
+        // The ground is a rectangle for each of the two cells the selection changes, and none
+        // for the cell between them, where the onion skin shows.
+        assert_eq!(ground.vertices.len(), 8);
+        let covered = ground.calc_bounds();
+        assert_eq!(covered.min, rect.min);
+        assert_eq!(covered.max, rect.max);
+        let (_, delta) = sent
+            .iter()
+            .find(|(_, delta)| delta.image.size() == [24, 8])
+            .expect("the selection is sent");
+        let egui::ImageData::Color(pixels) = &delta.image;
+        let clear = |cell: usize| {
+            (0..8).all(|row| {
+                (0..8).all(|column| pixels.pixels[row * 24 + cell * 8 + column].a() == 0)
+            })
+        };
+        assert!(!clear(0), "the first cell is drawn");
+        assert!(clear(1), "the middle cell is left to the canvas");
+        assert!(!clear(2), "the third cell is drawn");
     }
 
     fn wheel(unit: MouseWheelUnit, y: f32) -> Event {

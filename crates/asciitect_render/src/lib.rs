@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use asciitect_core::{CellRect, Document, Font, Grid, Palette, Rgb};
+use asciitect_core::{
+    CellGeometry, CellRect, CellShape, Document, Font, Glyph, Grid, Palette, Rgb,
+};
 
 mod reduced;
 mod thumbnail;
@@ -41,6 +43,9 @@ pub enum RenderError {
     Empty,
     /// The image would exceed `MAX_PIXELS`.
     TooLarge,
+    /// The system could not provide the memory for the image, though it is within
+    /// `MAX_PIXELS`.
+    OutOfMemory,
 }
 
 impl fmt::Display for RenderError {
@@ -51,23 +56,37 @@ impl fmt::Display for RenderError {
             Self::OutsideCanvas => write!(f, "the rectangle reaches outside the canvas"),
             Self::Empty => write!(f, "the image would have no pixels"),
             Self::TooLarge => write!(f, "the image would be too large"),
+            Self::OutOfMemory => write!(f, "not enough memory for the image"),
         }
     }
 }
 
 impl std::error::Error for RenderError {}
 
-/// Renders one frame with its visible layers merged.
+/// Renders one frame with its visible layers merged, its cells in the shape of the drawing.
 pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Result<Image, RenderError> {
     let grid = doc.flatten(frame).ok_or(RenderError::NoSuchFrame)?;
-    render_grid(&grid, &doc.font, &doc.palette, scale)
+    render_grid(&grid, &doc.font, doc.cell_shape(), &doc.palette, scale)
 }
 
 /// Renders one rectangle of a frame, layers merged: what an edit touched, not the whole canvas.
+/// The cells have the shape of the drawing.
 pub fn render_region(
     doc: &Document,
     frame: usize,
     rect: CellRect,
+    scale: u32,
+) -> Result<Image, RenderError> {
+    render_region_as(doc, frame, rect, doc.cell_shape(), scale)
+}
+
+/// `render_region` with cells of `shape` instead of the drawing's own: the image a tool preview
+/// or an edit panel shows before the shape is applied.
+pub fn render_region_as(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    shape: CellShape,
     scale: u32,
 ) -> Result<Image, RenderError> {
     if frame >= doc.frames().len() {
@@ -76,22 +95,25 @@ pub fn render_region(
     let grid = doc
         .flatten_rect(frame, rect)
         .ok_or(RenderError::OutsideCanvas)?;
-    render_grid(&grid, &doc.font, &doc.palette, scale)
+    render_grid(&grid, &doc.font, shape, &doc.palette, scale)
 }
 
-/// Renders a grid of cells. Transparent backgrounds give alpha 0;
+/// Renders a grid of cells of `shape`: in a square cell the glyph is centered and the background
+/// fills the whole cell. Transparent backgrounds give alpha 0;
 /// glyphs or colors that do not exist render as nothing.
 pub fn render_grid(
     grid: &Grid,
     font: &Font,
+    shape: CellShape,
     palette: &Palette,
     scale: u32,
 ) -> Result<Image, RenderError> {
     if !(1..=MAX_SCALE).contains(&scale) {
         return Err(RenderError::BadScale);
     }
-    let width = u64::from(grid.cols()) * u64::from(font.cell_w()) * u64::from(scale);
-    let height = u64::from(grid.rows()) * u64::from(font.cell_h()) * u64::from(scale);
+    let geometry = CellGeometry::of(font, shape);
+    let (width, height) = geometry.image_size(grid.cols(), grid.rows());
+    let (width, height) = (width * u64::from(scale), height * u64::from(scale));
     if width == 0 || height == 0 {
         return Err(RenderError::Empty);
     }
@@ -99,10 +121,15 @@ pub fn render_grid(
         return Err(RenderError::TooLarge);
     }
     let (width, height, scale) = (width as usize, height as usize, scale as usize);
-    let (glyph_w, glyph_h) = (font.cell_w() as usize, font.cell_h() as usize);
+    let (cell_w, cell_h) = (geometry.cell_w as usize, geometry.cell_h as usize);
+    // What each pixel of a cell shows of a glyph, row by row: the same for every cell.
+    let shown: Vec<Option<usize>> = (0..geometry.cell_h)
+        .flat_map(|y| (0..geometry.cell_w).map(move |x| (x, y)))
+        .map(|(x, y)| glyph_bit(&geometry, x, y))
+        .collect();
     let cols = grid.cols() as usize;
-    let mut rgba = vec![0u8; width * height * 4];
-    let row_bytes = glyph_w * scale * 4;
+    let mut rgba = transparent_pixels(width * height * 4)?;
+    let row_bytes = cell_w * scale * 4;
     for (index, cell) in grid.cells().iter().enumerate() {
         let bg = cell.bg.and_then(|id| palette.get(id)).map(opaque);
         let ink = cell
@@ -111,14 +138,13 @@ pub fn render_grid(
         if bg.is_none() && ink.is_none() {
             continue;
         }
-        let left = (index % cols) * glyph_w * scale;
-        let top = (index / cols) * glyph_h * scale;
-        for gy in 0..glyph_h {
-            let start = ((top + gy * scale) * width + left) * 4;
+        let left = (index % cols) * cell_w * scale;
+        let top = (index / cols) * cell_h * scale;
+        for (cy, bits) in shown.chunks_exact(cell_w).enumerate() {
+            let start = ((top + cy * scale) * width + left) * 4;
             let row = &mut rgba[start..start + row_bytes];
-            let bits = ink.map(|(glyph, fg)| (&glyph.bits()[gy * glyph_w..(gy + 1) * glyph_w], fg));
-            for (gx, pixels) in row.chunks_exact_mut(scale * 4).enumerate() {
-                let lit = bits.and_then(|(bits, fg)| bits[gx].then_some(fg));
+            for (pixels, bit) in row.chunks_exact_mut(scale * 4).zip(bits) {
+                let lit = ink.and_then(|(glyph, fg)| glyph.bits()[(*bit)?].then_some(fg));
                 if let Some(pixel) = lit.or(bg) {
                     for out in pixels.as_chunks_mut::<4>().0 {
                         *out = pixel;
@@ -138,6 +164,29 @@ pub fn render_grid(
     })
 }
 
+/// `bytes` zeroed bytes, which as RGBA is a transparent image. An image holds up to 256 MB, and
+/// a browser kills the tab when such an allocation fails: it is refused here instead.
+pub(crate) fn transparent_pixels(bytes: usize) -> Result<Vec<u8>, RenderError> {
+    let mut pixels = Vec::new();
+    pixels
+        .try_reserve_exact(bytes)
+        .map_err(|_| RenderError::OutOfMemory)?;
+    pixels.resize(bytes, 0);
+    Ok(pixels)
+}
+
+/// The index in `Glyph::bits` of the glyph pixel that pixel (`x`, `y`) of a cell shows, or
+/// `None` in the padding of a square cell.
+fn glyph_bit(geometry: &CellGeometry, x: u32, y: u32) -> Option<usize> {
+    let (glyph_x, glyph_y) = geometry.glyph_pixel(x, y)?;
+    Some((glyph_y * geometry.glyph_w + glyph_x) as usize)
+}
+
+/// Whether pixel (`x`, `y`) of a cell shows a lit pixel of `glyph`.
+fn glyph_lit(geometry: &CellGeometry, glyph: &Glyph, x: u32, y: u32) -> bool {
+    glyph_bit(geometry, x, y).is_some_and(|bit| glyph.bits()[bit])
+}
+
 fn opaque(rgb: Rgb) -> [u8; 4] {
     [rgb.r, rgb.g, rgb.b, 255]
 }
@@ -145,7 +194,7 @@ fn opaque(rgb: Rgb) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Cell, ColorId, GlyphId, Ink};
+    use asciitect_core::{Cell, ColorId, GlyphId, Ink, Session};
 
     const RED: [u8; 4] = [255, 0, 0, 255];
     const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -177,7 +226,32 @@ mod tests {
     fn one_cell(cell: Cell, scale: u32) -> Result<Image, RenderError> {
         let mut grid = Grid::new(1, 1);
         grid.set(0, 0, cell);
-        render_grid(&grid, &font(), &palette(), scale)
+        render_grid(&grid, &font(), CellShape::Native, &palette(), scale)
+    }
+
+    /// A 2x4 font whose only glyph lights the top-left and bottom-right pixels: in a square
+    /// cell of 4x4 it sits at column 1.
+    fn tall_font() -> Font {
+        let mut font = Font::new(2, 4).unwrap();
+        let mut bits = vec![false; 8];
+        bits[0] = true;
+        bits[7] = true;
+        font.insert(GlyphId(1), None, bits).unwrap();
+        font
+    }
+
+    /// One square cell of the 2x4 font.
+    fn one_square_cell(cell: Cell, scale: u32) -> Result<Image, RenderError> {
+        let mut grid = Grid::new(1, 1);
+        grid.set(0, 0, cell);
+        render_grid(&grid, &tall_font(), CellShape::Square, &palette(), scale)
+    }
+
+    /// The document with its cells made square, as one undo step.
+    fn squared(doc: Document) -> Document {
+        let mut session = Session::new(doc);
+        assert!(session.set_cell_shape(CellShape::Square));
+        session.doc().clone()
     }
 
     #[test]
@@ -196,6 +270,21 @@ mod tests {
             RenderError::TooLarge.to_string(),
             "the image would be too large"
         );
+        assert_eq!(
+            RenderError::OutOfMemory.to_string(),
+            "not enough memory for the image"
+        );
+    }
+
+    #[test]
+    fn an_image_that_cannot_be_allocated_is_refused() {
+        // More than `isize::MAX` bytes: the reservation fails without allocating anything.
+        assert_eq!(
+            transparent_pixels(usize::MAX),
+            Err(RenderError::OutOfMemory)
+        );
+        assert_eq!(transparent_pixels(8), Ok(vec![0; 8]));
+        assert_eq!(transparent_pixels(0), Ok(Vec::new()));
     }
 
     #[test]
@@ -245,7 +334,7 @@ mod tests {
                 bg: None,
             },
         );
-        let image = render_grid(&grid, &font(), &palette(), 1).unwrap();
+        let image = render_grid(&grid, &font(), CellShape::Native, &palette(), 1).unwrap();
         assert_eq!((image.width, image.height), (4, 2));
         assert_eq!(
             pixels(&image),
@@ -281,11 +370,23 @@ mod tests {
         assert_eq!(one_cell(Cell::EMPTY, u32::MAX), Err(RenderError::BadScale));
         let big_font = Font::new(64, 64).unwrap();
         assert_eq!(
-            render_grid(&Grid::new(1024, 1024), &big_font, &palette(), 1),
+            render_grid(
+                &Grid::new(1024, 1024),
+                &big_font,
+                CellShape::Native,
+                &palette(),
+                1
+            ),
             Err(RenderError::TooLarge)
         );
         assert_eq!(
-            render_grid(&Grid::new(0, 3), &big_font, &palette(), 1),
+            render_grid(
+                &Grid::new(0, 3),
+                &big_font,
+                CellShape::Native,
+                &palette(),
+                1
+            ),
             Err(RenderError::Empty)
         );
     }
@@ -389,6 +490,121 @@ mod tests {
         assert_eq!(
             render_region(&doc, 1, rect, 1),
             Err(RenderError::NoSuchFrame)
+        );
+    }
+
+    #[test]
+    fn square_cells_center_the_glyph_and_fill_the_background() {
+        let image = one_square_cell(
+            Cell {
+                ink: ink(1, 1),
+                bg: Some(ColorId(0)),
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        let (r, b) = (RED, BLUE);
+        assert_eq!(
+            pixels(&image),
+            [[r, b, r, r], [r; 4], [r; 4], [r, r, b, r]].concat()
+        );
+    }
+
+    #[test]
+    fn square_padding_stays_transparent_without_background() {
+        let image = one_square_cell(
+            Cell {
+                ink: ink(1, 1),
+                bg: None,
+            },
+            1,
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        let (c, b) = (CLEAR, BLUE);
+        assert_eq!(
+            pixels(&image),
+            [[c, b, c, c], [c; 4], [c; 4], [c, c, b, c]].concat()
+        );
+    }
+
+    #[test]
+    fn square_cells_scale_whole() {
+        let image = one_square_cell(
+            Cell {
+                ink: ink(1, 1),
+                bg: Some(ColorId(0)),
+            },
+            2,
+        )
+        .unwrap();
+        assert_eq!((image.width, image.height), (8, 8));
+        let all = pixels(&image);
+        for y in 0..8 {
+            for x in 0..8 {
+                let top = (2..4).contains(&x) && (0..2).contains(&y);
+                let bottom = (4..6).contains(&x) && (6..8).contains(&y);
+                let expected = if top || bottom { BLUE } else { RED };
+                assert_eq!(all[y * 8 + x], expected, "({x}, {y})");
+            }
+        }
+    }
+
+    #[test]
+    fn an_odd_gap_puts_the_extra_pixel_right() {
+        // A glyph 1 wide in a cell 4 wide: of 3 padding pixels, 1 is on the left, 2 on the right.
+        let mut font = Font::new(1, 4).unwrap();
+        let mut bits = vec![false; 4];
+        bits[0] = true;
+        font.insert(GlyphId(1), None, bits).unwrap();
+        let mut grid = Grid::new(1, 1);
+        grid.set(
+            0,
+            0,
+            Cell {
+                ink: ink(1, 1),
+                bg: None,
+            },
+        );
+        let image = render_grid(&grid, &font, CellShape::Square, &palette(), 1).unwrap();
+        assert_eq!((image.width, image.height), (4, 4));
+        let mut expected = vec![CLEAR; 16];
+        expected[1] = BLUE;
+        assert_eq!(pixels(&image), expected);
+    }
+
+    #[test]
+    fn a_square_region_is_a_crop_of_the_square_frame() {
+        let mut doc = Document::new(3, 2, tall_font()).unwrap();
+        doc.palette = palette();
+        let framed = Cell {
+            ink: ink(1, 1),
+            bg: Some(ColorId(0)),
+        };
+        let bare = Cell {
+            ink: ink(1, 1),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, framed);
+        doc.cel_mut(0, 0).unwrap().set(1, 1, framed);
+        doc.cel_mut(0, 0).unwrap().set(2, 1, bare);
+        let doc = squared(doc);
+        let full = render_frame(&doc, 0, 1).unwrap();
+        assert_eq!((full.width, full.height), (12, 8));
+        let rect = CellRect {
+            x: 1,
+            y: 1,
+            w: 2,
+            h: 1,
+        };
+        let region = render_region(&doc, 0, rect, 1).unwrap();
+        assert_eq!((region.width, region.height), (8, 4));
+        assert_eq!(region, crop(&full, 4, 4, 8, 4));
+        assert_eq!(
+            render_region_as(&doc, 0, rect, CellShape::Native, 1).map(|i| (i.width, i.height)),
+            Ok((4, 4)),
+            "the shape passed wins over the document's"
         );
     }
 }

@@ -22,11 +22,15 @@ pub(super) struct PaletteEdit {
 }
 
 impl Session {
-    /// Copies the document without temporary palette previews, leaving the live edit intact.
+    /// Copies the document without temporary palette or font previews, leaving the live edit
+    /// intact.
     pub fn committed_snapshot(&self) -> Document {
         let mut snapshot = self.doc.clone();
         if let Some(edit) = &self.palette_edit {
             snapshot.palette.set(edit.id, edit.original);
+        }
+        if let Some(font) = self.untried_font() {
+            snapshot.font = font.clone();
         }
         snapshot
     }

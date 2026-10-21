@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use asciitect_core::Tool;
+use asciitect_core::{Tool, Turn};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
@@ -34,6 +34,10 @@ pub enum Action {
     Select,
     Text,
     SwapColors,
+    FlipHorizontal,
+    FlipVertical,
+    RotateRight,
+    RotateLeft,
     Help,
 }
 
@@ -61,8 +65,16 @@ const fn ctrl(key: Key) -> Option<Binding> {
     })
 }
 
+const fn shift(key: Key) -> Option<Binding> {
+    Some(Binding {
+        key,
+        command: false,
+        shift: true,
+    })
+}
+
 impl Action {
-    pub const ALL: [Action; 26] = [
+    pub const ALL: [Action; 30] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -88,6 +100,10 @@ impl Action {
         Self::Select,
         Self::Text,
         Self::SwapColors,
+        Self::FlipHorizontal,
+        Self::FlipVertical,
+        Self::RotateRight,
+        Self::RotateLeft,
         Self::Help,
     ];
 
@@ -119,6 +135,10 @@ impl Action {
             Self::Select => "Select",
             Self::Text => "Text",
             Self::SwapColors => "Swap colors",
+            Self::FlipHorizontal => "Flip horizontally",
+            Self::FlipVertical => "Flip vertically",
+            Self::RotateRight => "Rotate right",
+            Self::RotateLeft => "Rotate left",
             Self::Help => "Shortcuts and credits",
         }
     }
@@ -160,6 +180,10 @@ impl Action {
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
             Self::SwapColors => plain(Key::X),
+            Self::FlipHorizontal => shift(Key::H),
+            Self::FlipVertical => shift(Key::V),
+            Self::RotateRight => shift(Key::R),
+            Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
         }
     }
@@ -174,6 +198,17 @@ impl Action {
             Self::Picker => Some(Tool::Picker),
             Self::Select => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
+            _ => None,
+        }
+    }
+
+    /// The flip or quarter turn of the selection the action asks for.
+    pub fn turn(self) -> Option<Turn> {
+        match self {
+            Self::FlipHorizontal => Some(Turn::FlipHorizontal),
+            Self::FlipVertical => Some(Turn::FlipVertical),
+            Self::RotateRight => Some(Turn::RotateRight),
+            Self::RotateLeft => Some(Turn::RotateLeft),
             _ => None,
         }
     }
@@ -271,19 +306,29 @@ impl Keyboard {
     }
 
     /// The action bound to a key press here. Ctrl and Shift must match exactly; Alt never
-    /// matches.
+    /// matches. A bare Backspace that has no action of its own does what the Delete key does:
+    /// the key a Mac calls "delete" sends Backspace, and a Mac has no other Delete.
     pub fn resolve(self, key: Key, modifiers: Modifiers) -> Option<Action> {
         if modifiers.alt {
             return None;
         }
-        let pressed = Binding {
-            key,
-            command: modifiers.command,
-            shift: modifiers.shift,
+        let action_of = |key| {
+            let pressed = Binding {
+                key,
+                command: modifiers.command,
+                shift: modifiers.shift,
+            };
+            Action::ALL
+                .into_iter()
+                .find(|action| self.binding(*action) == Some(pressed))
         };
-        Action::ALL
-            .into_iter()
-            .find(|action| self.binding(*action) == Some(pressed))
+        action_of(key).or_else(|| {
+            if key == Key::Backspace && !modifiers.any() {
+                action_of(Key::Delete)
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -428,6 +473,50 @@ mod tests {
     }
 
     #[test]
+    fn backspace_resolves_to_delete_when_nothing_else_uses_it() {
+        for browser in [false, true] {
+            for mac in [false, true] {
+                let keyboard = Keyboard { browser, mac };
+                assert_eq!(
+                    keyboard.resolve(Key::Backspace, Modifiers::NONE),
+                    Some(Action::Delete),
+                    "{keyboard:?}"
+                );
+                // Only the bare key is the Delete key of a Mac; Ctrl+Backspace is not Delete.
+                for modifiers in [
+                    Modifiers::COMMAND,
+                    // The real Ctrl key of a Mac, which `command` does not name there.
+                    Modifiers::CTRL,
+                    Modifiers::SHIFT,
+                    Modifiers::COMMAND | Modifiers::SHIFT,
+                    Modifiers::ALT,
+                ] {
+                    assert_eq!(
+                        keyboard.resolve(Key::Backspace, modifiers),
+                        None,
+                        "{keyboard:?} {modifiers:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn backspace_follows_a_key_of_its_own_before_it_falls_back_to_delete() {
+        assert_eq!(rebind(Action::Pencil, plain(Key::Backspace)), Ok(()));
+        assert_eq!(
+            resolve(Key::Backspace, Modifiers::NONE),
+            Some(Action::Pencil)
+        );
+        assert_eq!(resolve(Key::Delete, Modifiers::NONE), Some(Action::Delete));
+        reset_bindings();
+        assert_eq!(
+            resolve(Key::Backspace, Modifiers::NONE),
+            Some(Action::Delete)
+        );
+    }
+
+    #[test]
     fn tooltips_name_the_action_and_its_key() {
         assert_eq!(Action::Undo.tip(), "Undo · Ctrl+Z");
         assert_eq!(Action::Pencil.tip(), "Pencil · B");
@@ -457,6 +546,9 @@ mod tests {
         // Named keys of the table without a modifier.
         assert!(belongs_to_page(Key::Delete, Modifiers::NONE, false));
         assert!(belongs_to_page(Key::Escape, Modifiers::NONE, false));
+        // Backspace erases like Delete, so the browser does not also go back a page.
+        assert!(belongs_to_page(Key::Backspace, Modifiers::NONE, false));
+        assert!(!belongs_to_page(Key::Backspace, Modifiers::COMMAND, false));
         // Clipboard keys stay with the browser so that copy, cut and paste events are born.
         for key in [Key::C, Key::X, Key::V] {
             assert!(!belongs_to_page(key, Modifiers::COMMAND, true), "{key:?}");
@@ -525,6 +617,45 @@ mod tests {
         };
         assert_eq!(page.tip(Action::Export), "Export… · Cmd+E");
         assert_eq!(page.tip(Action::New), "New");
+    }
+
+    #[test]
+    fn the_turns_take_shift_and_leave_the_plain_letters_alone() {
+        for (key, action, turn) in [
+            (Key::H, Action::FlipHorizontal, Turn::FlipHorizontal),
+            (Key::V, Action::FlipVertical, Turn::FlipVertical),
+            (Key::R, Action::RotateRight, Turn::RotateRight),
+            (Key::L, Action::RotateLeft, Turn::RotateLeft),
+        ] {
+            assert_eq!(resolve(key, Modifiers::SHIFT), Some(action), "{key:?}");
+            assert_eq!(action.turn(), Some(turn), "{action:?}");
+        }
+        // Shift+L turns, L alone is the Line tool, and R alone is nothing.
+        assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
+        assert_eq!(resolve(Key::R, Modifiers::NONE), None);
+        assert_eq!(resolve(Key::H, Modifiers::NONE), None);
+        assert_eq!(resolve(Key::H, Modifiers::COMMAND | Modifiers::SHIFT), None);
+        assert_eq!(Action::FlipHorizontal.tip(), "Flip horizontally · Shift+H");
+        assert_eq!(Action::FlipVertical.tip(), "Flip vertically · Shift+V");
+        assert_eq!(Action::RotateRight.tip(), "Rotate right · Shift+R");
+        assert_eq!(Action::RotateLeft.tip(), "Rotate left · Shift+L");
+        assert_eq!(Action::Copy.turn(), None);
+        assert_eq!(Action::Line.turn(), None);
+        // A page leaves a Shift+letter to the browser, like every plain character.
+        assert!(!belongs_to_page(Key::H, Modifiers::SHIFT, true));
+    }
+
+    #[test]
+    fn the_four_turns_come_in_the_order_of_the_core_and_just_before_help() {
+        let turns: Vec<Turn> = Action::ALL.iter().filter_map(|a| a.turn()).collect();
+        assert_eq!(turns, Turn::ALL);
+        let position = |action| Action::ALL.iter().position(|a| *a == action).unwrap();
+        assert_eq!(
+            position(Action::FlipHorizontal) + 4,
+            position(Action::Help),
+            "the four turns stand right before Help"
+        );
+        assert_eq!(Action::ALL.len(), 30);
     }
 
     #[test]

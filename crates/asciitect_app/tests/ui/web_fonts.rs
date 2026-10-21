@@ -43,7 +43,7 @@ fn with_panel() -> (Window, Rc<FakeBrowser>) {
 }
 
 fn press(window: &mut Window, label: &str) {
-    window.get_by_role_and_label(Role::Button, label).click();
+    live_button(window, label).click();
     window.run();
 }
 
@@ -74,6 +74,16 @@ fn the_panel_in_a_page_has_one_button_to_open_any_font_one_to_export_and_no_libr
 }
 
 #[test]
+fn the_panel_in_a_page_lists_the_same_built_in_fonts_as_the_desktop() {
+    let (window, _browser) = with_panel();
+    let fonts = asciitect_io::builtin_fonts();
+    assert_eq!(fonts.len(), 10);
+    for entry in fonts {
+        window.get_by_role_and_label(Role::Button, entry.name);
+    }
+}
+
+#[test]
 fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
     let (mut window, browser) = with_panel();
     press(&mut window, "Open font…");
@@ -84,10 +94,11 @@ fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
     window.get_by_label("tiny");
     window.get_by_label("1 glyphs · 2 × 2 pixels");
     assert_eq!(
-        window.state().editor.session.doc(),
-        &before,
-        "only a preview"
+        window.state().editor.session.committed_snapshot(),
+        before,
+        "shown on the drawing, nothing kept"
     );
+    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     press(&mut window, "Apply font");
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     assert_eq!(char_at(&window, 0, 0), None);
@@ -111,7 +122,13 @@ fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() 
     window.run();
     let desktop = read_font_file("not a font").unwrap_err().to_string();
     window.get_by_label(&desktop);
-    window.get_by_label("Document font");
+    assert_eq!(
+        window
+            .get_by_role_and_label(Role::Button, "Document font")
+            .accesskit_node()
+            .toggled(),
+        Some(eframe::egui::accesskit::Toggled::True)
+    );
     assert!(
         !apply_is_greyed(&window),
         "the document font is still previewed"
@@ -172,6 +189,27 @@ fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() 
         read_font_file(std::str::from_utf8(&downloads[0].1).unwrap()).unwrap(),
         font
     );
+}
+
+/// A font only tried on the drawing has not been kept: what leaves is the drawing's own.
+#[test]
+fn export_asciifont_while_a_font_is_tried_downloads_the_drawings_own_font() {
+    let browser = FakeBrowser::new();
+    let mut app = App::new().with_browser(browser.clone());
+    app.editor = Editor::blank(16, 8).unwrap();
+    let own = app.editor.session.doc().font.clone();
+    let mut window = window_of(app);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Spleen 12×24")
+        .click();
+    window.run();
+    assert_eq!(window.state().editor.session.doc().font.cell_h(), 24);
+    press(&mut window, "Export .asciifont…");
+    let downloads = browser.downloads.borrow();
+    assert_eq!(downloads.len(), 1);
+    assert_eq!(downloads[0].1, write_font_file(&own).into_bytes());
 }
 
 #[test]

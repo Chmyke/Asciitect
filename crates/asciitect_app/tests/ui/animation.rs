@@ -2,7 +2,7 @@ use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -59,9 +59,7 @@ fn changing_visibility_during_rename_never_renames_a_different_layer() {
 
 #[test]
 fn timeline_is_usable_at_the_minimum_window_size() {
-    let mut w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    asciitect_app::theme::apply(&w.ctx);
-    w.run();
+    let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
     assert!(canvas.height() >= 100.0, "{canvas:?}");
     for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {
@@ -73,6 +71,34 @@ fn timeline_is_usable_at_the_minimum_window_size() {
     }
     let pixels = w.get_by_label("Glyph pixels").rect();
     assert!(pixels.bottom() <= MIN_WINDOW[1], "glyph editor: {pixels:?}");
+}
+
+#[test]
+fn the_first_row_of_the_timeline_stands_on_one_center_line() {
+    let w = window();
+    let middle = |role: Role, text: &str| {
+        w.get_by(|node| {
+            node.role() == role
+                && (node.label().as_deref() == Some(text) || node.value().as_deref() == Some(text))
+        })
+        .rect()
+        .center()
+        .y
+    };
+    let play = middle(Role::Button, "Play");
+    for (role, text) in [
+        (Role::Label, "Timeline"),
+        (Role::Button, "Next frame"),
+        (Role::CheckBox, "Onion skin"),
+        (Role::Label, "Duration"),
+        (Role::SpinButton, "100 ms"),
+    ] {
+        let y = middle(role, text);
+        assert!(
+            (y - play).abs() < 0.5,
+            "{text} centered at {y}, Play at {play}"
+        );
+    }
 }
 
 #[test]
@@ -112,6 +138,22 @@ fn frame(w: &Window) -> usize {
 fn press(w: &mut Window, label: &str) {
     w.get_by_label(label).click();
     w.run();
+}
+
+#[test]
+fn play_is_greyed_with_one_frame_and_the_canvas_stays_editable() {
+    let mut w = window();
+    assert_eq!(w.state().editor.session.doc().frames().len(), 1);
+    assert!(w.get_by_label("Play").accesskit_node().is_disabled());
+    // A click on the greyed button starts nothing: the canvas keeps taking the pencil.
+    w.get_by_label("Play").click();
+    w.run();
+    assert!(!w.state().panels.animation.playback.is_playing());
+    click(&mut w, 1, 1);
+    assert_eq!(painted(&w), 1);
+    // A second frame gives the button back.
+    press(&mut w, "Add frame");
+    assert!(!w.get_by_label("Play").accesskit_node().is_disabled());
 }
 
 #[test]
@@ -268,4 +310,39 @@ fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
         .query_all_by_label(asciitect_app::canvas::CANNOT_DISPLAY)
         .count();
     assert_eq!(notes, 0);
+}
+
+#[test]
+fn adding_a_frame_past_the_budget_says_so_in_the_status_bar() {
+    let mut w = window();
+    let (layers, frames, cols, rows) = {
+        let doc = w.state().editor.session.doc();
+        (
+            doc.layers().len(),
+            doc.frames().len(),
+            doc.cols(),
+            doc.rows(),
+        )
+    };
+    let cells = asciitect_core::cell_count(layers, frames, cols, rows);
+    let over = asciitect_core::cell_count(layers, frames + 1, cols, rows);
+    w.state_mut().editor.session.set_cell_budget(cells);
+    let refusal = format!(
+        "Too many cells: {over} is over the limit of {cells} (layers × frames × width × height)"
+    );
+    assert!(
+        w.query_by_label_contains("Too many cells").is_none(),
+        "nothing was refused yet"
+    );
+    press(&mut w, "Add frame");
+    assert_eq!(w.state().editor.session.doc().frames().len(), frames);
+    assert!(
+        w.query_by_label(&refusal).is_some(),
+        "the status bar says why the frame was not added"
+    );
+    click(&mut w, 1, 1);
+    assert!(
+        w.query_by_label_contains("Too many cells").is_none(),
+        "a stroke ends the notice"
+    );
 }

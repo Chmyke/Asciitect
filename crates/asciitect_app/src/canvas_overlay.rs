@@ -1,42 +1,62 @@
-//! View-only helpers: transparent ground, cell grid and the actual brush gesture.
+//! View-only helpers: transparent ground, cell grid, the actual brush gesture and the floating
+//! selection.
 
-use asciitect_core::{GlyphId, Rgb, Session, Tool};
-use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
+use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
+use eframe::egui::{
+    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
+    TextureOptions, Ui, pos2, vec2,
+};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
 
-pub fn tool_name(tool: Tool) -> &'static str {
-    match tool {
-        Tool::Pencil => "Pencil",
-        Tool::Eraser => "Eraser",
-        Tool::Line => "Line",
-        Tool::Rect => "Rectangle",
-        Tool::Fill => "Fill",
-        Tool::Picker => "Picker",
-        Tool::Select => "Selection",
-        Tool::Text => "Text",
-    }
+mod floating;
+
+pub use floating::Floating;
+
+/// Side of a tile of the transparency checkerboard, in points.
+const TILE: f32 = 8.0;
+
+/// The 2 x 2 texture of the checkerboard: one texel to a tile, the colors alternating as the
+/// tiles of the screen do.
+fn checker_image() -> ColorImage {
+    ColorImage::new(
+        [2, 2],
+        vec![theme::CARD, theme::CARD2, theme::CARD2, theme::CARD],
+    )
 }
 
+/// The texture of the checkerboard, which the context keeps once it has loaded it.
+fn checker_texture(ctx: &Context) -> TextureId {
+    let key = Id::new("checkerboard-texture");
+    if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(key)) {
+        return texture.id();
+    }
+    let texture = ctx.load_texture(
+        "checkerboard",
+        checker_image(),
+        TextureOptions::NEAREST_REPEAT,
+    );
+    let id = texture.id();
+    ctx.data_mut(|data| data.insert_temp(key, texture));
+    id
+}
+
+/// The part of the repeated checker texture that lies under `rect`. The texture is two tiles
+/// wide, so the tiles keep the places they have on the screen, whatever the rectangle: those of
+/// one checkerboard line up with those of another, and with the one of the whole drawing.
+fn checker_uv(rect: Rect) -> Rect {
+    let period = 2.0 * TILE;
+    let to_uv = |point: Pos2| pos2(point.x / period, point.y / period);
+    Rect::from_min_max(to_uv(rect.min), to_uv(rect.max))
+}
+
+/// What a transparent background looks like: one image of the checker texture.
 pub fn checkerboard(painter: &Painter, rect: Rect) {
-    const STEP: f32 = 8.0;
-    let x0 = (rect.left() / STEP).floor() as i32;
-    let y0 = (rect.top() / STEP).floor() as i32;
-    let x1 = (rect.right() / STEP).ceil() as i32;
-    let y1 = (rect.bottom() / STEP).ceil() as i32;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let color = if (x + y) % 2 == 0 {
-                theme::CARD
-            } else {
-                theme::CARD2
-            };
-            let tile =
-                Rect::from_min_size(pos2(x as f32 * STEP, y as f32 * STEP), vec2(STEP, STEP));
-            painter.rect_filled(tile.intersect(rect), 0.0, color);
-        }
+    if rect.is_positive() {
+        let texture = checker_texture(painter.ctx());
+        painter.image(texture, rect, checker_uv(rect), Color32::WHITE);
     }
 }
 
@@ -63,6 +83,16 @@ fn color(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.r, rgb.g, rgb.b)
 }
 
+/// Where the glyph goes in `cell`, a cell as the canvas draws it: the box the renderer gives a
+/// glyph in a cell of `geometry`, at the scale of the screen. A square cell holds its glyph
+/// in the middle, a native cell is the glyph.
+pub fn glyph_box(cell: Rect, geometry: CellGeometry) -> Rect {
+    let scale = cell.width() / geometry.cell_w as f32;
+    let offset = vec2(geometry.glyph_x as f32, geometry.glyph_y as f32) * scale;
+    let size = vec2(geometry.glyph_w as f32, geometry.glyph_h as f32) * scale;
+    Rect::from_min_size(cell.min + offset, size)
+}
+
 /// The tool whose result the preview shows: the one of the gesture in progress, which may be
 /// the right button's, or else the active tool.
 fn preview_tool(session: &Session) -> Tool {
@@ -81,6 +111,7 @@ pub fn gesture(
 ) {
     let session = &editor.session;
     let doc = session.doc();
+    let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
     let tool = preview_tool(session);
     let mut points = session.preview();
     if points.is_empty()
@@ -107,74 +138,8 @@ pub fn gesture(
             painter.rect_filled(rect, 0.0, color(rgb));
         }
         if let Some((id, rgb)) = ink {
-            glyphs::paint_glyph(ui, sheet, &doc.font, id, rect, color(rgb));
-        }
-    }
-    selection(ui, painter, image, editor, sheet, transparency);
-}
-
-/// Only sample visible cells: moving even a full canvas never rebuilds a full preview.
-fn selection(
-    ui: &Ui,
-    painter: &Painter,
-    image: Rect,
-    editor: &Editor,
-    sheet: &mut GlyphSheet,
-    transparency: bool,
-) {
-    let session = &editor.session;
-    if !session.has_floating_selection() {
-        return;
-    }
-    let doc = session.doc();
-    let to_rect = |outline: asciitect_core::Outline| {
-        view::cells_rect(
-            image,
-            doc.cols(),
-            doc.rows(),
-            outline.x,
-            outline.y,
-            outline.w,
-            outline.h,
-        )
-    };
-    let Some(destination) = session.selection_outline().map(to_rect) else {
-        return;
-    };
-    let affected = session
-        .selection_source_outline()
-        .map(to_rect)
-        .map_or(destination, |source| source.union(destination));
-    let clip = image.intersect(painter.clip_rect()).intersect(affected);
-    if !clip.is_positive() {
-        return;
-    }
-    let (x0, y0) = view::cell_at(image, doc.cols(), doc.rows(), clip.min);
-    let (x1, y1) = view::cell_at(image, doc.cols(), doc.rows(), clip.max);
-    for y in y0.max(0)..=y1.min(doc.rows() as i32 - 1) {
-        for x in x0.max(0)..=x1.min(doc.cols() as i32 - 1) {
-            let Some(cell) = session.selection_preview_at(x, y) else {
-                continue;
-            };
-            let rect = view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1);
-            painter.rect_filled(rect, 0.0, theme::CARD);
-            if let Some(rgb) = cell.bg.and_then(|id| doc.palette.get(id)) {
-                painter.rect_filled(rect, 0.0, color(rgb));
-            } else if transparency {
-                checkerboard(painter, rect.intersect(painter.clip_rect()));
-            }
-            if let Some(ink) = cell.ink
-                && let Some(rgb) = doc.palette.get(ink.fg)
-            {
-                glyphs::paint_glyph(
-                    ui,
-                    sheet,
-                    session.selection_preview_font(),
-                    ink.glyph,
-                    rect,
-                    color(rgb),
-                );
-            }
+            let place = glyph_box(rect, geometry);
+            glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
         }
     }
 }
@@ -245,8 +210,192 @@ fn brush_composite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Button, Cell, Channel, ColorId, Document, Ink, Well};
+    use crate::test_fonts::tall_font;
+    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Well};
     use asciitect_io::default_font;
+    use eframe::egui;
+
+    #[test]
+    fn the_checkerboard_is_one_shape() {
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 1200.0));
+            checkerboard(ui.painter(), rect);
+        });
+        let shapes = output.shapes.len();
+        output.drop_without_applying_deltas();
+        assert_eq!(shapes, 1);
+    }
+
+    #[test]
+    fn the_checker_texture_repeats_and_is_loaded_once() {
+        let ctx = egui::Context::default();
+        let uploaded = (0..3)
+            .map(|_| {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    checkerboard(
+                        ui.painter(),
+                        Rect::from_min_size(Pos2::ZERO, vec2(40.0, 40.0)),
+                    );
+                });
+                let sent: Vec<_> = output
+                    .textures_delta
+                    .set
+                    .drain()
+                    .flat_map(|(_, deltas)| deltas)
+                    .filter(|delta| delta.image.size() == [2, 2])
+                    .collect();
+                output.drop_without_applying_deltas();
+                sent
+            })
+            .collect::<Vec<_>>();
+        let [first, later @ ..] = uploaded.as_slice() else {
+            unreachable!("three frames");
+        };
+        let [sent] = first.as_slice() else {
+            panic!(
+                "the texture is sent once, with the first checkerboard: {}",
+                first.len()
+            );
+        };
+        assert_eq!(sent.options, TextureOptions::NEAREST_REPEAT);
+        let egui::ImageData::Color(image) = &sent.image;
+        assert_eq!(image.pixels, checker_image().pixels);
+        assert!(later.iter().all(Vec::is_empty), "and kept");
+    }
+
+    /// The color of the tile under `point` as the checkerboard drew it when it filled one
+    /// rectangle per tile.
+    fn tile_color(point: Pos2) -> Color32 {
+        let tile = |value: f32| (value / 8.0).floor() as i32;
+        if (tile(point.x) + tile(point.y)) % 2 == 0 {
+            theme::CARD
+        } else {
+            theme::CARD2
+        }
+    }
+
+    /// The color of the texture of the checkerboard, repeated, at `uv`.
+    fn texel_at(uv: Pos2) -> Color32 {
+        let texel = |value: f32| (value * 2.0).floor().rem_euclid(2.0) as usize;
+        checker_image().pixels[texel(uv.y) * 2 + texel(uv.x)]
+    }
+
+    #[test]
+    fn checker_uv_keeps_the_parity_of_the_old_tiles() {
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let shown = [
+            rect(0.0, 0.0, 100.0, 60.0),
+            // Starting on both sides of the origin, between two tiles.
+            rect(-37.5, -12.25, 90.0, 44.0),
+            rect(-1000.0, -1000.0, -900.0, -950.0),
+            rect(5.0, 7.0, 21.0, 9.0),
+            rect(3000.5, 4000.25, 3100.0, 4100.0),
+        ];
+        for shown in shown {
+            let uv = checker_uv(shown);
+            for i in 0..40 {
+                for j in 0..40 {
+                    // Strictly inside a tile: a tile edge is where the old rule is not tested.
+                    let at = vec2((i as f32 + 0.37) / 40.0, (j as f32 + 0.61) / 40.0);
+                    let point = shown.min + at * shown.size();
+                    let texel = uv.min + at * uv.size();
+                    assert_eq!(texel_at(texel), tile_color(point), "{shown:?} at {point:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glyph_box_puts_the_glyph_where_the_render_does() {
+        let boxed = |cell: Rect, glyph_w, glyph_h, shape| {
+            glyph_box(cell, CellGeometry::new(glyph_w, glyph_h, shape))
+        };
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        // A square cell twice the size of the pixels: the glyph is centered across.
+        let square = rect(0.0, 0.0, 32.0, 32.0);
+        assert_eq!(
+            boxed(square, 8, 16, CellShape::Square),
+            rect(8.0, 0.0, 24.0, 32.0)
+        );
+        // The extra pixel of an odd margin goes to the right, as the render has it.
+        assert_eq!(
+            boxed(square, 7, 16, CellShape::Square),
+            rect(8.0, 0.0, 22.0, 32.0)
+        );
+        // A native cell is its glyph.
+        let native = rect(0.0, 0.0, 16.0, 32.0);
+        assert_eq!(boxed(native, 8, 16, CellShape::Native), native);
+        // The glyph of a wide font is centered down.
+        assert_eq!(
+            boxed(square, 16, 8, CellShape::Square),
+            rect(0.0, 8.0, 32.0, 24.0)
+        );
+        // The cell need not start at the origin.
+        let moved = rect(10.0, 20.0, 42.0, 52.0);
+        assert_eq!(
+            boxed(moved, 8, 16, CellShape::Square),
+            rect(18.0, 20.0, 34.0, 52.0)
+        );
+    }
+
+    /// The boxes in which `gesture` paints glyphs, for `editor` drawn at twice its size with its
+    /// top-left corner at (10, 10).
+    fn painted_glyph_boxes(editor: &Editor) -> Vec<Rect> {
+        let ctx = egui::Context::default();
+        let doc = editor.session.doc();
+        let (width, height) = crate::frame::display(doc, editor.shown_shape(), u32::MAX).size;
+        let image = Rect::from_min_size(pos2(10.0, 10.0), vec2(width as f32, height as f32) * 2.0);
+        let mut sheet = GlyphSheet::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            gesture(ui, &painter, image, editor, &mut sheet, false);
+        });
+        let boxes = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                    Some(mesh.calc_bounds())
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        boxes
+    }
+
+    /// A 6 x 4 drawing in `font` with cells of `shape`, the pointer over cell (1, 1).
+    fn hovering_over_a_cell(font: asciitect_core::Font, shape: CellShape) -> Editor {
+        let mut editor = Editor::new(Document::new(6, 4, font).unwrap());
+        editor.session.set_cell_shape(shape);
+        editor.hover = Some((1, 1));
+        editor
+    }
+
+    /// A font whose glyphs are 7 pixels wide and 16 high, one of them the `#` of the brush: in a
+    /// square cell they leave a margin of 9 pixels, which cannot be shared evenly.
+    fn odd_font() -> asciitect_core::Font {
+        let mut font = asciitect_core::Font::new(7, 16).unwrap();
+        font.insert(asciitect_core::GlyphId(1), Some('#'), vec![true; 7 * 16])
+            .unwrap();
+        font
+    }
+
+    #[test]
+    fn a_tool_preview_puts_the_glyph_where_the_render_does() {
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let tall = tall_font();
+        // Square cells of 16 pixels, drawn at twice their size: cell (1, 1) is at (42, 42).
+        let square = hovering_over_a_cell(tall.clone(), CellShape::Square);
+        assert_eq!(painted_glyph_boxes(&square), [rect(50.0, 42.0, 66.0, 74.0)]);
+        // Native cells are their glyph: cell (1, 1) is at (26, 42).
+        let native = hovering_over_a_cell(tall, CellShape::Native);
+        assert_eq!(painted_glyph_boxes(&native), [rect(26.0, 42.0, 42.0, 74.0)]);
+        // Of an odd margin, the pixel that is left goes to the right: 4 before the glyph, 5 after.
+        let odd = hovering_over_a_cell(odd_font(), CellShape::Square);
+        assert_eq!(painted_glyph_boxes(&odd), [rect(50.0, 42.0, 64.0, 74.0)]);
+    }
 
     #[test]
     fn a_transparent_shape_replaces_the_old_glyph_and_keeps_visible_lower_layers() {

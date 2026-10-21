@@ -6,7 +6,7 @@ use asciitect_core::{ColorId, Font, Glyph, GlyphId, Grid, Ink, Palette, Rgb};
 use asciitect_render::render_grid;
 use eframe::egui::{
     self, Color32, CursorIcon, Rect, Sense, StrokeKind, TextureHandle, TextureId, TextureOptions,
-    Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
 use std::collections::BTreeMap;
 
@@ -20,7 +20,7 @@ const ATLAS_ROWS: u32 = 16;
 /// Side of a glyph button, in points.
 const TILE: u32 = 30;
 
-/// Space between two glyph buttons, and between the last column and the scroll bar, in points.
+/// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
 
 /// Name of the button that clears the brush glyph.
@@ -231,7 +231,7 @@ fn atlas(font: &Font, layout: AtlasLayout, page: usize) -> Option<asciitect_rend
     }
     // Pure white, so that tinting the image gives the exact color asked for.
     let palette = Palette::from_colors(vec![Rgb::new(255, 255, 255)]);
-    render_grid(&grid, font, &palette, 1).ok()
+    render_grid(&grid, font, asciitect_core::CellShape::Native, &palette, 1).ok()
 }
 
 /// Paints one glyph of `font` centered in `rect`, as large as whole screen pixels allow,
@@ -253,6 +253,21 @@ pub fn paint_glyph(
     paint_atlas_glyph(ui, texture, font, uv, rect, tint);
 }
 
+/// Slack on the whole-pixel count of a glyph, in screen pixels per glyph pixel. A box made for
+/// exactly N of them comes back from the float arithmetic as N or a hair less; without it, the
+/// glyph would be drawn with N - 1.
+const FIT_TOLERANCE: f32 = 1e-3;
+
+/// The size, in points, at which a glyph of `font` is drawn in a box of `within` points: whole
+/// screen pixels per glyph pixel when there is room for one, shrunk to fit otherwise.
+pub fn drawn_size(font: &Font, within: Vec2, pixels_per_point: f32) -> Vec2 {
+    let (cell_w, cell_h) = (font.cell_w() as f32, font.cell_h() as f32);
+    let fit = (within.x / cell_w).min(within.y / cell_h) * pixels_per_point;
+    let whole = (fit + FIT_TOLERANCE).floor();
+    let scale = if whole >= 1.0 { whole } else { fit };
+    vec2(cell_w * scale, cell_h * scale) / pixels_per_point
+}
+
 /// Paints the atlas region `uv` centered in `rect`.
 fn paint_atlas_glyph(
     ui: &Ui,
@@ -262,12 +277,7 @@ fn paint_atlas_glyph(
     rect: Rect,
     tint: Color32,
 ) {
-    let (cell_w, cell_h) = (font.cell_w() as f32, font.cell_h() as f32);
-    let ppp = ui.ctx().pixels_per_point();
-    // Whole screen pixels per glyph pixel when the glyph is small, shrunk to fit otherwise.
-    let fit = (rect.width() / cell_w).min(rect.height() / cell_h) * ppp;
-    let scale = if fit >= 1.0 { fit.floor() } else { fit };
-    let size = vec2(cell_w * scale, cell_h * scale) / ppp;
+    let size = drawn_size(font, rect.size(), ui.ctx().pixels_per_point());
     ui.painter().image(
         texture,
         Rect::from_center_size(rect.center(), size),
@@ -287,13 +297,18 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     let mut chosen = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-        show_scroll_bar(ui);
+        // A font rarely fits the sheet: its bar stays drawn, so the glyphs below are never a
+        // secret.
+        theme::lane_scroll_bar(ui);
         // The bar takes its own lane: the columns fit beside it.
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
         let count = font.glyphs().len() + 1;
+        // The sheet keeps its height when every row fits, so a new glyph never moves the
+        // glyph editor below it.
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
+            .auto_shrink([true, false])
             .show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
                 for row in rows {
                     ui.horizontal(|ui| {
@@ -365,21 +380,6 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     }
 }
 
-/// A font rarely fits the sheet: its scroll bar stays drawn, beside the tiles rather than over
-/// them, so the glyphs below are never a secret. It keeps to one gap from the tiles, so the
-/// panel loses no column to it.
-fn show_scroll_bar(ui: &mut Ui) {
-    ui.spacing_mut().scroll = egui::style::ScrollStyle {
-        bar_inner_margin: GAP,
-        ..egui::style::ScrollStyle::solid()
-    };
-    let visuals = ui.visuals_mut();
-    visuals.extreme_bg_color = theme::CARD;
-    visuals.widgets.inactive.bg_fill = theme::DIM;
-    visuals.widgets.hovered.bg_fill = theme::TEXT;
-    visuals.widgets.active.bg_fill = theme::TEXT;
-}
-
 /// A square button; the selected one gets the accent outline.
 fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
@@ -403,6 +403,25 @@ fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Resp
 mod tests {
     use super::*;
     use asciitect_io::default_font;
+
+    #[test]
+    fn a_glyph_is_drawn_in_whole_screen_pixels_and_shrunk_only_below_one() {
+        let font = Font::new(8, 16).unwrap();
+        // 8 x 16 points at 150 %: 12 x 24 screen pixels for 8 x 16, one each.
+        assert_eq!(
+            drawn_size(&font, vec2(8.0, 16.0), 1.5),
+            vec2(8.0, 16.0) / 1.5
+        );
+        // 20 points tall at 125 %: 25 screen pixels for 16 rows, still one each.
+        assert_eq!(drawn_size(&font, vec2(99.0, 20.0), 1.25), vec2(6.4, 12.8));
+        // Room for two and a half: two.
+        assert_eq!(drawn_size(&font, vec2(99.0, 40.0), 1.0), vec2(16.0, 32.0));
+        // A box made for exactly three, as the float arithmetic hands it back, still gets three.
+        let exact = vec2(8.0, 16.0) * 3.0 / 1.5;
+        assert_eq!(drawn_size(&font, exact * 0.999_999, 1.5), exact);
+        // Less than one screen pixel per glyph pixel: shrunk to fit.
+        assert_eq!(drawn_size(&font, vec2(4.0, 8.0), 1.0), vec2(4.0, 8.0));
+    }
 
     #[test]
     fn a_glyph_beyond_one_texture_is_still_painted() {
@@ -501,6 +520,16 @@ mod tests {
         let pixel = (5 * 32 + 15) * 4;
         assert_eq!(&final_page.rgba[pixel..pixel + 4], &[255, 255, 255, 255]);
         assert!(final_page.rgba[pixel + 4..].iter().all(|byte| *byte == 0));
+    }
+
+    #[test]
+    fn the_atlas_keeps_the_font_size() {
+        let mut font = Font::new(8, 16).unwrap();
+        font.push(None, vec![true; 8 * 16]).unwrap();
+        let layout = AtlasLayout::new(&font, 2048).unwrap();
+        let page = atlas(&font, layout, 0).unwrap();
+        assert_eq!(page.width, layout.columns * 8);
+        assert_eq!(page.height, layout.rows * 16);
     }
 
     #[test]

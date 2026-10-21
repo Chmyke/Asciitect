@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use asciitect_core::{Cell, ColorId, Document, Font, Palette, Rgb};
+use asciitect_core::{
+    Cell, CellShape, ColorId, Document, Font, GlyphId, Ink, Palette, Rgb, Session,
+};
 use asciitect_io::{
     GifError, GifJob, GifOptions, GifPlayback, Job, Step, export_gif, gif_dimensions,
 };
@@ -612,6 +614,69 @@ fn the_dimensions_shown_before_an_export_are_its_pixels_or_the_error_it_would_gi
     }
 }
 
+/// The document with its cells made square.
+fn squared(doc: Document) -> Document {
+    let mut session = Session::new(doc);
+    assert!(session.set_cell_shape(CellShape::Square));
+    session.doc().clone()
+}
+
+#[test]
+fn a_square_gif_has_square_cells() {
+    // Cells of 2 x 4 pixels become 4 x 4: 3 x 1 cells make 12 x 4 pixels.
+    let mut font = Font::new(2, 4).unwrap();
+    let bits = vec![true, false, false, true, true, true, false, false];
+    font.insert(GlyphId(35), Some('#'), bits).unwrap();
+    let mut doc = Document::new(3, 1, font).unwrap();
+    doc.add_frame(125);
+    for (frame, x) in [(0, 0), (1, 2)] {
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph: GlyphId(35),
+                fg: ColorId(1),
+            }),
+            bg: Some(ColorId(2)),
+        };
+        doc.cel_mut(0, frame).unwrap().set(x, 0, cell);
+    }
+    let doc = squared(doc);
+    let scale = 2;
+
+    let (width, height) = doc.geometry().image_size(doc.cols(), doc.rows());
+    assert_eq!((width, height), (12, 4));
+    let announced = (width as u32 * scale, height as u32 * scale);
+    assert_eq!(gif_dimensions(&doc, scale), Ok(announced));
+    let options = GifOptions {
+        scale,
+        looping: true,
+    };
+    let encoded = export_gif(&doc, options).unwrap();
+    let mut playback = GifPlayback::new(Arc::from(encoded.bytes)).unwrap();
+    for frame in [0, 1, 0] {
+        assert!(playback.advance().unwrap());
+        let image = playback.image();
+        assert_eq!((image.width, image.height), announced);
+        assert_eq!(image, &render_frame(&doc, frame, scale).unwrap());
+    }
+}
+
+#[test]
+fn square_cells_can_make_a_gif_too_wide() {
+    // 1 024 cells of 32 x 64 pixels are 32 768 pixels wide; square, 65 536: more than a GIF holds.
+    let native = Document::new(1024, 1, Font::new(32, 64).unwrap()).unwrap();
+    assert_eq!(gif_dimensions(&native, 1), Ok((32_768, 64)));
+    let square = squared(native);
+    assert_eq!(gif_dimensions(&square, 1), Err(GifError::TooLarge));
+    let options = GifOptions {
+        scale: 1,
+        looping: true,
+    };
+    assert_eq!(
+        GifJob::new(Arc::new(square), options).err(),
+        Some(GifError::TooLarge)
+    );
+}
+
 #[test]
 fn an_export_that_would_outgrow_the_bytes_it_may_hold_fails_with_a_message() {
     // Two equal images make one of their summed duration, written as blocks of at most
@@ -686,6 +751,10 @@ fn each_gif_error_keeps_the_message_it_had_as_a_sentence() {
             "GIF: format error",
         ),
         (GifError::Internal("missing frame"), "GIF: missing frame"),
+        (
+            GifError::OutOfMemory,
+            "GIF: not enough memory; reduce the scale or canvas size",
+        ),
     ] {
         assert_eq!(error.to_string(), message);
     }

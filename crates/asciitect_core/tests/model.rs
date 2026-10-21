@@ -242,7 +242,9 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
         }
         29 => {
             match rng.below(3) {
-                0 => s.insert_frame(rng.chance(50)),
+                0 => {
+                    let _ = s.insert_frame(rng.chance(50));
+                }
                 1 => s.delete_frame(),
                 _ => s.move_frame(rng.below(4) as usize),
             }
@@ -258,7 +260,9 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
         }
         31 => {
             match rng.below(3) {
-                0 => s.insert_layer(),
+                0 => {
+                    let _ = s.insert_layer();
+                }
                 1 => s.delete_layer(),
                 _ => s.move_layer(rng.below(4) as usize),
             }

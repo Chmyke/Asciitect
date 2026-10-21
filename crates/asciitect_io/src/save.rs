@@ -2,6 +2,7 @@
 //! INVARIANTS: A writer owns its temporary; a live backup owner holds its sidecar lock; a
 //! sidecar goes only while held and with no backup of its name.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ pub fn save_atomic(path: &Path, text: &str) -> io::Result<()> {
 pub fn save_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let prepared = PreparedSave::write(path, bytes)?;
     let folder = prepared.folder();
-    prepared.commit()?;
+    prepared.commit_patiently()?;
     tidy_folder(&folder);
     Ok(())
 }
@@ -27,6 +28,19 @@ const TEMPORARY_SUFFIX: &str = ".tmp";
 
 /// A temporary file older than this was left by a writer that stopped: no save takes so long.
 const ORPHAN_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// How long a save waits between two tries to replace a file another program holds open, as a
+/// virus scanner or a file indexer does for a moment after it was written: about 0.45 s in all.
+#[cfg(windows)]
+const HELD_FILE_WAITS: [Duration; 7] = [
+    Duration::from_millis(10),
+    Duration::from_millis(20),
+    Duration::from_millis(40),
+    Duration::from_millis(80),
+    Duration::from_millis(100),
+    Duration::from_millis(100),
+    Duration::from_millis(100),
+];
 
 /// A fully written sibling that can be committed or dropped without changing the target.
 pub struct PreparedSave {
@@ -70,11 +84,26 @@ impl PreparedSave {
         Err(io::Error::other("could not allocate a temporary file"))
     }
 
-    /// Replaces the target with the written file, in one step. `tidy_folder` on `folder`
-    /// afterwards makes the change survive a power cut; it is slower, so a caller holding a
-    /// lock calls it once the lock is released.
+    /// Replaces the target with the written file, in one step and in one try, so that a caller
+    /// holding a lock never waits. `tidy_folder` on `folder` afterwards makes the change
+    /// survive a power cut; it is slower, so a caller holding a lock calls it once the lock is
+    /// released.
     pub fn commit(self) -> io::Result<()> {
         fs::rename(&self.temporary, &self.target)
+    }
+
+    /// Like `commit`, for a caller that holds no lock. On Windows a program that holds the
+    /// target open (access denied, sharing or lock violation) lets it go within moments, so the
+    /// replacement is tried again after each wait of `HELD_FILE_WAITS` before giving up.
+    pub fn commit_patiently(self) -> io::Result<()> {
+        #[cfg(windows)]
+        for wait in HELD_FILE_WAITS {
+            match fs::rename(&self.temporary, &self.target) {
+                Err(error) if is_held(&error) => std::thread::sleep(wait),
+                attempt => return attempt,
+            }
+        }
+        self.commit()
     }
 
     /// The folder the file is written in.
@@ -87,6 +116,13 @@ impl Drop for PreparedSave {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.temporary);
     }
+}
+
+/// Whether `error` says that another program holds the file: Windows reports access denied (5),
+/// a sharing violation (32) or a lock violation (33).
+#[cfg(windows)]
+fn is_held(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
 }
 
 /// The file a write at `path` replaces: the end of the link when `path` is a symbolic link
@@ -151,20 +187,27 @@ fn remove_orphans(dir: &Path) {
     };
     let now = SystemTime::now();
     for entry in entries.filter_map(Result::ok) {
-        let name = entry.file_name();
-        let ours = name.to_str().is_some_and(|name| {
-            name.starts_with(TEMPORARY_PREFIX) && name.ends_with(TEMPORARY_SUFFIX)
-        });
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > ORPHAN_AGE);
-        if ours && old {
+        let age = || {
+            entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+        };
+        if is_orphan(&entry.file_name(), age) {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+/// Whether the entry `name` is a temporary of this program that a writer which stopped left.
+/// The name is read first and `age` is asked only of a name that is ours: a folder holds many
+/// files that are not, and asking each one its date can cost a system call per entry.
+fn is_orphan(name: &OsStr, age: impl FnOnce() -> Option<Duration>) -> bool {
+    let ours = name
+        .to_str()
+        .is_some_and(|name| name.starts_with(TEMPORARY_PREFIX) && name.ends_with(TEMPORARY_SUFFIX));
+    ours && age().is_some_and(|age| age > ORPHAN_AGE)
 }
 
 /// A folder of automatic backups, one file per open document.
@@ -418,6 +461,81 @@ mod tests {
             vec![".asciitect-feedface-0.tmp", "art.asciitect", "notes.tmp"],
             "a writer may still be using the fresh one; the other is not ours"
         );
+    }
+
+    /// Runs `during` while another thread keeps `path` open without sharing, as a virus scanner
+    /// or a file indexer does. The file is let go after `hold`, or as soon as `during` returns.
+    #[cfg(windows)]
+    fn while_held<T>(path: &Path, hold: Duration, during: impl FnOnce() -> T) -> T {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (held, ready) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _file = fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(path)
+                    .unwrap();
+                held.send(()).unwrap();
+                let _ = wait.recv_timeout(hold);
+            });
+            ready.recv().unwrap();
+            let result = during();
+            drop(release);
+            result
+        })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_is_still_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        fs::write(&path, "old").unwrap();
+        let saved = while_held(&path, Duration::from_millis(100), || {
+            save_atomic(&path, "new")
+        });
+        saved.unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(entries(dir.path()), vec!["art.asciitect"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_long_fails_and_keeps_what_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("art.asciitect");
+        fs::write(&path, "old").unwrap();
+        // The holder lets go as soon as the save gives up, so the test waits for the save's
+        // patience only, not for the three seconds it was ready to hold.
+        let saved = while_held(&path, Duration::from_secs(3), || save_atomic(&path, "new"));
+        let error = saved.unwrap_err();
+        assert!(
+            is_held(&error),
+            "the save failed because the file is held: {error:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        assert_eq!(entries(dir.path()), vec!["art.asciitect"]);
+    }
+
+    #[test]
+    fn only_our_temporaries_are_asked_their_age() {
+        let asked = std::cell::Cell::new(0);
+        let age = || {
+            asked.set(asked.get() + 1);
+            Some(2 * ORPHAN_AGE)
+        };
+        for name in ["notes.tmp", "art.asciitect", ".asciitect-x.txt"] {
+            assert!(!is_orphan(OsStr::new(name), age), "{name}");
+        }
+        assert_eq!(
+            asked.get(),
+            0,
+            "a folder holds many files that are not ours"
+        );
+        assert!(is_orphan(OsStr::new(".asciitect-0000abcd-0.tmp"), age));
+        assert_eq!(asked.get(), 1);
     }
 
     #[test]

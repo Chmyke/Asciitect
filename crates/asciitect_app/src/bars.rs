@@ -1,13 +1,17 @@
 //! The bar above the canvas and the status line below it.
 
-use asciitect_core::{Channel, FillMode, Mask, Tool};
-use eframe::egui::{self, Ui};
+use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, PasteNotice, Tool};
+use eframe::egui::{self, TextStyle, Ui, vec2};
 
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
-use crate::theme;
+use crate::{theme, view, widgets};
+
+/// The room the top bar keeps for the document name, in points: a longer name is cut to fit, a
+/// shorter one leaves the rest empty, so the widgets after the name never move with it.
+pub const NAME_WIDTH: f32 = 220.0;
 
 /// Tells that Color alone has nothing to erase; shown while the session says an erasure was refused.
 pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
@@ -28,6 +32,30 @@ pub const WRITES_COLOR_AND_BACKGROUND: &str = "Writes: Color and Background";
 pub const FILL_EVERYWHERE_IN_FRAME: &str = "Fill: everywhere in this frame";
 /// Reminder that a fill replaces every matching cell of every frame of the layer.
 pub const FILL_EVERYWHERE_IN_EVERY_FRAME: &str = "Fill: everywhere in every frame";
+
+/// What the status bar says when a pasted text had nothing to draw.
+const NOTHING_TO_PASTE: &str = "Nothing to paste from this text";
+
+/// What the status bar says about a pasted text: the characters the font lacks, which became
+/// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
+/// draw. Empty when nothing was lost, and then the status bar shows no line.
+pub fn paste_notice_text(notice: PasteNotice) -> String {
+    match notice {
+        PasteNotice::Nothing => NOTHING_TO_PASTE.to_owned(),
+        PasteNotice::Lost { missing, cut } => {
+            let mut parts = Vec::new();
+            if missing == 1 {
+                parts.push("1 character not in the font: left empty".to_owned());
+            } else if missing > 1 {
+                parts.push(format!("{missing} characters not in the font: left empty"));
+            }
+            if cut {
+                parts.push(format!("Cut to {MAX_CANVAS} × {MAX_CANVAS}"));
+            }
+            parts.join(" · ")
+        }
+    }
+}
 
 /// The reminders the status bar shows while a setting that the color column may hide changes
 /// what the tools do: a mask that is not all on, then a fill that reaches beyond the cells
@@ -109,7 +137,7 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new(editor.title()).strong());
+        document_name(ui, editor);
         resize::size_button(ui, editor, panel);
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -122,7 +150,9 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
                     clicked = Some(action);
                 }
             }
-            ui.label(crate::view::zoom_label(editor.view.zoom));
+            // As wide as the widest zoom, so the button left of it never moves.
+            let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
+            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
             if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
                 clicked = Some(Action::ZoomOut);
             }
@@ -131,11 +161,51 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
     clicked
 }
 
-/// Canvas size, the cell under the pointer, and a problem worth knowing, if any.
-pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
+/// The document name and, right after it, the mark of unsaved changes, in a place of
+/// `NAME_WIDTH` that they keep whatever they are, so that the size button after it never moves.
+/// A name too long for the place is cut with "…" (it shows whole on hover), so that the mark has
+/// its room, shown or not.
+fn document_name(ui: &mut Ui, editor: &Editor) {
+    let mark_room = widgets::widest(ui, &["*"], TextStyle::Body).x + ui.spacing().item_spacing.x;
+    let place = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
+    widgets::fixed_row(ui, place, |ui| {
+        ui.scope(|ui| {
+            ui.set_max_width(NAME_WIDTH - mark_room);
+            ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
+        });
+        ui.add_visible(
+            editor.is_modified(),
+            egui::Label::new(egui::RichText::new("*").strong()),
+        );
+    });
+}
+
+/// Canvas size, the cell under the pointer, what the settings change (see `reminders`), a
+/// crop, a swatch being edited, and a problem worth knowing, if any.
+///
+/// The size and the cell have a place of their own, as wide as the largest they can be, so that
+/// the pointer coming and going, or a bigger canvas, never moves what follows. The separator
+/// before the cell keeps its room while there is no cell to show.
+pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
     ui.horizontal(|ui| {
         let doc = editor.session.doc();
-        ui.weak(format!("{} × {} cells", doc.cols(), doc.rows()));
+        widgets::steady_label_left(
+            ui,
+            egui::RichText::new(format!("{} × {} cells", doc.cols(), doc.rows())).weak(),
+            &[format!("{MAX_CANVAS} × {MAX_CANVAS} cells")],
+        );
+        // The place holds numbers up to the size of the largest canvas; a pointer far in the
+        // margin of a zoomed-out one reads none, rather than numbers that would not fit.
+        let hovered = editor
+            .hover
+            .filter(|(x, y)| x.unsigned_abs() <= MAX_CANVAS && y.unsigned_abs() <= MAX_CANVAS);
+        ui.add_visible(hovered.is_some(), egui::Separator::default());
+        let cell = hovered.map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
+        widgets::steady_label_left(
+            ui,
+            egui::RichText::new(cell).weak(),
+            &[format!("-{MAX_CANVAS}, -{MAX_CANVAS}")],
+        );
         let session = &editor.session;
         for text in reminders(
             session.mask(),
@@ -156,18 +226,24 @@ pub fn status(ui: &mut Ui, editor: &Editor, notice: Option<&str>) {
                 .unwrap_or_default();
             ui.weak(format!("Cropped · {undo} restores"));
         }
-        if let Some((x, y)) = editor.hover {
+        if let Some(editing) = editing {
             ui.separator();
-            ui.weak(format!("{x}, {y}"));
+            ui.colored_label(theme::AMBER, editing);
         }
         if editor.session.erased_nothing() {
             ui.separator();
             ui.weak(ERASES_NOTHING);
         }
+        let pasted = session.paste_notice().map(paste_notice_text);
+        if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
+            ui.separator();
+            ui.weak(pasted);
+        }
         if let Some(notice) = notice {
             ui.separator();
             ui.colored_label(theme::RED, notice);
         }
+        crate::refusals::show(ui, &editor.session);
     });
 }
 
@@ -283,5 +359,51 @@ mod tests {
             ),
             ["Writes: Glyph only", "Fill: everywhere in this frame"]
         );
+    }
+
+    #[test]
+    fn the_paste_notice_says_what_was_lost() {
+        for (notice, text) in [
+            (
+                PasteNotice::Lost {
+                    missing: 1,
+                    cut: false,
+                },
+                "1 character not in the font: left empty",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 3,
+                    cut: false,
+                },
+                "3 characters not in the font: left empty",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 0,
+                    cut: true,
+                },
+                "Cut to 1024 × 1024",
+            ),
+            (
+                PasteNotice::Lost {
+                    missing: 2,
+                    cut: true,
+                },
+                "2 characters not in the font: left empty · Cut to 1024 × 1024",
+            ),
+            (PasteNotice::Nothing, "Nothing to paste from this text"),
+        ] {
+            assert_eq!(paste_notice_text(notice), text, "{notice:?}");
+        }
+    }
+
+    #[test]
+    fn a_notice_that_lost_nothing_has_no_text_for_the_status_bar_to_show() {
+        let nothing_lost = PasteNotice::Lost {
+            missing: 0,
+            cut: false,
+        };
+        assert_eq!(paste_notice_text(nothing_lost), "");
     }
 }

@@ -6,13 +6,17 @@ mod selection;
 mod text;
 
 pub use colors::Well;
+pub use selection::PasteNotice;
 
 use std::collections::BTreeMap;
+use std::fmt;
 
+use crate::cells::over_the_limit;
 use crate::history::Spot;
 use crate::{
-    Cell, CellChange, CellRect, Channel, ColorId, Dirty, Document, GlyphId, History, Ink, Look,
-    Mask, Op, Rgb, flood_cells, line_cells, matching_cells, rect_cells,
+    Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId, History, Ink,
+    Look, MAX_CELLS, Mask, Op, Rgb, check_cells, flood_cells, line_cells, matching_cells,
+    rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -195,13 +199,51 @@ pub struct StateId {
 /// The part of a session that a refused erasure is tied to: the notice lasts while none of it
 /// changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Refusal {
+struct EraseRefusal {
     revision: u64,
     layer: usize,
     frame: usize,
     tool: Tool,
     right_tool: Tool,
     mask: Mask,
+}
+
+/// Why a command did nothing, when the person is owed the reason: shown until something changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The drawing would hold more cells than the budget allows (layers × frames × columns ×
+    /// rows).
+    TooManyCells {
+        /// What the drawing would hold, `u64::MAX` when the product overflows.
+        cells: u64,
+        /// The budget of the session.
+        limit: u64,
+    },
+    /// Typing on a locked layer.
+    LayerLocked,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyCells { cells, limit } => {
+                write!(f, "Too many cells: {}", over_the_limit(*cells, *limit))
+            }
+            Self::LayerLocked => write!(f, "Layer locked: unlock it to type"),
+        }
+    }
+}
+
+/// A refusal and where it happened: the notice lasts while none of it changes. Two mechanisms end
+/// it, as with `EraseRefusal`: `set_layer` and `set_frame` forget it, so that coming back to the
+/// cel does not revive it; and `refused()` compares the revision, layer and frame stored here with
+/// the session's, which guards any other way they could change without a new revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RefusedAt {
+    revision: u64,
+    layer: usize,
+    frame: usize,
+    refusal: Refused,
 }
 
 /// An editing session: a document, its undo history and the tool state.
@@ -224,8 +266,14 @@ pub struct Session {
     pub fill: FillMode,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
-    erase_refused: Option<Refusal>,
+    erase_refused: Option<EraseRefusal>,
+    /// The most cells the drawing may hold; `MAX_CELLS` unless a test lowers it.
+    cell_budget: u64,
+    /// The last refusal and the revision, layer and frame it happened at: it is owed to the
+    /// person only while all three are still the same.
+    refused: Option<RefusedAt>,
     palette_edit: Option<colors::PaletteEdit>,
+    trial: Option<fonts::FontTrial>,
     gesture: Option<Gesture>,
     /// An undo step of several edits is being recorded by `one_step`.
     in_step: bool,
@@ -234,6 +282,10 @@ pub struct Session {
     selection: Option<CellRect>,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
+    /// Counts the changes of the floating content, for views that keep a picture of it.
+    floating_revision: u64,
+    /// What the last paste of a text lost or left undrawn, while it matters.
+    paste_notice: Option<PasteNotice>,
     text_cursor: Option<TextCursor>,
     revision: u64,
     external_epoch: u64,
@@ -287,7 +339,10 @@ impl Session {
             mask: Mask::ALL,
             fill: FillMode::default(),
             erase_refused: None,
+            cell_budget: MAX_CELLS,
+            refused: None,
             palette_edit: None,
+            trial: None,
             gesture: None,
             in_step: false,
             layer: 0,
@@ -295,6 +350,8 @@ impl Session {
             selection: None,
             clipboard: None,
             floating: None,
+            floating_revision: 0,
+            paste_notice: None,
             text_cursor: None,
             revision: 0,
             external_epoch: 0,
@@ -345,24 +402,28 @@ impl Session {
     }
 
     /// Makes `layer` the edited layer, dropping the selection and any floating paste; returns
-    /// false, changing nothing, if there is no such layer.
+    /// false, changing nothing, if there is no such layer. It ends the notices of a refusal, so
+    /// that coming back to the layer does not revive them.
     pub fn set_layer(&mut self, layer: usize) -> bool {
         let valid = layer < self.doc.layers().len();
         if valid && layer != self.layer {
             self.finish_cel_edit();
             self.erase_refused = None;
+            self.refused = None;
             self.layer = layer;
         }
         valid
     }
 
     /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
-    /// false, changing nothing, if there is no such frame.
+    /// false, changing nothing, if there is no such frame. It ends the notices of a refusal, so
+    /// that coming back to the frame does not revive them.
     pub fn set_frame(&mut self, frame: usize) -> bool {
         let valid = frame < self.doc.frames().len();
         if valid && frame != self.frame {
             self.finish_cel_edit();
             self.erase_refused = None;
+            self.refused = None;
             self.frame = frame;
             self.mark(Dirty::All);
         }
@@ -394,6 +455,10 @@ impl Session {
                 self.right_tool
             }
         };
+        // A paste that drew nothing is explained until the next gesture.
+        if self.paste_notice == Some(PasteNotice::Nothing) {
+            self.paste_notice = None;
+        }
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
@@ -546,14 +611,14 @@ impl Session {
     /// with the next press, keystroke, mask toggle, undo or redo that changes something, and
     /// change of layer, frame or tool.
     pub fn erased_nothing(&self) -> bool {
-        self.mask.erases_nothing() && self.erase_refused == Some(self.refusal())
+        self.mask.erases_nothing() && self.erase_refused == Some(self.erase_refusal())
     }
 
     /// What the session looks like to a refused erasure: any change of it ends the notice. The
     /// fields the interface may set directly (the tool) are only compared here; the setters
     /// also forget the refusal, so coming back to a layer or a tool does not revive it.
-    fn refusal(&self) -> Refusal {
-        Refusal {
+    fn erase_refusal(&self) -> EraseRefusal {
+        EraseRefusal {
             revision: self.revision,
             layer: self.layer,
             frame: self.frame,
@@ -565,7 +630,54 @@ impl Session {
 
     /// Notes that an erasure has just been refused, when the mask is what refuses it.
     pub(crate) fn note_erase_refusal(&mut self) {
-        self.erase_refused = self.mask.erases_nothing().then(|| self.refusal());
+        self.erase_refused = self.mask.erases_nothing().then(|| self.erase_refusal());
+    }
+
+    /// The last command that was refused, as long as the document has not changed since: the
+    /// person is owed the reason. Any edit, undo or redo ends the notice, and so does choosing
+    /// another layer or frame, since the reason may not hold there. Two mechanisms do it, as for
+    /// `erased_nothing`: `set_layer` and `set_frame` forget the refusal, so coming back to the
+    /// cel does not revive it; and the layer and frame stored with it are compared here, which
+    /// guards any other way they could change without a new revision.
+    pub fn refused(&self) -> Option<Refused> {
+        self.refused.and_then(|at| {
+            (at.revision == self.revision && at.layer == self.layer && at.frame == self.frame)
+                .then_some(at.refusal)
+        })
+    }
+
+    /// Notes that a command has just been refused, here and now. It changes nothing else.
+    fn refuse(&mut self, refusal: Refused) {
+        self.refused = Some(RefusedAt {
+            revision: self.revision,
+            layer: self.layer,
+            frame: self.frame,
+            refusal,
+        });
+    }
+
+    /// Lowers or raises the number of cells the drawing may hold, to try the refusals without
+    /// building a drawing of millions of cells.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_cell_budget(&mut self, cells: u64) {
+        self.cell_budget = cells;
+    }
+
+    /// Whether a drawing of these dimensions fits the budget. When it does not, notes the
+    /// refusal and changes nothing else: a command asks before it ends the gesture, the selection
+    /// or the text entry, so that a refused command leaves the person where they were.
+    fn require_cells(
+        &mut self,
+        layers: usize,
+        frames: usize,
+        cols: u32,
+        rows: u32,
+    ) -> Result<(), DocError> {
+        let fit = check_cells(layers, frames, cols, rows, self.cell_budget);
+        if let Err(DocError::TooManyCells { cells, limit }) = fit {
+            self.refuse(Refused::TooManyCells { cells, limit });
+        }
+        fit
     }
 
     /// The button that leads the pointer gesture in progress.
@@ -653,9 +765,10 @@ impl Session {
         !self.palette_edit_changed() && self.history.can_redo()
     }
 
-    /// Reverts the last edit; while pasted cells float or a selection is being dragged, only
-    /// discards that instead.
+    /// Reverts the last edit and brings back the selection rectangle the step noted before it;
+    /// while pasted cells float or a selection is being dragged, only discards that instead.
     pub fn undo(&mut self) {
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -664,6 +777,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.undo_spot();
+        let selection = self.history.undo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.undo(&mut self.doc);
@@ -672,16 +786,18 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
-    /// Reapplies the last undone edit; while pasted cells float or a selection is being dragged,
-    /// only discards that instead. While a palette color is adjusted away from its original,
-    /// does nothing: keeping the color would be a new step, which leaves nothing to redo
-    /// (see `can_redo`).
+    /// Reapplies the last undone edit and brings back the selection rectangle the step noted after
+    /// it; while pasted cells float or a selection is being dragged, only discards that instead.
+    /// While a palette color is adjusted away from its original, does nothing: keeping the color
+    /// would be a new step, which leaves nothing to redo (see `can_redo`).
     pub fn redo(&mut self) {
         if self.palette_edit_changed() {
             return;
         }
+        self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
@@ -690,6 +806,7 @@ impl Session {
         self.cancel_pointer_gesture();
         self.finish_palette_edit();
         let spot = self.history.redo_spot();
+        let selection = self.history.redo_selection();
         let size = (self.doc.cols(), self.doc.rows());
         let previous = self.history.state_id();
         let dirty = self.history.redo(&mut self.doc);
@@ -698,6 +815,7 @@ impl Session {
         self.clamp_active_cel();
         self.validate_brush_glyph();
         self.go_to(spot);
+        self.restore_selection(selection);
     }
 
     /// Shows where an undo or redo wrote: its layer and frame, or the frame whose duration
@@ -712,6 +830,14 @@ impl Session {
                 self.set_frame(frame);
             }
             None => {}
+        }
+    }
+
+    /// Brings back the selection a step noted, after `go_to` has shown its layer and frame;
+    /// a step that noted none leaves the selection as it is.
+    fn restore_selection(&mut self, selection: Option<Option<CellRect>>) {
+        if let Some(selection) = selection {
+            self.selection = selection;
         }
     }
 
@@ -845,6 +971,8 @@ impl Session {
 
     /// Applies an edit into the undo step that is open, if any.
     fn record(&mut self, op: Op) {
+        // An edit is recorded over the drawing's own font, never over one being tried.
+        self.cancel_font_trial();
         let previous = self.history.state_id();
         if let Ok(dirty) = self.history.apply_owned(&mut self.doc, op) {
             self.changed(dirty, previous);
@@ -1564,6 +1692,29 @@ mod tests {
         s.type_char('A');
         assert_eq!(glyph_at(&s, 0, 0), Some(35));
         assert_eq!(painted(&s), 1);
+    }
+
+    #[test]
+    fn a_paste_refused_on_a_locked_layer_leaves_a_floating_paste_and_its_notice_alone() {
+        let mut s = session();
+        put(&mut s, 0, 0, 35);
+        select(&mut s, (0, 0), (0, 0));
+        s.copy();
+        s.paste_system_text("#é", 2, 2);
+        let lost = Some(PasteNotice::Lost {
+            missing: 1,
+            cut: false,
+        });
+        assert_eq!(s.paste_notice(), lost);
+        // The public commands end a floating paste when they lock a layer, so lock it from inside.
+        s.doc.layer_mut(0).unwrap().locked = true;
+        let (outline, revision) = (s.selection_outline(), s.floating_revision());
+        s.paste_system_text("#", 3, 3);
+        s.paste(3, 3);
+        assert!(s.has_floating_selection());
+        assert_eq!(s.selection_outline(), outline);
+        assert_eq!(s.floating_revision(), revision);
+        assert_eq!(s.paste_notice(), lost);
     }
 
     #[test]

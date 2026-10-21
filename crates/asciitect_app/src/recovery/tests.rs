@@ -277,6 +277,93 @@ fn the_data_folder_follows_the_system_conventions() {
     assert_eq!(data_dir(|_| None), None);
 }
 
+fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+    move |name| {
+        pairs
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_owned())
+    }
+}
+
+#[test]
+fn every_system_has_its_own_data_folder() {
+    let vars = [
+        ("APPDATA", "C:/Users/ada/AppData/Roaming"),
+        ("HOME", "/home/ada"),
+        ("XDG_DATA_HOME", "/home/ada/.data"),
+    ];
+    for (os, expected) in [
+        (
+            OperatingSystem::Windows,
+            "C:/Users/ada/AppData/Roaming/Asciitect",
+        ),
+        (
+            OperatingSystem::Mac,
+            "/home/ada/Library/Application Support/Asciitect",
+        ),
+        (OperatingSystem::Nix, "/home/ada/.data/asciitect"),
+    ] {
+        assert_eq!(
+            data_dir_for(os, env(&vars)),
+            Some(PathBuf::from(expected)),
+            "{os:?}"
+        );
+        assert_eq!(data_dir_for(os, |_| None), None, "{os:?}");
+    }
+}
+
+#[test]
+fn an_empty_or_relative_xdg_data_home_is_ignored() {
+    let home = ("HOME", "/home/ada");
+    for ignored in ["", "data", "./data", "~/data"] {
+        let vars = [("XDG_DATA_HOME", ignored), home];
+        assert_eq!(
+            data_dir_for(OperatingSystem::Nix, env(&vars)),
+            Some(PathBuf::from("/home/ada/.local/share/asciitect")),
+            "XDG_DATA_HOME={ignored:?}"
+        );
+    }
+    let vars = [("XDG_DATA_HOME", "relative/data")];
+    assert_eq!(
+        data_dir_for(OperatingSystem::Nix, env(&vars)),
+        None,
+        "with no usable home either, there is no folder"
+    );
+}
+
+#[test]
+fn a_relative_home_gives_no_folder() {
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        for home in ["", "ada", "./ada", "~"] {
+            let vars = [("HOME", home)];
+            assert_eq!(
+                data_dir_for(os, env(&vars)),
+                None,
+                "{os:?} with HOME={home:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_empty_appdata_gives_no_folder() {
+    let vars = [("APPDATA", ""), ("HOME", "/home/ada")];
+    assert_eq!(data_dir_for(OperatingSystem::Windows, env(&vars)), None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn here_an_empty_or_relative_xdg_data_home_is_ignored() {
+    let vars = [("XDG_DATA_HOME", ""), ("HOME", "/home/ada")];
+    assert_eq!(
+        data_dir(env(&vars)),
+        Some(PathBuf::from("/home/ada/.local/share/asciitect"))
+    );
+    let vars = [("XDG_DATA_HOME", "data"), ("HOME", "ada")];
+    assert_eq!(data_dir(env(&vars)), None);
+}
+
 #[test]
 fn only_a_backup_of_this_folder_can_be_recovered() {
     let dir = tempfile::tempdir().unwrap();

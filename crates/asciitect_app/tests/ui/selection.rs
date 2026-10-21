@@ -1,8 +1,9 @@
 use crate::common::*;
+use asciitect_app::view::MIN_ZOOM;
 use asciitect_app::{App, dialogs::Dialog, editor::Editor, files::Picker, shortcuts::Action};
 use asciitect_core::Tool;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton, ViewportEvent, ViewportId};
+use eframe::egui::{Event, Key, PointerButton, Rect, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use std::path::PathBuf;
 
@@ -150,11 +151,115 @@ fn saving_and_exporting_confirm_the_floating_cells() {
 #[test]
 fn the_apply_button_places_a_floating_paste() {
     let mut window = floating_window();
-    window
-        .get_by_role_and_label(Role::Button, "Apply · Enter")
-        .click();
+    window.get_by_role_and_label(Role::Button, "Apply").click();
     window.run();
     assert!(!window.state().editor.session.has_floating_selection());
     assert_eq!(char_at(&window, 2, 1), Some('#'));
     assert_eq!(painted(&window), 2);
+}
+
+/// Copies the painted cell (1, 1) and zooms right out, so the image has a margin around it.
+fn copy_a_cell_and_leave_a_margin(window: &mut Window) {
+    click(window, 1, 1);
+    window.state_mut().editor.session.tool = Tool::Select;
+    click(window, 1, 1);
+    window.state_mut().perform(Action::Copy);
+    window.state_mut().editor.view.zoom = MIN_ZOOM;
+    window.run();
+}
+
+#[test]
+fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
+    let mut window = window();
+    copy_a_cell_and_leave_a_margin(&mut window);
+    let (cols, rows) = {
+        let doc = window.state().editor.session.doc();
+        (doc.cols() as i32, doc.rows() as i32)
+    };
+    // Above and left of the image, then below and right of it.
+    let corners = [
+        (cell_rect(&window, 0, 0).min - vec2(20.0, 20.0), (0, 0)),
+        (
+            cell_rect(&window, cols - 1, rows - 1).max + vec2(20.0, 20.0),
+            (cols - 1, rows - 1),
+        ),
+    ];
+    for (pointer, expected) in corners {
+        send(&mut window, [Event::PointerMoved(pointer)]);
+        let (x, y) = window
+            .state()
+            .editor
+            .hover
+            .expect("the pointer is over the canvas");
+        assert!(
+            x < 0 || y < 0 || x >= cols || y >= rows,
+            "the pointer is in the margin, over the cell ({x}, {y})"
+        );
+        send(&mut window, [Event::Paste("x".into())]);
+        let outline = window.state().editor.session.selection_outline();
+        let outline = outline.expect("the paste floats");
+        assert_eq!((outline.x, outline.y), expected);
+        window.key_press(Key::Escape);
+        window.run();
+        assert!(!window.state().editor.session.has_floating_selection());
+    }
+}
+
+/// The paste action does the same as the paste event: the menu and the toolbar ask for it.
+#[test]
+fn the_paste_action_with_the_pointer_in_the_margin_pastes_inside_the_image() {
+    let mut window = window();
+    copy_a_cell_and_leave_a_margin(&mut window);
+    let pointer = cell_rect(&window, 0, 0).min - vec2(20.0, 20.0);
+    send(&mut window, [Event::PointerMoved(pointer)]);
+    let (x, y) = window
+        .state()
+        .editor
+        .hover
+        .expect("the pointer is over the canvas");
+    assert!(x < 0 && y < 0, "the pointer is in the margin: ({x}, {y})");
+    window.state_mut().perform(Action::Paste);
+    window.run();
+    let outline = window.state().editor.session.selection_outline();
+    let outline = outline.expect("the paste floats");
+    assert_eq!((outline.x, outline.y), (0, 0));
+}
+
+/// The shapes of the last frame that lie inside `area`.
+fn shapes_inside(window: &Window, area: Rect) -> usize {
+    let shapes = &window.output().shapes;
+    let inside = |clipped: &&eframe::egui::epaint::ClippedShape| {
+        area.contains_rect(clipped.shape.visual_bounding_rect())
+    };
+    shapes.iter().filter(inside).count()
+}
+
+/// The shapes drawn over a paste of `w` by `h` cells, which floats over the cells from (1, 1).
+fn shapes_over_a_paste(w: i32, h: i32) -> usize {
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let session = &mut app.editor.session;
+    for y in 0..h {
+        for x in 0..w {
+            session.pointer_down(x, y);
+            session.pointer_up(x, y);
+        }
+    }
+    session.tool = Tool::Select;
+    session.pointer_down(0, 0);
+    session.pointer_drag(w - 1, h - 1);
+    session.pointer_up(w - 1, h - 1);
+    session.copy();
+    session.paste(1, 1);
+    let window = window_of(app);
+    let area = cell_rect(&window, 1, 1).union(cell_rect(&window, w, h));
+    // The outline is drawn around the cells.
+    shapes_inside(&window, area.expand(2.0))
+}
+
+#[test]
+fn a_floating_paste_is_drawn_in_as_few_shapes_whatever_its_size() {
+    let small = shapes_over_a_paste(2, 1);
+    assert!(small > 0, "the paste is drawn");
+    assert_eq!(shapes_over_a_paste(14, 6), small);
 }

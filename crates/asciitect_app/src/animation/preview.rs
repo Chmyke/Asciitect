@@ -1,8 +1,7 @@
 //! Pixel-exact preview, independent of the canvas zoom and editing overlays.
 use crate::editor::Editor;
-use crate::frame::{Display, Update, display, update_for};
+use crate::frame::{Display, Update, color_image, display, update_for};
 use asciitect_core::{Dirty, ViewId};
-use asciitect_render::Image;
 use eframe::egui::{self, TextureHandle, TextureOptions, Ui};
 
 /// The preview's own account of the session's changes.
@@ -15,38 +14,38 @@ pub struct Preview {
     shown: Option<Display>,
 }
 
-fn color_image(image: &Image) -> egui::ColorImage {
-    egui::ColorImage::from_rgba_unmultiplied(
-        [image.width as usize, image.height as usize],
-        &image.rgba,
-    )
-}
-
 impl Preview {
     /// Shows the current frame at 1:1, or reduced like the canvas when it is too large. Only
     /// what changed since the last frame is drawn again; a new frame, size or palette color
     /// draws it all.
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
         let changes = editor.session.take_changes(PREVIEW_VIEW);
+        let shape = editor.shown_shape();
         let session = &editor.session;
         let max = ui.input(|i| i.max_texture_side) as u32;
-        let shown = display(session.doc(), max);
+        let shown = display(session.doc(), shape, max);
         if self.texture.is_none() || self.shown != Some(shown) || changes == Dirty::All {
             self.shown = Some(shown);
-            self.texture = update_for(session.doc(), session.frame(), Dirty::All, shown.step)
-                .and_then(|update| match update {
-                    Update::Full(image) => Some(image),
-                    _ => None,
-                })
-                .map(|image| {
-                    ui.ctx().load_texture(
-                        "animation-preview",
-                        color_image(&image),
-                        TextureOptions::NEAREST,
-                    )
-                });
+            self.texture = update_for(
+                session.doc(),
+                shape,
+                session.frame(),
+                Dirty::All,
+                shown.step,
+            )
+            .and_then(|update| match update {
+                Update::Full(image) => Some(image),
+                _ => None,
+            })
+            .map(|image| {
+                ui.ctx().load_texture(
+                    "animation-preview",
+                    color_image(&image),
+                    TextureOptions::NEAREST,
+                )
+            });
         } else if let Some(texture) = &mut self.texture {
-            match update_for(session.doc(), session.frame(), changes, shown.step) {
+            match update_for(session.doc(), shape, session.frame(), changes, shown.step) {
                 Some(Update::Patch { x, y, image }) => {
                     texture.set_partial(
                         [x as usize, y as usize],
@@ -114,7 +113,31 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor::ResizePreview;
+    use crate::test_fonts::tall_font;
     use asciitect_core::Rgb;
+
+    #[test]
+    fn the_preview_shows_the_cells_the_size_panel_asks_for() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::new(asciitect_core::Document::new(6, 4, tall_font()).unwrap());
+        let mut preview = Preview::default();
+        let mut draw = |editor: &mut Editor| {
+            ctx.run_ui(egui::RawInput::default(), |ui| preview.show(ui, editor))
+                .drop_without_applying_deltas();
+            preview.texture.as_ref().unwrap().size()
+        };
+        assert_eq!(draw(&mut editor), [48, 64], "the drawing's own cells");
+        editor.resize_preview = Some(ResizePreview {
+            cols: 6,
+            rows: 4,
+            anchor: asciitect_core::Anchor::CENTER,
+            shape: asciitect_core::CellShape::Square,
+        });
+        assert_eq!(draw(&mut editor), [96, 64], "the cells being previewed");
+        editor.resize_preview = None;
+        assert_eq!(draw(&mut editor), [48, 64], "the drawing's own cells again");
+    }
 
     #[test]
     fn preview_refreshes_during_palette_adjustment_and_after_cancellation() {

@@ -122,7 +122,7 @@ impl App {
             Request::Open => self.ask_for_file(FileKind::Font),
             Request::Export => {
                 self.editor.session.finish_glyph_stroke();
-                let text = asciitect_io::write_font_file(&self.editor.session.doc().font);
+                let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
                 if let Some(browser) = &self.browser {
                     let name = file_name(&self.editor.name(), FONT_EXTENSION);
                     if let Err(message) = browser.download(&name, text.as_bytes()) {

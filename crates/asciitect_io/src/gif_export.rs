@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 use asciitect_core::Document;
-use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, render_frame};
+use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
 
 use crate::job::{Job, Progress, Step};
 
@@ -61,6 +61,8 @@ pub enum GifError {
     TooManyColors { transparent: bool },
     /// The file would exceed `MAX_GIF_BYTES`.
     FileTooLarge,
+    /// The system could not provide the memory for an image of the animation.
+    OutOfMemory,
     /// A file to play holds more than `MAX_GIF_BYTES`.
     PlaybackTooLarge,
     /// A file to play has an empty image, or one of more than `MAX_GIF_PIXELS`.
@@ -94,6 +96,7 @@ impl fmt::Display for GifError {
                 "too many colors for exact export: at most 256 colors per image"
             ),
             Self::FileTooLarge => write!(f, "file too large; reduce the scale or animation length"),
+            Self::OutOfMemory => write!(f, "not enough memory; reduce the scale or canvas size"),
             Self::PlaybackTooLarge => write!(f, "file too large"),
             Self::PlaybackSize => write!(f, "image too large or empty"),
             Self::NoImages => write!(f, "animation has no images"),
@@ -153,7 +156,7 @@ pub struct GifJob {
 }
 
 enum State {
-    Scan(Scan),
+    Scan(Box<Scan>),
     Encode(Box<Encode>),
     Finished,
 }
@@ -197,11 +200,11 @@ impl GifJob {
             options,
             width,
             height,
-            state: State::Scan(Scan {
+            state: State::Scan(Box::new(Scan {
                 next: 0,
                 colors: Some(Colors::default()),
                 transparent: false,
-            }),
+            })),
             progress: Progress {
                 done: 0,
                 total: steps,
@@ -370,8 +373,8 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
     if !(1..=MAX_SCALE).contains(&scale) {
         return Err(GifError::BadScale);
     }
-    let width = u64::from(doc.cols()) * u64::from(doc.font.cell_w()) * u64::from(scale);
-    let height = u64::from(doc.rows()) * u64::from(doc.font.cell_h()) * u64::from(scale);
+    let (width, height) = doc.geometry().image_size(doc.cols(), doc.rows());
+    let (width, height) = (width * u64::from(scale), height * u64::from(scale));
     if width > u64::from(u16::MAX)
         || height > u64::from(u16::MAX)
         || width * height > MAX_GIF_PIXELS
@@ -382,7 +385,16 @@ fn dimensions(doc: &Document, scale: u32) -> Result<(u16, u16), GifError> {
 }
 
 fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
-    render_frame(doc, index, 1).map_err(|_| GifError::Internal("could not render frame"))
+    render_frame(doc, index, 1).map_err(render_error)
+}
+
+/// A frame that cannot be allocated is the user's to solve; any other failure of a frame the
+/// export itself sized is a defect.
+fn render_error(error: RenderError) -> GifError {
+    match error {
+        RenderError::OutOfMemory => GifError::OutOfMemory,
+        _ => GifError::Internal("could not render frame"),
+    }
 }
 
 struct BoundedWriter {
@@ -399,5 +411,39 @@ impl Write for BoundedWriter {
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_that_cannot_be_allocated_says_so_and_any_other_render_failure_is_a_defect() {
+        assert_eq!(
+            render_error(RenderError::OutOfMemory),
+            GifError::OutOfMemory
+        );
+        for other in [
+            RenderError::NoSuchFrame,
+            RenderError::BadScale,
+            RenderError::OutsideCanvas,
+            RenderError::Empty,
+            RenderError::TooLarge,
+        ] {
+            assert_eq!(
+                render_error(other),
+                GifError::Internal("could not render frame"),
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn running_out_of_memory_says_what_to_change_like_the_other_limits() {
+        assert_eq!(
+            GifError::OutOfMemory.to_string(),
+            "GIF: not enough memory; reduce the scale or canvas size"
+        );
     }
 }

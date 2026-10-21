@@ -8,20 +8,92 @@ use std::time::{Duration, Instant};
 use asciitect_app::App;
 use asciitect_app::dialogs::Dialog;
 use asciitect_app::editor::Editor;
-use asciitect_app::view;
-use eframe::egui::{Event, Modifiers, PointerButton, Pos2, Vec2, vec2};
-use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use asciitect_app::shortcuts::Action;
+use asciitect_app::{frame, view};
+use asciitect_core::Font;
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
 
 pub type Window = Harness<'static, App>;
 
+/// The tools in the order of the tool column.
+pub const TOOLS: [Action; 8] = [
+    Action::Pencil,
+    Action::Eraser,
+    Action::Line,
+    Action::Rect,
+    Action::Fill,
+    Action::Picker,
+    Action::Select,
+    Action::Text,
+];
+
+/// The usual size of the window in a test.
+pub const USUAL_SIZE: Vec2 = vec2(1240.0, 820.0);
+
+/// A font whose glyphs are 8 pixels wide and 16 high, with the printable ASCII characters at
+/// their code points: the library's "VGA 8×16", found by its name.
+pub fn tall_font() -> Font {
+    asciitect_io::builtin_fonts()
+        .iter()
+        .find(|entry| entry.name == "VGA 8×16")
+        .expect("the library has the VGA 8×16 font")
+        .font
+        .clone()
+}
+
+/// The vertical lines the last frame drew, as (x, top, bottom): the separators of a row among
+/// them, which are not widgets and so not in the tree a test reads.
+pub fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
+    fn collect(shape: &Shape, found: &mut Vec<(f32, f32, f32)>) {
+        match shape {
+            Shape::LineSegment {
+                points: [from, to], ..
+            } if from.x == to.x => {
+                found.push((from.x, from.y.min(to.y), from.y.max(to.y)));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        collect(&clipped.shape, &mut found);
+    }
+    found
+}
+
 /// The window at its usual size, showing a blank 16 x 8 document.
 pub fn window() -> Window {
+    window_at(USUAL_SIZE)
+}
+
+/// The window at `size`, showing a blank 16 x 8 document.
+pub fn window_at(size: Vec2) -> Window {
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
+    window_sized(app, size)
+}
+
+/// The window as the program builds it on the desktop, which gives it the folder where the person's
+/// fonts are kept: `dir`, on a blank 16 x 8 document. A plain `window()` is given none, so that no
+/// test reads the folder of whoever runs it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn window_with_font_folder(dir: impl Into<std::path::PathBuf>) -> Window {
+    let mut app = App::new().with_font_library(dir.into());
+    app.editor = Editor::blank(16, 8).unwrap();
     window_of(app)
+}
+
+/// A font folder that no test ever makes: a window given it lists no font, and a test that only
+/// looks at the panel needs no folder of its own.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn no_font_folder_yet() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-fonts")
 }
 
 /// The window as a page shows it, in front of a stand-in browser, on a blank 16 x 8 document.
@@ -33,12 +105,16 @@ pub fn window_in_browser(browser: &Rc<fake_browser::FakeBrowser>) -> Window {
 
 /// The window at its usual size, showing `app`.
 pub fn window_of(app: App) -> Window {
-    window_sized(app, vec2(1240.0, 820.0))
+    window_sized(app, USUAL_SIZE)
 }
 
 /// The window at `size`, showing `app`, at the frames of a real screen, so two quick clicks
 /// make a double-click. Long work (a PNG export) runs within the frame, so a test sees it
 /// finished once the window is idle.
+///
+/// It has the program's own look, as main.rs gives it: sizes and places depend on it, and a
+/// test under another look could pass where the program fails. The cursor stays still, as
+/// egui's own look has it, so a focused field lets the window go idle.
 pub fn window_sized(mut app: App, size: Vec2) -> Window {
     app.pilot = asciitect_app::work::Pilot::InFrame { budget: u64::MAX };
     let mut window = Harness::builder()
@@ -47,6 +123,14 @@ pub fn window_sized(mut app: App, size: Vec2) -> Window {
         // Animations, like smooth wheel scrolling, take a few frames to settle.
         .with_max_steps(60)
         .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    asciitect_app::theme::apply(&window.ctx);
+    // The harness drew its first frame under egui's own look: forget the sizes that look gave
+    // the dialogs, or one shown from the start sits where it put it until a frame more than
+    // `run` asks for, as the program, which has its look from the start, never does.
+    window.ctx.memory_mut(|memory| memory.reset_areas());
+    window
+        .ctx
+        .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
     window.run();
     window
 }
@@ -68,19 +152,28 @@ pub fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
     }
 }
 
-/// Screen center of a cell, from where the window drew the canvas.
-pub fn cell_center(window: &Window, x: i32, y: i32) -> Pos2 {
+/// Where the text of the label called `label` is drawn: its run, as wide as the words, where the
+/// label itself may fill a wider place.
+pub fn text_of(window: &Window, label: &str) -> Rect {
+    window.get_by_label(label).children().next().unwrap().rect()
+}
+
+/// Screen rectangle of a cell, from where the window drew the canvas.
+pub fn cell_rect(window: &Window, x: i32, y: i32) -> Rect {
     let area = window.get_by_label("Canvas").rect();
     let editor = &window.state().editor;
     let doc = editor.session.doc();
-    let image_px = Vec2::new(
-        (doc.cols() * doc.font.cell_w()) as f32,
-        (doc.rows() * doc.font.cell_h()) as f32,
-    );
+    let (width, height) = frame::display(doc, editor.shown_shape(), u32::MAX).size;
+    let image_px = Vec2::new(width as f32, height as f32);
     let image = editor
         .view
         .image_rect(area, image_px, window.ctx.pixels_per_point());
-    view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1).center()
+    view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1)
+}
+
+/// Screen center of a cell, from where the window drew the canvas.
+pub fn cell_center(window: &Window, x: i32, y: i32) -> Pos2 {
+    cell_rect(window, x, y).center()
 }
 
 /// Presses the left button on the first cell, moves through the others, releases on the last.
@@ -122,6 +215,46 @@ pub fn right_click(window: &mut Window, x: i32, y: i32) {
 
 pub fn click(window: &mut Window, x: i32, y: i32) {
     drag(window, &[(x, y)]);
+}
+
+/// Sends `events`, then runs until the window is idle, and returns the texts the window asked
+/// the system clipboard to hold in the frame that handled them. A test never writes the real
+/// clipboard: it reads these commands instead.
+pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>) -> Vec<String> {
+    for event in events {
+        window.event(event);
+    }
+    window.step();
+    let copied = window
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    window.run();
+    copied
+}
+
+/// The one button called `label` that is not greyed, or, for any name but Apply and Cancel, the
+/// only one called so.
+pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {
+    // The strip over the canvas always has an Apply and a Cancel, greyed until a paste floats: a
+    // dialog or a panel with a button of one of those names is told from them by its being live,
+    // and must be there, or the test fails. Any other name may be greyed, and is then the only one.
+    let mut live: Vec<Node<'a>> = window
+        .query_all_by_role_and_label(Role::Button, label)
+        .filter(|node| !node.accesskit_node().is_disabled())
+        .collect();
+    match (live.len(), label) {
+        (1, _) => live.remove(0),
+        (0, "Apply" | "Cancel") => panic!("no live button called {label}"),
+        (0, _) => window.get_by_role_and_label(Role::Button, label),
+        (count, _) => panic!("{count} live buttons called {label}"),
+    }
 }
 
 /// The character of the glyph drawn in a cell of the first layer and frame.

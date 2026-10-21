@@ -3,9 +3,10 @@
 
 use asciitect_core::Document;
 
-use crate::{Image, MAX_PIXELS, RenderError};
+use crate::{Image, MAX_PIXELS, RenderError, glyph_lit};
 
-/// Samples native pixels into `bounds`; large documents never allocate a full flattened frame.
+/// Samples the pixels of the frame, its cells in the shape of the drawing, into `bounds`; large
+/// documents never allocate a full flattened frame.
 pub fn render_thumbnail(
     doc: &Document,
     frame: usize,
@@ -17,13 +18,16 @@ pub fn render_thumbnail(
     if bounds.0 == 0 || bounds.1 == 0 {
         return Err(RenderError::Empty);
     }
-    let (glyph_w, glyph_h) = (doc.font.cell_w(), doc.font.cell_h());
-    let (full_w, full_h) = (doc.cols() * glyph_w, doc.rows() * glyph_h);
+    let geometry = doc.geometry();
+    let (cell_w, cell_h) = (geometry.cell_w, geometry.cell_h);
+    // At most 1024 cells of 64 pixels a side: it fits.
+    let (full_w, full_h) = geometry.image_size(doc.cols(), doc.rows());
+    let (full_w, full_h) = (full_w as u32, full_h as u32);
     let (width, height) = fit_size((full_w, full_h), bounds);
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(RenderError::TooLarge);
     }
-    let mut rgba = vec![0; width as usize * height as usize * 4];
+    let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
     for y in 0..height {
         let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
         for x in 0..width {
@@ -31,14 +35,13 @@ pub fn render_thumbnail(
             let cell = doc
                 .flatten_cell(
                     frame,
-                    (source_x / glyph_w) as i32,
-                    (source_y / glyph_h) as i32,
+                    (source_x / cell_w) as i32,
+                    (source_y / cell_h) as i32,
                 )
                 .ok_or(RenderError::NoSuchFrame)?;
             let ink = cell.ink.and_then(|ink| {
                 let glyph = doc.font.get(ink.glyph)?;
-                let offset = (source_y % glyph_h) * glyph_w + source_x % glyph_w;
-                glyph.bits()[offset as usize]
+                glyph_lit(&geometry, glyph, source_x % cell_w, source_y % cell_h)
                     .then(|| doc.palette.get(ink.fg))
                     .flatten()
             });
@@ -74,7 +77,7 @@ fn fit_size(full: (u32, u32), bounds: (u32, u32)) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use asciitect_core::{Cell, ColorId, Font, GlyphId, Ink, Palette, Rgb};
+    use asciitect_core::{Cell, CellShape, ColorId, Font, GlyphId, Ink, Palette, Rgb, Session};
 
     fn drawing() -> Document {
         let mut font = Font::new(2, 2).unwrap();
@@ -112,6 +115,72 @@ mod tests {
             render_thumbnail(&doc, 0, (320, 200)),
             crate::render_frame(&doc, 0, 1)
         );
+    }
+
+    /// 3 by 2 cells of a font 2 by 4, square: an image of 12 by 8 pixels with a glyph and a
+    /// background in most cells.
+    fn square_drawing() -> Document {
+        let mut font = Font::new(2, 4).unwrap();
+        let mut bits = vec![false; 8];
+        bits[0] = true;
+        bits[7] = true;
+        font.insert(GlyphId(3), None, bits).unwrap();
+        let mut doc = Document::new(3, 2, font).unwrap();
+        doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);
+        let framed = |fg| Cell {
+            ink: Some(Ink {
+                glyph: GlyphId(3),
+                fg: ColorId(fg),
+            }),
+            bg: Some(ColorId(1 - fg)),
+        };
+        let bare = Cell {
+            ink: Some(Ink {
+                glyph: GlyphId(3),
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, framed(0));
+        doc.cel_mut(0, 0).unwrap().set(1, 0, bare);
+        doc.cel_mut(0, 0).unwrap().set(2, 0, framed(1));
+        doc.cel_mut(0, 0).unwrap().set(1, 1, framed(0));
+        let mut session = Session::new(doc);
+        assert!(session.set_cell_shape(CellShape::Square));
+        session.doc().clone()
+    }
+
+    #[test]
+    fn a_square_thumbnail_matches_its_frame() {
+        let doc = square_drawing();
+        let frame = crate::render_frame(&doc, 0, 1).unwrap();
+        assert_eq!((frame.width, frame.height), (12, 8));
+        assert_eq!(render_thumbnail(&doc, 0, (320, 200)), Ok(frame));
+    }
+
+    #[test]
+    fn a_shrunk_square_thumbnail_samples_the_square_frame() {
+        let doc = square_drawing();
+        let full = crate::render_frame(&doc, 0, 1).unwrap();
+        for bounds in [(6, 4), (5, 5), (7, 3), (12, 7), (4, 8)] {
+            let preview = render_thumbnail(&doc, 0, bounds).unwrap();
+            assert!(preview.width <= bounds.0 && preview.height <= bounds.1);
+            assert!(preview.width < full.width || preview.height < full.height);
+            for y in 0..preview.height {
+                for x in 0..preview.width {
+                    let (sx, sy) = (
+                        x * full.width / preview.width,
+                        y * full.height / preview.height,
+                    );
+                    let (at, from) = ((y * preview.width + x) * 4, (sy * full.width + sx) * 4);
+                    assert_eq!(
+                        preview.rgba[at as usize..at as usize + 4],
+                        full.rgba[from as usize..from as usize + 4],
+                        "{bounds:?} at {x},{y}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

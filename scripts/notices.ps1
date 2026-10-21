@@ -182,11 +182,13 @@ try {
     $text = New-Object Text.StringBuilder
     [void]$text.Append("Asciitect - third-party notices`n`n")
     [void]$text.Append("Bundled resources`n`n")
-    [void]$text.Append("- Built-in 8x8 font: font8x8 by Daniel Hepper, after the IBM VGA fonts and the work of`n")
-    [void]$text.Append("  Marcel Sondaar. Public domain. https://github.com/dhepper/font8x8`n")
-    [void]$text.Append("- Default palette: Resurrect 64 by Kerrie Lake. Free to use.`n")
-    [void]$text.Append("  https://lospec.com/palette-list/resurrect-64`n`n")
-    [void]$text.Append("Rust crates built into the Windows program, the Linux programs or the browser build`n")
+    # The credits and licenses of the built-in fonts are kept in one file, which the program's own
+    # tests hold to the credits it shows; it is UTF-8 (the names of the fonts hold a multiplication sign).
+    $fontNotices = [IO.File]::ReadAllText((Join-Path $root 'crates/asciitect_io/assets/library/NOTICES.txt'), $utf8).Replace("`r`n", "`n").TrimEnd()
+    [void]$text.Append("$fontNotices`n`n")
+    [void]$text.Append("Default palette`n`n")
+    [void]$text.Append("Resurrect 64 by Kerrie Lake. Free to use.`n")
+    [void]$text.Append("https://lospec.com/palette-list/resurrect-64`n`n")
     # Ordinal order, so the file does not depend on the culture of the machine.
     $byKey = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([StringComparer]::Ordinal)
     foreach ($p in @($visited | ForEach-Object { $packages[$_] } | Where-Object { $_.source })) {
@@ -195,6 +197,23 @@ try {
     $sortKeys = [string[]]@($byKey.Keys)
     [Array]::Sort($sortKeys, [StringComparer]::Ordinal)
     $ordered = @($sortKeys | ForEach-Object { $byKey[$_] })
+    # sctk-adwaita draws the title bar of the Linux window with a font it embeds (include_bytes of
+    # src/title/Cantarell-Regular.ttf) and ships no license text for it: the notice below is the one
+    # the font itself carries (name table, ids 0 and 13). The full text of the OFL is printed once,
+    # under epaint_default_fonts; the check at the end fails if it ever leaves the file.
+    $titleFont = @($ordered | Where-Object { $_.name -eq 'sctk-adwaita' })
+    if ($titleFont.Count -gt 0) {
+        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $titleFont[0].manifest_path) 'src/title/Cantarell-Regular.ttf'))) {
+            throw "sctk-adwaita $($titleFont[0].version) no longer embeds src/title/Cantarell-Regular.ttf: read what it embeds now and update its notice in scripts/notices.ps1."
+        }
+        [void]$text.Append("Font of the Linux title bar`n`n")
+        [void]$text.Append("Cantarell, embedded by the crate sctk-adwaita to write the title of the window under GNOME.`n")
+        [void]$text.Append("Copyright (c) 2009-2011, Understanding Limited (dave@understandinglimited.com),`n")
+        [void]$text.Append("Copyright (c) 2010-2011, Jakub Steiner (jimmac@gmail.com).`n")
+        [void]$text.Append("This Font Software is licensed under the SIL Open Font License, Version 1.1.`n")
+        [void]$text.Append("Its full text is given below, under epaint_default_fonts; also at http://scripts.sil.org/OFL`n`n")
+    }
+    [void]$text.Append("Rust crates built into the Windows program, the Linux programs or the browser build`n")
     $crateTexts = @{}
     foreach ($p in $ordered) {
         if (-not $p.license) { throw "No license declared: $($p.name) $($p.version)" }
@@ -223,6 +242,9 @@ try {
         $crateTexts[$p.id] = $own.ToString()
     }
     $script:notices = $text.ToString()
+    if ($titleFont.Count -gt 0 -and -not $script:notices.Contains($markers['OFL-1.1'])) {
+        throw 'The notice of Cantarell points to the text of the SIL Open Font License, which is no longer in the file: print it with that notice.'
+    }
     # Each crate answers for itself, except the pinned text-less ones.
     $textlessFound = @($ordered | Where-Object { $crateTexts[$_.id].Length -eq 0 } | ForEach-Object { $_.name } | Sort-Object -Unique)
     foreach ($p in $ordered) {

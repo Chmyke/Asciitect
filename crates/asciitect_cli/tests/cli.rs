@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use asciitect_core::{Cell, ColorId, Document, Ink};
+use asciitect_core::{Cell, ColorId, Document, Font, Ink};
 use asciitect_io::{
-    GifOptions, ImportOptions, default_font, export_gif, export_png, export_text, import_ttf,
-    write_font_file, write_project,
+    GifOptions, ImportOptions, MAX_IMPORT_BYTES, default_font, export_gif, export_png, export_text,
+    import_ttf, write_font_file, write_project,
 };
 
 fn cli(args: &[&str]) -> Output {
@@ -16,6 +16,13 @@ fn cli(args: &[&str]) -> Output {
 
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// The report of a command, without the line ending.
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned()
 }
 
 fn project(dir: &Path) -> String {
@@ -212,10 +219,16 @@ fn render_refuses_to_overwrite_its_input() {
     assert!(text.starts_with("asciitect 1"), "the project is untouched");
 }
 
-/// "Hi" on the first row of the first frame and "ok" on the first row of a second one.
+/// "Hi" on the first row of the first frame (100 ms) and "ok" on the first row of a second one,
+/// which lasts 125 ms.
 fn animation(dir: &Path) -> (Document, String) {
+    animation_lasting(dir, 125)
+}
+
+/// The same drawing, with the second frame lasting `second_ms`.
+fn animation_lasting(dir: &Path, second_ms: u32) -> (Document, String) {
     let mut doc = Document::new(6, 3, default_font()).unwrap();
-    doc.add_frame(125);
+    doc.add_frame(second_ms);
     for (frame, word) in [(0, "Hi"), (1, "ok")] {
         for (x, ch) in word.chars().enumerate() {
             let cell = Cell {
@@ -301,6 +314,93 @@ fn export_text_writes_the_text_of_the_frame_asked_for() {
         export_text(&doc, 1).unwrap().text,
         "the two frames differ"
     );
+}
+
+#[test]
+fn export_gif_says_when_timing_was_adjusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.gif");
+    let out = out.to_str().unwrap();
+    // A frame of 15 ms is no multiple of the GIF's 10 ms step, and no delay under 20 ms is
+    // written: the export tells it, as the export dialog does.
+    let (_, file) = animation_lasting(dir.path(), 15);
+    let output = cli(&["export-gif", &file, out]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!("wrote {out} (timing adjusted to GIF's 10 ms steps, minimum 20 ms)")
+    );
+    // Durations the GIF keeps exactly are reported with no remark.
+    let (_, file) = animation_lasting(dir.path(), 120);
+    let output = cli(&["export-gif", &file, out]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), format!("wrote {out}"));
+}
+
+#[test]
+fn export_text_says_how_many_cells_had_no_character() {
+    let dir = tempfile::tempdir().unwrap();
+    // "A", then two glyphs drawn without a character around a blank cell.
+    let mut font = Font::new(1, 1).unwrap();
+    let a = font.push(Some('A'), vec![true]).unwrap();
+    let invented = font.push(None, vec![true]).unwrap();
+    let mut doc = Document::new(4, 1, font).unwrap();
+    for (x, glyph) in [(0, a), (1, invented), (3, invented)] {
+        let cell = Cell {
+            ink: Some(Ink {
+                glyph,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(x, 0, cell);
+    }
+    let file = dir.path().join("invented.asciitect");
+    std::fs::write(&file, write_project(&doc)).unwrap();
+    let out = dir.path().join("out.txt");
+    let out = out.to_str().unwrap();
+    let output = cli(&["export-text", file.to_str().unwrap(), out]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        format!("wrote {out} (2 cell(s) without a character, written as ?)")
+    );
+    assert_eq!(std::fs::read_to_string(out).unwrap(), "A? ?\n");
+    // Every cell has its character: no remark.
+    let (_, file) = animation(dir.path());
+    let output = cli(&["export-text", &file, out]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), format!("wrote {out}"));
+}
+
+#[test]
+fn a_font_file_over_16_mib_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let sparse = |name: &str, len: usize| {
+        let path = dir.path().join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(len as u64).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let out = dir.path().join("out.asciifont");
+    let out = out.to_str().unwrap();
+    let big = sparse("big.ttf", MAX_IMPORT_BYTES + 1);
+    let output = cli(&["import-font", &big, out]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!("error: {big}: Font file exceeds the 16 MiB import limit.")
+    );
+    assert!(!Path::new(out).exists());
+    // The limit itself is read in full and judged by its content, not by its size.
+    let limit = sparse("limit.ttf", MAX_IMPORT_BYTES);
+    let output = cli(&["import-font", &limit, out]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stderr(&output).trim_end(),
+        format!("error: {limit}: This file is not a valid supported outline font.")
+    );
+    assert!(!Path::new(out).exists());
 }
 
 #[test]

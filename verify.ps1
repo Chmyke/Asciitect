@@ -36,6 +36,10 @@ try {
     # Linux code is linted on every run, as Shotoshot does; linking it needs Zig and runs only with -Linux.
     cargo clippy --workspace --all-targets --locked --target x86_64-unknown-linux-gnu -- -D warnings
     if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The program as it ships: --all-targets turns on the test hooks (a dev-dependency asks for them),
+    # so the code built without them is linted only here.
+    cargo clippy --workspace --locked -- -D warnings
+    if ($LASTEXITCODE -ne 0) { exit 1 }
     # On the PC the crash tests must find a window, so not finding one is a failure here. On the
     # Pi they skip, which is why scripts/linux/run-tests.sh never sets this.
     # The value found is put back whatever happens (a Ctrl+C included), or the variable is removed.
@@ -58,8 +62,8 @@ try {
     # The tools of the browser bench (packaging/web-bench/*.test.mjs): how it finds the program in the web folder.
     node --test (Join-Path $PSScriptRoot 'packaging/web-bench/*.test.mjs')
     if ($LASTEXITCODE -ne 0) { exit 1 }
-    # The artwork of the showcase: every project still opens, renders, and walls-after still
-    # differs from walls-before by the glyph # alone. Rendered with the CLI the tests built.
+    # The artwork of the showcase: every project still opens and renders, and the pieces drawn
+    # with characters keep to them. Rendered with the CLI the tests built.
     $art = Join-Path ([IO.Path]::GetTempPath()) ('asciitect-art-' + [Guid]::NewGuid().ToString('N'))
     try {
         & (Join-Path $PSScriptRoot 'packaging/site/render-art.ps1') -Out $art -Cli (Join-Path $PSScriptRoot 'target/debug/asciitect-cli.exe')
@@ -82,6 +86,7 @@ try {
         if (Test-Path -LiteralPath $passed) { Remove-Item -LiteralPath $passed -Force }
         cargo build --release --locked -p asciitect_app
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        & (Join-Path $PSScriptRoot 'scripts/check-no-test-hooks.ps1') -Path (Join-Path $PSScriptRoot 'target/release/asciitect.exe')
         [void](New-Item -ItemType Directory -Force $reports)
         $hash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'target/release/asciitect.exe') -Algorithm SHA256).Hash
         [IO.File]::WriteAllText((Join-Path $reports 'verified-sha256.txt'), $hash, (New-Object Text.UTF8Encoding($false)))

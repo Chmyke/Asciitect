@@ -1,6 +1,8 @@
 //! Document model and editing operations. No I/O, no UI.
 
 mod anchor;
+mod cell_shape;
+mod cells;
 mod color;
 mod dirty;
 mod document;
@@ -12,8 +14,12 @@ mod op;
 mod plain_text;
 mod session;
 mod shape;
+mod text_art;
+mod turn;
 
 pub use anchor::{Align, Anchor};
+pub use cell_shape::{CellGeometry, CellShape};
+pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use document::{DocError, Document, DocumentParts, Frame, Layer, Tag, TimelineEdit};
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
@@ -23,7 +29,9 @@ pub use mask::{Channel, Look, Mask};
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
 pub use session::{
-    Brush, Button, FillMode, Outline, Session, StateId, TextCursor, Tool, ToolSettings, ViewId,
-    Well,
+    Brush, Button, FillMode, Outline, PasteNotice, Refused, Session, StateId, TextCursor, Tool,
+    ToolSettings, ViewId, Well,
 };
 pub use shape::{flood_cells, line_cells, matching_cells, rect_cells};
+pub use text_art::{TextArt, read_text_art};
+pub use turn::{Turn, turned_char};
