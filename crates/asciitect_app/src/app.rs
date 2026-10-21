@@ -342,6 +342,7 @@ impl App {
             | Action::Eraser
             | Action::Line
             | Action::Rect
+            | Action::Ellipse
             | Action::Fill
             | Action::Picker
             | Action::Select

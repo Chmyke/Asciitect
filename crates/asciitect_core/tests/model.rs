@@ -112,11 +112,14 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 Tool::Eraser,
                 Tool::Line,
                 Tool::Rect,
+                Tool::Ellipse,
                 Tool::Fill,
                 Tool::Picker,
                 Tool::Select,
                 Tool::Text,
             ]));
+            s.filled = rng.chance(30);
+            s.set_square_shapes(rng.chance(30));
             "set_tool"
         }
         3..=5 => {

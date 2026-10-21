@@ -25,11 +25,12 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 8] = [
+const TOOLS: [(Icon, Action); 9] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
     (Icon::Line, Action::Line),
     (Icon::Rect, Action::Rect),
+    (Icon::Ellipse, Action::Ellipse),
     (Icon::Fill, Action::Fill),
     (Icon::Picker, Action::Picker),
     (Icon::Select, Action::Select),

@@ -58,6 +58,7 @@ fn the_right_tool_is_the_eraser_at_first_and_never_select_or_text() {
         Tool::Pencil,
         Tool::Line,
         Tool::Rect,
+        Tool::Ellipse,
         Tool::Fill,
         Tool::Picker,
     ] {
@@ -249,6 +250,7 @@ fn tool_settings_carry_over_and_stay_valid() {
     assert!(from.set_right_tool(Tool::Fill));
     assert!(from.toggle_channel(Channel::Glyph));
     assert!(from.toggle_channel(Channel::Background));
+    from.filled = true;
     from.fill = FillMode {
         everywhere: true,
         all_frames: false,
@@ -263,6 +265,7 @@ fn tool_settings_carry_over_and_stay_valid() {
                 everywhere: true,
                 all_frames: false,
             },
+            filled: true,
         }
     );
 
@@ -272,6 +275,7 @@ fn tool_settings_carry_over_and_stay_valid() {
     assert_eq!(to.right_tool(), Tool::Fill);
     assert_eq!(to.mask(), settings.mask);
     assert_eq!(to.fill, settings.fill);
+    assert!(to.filled);
 
     let mut kept = session();
     assert!(kept.set_right_tool(Tool::Line));

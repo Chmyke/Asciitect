@@ -29,6 +29,7 @@ pub enum Action {
     Eraser,
     Line,
     Rect,
+    Ellipse,
     Fill,
     Picker,
     Select,
@@ -74,7 +75,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 30] = [
+    pub const ALL: [Action; 31] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -95,6 +96,7 @@ impl Action {
         Self::Eraser,
         Self::Line,
         Self::Rect,
+        Self::Ellipse,
         Self::Fill,
         Self::Picker,
         Self::Select,
@@ -130,6 +132,7 @@ impl Action {
             Self::Eraser => "Eraser",
             Self::Line => "Line",
             Self::Rect => "Rectangle",
+            Self::Ellipse => "Ellipse",
             Self::Fill => "Fill",
             Self::Picker => "Color picker",
             Self::Select => "Select",
@@ -175,6 +178,7 @@ impl Action {
             Self::Eraser => plain(Key::E),
             Self::Line => plain(Key::L),
             Self::Rect => plain(Key::U),
+            Self::Ellipse => plain(Key::O),
             Self::Fill => plain(Key::G),
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
@@ -194,6 +198,7 @@ impl Action {
             Self::Eraser => Some(Tool::Eraser),
             Self::Line => Some(Tool::Line),
             Self::Rect => Some(Tool::Rect),
+            Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
             Self::Picker => Some(Tool::Picker),
             Self::Select => Some(Tool::Select),
@@ -446,6 +451,7 @@ mod tests {
             Tool::Eraser,
             Tool::Line,
             Tool::Rect,
+            Tool::Ellipse,
             Tool::Fill,
             Tool::Picker,
             Tool::Select,
@@ -520,6 +526,7 @@ mod tests {
     fn tooltips_name_the_action_and_its_key() {
         assert_eq!(Action::Undo.tip(), "Undo · Ctrl+Z");
         assert_eq!(Action::Pencil.tip(), "Pencil · B");
+        assert_eq!(Action::Ellipse.tip(), "Ellipse · O");
         assert_eq!(Action::ZoomIn.tip(), "Zoom in · =");
         let save_as = Binding {
             key: Key::S,
@@ -655,7 +662,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 30);
+        assert_eq!(Action::ALL.len(), 31);
     }
 
     #[test]

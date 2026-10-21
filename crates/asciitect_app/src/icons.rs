@@ -22,6 +22,7 @@ pub enum Icon {
     Eraser,
     Line,
     Rect,
+    Ellipse,
     Fill,
     Picker,
     Select,
@@ -35,7 +36,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 23] = [
+    pub const ALL: [Icon; 24] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -49,6 +50,7 @@ impl Icon {
         Self::Eraser,
         Self::Line,
         Self::Rect,
+        Self::Ellipse,
         Self::Fill,
         Self::Picker,
         Self::Select,
@@ -218,6 +220,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Rect => {
             let square = Rect::from_center_size(center, vec2(16.0, 12.0));
             painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
+        }
+        Icon::Ellipse => {
+            painter.add(egui::epaint::EllipseShape::stroke(
+                center,
+                vec2(8.0, 6.0),
+                stroke,
+            ));
         }
         Icon::Fill => {
             line(&[

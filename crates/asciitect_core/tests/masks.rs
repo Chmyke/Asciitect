@@ -91,11 +91,24 @@ fn every_writing_tool_respects_the_mask() {
     for mask in masks() {
         let painted = Cell::from(mask.paint(Look::from(original()), brush()));
         let erased = Cell::from(mask.erase(Look::from(original())));
-        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill] {
-            let mut s = session_with(mask);
-            s.set_tool(tool);
-            click(&mut s, TARGET);
-            assert_eq!(cell_at(&s, TARGET), painted, "{tool:?} under {mask:?}");
+        for tool in [
+            Tool::Pencil,
+            Tool::Line,
+            Tool::Rect,
+            Tool::Ellipse,
+            Tool::Fill,
+        ] {
+            for filled in [false, true] {
+                let mut s = session_with(mask);
+                s.filled = filled;
+                s.set_tool(tool);
+                click(&mut s, TARGET);
+                assert_eq!(
+                    cell_at(&s, TARGET),
+                    painted,
+                    "{tool:?} filled={filled} under {mask:?}"
+                );
+            }
         }
         let mut s = session_with(mask);
         s.set_tool(Tool::Text);
@@ -135,15 +148,22 @@ fn the_preview_shows_what_will_be_written() {
             let written = screen_look(&s, cell_at(&s, TARGET));
             assert_eq!(shown, Some(written), "{tool:?} under {mask:?}");
         }
-        for tool in [Tool::Line, Tool::Rect] {
-            let mut s = ready();
-            s.set_tool(tool);
-            s.pointer_down(TARGET.0, TARGET.1);
-            s.pointer_drag(TARGET.0 + 2, TARGET.1 + 1);
-            let shown = s.painted_preview(tool, TARGET.0, TARGET.1);
-            s.pointer_up(TARGET.0 + 2, TARGET.1 + 1);
-            let written = screen_look(&s, cell_at(&s, TARGET));
-            assert_eq!(shown, Some(written), "{tool:?} under {mask:?}");
+        for tool in [Tool::Line, Tool::Rect, Tool::Ellipse] {
+            for filled in [false, true] {
+                let mut s = ready();
+                s.filled = filled;
+                s.set_tool(tool);
+                s.pointer_down(TARGET.0, TARGET.1);
+                s.pointer_drag(TARGET.0 + 2, TARGET.1 + 1);
+                let shown = s.painted_preview(tool, TARGET.0, TARGET.1);
+                s.pointer_up(TARGET.0 + 2, TARGET.1 + 1);
+                let written = screen_look(&s, cell_at(&s, TARGET));
+                assert_eq!(
+                    shown,
+                    Some(written),
+                    "{tool:?} filled={filled} under {mask:?}"
+                );
+            }
         }
     }
 }

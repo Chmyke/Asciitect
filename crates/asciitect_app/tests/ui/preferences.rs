@@ -417,6 +417,24 @@ fn the_right_click_tool_is_remembered_from_one_launch_to_the_next() {
 }
 
 #[test]
+fn the_ellipse_as_right_click_tool_survives_a_relaunch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    window
+        .get_by_role_and_label(Role::Button, "Ellipse")
+        .click_secondary();
+    window.run();
+    assert_eq!(window.state().editor.session.right_tool(), Tool::Ellipse);
+    wait_for_the_write(&mut window);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("ellipse"));
+    assert_eq!(preferences::load(&file).right_tool, Tool::Ellipse);
+}
+
+#[test]
 fn a_new_document_keeps_the_tool_settings() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("preferences.txt");

@@ -242,6 +242,7 @@ fn tool_name(tool: Tool) -> &'static str {
         Tool::Eraser | Tool::Select | Tool::Text => "eraser",
         Tool::Line => "line",
         Tool::Rect => "rect",
+        Tool::Ellipse => "ellipse",
         Tool::Fill => "fill",
         Tool::Picker => "picker",
     }
@@ -254,6 +255,7 @@ fn tool_of(value: &str) -> Option<Tool> {
         "eraser" => Some(Tool::Eraser),
         "line" => Some(Tool::Line),
         "rect" => Some(Tool::Rect),
+        "ellipse" => Some(Tool::Ellipse),
         "fill" => Some(Tool::Fill),
         "picker" => Some(Tool::Picker),
         _ => None,

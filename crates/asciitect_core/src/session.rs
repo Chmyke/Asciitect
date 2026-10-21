@@ -15,8 +15,8 @@ use crate::cells::over_the_limit;
 use crate::history::Spot;
 use crate::{
     Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId, History, Ink,
-    Look, MAX_CELLS, Mask, Op, Rgb, check_cells, flood_cells, line_cells, matching_cells,
-    rect_cells,
+    Look, MAX_CELLS, Mask, Op, Rgb, check_cells, ellipse_cells, filled_ellipse_cells,
+    filled_rect_cells, flood_cells, line_cells, matching_cells, rect_cells, square_corner,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -33,6 +33,8 @@ pub enum Tool {
     Line,
     /// Paints the outline of a rectangle from press to release.
     Rect,
+    /// Paints the outline of an ellipse inscribed in the box from press to release.
+    Ellipse,
     /// Paints the brush over the identical cells connected by their sides to the pressed one.
     Fill,
     /// Takes the pressed cell's glyph and colors into the brush; an empty cell changes nothing.
@@ -73,6 +75,8 @@ pub struct ToolSettings {
     pub mask: Mask,
     /// How far the fill reaches.
     pub fill: FillMode,
+    /// Whether Rectangle and Ellipse paint their inside too.
+    pub filled: bool,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -264,6 +268,10 @@ pub struct Session {
     mask: Mask,
     /// How far the fill reaches. Not part of the document.
     pub fill: FillMode,
+    /// Whether Rectangle and Ellipse paint their inside too. Not part of the document.
+    pub filled: bool,
+    /// Whether Rectangle and Ellipse make a square or a circle on screen (Shift held).
+    square_shapes: bool,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<EraseRefusal>,
@@ -338,6 +346,8 @@ impl Session {
             free_bg: None,
             mask: Mask::ALL,
             fill: FillMode::default(),
+            filled: false,
+            square_shapes: false,
             erase_refused: None,
             cell_budget: MAX_CELLS,
             refused: None,
@@ -511,7 +521,7 @@ impl Session {
                     home_x: point.0,
                 });
             }
-            Tool::Line | Tool::Rect => {}
+            Tool::Line | Tool::Rect | Tool::Ellipse => {}
         }
     }
 
@@ -562,7 +572,10 @@ impl Session {
         };
         match drag.tool {
             Tool::Line => self.paint_brush(&line_cells(drag.start, point)),
-            Tool::Rect => self.paint_brush(&rect_cells(drag.start, point)),
+            Tool::Rect | Tool::Ellipse => {
+                let cells = self.shape_cells(&drag, point);
+                self.paint_brush(&cells);
+            }
             Tool::Select => {
                 if drag.moving {
                     self.offset_floating(point.0 - drag.last.0, point.1 - drag.last.1);
@@ -581,12 +594,34 @@ impl Session {
         }
     }
 
-    /// Cells the line or rectangle being dragged would paint on release.
+    /// Cells the line, rectangle or ellipse being dragged would paint on release.
     pub fn preview(&self) -> Vec<(i32, i32)> {
         match self.drag().map(|drag| (drag, drag.tool)) {
             Some((drag, Tool::Line)) => line_cells(drag.start, drag.last),
-            Some((drag, Tool::Rect)) => rect_cells(drag.start, drag.last),
+            Some((drag, Tool::Rect | Tool::Ellipse)) => self.shape_cells(drag, drag.last),
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether Rectangle and Ellipse make a square or a circle on screen (Shift held).
+    pub fn set_square_shapes(&mut self, on: bool) {
+        self.square_shapes = on;
+    }
+
+    /// The cells a Rectangle or Ellipse gesture covers once it reaches `end`: squared on screen
+    /// when Shift is held, then outlined or filled by the Filled setting.
+    fn shape_cells(&self, drag: &Drag, end: (i32, i32)) -> Vec<(i32, i32)> {
+        let end = if self.square_shapes {
+            let geometry = self.doc.geometry();
+            square_corner(drag.start, end, geometry.cell_w, geometry.cell_h)
+        } else {
+            end
+        };
+        match (drag.tool, self.filled) {
+            (Tool::Ellipse, false) => ellipse_cells(drag.start, end),
+            (Tool::Ellipse, true) => filled_ellipse_cells(drag.start, end),
+            (_, false) => rect_cells(drag.start, end),
+            (_, true) => filled_rect_cells(drag.start, end),
         }
     }
 
@@ -707,6 +742,7 @@ impl Session {
             right_tool: self.right_tool,
             mask: self.mask,
             fill: self.fill,
+            filled: self.filled,
         }
     }
 
@@ -715,6 +751,7 @@ impl Session {
         self.set_right_tool(settings.right_tool);
         self.mask = settings.mask;
         self.fill = settings.fill;
+        self.filled = settings.filled;
         self.erase_refused = None;
     }
 
@@ -741,7 +778,7 @@ impl Session {
         };
         match tool {
             Tool::Eraser => Some(self.mask.erase(shown)),
-            Tool::Pencil | Tool::Line | Tool::Rect | Tool::Fill => {
+            Tool::Pencil | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Fill => {
                 let brush = Brush {
                     glyph: self.brush.glyph,
                     fg: self.brush_rgb(Well::Glyph)?,
@@ -1289,6 +1326,121 @@ mod tests {
         drag(&mut s, (1, 0), (4, 3));
         assert_eq!(painted(&s), 12);
         assert!(at(&s, 2, 1).is_empty());
+    }
+
+    /// A 10 by 8 drawing whose cells are `cell_w` by `cell_h` pixels.
+    fn sized_session(cell_w: u32, cell_h: u32) -> Session {
+        let mut font = Font::new(cell_w, cell_h).unwrap();
+        let pixels = vec![true; (cell_w * cell_h) as usize];
+        font.insert(GlyphId(35), Some('#'), pixels).unwrap();
+        Session::new(Document::new(10, 8, font).unwrap())
+    }
+
+    fn painted_cells(session: &Session) -> std::collections::BTreeSet<(i32, i32)> {
+        let cel = session.doc().cel(0, 0).unwrap();
+        let mut cells = std::collections::BTreeSet::new();
+        for y in 0..session.doc().rows() as i32 {
+            for x in 0..session.doc().cols() as i32 {
+                if !cel.get(x, y).unwrap().is_empty() {
+                    cells.insert((x, y));
+                }
+            }
+        }
+        cells
+    }
+
+    fn inside(cells: Vec<(i32, i32)>) -> std::collections::BTreeSet<(i32, i32)> {
+        cells
+            .into_iter()
+            .filter(|&(x, y)| (0..10).contains(&x) && (0..8).contains(&y))
+            .collect()
+    }
+
+    #[test]
+    fn an_ellipse_paints_its_outline_on_release() {
+        let mut s = sized_session(1, 1);
+        s.tool = Tool::Ellipse;
+        drag(&mut s, (0, 0), (6, 4));
+        assert_eq!(painted_cells(&s), inside(ellipse_cells((0, 0), (6, 4))));
+        s.undo();
+        assert!(painted_cells(&s).is_empty(), "one undo step");
+    }
+
+    #[test]
+    fn filled_fills_rectangle_and_ellipse() {
+        let mut s = sized_session(1, 1);
+        s.filled = true;
+        s.tool = Tool::Rect;
+        drag(&mut s, (0, 0), (4, 3));
+        assert_eq!(painted_cells(&s), inside(filled_rect_cells((0, 0), (4, 3))));
+        s.undo();
+        s.tool = Tool::Ellipse;
+        drag(&mut s, (0, 0), (6, 4));
+        assert_eq!(
+            painted_cells(&s),
+            inside(filled_ellipse_cells((0, 0), (6, 4)))
+        );
+    }
+
+    #[test]
+    fn shift_makes_the_box_square_on_screen() {
+        let mut s = sized_session(8, 16);
+        s.set_square_shapes(true);
+        s.tool = Tool::Rect;
+        s.pointer_down(0, 0);
+        s.pointer_drag(5, 3);
+        assert_eq!(s.preview(), rect_cells((0, 0), (7, 3)));
+        s.pointer_up(5, 3);
+        assert_eq!(painted_cells(&s), inside(rect_cells((0, 0), (7, 3))));
+    }
+
+    #[test]
+    fn shift_released_before_the_release_is_not_square() {
+        let mut s = sized_session(8, 16);
+        s.set_square_shapes(true);
+        s.tool = Tool::Rect;
+        s.pointer_down(0, 0);
+        s.pointer_drag(5, 3);
+        s.set_square_shapes(false);
+        s.pointer_up(5, 3);
+        assert_eq!(painted_cells(&s), inside(rect_cells((0, 0), (5, 3))));
+    }
+
+    #[test]
+    fn an_ellipse_previews_and_escape_cancels_it() {
+        let mut s = sized_session(1, 1);
+        s.tool = Tool::Ellipse;
+        s.pointer_down(1, 1);
+        s.pointer_drag(7, 5);
+        assert_eq!(s.preview(), ellipse_cells((1, 1), (7, 5)));
+        assert!(painted_cells(&s).is_empty(), "nothing before release");
+        assert!(s.cancel_pointer_gesture());
+        assert!(s.preview().is_empty());
+        assert!(painted_cells(&s).is_empty());
+    }
+
+    #[test]
+    fn shift_near_the_edge_is_cut_without_panic() {
+        let mut s = sized_session(8, 16);
+        s.set_square_shapes(true);
+        s.tool = Tool::Ellipse;
+        drag(&mut s, (8, 6), (0, 0));
+        let first = painted_cells(&s);
+        assert!(!first.is_empty());
+        drag(&mut s, (8, 6), (-50, -50));
+        assert!(painted_cells(&s).len() >= first.len());
+    }
+
+    #[test]
+    fn filled_follows_the_tool_settings() {
+        let mut s = session();
+        s.filled = true;
+        let settings = s.tool_settings();
+        assert!(settings.filled);
+        let mut other = session();
+        assert!(!other.filled);
+        other.adopt_tool_settings(settings);
+        assert!(other.filled);
     }
 
     #[test]
