@@ -496,6 +496,10 @@ son test dans la tâche indiquée.
 - 1 632 tests, aucun échec (5 ignorés, ceux du film, comme avant) ;
 - banc Edge entièrement vert, dont le nouveau scénario du dessin en miroir.
 
+**Avant la fusion, 2026-10-22 :** `main` avait reçu la nouvelle timeline (`6403bd1`). Après la
+remise à jour (conflits dans `icons.rs`, réunion des deux listes, et le seuil de 95 points dans
+`animation.rs`), `verify.ps1` passe sur `c6eb4f1` : 1 679 tests, aucun échec, banc Edge vert.
+
 **Déroulé :**
 - Sept tâches de code, chacune faite puis relue par un sous-agent (sonnet ; opus pour les reflets
   et les poignées). Une ronde de correction à la tâche 4.
