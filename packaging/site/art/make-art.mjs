@@ -9,8 +9,9 @@
 // campfire the font saved in docs/maquettes/site/campfire.asciitect. The only glyph redrawn
 // here is `#` in walls-after: the glyph film opens walls-before, redraws `#` in the glyph
 // editor and must end on walls-after (crates/asciitect_app/tests/ui/film/glyph.rs). The gallery
-// (gallery-glyphs.mjs) and the animation (animations.mjs) are drawn with characters on one
-// plain background (check-glyph-art.mjs); the campfire the films open keeps the colored cell
+// (gallery-glyphs.mjs) is drawn with characters on one plain background (check-glyph-art.mjs);
+// the animation (animations.mjs) has backgrounds that every glyph stands out from
+// (check-glyph-art.mjs --backdrop); the campfire the films open keeps the colored cell
 // backgrounds of the mockup (campfire.mjs). The famous paintings of the gallery (classics.mjs)
 // keep colored grounds, each cell painted with a glyph (classics.test.mjs).
 // koi-timelapse is not a picture of the page but the script of the creation timelapse: one frame
