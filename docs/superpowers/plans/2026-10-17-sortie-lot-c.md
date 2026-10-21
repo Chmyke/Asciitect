@@ -517,7 +517,12 @@ Les deux API vivent dans la page, en JavaScript : les Web Locks ne sont pas stab
 - Pi : 1 023 tests passés (2 sautés, faute de fenêtre).
 - Archives : `PACKAGE arm64 PASS` et `PACKAGE x86_64 PASS`.
 
-**`verify.ps1 -Installer` : pas lancé.** Il installe pour de vrai sur le compte de Mickaël et demande son accord. C'est donc la première fois que la section `[Code]` de l'installateur et les nouveaux contrôles de `test-installer.ps1` tourneront pour de vrai.
+**`verify.ps1 -Installer` : PASS le 2026-10-21 sur `a1b308a`, avec l'accord de Mickaël.** Il comprend l'étape Linux.
+- Pi : 1 023 tests, les deux archives installées puis retirées.
+- Installateur : installation, réinstallation, association, dessin ouvert par son fichier, désinstallation pendant que le programme tourne (la copie témoin survit), clé de désinstallation et version vérifiées.
+- Setup : SHA-256 `8C777BA77DD702917D048CA9F090C98E1EABF23E94EC33B11711DBCDABFEF449`.
+- Seul avertissement : celui, connu et sans effet, de l'éditeur de liens de Zig (« ignoring deprecated linker optimization setting »).
+- Trouvé avant le passage, sur le compte de Mickaël : une installation à moitié défaite, des 17 et 18 octobre. Le programme et les raccourcis étaient là, mais sans entrée de désinstallation ni association. On ignore qui l'a laissée. Elle a été retirée par son propre désinstallateur, sur son accord ; ses données (`%APPDATA%\Asciitect`) sont intactes.
 
 ### Fait
 
@@ -550,18 +555,17 @@ Les tâches 1 à 9 ont chacune été relues ; trois ont eu besoin d'une ronde de
 
 ### Reste
 
-1. **`verify.ps1 -Installer`**, avec l'accord de Mickaël.
-2. **Le rassemblement** (section suivante), dans l'ordre A, B, C.
-3. **Non fait, sur décision « comme Shotoshot »** : `rust-toolchain.toml`, l'analyse des failles (cargo-audit) et wasm-opt. Voir les décisions plus bas.
-4. **M11, deuxième moitié** : `egui_kittest` avec `wgpu` en dev-dépendance, pour les seuls tests de tournage. C'est `asciitect_app/Cargo.toml` et `tests/ui/film*`, des fichiers du lot B.
-5. **Mineures laissées par la relecture d'ensemble** (aucune ne bloque) :
+1. **Le rassemblement** (section suivante), dans l'ordre A, B, C.
+2. **Non fait, sur décision « comme Shotoshot »** : `rust-toolchain.toml`, l'analyse des failles (cargo-audit) et wasm-opt. Voir les décisions plus bas.
+3. **M11, deuxième moitié** : `egui_kittest` avec `wgpu` en dev-dépendance, pour les seuls tests de tournage. C'est `asciitect_app/Cargo.toml` et `tests/ui/film*`, des fichiers du lot B.
+4. **Mineures laissées par la relecture d'ensemble** (aucune ne bloque) :
    - une copie de secours se calcule dans l'image : rien de mesuré sur un très gros dessin ;
    - pas de copie tant que l'onglet est caché (egui n'y dessine aucune image) ;
    - deux onglets ouverts ensemble peuvent reprendre la même copie, sans rien perdre ;
    - un navigateur sans IndexedDB réécrit le dessin toutes les 10 s pour rien ;
    - la sonde « Pi éteint » ne vient qu'après les étapes Windows ;
    - la spec (lignes 475 et 710) et l'audit (I6) décrivent encore l'ancien état.
-6. **Jamais vu pour de vrai** : le programme x86-64 sur un vrai PC Linux (seulement vérifié de loin), Firefox et Safari pour la copie en ligne, et un vrai quota plein (seulement simulé).
+5. **Jamais vu pour de vrai** : le programme x86-64 sur un vrai PC Linux (seulement vérifié de loin), Firefox et Safari pour la copie en ligne, et un vrai quota plein (seulement simulé).
 
 ### Exceptions de périmètre
 
