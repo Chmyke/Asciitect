@@ -126,3 +126,16 @@ des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
 reporté sur l'image suivante (`crates/asciitect_io/src/gif_export.rs`, `Encode::write`).
 `verify.ps1` passe. Le scénario Edge de 9.5, point 7, reste utile pour le voir de ses yeux.
+
+## Journal des versions (`changelog.json`)
+
+À chaque livraison, Claude écrit l'entrée de la version dans `changelog.json` (la plus
+récente en tête), puis lance `node scripts/changelog.mjs write` pour refaire `CHANGELOG.md`.
+On n'y met que ce qu'un utilisateur remarque : une vraie fonction, une interface nettement
+meilleure, un bug que des gens ont vraiment vu. Jamais de retouche au pixel, de correction
+invisible, d'optimisation, de remaniement, d'outillage, de CI, de site ni d'emballage. Une
+phrase par point, sur un ton détendu avec une pointe d'esprit, sans jargon, en anglais (`en`)
+et en français (`fr`), sans tiret long. Une version sans rien de visible reçoit `"quiet": true`
+et une liste vide. La version de `Cargo.toml` doit être l'entrée la plus récente : `verify.ps1`
+le contrôle, et `packaging/site/build-site.ps1` refuse de publier sans elle. Un nouveau contenu
+prend un nouveau numéro, jamais l'ancien (détail dans `docs/publier.md`).

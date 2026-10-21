@@ -32,8 +32,11 @@ try {
     & (Join-Path $PSScriptRoot 'scripts/check-identity.ps1') -Path (Join-Path $PSScriptRoot 'target/debug/asciitect.exe')
     # The credits shipped with the program follow Cargo.lock.
     & (Join-Path $PSScriptRoot 'scripts/notices.ps1') -Check
-    # The tools that fill the site folder (packaging/site/*.test.mjs).
-    node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs')
+    # The tools that fill the site folder (packaging/site/*.test.mjs), and the changelog tool.
+    node --test (Join-Path $PSScriptRoot 'packaging/site/*.test.mjs') (Join-Path $PSScriptRoot 'scripts/changelog.test.mjs')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    # The changelog itself: valid, an entry for the version of Cargo.toml, CHANGELOG.md up to date.
+    node (Join-Path $PSScriptRoot 'scripts/changelog.mjs') check
     if ($LASTEXITCODE -ne 0) { exit 1 }
     # The artwork of the showcase: every project still opens and renders, and the pieces drawn
     # with characters keep to them. Rendered with the CLI the tests built.

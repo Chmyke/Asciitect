@@ -1,0 +1,51 @@
+[
+  {
+    "version": "0.1.2",
+    "date": "2026-10-21",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Copy some ASCII art from anywhere, paste it in, and it becomes a drawing you can move around.",
+        "fr": "Copiez un dessin ASCII n'importe où, collez-le : il devient un dessin qu'on peut déplacer."
+      },
+      {
+        "tag": "new",
+        "en": "Flip or rotate a selection and the characters turn with it: a / really does become a \\.",
+        "fr": "Retournez ou faites pivoter une sélection, les caractères suivent : un / devient bien un \\."
+      }
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-10-17",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Choose what a tool paints (character, colour, background), so you can recolour a drawing without retyping a letter, even across every frame at once.",
+        "fr": "Choisissez ce qu'un outil applique (caractère, couleur, fond) pour recolorer sans retaper une lettre, même dans toutes les images d'un coup."
+      },
+      {
+        "tag": "new",
+        "en": "The right mouse button gets its own tool, ten built-in fonts can be tried with one click, and square cells make your characters look like pixels.",
+        "fr": "Le clic droit a son propre outil, dix polices s'essaient d'un clic, et les cases carrées font des caractères de vrais pixels."
+      }
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-10-17",
+    "first": true,
+    "items": [
+      {
+        "tag": "new",
+        "en": "Draw with characters and colours, with layers and undo, then animate frame by frame and export a lossless GIF, with its exact size shown before you save.",
+        "fr": "Dessinez avec des caractères et des couleurs, avec calques et annulation, puis animez image par image et exportez un GIF sans perte en voyant sa taille exacte avant d'enregistrer."
+      },
+      {
+        "tag": "new",
+        "en": "Edit any glyph or bring your own font. Works on Windows or right in your browser, and a crash never takes your drawing with it.",
+        "fr": "Modifiez n'importe quel caractère ou importez votre police. Sur Windows ou dans le navigateur, et un plantage n'emporte jamais le dessin."
+      }
+    ]
+  }
+]
