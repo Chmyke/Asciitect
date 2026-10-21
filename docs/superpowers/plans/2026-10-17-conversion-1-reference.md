@@ -826,7 +826,8 @@ Elle est alors réduite de moitié, et c'est rapide. Le vrai frein, c'est la lim
 aux photos de 12 Mpx. À trancher par Mickaël, par exemple : garder 16 Mio, ou la monter. À
 32 Mio, la photo de 12 Mpx serait gardée en entier avec son PNG rapide (77 ms d'encodage), et le
 48 Mpx en 4729 × 3547. En revanche, un fichier de projet pourrait peser environ 45 Mo. C'est une
-limite du format 3, donc à fixer avant la première version publique.
+limite du format 3, donc à fixer avant la première version publique. **Tranché le 2026-10-22 :
+32 Mio** (section suivante).
 
 **Décisions prises seul** (choix · raison · comment annuler) :
 - **Le PNG rapide est gardé dès qu'il tient.** Raison : c'est lui qui rend l'import rapide.
@@ -843,6 +844,30 @@ limite du format 3, donc à fixer avant la première version publique.
   compte les PNG que l'encodage demande : un PNG que l'échantillon dit trop gros n'est jamais
   fabriqué. D'autres vérifient la place des bandes et la précision de l'estimation sur une image de
   type photo. Les durées sont lues avec la sonde.
+
+### Limite du PNG rangé portée à 32 Mio (2026-10-22)
+
+Décision de Mickaël, confirmée dans la session : `MAX_PICTURE_PNG_BYTES` passe de 16 à 32 Mio
+(`63dded7`). La spec de la conversion le note (section « Fichier »). Le refus dit maintenant
+`the reference image is larger than 32 MiB`. Les tests suivent : une image de bruit de
+2200 × 2200 (PNG de 18 Mio) est gardée entière, et celle de 3200 × 3200 est réduite de moitié.
+`verify.ps1` **PASS** sur `63dded7` : 1 392 tests, 4 ignorés (les films), banc Edge
+`ALL CHECKS PASSED`.
+
+| Photo | Edge : 16 Mio → 32 Mio | Bureau (release) : 16 Mio → 32 Mio |
+|---|---|---|
+| JPEG 12 Mpx | 4,5–4,9 s → **0,9–1,1 s**, gardée entière dans les deux cas | 3,8 s → 0,15 s |
+| JPEG 48 Mpx | 2,3–2,7 s → 3,0–3,1 s, gardée en **4729 × 3547** au lieu de 2364 × 1773 | 1,3 s → 0,7 s |
+
+Le 48 Mpx est un peu plus lent en ligne parce qu'on garde quatre fois plus de pixels. Pic du rendu :
+524 Mio, contre 477 ; mémoire graphique : 225 Mio, contre 134. Pour le 12 Mpx : 388 Mio, contre
+379. Le PNG rangé fait 23,4 Mo (12 Mpx) et 27,2 Mo (48 Mpx), compressé vite dans les deux cas.
+Aucune erreur en console ; la capture montre la référence et l'avis de réduction.
+
+**Conséquence à surveiller** : la version en ligne n'ouvre pas un projet de plus de 64 Mio
+(`MAX_FILE_BYTES`). Une référence au plafond en prend environ 45 Mo en base64, ce qui laisse
+moins de 20 Mio au dessin lui-même. Rien n'empêche aujourd'hui d'enregistrer un projet plus gros :
+il s'ouvrirait sur le bureau, pas en ligne.
 
 ### Ce que Mickaël doit regarder à l'œil
 
