@@ -2433,16 +2433,45 @@ fn a_still_picture_fills_every_frame_of_the_drawing_and_one_undo_takes_it_back()
             "the same backdrop in frame {frame}"
         );
     }
-    assert!(rendered(&after, shown, 0) == image, "as the preview showed");
+    assert!(rendered(&after, shown, 2) == image, "as the preview showed");
     assert_eq!(
         window.state().editor.session.frame(),
-        0,
-        "the canvas shows the frame the workshop showed"
+        2,
+        "the canvas stays on the frame the workshop showed: the one it was on"
     );
     window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     window.run();
     assert!(doc(&window) == before, "one undo takes it all back");
     assert!(!can_undo(&window));
+}
+
+#[test]
+fn a_still_picture_is_previewed_on_the_frame_the_session_is_on_and_cancel_leaves_it_there() {
+    let mut window = window_with(with_frames(drawing(), 2));
+    window.state_mut().editor.session.set_frame(1);
+    window.run();
+    open_workshop(&mut window);
+    assert_eq!(window.state().panels.workshop.shown_frame(), Some(1));
+    assert_eq!(
+        window.state().editor.session.frame(),
+        1,
+        "not moved while open"
+    );
+    let (shown, image) = preview(&window).expect("a preview");
+    press(&mut window, "Cancel");
+    assert_eq!(
+        window.state().editor.session.frame(),
+        1,
+        "Cancel changes nothing"
+    );
+    open_workshop(&mut window);
+    press(&mut window, "Apply");
+    let after = doc(&window);
+    assert_eq!(window.state().editor.session.frame(), 1);
+    assert!(
+        rendered(&after, shown, 1) == image,
+        "frame 1 as Apply makes it"
+    );
 }
 
 /// `count` images of 40 by 20 pixels, each of its own tint, shown 50 ms each.

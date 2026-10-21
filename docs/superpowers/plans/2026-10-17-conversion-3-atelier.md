@@ -496,7 +496,9 @@ l'ouverture et sous le quart de seconde pour un curseur, sur un dessin plus peti
   tout le dessin. C'est la décision de Mickaël du 2026-10-22 (question à choix, réponse « Toutes
   les images ») ; elle remplace la règle « l'image 1 seulement ». Elle vit à un seul endroit,
   `asciitect_convert::layer::new_layer`, que la ligne de commande et l'atelier partagent. Un GIF
-  ne change pas : l'image i va dans l'image i.
+  ne change pas : l'image i va dans l'image i. Pour une image fixe, l'atelier montre l'image du
+  dessin où tu es quand il s'ouvre, et la vue reste là après Apply (décision de Mickaël,
+  2026-10-22) ; pour un GIF, la vue va sur l'image montrée.
 - Le libellé `Detail ↔ Texture` coupé est corrigé tout de suite · « jamais de texte coupé ».
 - **Huit vignettes de glyphes** : d'abord les candidats du moteur pour la nuance, puis les glyphes
   permis de forme la plus proche, favoris d'abord, jamais un glyphe banni · la spec promet 8

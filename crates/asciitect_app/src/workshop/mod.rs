@@ -114,6 +114,9 @@ struct Shown {
 
 /// An open workshop.
 struct Open {
+    /// The frame the session was on when the workshop opened: where a still picture is shown and
+    /// where the canvas stays after Apply. Only read from the session, which never moves while open.
+    home: usize,
     picture: Picture,
     tuning: Tuning,
     /// `None` when the engine refused the drawing or was lost: nothing can be computed.
@@ -193,6 +196,7 @@ impl Workshop {
         };
         let panel = SettingsPanel::new(has_blocks);
         let mut open = Box::new(Open {
+            home: editor.session.frame(),
             picture,
             tuning,
             computer,
@@ -462,6 +466,17 @@ impl Open {
         }
     }
 
+    /// The frame of the drawing that picture image `image` is shown in: the same frame number for
+    /// an animation, the frame the session was on when the workshop opened for a still picture
+    /// (it fills every frame).
+    fn lands_in(&self, image: usize) -> usize {
+        if self.picture.frames.len() > 1 {
+            image
+        } else {
+            self.home
+        }
+    }
+
     /// Whether Apply was asked and has not landed: both columns are then still.
     fn is_applying(&self) -> bool {
         self.computer.as_ref().is_some_and(Computer::is_applying)
@@ -488,10 +503,11 @@ impl Open {
             })) => {
                 // A preview ranks one frame, which its plan names: the result goes in that frame,
                 // whatever image is chosen meanwhile.
-                let frame = match plan.frames {
-                    Frames::One(frame) => frame,
+                let image = match plan.frames {
+                    Frames::One(image) => image,
                     Frames::All => self.tuning.frame,
                 };
+                let frame = self.lands_in(image);
                 self.shown = Some(Shown {
                     frame,
                     #[cfg(feature = "testing")]
@@ -584,7 +600,7 @@ impl Open {
         match editor.session.apply_conversion(layer) {
             Ok(()) => {
                 // The person sees what was applied: the frame the workshop showed.
-                editor.session.set_frame(self.tuning.frame);
+                editor.session.set_frame(self.lands_in(self.tuning.frame));
                 true
             }
             Err(error) => {
