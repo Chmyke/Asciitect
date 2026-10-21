@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::{Cell, Grid, Mask};
 
 /// Cells of a straight line, both ends included, ordered from `from` to `to` (Bresenham).
@@ -45,6 +47,176 @@ pub fn rect_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
         }
     }
     cells
+}
+
+/// Outline of the ellipse inscribed in the box spanned by two corners, each cell once.
+///
+/// Built from Alois Zingl's inscribed-ellipse algorithm (2012), then thinned where a corner of
+/// the outline would pile up into a full 2 x 2 block (even sides meet on the middle line).
+/// Boxes at most two cells wide or high are drawn whole.
+pub fn ellipse_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+    let (w, h) = ((a.0 - b.0).abs() + 1, (a.1 - b.1).abs() + 1);
+    if w <= 2 || h <= 2 {
+        return filled_rect_cells(a, b);
+    }
+    let raw = zingl_ellipse(a, b);
+    let (half_w, half_h) = ((w - 1) / 2, (h - 1) / 2);
+    let mut quarter: HashSet<(i32, i32)> = raw
+        .iter()
+        .map(|&(x, y)| (x - x0, y - y0))
+        .filter(|&(x, y)| x <= half_w && y <= half_h)
+        .collect();
+    if half_h >= 1 {
+        // A side run on the middle row would be a stub, or double up with its mirror.
+        for x in 1..=half_w {
+            if quarter.remove(&(x, half_h)) {
+                quarter.insert((x, half_h - 1));
+            }
+        }
+    }
+    if half_w >= 1 {
+        // The same on the middle column.
+        for y in 1..=half_h {
+            if quarter.remove(&(half_w, y)) {
+                quarter.insert((half_w - 1, y));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut cells = Vec::new();
+    for (x, y) in quarter {
+        for cell in [
+            (x, y),
+            (w - 1 - x, y),
+            (x, h - 1 - y),
+            (w - 1 - x, h - 1 - y),
+        ] {
+            if seen.insert(cell) {
+                cells.push((x0 + cell.0, y0 + cell.1));
+            }
+        }
+    }
+    cells.sort_unstable();
+    cells
+}
+
+/// Zingl's raw inscribed ellipse for a box at least 3 cells wide and high, each cell once.
+///
+/// The algorithm loses the tips of tall narrow boxes, so those are drawn transposed.
+fn zingl_ellipse(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    if (a.1 - b.1).abs() > (a.0 - b.0).abs() {
+        let flat = zingl_flat((a.1, a.0), (b.1, b.0));
+        return flat.into_iter().map(|(x, y)| (y, x)).collect();
+    }
+    zingl_flat(a, b)
+}
+
+/// Zingl's algorithm proper, for a box at least as wide as it is high.
+fn zingl_flat(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let (mut x0, mut y0) = (i64::from(a.0.min(b.0)), i64::from(a.1.min(b.1)));
+    let (mut x1, y_end) = (i64::from(a.0.max(b.0)), i64::from(a.1.max(b.1)));
+    let width = x1 - x0;
+    let height = y_end - y0;
+    let odd = height & 1;
+    let mut dx = 4 * (1 - width) * height * height;
+    let mut dy = 4 * (odd + 1) * width * width;
+    let mut error = dx + dy + odd * width * width;
+    y0 += (height + 1) / 2;
+    let mut y1 = y0 - odd;
+    let step_x = 8 * height * height;
+    let step_y = 8 * width * width;
+    let mut seen = HashSet::new();
+    let mut cells = Vec::new();
+    let mut plot = |x: i64, y: i64| {
+        let cell = (x as i32, y as i32);
+        if seen.insert(cell) {
+            cells.push(cell);
+        }
+    };
+    loop {
+        plot(x1, y0);
+        plot(x0, y0);
+        plot(x0, y1);
+        plot(x1, y1);
+        let doubled = 2 * error;
+        if doubled <= dy {
+            y0 += 1;
+            y1 -= 1;
+            dy += step_y;
+            error += dy;
+        }
+        if doubled >= dx || 2 * error > dy {
+            x0 += 1;
+            x1 -= 1;
+            dx += step_x;
+            error += dx;
+        }
+        if x0 > x1 {
+            break;
+        }
+    }
+    // Flat ellipses stop early: finish the two tips.
+    while y0 - y1 < height {
+        plot(x0 - 1, y0);
+        plot(x1 + 1, y0);
+        y0 += 1;
+        plot(x0 - 1, y1);
+        plot(x1 + 1, y1);
+        y1 -= 1;
+    }
+    cells
+}
+
+/// The ellipse inscribed in the box, outline and inside.
+pub fn filled_ellipse_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let outline = ellipse_cells(a, b);
+    let (top, bottom) = (a.1.min(b.1), a.1.max(b.1));
+    let mut filled = Vec::new();
+    for y in top..=bottom {
+        let xs = outline.iter().filter(|cell| cell.1 == y).map(|cell| cell.0);
+        let (Some(left), Some(right)) = (xs.clone().min(), xs.max()) else {
+            continue;
+        };
+        filled.extend((left..=right).map(|x| (x, y)));
+    }
+    filled
+}
+
+/// Every cell of the box spanned by two corners.
+pub fn filled_rect_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    (y0..=y1)
+        .flat_map(|y| (x0..=x1).map(move |x| (x, y)))
+        .collect()
+}
+
+/// The corner opposite `start` once the box toward `pointer` is made square on screen, for
+/// cells of `cell_w` by `cell_h` pixels: the longer side in pixels decides.
+pub fn square_corner(
+    start: (i32, i32),
+    pointer: (i32, i32),
+    cell_w: u32,
+    cell_h: u32,
+) -> (i32, i32) {
+    let (cell_w, cell_h) = (i64::from(cell_w.max(1)), i64::from(cell_h.max(1)));
+    let cols = i64::from((pointer.0 - start.0).abs()) + 1;
+    let rows = i64::from((pointer.1 - start.1).abs()) + 1;
+    let (width_px, height_px) = (cols * cell_w, rows * cell_h);
+    // Nearest whole number of cells covering `pixels`, halves rounding up, never below one.
+    let cells_for = |pixels: i64, cell: i64| ((2 * pixels + cell) / (2 * cell)).max(1);
+    let (cols, rows) = if width_px >= height_px {
+        (cols, cells_for(width_px, cell_h))
+    } else {
+        (cells_for(height_px, cell_w), rows)
+    };
+    let sign_x = if pointer.0 < start.0 { -1 } else { 1 };
+    let sign_y = if pointer.1 < start.1 { -1 } else { 1 };
+    (
+        start.0 + sign_x * (cols - 1) as i32,
+        start.1 + sign_y * (rows - 1) as i32,
+    )
 }
 
 /// Cells equal to the start cell on the channels `mask` has on, connected to it by their sides.
@@ -212,5 +384,170 @@ mod tests {
             found(only(false, true, false)),
             vec![(0, 0), (2, 0), (3, 0)]
         );
+    }
+
+    /// Every box from 1 x 1 to 12 x 12 in the four drag directions, plus two long ones.
+    fn boxes() -> impl Iterator<Item = ((i32, i32), (i32, i32))> {
+        let small = (1..=12).flat_map(|w| {
+            (1..=12).flat_map(move |h| {
+                [
+                    ((0, 0), (w - 1, h - 1)),
+                    ((w - 1, 0), (0, h - 1)),
+                    ((0, h - 1), (w - 1, 0)),
+                    ((w - 1, h - 1), (0, 0)),
+                ]
+            })
+        });
+        small.chain([((0, 0), (79, 24)), ((0, 0), (200, 3))])
+    }
+
+    fn bounds(a: (i32, i32), b: (i32, i32)) -> (i32, i32, i32, i32) {
+        (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+    }
+
+    #[test]
+    fn an_ellipse_stays_in_its_box_and_touches_its_four_sides() {
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            let cells = ellipse_cells(a, b);
+            assert!(
+                cells
+                    .iter()
+                    .all(|&(x, y)| (x0..=x1).contains(&x) && (y0..=y1).contains(&y))
+            );
+            assert!(cells.iter().any(|c| c.0 == x0), "{a:?} {b:?}");
+            assert!(cells.iter().any(|c| c.0 == x1), "{a:?} {b:?}");
+            assert!(cells.iter().any(|c| c.1 == y0), "{a:?} {b:?}");
+            assert!(cells.iter().any(|c| c.1 == y1), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn an_ellipse_lists_each_cell_once() {
+        for (a, b) in boxes() {
+            let cells = ellipse_cells(a, b);
+            assert_eq!(sorted(cells.clone()).len(), cells.len(), "{a:?} {b:?}");
+            let mut unique = sorted(cells.clone());
+            unique.dedup();
+            assert_eq!(unique.len(), cells.len(), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn an_ellipse_is_symmetric_in_its_box() {
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            let cells = sorted(ellipse_cells(a, b));
+            let left_right = sorted(cells.iter().map(|&(x, y)| (x0 + x1 - x, y)).collect());
+            let top_bottom = sorted(cells.iter().map(|&(x, y)| (x, y0 + y1 - y)).collect());
+            assert_eq!(cells, left_right, "left-right {a:?} {b:?}");
+            assert_eq!(cells, top_bottom, "top-bottom {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn an_ellipse_is_a_closed_loop() {
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            if x1 - x0 < 2 || y1 - y0 < 2 {
+                continue;
+            }
+            let cells = ellipse_cells(a, b);
+            let near = |p: (i32, i32), q: (i32, i32)| {
+                p != q && (p.0 - q.0).abs() <= 1 && (p.1 - q.1).abs() <= 1
+            };
+            for &cell in &cells {
+                let neighbours = cells.iter().filter(|&&other| near(cell, other)).count();
+                assert!(neighbours >= 2, "{cell:?} in {a:?} {b:?}");
+            }
+            let mut reached = vec![cells[0]];
+            let mut seen = vec![false; cells.len()];
+            seen[0] = true;
+            while let Some(from) = reached.pop() {
+                for (i, &other) in cells.iter().enumerate() {
+                    if !seen[i] && near(from, other) {
+                        seen[i] = true;
+                        reached.push(other);
+                    }
+                }
+            }
+            assert!(seen.iter().all(|&s| s), "one piece {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn an_ellipse_has_no_full_two_by_two_block() {
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            if x1 - x0 < 2 || y1 - y0 < 2 {
+                continue;
+            }
+            let cells = ellipse_cells(a, b);
+            let has = |x, y| cells.contains(&(x, y));
+            for &(x, y) in &cells {
+                assert!(
+                    !(has(x + 1, y) && has(x, y + 1) && has(x + 1, y + 1)),
+                    "block at {:?} in {a:?} {b:?}",
+                    (x, y)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_one_line_box_gives_its_segment() {
+        assert_eq!(
+            sorted(ellipse_cells((2, 5), (7, 5))),
+            vec![(2, 5), (3, 5), (4, 5), (5, 5), (6, 5), (7, 5)]
+        );
+        assert_eq!(ellipse_cells((3, 3), (3, 3)), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn a_filled_ellipse_holds_its_outline_and_runs_without_gaps() {
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            let filled = filled_ellipse_cells(a, b);
+            assert!(
+                filled
+                    .iter()
+                    .all(|&(x, y)| (x0..=x1).contains(&x) && (y0..=y1).contains(&y))
+            );
+            for cell in ellipse_cells(a, b) {
+                assert!(filled.contains(&cell), "{cell:?} in {a:?} {b:?}");
+            }
+            for y in y0..=y1 {
+                let mut xs: Vec<i32> = filled.iter().filter(|c| c.1 == y).map(|c| c.0).collect();
+                xs.sort_unstable();
+                assert!(!xs.is_empty(), "row {y} in {a:?} {b:?}");
+                assert_eq!(
+                    xs.len() as i32,
+                    xs[xs.len() - 1] - xs[0] + 1,
+                    "row {y} {a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_filled_rect_is_its_whole_box() {
+        let cells = filled_rect_cells((4, 1), (1, 3));
+        assert_eq!(cells.len(), 12);
+        assert_eq!(sorted(cells.clone()).len(), 12);
+        let mut unique = sorted(cells);
+        unique.dedup();
+        assert_eq!(unique.len(), 12);
+    }
+
+    #[test]
+    fn square_corner_makes_a_square_on_screen() {
+        assert_eq!(square_corner((0, 0), (5, 3), 8, 16), (7, 3)); // 6x4 cells: 48 < 64 px, so 8x4
+        assert_eq!(square_corner((0, 0), (9, 1), 8, 16), (9, 4)); // 10x2: 80 > 32, so 10x5
+        assert_eq!(square_corner((10, 10), (7, 9), 8, 16), (7, 9)); // up-left: 4x2, 32 = 32
+        assert_eq!(square_corner((10, 10), (4, 10), 8, 16), (4, 13)); // 7x1 left: 3.5 rounds up
+        assert_eq!(square_corner((0, 0), (3, 6), 8, 8), (6, 6));
+        assert_eq!(square_corner((0, 0), (3, 6), 16, 16), (6, 6));
+        assert_eq!(square_corner((0, 0), (2, 1), 16, 8), (2, 5)); // 3x2: 48 > 16, so 3x6
+        assert_eq!(square_corner((5, 5), (5, 5), 8, 16), (6, 5)); // 1x1: 16 px, so 2x1
     }
 }

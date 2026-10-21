@@ -32,6 +32,9 @@ pub use session::{
     Brush, Button, FillMode, Outline, PasteNotice, Refused, Session, StateId, TextCursor, Tool,
     ToolSettings, ViewId, Well,
 };
-pub use shape::{flood_cells, line_cells, matching_cells, rect_cells};
+pub use shape::{
+    ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, line_cells,
+    matching_cells, rect_cells, square_corner,
+};
 pub use text_art::{TextArt, read_text_art};
 pub use turn::{Turn, turned_char};
