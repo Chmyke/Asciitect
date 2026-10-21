@@ -69,8 +69,9 @@ impl std::error::Error for ImageError {}
 
 /// Encodes straight RGBA as the 8-bit RGBA, non-interlaced PNG a project stores. The picture
 /// must already be within `MAX_PICTURE_SIDE` and `MAX_PICTURE_PIXELS` (`reduced_rgba` brings
-/// it there); the PNG it makes can still be larger than `MAX_PICTURE_PNG_BYTES`, which is
-/// `ImageError::TooLarge`: a smaller picture will do.
+/// it there). The PNG is compressed fast when that fits in `MAX_PICTURE_PNG_BYTES`, and more
+/// only when it does not; when even the most compressed would not fit, which a sample of the
+/// rows tells before it is made, this is `ImageError::TooLarge`: a smaller picture will do.
 pub fn picture_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Picture, ImageError> {
     let wanted = u128::from(width) * u128::from(height) * 4;
     if width == 0 || height == 0 || wanted != rgba.len() as u128 {
@@ -93,29 +94,120 @@ pub fn picture_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Pictu
         .map_err(|error| ImageError::Unreadable(error.to_string()))
 }
 
-/// The PNG of `rgba`, or `TooLarge` when it is longer than `max_bytes`.
+/// The compressions a stored PNG is tried with, the fastest first: the first whose PNG fits is
+/// kept. Measured on the desktop (release), for a photograph of 4000 by 3000 pixels, `Fast`
+/// (fdeflate) takes 77 ms and `Balanced` (zlib level 6) 3.9 s, for a PNG 29 % smaller.
+const COMPRESSIONS: [png::Compression; 2] = [png::Compression::Fast, png::Compression::Balanced];
+
+/// The sample a PNG's size is told from: a band of `SAMPLE_BAND_ROWS` rows in each stretch of
+/// `SAMPLE_STRIDE_ROWS`, a sixteenth of a large picture. WHY: the first row of a band is
+/// filtered against a row far above it, which compresses less; measured on photographs, bands
+/// of 32 rows tell the size within 1 %, bands of 8 rows overstate it by up to 7 %.
+const SAMPLE_BAND_ROWS: u32 = 32;
+const SAMPLE_STRIDE_ROWS: u32 = 512;
+
+/// How far past the limit an estimate may be, as a fraction of it, one twentieth, and its PNG
+/// still be made. WHY: a picture whose PNG would fit must not be reduced on an estimate; the
+/// estimates measured are within 1 %.
+const ESTIMATE_MARGIN: usize = 20;
+
+/// The PNG of `rgba` compressed as little as will fit in `max_bytes`, or `TooLarge` when even
+/// the most compressed would not.
 fn encode_stored(
     width: u32,
     height: u32,
     rgba: &[u8],
     max_bytes: usize,
 ) -> Result<Vec<u8>, ImageError> {
-    let png = encode(width, height, rgba)?;
-    if png.len() > max_bytes {
-        return Err(ImageError::TooLarge);
-    }
-    Ok(png)
+    stored_with(width, height, rgba, max_bytes, encode)
 }
 
-/// `rgba` as the 8-bit RGBA, non-interlaced PNG a project stores.
+/// `encode_stored`, with `encode` making each PNG, so that a test sees which are made.
+/// Each compression is first tried on a sample of the rows, and the whole picture is compressed
+/// only when the sample says that its PNG can fit. WHY: a large photograph takes seconds to
+/// compress well, and its PNG is often too large even so: it is reduced without being made.
+fn stored_with(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    max_bytes: usize,
+    mut encode: impl FnMut(u32, u32, &[u8], png::Compression) -> Result<Vec<u8>, ImageError>,
+) -> Result<Vec<u8>, ImageError> {
+    let sample = Sample::of(width, height, rgba);
+    let tolerated = max_bytes.saturating_add(max_bytes / ESTIMATE_MARGIN);
+    for compression in COMPRESSIONS {
+        if sample.estimate(compression, &mut encode)? > tolerated {
+            continue;
+        }
+        let png = encode(width, height, rgba, compression)?;
+        if png.len() <= max_bytes {
+            return Ok(png);
+        }
+    }
+    Err(ImageError::TooLarge)
+}
+
+/// Bands of rows spread evenly down a picture, to tell from their PNG how large the picture's
+/// would be.
+struct Sample {
+    width: u32,
+    height: u32,
+    /// The rows the bands hold, in all.
+    rows: u32,
+    rgba: Vec<u8>,
+}
+
+impl Sample {
+    fn of(width: u32, height: u32, rgba: &[u8]) -> Self {
+        let row_bytes = width as usize * 4;
+        let band = SAMPLE_BAND_ROWS.min(height);
+        let bands = height.div_ceil(SAMPLE_STRIDE_ROWS);
+        let mut pixels = Vec::with_capacity(bands as usize * band as usize * row_bytes);
+        for index in 0..bands {
+            // Centred on the middle of its stretch, within the picture. WHY: when there are two
+            // bands or more, a stretch is more than `SAMPLE_STRIDE_ROWS / 2` rows, far more
+            // than a band, so that two bands never overlap.
+            let middle = u64::from(height) * (2 * u64::from(index) + 1) / (2 * u64::from(bands));
+            let first = (middle as u32).saturating_sub(band / 2).min(height - band) as usize;
+            pixels.extend_from_slice(&rgba[first * row_bytes..(first + band as usize) * row_bytes]);
+        }
+        Self {
+            width,
+            height,
+            rows: bands * band,
+            rgba: pixels,
+        }
+    }
+
+    /// How large the PNG of the whole picture would be, compressed as `compression` says: that
+    /// of the sample, `encode` making it, scaled to the rows of the picture.
+    fn estimate(
+        &self,
+        compression: png::Compression,
+        encode: &mut impl FnMut(u32, u32, &[u8], png::Compression) -> Result<Vec<u8>, ImageError>,
+    ) -> Result<usize, ImageError> {
+        let png = encode(self.width, self.rows, &self.rgba, compression)?;
+        let whole = png.len() as u128 * u128::from(self.height) / u128::from(self.rows);
+        Ok(usize::try_from(whole).unwrap_or(usize::MAX))
+    }
+}
+
+/// `rgba` as the 8-bit RGBA, non-interlaced PNG a project stores, compressed as `compression`
+/// says.
 /// WHY: made in memory and measured once whole: png 0.18 compresses the whole image before it
 /// writes any of it, so a writer that refused to go past a limit would not save the work.
-fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ImageError> {
+fn encode(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    compression: png::Compression,
+) -> Result<Vec<u8>, ImageError> {
     let mut png = Vec::new();
     let written = (|| {
         let mut encoder = png::Encoder::new(&mut png, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(compression);
         let mut writer = encoder.write_header()?;
         writer.write_image_data(rgba)?;
         writer.finish()
@@ -548,19 +640,178 @@ mod tests {
 
     #[test]
     fn a_png_beyond_its_limit_is_too_large() {
-        // The limit is a parameter of the encoding, so that this needs no 16 MiB picture.
+        // The limit is a parameter of the encoding, so that this needs no 16 MiB picture. Noise
+        // does not compress, whatever the compression.
         let rgba = noisy_rgba(40, 30, 3);
         let png = encode_stored(40, 30, &rgba, usize::MAX).unwrap();
         assert!(png.len() > 100);
         assert_eq!(encode_stored(40, 30, &rgba, png.len()).unwrap(), png);
         assert_eq!(
-            encode_stored(40, 30, &rgba, png.len() - 1),
+            encode_stored(40, 30, &rgba, png.len() / 2),
             Err(ImageError::TooLarge)
         );
         assert_eq!(
             ImageError::TooLarge.to_string(),
             "the reference image is larger than 16 MiB"
         );
+    }
+
+    /// `rgba` of a picture each of whose rows repeats a pattern of four pixels of noise: zlib
+    /// finds the repeats, fdeflate looks only for runs of zeros, so that the `Fast` PNG is many
+    /// times the `Balanced` one. `width` is a multiple of four.
+    fn patterned(width: u32, height: u32) -> Vec<u8> {
+        noisy_rgba(4, height, 6)
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .flat_map(|pattern| pattern.repeat(width as usize / 4))
+            .collect()
+    }
+
+    /// The PNGs `stored_with` asked for: the rows of each, and whether it was the fast one.
+    type Asked = Vec<(u32, bool)>;
+
+    /// The result of `stored_with`, and the PNGs it asked for.
+    fn stored_and_asked(
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        max_bytes: usize,
+    ) -> (Result<Vec<u8>, ImageError>, Asked) {
+        let mut asked = Vec::new();
+        let stored = stored_with(
+            width,
+            height,
+            rgba,
+            max_bytes,
+            |w, h, pixels, compression| {
+                asked.push((h, matches!(compression, png::Compression::Fast)));
+                encode(w, h, pixels, compression)
+            },
+        );
+        (stored, asked)
+    }
+
+    #[test]
+    fn the_fast_png_is_kept_when_it_fits() {
+        let (width, height) = (64, 600);
+        let rgba = patterned(width, height);
+        let fast = encode(width, height, &rgba, png::Compression::Fast).unwrap();
+        for max_bytes in [usize::MAX, fast.len()] {
+            let (stored, asked) = stored_and_asked(width, height, &rgba, max_bytes);
+            assert_eq!(stored.unwrap(), fast);
+            // The sample, two bands of 32 rows, then the whole picture.
+            assert_eq!(asked, [(64, true), (height, true)]);
+        }
+    }
+
+    #[test]
+    fn a_png_its_sample_says_is_too_large_is_never_made() {
+        let (width, height) = (64, 600);
+        let rgba = patterned(width, height);
+        let fast = encode(width, height, &rgba, png::Compression::Fast).unwrap();
+        let small = encode(width, height, &rgba, png::Compression::Balanced).unwrap();
+        assert!(
+            small.len() * 4 < fast.len(),
+            "{} against {}",
+            small.len(),
+            fast.len()
+        );
+        // Between the two: the fast PNG is told too large by its sample, and not made.
+        let (stored, asked) = stored_and_asked(width, height, &rgba, small.len() * 2);
+        assert_eq!(stored.unwrap(), small);
+        assert_eq!(asked, [(64, true), (64, false), (height, false)]);
+        // Below both: no PNG of the whole picture is made at all.
+        let (stored, asked) = stored_and_asked(width, height, &rgba, small.len() / 4);
+        assert_eq!(stored, Err(ImageError::TooLarge));
+        assert_eq!(asked, [(64, true), (64, false)]);
+    }
+
+    #[test]
+    fn a_png_made_over_the_limit_leads_to_the_next_compression() {
+        // 32 rows: the sample is the whole picture, and its estimate the very size of the PNG.
+        let (width, height) = (64, 32);
+        let rgba = patterned(width, height);
+        let fast = encode(width, height, &rgba, png::Compression::Fast).unwrap();
+        let small = encode(width, height, &rgba, png::Compression::Balanced).unwrap();
+        // One byte short of the fast PNG is within the margin of an estimate: the PNG is made,
+        // found too large, and the next compression tried.
+        let (stored, asked) = stored_and_asked(width, height, &rgba, fast.len() - 1);
+        assert_eq!(stored.unwrap(), small);
+        assert_eq!(asked, [(32, true), (32, true), (32, false), (32, false)]);
+    }
+
+    #[test]
+    fn the_sample_is_bands_of_whole_rows_spread_down_the_picture() {
+        for height in [1, 31, 32, 33, 511, 512, 513, 1000, 1536, 4097] {
+            // A picture one pixel wide whose every pixel is the number of its row.
+            let rgba: Vec<u8> = (0..height).flat_map(u32::to_be_bytes).collect();
+            let sample = Sample::of(1, height, &rgba);
+            let rows: Vec<u32> = sample
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&pixel| u32::from_be_bytes(pixel))
+                .collect();
+            let band = SAMPLE_BAND_ROWS.min(height);
+            let bands = height.div_ceil(SAMPLE_STRIDE_ROWS);
+            assert_eq!(sample.rows, band * bands, "{height}");
+            assert_eq!(rows.len() as u32, sample.rows, "{height}");
+            // Whole rows, each band of rows that follow one another, one band below the other.
+            for chunk in rows.chunks(band as usize) {
+                assert!(
+                    chunk.windows(2).all(|pair| pair[1] == pair[0] + 1),
+                    "{height}: {chunk:?}"
+                );
+            }
+            assert!(rows.windows(2).all(|pair| pair[1] > pair[0]), "{height}");
+            // From the first stretch of the picture to the last.
+            let stretch = height / bands;
+            assert!(rows[0] < stretch.max(1), "{height}: {rows:?}");
+            assert!(
+                *rows.last().unwrap() >= height - stretch.max(1),
+                "{height}: {rows:?}"
+            );
+        }
+    }
+
+    /// `rgba` of a photo-like picture: smooth gradients and a little noise.
+    fn photo_like(width: u32, height: u32) -> Vec<u8> {
+        let noise = noisy_rgba(width, height, 8);
+        let mut rgba = Vec::with_capacity(noise.len());
+        for y in 0..height {
+            for x in 0..width {
+                let at = (y * width + x) as usize * 4;
+                let smooth = [
+                    x * 200 / width + 20,
+                    y * 180 / height + 30,
+                    (x + y) * 100 / (width + height) + 80,
+                ];
+                for (channel, smooth) in smooth.into_iter().enumerate() {
+                    // From 6 below the gradient to 6 above.
+                    rgba.push((smooth + u32::from(noise[at + channel] % 13) - 6) as u8);
+                }
+                rgba.push(255);
+            }
+        }
+        rgba
+    }
+
+    #[test]
+    fn the_sample_tells_the_size_of_a_photograph_s_png_within_the_margin() {
+        let (width, height) = (256, 1536);
+        let rgba = photo_like(width, height);
+        let sample = Sample::of(width, height, &rgba);
+        assert_eq!(sample.rows * 16, height, "a sixteenth of the rows");
+        for compression in COMPRESSIONS {
+            let estimate = sample.estimate(compression, &mut encode).unwrap();
+            let png = encode(width, height, &rgba, compression).unwrap().len();
+            assert!(
+                estimate.abs_diff(png) * ESTIMATE_MARGIN <= png,
+                "{compression:?}: {estimate} told for {png}"
+            );
+        }
     }
 
     #[test]

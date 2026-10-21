@@ -36,8 +36,8 @@ pub struct Imported {
 /// `MAX_PICTURE_PIXELS` or, once stored as a PNG, `MAX_PICTURE_PNG_BYTES` is reduced, its
 /// proportions kept: `Imported::reduced_from` tells.
 ///
-/// This is a blocking call: for a large photograph it takes up to about a second, so the
-/// application runs it off its interface thread.
+/// This is a blocking call: for a large photograph it takes about a second, and a few seconds
+/// when its PNG fits only compressed hard, so the application runs it off its interface thread.
 pub fn import_picture(bytes: &[u8]) -> Result<Imported, ImageError> {
     let kind = Kind::of(bytes).ok_or(ImageError::NotAnImage)?;
     if bytes.len() > MAX_IMAGE_FILE_BYTES {
@@ -58,8 +58,8 @@ pub fn import_picture(bytes: &[u8]) -> Result<Imported, ImageError> {
 /// clipboard holds, reduced as `import_picture` reduces the image of a file, and saying so the
 /// same way.
 ///
-/// A blocking call too: the reduction and the PNG it stores take up to about a second for a
-/// large photograph.
+/// A blocking call too: the reduction and the PNG it stores take about a second for a large
+/// photograph, and a few seconds when its PNG fits only compressed hard.
 pub fn import_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Imported, ImageError> {
     // WHY: u128 holds the area of any two `u32` sides times four, so a huge claim cannot wrap
     // around into a length that happens to match.
