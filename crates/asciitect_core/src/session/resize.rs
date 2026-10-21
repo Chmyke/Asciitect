@@ -1,13 +1,31 @@
-//! Changing the canvas size and the shape of the cells.
+//! Changing the canvas size, the shape of the cells and the mirror axes.
 
-use crate::{Anchor, CellShape, DocError, Grid, MAX_CANVAS, Op};
+use crate::{Anchor, CellShape, DocError, Grid, MAX_CANVAS, Mirror, Op};
 
 use super::Session;
 
 impl Session {
+    /// Where the mirror axes are.
+    pub fn mirror(&self) -> Mirror {
+        self.doc.mirror()
+    }
+
+    /// Moves the mirror axes, or turns them off, as one undo step that marks the drawing
+    /// changed. Returns whether they moved: false, changing nothing, when they are as given or
+    /// an axis lies outside the canvas.
+    pub fn set_mirror(&mut self, mirror: Mirror) -> bool {
+        if self.doc.mirror() == mirror || !mirror.fits(self.doc.cols(), self.doc.rows()) {
+            return false;
+        }
+        self.finish_palette_edit();
+        self.commit(Op::SetMirror { mirror });
+        true
+    }
+
     /// Resizes the canvas of every layer and frame as one undo step. `anchor` says which
     /// part of the drawing stays put. Returns whether content was cut off. Refused, changing
-    /// nothing but `refused()`, when the drawing would pass the cell budget.
+    /// nothing but `refused()`, when the drawing would pass the cell budget. Each mirror axis
+    /// that is on goes back to the middle of the new canvas, in the same step.
     pub fn resize_canvas(
         &mut self,
         cols: u32,
@@ -17,7 +35,11 @@ impl Session {
         let Some((op, cropped)) = self.prepare_resize(cols, rows, anchor)? else {
             return Ok(false);
         };
-        self.commit(op);
+        if self.doc.mirror().is_on() {
+            self.one_step(|session| session.record_resize(op, cols, rows));
+        } else {
+            self.commit(op);
+        }
         Ok(cropped)
     }
 
@@ -32,7 +54,8 @@ impl Session {
         true
     }
 
-    /// `resize_canvas` and `set_cell_shape` as one undo step. Returns whether content was cut
+    /// `resize_canvas` and `set_cell_shape` as one undo step, the mirror axes recentered as in
+    /// `resize_canvas`. Returns whether content was cut
     /// off. A bad size is refused before anything is written.
     pub fn reshape_canvas(
         &mut self,
@@ -50,11 +73,32 @@ impl Session {
         let cropped = resize.as_ref().is_some_and(|&(_, cropped)| cropped);
         self.one_step(|session| {
             if let Some((op, _)) = resize {
-                session.commit(op);
+                session.record_resize(op, cols, rows);
             }
             session.set_cell_shape(shape);
         });
         Ok(cropped)
+    }
+
+    /// Inside an undo step: writes the resize `op`, and puts each mirror axis that is on back in
+    /// the middle of the new canvas.
+    ///
+    /// WHY: the axes are turned off first. `Op::SetMirror` is refused when an axis lies outside
+    /// the canvas it meets, and undo replays the steps backwards, so the old axes must be put back
+    /// on the old canvas and the new ones taken off the new canvas, never the other way round.
+    fn record_resize(&mut self, op: Op, cols: u32, rows: u32) {
+        let mirror = self.doc.mirror();
+        if !mirror.is_on() {
+            self.commit(op);
+            return;
+        }
+        self.commit(Op::SetMirror {
+            mirror: Mirror::OFF,
+        });
+        self.commit(op);
+        self.commit(Op::SetMirror {
+            mirror: mirror.centered(cols, rows),
+        });
     }
 
     /// Checks the size, then ends what belongs to the old canvas and builds the edit that

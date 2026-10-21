@@ -6,7 +6,7 @@ pub use timeline::TimelineEdit;
 use crate::cells::over_the_limit;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
-    Palette, check_cells,
+    Mirror, Palette, check_cells,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -63,6 +63,8 @@ pub enum DocError {
     UnknownColor(ColorId),
     /// The tag at this index ends before it starts or after the last frame.
     BadTag(usize),
+    /// A mirror axis lies outside the canvas.
+    BadMirror,
 }
 
 impl fmt::Display for DocError {
@@ -79,6 +81,7 @@ impl fmt::Display for DocError {
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadTag(index) => write!(f, "tag {index} does not fit the frames"),
+            Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
         }
     }
 }
@@ -97,6 +100,8 @@ pub struct DocumentParts {
     pub font: Font,
     /// Whether the cells are as large as the glyphs or square.
     pub cell_shape: CellShape,
+    /// Where the mirror axes are; they must fit the canvas.
+    pub mirror: Mirror,
     /// Bottom layer first.
     pub layers: Vec<Layer>,
     /// In playback order.
@@ -117,6 +122,8 @@ pub struct Document {
     pub font: Font,
     /// Whether the cells are as large as the glyphs or square.
     cell_shape: CellShape,
+    /// Where the mirror axes are.
+    mirror: Mirror,
     /// Bottom layer first.
     layers: Vec<Layer>,
     frames: Vec<Frame>,
@@ -157,6 +164,7 @@ impl Document {
             palette: Palette::resurrect_64(),
             font,
             cell_shape: CellShape::Native,
+            mirror: Mirror::OFF,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,
@@ -198,6 +206,7 @@ impl Document {
             palette: parts.palette,
             font: parts.font,
             cell_shape: parts.cell_shape,
+            mirror: parts.mirror,
             layers: parts.layers,
             frames: parts.frames,
             cels: parts.cels,
@@ -229,6 +238,16 @@ impl Document {
     /// Gives the cells another shape and returns the previous one.
     pub(crate) fn set_cell_shape(&mut self, shape: CellShape) -> CellShape {
         std::mem::replace(&mut self.cell_shape, shape)
+    }
+
+    /// Where the mirror axes are.
+    pub fn mirror(&self) -> Mirror {
+        self.mirror
+    }
+
+    /// Moves the mirror axes and returns the previous ones.
+    pub(crate) fn set_mirror(&mut self, mirror: Mirror) -> Mirror {
+        std::mem::replace(&mut self.mirror, mirror)
     }
 
     /// All layers, bottom first.
@@ -432,6 +451,9 @@ impl Document {
             .any(|grid| grid.cols() != self.cols || grid.rows() != self.rows)
         {
             return Err(DocError::CelSize);
+        }
+        if !self.mirror.fits(self.cols, self.rows) {
+            return Err(DocError::BadMirror);
         }
         for (index, tag) in self.tags.iter().enumerate() {
             if tag.from > tag.to || tag.to >= self.frames.len() {
@@ -691,6 +713,7 @@ mod tests {
             palette: Palette::resurrect_64(),
             font: font(),
             cell_shape: CellShape::Native,
+            mirror: Mirror::OFF,
             layers: vec![Layer {
                 name: "Base".into(),
                 visible: true,
@@ -855,6 +878,7 @@ mod tests {
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
             (DocError::BadTag(2), "tag 2 does not fit the frames"),
+            (DocError::BadMirror, "a mirror axis lies outside the canvas"),
             (
                 DocError::TooManyCells {
                     cells: 52_428_800,

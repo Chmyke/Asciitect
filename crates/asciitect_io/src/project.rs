@@ -1,6 +1,6 @@
 use asciitect_core::{
     Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
-    Layer, MAX_CANVAS, MAX_CELLS, Palette, Rgb, Tag, cell_count, check_cells,
+    Layer, MAX_CANVAS, MAX_CELLS, Mirror, Palette, Rgb, Tag, cell_count, check_cells,
 };
 
 use std::fmt::Write as _;
@@ -35,22 +35,35 @@ fn named_like_a_project(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Serializes a document as a `.asciitect` file: readable text, LF line endings. Only a drawing
-/// with square cells is written in format 2, with its `cells` line; any other is written in
-/// format 1, byte for byte as it always was.
+/// Serializes a document as a `.asciitect` file: readable text, LF line endings. The lowest
+/// format that holds the drawing is used: a drawing with a mirror axis is written in format 3,
+/// with its `cells` and `mirror` lines; any other with square cells in format 2, with its `cells`
+/// line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
     let cells = match doc.cell_shape() {
-        CellShape::Native => None,
-        CellShape::Square => Some("square"),
+        CellShape::Native => "native",
+        CellShape::Square => "square",
     };
-    let mut out = String::from(if cells.is_some() {
-        "asciitect 2\n"
+    let mirror = doc.mirror();
+    let format = if mirror.is_on() {
+        3
+    } else if doc.cell_shape() == CellShape::Square {
+        2
     } else {
-        "asciitect 1\n"
-    });
+        1
+    };
+    let mut out = format!("asciitect {format}\n");
     out.push_str(&format!("canvas {} {}\n", doc.cols(), doc.rows()));
-    if let Some(cells) = cells {
+    if format >= 2 {
         out.push_str(&format!("cells {cells}\n"));
+    }
+    if format >= 3 {
+        let axis = |place: Option<u32>| place.map_or_else(|| "-".to_owned(), |p| p.to_string());
+        out.push_str(&format!(
+            "mirror {} {}\n",
+            axis(mirror.vertical),
+            axis(mirror.horizontal)
+        ));
     }
     out.push_str(&format!("palette {}\n", doc.palette.len()));
     for rgb in doc.palette.colors() {
@@ -161,6 +174,7 @@ struct Start {
     cols: u32,
     rows: u32,
     cell_shape: CellShape,
+    mirror: Mirror,
     palette: Palette,
 }
 
@@ -233,6 +247,7 @@ impl ProjectRead {
                         palette: start.palette,
                         font,
                         cell_shape: start.cell_shape,
+                        mirror: start.mirror,
                         layers,
                         frames,
                         cels,
@@ -249,9 +264,9 @@ impl ProjectRead {
     }
 }
 
-/// The header, the canvas, the shape of the cells and the palette.
+/// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", "project", 2)?;
+    let format = header(lines, "asciitect", "project", 3)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -266,6 +281,11 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     } else {
         CellShape::Native
     };
+    let mirror = if format >= 3 {
+        read_mirror(lines, cols, rows)?
+    } else {
+        Mirror::OFF
+    };
 
     let mut palette = Palette::new();
     for _ in 0..count(lines, "palette")? {
@@ -278,6 +298,7 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
         cols,
         rows,
         cell_shape,
+        mirror,
         palette,
     })
 }
@@ -291,6 +312,36 @@ fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
             "unknown cell shape \"{other}\": expected native or square"
         ))),
     }
+}
+
+/// Reads the `mirror <vertical> <horizontal>` line that a format 3 file has after its `cells`
+/// line: a place in half cells, or `-` for an axis that is off. A place outside the canvas is
+/// refused by name.
+fn read_mirror(lines: &mut Lines, cols: u32, rows: u32) -> Result<Mirror, FormatError> {
+    let fields = lines.fields("mirror", 2)?;
+    let axis = |text: &str, side: u32, name: &str| -> Result<Option<u32>, FormatError> {
+        if text == "-" {
+            return Ok(None);
+        }
+        let place: u32 = text.parse().map_err(|_| {
+            lines.error(format!(
+                "mirror {name} axis \"{text}\" is not a place in half cells or -"
+            ))
+        })?;
+        let in_canvas = (1..2 * side).contains(&place);
+        if in_canvas {
+            Ok(Some(place))
+        } else {
+            Err(lines.error(format!(
+                "mirror {name} axis {place} is outside the canvas: expected 1 to {}",
+                2 * side - 1
+            )))
+        }
+    };
+    Ok(Mirror {
+        vertical: axis(fields[0], cols, "vertical")?,
+        horizontal: axis(fields[1], rows, "horizontal")?,
+    })
 }
 
 /// The layers, the frames and the tags, after the font. A count that puts the drawing over the
@@ -501,6 +552,11 @@ mod tests {
 
     /// The document of `TINY` with another font, and cells of another shape.
     fn drawn(font: Font, cell_shape: CellShape) -> Document {
+        mirrored(font, cell_shape, Mirror::OFF)
+    }
+
+    /// `drawn` with mirror axes.
+    fn mirrored(font: Font, cell_shape: CellShape, mirror: Mirror) -> Document {
         let mut grid = Grid::new(2, 1);
         grid.set(
             0,
@@ -527,6 +583,7 @@ mod tests {
             palette: Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]),
             font,
             cell_shape,
+            mirror,
             layers: vec![Layer {
                 name: "Layer 1".to_owned(),
                 visible: true,
@@ -623,6 +680,106 @@ mod tests {
         assert_eq!(error.line, 3, "{error}");
         assert!(error.message.contains("round"), "{error}");
         assert!(error.message.contains("native or square"), "{error}");
+    }
+
+    /// `TINY` as a format 3 file, whose `mirror` line says `axes`.
+    fn format_3(axes: &str) -> String {
+        TINY.replace(
+            "asciitect 1\ncanvas 2 1\n",
+            &format!("asciitect 3\ncanvas 2 1\ncells native\nmirror {axes}\n"),
+        )
+    }
+
+    fn axes(vertical: Option<u32>, horizontal: Option<u32>) -> Mirror {
+        Mirror {
+            vertical,
+            horizontal,
+        }
+    }
+
+    #[test]
+    fn a_drawing_without_mirror_is_written_as_before() {
+        for (shape, header) in [
+            (CellShape::Native, "asciitect 1\n"),
+            (CellShape::Square, "asciitect 2\n"),
+        ] {
+            let text = write_project(&mirrored(font_of(2, 4), shape, Mirror::OFF));
+            assert!(!text.contains("mirror"), "{text}");
+            assert!(text.starts_with(header), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_mirrored_drawing_is_written_in_format_3() {
+        let doc = mirrored(font_of(2, 4), CellShape::Native, axes(Some(2), None));
+        let text = write_project(&doc);
+        assert!(
+            text.starts_with("asciitect 3\ncanvas 2 1\ncells native\nmirror 2 -\npalette "),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_mirrored_square_drawing_round_trips() {
+        let doc = mirrored(font_of(2, 4), CellShape::Square, axes(Some(1), Some(1)));
+        let text = write_project(&doc);
+        assert!(
+            text.starts_with("asciitect 3\ncanvas 2 1\ncells square\nmirror 1 1\n"),
+            "{text}"
+        );
+        let read = read_project(&text).unwrap();
+        assert_eq!(read.mirror(), axes(Some(1), Some(1)));
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn format_3_reads_both_axes_and_none() {
+        for (text, mirror) in [
+            ("- -", Mirror::OFF),
+            ("3 -", axes(Some(3), None)),
+            ("- 1", axes(None, Some(1))),
+            ("1 1", axes(Some(1), Some(1))),
+        ] {
+            let read = read_project(&format_3(text)).unwrap();
+            assert_eq!(read.mirror(), mirror, "mirror {text}");
+            assert_eq!(read, mirrored(font_of(2, 2), CellShape::Native, mirror));
+        }
+    }
+
+    #[test]
+    fn format_3_needs_the_mirror_line() {
+        let text = TINY.replace(
+            "asciitect 1\ncanvas 2 1\n",
+            "asciitect 3\ncanvas 2 1\ncells native\n",
+        );
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 4, "{error}");
+        assert!(error.message.contains("mirror"), "{error}");
+    }
+
+    #[test]
+    fn a_mirror_out_of_the_canvas_is_refused_by_name() {
+        // The canvas is 2 by 1: a vertical axis may be 1 to 3, a horizontal one only 1.
+        for (value, word) in [("0 -", "0"), ("4 -", "4"), ("x -", "x"), ("- 2", "2")] {
+            let error = read_project(&format_3(value)).unwrap_err();
+            assert_eq!(error.line, 4, "mirror {value}: {error}");
+            assert!(error.message.contains("mirror"), "{error}");
+            assert!(error.message.contains(word), "{error}");
+        }
+    }
+
+    #[test]
+    fn format_4_needs_a_newer_version() {
+        let text = format_3("- -").replace("asciitect 3", "asciitect 4");
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 1, "{error}");
+        assert!(error.message.contains("newer version"), "{error}");
+    }
+
+    #[test]
+    fn axes_turned_off_write_format_1_or_2_again() {
+        let doc = read_project(&format_3("- -")).unwrap();
+        assert_eq!(write_project(&doc), TINY);
     }
 
     #[test]
@@ -769,9 +926,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 3"),
+                TINY.replace("asciitect 1", "asciitect 4"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 3)",
+                "this project file needs a newer version of Asciitect (format 4)",
             ),
             // Format 1 has no `cells` line.
             (

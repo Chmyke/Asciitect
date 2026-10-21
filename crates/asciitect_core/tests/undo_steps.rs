@@ -1,7 +1,9 @@
 //! What one undo takes back when two edits overlap: an edit made during a stroke is a step of
 //! its own, and the stroke goes on in a step after it.
 
-use asciitect_core::{ColorId, Document, Font, GlyphId, Rgb, Session, Tool};
+use asciitect_core::{
+    Anchor, CellShape, ColorId, Document, Font, GlyphId, Mirror, Rgb, Session, Tool,
+};
 
 fn session() -> Session {
     let mut font = Font::new(1, 1).unwrap();
@@ -127,4 +129,87 @@ fn undo_and_redo_go_to_the_layer_and_frame_they_change() {
     s.set_frame(0);
     s.undo();
     assert_eq!((s.layer(), s.frame()), (0, 0));
+}
+
+fn vertical(place: u32) -> Mirror {
+    Mirror {
+        vertical: Some(place),
+        horizontal: None,
+    }
+}
+
+#[test]
+fn setting_the_mirror_is_one_step_and_marks_the_drawing_changed() {
+    let mut s = session();
+    let before = s.revision();
+    assert!(s.set_mirror(Mirror::OFF.with_vertical(true, 4)));
+    assert!(s.revision() > before);
+    assert_eq!(s.mirror(), vertical(4));
+    s.undo();
+    assert_eq!(s.mirror(), Mirror::OFF);
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn an_unchanged_mirror_adds_no_step() {
+    let mut s = session();
+    assert!(!s.set_mirror(Mirror::OFF));
+    assert!(!s.can_undo());
+    assert!(s.set_mirror(vertical(3)));
+    let revision = s.revision();
+    assert!(!s.set_mirror(vertical(3)));
+    assert_eq!(s.revision(), revision);
+    // An axis outside the canvas is refused and changes nothing.
+    assert!(!s.set_mirror(vertical(0)));
+    assert!(!s.set_mirror(vertical(8)));
+    assert_eq!(s.mirror(), vertical(3));
+}
+
+fn wide() -> Session {
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut s = Session::new(Document::new(40, 2, font).unwrap());
+    assert!(s.set_mirror(vertical(10)));
+    s
+}
+
+#[test]
+fn a_resize_recenters_the_axes_and_undo_brings_both_back() {
+    let mut s = wide();
+    s.resize_canvas(60, 2, Anchor::TOP_LEFT).unwrap();
+    assert_eq!(s.mirror(), vertical(60));
+    s.undo();
+    assert_eq!(s.doc().cols(), 40);
+    assert_eq!(s.mirror(), vertical(10));
+    s.redo();
+    assert_eq!((s.doc().cols(), s.mirror()), (60, vertical(60)));
+}
+
+#[test]
+fn a_reshape_recenters_the_axes_and_undo_brings_both_back() {
+    let mut s = wide();
+    s.reshape_canvas(60, 2, Anchor::TOP_LEFT, CellShape::Square)
+        .unwrap();
+    assert_eq!(s.mirror(), vertical(60));
+    assert_eq!(s.doc().cell_shape(), CellShape::Square);
+    s.undo();
+    assert_eq!(s.doc().cols(), 40);
+    assert_eq!(s.mirror(), vertical(10));
+    assert_eq!(s.doc().cell_shape(), CellShape::Native);
+    // A reshape that keeps the size leaves the axes where they are.
+    s.reshape_canvas(40, 2, Anchor::TOP_LEFT, CellShape::Square)
+        .unwrap();
+    assert_eq!(s.mirror(), vertical(10));
+}
+
+#[test]
+fn shrinking_the_canvas_undoes_with_an_axis_the_smaller_canvas_could_not_hold() {
+    let mut s = wide();
+    assert!(s.set_mirror(vertical(70)));
+    s.resize_canvas(20, 2, Anchor::TOP_LEFT).unwrap();
+    assert_eq!(s.mirror(), vertical(20));
+    s.undo();
+    assert_eq!((s.doc().cols(), s.mirror()), (40, vertical(70)));
+    s.redo();
+    assert_eq!((s.doc().cols(), s.mirror()), (20, vertical(20)));
 }

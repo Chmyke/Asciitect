@@ -5,7 +5,9 @@ use std::fmt;
 
 pub use crate::dirty::Dirty;
 
-use crate::{Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Rgb};
+use crate::{
+    Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Mirror, Rgb,
+};
 
 /// A new value for the cell at column `x`, row `y` of a cel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,11 @@ pub enum Op {
     SetCellShape {
         shape: CellShape,
     },
+    /// Moves the mirror axes, or turns them off. Refused unless every axis that is on lies
+    /// within the canvas.
+    SetMirror {
+        mirror: Mirror,
+    },
 }
 
 impl Op {
@@ -75,7 +82,7 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
-            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } => 0,
+            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } | Self::SetMirror { .. } => 0,
             Self::SetGlyphPixels {
                 changes, footprint, ..
             } => {
@@ -110,6 +117,8 @@ pub enum OpError {
     /// The new canvas size is 0 or above `MAX_CANVAS`, or replacement grids have the wrong size
     /// or count.
     BadCanvas,
+    /// A mirror axis lies outside the canvas.
+    BadMirror,
 }
 
 impl fmt::Display for OpError {
@@ -120,6 +129,7 @@ impl fmt::Display for OpError {
             Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadCanvas => write!(f, "the canvas does not fit the document"),
+            Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
         }
     }
 }
@@ -294,6 +304,18 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 changed: !same,
                 inverse: Op::SetCellShape { shape: previous },
                 dirty: if same { Dirty::None } else { Dirty::All },
+            })
+        }
+        Op::SetMirror { mirror } => {
+            if !mirror.fits(doc.cols(), doc.rows()) {
+                return Err(OpError::BadMirror);
+            }
+            let previous = doc.set_mirror(mirror);
+            // WHY: the axes are drawn over the canvas, not part of the cells; nothing to repaint.
+            Ok(Applied {
+                changed: previous != mirror,
+                inverse: Op::SetMirror { mirror: previous },
+                dirty: Dirty::None,
             })
         }
     }

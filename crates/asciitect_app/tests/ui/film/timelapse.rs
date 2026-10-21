@@ -17,7 +17,8 @@ use asciitect_app::colors::{NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH};
 use asciitect_app::glyphs::{NO_GLYPH, glyph_name};
 use asciitect_app::layout::TimelineHeight;
 use asciitect_core::{
-    Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Tool, Well,
+    Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Mirror, Tool,
+    Well,
 };
 use eframe::egui::{Modifiers, MouseWheelUnit, Rect, TouchPhase};
 use egui_kittest::kittest::NodeT;
@@ -159,6 +160,7 @@ fn timelapse_window(script: &Document) -> Window {
         palette: script.palette.clone(),
         font: script.font.clone(),
         cell_shape: script.cell_shape(),
+        mirror: Mirror::OFF,
         layers: vec![Layer {
             name: "Pond".to_owned(),
             visible: true,
@@ -589,6 +591,7 @@ fn a_pass_paints_each_brush_by_rows_in_the_order_of_the_sheet() {
         palette: Document::new(1, 1, font.clone()).unwrap().palette,
         font,
         cell_shape: CellShape::Native,
+        mirror: Mirror::OFF,
         layers: vec![Layer {
             name: "Pond".to_owned(),
             visible: true,

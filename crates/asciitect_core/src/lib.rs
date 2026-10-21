@@ -10,6 +10,7 @@ mod font;
 mod grid;
 mod history;
 mod mask;
+mod mirror;
 mod op;
 mod plain_text;
 mod session;
@@ -26,6 +27,7 @@ pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use mask::{Channel, Look, Mask};
+pub use mirror::Mirror;
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
 pub use session::{
