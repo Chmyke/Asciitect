@@ -33,10 +33,12 @@ pub enum Icon {
     FlipVertical,
     RotateRight,
     RotateLeft,
+    MirrorLeftRight,
+    MirrorTopBottom,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 24] = [
+    pub const ALL: [Icon; 26] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -61,6 +63,8 @@ impl Icon {
         Self::FlipVertical,
         Self::RotateRight,
         Self::RotateLeft,
+        Self::MirrorLeftRight,
+        Self::MirrorTopBottom,
     ];
 }
 
@@ -318,6 +322,32 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline.push(outline[0]);
             painter.add(egui::Shape::line(outline, stroke));
             painter.add(egui::Shape::convex_polygon(triangle(1.0), color, stroke));
+        }
+        Icon::MirrorLeftRight | Icon::MirrorTopBottom => {
+            // A dashed axis with an arc on each side of it, one the mirror image of the other.
+            let across = icon == Icon::MirrorLeftRight;
+            let on_axis = |along: f32, across_axis: f32| {
+                if across {
+                    (across_axis, along)
+                } else {
+                    (along, across_axis)
+                }
+            };
+            let mut along = -9.0;
+            while along < 9.0 {
+                let end = (along + 3.0_f32).min(9.0);
+                line(&[on_axis(along, 0.0), on_axis(end, 0.0)]);
+                along += 5.0;
+            }
+            for side in [-1.0_f32, 1.0] {
+                let arc: Vec<(f32, f32)> = (0..=8)
+                    .map(|step| {
+                        let angle = (step as f32 * 22.5).to_radians();
+                        on_axis(-6.0 * angle.cos(), side * (3.0 + 5.0 * angle.sin()))
+                    })
+                    .collect();
+                line(&arc);
+            }
         }
         Icon::RotateRight | Icon::RotateLeft => {
             // An arc that turns clockwise and ends in an arrow head; the other way is its mirror

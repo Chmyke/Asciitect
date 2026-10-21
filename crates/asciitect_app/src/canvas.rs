@@ -317,6 +317,10 @@ fn egui_button(button: Button) -> PointerButton {
 /// was not editable) ends the gesture where the pointer is; when the button is pressed again in
 /// the frame that finds it, the old gesture is cancelled instead, never stretched to the press.
 fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
+    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read.
+    editor
+        .session
+        .set_square_shapes(ui.input(|i| i.modifiers.shift));
     let pos: Option<Pos2> = response
         .interact_pointer_pos()
         .or_else(|| ui.input(|i| i.pointer.latest_pos()));

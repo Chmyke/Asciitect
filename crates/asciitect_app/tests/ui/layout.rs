@@ -7,7 +7,7 @@ use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
-use asciitect_app::tool_options::{FILL_ALL_FRAMES, WRITES_GLYPH};
+use asciitect_app::tool_options::{MIRROR_TOP_BOTTOM, WRITES_GLYPH};
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, vec2};
@@ -52,8 +52,8 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
                 .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
                 .rect();
             let options = window.get_by_label(WRITES_GLYPH).rect();
-            // Where the line of the options breaks, the Fill choices make a second one.
-            let last_options = window.get_by_label(FILL_ALL_FRAMES).rect();
+            // Where the line of the options breaks, the last groups make another one.
+            let last_options = window.get_by_label(MIRROR_TOP_BOTTOM).rect();
             let canvas = window.get_by_label("Canvas").rect();
             assert!(
                 options.top() - turn.bottom() < turn.height(),
@@ -76,9 +76,9 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
-    // The strip takes two lines here and the tool options two more: 109 points are left for the
-    // drawing. Another line above the canvas, or a taller one, would eat into it.
-    assert!(canvas.height() >= 105.0, "{}", canvas.height());
+    // The strip takes two lines here and the tool options three: 63 points are left for the
+    // drawing, which fits to them. Another line above the canvas, or a taller one, would eat into it.
+    assert!(canvas.height() >= 60.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, Action::Text.label())
         .rect();

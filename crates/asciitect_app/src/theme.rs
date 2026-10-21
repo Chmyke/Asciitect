@@ -9,6 +9,8 @@ pub const DIM: Color32 = Color32::from_rgb(139, 152, 165);
 pub const BLUE: Color32 = Color32::from_rgb(88, 166, 255);
 pub const RED: Color32 = Color32::from_rgb(248, 81, 73);
 pub const AMBER: Color32 = Color32::from_rgb(210, 153, 34);
+/// The mirror axes and their handles.
+pub const VIOLET: Color32 = Color32::from_rgb(210, 168, 255);
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();

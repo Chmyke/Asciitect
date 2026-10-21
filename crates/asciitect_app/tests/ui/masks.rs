@@ -5,8 +5,8 @@ use asciitect_app::editor::Editor;
 use asciitect_app::layout::{GLYPHS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::tool_options::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, WRITES, WRITES_BACKGROUND,
-    WRITES_COLOR, WRITES_GLYPH,
+    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, FILLED, MIRROR, MIRROR_LEFT_RIGHT,
+    MIRROR_TOP_BOTTOM, WRITES, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
 };
 use asciitect_app::{
     ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_ONLY,
@@ -71,12 +71,15 @@ fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
 }
 
 /// The widgets of the line of the tool options.
-const OPTIONS: [&str; 5] = [
+const OPTIONS: [&str; 8] = [
     WRITES_GLYPH,
     WRITES_BACKGROUND,
     FILL_TOUCHING,
     FILL_EVERYWHERE,
     FILL_ALL_FRAMES,
+    FILLED,
+    MIRROR_LEFT_RIGHT,
+    MIRROR_TOP_BOTTOM,
 ];
 
 /// The first widget of a group of the tool options, the word before its choices.
@@ -84,9 +87,10 @@ fn group_label(window: &Window, name: &str) -> Rect {
     window.get_by_role_and_label(Role::Label, name).rect()
 }
 
-/// Writes and Fill tell how the painting tools work: they sit above the drawing, in the part of
-/// the window that shows it, whatever the width of the window. The line breaks between its two
-/// groups when they do not fit side by side, and then neither line holds a separator.
+/// Writes, Fill, Filled and Mirror tell how the painting tools work: they sit above the drawing,
+/// in the part of the window that shows it, whatever the width of the window. The line breaks
+/// between its groups when they do not fit side by side, and then neither line holds a
+/// separator there.
 #[test]
 fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
     let widths = (0..).map(|n| MIN_WINDOW[0] + 40.0 * n as f32);
@@ -117,32 +121,36 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
                 "{label} within the width of the canvas at {size:?}: {rect:?} {canvas:?}"
             );
         }
-        let (writes, fill) = (
+        // The first widget of each group, in the order of the line.
+        let groups = [
             group_label(&window, WRITES),
             group_label(&window, FILL_LABEL),
-        );
-        let separators = separators_over_the_canvas(&window);
-        // On one line the two labels are centred on the same row; a broken line puts Fill a row
-        // lower, which is more than 16 points.
-        if fill.center().y - writes.center().y > 16.0 {
-            wrapped += 1;
-            assert_eq!(
-                fill.left(),
-                writes.left(),
-                "Fill starts its line at {size:?}"
-            );
-            assert_eq!(
-                separators, 0,
-                "no separator when the line breaks, at {size:?}"
-            );
-        } else {
-            together += 1;
-            assert!(fill.left() > writes.right(), "side by side at {size:?}");
-            assert_eq!(
-                separators, 1,
-                "one separator between the groups, at {size:?}"
-            );
+            window.get_by_label(FILLED).rect(),
+            group_label(&window, MIRROR),
+        ];
+        let mut separators_owed = 0;
+        for pair in groups.windows(2) {
+            let (before, group) = (pair[0], pair[1]);
+            // On one line two groups are centred on the same row; a broken line puts the next
+            // a row lower, which is more than 16 points.
+            if group.center().y - before.center().y > 16.0 {
+                wrapped += 1;
+                assert_eq!(
+                    group.left(),
+                    groups[0].left(),
+                    "a group starts its line at {size:?}"
+                );
+            } else {
+                together += 1;
+                separators_owed += 1;
+                assert!(group.left() > before.right(), "side by side at {size:?}");
+            }
         }
+        assert_eq!(
+            separators_over_the_canvas(&window),
+            separators_owed,
+            "one separator between groups on a line, none where it breaks, at {size:?}"
+        );
     }
     assert!(
         wrapped > 0 && together > 0,

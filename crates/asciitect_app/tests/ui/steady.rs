@@ -263,6 +263,44 @@ fn turning_the_grid_and_the_transparency_on_moves_nothing() {
     }
 }
 
+#[test]
+fn the_filled_and_mirror_toggles_move_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::Ellipse);
+        window.run();
+        for name in ["Filled", "Mirror left-right", "Mirror top-bottom"] {
+            // On, then off again.
+            for _ in 0..2 {
+                let found = change_moves(&mut window, |window| {
+                    window.get_by_label(name).click();
+                    window.run();
+                });
+                assert_still(&found);
+            }
+        }
+    }
+}
+
+#[test]
+fn hovering_filled_and_mirror_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        // Filled greyed with the pencil, then live with Rectangle.
+        for tool in [Action::Pencil, Action::Rect] {
+            window.state_mut().perform(tool);
+            window.run();
+            for name in ["Filled", "Mirror left-right", "Mirror top-bottom"] {
+                let center = window.get_by_label(name).rect().center();
+                let found = change_moves(&mut window, |window| {
+                    send(window, [Event::PointerMoved(center)]);
+                });
+                assert_still(&found);
+            }
+        }
+    }
+}
+
 /// Draws a cell, selects it, copies it and pastes it: the paste floats until applied.
 fn float_a_paste(window: &mut Window) {
     let session = &mut window.state_mut().editor.session;

@@ -1,6 +1,7 @@
 //! The options of the painting tools, on a line of their own above the canvas: what the tools
-//! write, and how far Fill reaches. Both are always there, Fill greyed while it is on neither
-//! mouse button, so choosing a tool never moves anything.
+//! write, how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror
+//! axes of the drawing. All are always there, Fill and Filled greyed while their tools are on
+//! neither mouse button, so choosing a tool never moves anything.
 
 use asciitect_core::{Channel, Session, Tool};
 use eframe::egui::{
@@ -8,6 +9,7 @@ use eframe::egui::{
     WidgetType,
 };
 
+use crate::icons::{self, Icon};
 use crate::{layout, theme, widgets};
 
 /// Gap between two of the Writes toggles, in points.
@@ -27,6 +29,18 @@ const WORD_BACKGROUND: &str = "Backgr.";
 
 /// Label before the Fill choices.
 pub const FILL_LABEL: &str = "Fill";
+
+/// Name of the toggle that makes Rectangle and Ellipse fill their inside.
+pub const FILLED: &str = "Filled";
+
+/// Label before the two mirror toggles.
+pub const MIRROR: &str = "Mirror";
+
+/// Name of the toggle for the vertical mirror axis, which reflects left to right.
+pub const MIRROR_LEFT_RIGHT: &str = "Mirror left-right";
+
+/// Name of the toggle for the horizontal mirror axis, which reflects top to bottom.
+pub const MIRROR_TOP_BOTTOM: &str = "Mirror top-bottom";
 
 /// Name of the toggle that lets the painting tools write the glyph.
 pub const WRITES_GLYPH: &str = "Writes glyph";
@@ -60,27 +74,59 @@ const TIP_BACKGROUND: &str = "Writes background: the painting tools write the ba
 /// What the greyed Fill choices say when the pointer rests on them.
 const TIP_FILL_GREYED: &str = "Choose Fill, on either mouse button, to change how far it fills";
 
-/// The Writes toggles, then the Fill choices. Each group keeps together: when the two do not fit
-/// side by side the line breaks between them, with no separator at the end of the first line or
-/// at the start of the second, as in the strip above (see `layout::group_breaks`).
+/// What the Filled toggle says when the pointer rests on it.
+const TIP_FILLED: &str = "Filled: Rectangle and Ellipse paint their inside too";
+
+/// What the greyed Filled toggle says when the pointer rests on it.
+const TIP_FILLED_GREYED: &str =
+    "Choose Rectangle or Ellipse, on either mouse button, to fill their inside";
+
+/// The Writes toggles, the Fill choices, the Filled toggle and the Mirror toggles. Each group
+/// keeps together: when two do not fit side by side the line breaks between them, with no
+/// separator at the end of a line or at the start of the next, as in the strip above (see
+/// `layout::group_breaks`).
 pub fn show(ui: &mut Ui, session: &mut Session) {
     ui.horizontal_wrapped(|ui| {
         let gap = ui.spacing().item_spacing.x;
-        let [fills_new_line] = layout::group_breaks(
+        let [fill_new_line, filled_new_line, mirror_new_line] = layout::group_breaks(
             ui.available_width(),
             gap,
             writes_width(ui),
-            [fill_width(ui)],
+            [fill_width(ui), filled_width(ui), mirror_width(ui)],
         );
         ui.horizontal(|ui| writes(ui, session));
-        layout::begin_group(ui, fills_new_line);
+        layout::begin_group(ui, fill_new_line);
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
         ui.add_enabled_ui(fills, |ui| {
             ui.horizontal(|ui| fill_block(ui, session));
         })
         .response
         .on_disabled_hover_text(TIP_FILL_GREYED);
+        layout::begin_group(ui, filled_new_line);
+        let shapes = [session.tool, session.right_tool()]
+            .iter()
+            .any(|tool| matches!(tool, Tool::Rect | Tool::Ellipse));
+        ui.add_enabled_ui(shapes, |ui| {
+            ui.horizontal(|ui| filled_block(ui, session));
+        });
+        layout::begin_group(ui, mirror_new_line);
+        ui.horizontal(|ui| mirror_block(ui, session));
     });
+}
+
+/// How wide the Filled group is, in points: its one toggle.
+fn filled_width(ui: &Ui) -> f32 {
+    widgets::button_size(ui, &[FILLED]).x
+}
+
+/// How wide the Mirror group is, in points: its label and its two icon toggles.
+fn mirror_width(ui: &Ui) -> f32 {
+    text_width(ui, MIRROR) + ui.spacing().item_spacing.x + 2.0 * icon_toggle_size(ui).x + TOGGLE_GAP
+}
+
+/// The size of an icon toggle: a square as tall as the word toggles.
+fn icon_toggle_size(ui: &Ui) -> Vec2 {
+    Vec2::splat(widgets::button_size(ui, &[WORD_GLYPH]).y)
 }
 
 /// How wide the Writes group is, in points: its label and its three toggles.
@@ -162,6 +208,66 @@ fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, size: Vec2) 
         .on_hover_text(tip)
 }
 
+/// The Filled toggle: whether Rectangle and Ellipse paint their inside too.
+fn filled_block(ui: &mut Ui, session: &mut Session) {
+    let size = widgets::button_size(ui, &[FILLED]);
+    let response = toggle(ui, FILLED, FILLED, TIP_FILLED, session.filled, size);
+    if response.clicked() {
+        session.filled = !session.filled;
+    }
+    response.on_disabled_hover_text(TIP_FILLED_GREYED);
+}
+
+/// The label `Mirror` and its two icon toggles: the axes of the drawing, lit while they are on.
+fn mirror_block(ui: &mut Ui, session: &mut Session) {
+    ui.weak(MIRROR);
+    ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
+    let size = icon_toggle_size(ui);
+    let (cols, rows) = (session.doc().cols(), session.doc().rows());
+    let mirror = session.mirror();
+    let left_right = icon_toggle(
+        ui,
+        Icon::MirrorLeftRight,
+        MIRROR_LEFT_RIGHT,
+        mirror.vertical.is_some(),
+        size,
+    );
+    if left_right.clicked() {
+        session.set_mirror(mirror.with_vertical(mirror.vertical.is_none(), cols));
+    }
+    let mirror = session.mirror();
+    let top_bottom = icon_toggle(
+        ui,
+        Icon::MirrorTopBottom,
+        MIRROR_TOP_BOTTOM,
+        mirror.horizontal.is_some(),
+        size,
+    );
+    if top_bottom.clicked() {
+        session.set_mirror(mirror.with_horizontal(mirror.horizontal.is_none(), rows));
+    }
+}
+
+/// One toggle shown by an icon, in the look of the word toggles; `name` is also its tooltip.
+fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, on: bool, size: Vec2) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, on, name));
+    if ui.is_rect_visible(rect) {
+        let (fill, edge, ink) = if on {
+            (theme::CARD2, theme::BLUE, theme::TEXT)
+        } else {
+            (theme::CARD, theme::LINE, theme::DIM)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, fill);
+        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+        icons::paint(painter, rect, icon, ink);
+    }
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(name)
+}
+
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
 /// with the second, the other frames of the layer too.
 fn fill_block(ui: &mut Ui, session: &mut Session) {
@@ -193,23 +299,30 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 100.0))
             .build_ui_state(
-                |ui, (session, widths): &mut (Session, [f32; 2])| {
-                    *widths = [writes_width(ui), fill_width(ui)];
+                |ui, (session, widths): &mut (Session, [f32; 4])| {
+                    *widths = [
+                        writes_width(ui),
+                        fill_width(ui),
+                        filled_width(ui),
+                        mirror_width(ui),
+                    ];
                     show(ui, session);
                 },
-                (session, [0.0; 2]),
+                (session, [0.0; 4]),
             );
         // The program's own look: sizes depend on it.
         theme::apply(&harness.ctx);
         harness.run();
-        let [writes, fill] = harness.state().1;
+        let [writes, fill, filled, mirror] = harness.state().1;
         let label = |name: &str| harness.get_by_role_and_label(Role::Label, name).rect();
         let named = |name: &str| harness.get_by_label(name).rect();
         let taken = [
             label(WRITES).left()..named(WRITES_BACKGROUND).right(),
             label(FILL_LABEL).left()..named(FILL_ALL_FRAMES).right(),
+            named(FILLED).left()..named(FILLED).right(),
+            label(MIRROR).left()..named(MIRROR_TOP_BOTTOM).right(),
         ];
-        for (worked_out, taken) in [writes, fill].into_iter().zip(taken) {
+        for (worked_out, taken) in [writes, fill, filled, mirror].into_iter().zip(taken) {
             let actual = taken.end - taken.start;
             assert!(
                 (worked_out - actual).abs() < 0.01,

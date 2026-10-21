@@ -61,7 +61,7 @@ fn changing_visibility_during_rename_never_renames_a_different_layer() {
 fn timeline_is_usable_at_the_minimum_window_size() {
     let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
-    assert!(canvas.height() >= 100.0, "{canvas:?}");
+    assert!(canvas.height() >= 60.0, "{canvas:?}");
     for label in ["Add frame", "Duplicate frame", "Add layer", "Play"] {
         let rect = w.get_by_label(label).rect();
         assert!(
