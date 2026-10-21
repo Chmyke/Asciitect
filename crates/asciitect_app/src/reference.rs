@@ -64,6 +64,11 @@ pub struct ShownReference {
 }
 
 impl ShownReference {
+    /// The whole picture on screen.
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
     /// Paints the part of the reference within `clip`, over the drawing and within the painter's
     /// own clip.
     pub fn paint(&self, painter: &Painter, clip: Rect) {
@@ -132,6 +137,31 @@ impl ReferenceTexture {
             image,
             covered: uploaded.covered,
             tint: Color32::from_white_alpha(alpha),
+        })
+    }
+
+    /// `picture`, whole and opaque, stretched over `rect` (x, y, width, height in the drawing's
+    /// pixels) of a drawing at `image`; `None` when it lies beside the drawing. The same
+    /// painting as the reference's, for a picture the session does not hold (the workshop's).
+    pub fn picture_shown(
+        &mut self,
+        ctx: &egui::Context,
+        picture: &Picture,
+        rect: (i32, i32, u32, u32),
+        image: Rect,
+        editor: &Editor,
+    ) -> Option<ShownReference> {
+        let rect = pixels_on_screen(editor, image, rect);
+        if !rect.intersect(image).is_positive() {
+            return None;
+        }
+        let uploaded = self.upload(ctx, picture);
+        Some(ShownReference {
+            texture: uploaded.texture.id(),
+            rect,
+            image,
+            covered: uploaded.covered,
+            tint: Color32::WHITE,
         })
     }
 
@@ -316,10 +346,20 @@ fn is_shown(editor: &Editor) -> bool {
 
 /// The screen rect of the reference, whether shown or hidden; `None` without one.
 pub fn screen_rect(editor: &Editor, image: Rect) -> Option<Rect> {
-    let (x, y, width, height) = editor.session.reference()?.rect();
+    let rect = editor.session.reference()?.rect();
+    Some(pixels_on_screen(editor, image, rect))
+}
+
+/// The screen rect of `rect` (x, y, width, height in the drawing's pixels) of a drawing at
+/// `image`.
+fn pixels_on_screen(
+    editor: &Editor,
+    image: Rect,
+    (x, y, width, height): (i32, i32, u32, u32),
+) -> Rect {
     let min = screen_point(editor, image, vec2(x as f32, y as f32));
     let size = vec2(width as f32, height as f32) * points_per_pixel(editor, image);
-    Some(Rect::from_min_size(min, size))
+    Rect::from_min_size(min, size)
 }
 
 /// The handle under `pos` of a reference drawn over `rect`, if any. Where handles overlap, on a

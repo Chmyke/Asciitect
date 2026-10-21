@@ -19,17 +19,18 @@ mod job;
 mod layout;
 mod preview;
 mod settings_panel;
+mod shade_panel;
 mod source;
 
 use std::sync::Arc;
 
 use asciitect_convert::{
-    Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule, Selection, Settings, Shade,
-    applied_layer, converted, new_layer, select,
+    Candidate, Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule, Selection,
+    Settings, Shade, applied_layer, converted, new_layer, select, with_rule,
 };
 use asciitect_core::Document;
 use asciitect_render::Image;
-use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Ui, Vec2};
+use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Rect, Ui, Vec2};
 
 use crate::editor::Editor;
 use crate::frame::{self, Display};
@@ -40,6 +41,7 @@ pub use job::EngineJob;
 use job::{Computer, Outcome, Work};
 use preview::Preview;
 use settings_panel::SettingsPanel;
+use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates, text_zone};
 use source::Picture;
 pub use source::{PASTED_NAME, REFERENCE_NAME, WorkshopSource};
 
@@ -96,8 +98,11 @@ struct Open {
     computer: Option<Computer>,
     preview: Preview,
     shown: Option<Shown>,
-    /// The shade picked by a click on the drawing, and the cells drawn with it.
-    picked: Option<(Shade, usize)>,
+    /// The shade picked by a click on the drawing, and the cells drawn with it (`lit`).
+    picked: Option<Picked>,
+    lit: Vec<(u32, u32)>,
+    /// What draws the cells of the shade picked, best first: the glyphs that may replace it.
+    candidates: Vec<Candidate>,
     /// What went wrong, said in the settings column.
     message: Option<String>,
     /// The view the editor had: it comes back when the workshop closes.
@@ -111,6 +116,14 @@ struct Open {
     sliding: bool,
     /// The settings column.
     panel: SettingsPanel,
+    /// The shade column.
+    shades: ShadePanel,
+    /// Whether Hold to compare is held: the source picture shows in place of the result.
+    comparing: bool,
+    /// Where the source picture was painted last, while compared.
+    compared: Option<Rect>,
+    /// The frame of the source compared, as a picture the reference painting takes.
+    source: Option<(usize, asciitect_core::Picture)>,
 }
 
 /// The workshop. `open` it on a source, `show` it every frame while `is_open`.
@@ -162,12 +175,18 @@ impl Workshop {
             preview: Preview::default(),
             shown: None,
             picked: None,
+            lit: Vec::new(),
+            candidates: Vec::new(),
             message,
             view: editor.view,
             ground: crate::reference::ReferenceTexture::default(),
             fit: true,
             sliding: false,
             panel,
+            shades: ShadePanel::default(),
+            comparing: false,
+            compared: None,
+            source: None,
         });
         open.ask_preview();
         self.state = Some(open);
@@ -197,6 +216,14 @@ impl Workshop {
         }
     }
 
+    /// Gives the conversion the glyph `choices` and computes its preview again.
+    pub fn set_glyphs(&mut self, choices: GlyphChoices) {
+        if let Some(open) = &mut self.state {
+            open.tuning.recipe.glyphs = choices;
+            open.ask_preview();
+        }
+    }
+
     /// The workshop, every frame: shows the columns and the result over the drawing, acts on
     /// Cancel, Escape and Apply, then takes what the engine finished.
     ///
@@ -210,10 +237,12 @@ impl Workshop {
             layout::column(ui, columns.left, |ui| {
                 open.settings_column(ui, editor.session.doc());
             });
-            let asked = layout::column(ui, columns.right, |ui| open.shade_column(ui));
-            (columns, asked)
+            let (asked, action) = layout::column(ui, columns.right, |ui| {
+                open.shade_column(ui, editor.session.doc())
+            });
+            (columns, asked, action)
         });
-        let (columns, asked) = shown.inner;
+        let (columns, asked, action) = shown.inner;
         editor.overlay_right = Some(columns.left.right());
         editor.overlay_left = Some(columns.right.left());
         if open.fit {
@@ -226,6 +255,9 @@ impl Workshop {
         if asked == Some(Asked::Cancel) || escape {
             self.close(editor);
             return Some(WorkshopEvent::Closed);
+        }
+        if let Some(action) = action {
+            open.act(ctx, editor, action);
         }
         if asked == Some(Asked::Apply) {
             open.apply();
@@ -275,7 +307,23 @@ impl Workshop {
 
     /// How many cells share the shade picked by a click on the drawing.
     pub fn shade_cells(&self) -> Option<usize> {
-        Some(self.state.as_ref()?.picked?.1)
+        Some(self.state.as_ref()?.picked?.cells)
+    }
+
+    /// The shade picked by a click on the drawing.
+    pub fn picked_shade(&self) -> Option<Shade> {
+        Some(self.state.as_ref()?.picked?.shade)
+    }
+
+    /// The cells lit on the drawing: those of the shade picked.
+    pub fn lit_cells(&self) -> &[(u32, u32)] {
+        self.state.as_ref().map_or(&[], |open| &open.lit)
+    }
+
+    /// Where the source picture shows on screen while Hold to compare is held; `None` while the
+    /// result shows.
+    pub fn comparing(&self) -> Option<Rect> {
+        self.state.as_ref()?.compared
     }
 
     /// How the result shown over the drawing was rendered.
@@ -361,7 +409,7 @@ impl Open {
                     colours,
                     added: 0,
                 });
-                self.reselect(ctx, editor);
+                self.show_selection(ctx, editor);
                 // Received after the frame was drawn: the next one shows it.
                 ctx.request_repaint();
                 false
@@ -401,6 +449,17 @@ impl Open {
             return;
         };
         shown.selection = select(&shown.ranked, &self.tuning.recipe.choices());
+        self.show_selection(ctx, editor);
+    }
+
+    /// Shows on the drawing what the selection kept makes, and lights the cells of the shade
+    /// picked in it.
+    ///
+    /// WHY: apart from `reselect`, so that a new ranking is selected once, not twice.
+    fn show_selection(&mut self, ctx: &egui::Context, editor: &Editor) {
+        let Some(shown) = &mut self.shown else {
+            return;
+        };
         let doc = editor.session.doc();
         let made = converted(&[&shown.selection], &shown.colours, doc.palette.colors());
         shown.added = made.colors.len();
@@ -418,11 +477,51 @@ impl Open {
         {
             self.message = Some(message);
         }
-        self.picked = self.picked.map(|(shade, _)| {
-            let cells = shown.selection.cells_with(shade);
-            self.preview.highlight(ctx, &cells, doc.cols(), doc.rows());
-            (shade, cells.len())
-        });
+        if let Some(picked) = &mut self.picked {
+            self.lit = shown.selection.cells_with(picked.shade);
+            self.candidates = shade_candidates(&shown.ranked, &self.lit);
+            picked.cells = self.lit.len();
+            self.preview
+                .highlight(ctx, &self.lit, doc.cols(), doc.rows());
+        }
+    }
+
+    /// Does what a click in the shade column asked: a rule added at the end of the list (the
+    /// shade picked becomes what it was replaced by) or removed, selected again at once; a glyph
+    /// banned or favoured, or allowed again, which ranks again.
+    fn act(&mut self, ctx: &egui::Context, editor: &Editor, action: Action) {
+        let recipe = &mut self.tuning.recipe;
+        match action {
+            Action::Replace(rule) => {
+                recipe.rules = with_rule(&recipe.rules, rule);
+                if let Some(picked) = &mut self.picked {
+                    picked.shade = rule.to;
+                }
+                self.reselect(ctx, editor);
+            }
+            Action::Remove(place) => {
+                if place < recipe.rules.len() {
+                    recipe.rules.remove(place);
+                }
+                self.reselect(ctx, editor);
+            }
+            Action::Ban(glyph) => {
+                if recipe.glyphs.is_banned(glyph) {
+                    recipe.glyphs.allow(glyph);
+                } else {
+                    recipe.glyphs.ban(glyph);
+                }
+                self.ask_preview();
+            }
+            Action::Favour(glyph) => {
+                if recipe.glyphs.is_favourite(glyph) {
+                    recipe.glyphs.allow(glyph);
+                } else {
+                    recipe.glyphs.favour(glyph);
+                }
+                self.ask_preview();
+            }
+        }
     }
 
     /// The middle: the result over the drawing, which a click picks a shade of and the wheel
@@ -467,7 +566,39 @@ impl Open {
             };
             ground.paint(&painter, image);
         }
-        self.preview.paint(&painter, image);
+        self.compared = None;
+        if self.comparing {
+            self.compared = self.paint_source(&painter, image, editor);
+        } else {
+            self.preview.paint(&painter, image);
+        }
+    }
+
+    /// Paints the frame shown of the source picture where it lies over the drawing at `image`,
+    /// as the reference is painted. Returns where it lies on screen.
+    fn paint_source(
+        &mut self,
+        painter: &egui::Painter,
+        image: Rect,
+        editor: &Editor,
+    ) -> Option<Rect> {
+        let area = self.picture.area?;
+        let frame = self.tuning.frame;
+        if self.source.as_ref().is_none_or(|(at, _)| *at != frame) {
+            let source = self.picture.frames.get(frame)?;
+            let picture = asciitect_core::Picture::new(
+                source.width,
+                source.height,
+                source.rgba.clone(),
+                Arc::from(Vec::new()),
+            )
+            .ok()?;
+            self.source = Some((frame, picture));
+        }
+        let (_, picture) = self.source.as_ref()?;
+        let rect = (area.x, area.y, area.width, area.height);
+        self.preview
+            .paint_source(painter, picture, rect, image, editor)
     }
 
     /// Picks the shade of cell (`x`, `y`) of the result, and lights up every cell drawn with it.
@@ -481,10 +612,15 @@ impl Open {
         let Some(shade) = shown.selection.shade(x, y) else {
             return;
         };
-        let cells = shown.selection.cells_with(shade);
+        self.lit = shown.selection.cells_with(shade);
         let doc = editor.session.doc();
-        self.preview.highlight(ctx, &cells, doc.cols(), doc.rows());
-        self.picked = Some((shade, cells.len()));
+        self.preview
+            .highlight(ctx, &self.lit, doc.cols(), doc.rows());
+        self.candidates = shade_candidates(&shown.ranked, &self.lit);
+        self.picked = Some(Picked {
+            shade,
+            cells: self.lit.len(),
+        });
     }
 
     /// The left column: the title and what went wrong, then the settings of `doc`'s
@@ -524,18 +660,20 @@ impl Open {
         }
     }
 
-    /// The right column: the shade picked, then at the bottom what the result is, how far the
-    /// engine is, Cancel and Apply. Returns the button pressed.
-    fn shade_column(&mut self, ui: &mut Ui) -> Option<Asked> {
+    /// The right column: the shade picked, its replacements and the rules, then at the bottom
+    /// Hold to compare, the click help, what the result is, how far the engine is, Cancel and
+    /// Apply. Returns the button pressed and what the shade column asked.
+    fn shade_column(&mut self, ui: &mut Ui, doc: &Document) -> (Option<Asked>, Option<Action>) {
         let mut asked = None;
         let applying = self.computer.as_ref().is_some_and(Computer::is_applying);
         let can_apply = self.computer.is_some() && !applying;
+        let name = self.preview.layer_name();
         let result = self.shown.as_ref().map_or_else(String::new, |shown| {
-            format!(
-                "Result: a new layer “{}”, {} colours added to the palette",
-                self.picture.layer, shown.added
-            )
+            result_line(name, &shown.added.to_string())
         });
+        // Longer than the line ever gets (the whole name, the most colours): its zone keeps its
+        // height before the first result too.
+        let result_template = result_line(&self.picture.layer, &u16::MAX.to_string());
         let progress = self
             .computer
             .as_ref()
@@ -543,9 +681,11 @@ impl Open {
             .map_or_else(String::new, |progress| {
                 format!("Converting… {} / {}", progress.done, progress.total)
             });
-        let share = self.picked.map_or_else(String::new, |(_, cells)| {
-            format!("{cells} cells share this shade")
+        let share = self.picked.map_or_else(String::new, |picked| {
+            format!("{} cells share this shade", picked.cells)
         });
+        let mut action = None;
+        let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Cancel").clicked() {
@@ -558,26 +698,54 @@ impl Open {
                     asked = Some(Asked::Apply);
                 }
             });
-            // Each line keeps its place, empty or not.
-            for line in [result, progress, share, CLICK_HELP.to_owned()] {
-                line_of(ui, &line);
+            // Each zone keeps its place and its height, empty or not.
+            text_zone(ui, &result, &result_template);
+            let most = u32::MAX.to_string();
+            text_zone(ui, &progress, &format!("Converting… {most} / {most}"));
+            text_zone(ui, &share, &format!("{most} cells share this shade"));
+            text_zone(ui, CLICK_HELP, CLICK_HELP);
+            let compare = ui.add_enabled(can_compare, egui::Button::new(shade_panel::COMPARE));
+            let held = compare.is_pointer_button_down_on();
+            if held != self.comparing {
+                self.comparing = held;
+                // The middle was painted before this column: the next frame shows the change.
+                ui.ctx().request_repaint();
             }
             ui.separator();
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("workshop-shade")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        action = self.shade_panel(ui, doc);
+                    });
+            });
         });
-        asked
+        (asked, action)
     }
+
+    /// The shade picked, its replacements and the rules.
+    fn shade_panel(&mut self, ui: &mut Ui, doc: &Document) -> Option<Action> {
+        let shown = self.shown.as_ref();
+        let seen = Seen {
+            font: &doc.font,
+            picked: self.picked,
+            candidates: &self.candidates,
+            colours: shown.map(|shown| &*shown.colours),
+            rules: &self.tuning.recipe.rules,
+            rule_cells: shown.map_or(&[], |shown| shown.selection.rule_cells()),
+            glyphs: &self.tuning.recipe.glyphs,
+        };
+        self.shades.show(ui, &seen)
+    }
+}
+
+/// What the result line says of a layer named `name` adding `added` colours.
+fn result_line(name: &str, added: &str) -> String {
+    format!("Result: a new layer “{name}”, {added} colours added to the palette")
 }
 
 /// The height of a line of text, in points.
 fn row(ui: &Ui) -> f32 {
     ui.text_style_height(&egui::TextStyle::Body)
-}
-
-/// A line of `text`, cut short rather than wrapped, one line high even when empty.
-fn line_of(ui: &mut Ui, text: &str) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, row(ui)), egui::Sense::hover());
-    if !text.is_empty() {
-        ui.put(rect, Label::new(text).truncate());
-    }
 }

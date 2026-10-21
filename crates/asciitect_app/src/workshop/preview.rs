@@ -1,5 +1,6 @@
 //! ROLE: What the workshop shows over the canvas: the drawing as Apply would make it, rendered
-//! by the canvas's own functions, and the cells of the picked shade lit up.
+//! by the canvas's own functions, and the cells of the picked shade lit up; or, while Hold to
+//! compare is held, the source picture where it lies, painted as the reference is.
 //! INVARIANTS: Nothing enters the session: the drawing shown is `Document::with_new_layer` of
 //! the drawing, rendered for the frame shown with `frame::display` and `frame::update_for`, so a
 //! texture never exceeds the largest the graphics card takes (a large drawing is shown reduced,
@@ -14,6 +15,7 @@ use eframe::egui::{
 
 use crate::canvas::{CANVAS_TEXTURE, color_image};
 use crate::frame::{self, Display, Update};
+use crate::reference::ReferenceTexture;
 
 /// The light laid over the cells of the picked shade.
 const HIGHLIGHT: Color32 = Color32::from_rgba_premultiplied(60, 90, 140, 110);
@@ -33,6 +35,10 @@ pub struct Preview {
     drawing: Option<(TextureHandle, Display, Image)>,
     /// The cells of the picked shade, one pixel a cell.
     highlight: Option<TextureHandle>,
+    /// The name the layer takes in the drawing shown: the drawing's own cut of it.
+    layer_name: String,
+    /// The source picture, as Hold to compare shows it: painted as the reference is.
+    source: ReferenceTexture,
 }
 
 impl Preview {
@@ -66,7 +72,15 @@ impl Preview {
             None => ctx.load_texture("workshop-preview", pixels, CANVAS_TEXTURE),
         };
         self.drawing = Some((texture, display, image));
+        if let Some(layer) = previewed.layers().last() {
+            self.layer_name.clone_from(&layer.name);
+        }
         Ok(())
+    }
+
+    /// The name the layer takes in the drawing shown; empty before one is shown.
+    pub fn layer_name(&self) -> &str {
+        &self.layer_name
     }
 
     /// Lights up `cells` of a drawing of `cols` by `rows` cells; none puts the light out.
@@ -94,6 +108,24 @@ impl Preview {
         if let Some(texture) = &self.highlight {
             painter.image(texture.id(), image, uv, Color32::WHITE);
         }
+    }
+
+    /// Paints `picture`, the source of the conversion, where it lies over the drawing at
+    /// `image`, in place of the result: what Hold to compare shows. Returns where it lies on
+    /// screen; `None` when it lies beside the drawing.
+    pub fn paint_source(
+        &mut self,
+        painter: &Painter,
+        picture: &asciitect_core::Picture,
+        rect: (i32, i32, u32, u32),
+        image: Rect,
+        editor: &crate::editor::Editor,
+    ) -> Option<Rect> {
+        let shown = self
+            .source
+            .picture_shown(painter.ctx(), picture, rect, image, editor)?;
+        shown.paint(painter, image);
+        Some(shown.rect())
     }
 
     /// How the drawing shown was rendered: its size and its reduction.

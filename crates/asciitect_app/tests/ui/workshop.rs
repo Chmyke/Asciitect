@@ -8,7 +8,7 @@ use asciitect_app::editor::Editor;
 use asciitect_app::frame::{self, Display, Update};
 use asciitect_app::view::View;
 use asciitect_app::work::Pilot;
-use asciitect_app::workshop::Tuning;
+use asciitect_app::workshop::{Tuning, WorkshopSource};
 use asciitect_convert::{ColourSource, Effort, Locks, Method, Rule, Settings, Shade, most_cells};
 use asciitect_core::{CellShape, Dirty, Document, Font, GlyphId, Reference};
 use asciitect_render::Image;
@@ -910,6 +910,544 @@ fn no_label_of_the_settings_column_is_cut() {
                 rect.width() + 0.5 >= width,
                 "{text:?} cut at {} of {width} points ({size:?})",
                 rect.width()
+            );
+        }
+    }
+}
+
+// ----- the shade column -----
+
+/// 16 by 8 cells of the built-in font holding a picture with texture in every cell: strokes
+/// of light on dark, so that the cells keep glyphs among their candidates (a smooth picture
+/// draws flats).
+fn textured() -> Document {
+    let doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
+    let (width, height) = (16 * doc.font.cell_w(), 8 * doc.font.cell_h());
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    let mut seed: u32 = 12345;
+    for y in 0..height {
+        for x in 0..width {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let stroke = (x + y / 2) % 5 < 2 || (seed >> 16).is_multiple_of(7);
+            let hue = (x * 255 / width) as u8;
+            let [r, g, b] = if stroke {
+                [255 - hue / 2, 200, hue]
+            } else {
+                [hue / 4, 20, 60 - hue / 8]
+            };
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    let picture = asciitect_io::picture_from_rgba(width, height, rgba).unwrap();
+    let reference = Reference::fitted(picture, width, height);
+    doc.with_reference(Some(reference)).unwrap()
+}
+
+/// The shade picked by a click on the drawing, if any.
+fn picked(window: &Window) -> Option<Shade> {
+    window.state().panels.workshop.picked_shade()
+}
+
+/// Clicks cell (`x`, `y`) of the drawing, which picks its shade.
+fn pick_cell(window: &mut Window, x: i32, y: i32) -> Option<Shade> {
+    let at = cell_center(window, x, y);
+    send(
+        window,
+        [
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+            button(at, PointerButton::Primary, false),
+        ],
+    );
+    picked(window)
+}
+
+/// Picks the shade of the first cell drawn with a glyph, from the middle of the drawing.
+fn pick_a_glyph(window: &mut Window) -> (Shade, (i32, i32)) {
+    for (x, y) in [(8, 4), (3, 2), (12, 5), (5, 6), (1, 1), (14, 1), (10, 7)] {
+        if let Some(shade) = pick_cell(window, x, y)
+            && shade.glyph.is_some()
+        {
+            return (shade, (x, y));
+        }
+    }
+    panic!("no cell drawn with a glyph");
+}
+
+/// The labels of the buttons whose label ends with `end`, top to bottom.
+fn buttons_ending(window: &Window, end: &str) -> Vec<String> {
+    window
+        .query_all_by_role(Role::Button)
+        .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label.ends_with(end))
+        .collect()
+}
+
+/// The glyph a tile named `Glyph {c} · …` stands for.
+fn tile_glyph(window: &Window, label: &str) -> GlyphId {
+    let ch = label
+        .strip_prefix("Glyph ")
+        .and_then(|rest| rest.chars().next())
+        .expect("a tile of a glyph");
+    glyph_id(window, ch)
+}
+
+/// The glyphs of the tiles that replace the shade, in their order.
+fn tile_glyphs(window: &Window) -> Vec<GlyphId> {
+    buttons_ending(window, " · replace")
+        .iter()
+        .map(|label| tile_glyph(window, label))
+        .collect()
+}
+
+/// The first button of a nearby colour whose label starts with `start`, the current left out.
+fn nearby(window: &Window, start: &str) -> String {
+    buttons_ending(window, "")
+        .into_iter()
+        .find(|label| label.starts_with(start) && !label.ends_with("current"))
+        .unwrap_or_else(|| panic!("a nearby colour {start}"))
+}
+
+fn rules(window: &Window) -> Vec<Rule> {
+    tuning(window).recipe.rules
+}
+
+fn preview_pixels(window: &Window) -> Image {
+    preview(window).expect("a preview").1
+}
+
+fn shade_cells(window: &Window) -> usize {
+    window
+        .state()
+        .panels
+        .workshop
+        .shade_cells()
+        .expect("a shade is picked")
+}
+
+/// The pixels of cell (`x`, `y`) of `image`, the picture of a drawing of `cols` by `rows`.
+fn cell_pixels(image: &Image, cols: u32, rows: u32, x: u32, y: u32) -> Vec<u8> {
+    let (w, h) = (image.width / cols, image.height / rows);
+    let mut pixels = Vec::new();
+    for row in y * h..(y + 1) * h {
+        let start = ((row * image.width + x * w) * 4) as usize;
+        pixels.extend_from_slice(&image.rgba[start..start + (w * 4) as usize]);
+    }
+    pixels
+}
+
+/// Replaces the picked shade by the first glyph tile.
+fn replace_by_the_first_tile(window: &mut Window) {
+    let label = buttons_ending(window, " · replace")[0].clone();
+    press(window, &label);
+}
+
+#[test]
+fn picking_a_cell_shows_its_shade_and_lights_every_cell_that_shares_it() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    assert!(
+        is_disabled(&window, Role::Button, "Ban glyph"),
+        "nothing to ban before a shade is picked"
+    );
+    let (shade, (x, y)) = pick_a_glyph(&mut window);
+    let lit = window.state().panels.workshop.lit_cells().to_vec();
+    let n = shade_cells(&window);
+    assert_eq!(lit.len(), n, "every cell of the shade is lit");
+    assert!(
+        lit.contains(&(x as u32, y as u32)),
+        "the cell clicked is lit"
+    );
+    let image = preview_pixels(&window);
+    let clicked = cell_pixels(&image, 16, 8, x as u32, y as u32);
+    for &(cx, cy) in &lit {
+        assert!(
+            cell_pixels(&image, 16, 8, cx, cy) == clicked,
+            "({cx}, {cy}) shows the same shade"
+        );
+    }
+    let ch = window
+        .state()
+        .editor
+        .session
+        .doc()
+        .font
+        .get(shade.glyph.unwrap())
+        .unwrap()
+        .ch()
+        .unwrap();
+    let labels: Vec<String> = window
+        .query_all_by_role(Role::Label)
+        .filter_map(|node| node.accesskit_node().value())
+        .collect();
+    let on = format!("“{ch}” on #");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with(&on) && label.chars().count() == on.chars().count() + 6),
+        "{labels:?}"
+    );
+    let count = format!(" · {n} cells");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.starts_with("ink #") && label.ends_with(&count)),
+        "{labels:?}"
+    );
+    for text in [
+        "SELECTED SHADE",
+        "GLYPH · BEST MATCHES FIRST",
+        "FOREGROUND · NEARBY COLOURS",
+        "BACKGROUND · NEARBY COLOURS",
+        "REPLACEMENTS",
+        "Each one undoes on its own. They stay valid when sliders move.",
+    ] {
+        window.get_by_label(text);
+    }
+    assert_eq!(
+        buttons_ending(&window, " · current")[0],
+        format!("Glyph {ch} · current"),
+        "the glyph of the shade comes first"
+    );
+    assert!(
+        !tile_glyphs(&window).is_empty(),
+        "other glyphs to replace it"
+    );
+    assert!(!is_disabled(&window, Role::Button, "Ban glyph"));
+}
+
+#[test]
+fn a_glyph_tile_replaces_the_shade_everywhere_as_a_rule_with_its_count() {
+    let mut window = window_with(textured());
+    let before = doc(&window);
+    open_workshop(&mut window);
+    let (shade, _) = pick_a_glyph(&mut window);
+    let n = shade_cells(&window);
+    let image = preview_pixels(&window);
+    let glyph = tile_glyphs(&window)[0];
+    replace_by_the_first_tile(&mut window);
+    let to = Shade {
+        glyph: Some(glyph),
+        ..shade
+    };
+    assert_eq!(rules(&window), [Rule { from: shade, to }]);
+    window.get_by_label(&format!("{n} cells"));
+    assert_eq!(
+        picked(&window),
+        Some(to),
+        "the shade picked is what it became"
+    );
+    assert!(shade_cells(&window) >= n);
+    assert!(
+        preview_pixels(&window) != image,
+        "the drawing shows the change"
+    );
+    assert!(doc(&window) == before, "nothing enters the drawing");
+    assert!(!can_undo(&window));
+}
+
+#[test]
+fn a_nearby_colour_replaces_the_foreground_or_the_background() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let (shade, _) = pick_a_glyph(&mut window);
+    let ink = nearby(&window, "Ink #");
+    press(&mut window, &ink);
+    let first = rules(&window);
+    assert_eq!(first.len(), 1);
+    let to = first[0].to;
+    assert_eq!(first[0].from, shade);
+    assert_eq!((to.glyph, to.bg), (shade.glyph, shade.bg), "the ink alone");
+    assert_ne!(to.fg, shade.fg);
+    assert_eq!(picked(&window), Some(to));
+
+    let ground = nearby(&window, "Background #");
+    press(&mut window, &ground);
+    let both = rules(&window);
+    assert_eq!(both.len(), 2, "added at the end");
+    assert_eq!(both[0], first[0]);
+    assert_eq!(both[1].from, to);
+    assert_eq!(
+        (both[1].to.glyph, both[1].to.fg),
+        (to.glyph, to.fg),
+        "the background alone"
+    );
+    assert_ne!(both[1].to.bg, to.bg);
+}
+
+#[test]
+fn a_rule_cross_removes_it_and_gives_the_cells_back() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    pick_a_glyph(&mut window);
+    let image = preview_pixels(&window);
+    replace_by_the_first_tile(&mut window);
+    assert_eq!(rules(&window).len(), 1);
+    assert!(preview_pixels(&window) != image);
+    press(&mut window, "Remove rule 1");
+    assert!(rules(&window).is_empty());
+    assert!(
+        preview_pixels(&window) == image,
+        "the cells are as they were"
+    );
+    assert!(window.query_by_label("Remove rule 1").is_none());
+}
+
+#[test]
+fn rules_stay_when_a_slider_moves() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    pick_a_glyph(&mut window);
+    replace_by_the_first_tile(&mut window);
+    let made = rules(&window);
+    click_slider(&mut window, "Brightness", 0.7);
+    assert_eq!(
+        shown_settings(&window),
+        Some(settings(&window)),
+        "computed again"
+    );
+    assert_eq!(rules(&window), made, "the rule stays");
+    window.get_by_role_and_label(Role::Button, "Remove rule 1");
+}
+
+#[test]
+fn a_rule_beyond_the_colour_count_counts_zero_cells() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let (shade, _) = pick_a_glyph(&mut window);
+    let n = shade_cells(&window);
+    let image = preview_pixels(&window);
+    // From image, 16 colours: places 16 and above name no colour.
+    let beyond = Shade { bg: 900, ..shade };
+    window.state_mut().panels.workshop.set_rules(vec![
+        Rule {
+            from: shade,
+            to: beyond,
+        },
+        Rule {
+            from: Shade::flat(700),
+            to: Shade::flat(0),
+        },
+    ]);
+    window.run();
+    assert_eq!(
+        window.query_all_by_label("0 cells").count(),
+        2,
+        "each rule says it changes nothing"
+    );
+    assert!(preview_pixels(&window) == image, "nothing changed");
+    assert_eq!(shade_cells(&window), n);
+}
+
+#[test]
+fn ban_and_favourite_buttons_change_the_glyph_choices() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let (shade, _) = pick_a_glyph(&mut window);
+    let glyph = shade.glyph.unwrap();
+    press(&mut window, "Ban glyph");
+    assert!(tuning(&window).recipe.glyphs.is_banned(glyph));
+    assert_eq!(shown_settings(&window), Some(settings(&window)));
+    press(&mut window, "Ban glyph");
+    assert_eq!(
+        tuning(&window).recipe.glyphs,
+        Default::default(),
+        "allowed again"
+    );
+    press(&mut window, "Favourite glyph");
+    let glyphs = tuning(&window).recipe.glyphs;
+    assert!(glyphs.is_favourite(glyph) && !glyphs.is_banned(glyph));
+    press(&mut window, "Ban glyph");
+    let glyphs = tuning(&window).recipe.glyphs;
+    assert!(glyphs.is_banned(glyph) && !glyphs.is_favourite(glyph));
+}
+
+#[test]
+fn favourites_come_first_in_the_tiles() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    pick_a_glyph(&mut window);
+    let tiles = tile_glyphs(&window);
+    assert!(tiles.len() >= 2, "{tiles:?}");
+    let last = *tiles.last().unwrap();
+    let mut glyphs = tuning(&window).recipe.glyphs;
+    glyphs.favour(last);
+    window.state_mut().panels.workshop.set_glyphs(glyphs);
+    window.run();
+    assert_eq!(tile_glyphs(&window)[0], last, "the favourite comes first");
+}
+
+#[test]
+fn holding_compare_shows_the_image_and_releasing_shows_the_result() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let image = preview_pixels(&window);
+    assert_eq!(window.state().panels.workshop.comparing(), None);
+    let at = window
+        .get_by_role_and_label(Role::Button, "Hold to compare with the image")
+        .rect()
+        .center();
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(at),
+            button(at, PointerButton::Primary, true),
+        ],
+    );
+    let shown = window
+        .state()
+        .panels
+        .workshop
+        .comparing()
+        .expect("the image is shown while held");
+    // Where the reference lies, on screen.
+    let drawing = image_rect(&window);
+    let doc = doc(&window);
+    let (x, y, w, h) = doc.reference().unwrap().rect();
+    let scale = drawing.width() / (doc.cols() * doc.font.cell_w()) as f32;
+    let expected = Rect::from_min_size(
+        drawing.min + vec2(x as f32, y as f32) * scale,
+        vec2(w as f32, h as f32) * scale,
+    );
+    assert!(
+        (shown.min - expected.min).length() < 0.01 && (shown.max - expected.max).length() < 0.01,
+        "{shown:?} is {expected:?}"
+    );
+    send(&mut window, [button(at, PointerButton::Primary, false)]);
+    assert_eq!(
+        window.state().panels.workshop.comparing(),
+        None,
+        "the result again"
+    );
+    assert!(preview_pixels(&window) == image, "the result is unchanged");
+}
+
+/// The rectangles of the buttons of the right column, sorted, the crosses of the rules left
+/// out, in hundredths of a point.
+fn right_buttons(window: &Window) -> Vec<(i32, i32, i32, i32)> {
+    let right = window
+        .state()
+        .editor
+        .overlay_left
+        .expect("the right column");
+    let mut rects: Vec<(i32, i32, i32, i32)> = window
+        .query_all_by_role(Role::Button)
+        .filter(|node| {
+            node.rect().left() >= right
+                && !node
+                    .accesskit_node()
+                    .label()
+                    .is_some_and(|label| label.starts_with("Remove rule"))
+        })
+        .map(|node| {
+            let rect = node.rect();
+            (
+                (rect.left() * 100.0).round() as i32,
+                (rect.top() * 100.0).round() as i32,
+                (rect.width() * 100.0).round() as i32,
+                (rect.height() * 100.0).round() as i32,
+            )
+        })
+        .collect();
+    rects.sort_unstable();
+    rects
+}
+
+#[test]
+fn the_shade_column_stays_in_place_whatever_is_picked_or_replaced() {
+    let mut window = window_with(textured());
+    open_workshop(&mut window);
+    let before = right_buttons(&window);
+    assert!(before.len() > 20, "{before:?}");
+    pick_a_glyph(&mut window);
+    assert_eq!(right_buttons(&window), before, "after a shade is picked");
+    replace_by_the_first_tile(&mut window);
+    assert_eq!(right_buttons(&window), before, "after a rule is added");
+    let ink = nearby(&window, "Ink #");
+    press(&mut window, &ink);
+    assert_eq!(rules(&window).len(), 2);
+    assert_eq!(right_buttons(&window), before, "after a second rule");
+    press(&mut window, "Remove rule 1");
+    assert_eq!(right_buttons(&window), before, "after a rule is removed");
+    press(&mut window, "Ban glyph");
+    assert_eq!(right_buttons(&window), before, "after a ban");
+}
+
+#[test]
+fn no_label_of_the_shade_column_is_cut() {
+    // A file name longer than a layer's: the layer takes its first 64 characters.
+    let name = format!("{}.png", "Wide name of a picture ".repeat(4));
+    let layer: String = name.trim_end_matches(".png").chars().take(64).collect();
+    for size in [vec2(1240.0, 820.0), vec2(880.0, 820.0)] {
+        let mut app = App::new();
+        app.editor = Editor::new(textured());
+        let mut window = window_sized(app, size);
+        let before = added_labels(&window, &[]);
+        let picture = textured().reference().unwrap().picture.clone();
+        let app = window.state_mut();
+        app.panels.workshop.open(
+            &mut app.editor,
+            WorkshopSource::File {
+                name: name.clone(),
+                frames: vec![asciitect_io::AnimationFrame {
+                    width: picture.width(),
+                    height: picture.height(),
+                    rgba: picture.rgba().clone(),
+                    duration_ms: 100,
+                }],
+            },
+            &Default::default(),
+        );
+        window.run();
+        pick_a_glyph(&mut window);
+        replace_by_the_first_tile(&mut window);
+        let right = window
+            .state()
+            .editor
+            .overlay_left
+            .expect("the right column");
+        let labels: Vec<(String, Rect)> = added_labels(&window, &before)
+            .into_iter()
+            .filter(|(_, rect)| rect.left() >= right)
+            .collect();
+        let result = &labels
+            .iter()
+            .find(|(text, _)| text.starts_with("Result: a new layer “"))
+            .expect("the result line")
+            .0;
+        assert!(
+            result.starts_with(&format!("Result: a new layer “{layer}”, "))
+                && result.ends_with(" colours added to the palette"),
+            "{result:?}"
+        );
+        for text in [
+            "SELECTED SHADE",
+            "REPLACEMENTS",
+            "Click a cell to replace every cell of the same shade",
+            "Each one undoes on its own. They stay valid when sliders move.",
+        ] {
+            assert!(
+                labels.iter().any(|(label, _)| label == text),
+                "{text} in {labels:?}"
+            );
+        }
+        for (text, rect) in labels {
+            // A heading has no lower case letter and is small; every other label is body text.
+            let style = if text.chars().any(char::is_lowercase) {
+                egui::TextStyle::Body
+            } else {
+                egui::TextStyle::Small
+            };
+            let font = window.ctx.global_style().text_styles[&style].clone();
+            let height = window.ctx.fonts_mut(|fonts| {
+                fonts
+                    .layout(text.clone(), font, egui::Color32::WHITE, rect.width() + 0.5)
+                    .size()
+                    .y
+            });
+            assert!(
+                rect.height() + 0.5 >= height,
+                "{text:?} cut: {height} points of text in {rect:?} ({size:?})"
             );
         }
     }
