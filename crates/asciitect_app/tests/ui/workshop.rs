@@ -921,8 +921,13 @@ fn no_label_of_the_settings_column_is_cut() {
 /// of light on dark, so that the cells keep glyphs among their candidates (a smooth picture
 /// draws flats).
 fn textured() -> Document {
-    let doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
-    let (width, height) = (16 * doc.font.cell_w(), 8 * doc.font.cell_h());
+    textured_of(16, 8)
+}
+
+/// `cols` by `rows` cells holding the textured picture.
+fn textured_of(cols: u32, rows: u32) -> Document {
+    let doc = Document::new(cols, rows, asciitect_io::default_font()).unwrap();
+    let (width, height) = (cols * doc.font.cell_w(), rows * doc.font.cell_h());
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     let mut seed: u32 = 12345;
     for y in 0..height {
@@ -1451,4 +1456,126 @@ fn no_label_of_the_shade_column_is_cut() {
             );
         }
     }
+}
+
+#[test]
+fn a_shade_of_a_smooth_picture_offers_eight_glyphs() {
+    // The gradient: its cells rank few glyphs, the nearest shapes fill the tiles.
+    let mut window = window_with(drawing());
+    open_workshop(&mut window);
+    let shade = pick_cell(&mut window, 3, 2).expect("a shade");
+    let replace = buttons_ending(&window, " · replace");
+    let current: Vec<String> = buttons_ending(&window, " · current")
+        .into_iter()
+        .filter(|label| label.starts_with("Glyph "))
+        .collect();
+    assert_eq!(replace.len() + current.len(), 8, "{current:?} {replace:?}");
+    assert_eq!(current.len(), usize::from(shade.glyph.is_some()));
+    let glyphs = tile_glyphs(&window);
+    assert!(
+        glyphs.iter().all(|&glyph| Some(glyph) != shade.glyph),
+        "the shade's own glyph is offered once"
+    );
+    let image = preview_pixels(&window);
+    let first = replace[0].clone();
+    press(&mut window, &first);
+    let made = rules(&window);
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].from, shade);
+    assert_eq!(made[0].to.glyph, Some(glyphs[0]));
+    assert!(
+        preview_pixels(&window) != image,
+        "the tile replaced the shade"
+    );
+}
+
+#[test]
+fn nothing_changes_the_conversion_while_it_applies() {
+    // An animation of several images: the preview ranks the first, Apply ranks the others too,
+    // one step a frame, over many frames.
+    let drawing = textured_of(64, 32);
+    let picture = drawing.reference().unwrap().picture.clone();
+    let mut window = window_with(drawing);
+    let frame = asciitect_io::AnimationFrame {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: picture.rgba().clone(),
+        duration_ms: 100,
+    };
+    let app = window.state_mut();
+    app.panels.workshop.open(
+        &mut app.editor,
+        WorkshopSource::File {
+            name: "strokes.gif".into(),
+            frames: vec![frame; 4],
+        },
+        &Default::default(),
+    );
+    window.run();
+    let shade = (0..32)
+        .flat_map(|y| (0..64).map(move |x| (x, y)))
+        .step_by(7)
+        .find_map(|(x, y)| pick_cell(&mut window, x, y).filter(|shade| shade.glyph.is_some()))
+        .expect("a cell drawn with a glyph");
+    let (shown, image) = preview(&window).expect("a preview");
+    let before = tuning(&window);
+    let tile = buttons_ending(&window, " · replace")[0].clone();
+    let ink = nearby(&window, "Ink #");
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    press_once(&mut window, "Apply");
+    // The frame of the click drew the columns before Apply was asked: the next one greys them.
+    window.step();
+    assert!(
+        window.state().panels.workshop.is_computing(),
+        "Apply is computing"
+    );
+    for (role, name) in [
+        (Role::Button, tile.as_str()),
+        (Role::Button, ink.as_str()),
+        (Role::Button, "Ban glyph"),
+        (Role::Button, "Favourite glyph"),
+        (Role::Slider, "Brightness"),
+        (Role::Button, "Shuffle"),
+    ] {
+        assert!(is_disabled(&window, role, name), "{name} is greyed");
+    }
+    for name in [tile.as_str(), ink.as_str(), "Ban glyph", "Shuffle"] {
+        press_once(&mut window, name);
+    }
+    let slider = on_slider(&window, "Brightness", 0.9);
+    let cell = cell_center(&window, 0, 0);
+    for at in [slider, cell] {
+        window.event(Event::PointerMoved(at));
+        window.step();
+        window.event(button(at, PointerButton::Primary, true));
+        window.step();
+        window.event(button(at, PointerButton::Primary, false));
+        window.step();
+    }
+    assert!(
+        window.state().panels.workshop.is_computing(),
+        "still applying: every attempt came while Apply ran"
+    );
+    assert_eq!(tuning(&window), before, "nothing was changed");
+    assert_eq!(picked(&window), Some(shade), "no shade was picked");
+    window
+        .state_mut()
+        .panels
+        .workshop
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    for _ in 0..200 {
+        if !window.state().panels.workshop.is_open {
+            break;
+        }
+        window.step();
+    }
+    assert!(!window.state().panels.workshop.is_open, "applied");
+    assert!(
+        rendered(&doc(&window), shown, 0) == image,
+        "the layer is what the preview showed when Apply was pressed"
+    );
 }

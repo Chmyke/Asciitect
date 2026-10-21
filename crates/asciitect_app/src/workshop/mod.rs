@@ -26,9 +26,9 @@ use std::sync::Arc;
 
 use asciitect_convert::{
     Candidate, Colours, Effort, Frames, GlyphChoices, Locks, Ranked, Recipe, Rule, Selection,
-    Settings, Shade, applied_layer, converted, new_layer, select, with_rule,
+    Settings, Shade, applied_layer, converted, nearest_shapes, new_layer, select, with_rule,
 };
-use asciitect_core::Document;
+use asciitect_core::{Document, GlyphId};
 use asciitect_render::Image;
 use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Rect, Ui, Vec2};
 
@@ -103,6 +103,8 @@ struct Open {
     lit: Vec<(u32, u32)>,
     /// What draws the cells of the shade picked, best first: the glyphs that may replace it.
     candidates: Vec<Candidate>,
+    /// The permitted glyphs that look most like the shade's own: they fill the tiles.
+    similar: Vec<GlyphId>,
     /// What went wrong, said in the settings column.
     message: Option<String>,
     /// The view the editor had: it comes back when the workshop closes.
@@ -177,6 +179,7 @@ impl Workshop {
             picked: None,
             lit: Vec::new(),
             candidates: Vec::new(),
+            similar: Vec::new(),
             message,
             view: editor.view,
             ground: crate::reference::ReferenceTexture::default(),
@@ -382,6 +385,11 @@ impl Open {
         }
     }
 
+    /// Whether Apply was asked and has not landed: both columns are then still.
+    fn is_applying(&self) -> bool {
+        self.computer.as_ref().is_some_and(Computer::is_applying)
+    }
+
     /// Asks the engine for the layer of the tuning as it is now.
     fn apply(&mut self) {
         if let Some(computer) = &mut self.computer {
@@ -477,19 +485,17 @@ impl Open {
         {
             self.message = Some(message);
         }
-        if let Some(picked) = &mut self.picked {
-            self.lit = shown.selection.cells_with(picked.shade);
-            self.candidates = shade_candidates(&shown.ranked, &self.lit);
-            picked.cells = self.lit.len();
-            self.preview
-                .highlight(ctx, &self.lit, doc.cols(), doc.rows());
-        }
+        self.light_shade(ctx, doc);
     }
 
     /// Does what a click in the shade column asked: a rule added at the end of the list (the
     /// shade picked becomes what it was replaced by) or removed, selected again at once; a glyph
     /// banned or favoured, or allowed again, which ranks again.
     fn act(&mut self, ctx: &egui::Context, editor: &Editor, action: Action) {
+        // Apply took the tuning as it was: a change now would not reach the layer.
+        if self.is_applying() {
+            return;
+        }
         let recipe = &mut self.tuning.recipe;
         match action {
             Action::Replace(rule) => {
@@ -548,8 +554,10 @@ impl Open {
         let click = response
             .interact_pointer_pos()
             .filter(|pos| image.contains(*pos));
+        // While Apply runs a click picks nothing: the shade column is still.
         if response.clicked()
             && !panning
+            && !self.is_applying()
             && let Some(pos) = click
         {
             let doc = editor.session.doc();
@@ -612,15 +620,29 @@ impl Open {
         let Some(shade) = shown.selection.shade(x, y) else {
             return;
         };
-        self.lit = shown.selection.cells_with(shade);
-        let doc = editor.session.doc();
+        self.picked = Some(Picked { shade, cells: 0 });
+        self.light_shade(ctx, editor.session.doc());
+    }
+
+    /// Lights the cells of the shade picked in the selection shown, and finds what may replace
+    /// it: the glyphs its cells ranked, and the permitted glyphs that look most like its own.
+    fn light_shade(&mut self, ctx: &egui::Context, doc: &Document) {
+        let (Some(shown), Some(picked)) = (&self.shown, &mut self.picked) else {
+            return;
+        };
+        self.lit = shown.selection.cells_with(picked.shade);
+        picked.cells = self.lit.len();
+        self.candidates = shade_candidates(&shown.ranked, &self.lit);
+        let glyphs = &self.tuning.recipe.glyphs;
+        self.similar = nearest_shapes(
+            &doc.font,
+            doc.cell_shape(),
+            picked.shade.glyph,
+            shade_panel::TILES,
+            |glyph| !glyphs.is_banned(glyph),
+        );
         self.preview
             .highlight(ctx, &self.lit, doc.cols(), doc.rows());
-        self.candidates = shade_candidates(&shown.ranked, &self.lit);
-        self.picked = Some(Picked {
-            shade,
-            cells: self.lit.len(),
-        });
     }
 
     /// The left column: the title and what went wrong, then the settings of `doc`'s
@@ -647,9 +669,16 @@ impl Open {
         }
         ui.separator();
         let colours = self.tuning.recipe.settings.colours;
-        let edited = egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| self.panel.show(ui, doc, &mut self.tuning))
+        // Greyed while Apply runs: Apply took the tuning as it was, and a change now would not
+        // reach the layer.
+        let still = self.is_applying();
+        let edited = ui
+            .add_enabled_ui(!still, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.panel.show(ui, doc, &mut self.tuning))
+                    .inner
+            })
             .inner;
         if self.tuning.recipe.settings.colours != colours {
             self.tuning.recipe.rules.clear();
@@ -665,7 +694,7 @@ impl Open {
     /// Apply. Returns the button pressed and what the shade column asked.
     fn shade_column(&mut self, ui: &mut Ui, doc: &Document) -> (Option<Asked>, Option<Action>) {
         let mut asked = None;
-        let applying = self.computer.as_ref().is_some_and(Computer::is_applying);
+        let applying = self.is_applying();
         let can_apply = self.computer.is_some() && !applying;
         let name = self.preview.layer_name();
         let result = self.shown.as_ref().map_or_else(String::new, |shown| {
@@ -713,6 +742,10 @@ impl Open {
             }
             ui.separator();
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                // Greyed while Apply runs, as the settings are.
+                if applying {
+                    ui.disable();
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("workshop-shade")
                     .auto_shrink(false)
@@ -731,6 +764,7 @@ impl Open {
             font: &doc.font,
             picked: self.picked,
             candidates: &self.candidates,
+            similar: &self.similar,
             colours: shown.map(|shown| &*shown.colours),
             rules: &self.tuning.recipe.rules,
             rule_cells: shown.map_or(&[], |shown| shown.selection.rule_cells()),

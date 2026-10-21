@@ -185,6 +185,54 @@ impl GlyphTable {
     }
 }
 
+/// At most `count` glyphs of `font` that look most like glyph `of` in cells of `shape`, the
+/// nearest first: those whose masks differ from its mask in the fewest pixels, a tie going to
+/// the one placed first in the font. `None` stands for the flat, whose mask is empty. Only the
+/// glyphs `permitted` says yes to are taken; never `of` itself, nor a glyph that draws the very
+/// cell `of` draws, and of several glyphs that draw one cell only the first in the font.
+///
+/// WHY: what the quick replacement offers besides the ranking (spec 5.4, "les 8 glyphes les
+/// plus ressemblants"): the ranking of a smooth area keeps few glyphs, since a glyph whose best
+/// colours are one colour draws a flat. Read on the masks at the drawing's pitch, as the cells
+/// show them, and only through integers, so the answer is the same everywhere.
+pub fn nearest_shapes(
+    font: &Font,
+    shape: CellShape,
+    of: Option<GlyphId>,
+    count: usize,
+    permitted: impl Fn(GlyphId) -> bool,
+) -> Vec<GlyphId> {
+    let table = GlyphTable::new(font, shape);
+    let infos = table.infos();
+    let (cell_w, cell_h) = table.cell_size();
+    let target: Vec<u64> = match of.and_then(|id| infos.iter().position(|info| info.id == id)) {
+        Some(at) => table.bits(at).to_vec(),
+        None => vec![0; (cell_w as usize * cell_h as usize).div_ceil(64)],
+    };
+    let places = table.distinct((0..infos.len()).filter(|&index| {
+        let id = infos[index].id;
+        Some(id) != of && permitted(id) && table.bits(index) != target.as_slice()
+    }));
+    let mut scored: Vec<(u32, usize)> = places
+        .into_iter()
+        .map(|index| {
+            let differ = table
+                .bits(index)
+                .iter()
+                .zip(&target)
+                .map(|(a, b)| (a ^ b).count_ones())
+                .sum();
+            (differ, index)
+        })
+        .collect();
+    scored.sort_unstable();
+    scored
+        .into_iter()
+        .take(count)
+        .map(|(_, index)| infos[index].id)
+        .collect()
+}
+
 /// The quarter of a cell of `cell_w` by `cell_h` that pixel (`x`, `y`) is in, in the order
 /// top left, top right, bottom left, bottom right.
 pub(crate) fn quarter_of(cell_w: u32, cell_h: u32, x: u32, y: u32) -> usize {
@@ -568,6 +616,62 @@ mod tests {
         );
         assert!(!none.has_blocks());
         assert!(!GlyphTable::new(&Font::new(2, 2).unwrap(), CellShape::Native).has_blocks());
+    }
+
+    #[test]
+    fn the_nearest_shapes_differ_in_the_fewest_pixels() {
+        // 4 by 4: a column, the column with one pixel more, the same column twice more under
+        // other characters, a diagonal, an empty glyph and a full one.
+        let column = shape(4, 4, |x, _| x == 1);
+        let mut thicker = column.clone();
+        thicker[0] = true;
+        let font = font(
+            4,
+            4,
+            vec![
+                (Some('|'), column.clone()),
+                (Some('a'), shape(4, 4, |x, y| x == y)),
+                (Some('l'), thicker),
+                (Some('I'), column.clone()),
+                (Some(' '), vec![false; 16]),
+                (Some('#'), vec![true; 16]),
+                (Some('!'), shape(4, 4, |x, y| x == 1 && y < 2)),
+            ],
+        );
+        let id = |ch: char| {
+            font.glyphs()
+                .iter()
+                .find(|glyph| glyph.ch() == Some(ch))
+                .unwrap()
+                .id()
+        };
+        let all = |_: GlyphId| true;
+        let near = nearest_shapes(&font, CellShape::Native, Some(id('|')), 10, all);
+        // 'l' differs by 1, '!' by 2, ' ' by 4, 'a' by 6, '#' by 12; 'I' draws the same cell.
+        assert_eq!(near, ['l', '!', ' ', 'a', '#'].map(id));
+        assert_eq!(
+            nearest_shapes(&font, CellShape::Native, Some(id('|')), 2, all),
+            ['l', '!'].map(id)
+        );
+        // A glyph not permitted is left out, and the next steps in.
+        let no_l = |glyph: GlyphId| glyph != id('l');
+        assert_eq!(
+            nearest_shapes(&font, CellShape::Native, Some(id('|')), 2, no_l),
+            ['!', ' '].map(id)
+        );
+        // The flat is the empty mask: the space draws it, the fewest lit pixels come next.
+        assert_eq!(
+            nearest_shapes(&font, CellShape::Native, None, 3, all),
+            ['!', '|', 'a'].map(id)
+        );
+        // A tie goes to the glyph placed first: '|' and 'I' are one cell, 'I' is never offered.
+        let from_bang = nearest_shapes(&font, CellShape::Native, Some(id('!')), 3, all);
+        assert_eq!(from_bang, ['|', ' ', 'l'].map(id));
+        // The same answer each time, at either pitch.
+        assert_eq!(
+            nearest_shapes(&font, CellShape::Square, Some(id('|')), 10, all),
+            near
+        );
     }
 
     #[test]

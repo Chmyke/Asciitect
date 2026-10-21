@@ -38,7 +38,7 @@ pub use engine::{
     ConvertError, Engine, Frames, Input, MAX_ENGINE_BYTES, MAX_PIXELS, Plan, STEP_UNITS, Stepped,
     most_cells,
 };
-pub use glyphs::{BLOCK_CHARS, GlyphInfo};
+pub use glyphs::{BLOCK_CHARS, GlyphInfo, nearest_shapes};
 pub use layer::{Recipe, applied_layer, convert_to_layer, drawing_input, new_layer};
 pub use output::{Converted, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};

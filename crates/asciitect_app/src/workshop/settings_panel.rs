@@ -162,7 +162,11 @@ impl SettingsPanel {
         if edit.clicked() {
             self.sheet.toggle();
         }
-        edited.changed |= self.sheet.show(&edit, &doc.font, recipe, density);
+        // The sheet is a popup, outside this column: a column made still (while Apply runs)
+        // does not show it.
+        if ui.is_enabled() {
+            edited.changed |= self.sheet.show(&edit, &doc.font, recipe, density);
+        }
         let settings = &mut recipe.settings;
 
         section(ui, "COLOURS", Some(&mut locks.colours));

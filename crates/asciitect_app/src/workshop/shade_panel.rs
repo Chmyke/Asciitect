@@ -25,7 +25,7 @@ pub const COMPARE: &str = "Hold to compare with the image";
 pub const RULES_NOTE: &str = "Each one undoes on its own. They stay valid when sliders move.";
 
 /// The glyph tiles: the glyph of the shade, then those that may replace it.
-const TILES: usize = 8;
+pub const TILES: usize = 8;
 /// Tiles in a row.
 const TILE_COLUMNS: usize = 4;
 /// Height of a glyph tile, in points.
@@ -76,6 +76,9 @@ pub struct Seen<'a> {
     pub picked: Option<Picked>,
     /// What draws the cells of the shade, best first (`shade_candidates`).
     pub candidates: &'a [Candidate],
+    /// The permitted glyphs that look most like the shade's, nearest first
+    /// (`asciitect_convert::nearest_shapes`): they fill the tiles the candidates leave.
+    pub similar: &'a [GlyphId],
     /// The colours the shades name places in; `None` before a result.
     pub colours: Option<&'a Colours>,
     pub rules: &'a [Rule],
@@ -141,8 +144,19 @@ impl ShadePanel {
     fn glyph_tiles(&mut self, ui: &mut Ui, seen: &Seen) -> Option<Action> {
         let shade = seen.picked.map(|picked| picked.shade);
         let tiles = shade.map_or_else(Vec::new, |shade| {
-            tile_glyphs(seen.candidates, shade.glyph, seen.glyphs)
+            let offered: Vec<GlyphId> = seen
+                .candidates
+                .iter()
+                .filter_map(|candidate| candidate.glyph)
+                .chain(seen.similar.iter().copied())
+                .collect();
+            tile_glyphs(&offered, shade.glyph, seen.glyphs)
         });
+        // The ink a glyph takes on a flat, which has none, when the ranking gave it none: the
+        // colour nearest the background, so that the glyph shows.
+        let other_ink = shade
+            .zip(seen.colours)
+            .and_then(|(shade, colours)| colours.nearest_to(shade.bg, 2).get(1).copied());
         let width = (ui.available_width() - GAP * (TILE_COLUMNS - 1) as f32) / TILE_COLUMNS as f32;
         let mut action = None;
         for row in 0..TILES / TILE_COLUMNS {
@@ -157,7 +171,9 @@ impl ShadePanel {
                         fg: if shade.glyph.is_some() {
                             shade.fg
                         } else {
-                            ink_of(seen.candidates, glyph).unwrap_or(shade.fg)
+                            ink_of(seen.candidates, glyph)
+                                .or(other_ink)
+                                .unwrap_or(shade.fg)
                         },
                         bg: shade.bg,
                     });
@@ -198,7 +214,7 @@ impl ShadePanel {
         shade: Option<Shade>,
         name: &str,
     ) -> Response {
-        let enabled = shade.is_some();
+        let enabled = shade.is_some() && ui.is_enabled();
         let sense = if enabled {
             Sense::click()
         } else {
@@ -312,7 +328,7 @@ impl ShadePanel {
         );
         let label = format!("Remove rule {}", place + 1);
         let response = ui.interact(cross, ui.id().with(("rule", place)), Sense::click());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
         let stroke_color = if response.hovered() {
             theme::TEXT
         } else {
@@ -328,7 +344,7 @@ impl ShadePanel {
             [inner.right_top(), inner.left_bottom()],
             (1.5, stroke_color),
         );
-        response.on_hover_text(label).clicked()
+        response.on_hover_text(label).clicked() && ui.is_enabled()
     }
 }
 
@@ -362,7 +378,7 @@ fn swatches(ui: &mut Ui, seen: &Seen, side: Side) -> Option<Action> {
         for at in 0..SWATCHES {
             let place = places.get(at).copied();
             let colour = place.and_then(|place| rgb(seen.colours, place));
-            let enabled = colour.is_some();
+            let enabled = colour.is_some() && ui.is_enabled();
             let sense = if enabled {
                 Sense::click()
             } else {
@@ -488,18 +504,18 @@ pub fn shade_candidates(ranked: &Ranked, cells: &[(u32, u32)]) -> Vec<Candidate>
 }
 
 /// The glyphs of the tiles: `current` first when the shade has a glyph, then the other glyphs
-/// of `candidates`, each once and none banned, the favourites first, else best first; at most
-/// `TILES` in all.
+/// `offered` (the ranking's, then the nearest shapes), each once and none banned, the
+/// favourites first, else in the order offered; at most `TILES` in all.
 pub fn tile_glyphs(
-    candidates: &[Candidate],
+    offered: &[GlyphId],
     current: Option<GlyphId>,
     choices: &GlyphChoices,
 ) -> Vec<GlyphId> {
     let mut tiles: Vec<GlyphId> = current.into_iter().collect();
     let others = || {
-        candidates
+        offered
             .iter()
-            .filter_map(|candidate| candidate.glyph)
+            .copied()
             .filter(|&glyph| !choices.is_banned(glyph))
     };
     let favourites = others().filter(|&glyph| choices.is_favourite(glyph));
@@ -577,37 +593,23 @@ fn color(rgb: Rgb) -> Color32 {
 mod tests {
     use super::*;
 
-    fn candidate(glyph: Option<u32>, fg: u16) -> Candidate {
-        Candidate {
-            glyph: glyph.map(GlyphId),
-            fg,
-            bg: 0,
-            cost: 0.0,
-        }
-    }
-
     #[test]
-    fn the_tiles_put_the_current_glyph_then_the_favourites_then_the_best() {
-        let candidates = [
-            candidate(Some(1), 0),
-            candidate(None, 0),
-            candidate(Some(2), 0),
-            candidate(Some(1), 3),
-            candidate(Some(3), 0),
-            candidate(Some(4), 0),
-        ];
+    fn the_tiles_put_the_current_glyph_then_the_favourites_then_the_rest_in_order() {
+        // The ranking's glyphs (1 twice), then the nearest shapes (3 again, 5).
+        let offered = [1, 2, 1, 3, 4, 3, 5].map(GlyphId);
         let mut choices = GlyphChoices::default();
         assert_eq!(
-            tile_glyphs(&candidates, Some(GlyphId(9)), &choices),
-            [9, 1, 2, 3, 4].map(GlyphId)
+            tile_glyphs(&offered, Some(GlyphId(9)), &choices),
+            [9, 1, 2, 3, 4, 5].map(GlyphId)
         );
-        choices.favour(GlyphId(4));
+        choices.favour(GlyphId(5));
         choices.ban(GlyphId(2));
         assert_eq!(
-            tile_glyphs(&candidates, Some(GlyphId(1)), &choices),
-            [1, 4, 3].map(GlyphId)
+            tile_glyphs(&offered, Some(GlyphId(1)), &choices),
+            [1, 5, 3, 4].map(GlyphId),
+            "the shade's own glyph once, a favourite first, a ban never"
         );
-        let many: Vec<Candidate> = (0..20).map(|g| candidate(Some(g), 0)).collect();
+        let many: Vec<GlyphId> = (0..20).map(GlyphId).collect();
         assert_eq!(
             tile_glyphs(&many, None, &GlyphChoices::default()).len(),
             TILES
