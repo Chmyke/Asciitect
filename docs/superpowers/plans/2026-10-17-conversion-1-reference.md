@@ -778,6 +778,9 @@ vite, et estimer la taille avant d'encoder.
 Branche `claude/charming-colden-0fd5c4`, partie de `e26ca01` : `8b3c153` (la sonde), `eb5ac3b`
 (`BoundedWriter` retiré), `21586a6` (l'encodage). Rien n'est poussé ni fusionné.
 
+**Verdict** : `verify.ps1` **PASS** sur `e7e959d`. Cargo : 1 391 tests passent (5 de plus), 4
+ignorés (les films). Banc Edge : `ALL CHECKS PASSED`.
+
 **Ce qui change** (`crates/asciitect_io/src/picture.rs`) :
 - le PNG rangé est d'abord compressé en `Compression::Fast` de `png` (fdeflate, environ 50 fois plus
   rapide), puis en `Balanced` (zlib niveau 6, comme avant) seulement si le rapide dépasse 16 Mio ;
