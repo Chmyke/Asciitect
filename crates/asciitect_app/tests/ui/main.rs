@@ -29,6 +29,7 @@ mod savepoints;
 mod selection;
 mod square_cells;
 mod startup;
+mod steady;
 mod text;
 mod text_export;
 mod theme;

@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use asciitect_io::{Recovery, read_project};
+use eframe::egui::os::OperatingSystem;
 
 use crate::editor::Editor;
 use worker::{Snapshot, Worker};
@@ -18,19 +19,35 @@ use worker::{Snapshot, Worker};
 /// Seconds between two backups of a changed document.
 pub const INTERVAL: f64 = 10.0;
 
-/// Where Asciitect keeps its own files: `%APPDATA%\Asciitect` on Windows,
-/// `~/Library/Application Support/Asciitect` on macOS, `~/.local/share/asciitect` elsewhere.
+/// Where Asciitect keeps its own files on this system (see `data_dir_for`).
 pub fn data_dir(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    if cfg!(windows) {
-        var("APPDATA").map(|dir| PathBuf::from(dir).join("Asciitect"))
-    } else if cfg!(target_os = "macos") {
-        let home = PathBuf::from(var("HOME")?);
-        Some(home.join("Library/Application Support/Asciitect"))
-    } else {
-        let data = var("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
-        Some(data.join("asciitect"))
+    data_dir_for(OperatingSystem::from_target_os(), var)
+}
+
+/// Where Asciitect keeps its own files on `os`: `%APPDATA%\Asciitect` on Windows,
+/// `~/Library/Application Support/Asciitect` on macOS, `$XDG_DATA_HOME/asciitect` or
+/// `~/.local/share/asciitect` elsewhere. `var` reads the environment, so that the rule of every
+/// system can be tried on any system.
+///
+/// Of the variables that hold a Unix path (`HOME`, `XDG_DATA_HOME`), a value that is empty or
+/// not absolute is ignored, as the XDG specification wants: a folder relative to wherever the
+/// program happens to start would scatter the user's files. An empty `APPDATA` is ignored too.
+pub fn data_dir_for(os: OperatingSystem, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let absolute = |name: &str| var(name).filter(|path| path.starts_with('/'));
+    match os {
+        OperatingSystem::Windows => var("APPDATA")
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| PathBuf::from(dir).join("Asciitect")),
+        OperatingSystem::Mac => {
+            let home = PathBuf::from(absolute("HOME")?);
+            Some(home.join("Library/Application Support/Asciitect"))
+        }
+        _ => {
+            let data = absolute("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
+                absolute("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })?;
+            Some(data.join("asciitect"))
+        }
     }
 }
 

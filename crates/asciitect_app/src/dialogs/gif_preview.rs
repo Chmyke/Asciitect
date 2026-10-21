@@ -58,14 +58,12 @@ impl GifPreview {
         let mut changed = self.advance_at(now)? || self.texture.is_none();
         let mut restart = false;
         ui.horizontal(|ui| {
-            if ui
-                .button(if self.paused || self.ended {
-                    "Play"
-                } else {
-                    "Pause"
-                })
-                .clicked()
-            {
+            let label = if self.paused || self.ended {
+                "Play"
+            } else {
+                "Pause"
+            };
+            if crate::widgets::steady_button(ui, label, &["Play", "Pause"]).clicked() {
                 if self.ended {
                     restart = true;
                 } else if self.paused {
@@ -120,70 +118,74 @@ impl GifPreview {
                 .min(pixel_points)
         };
         let texture_limit = ui.input(|input| input.max_texture_side) as u32;
-        egui::ScrollArea::both()
-            .max_width(bounds.x)
-            .max_height(bounds.y)
-            .show_viewport(ui, |ui, viewport| {
-                let (rect, response) =
-                    ui.allocate_exact_size((native * factor).max(vec2(1.0, 1.0)), Sense::hover());
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "GIF preview")
-                });
-                let region = if self.native_size {
-                    let left = (viewport.min.x / factor).floor().max(0.0) as u32;
-                    let top = (viewport.min.y / factor).floor().max(0.0) as u32;
-                    let left = left.min(image.width - 1);
-                    let top = top.min(image.height - 1);
-                    let width = ((viewport.width() / factor).ceil() as u32 + 1)
-                        .min(image.width - left)
-                        .min(texture_limit);
-                    let height = ((viewport.height() / factor).ceil() as u32 + 1)
-                        .min(image.height - top)
-                        .min(texture_limit);
-                    [left, top, width, height, width, height]
-                } else {
-                    let width = (native.x * factor / pixel_points).round().max(1.0) as u32;
-                    let height = (native.y * factor / pixel_points).round().max(1.0) as u32;
-                    [
-                        0,
-                        0,
-                        image.width,
-                        image.height,
-                        width.min(texture_limit),
-                        height.min(texture_limit),
-                    ]
-                };
-                if changed || self.region != Some(region) || self.texture.is_none() {
-                    let pixels = sample_region(image, region);
-                    if let Some(texture) = &mut self.texture {
-                        texture.set(pixels, TextureOptions::NEAREST);
+        // The preview keeps the place of the largest image, fitted or at its own size: showing
+        // it otherwise moves nothing under it.
+        crate::widgets::fixed_region(ui, bounds, |ui| {
+            egui::ScrollArea::both()
+                .max_width(bounds.x)
+                .max_height(bounds.y)
+                .show_viewport(ui, |ui, viewport| {
+                    let (rect, response) = ui
+                        .allocate_exact_size((native * factor).max(vec2(1.0, 1.0)), Sense::hover());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "GIF preview")
+                    });
+                    let region = if self.native_size {
+                        let left = (viewport.min.x / factor).floor().max(0.0) as u32;
+                        let top = (viewport.min.y / factor).floor().max(0.0) as u32;
+                        let left = left.min(image.width - 1);
+                        let top = top.min(image.height - 1);
+                        let width = ((viewport.width() / factor).ceil() as u32 + 1)
+                            .min(image.width - left)
+                            .min(texture_limit);
+                        let height = ((viewport.height() / factor).ceil() as u32 + 1)
+                            .min(image.height - top)
+                            .min(texture_limit);
+                        [left, top, width, height, width, height]
                     } else {
-                        self.texture = Some(ui.ctx().load_texture(
-                            "gif-preview",
-                            pixels,
-                            TextureOptions::NEAREST,
-                        ));
+                        let width = (native.x * factor / pixel_points).round().max(1.0) as u32;
+                        let height = (native.y * factor / pixel_points).round().max(1.0) as u32;
+                        [
+                            0,
+                            0,
+                            image.width,
+                            image.height,
+                            width.min(texture_limit),
+                            height.min(texture_limit),
+                        ]
+                    };
+                    if changed || self.region != Some(region) || self.texture.is_none() {
+                        let pixels = sample_region(image, region);
+                        if let Some(texture) = &mut self.texture {
+                            texture.set(pixels, TextureOptions::NEAREST);
+                        } else {
+                            self.texture = Some(ui.ctx().load_texture(
+                                "gif-preview",
+                                pixels,
+                                TextureOptions::NEAREST,
+                            ));
+                        }
+                        self.region = Some(region);
                     }
-                    self.region = Some(region);
-                }
-                let painted = Rect::from_min_size(
-                    rect.min + vec2(region[0] as f32, region[1] as f32) * factor,
-                    vec2(region[2] as f32, region[3] as f32) * factor,
-                );
-                crate::canvas_overlay::checkerboard(
-                    ui.painter(),
-                    painted.intersect(ui.clip_rect()),
-                );
-                let Some(texture) = &self.texture else {
-                    return;
-                };
-                ui.painter().image(
-                    texture.id(),
-                    painted,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            });
+                    let painted = Rect::from_min_size(
+                        rect.min + vec2(region[0] as f32, region[1] as f32) * factor,
+                        vec2(region[2] as f32, region[3] as f32) * factor,
+                    );
+                    crate::canvas_overlay::checkerboard(
+                        ui.painter(),
+                        painted.intersect(ui.clip_rect()),
+                    );
+                    let Some(texture) = &self.texture else {
+                        return;
+                    };
+                    ui.painter().image(
+                        texture.id(),
+                        painted,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                });
+        });
     }
 }
 

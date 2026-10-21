@@ -6,7 +6,8 @@ use super::Session;
 
 impl Session {
     /// Resizes the canvas of every layer and frame as one undo step. `anchor` says which
-    /// part of the drawing stays put. Returns whether content was cut off.
+    /// part of the drawing stays put. Returns whether content was cut off. Refused, changing
+    /// nothing but `refused()`, when the drawing would pass the cell budget.
     pub fn resize_canvas(
         &mut self,
         cols: u32,
@@ -73,6 +74,7 @@ impl Session {
         if old == (cols, rows) {
             return Ok(None);
         }
+        self.require_cells(self.doc.layers().len(), self.doc.frames().len(), cols, rows)?;
         self.cancel_selection_gesture();
         self.finish_palette_edit();
         // A stroke in progress ends here: its cells belong to the old canvas.

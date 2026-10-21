@@ -3,9 +3,17 @@ mod onion;
 mod playback;
 mod preview;
 use crate::editor::Editor;
+use crate::widgets;
 use eframe::egui::{self, Ui};
 pub use onion::{onion_image, onion_region};
 pub use playback::Playback;
+
+/// The longest duration the timeline shows whole, in the duration field and over a frame.
+const LONGEST_DURATION: &str = "99999 ms";
+
+/// The longest texts a frame column of the timeline shows whole: its heading, up to frame
+/// 9999 and 99 999 ms, and its cels, up to layer 99.
+const LONGEST_FRAME_CELLS: [&str; 3] = ["Frame 9999", LONGEST_DURATION, "L99 · F9999"];
 
 pub struct AnimationPanel {
     pub active_tab: bool,
@@ -70,16 +78,26 @@ impl AnimationPanel {
         }
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
         ui.spacing_mut().button_padding = egui::vec2(7.0, 4.0);
+        // Each row is as tall as its buttons from the start, so a label set before them
+        // stands on their center line.
+        let row = widgets::button_size(ui, &["Play"]).y;
         ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(row);
             ui.strong("Timeline");
-            if ui
-                .button(if self.playback.is_playing() {
-                    "Pause"
-                } else {
-                    "Play"
+            let label = if self.playback.is_playing() {
+                "Pause"
+            } else {
+                "Play"
+            };
+            // One frame has nothing to play, and playing it would freeze the canvas for good:
+            // the button stays in its place, greyed, until a second frame comes.
+            let playable = editor.session.doc().frames().len() > 1;
+            let play = ui
+                .add_enabled_ui(playable, |ui| {
+                    widgets::steady_button(ui, label, &["Play", "Pause"])
                 })
-                .clicked()
-            {
+                .inner;
+            if play.clicked() {
                 if self.playback.is_playing() {
                     self.playback.stop();
                 } else {
@@ -109,11 +127,22 @@ impl AnimationPanel {
             ui.checkbox(&mut self.onion, "Onion skin");
             let mut ms = editor.session.doc().frames()[editor.session.frame()].duration_ms;
             ui.label("Duration");
-            let response = ui.add(
-                egui::DragValue::new(&mut ms)
-                    .range(1..=u32::MAX)
-                    .suffix(" ms"),
-            );
+            // As wide as the longest duration the timeline holds, shown or typed in: a longer
+            // one is cut rather than widening the field.
+            let response = ui
+                .allocate_ui_with_layout(
+                    widgets::button_size(ui, &[LONGEST_DURATION]),
+                    egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                    |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        ui.add(
+                            egui::DragValue::new(&mut ms)
+                                .range(1..=u32::MAX)
+                                .suffix(" ms"),
+                        )
+                    },
+                )
+                .inner;
             if response.drag_started() || response.gained_focus() {
                 editor.session.begin_duration_edit();
             }
@@ -126,13 +155,14 @@ impl AnimationPanel {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(row);
             if ui.button("Add frame").clicked() {
                 self.playback.stop();
-                editor.session.insert_frame(false);
+                editor.session.insert_frame(false).ok();
             }
             if ui.button("Duplicate frame").clicked() {
                 self.playback.stop();
-                editor.session.insert_frame(true);
+                editor.session.insert_frame(true).ok();
             }
             if ui
                 .add_enabled(
@@ -162,9 +192,10 @@ impl AnimationPanel {
             }
         });
         ui.horizontal_wrapped(|ui| {
+            ui.set_row_height(row);
             if ui.button("Add layer").clicked() {
                 self.playback.stop();
-                editor.session.insert_layer();
+                editor.session.insert_layer().ok();
                 self.rename = None;
             }
             let layer = editor.session.layer();
@@ -224,6 +255,10 @@ impl AnimationPanel {
             .show(ui, |ui| {
                 let frames = editor.session.doc().frames().len();
                 let layers = editor.session.doc().layers().len();
+                // Every column keeps one width whatever its cells say, so a long name or
+                // duration never moves the columns after it: a longer text is cut.
+                let name_width = widgets::button_size(ui, &["Layers / Frames"]).x;
+                let frame_width = widgets::button_size(ui, &LONGEST_FRAME_CELLS).x;
                 egui::Grid::new("timeline-grid")
                     .min_col_width(48.0)
                     .show(ui, |ui| {
@@ -236,9 +271,13 @@ impl AnimationPanel {
                                 f + 1,
                                 editor.session.doc().frames()[f].duration_ms
                             );
-                            if ui
-                                .selectable_label(editor.session.frame() == f, label)
-                                .clicked()
+                            if widgets::fixed_selectable(
+                                ui,
+                                frame_width,
+                                editor.session.frame() == f,
+                                &label,
+                            )
+                            .clicked()
                             {
                                 self.playback.stop();
                                 editor.session.set_frame(f);
@@ -247,9 +286,13 @@ impl AnimationPanel {
                         ui.end_row();
                         for l in (0..layers).rev() {
                             let mut layer = editor.session.doc().layers()[l].clone();
-                            if ui
-                                .selectable_label(editor.session.layer() == l, &layer.name)
-                                .clicked()
+                            if widgets::fixed_selectable(
+                                ui,
+                                name_width,
+                                editor.session.layer() == l,
+                                &layer.name,
+                            )
+                            .clicked()
                             {
                                 self.playback.stop();
                                 editor.session.set_layer(l);
@@ -267,8 +310,8 @@ impl AnimationPanel {
                                 let selected =
                                     editor.session.layer() == l && editor.session.frame() == f;
                                 // The coordinate is the cel; avoid rescanning every drawing to decorate it.
-                                if ui
-                                    .selectable_label(selected, format!("L{} · F{}", l + 1, f + 1))
+                                let cel = format!("L{} · F{}", l + 1, f + 1);
+                                if widgets::fixed_selectable(ui, frame_width, selected, &cel)
                                     .clicked()
                                 {
                                     self.playback.stop();

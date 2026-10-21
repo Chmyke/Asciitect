@@ -142,6 +142,24 @@ fn help_lists_the_shortcuts_and_credits_the_font() {
 }
 
 #[test]
+fn the_mouse_and_the_gestures_share_one_section_of_the_help() {
+    let mut window = window();
+    key(&mut window, Modifiers::NONE, Key::F1);
+    let titles: Vec<_> = window.query_all_by_label("Mouse and canvas").collect();
+    assert_eq!(titles.len(), 1, "one Mouse and canvas title");
+    let title = titles[0].rect().top();
+    let rows = MOUSE_HELP
+        .iter()
+        .chain(&asciitect_app::canvas::GESTURES)
+        .map(|(what, _)| *what);
+    for what in rows {
+        let found: Vec<_> = window.query_all_by_label(what).collect();
+        assert_eq!(found.len(), 1, "{what} is told once");
+        assert!(found[0].rect().top() > title, "{what} lies under the title");
+    }
+}
+
+#[test]
 fn help_explains_the_right_click() {
     let mut window = window();
     key(&mut window, Modifiers::NONE, Key::F1);

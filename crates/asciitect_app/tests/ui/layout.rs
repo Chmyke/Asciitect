@@ -1,24 +1,17 @@
+use std::path::PathBuf;
+
 use crate::common::*;
 use asciitect_app::App;
+use asciitect_app::NAME_WIDTH;
 use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
+use asciitect_app::tool_options::{FILL_ALL_FRAMES, WRITES_GLYPH};
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
-use eframe::egui::vec2;
-use egui_kittest::kittest::Queryable;
-
-const TOOLS: [Action; 8] = [
-    Action::Pencil,
-    Action::Eraser,
-    Action::Line,
-    Action::Rect,
-    Action::Fill,
-    Action::Picker,
-    Action::Select,
-    Action::Text,
-];
+use eframe::egui::{Key, Rect, vec2};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
 fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
@@ -44,22 +37,35 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     assert!(glyph.width() >= 24.0 && glyph.height() >= 24.0);
 }
 
+/// Above the canvas: the bar, then the line of the tool options, and no line of help; in the
+/// usual window and in the smallest one, where the bar takes two lines.
 #[test]
 fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
-    let mut window = window();
-    for tool in TOOLS {
-        window.state_mut().perform(tool);
-        window.run();
-        // The tallest buttons of the strip are the four turns, 32 points high.
-        let turn = window
-            .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
-            .rect();
-        let canvas = window.get_by_label("Canvas").rect();
-        assert!(
-            canvas.top() - turn.bottom() < turn.height(),
-            "{tool:?}: {} px between the bar and the canvas",
-            canvas.top() - turn.bottom()
-        );
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let mut window = window_at(size);
+        for tool in TOOLS {
+            window.state_mut().perform(tool);
+            window.run();
+            // The tallest buttons of the strip are the four turns, 32 points high: they end its
+            // last line.
+            let turn = window
+                .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
+                .rect();
+            let options = window.get_by_label(WRITES_GLYPH).rect();
+            // Where the line of the options breaks, the Fill choices make a second one.
+            let last_options = window.get_by_label(FILL_ALL_FRAMES).rect();
+            let canvas = window.get_by_label("Canvas").rect();
+            assert!(
+                options.top() - turn.bottom() < turn.height(),
+                "{tool:?} at {size:?}: {} px between the bar and the tool options",
+                options.top() - turn.bottom()
+            );
+            assert!(
+                canvas.top() - last_options.bottom() < turn.height(),
+                "{tool:?} at {size:?}: {} px between the tool options and the canvas",
+                canvas.top() - last_options.bottom()
+            );
+        }
     }
 }
 
@@ -70,6 +76,9 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
+    // The strip takes two lines here and the tool options two more: 109 points are left for the
+    // drawing. Another line above the canvas, or a taller one, would eat into it.
+    assert!(canvas.height() >= 105.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, Action::Text.label())
         .rect();
@@ -77,4 +86,117 @@ fn the_smallest_window_keeps_a_usable_canvas() {
         last_tool.bottom() <= MIN_WINDOW[1],
         "every tool fits the height"
     );
+}
+
+/// Where the name, the unsaved mark and the size button of the top bar sit.
+struct TopBar {
+    name: Rect,
+    mark: Rect,
+    size: Rect,
+}
+
+/// The top bar of a window on a document saved as `name`, or on a new one for `None`, once a
+/// change makes its mark show; with it, where the size button sat before that change.
+fn top_bar_under(name: Option<&str>) -> (TopBar, Rect) {
+    let mut window = window();
+    if let Some(name) = name {
+        window
+            .state_mut()
+            .editor
+            .mark_saved(PathBuf::from(format!("{name}.asciitect")));
+        window.run();
+    }
+    let size = |window: &Window| window.get_by_role_and_label(Role::Button, "16 × 8").rect();
+    let before = size(&window);
+    click(&mut window, 1, 1);
+    let bar = TopBar {
+        name: text_of(&window, name.unwrap_or("Untitled")),
+        mark: text_of(&window, "*"),
+        size: size(&window),
+    };
+    (bar, before)
+}
+
+#[test]
+fn a_long_document_name_is_cut_and_moves_nothing() {
+    let long = "x".repeat(200);
+    let (castle, castle_before) = top_bar_under(Some("castle"));
+    let (cut, cut_before) = top_bar_under(Some(&long));
+    // The size button sits in one place, whatever the name and whether the mark shows.
+    for size in [castle_before, cut_before, cut.size] {
+        assert_eq!(size, castle.size);
+    }
+    // The name starts where its place starts, and the mark, which has its room even in the
+    // longest name, ends inside the place.
+    assert_eq!(cut.name.left(), castle.name.left());
+    assert!(cut.name.width() <= NAME_WIDTH, "{}", cut.name.width());
+    assert!(
+        cut.mark.right() <= cut.name.left() + NAME_WIDTH,
+        "the mark ends at {}, the place at {}",
+        cut.mark.right(),
+        cut.name.left() + NAME_WIDTH
+    );
+
+    let mut window = window();
+    window
+        .state_mut()
+        .editor
+        .mark_saved(PathBuf::from(format!("{long}.asciitect")));
+    window.run();
+    window.get_by_label(&long).hover();
+    // The tooltip waits for the pointer to rest.
+    window.run_steps(60);
+    let told = window
+        .query_all(By::new())
+        .filter(|node| {
+            node.accesskit_node().role() == Role::Label
+                && node.accesskit_node().value().as_deref() == Some(long.as_str())
+        })
+        .count();
+    assert_eq!(told, 2, "the name, and the tooltip that shows it whole");
+}
+
+#[test]
+fn the_unsaved_mark_sits_right_after_a_short_name() {
+    let (castle, _) = top_bar_under(Some("castle"));
+    let (untitled, _) = top_bar_under(None);
+    for bar in [&castle, &untitled] {
+        let gap = bar.mark.left() - bar.name.right();
+        assert!(
+            (0.0..8.0).contains(&gap),
+            "{gap} points between the name and the mark"
+        );
+    }
+    assert_eq!(untitled.name.left(), castle.name.left());
+    assert_eq!(untitled.size, castle.size);
+}
+
+/// The version of the program, as the help shows it.
+const VERSION_LINE: &str = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
+
+/// The help lists many shortcuts and scrolls; the version stays in view, once, above Close.
+#[test]
+fn the_version_shows_in_the_help_without_scrolling() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let mut window = window_at(size);
+        window.key_press(Key::F1);
+        window.run();
+        assert_eq!(
+            window.query_all_by_label(VERSION_LINE).count(),
+            1,
+            "once at {size:?}"
+        );
+        let version = window.get_by_label(VERSION_LINE).rect();
+        let close = window.get_by_role_and_label(Role::Button, "Close").rect();
+        let screen = Rect::from_min_size(Default::default(), size);
+        assert!(
+            screen.contains_rect(version),
+            "the version is in the window at {size:?}: {version:?}"
+        );
+        // The list scrolls above Close; a line beyond its end lies below the button.
+        assert!(
+            version.bottom() <= close.top(),
+            "the version is above Close at {size:?}: {version:?} {close:?}"
+        );
+    }
 }

@@ -61,7 +61,7 @@ pub fn render_reduced(
         return Err(RenderError::TooLarge);
     }
     let rgb = |id| doc.palette.get(id).map(|c| [c.r, c.g, c.b, 255]);
-    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
     for y in y0..y1 {
         // A block is cut by the edge of the frame only.
         let (from_y, to_y) = (y * step, ((y + 1) * step).min(full_h));

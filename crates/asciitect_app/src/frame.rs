@@ -2,6 +2,13 @@
 
 use asciitect_core::{CellGeometry, CellRect, CellShape, Dirty, Document};
 use asciitect_render::{Image, render_reduced, render_region_as};
+use eframe::egui::ColorImage;
+
+/// `image` as a graphics card gets it.
+pub fn color_image(image: &Image) -> ColorImage {
+    let size = [image.width as usize, image.height as usize];
+    ColorImage::from_rgba_unmultiplied(size, &image.rgba)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Update {

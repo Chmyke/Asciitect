@@ -8,6 +8,8 @@ use asciitect_io::{PngJob, ProjectJob};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::disk_stamp::DiskStamp;
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -27,11 +29,14 @@ pub enum Work {
         runner: Box<Runner<PngJob>>,
         to: Destination,
     },
-    /// A project being read; `name` starts its error messages, and the drawing takes `path`.
+    /// A project being read; `name` starts its error messages, and the drawing takes `path`,
+    /// the file as it was when its text was read (`disk`).
     Open {
         runner: Runner<ProjectJob>,
         name: String,
         path: std::path::PathBuf,
+        #[cfg(not(target_arch = "wasm32"))]
+        disk: DiskStamp,
     },
 }
 
@@ -66,11 +71,19 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
             Poll::Failed(error) => Some(Answer::Failed(error.to_string())),
             Poll::Lost => Some(Answer::Cancel),
         },
-        Work::Open { runner, name, path } => match runner.poll(ui.ctx()) {
+        Work::Open {
+            runner,
+            name,
+            path,
+            #[cfg(not(target_arch = "wasm32"))]
+            disk,
+        } => match runner.poll(ui.ctx()) {
             Poll::Running => None,
             Poll::Done(doc) => Some(Answer::Opened {
                 doc: Box::new(doc),
                 path: path.clone(),
+                #[cfg(not(target_arch = "wasm32"))]
+                disk: *disk,
             }),
             Poll::Failed(error) => Some(Answer::Failed(format!("{name}: {error}"))),
             Poll::Lost => Some(Answer::Cancel),

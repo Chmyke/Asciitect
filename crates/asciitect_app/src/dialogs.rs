@@ -5,17 +5,23 @@ use std::path::PathBuf;
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
-use eframe::egui::{self, DragValue, Id, Ui};
+use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::editor::NEW_SIZE;
-use crate::exchange::{file_name_problem, project_stem};
+use crate::exchange::{FILE_NAME_PROBLEMS, file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
+use crate::widgets;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod choosing;
+mod confirm;
 mod export_preview;
 mod gif_export;
 mod gif_preview;
 mod text_export;
 mod working;
+#[cfg(not(target_arch = "wasm32"))]
+pub use choosing::Choosing;
 use export_preview::ExportPreview;
 pub use gif_export::GifExportDialog;
 pub use text_export::TextExportDialog;
@@ -33,6 +39,25 @@ pub enum Pending {
     #[cfg(not(target_arch = "wasm32"))]
     OpenPath(PathBuf),
     Close,
+}
+
+/// What a file chosen in the system's dialog is for. It travels with the question, which may be
+/// answered a while later (see `Choosing`), so the window knows what to do with the answer.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    OpenProject,
+    /// Where to write the project; `then` goes on once it is written.
+    SaveProject {
+        then: Option<Pending>,
+    },
+    ExportPng {
+        scale: u32,
+    },
+    ExportGif(std::sync::Arc<[u8]>),
+    ExportText(std::sync::Arc<str>),
+    OpenFont,
+    SaveFont,
 }
 
 /// The file format chosen in the export dialog.
@@ -94,8 +119,29 @@ pub enum Dialog {
     Error(String),
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
+    /// The last question before these backups are deleted for good; Back, or Escape, returns to
+    /// `Recover`.
+    ConfirmDiscard(Vec<PathBuf>),
+    /// Another program changed the file named `name` after this window read or wrote it: a save
+    /// would erase that. `then` is what goes on once the drawing is saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    ChangedOnDisk {
+        name: String,
+        then: Option<Pending>,
+    },
+    /// The name the person typed had no extension and, with the one this window added, is a file
+    /// already, which the system's dialog could not know. `purpose` is what the file at `path`
+    /// is written for.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceExisting {
+        path: PathBuf,
+        purpose: Purpose,
+    },
     /// Every shortcut, and where the built-in font comes from.
     Help,
+    /// The system's file dialog is open beside the window; this one waits for its answer.
+    #[cfg(not(target_arch = "wasm32"))]
+    Choosing(Box<Choosing>),
     /// A long piece of work the window waits for, with its progress and Cancel.
     Working(Box<Work>),
 }
@@ -153,6 +199,46 @@ impl Dialog {
         }
     }
 
+    /// Whether the dialog waits for a file dialog opened beside the window.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn is_choosing(&self) -> bool {
+        matches!(self, Self::Choosing(_))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn is_choosing(&self) -> bool {
+        false
+    }
+
+    /// Whether the dialog asks about a file of the desktop's disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn asks_about_a_file(&self) -> bool {
+        matches!(
+            self,
+            Self::ChangedOnDisk { .. } | Self::ReplaceExisting { .. }
+        )
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn asks_about_a_file(&self) -> bool {
+        false
+    }
+
+    /// What closing the dialog, by Escape or a click outside it, answers: nothing, but for the
+    /// last question before backups are lost, which returns to the offer to recover them.
+    fn dismissal(&self) -> Answer {
+        match self {
+            Self::ConfirmDiscard(files) => Answer::KeepBackups(files.clone()),
+            _ => Answer::Cancel,
+        }
+    }
+
+    /// Whether the dialog waits for something that ends by itself, which a window asked to
+    /// close lets end first.
+    pub(crate) fn is_waiting(&self) -> bool {
+        matches!(self, Self::Working(_)) || self.is_choosing()
+    }
+
     /// The export dialog's current choices; `None` for any other dialog.
     pub fn export_settings(&self) -> Option<ExportSettings> {
         match self {
@@ -195,7 +281,28 @@ pub enum Answer {
     Discard(Pending),
     /// Opens this backup.
     Recover(PathBuf),
+    /// Asks once more before these backups are deleted.
+    AskToDiscard(Vec<PathBuf>),
+    /// Deletes these backups for good.
     DiscardBackups(Vec<PathBuf>),
+    /// Offers these backups again, which are kept.
+    KeepBackups(Vec<PathBuf>),
+    /// Writes the project over the file another program changed, and goes on with `then`.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceChanged {
+        then: Option<Pending>,
+    },
+    /// Chooses another file for the project, which goes on with `then` once it is written.
+    #[cfg(not(target_arch = "wasm32"))]
+    SaveElsewhere {
+        then: Option<Pending>,
+    },
+    /// Writes over the file at `path`, which `purpose` is about.
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceExisting {
+        path: PathBuf,
+        purpose: Purpose,
+    },
     /// A PNG export is ready to go where it was meant to.
     PngReady {
         bytes: std::sync::Arc<[u8]>,
@@ -203,17 +310,40 @@ pub enum Answer {
     },
     /// The work waited for failed, with its message.
     Failed(String),
-    /// A project was read: the window shows it, as saved at `path`.
+    /// The system's file dialog ended: with the file chosen for `purpose`, or `None` when it was
+    /// closed without a choice.
+    #[cfg(not(target_arch = "wasm32"))]
+    Chosen {
+        purpose: Purpose,
+        path: Option<PathBuf>,
+    },
+    /// A project was read: the window shows it, as saved at `path`, a file that looked as `disk`
+    /// says when its text was read.
     Opened {
         doc: Box<Document>,
         path: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))]
+        disk: crate::disk_stamp::DiskStamp,
     },
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
 pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     let mut answer = None;
+    // The dialogs whose content changes while they are open keep their width, and so does the
+    // one with a sentence long enough to make egui hesitate between two widths.
+    let steady = matches!(
+        dialog,
+        Dialog::Export { .. }
+            | Dialog::SaveDrawing { .. }
+            | Dialog::Recover(_)
+            | Dialog::ConfirmDiscard(_)
+    ) || dialog.asks_about_a_file()
+        || dialog.is_choosing();
     let response = egui::Modal::new(Id::new("dialog")).show(ctx, |ui| {
+        if steady {
+            widgets::keep_dialog_width(ui);
+        }
         answer = match dialog {
             Dialog::NewDocument { cols, rows } => new_document(ui, cols, rows),
             Dialog::Export {
@@ -242,12 +372,25 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             }
             Dialog::Error(message) => error(ui, message),
             Dialog::Recover(files) => recover(ui, files),
+            Dialog::ConfirmDiscard(files) => confirm::discard_backups(ui, files),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ChangedOnDisk { name, then } => {
+                confirm::changed_on_disk(ui, name, then.clone())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ReplaceExisting { path, purpose } => {
+                confirm::replace_existing(ui, path, purpose)
+            }
             Dialog::Help => help(ui, Keyboard::of(ctx)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
         };
     });
-    if answer.is_none() && response.should_close() {
-        answer = Some(Answer::Cancel);
+    // Escape and a click outside end every dialog but the one that waits for a file dialog
+    // beside the window: the answer of that one is the file dialog's alone.
+    if answer.is_none() && response.should_close() && !dialog.is_choosing() {
+        answer = Some(dialog.dismissal());
     }
     answer
 }
@@ -267,9 +410,9 @@ fn buttons(ui: &mut Ui, labels: &[&'static str]) -> Option<&'static str> {
 
 /// A whole number from 1 to `max`, with its label as accessible name.
 pub(crate) fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
-    ui.horizontal(|ui| {
+    widgets::row(ui, |ui| {
         let label = ui.label(name);
-        ui.add(DragValue::new(value).range(1..=max))
+        widgets::steady_value(ui, DragValue::new(value).range(1..=max), &max.to_string())
             .labelled_by(label.id);
     });
 }
@@ -289,6 +432,12 @@ fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
 
 /// What the export dialog says where the window cannot hand a file over.
 const NO_FILE_EXPORT: &str = "File export is available in the desktop app.";
+
+/// The height of every page of the export dialog, in points: that of the tallest, the GIF
+/// page showing all it can (its controls, its preview, its size, its encoding and the timing
+/// it adjusted). Switching pages or preparing a GIF again then never moves the buttons under
+/// the page, nor the dialog.
+const EXPORT_PAGE_HEIGHT: f32 = 414.0;
 
 /// The parts of the export dialog `export` draws, borrowed from `Dialog::Export`.
 struct ExportView<'a> {
@@ -330,7 +479,8 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
             }
         }
     });
-    let can_export = match *format {
+    let page = vec2(ui.available_width(), EXPORT_PAGE_HEIGHT);
+    let can_export = widgets::fixed_region(ui, page, |ui| match *format {
         ExportFormat::Text => {
             text.show(ui);
             text.is_ready()
@@ -354,7 +504,7 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
                 fits
             }
         }
-    };
+    });
     if !saves_files {
         ui.label(NO_FILE_EXPORT);
     }
@@ -416,9 +566,7 @@ fn save_drawing(
         edit.request_focus();
     }
     let problem = file_name_problem(name);
-    if let Some(reason) = problem {
-        ui.label(reason);
-    }
+    widgets::message_slot(ui, &FILE_NAME_PROBLEMS, problem);
     // Enter in the field ends it; with a name that cannot be used, the field keeps the focus.
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if entered && problem.is_some() {
@@ -462,7 +610,7 @@ fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     }
     match buttons(ui, &["Recover", "Discard backups", "Later"])? {
         "Recover" => files.last().cloned().map(Answer::Recover),
-        "Discard backups" => Some(Answer::DiscardBackups(files.to_vec())),
+        "Discard backups" => Some(Answer::AskToDiscard(files.to_vec())),
         _ => Some(Answer::Cancel),
     }
 }
@@ -495,9 +643,14 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                     );
                     ui.end_row();
                 }
-                for (what, does) in MOUSE_HELP {
-                    ui.label(what);
-                    ui.weak(does);
+                // The mouse and the gestures share the columns of the keys, after a gap and a
+                // title.
+                ui.end_row();
+                ui.strong("Mouse and canvas");
+                ui.end_row();
+                for (what, how) in MOUSE_HELP.iter().chain(&crate::canvas::GESTURES) {
+                    ui.label(*what);
+                    ui.weak(*how);
                     ui.end_row();
                 }
             });
@@ -509,6 +662,8 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
             ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
     ui.separator();
+    // Outside the list, so the version, which a bug report needs, never waits for a scroll.
+    ui.weak(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
     buttons(ui, &["Close"]).map(|_| Answer::Cancel)
 }
 
@@ -619,6 +774,20 @@ mod tests {
                 },
                 dialog,
             )
+    }
+
+    #[test]
+    fn the_help_tells_the_version_once() {
+        let page = Harness::builder()
+            .with_size(egui::vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui, dialog: &mut Dialog| {
+                    show(ui.ctx(), dialog);
+                },
+                Dialog::Help,
+            );
+        let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
+        assert_eq!(page.query_all_by_label(version).count(), 1);
     }
 
     fn gif<'a>(page: &'a Harness<'static, Dialog>) -> &'a GifExportDialog {

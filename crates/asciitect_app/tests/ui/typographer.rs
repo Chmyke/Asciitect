@@ -104,8 +104,6 @@ fn cancelling_a_paste_of_an_undone_variant_does_not_change_the_document() {
 #[test]
 fn glyph_editor_and_sheet_remain_reachable_at_the_minimum_window_size() {
     let mut window = window_sized(asciitect_app::App::default(), vec2(880.0, 560.0));
-    asciitect_app::theme::apply(&window.ctx);
-    window.run();
     let pixels = window.get_by_label("Glyph pixels").rect();
     let duplicate = window.get_by_label("Duplicate glyph").rect();
     assert!(pixels.height() >= 64.0);
@@ -669,6 +667,45 @@ fn a_font_is_never_exported_over_the_open_project_under_another_name() {
     export_font(&mut window);
     window.get_by_label("Refusing to overwrite a project with a font.");
     assert_eq!(std::fs::read_to_string(&project).unwrap(), saved);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_font_named_like_the_open_project_is_refused_without_asking_to_replace_it() {
+    let dir = tempfile::tempdir().unwrap();
+    // The open project is called castle.asciifont: a font typed as "castle" gets the same name.
+    let project = dir.path().join("castle.asciifont");
+    let mut window = font_panel(FontPicker {
+        save: Some(dir.path().join("castle")),
+        ..FontPicker::default()
+    });
+    window.state_mut().editor.save(&project).unwrap();
+    let saved = std::fs::read_to_string(&project).unwrap();
+    export_font(&mut window);
+    window.get_by_label("Refusing to overwrite a project with a font.");
+    assert!(window.state().dialog.is_none(), "no question to answer");
+    assert_eq!(std::fs::read_to_string(&project).unwrap(), saved);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_font_named_without_extension_asks_before_replacing() {
+    let dir = tempfile::tempdir().unwrap();
+    let existing = dir.path().join("mine.asciifont");
+    std::fs::write(&existing, "mine").unwrap();
+    let mut window = font_panel(FontPicker {
+        save: Some(dir.path().join("mine")),
+        ..FontPicker::default()
+    });
+    export_font(&mut window);
+    window.get_by_label("Replace mine.asciifont?");
+    assert_eq!(std::fs::read_to_string(&existing).unwrap(), "mine");
+    window
+        .get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Replace")
+        .click();
+    window.run();
+    let font = asciitect_io::read_font_file(&std::fs::read_to_string(&existing).unwrap()).unwrap();
+    assert_eq!(font, window.state().editor.session.doc().font);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

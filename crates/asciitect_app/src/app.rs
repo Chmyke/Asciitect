@@ -12,6 +12,8 @@ use std::rc::Rc;
 use eframe::egui::{self, Ui, ViewportCommand};
 
 use crate::browser::{Browser, BrowserStore, FileKind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::dialogs::Purpose;
 use crate::dialogs::{self, Answer, Destination, Dialog, ExportSettings, Pending, Work};
 use crate::editor::Editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -237,9 +239,10 @@ impl App {
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if ctx.input(|i| i.viewport().close_requested()) {
-            if matches!(self.dialog, Some(Dialog::Working(_))) {
-                // Work in progress finishes, or is cancelled, before the window goes: then the
-                // question about changes, or none when nothing is left to lose (see `show`).
+            if self.dialog.as_ref().is_some_and(Dialog::is_waiting) {
+                // Work in progress finishes, or is cancelled, before the window goes, and so
+                // does a file dialog beside the window: then the question about changes, or
+                // none when nothing is left to lose (see `show`).
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.queued = Some(self.unsaved(Pending::Close));
             } else if self.has_unsaved_work() {
@@ -346,12 +349,18 @@ impl App {
         }
     }
 
-    /// Where a paste floats: under the pointer, else where the selection is, else the top-left
-    /// corner.
+    /// Where a paste floats: under the pointer, brought back into the image when it is in the
+    /// margin (the paste would float out of sight there); else where the selection is, else the
+    /// top-left corner.
     fn paste_point(&self) -> (i32, i32) {
         let editor = &self.editor;
+        let (cols, rows) = (
+            editor.session.doc().cols() as i32,
+            editor.session.doc().rows() as i32,
+        );
         editor
             .hover
+            .map(|(x, y)| (x.clamp(0, cols - 1), y.clamp(0, rows - 1)))
             .or_else(|| {
                 editor
                     .session
@@ -390,11 +399,29 @@ impl App {
                 self.proceed(then);
             }
             Answer::Recover(path) => self.recover(&path),
+            Answer::AskToDiscard(paths) => self.dialog = Some(Dialog::ConfirmDiscard(paths)),
             Answer::DiscardBackups(paths) => self.discard_backups(&paths),
+            Answer::KeepBackups(paths) => self.dialog = Some(Dialog::Recover(paths)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::ReplaceChanged { then } => self.replace_changed(then),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::SaveElsewhere { then } => self.choose(Purpose::SaveProject { then }),
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::ReplaceExisting { path, purpose } => self.act_on(purpose, path),
             Answer::PngReady { bytes, to } => self.deliver(&bytes, to),
             Answer::Failed(message) => self.fail(message),
-            Answer::Opened { doc, path } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            Answer::Chosen { purpose, path } => self.chosen(purpose, path),
+            Answer::Opened {
+                doc,
+                path,
+                #[cfg(not(target_arch = "wasm32"))]
+                disk,
+            } => {
                 let mut editor = Editor::new(*doc);
+                #[cfg(not(target_arch = "wasm32"))]
+                editor.mark_saved_from_disk(path, disk);
+                #[cfg(target_arch = "wasm32")]
                 editor.mark_saved(path);
                 self.replace_editor(editor);
             }
@@ -432,7 +459,7 @@ impl App {
         match self.browser {
             Some(_) => self.ask_for_file(FileKind::Project),
             #[cfg(not(target_arch = "wasm32"))]
-            None => self.open_with_picker(),
+            None => self.choose(Purpose::OpenProject),
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
@@ -460,11 +487,33 @@ impl App {
         }
     }
 
+    /// Starts reading the project `text` that a page handed over: no file of this disk is behind
+    /// it, so on the desktop, where the page is replayed, the stamp finds nothing to compare.
+    fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let disk = crate::disk_stamp::DiskStamp::of(&path, text.as_bytes());
+        self.start_opening(
+            name,
+            text,
+            path,
+            #[cfg(not(target_arch = "wasm32"))]
+            disk,
+        );
+    }
+
     /// Starts reading the project `text`, step by step: the "Opening project" dialog shows how
     /// far it is; the drawing, once read, takes `path`. `name` starts the error messages.
     /// The first slice is read at once: a small project (most of them) opens now, without the
-    /// dialog, and a file that is no project says so now.
-    fn start_open(&mut self, name: String, text: &str, path: PathBuf) {
+    /// dialog, and a file that is no project says so now. On the desktop `disk` is the stamp of
+    /// the file as `text` was read from it, its date taken before the bytes: a program that
+    /// changes the file meanwhile is seen as one that changed it after.
+    fn start_opening(
+        &mut self,
+        name: String,
+        text: &str,
+        path: PathBuf,
+        #[cfg(not(target_arch = "wasm32"))] disk: crate::disk_stamp::DiskStamp,
+    ) {
         use asciitect_io::Job;
         let mut job = asciitect_io::ProjectJob::new(std::sync::Arc::from(text));
         match job.step() {
@@ -472,6 +521,8 @@ impl App {
                 return self.answer(Answer::Opened {
                     doc: Box::new(output),
                     path,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    disk,
                 });
             }
             Ok(asciitect_io::Step::Pending { .. }) => {}
@@ -479,7 +530,13 @@ impl App {
         }
         match crate::work::Runner::start(job, self.pilot) {
             Ok(runner) => {
-                let work = Work::Open { runner, name, path };
+                let work = Work::Open {
+                    runner,
+                    name,
+                    path,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    disk,
+                };
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
             Err(error) => self.fail(format!("Could not start reading {name}: {error}")),
@@ -512,11 +569,11 @@ impl App {
         match self.browser {
             Some(_) => self.download_export(what),
             #[cfg(not(target_arch = "wasm32"))]
-            None => match what {
-                Output::Png { scale } => self.export_png_to_disk(scale),
-                Output::Gif(bytes) => self.export_gif_to_disk(&bytes),
-                Output::Text(text) => self.export_text_to_disk(&text),
-            },
+            None => self.choose(match what {
+                Output::Png { scale } => Purpose::ExportPng { scale },
+                Output::Gif(bytes) => Purpose::ExportGif(bytes),
+                Output::Text(text) => Purpose::ExportText(text),
+            }),
             // A page without its browser interface cannot reach any file.
             #[cfg(target_arch = "wasm32")]
             None => {}
@@ -525,8 +582,9 @@ impl App {
 
     /// Starts saving the drawing: in a page, by opening the window that asks for a name, which
     /// carries `then` to go on once the drawing is downloaded; on the desktop, by writing the
-    /// file (asking for one when `choose` or when it has none). Returns whether the drawing is
-    /// saved by now, which is never the case in a page.
+    /// file (asking for one when `choose` or when it has none, which carries `then` as well).
+    /// Returns whether the drawing is saved by now: never in a page, and not once a file is asked
+    /// for, where `then` goes on after the answer.
     fn begin_save(&mut self, choose: bool, then: Option<Pending>) -> bool {
         match self.browser {
             Some(_) => {
@@ -534,7 +592,7 @@ impl App {
                 false
             }
             #[cfg(not(target_arch = "wasm32"))]
-            None => self.save_with_picker(choose),
+            None => self.save_with_picker(choose, then),
             #[cfg(target_arch = "wasm32")]
             None => {
                 let _ = choose;
@@ -552,8 +610,7 @@ impl App {
             .adopt_tool_settings(self.editor.session.tool_settings());
         self.editor = editor;
         self.panels.animation = self.panels.animation.for_new_document();
-        self.panels.fonts = crate::fonts::FontPanel::default();
-        self.panels.fonts.set_browser(self.browser.is_some());
+        self.panels.fonts = self.panels.fonts.for_new_document();
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {

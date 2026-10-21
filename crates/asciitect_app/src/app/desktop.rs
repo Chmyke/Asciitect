@@ -1,54 +1,149 @@
 //! The desktop's own steps: files through the system's dialogs and the disk, and the backup of
 //! unsaved work.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
 use super::App;
-use crate::dialogs::{Dialog, Pending};
+use crate::dialogs::{Choosing, Destination, Dialog, Pending, Purpose};
 use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
-use crate::files;
+use crate::files::{self, Ask};
 use crate::recovery::Autosave;
+
+/// The question a dialog is asked for `purpose`, with `name` proposed for a file to write.
+fn ask_for(purpose: &Purpose, name: String) -> Ask {
+    match purpose {
+        Purpose::OpenProject => Ask::OpenProject,
+        Purpose::SaveProject { .. } => Ask::SaveProject(name),
+        Purpose::ExportPng { .. } => Ask::SavePng(name),
+        Purpose::ExportGif(_) => Ask::SaveGif(name),
+        Purpose::ExportText(_) => Ask::SaveText(name),
+        Purpose::OpenFont => Ask::OpenFont,
+        Purpose::SaveFont => Ask::SaveFont(name),
+    }
+}
+
+/// The extension of the file written for `purpose`, which a name typed without one gets;
+/// `None` for the purposes that open a file.
+fn extension_of(purpose: &Purpose) -> Option<&'static str> {
+    match purpose {
+        Purpose::OpenProject | Purpose::OpenFont => None,
+        Purpose::SaveProject { .. } => Some(files::PROJECT_EXTENSION),
+        Purpose::ExportPng { .. } => Some(files::PNG_EXTENSION),
+        Purpose::ExportGif(_) => Some(GIF_EXTENSION),
+        Purpose::ExportText(_) => Some(files::TEXT_EXTENSION),
+        Purpose::SaveFont => Some(FONT_EXTENSION),
+    }
+}
 
 impl App {
     pub(super) fn font_request_with_picker(&mut self, request: crate::fonts::Request) {
         use crate::fonts::Request;
         match request {
-            Request::Open => {
-                if let Some(path) = self.picker.open_font()
-                    && let Err(error) = self.panels.fonts.load(&path)
+            Request::Open => self.choose(Purpose::OpenFont),
+            Request::Export => {
+                self.editor.session.finish_glyph_stroke();
+                self.choose(Purpose::SaveFont);
+            }
+        }
+    }
+
+    /// Asks for the file `purpose` needs. Where the system's dialog makes the window wait, it
+    /// opens beside it and the window shows `Dialog::Choosing` until it is answered, when
+    /// `Answer::Chosen` comes back to `chosen`; elsewhere the answer is there at once.
+    pub(super) fn choose(&mut self, purpose: Purpose) {
+        let ask = ask_for(&purpose, self.editor.name());
+        match self.picker.ask_apart(&ask) {
+            Some(receiver) => {
+                self.dialog = Some(Dialog::Choosing(Box::new(Choosing::new(purpose, receiver))));
+            }
+            None => {
+                let path = files::answer_now(self.picker.as_ref(), &ask);
+                self.chosen(purpose, path);
+            }
+        }
+    }
+
+    /// Does what the file chosen for `purpose` was chosen for, once it is known to be the right
+    /// one. `None` is a dialog closed without a choice: nothing changes, and no folder is
+    /// remembered. Unless the system had no dialog to open, and the person is told.
+    pub(super) fn chosen(&mut self, purpose: Purpose, path: Option<PathBuf>) {
+        // Asked at every answer, so that a failure of the system that went on to serve a dialog
+        // is not held against the next one the person closes.
+        let could_not_open = self.picker.could_not_open();
+        let Some(path) = path else {
+            if could_not_open {
+                self.fail(files::NO_FILE_DIALOG.to_owned());
+            }
+            return;
+        };
+        if let Some(dir) = files::folder_of(&path) {
+            self.picker.remember_directory(dir);
+        }
+        let Some(extension) = extension_of(&purpose) else {
+            return self.act_on(purpose, path);
+        };
+        let (path, added) = files::with_extension(path, extension);
+        // A file that would be refused is not worth a question: `act_on` says why at once.
+        let refused =
+            !matches!(purpose, Purpose::SaveProject { .. }) && self.editor.is_project_file(&path);
+        if added && path.exists() && !refused {
+            // The system's dialog asked about the name the person typed, not about this one.
+            self.dialog = Some(Dialog::ReplaceExisting { path, purpose });
+        } else {
+            self.act_on(purpose, path);
+        }
+    }
+
+    /// Opens the file `path` for `purpose`, or writes it, over what it holds.
+    pub(super) fn act_on(&mut self, purpose: Purpose, path: PathBuf) {
+        match purpose {
+            Purpose::OpenProject => self.open_path(&path),
+            Purpose::SaveProject { then } => {
+                if self.write_project(&path)
+                    && let Some(then) = then
                 {
+                    self.proceed(then);
+                }
+            }
+            Purpose::ExportPng { scale } => match self.editor.may_export_to(&path) {
+                Ok(()) => self.start_png(scale, Destination::File(path)),
+                Err(message) => self.fail(message),
+            },
+            Purpose::ExportGif(bytes) => {
+                if let Err(message) = self.editor.export_gif_bytes(&path, &bytes) {
+                    self.fail(message);
+                }
+            }
+            Purpose::ExportText(text) => {
+                if let Err(message) = self.editor.export_text(&path, &text) {
+                    self.fail(message);
+                }
+            }
+            Purpose::OpenFont => {
+                if let Err(error) = self.panels.fonts.load(&path) {
                     self.panels.fonts.error(error);
                 }
             }
-            Request::Export => {
-                self.editor.session.finish_glyph_stroke();
-                let Some(path) = self.picker.save_font(&self.editor.name()) else {
-                    return;
-                };
-                let path = files::with_extension(path, FONT_EXTENSION);
-                let project = self
-                    .editor
-                    .path
-                    .as_ref()
-                    .and_then(|p| p.canonicalize().ok());
-                if asciitect_io::is_project_path(&path)
-                    || project.is_some_and(|p| path.canonicalize().ok().as_ref() == Some(&p))
-                {
-                    self.panels
-                        .fonts
-                        .error("Refusing to overwrite a project with a font.".into());
-                    return;
-                }
-                let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
-                if let Err(error) = asciitect_io::save_atomic(&path, &text) {
-                    self.panels
-                        .fonts
-                        .error(format!("{}: {error}", path.display()));
-                }
-            }
+            Purpose::SaveFont => self.write_font(path),
+        }
+    }
+
+    /// Writes the document's font at `path`, unless that would write over a project.
+    fn write_font(&mut self, path: PathBuf) {
+        if self.editor.is_project_file(&path) {
+            self.panels
+                .fonts
+                .error("Refusing to overwrite a project with a font.".into());
+            return;
+        }
+        let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
+        if let Err(error) = asciitect_io::save_atomic(&path, &text) {
+            self.panels
+                .fonts
+                .error(format!("{}: {error}", path.display()));
         }
     }
 
@@ -69,6 +164,13 @@ impl App {
             self.queued = waiting.or(self.queued.take());
         }
         self.autosave = Some(autosave);
+        self
+    }
+
+    /// Keeps the person's fonts in `dir`, which the font panel lists and adds to. A window not
+    /// given one reads and writes no folder of fonts.
+    pub fn with_font_library(mut self, dir: PathBuf) -> Self {
+        self.panels.fonts.set_library(dir);
         self
     }
 
@@ -124,16 +226,12 @@ impl App {
         }
     }
 
-    pub(super) fn open_with_picker(&mut self) {
-        if let Some(path) = self.picker.open_project() {
-            self.open_path(&path);
-        }
-    }
-
     /// Reads the project at `path` step by step, then shows it; or says why it cannot be read.
     pub(super) fn open_path(&mut self, path: &std::path::Path) {
-        match std::fs::read_to_string(path) {
-            Ok(text) => self.start_open(path.display().to_string(), &text, path.to_owned()),
+        match crate::disk_stamp::read_to_string(path) {
+            Ok((text, disk)) => {
+                self.start_opening(path.display().to_string(), &text, path.to_owned(), disk)
+            }
             Err(error) => self.fail(format!("{}: {error}", path.display())),
         }
     }
@@ -153,55 +251,49 @@ impl App {
         }
     }
 
-    /// Saves to the document's file, asking for one when `choose` or when it has none.
-    /// Returns whether the document is now saved.
-    pub(super) fn save_with_picker(&mut self, choose: bool) -> bool {
+    /// Saves to the document's file, asking for one when `choose` or when it has none, and
+    /// asking what to do when another program changed the file since. Returns whether the
+    /// document is saved by now, which is not the case once a dialog is asked: the save, and
+    /// `then`, the step that was waiting for it, go on from the answer.
+    pub(super) fn save_with_picker(&mut self, choose: bool, then: Option<Pending>) -> bool {
         self.editor.settle();
-        let path = match &self.editor.path {
-            Some(path) if !choose => path.clone(),
-            _ => match self.picker.save_project(&self.editor.name()) {
-                Some(path) => files::with_extension(path, files::PROJECT_EXTENSION),
-                None => return false,
-            },
-        };
-        match self.editor.save(&path) {
-            Ok(()) => true,
-            Err(message) => {
-                self.fail(message);
+        match self.editor.path.clone() {
+            Some(path) if !choose && self.editor.changed_on_disk() => {
+                self.dialog = Some(Dialog::ChangedOnDisk {
+                    name: files::file_name_of(&path),
+                    then,
+                });
+                false
+            }
+            Some(path) if !choose => self.write_project(&path),
+            _ => {
+                self.choose(Purpose::SaveProject { then });
                 false
             }
         }
     }
 
-    /// Asks where to write the PNG, then exports it step by step.
-    pub(super) fn export_png_to_disk(&mut self, scale: u32) {
-        let Some(path) = self.picker.save_png(&self.editor.name()) else {
+    /// Writes the project over the file another program changed, as the person chose, then goes
+    /// on with `then`.
+    pub(super) fn replace_changed(&mut self, then: Option<Pending>) {
+        let Some(path) = self.editor.path.clone() else {
             return;
         };
-        let path = files::with_extension(path, files::PNG_EXTENSION);
-        if let Err(message) = self.editor.may_export_to(&path) {
-            return self.fail(message);
-        }
-        self.start_png(scale, crate::dialogs::Destination::File(path));
-    }
-
-    pub(super) fn export_gif_to_disk(&mut self, bytes: &[u8]) {
-        let Some(path) = self.picker.save_gif(&self.editor.name()) else {
-            return;
-        };
-        let path = files::with_extension(path, GIF_EXTENSION);
-        if let Err(message) = self.editor.export_gif_bytes(&path, bytes) {
-            self.fail(message);
+        if self.write_project(&path)
+            && let Some(then) = then
+        {
+            self.proceed(then);
         }
     }
 
-    pub(super) fn export_text_to_disk(&mut self, text: &str) {
-        let Some(path) = self.picker.save_text(&self.editor.name()) else {
-            return;
-        };
-        let path = files::with_extension(path, files::TEXT_EXTENSION);
-        if let Err(message) = self.editor.export_text(&path, text) {
-            self.fail(message);
+    /// Writes the project at `path`, or says why it cannot. Returns whether it is saved.
+    fn write_project(&mut self, path: &Path) -> bool {
+        match self.editor.save(path) {
+            Ok(()) => true,
+            Err(message) => {
+                self.fail(message);
+                false
+            }
         }
     }
 }

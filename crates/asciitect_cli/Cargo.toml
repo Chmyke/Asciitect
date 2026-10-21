@@ -15,4 +15,5 @@ asciitect_core = { path = "../asciitect_core" }
 asciitect_io = { path = "../asciitect_io" }
 
 [dev-dependencies]
+asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 tempfile = "3"

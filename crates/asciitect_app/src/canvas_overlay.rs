@@ -1,29 +1,62 @@
-//! View-only helpers: transparent ground, cell grid and the actual brush gesture.
+//! View-only helpers: transparent ground, cell grid, the actual brush gesture and the floating
+//! selection.
 
 use asciitect_core::{CellGeometry, GlyphId, Rgb, Session, Tool};
-use eframe::egui::{Color32, Painter, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{
+    Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
+    TextureOptions, Ui, pos2, vec2,
+};
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::{theme, view};
 
+mod floating;
+
+pub use floating::Floating;
+
+/// Side of a tile of the transparency checkerboard, in points.
+const TILE: f32 = 8.0;
+
+/// The 2 x 2 texture of the checkerboard: one texel to a tile, the colors alternating as the
+/// tiles of the screen do.
+fn checker_image() -> ColorImage {
+    ColorImage::new(
+        [2, 2],
+        vec![theme::CARD, theme::CARD2, theme::CARD2, theme::CARD],
+    )
+}
+
+/// The texture of the checkerboard, which the context keeps once it has loaded it.
+fn checker_texture(ctx: &Context) -> TextureId {
+    let key = Id::new("checkerboard-texture");
+    if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(key)) {
+        return texture.id();
+    }
+    let texture = ctx.load_texture(
+        "checkerboard",
+        checker_image(),
+        TextureOptions::NEAREST_REPEAT,
+    );
+    let id = texture.id();
+    ctx.data_mut(|data| data.insert_temp(key, texture));
+    id
+}
+
+/// The part of the repeated checker texture that lies under `rect`. The texture is two tiles
+/// wide, so the tiles keep the places they have on the screen, whatever the rectangle: those of
+/// one checkerboard line up with those of another, and with the one of the whole drawing.
+fn checker_uv(rect: Rect) -> Rect {
+    let period = 2.0 * TILE;
+    let to_uv = |point: Pos2| pos2(point.x / period, point.y / period);
+    Rect::from_min_max(to_uv(rect.min), to_uv(rect.max))
+}
+
+/// What a transparent background looks like: one image of the checker texture.
 pub fn checkerboard(painter: &Painter, rect: Rect) {
-    const STEP: f32 = 8.0;
-    let x0 = (rect.left() / STEP).floor() as i32;
-    let y0 = (rect.top() / STEP).floor() as i32;
-    let x1 = (rect.right() / STEP).ceil() as i32;
-    let y1 = (rect.bottom() / STEP).ceil() as i32;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let color = if (x + y) % 2 == 0 {
-                theme::CARD
-            } else {
-                theme::CARD2
-            };
-            let tile =
-                Rect::from_min_size(pos2(x as f32 * STEP, y as f32 * STEP), vec2(STEP, STEP));
-            painter.rect_filled(tile.intersect(rect), 0.0, color);
-        }
+    if rect.is_positive() {
+        let texture = checker_texture(painter.ctx());
+        painter.image(texture, rect, checker_uv(rect), Color32::WHITE);
     }
 }
 
@@ -109,75 +142,6 @@ pub fn gesture(
             glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
         }
     }
-    selection(ui, painter, image, editor, sheet, transparency, geometry);
-}
-
-/// Only sample visible cells: moving even a full canvas never rebuilds a full preview. Its cells
-/// are as `geometry` has them.
-fn selection(
-    ui: &Ui,
-    painter: &Painter,
-    image: Rect,
-    editor: &Editor,
-    sheet: &mut GlyphSheet,
-    transparency: bool,
-    geometry: CellGeometry,
-) {
-    let session = &editor.session;
-    if !session.has_floating_selection() {
-        return;
-    }
-    let doc = session.doc();
-    let to_rect = |outline: asciitect_core::Outline| {
-        view::cells_rect(
-            image,
-            doc.cols(),
-            doc.rows(),
-            outline.x,
-            outline.y,
-            outline.w,
-            outline.h,
-        )
-    };
-    let Some(destination) = session.selection_outline().map(to_rect) else {
-        return;
-    };
-    let affected = session
-        .selection_source_outline()
-        .map(to_rect)
-        .map_or(destination, |source| source.union(destination));
-    let clip = image.intersect(painter.clip_rect()).intersect(affected);
-    if !clip.is_positive() {
-        return;
-    }
-    let (x0, y0) = view::cell_at(image, doc.cols(), doc.rows(), clip.min);
-    let (x1, y1) = view::cell_at(image, doc.cols(), doc.rows(), clip.max);
-    for y in y0.max(0)..=y1.min(doc.rows() as i32 - 1) {
-        for x in x0.max(0)..=x1.min(doc.cols() as i32 - 1) {
-            let Some(cell) = session.selection_preview_at(x, y) else {
-                continue;
-            };
-            let rect = view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1);
-            painter.rect_filled(rect, 0.0, theme::CARD);
-            if let Some(rgb) = cell.bg.and_then(|id| doc.palette.get(id)) {
-                painter.rect_filled(rect, 0.0, color(rgb));
-            } else if transparency {
-                checkerboard(painter, rect.intersect(painter.clip_rect()));
-            }
-            if let Some(ink) = cell.ink
-                && let Some(rgb) = doc.palette.get(ink.fg)
-            {
-                glyphs::paint_glyph(
-                    ui,
-                    sheet,
-                    session.selection_preview_font(),
-                    ink.glyph,
-                    glyph_box(rect, geometry),
-                    color(rgb),
-                );
-            }
-        }
-    }
 }
 
 pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
@@ -247,9 +211,100 @@ fn brush_composite(
 mod tests {
     use super::*;
     use crate::test_fonts::tall_font;
-    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Turn, Well};
+    use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Well};
     use asciitect_io::default_font;
     use eframe::egui;
+
+    #[test]
+    fn the_checkerboard_is_one_shape() {
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 1200.0));
+            checkerboard(ui.painter(), rect);
+        });
+        let shapes = output.shapes.len();
+        output.drop_without_applying_deltas();
+        assert_eq!(shapes, 1);
+    }
+
+    #[test]
+    fn the_checker_texture_repeats_and_is_loaded_once() {
+        let ctx = egui::Context::default();
+        let uploaded = (0..3)
+            .map(|_| {
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    checkerboard(
+                        ui.painter(),
+                        Rect::from_min_size(Pos2::ZERO, vec2(40.0, 40.0)),
+                    );
+                });
+                let sent: Vec<_> = output
+                    .textures_delta
+                    .set
+                    .drain()
+                    .flat_map(|(_, deltas)| deltas)
+                    .filter(|delta| delta.image.size() == [2, 2])
+                    .collect();
+                output.drop_without_applying_deltas();
+                sent
+            })
+            .collect::<Vec<_>>();
+        let [first, later @ ..] = uploaded.as_slice() else {
+            unreachable!("three frames");
+        };
+        let [sent] = first.as_slice() else {
+            panic!(
+                "the texture is sent once, with the first checkerboard: {}",
+                first.len()
+            );
+        };
+        assert_eq!(sent.options, TextureOptions::NEAREST_REPEAT);
+        let egui::ImageData::Color(image) = &sent.image;
+        assert_eq!(image.pixels, checker_image().pixels);
+        assert!(later.iter().all(Vec::is_empty), "and kept");
+    }
+
+    /// The color of the tile under `point` as the checkerboard drew it when it filled one
+    /// rectangle per tile.
+    fn tile_color(point: Pos2) -> Color32 {
+        let tile = |value: f32| (value / 8.0).floor() as i32;
+        if (tile(point.x) + tile(point.y)) % 2 == 0 {
+            theme::CARD
+        } else {
+            theme::CARD2
+        }
+    }
+
+    /// The color of the texture of the checkerboard, repeated, at `uv`.
+    fn texel_at(uv: Pos2) -> Color32 {
+        let texel = |value: f32| (value * 2.0).floor().rem_euclid(2.0) as usize;
+        checker_image().pixels[texel(uv.y) * 2 + texel(uv.x)]
+    }
+
+    #[test]
+    fn checker_uv_keeps_the_parity_of_the_old_tiles() {
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let shown = [
+            rect(0.0, 0.0, 100.0, 60.0),
+            // Starting on both sides of the origin, between two tiles.
+            rect(-37.5, -12.25, 90.0, 44.0),
+            rect(-1000.0, -1000.0, -900.0, -950.0),
+            rect(5.0, 7.0, 21.0, 9.0),
+            rect(3000.5, 4000.25, 3100.0, 4100.0),
+        ];
+        for shown in shown {
+            let uv = checker_uv(shown);
+            for i in 0..40 {
+                for j in 0..40 {
+                    // Strictly inside a tile: a tile edge is where the old rule is not tested.
+                    let at = vec2((i as f32 + 0.37) / 40.0, (j as f32 + 0.61) / 40.0);
+                    let point = shown.min + at * shown.size();
+                    let texel = uv.min + at * uv.size();
+                    assert_eq!(texel_at(texel), tile_color(point), "{shown:?} at {point:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn glyph_box_puts_the_glyph_where_the_render_does() {
@@ -340,51 +395,6 @@ mod tests {
         // Of an odd margin, the pixel that is left goes to the right: 4 before the glyph, 5 after.
         let odd = hovering_over_a_cell(odd_font(), CellShape::Square);
         assert_eq!(painted_glyph_boxes(&odd), [rect(50.0, 42.0, 64.0, 74.0)]);
-    }
-
-    #[test]
-    fn a_floating_selection_puts_its_glyphs_where_the_render_does() {
-        let mut editor = Editor::new(Document::new(6, 4, odd_font()).unwrap());
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(0, 0);
-        editor.session.set_cell_shape(CellShape::Square);
-        editor.session.select_all();
-        editor.session.copy();
-        editor.session.paste(1, 1);
-        assert!(editor.session.has_floating_selection());
-        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
-        assert_eq!(painted_glyph_boxes(&editor), [rect(50.0, 42.0, 64.0, 74.0)]);
-    }
-
-    #[test]
-    fn turning_a_floating_paste_changes_what_is_painted() {
-        let mut editor = Editor::new(Document::new(4, 2, default_font()).unwrap());
-        let slash = editor.session.doc().font.by_char('/').unwrap();
-        editor.session.brush.glyph = Some(slash);
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(0, 0);
-        editor.session.tool = Tool::Select;
-        editor.session.pointer_down(0, 0);
-        editor.session.pointer_up(1, 0);
-        editor.session.copy();
-        editor.session.paste(0, 1);
-        assert!(editor.session.has_floating_selection());
-        let revision = editor.session.floating_revision();
-        let before = painted_glyph_boxes(&editor);
-        assert_eq!(before.len(), 1, "only the slash is painted: {before:?}");
-        editor.session.turn_selection(Turn::FlipHorizontal);
-        assert!(editor.session.floating_revision() > revision);
-        let after = painted_glyph_boxes(&editor);
-        assert_eq!(after.len(), 1, "still one glyph: {after:?}");
-        assert!(
-            after[0].min.x > before[0].min.x,
-            "the glyph moved to the right: {before:?} then {after:?}"
-        );
-        assert_eq!(
-            (after[0].min.y, after[0].max.y),
-            (before[0].min.y, before[0].max.y),
-            "and stayed on its row"
-        );
     }
 
     #[test]

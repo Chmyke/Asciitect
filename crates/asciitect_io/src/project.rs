@@ -1,6 +1,6 @@
 use asciitect_core::{
     Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
-    Layer, MAX_CANVAS, Palette, Rgb, Tag,
+    Layer, MAX_CANVAS, MAX_CELLS, Palette, Rgb, Tag, cell_count, check_cells,
 };
 
 use std::fmt::Write as _;
@@ -22,9 +22,13 @@ pub fn is_project_path(path: &Path) -> bool {
 }
 
 fn named_like_a_project(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+    let Some(name) = path.file_name() else {
         return false;
     };
+    // WHY: a file name is not always text (bytes on Linux, 16-bit units on Windows). The lossy
+    // reading replaces only what is not Unicode; the extension, the dots and the spaces are
+    // ASCII and survive, so such a name is still recognized instead of escaping the refusal.
+    let name = name.to_string_lossy();
     let name = name.trim_end_matches(['.', ' ']);
     Path::new(name)
         .extension()
@@ -222,7 +226,8 @@ impl ProjectRead {
                         cels,
                         ..
                     } = *cels;
-                    return Document::from_parts(DocumentParts {
+                    // Every cell was checked as it was read.
+                    return Document::from_checked_cells(DocumentParts {
                         cols: start.cols,
                         rows: start.rows,
                         palette: start.palette,
@@ -288,13 +293,17 @@ fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
     }
 }
 
-/// The layers, the frames and the tags, after the font.
+/// The layers, the frames and the tags, after the font. A count that puts the drawing over the
+/// cell budget is refused on its own line, before any line it announces is read and long before
+/// the first grid is allocated.
 fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, FormatError> {
     let mut layers = Vec::new();
     let layer_count = count(lines, "layers")?;
     if layer_count == 0 {
         return Err(lines.error(DocError::NoLayer.to_string()));
     }
+    // One frame at least, so layers alone over the budget are refused here, not at `frames`.
+    check_budget(lines, layer_count, 1, &start)?;
     for _ in 0..layer_count {
         const EXPECTED: &str = "expected `layer <visible|hidden> <unlocked|locked> <name>`";
         let line = lines.next_line()?;
@@ -321,6 +330,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     if frame_count == 0 {
         return Err(lines.error(DocError::NoFrame.to_string()));
     }
+    check_budget(lines, layer_count, frame_count, &start)?;
     for _ in 0..frame_count {
         let fields = lines.fields("frame", 1)?;
         frames.push(Frame {
@@ -357,12 +367,38 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     })
 }
 
+/// Refuses `layers` × `frames` cels of the canvas in `start` if they are over the cell budget,
+/// as an error at the line last read.
+fn check_budget(
+    lines: &Lines,
+    layers: usize,
+    frames: usize,
+    start: &Start,
+) -> Result<(), FormatError> {
+    check_cells(layers, frames, start.cols, start.rows, MAX_CELLS)
+        .map_err(|e| lines.error(e.to_string()))
+}
+
 impl Cels {
     /// Reads cels, frame by frame and layer by layer, row by row, until all are read or the
     /// text up to byte `until` is. Returns whether all are read.
     fn read(&mut self, lines: &mut Lines, until: usize) -> Result<bool, FormatError> {
         let (cols, rows) = (self.start.cols, self.start.rows);
-        let total = self.layers.len() * self.frames.len();
+        // `read_timeline` kept the cels within the budget, so the product fits; it is still
+        // checked, since a wrapped product would be 0 on a 32-bit target and end the reading
+        // with no cel at all.
+        let total = self
+            .layers
+            .len()
+            .checked_mul(self.frames.len())
+            .ok_or_else(|| {
+                let cells = cell_count(self.layers.len(), self.frames.len(), cols, rows);
+                let refusal = DocError::TooManyCells {
+                    cells,
+                    limit: MAX_CELLS,
+                };
+                lines.error(refusal.to_string())
+            })?;
         while self.cels.len() < total && lines.offset() < until {
             let (mut grid, y) = match self.open.take() {
                 Some(open) => open,
@@ -663,6 +699,55 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_project_named_in_bytes_that_are_not_utf8_is_still_a_project() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        // A Linux file name is bytes: `café` in Latin-1 is not UTF-8, and it is still saved
+        // as a project.
+        for name in [
+            &b"caf\xe9.asciitect"[..],
+            b"caf\xe9.ASCIITECT",
+            b"caf\xe9.asciitect. ",
+            b"dir/\xff\xfe.AsciiTect",
+        ] {
+            assert!(
+                is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+        for name in [&b"caf\xe9.txt"[..], b"caf\xe9.asciitect.txt", b"caf\xe9"] {
+            assert!(
+                !is_project_path(Path::new(OsStr::from_bytes(name))),
+                "{name:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_project_named_with_an_unpaired_surrogate_is_still_a_project() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        // A Windows file name is 16-bit units, and nothing forces them to pair up.
+        let named = |units: &[u16], extension: &str| {
+            let mut name = units.to_vec();
+            name.extend(extension.encode_utf16());
+            OsString::from_wide(&name)
+        };
+        for extension in [".asciitect", ".ASCIITECT", ".asciitect. "] {
+            let name = named(&[0xD800], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+            let name = named(&[b'a' as u16, 0xDC00, b'b' as u16], extension);
+            assert!(is_project_path(Path::new(&name)), "{name:?}");
+        }
+        for extension in [".txt", ".asciitect.txt", ""] {
+            let name = named(&[0xD800], extension);
+            assert!(!is_project_path(Path::new(&name)), "{name:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_link_to_a_project_is_a_project_path() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("other.asciitect");
@@ -782,5 +867,91 @@ mod tests {
             }
             assert!(error.message.contains(needle), "{text:?} gave {error}");
         }
+    }
+
+    /// `TINY` up to its `layers` line, on a canvas of `cols` × `rows`, then `layers` and `frames`
+    /// lines declaring these counts followed by that many layer and frame lines: the file a
+    /// reader meets when the counts, not the cels, are what is large. It stops before the cels.
+    fn declaring(cols: u32, rows: u32, layers: usize, frames: usize) -> String {
+        let start = TINY.split("layers 1").next().unwrap();
+        let mut text = start.replace("canvas 2 1", &format!("canvas {cols} {rows}"));
+        text.push_str(&format!("layers {layers}\n"));
+        text.push_str(&"layer visible unlocked L\n".repeat(layers));
+        text.push_str(&format!("frames {frames}\n"));
+        text.push_str(&"frame 100\n".repeat(frames));
+        text.push_str("tags 0\n");
+        text
+    }
+
+    /// The 1-based number of the `frames` line of a file made by `declaring`: the `layers`
+    /// line is the 10th of `TINY`, then come the layer lines.
+    fn frames_line(layers: usize) -> usize {
+        10 + layers + 1
+    }
+
+    #[test]
+    fn a_file_over_the_budget_is_refused_at_its_frames_line() {
+        // 24 layers fit by themselves (25,165,824 cells); the second frame is what goes over.
+        let text = declaring(1024, 1024, 24, 2);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, frames_line(24), "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn layers_alone_over_the_budget_are_refused_at_their_own_line() {
+        let text = declaring(1024, 1024, 48, 1);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 10, "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_file_whose_counts_multiply_past_the_address_space_is_refused_quickly() {
+        // 65,536 layers × 65,536 frames is 2^32 cels: 0 once wrapped to 32 bits, so a browser
+        // would have taken the file for an empty one. It is about 2 MB of text.
+        let text = declaring(1, 1, 65_536, 65_536);
+        assert!(text.len() > 2_000_000, "{}", text.len());
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, frames_line(65_536), "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 4,294,967,296 is over the limit of 50,000,000"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_absurd_layer_count_is_refused_before_its_lines_are_read() {
+        let start = TINY.split("layers 1").next().unwrap();
+        let text = format!("{start}layers 18446744073709551615\n");
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.line, 10, "{error}");
+        assert!(
+            error
+                .message
+                .starts_with("too many cells: 18,446,744,073,709,551,615 is over the limit"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn counts_within_the_budget_go_on_to_the_cels() {
+        // 4 layers × 5 frames × 5 × 5 is far under the budget, so the reader gets past the
+        // counts and asks for the first cel, which this file does not have.
+        let text = declaring(5, 5, 4, 5);
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(error.message, "expected `cel`", "{error}");
     }
 }

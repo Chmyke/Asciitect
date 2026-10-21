@@ -1,6 +1,6 @@
 //! Timeline commands end transient gestures before changing cel addresses.
 use super::{Gesture, Session};
-use crate::{Dirty, Grid, Layer, Op, TimelineEdit};
+use crate::{Dirty, DocError, Grid, Layer, Op, TimelineEdit};
 
 impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
@@ -16,8 +16,15 @@ impl Session {
     }
 
     /// Inserts a frame with the current duration after the current one and makes it current;
-    /// `duplicate` copies the current cels, otherwise they are empty.
-    pub fn insert_frame(&mut self, duplicate: bool) {
+    /// `duplicate` copies the current cels, otherwise they are empty. Refused, changing nothing
+    /// but `refused()`, when the drawing would pass the cell budget.
+    pub fn insert_frame(&mut self, duplicate: bool) -> Result<(), DocError> {
+        self.require_cells(
+            self.doc.layers().len(),
+            self.doc.frames().len() + 1,
+            self.doc.cols(),
+            self.doc.rows(),
+        )?;
         self.finish_cel_edit();
         let index = self.frame + 1;
         let value = self.doc.frames()[self.frame];
@@ -46,6 +53,7 @@ impl Session {
             tags,
         }));
         self.frame = index;
+        Ok(())
     }
 
     /// Deletes the current frame unless it is the only one; a tag covering only that frame goes
@@ -133,8 +141,15 @@ impl Session {
         }));
     }
 
-    /// Adds an empty layer above the current one and makes it current.
-    pub fn insert_layer(&mut self) {
+    /// Adds an empty layer above the current one and makes it current. Refused, changing nothing
+    /// but `refused()`, when the drawing would pass the cell budget.
+    pub fn insert_layer(&mut self) -> Result<(), DocError> {
+        self.require_cells(
+            self.doc.layers().len() + 1,
+            self.doc.frames().len(),
+            self.doc.cols(),
+            self.doc.rows(),
+        )?;
         self.finish_cel_edit();
         let index = self.layer + 1;
         let value = Layer {
@@ -151,6 +166,7 @@ impl Session {
             cels,
         }));
         self.layer = index;
+        Ok(())
     }
 
     /// Starts a run of duration changes that undoes as one step, e.g. while a field is being

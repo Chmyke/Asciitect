@@ -191,6 +191,19 @@ fn shift_l_turns_left_and_keeps_the_tool() {
     assert_eq!((turned.w, turned.h), (1, 2));
 }
 
+/// A button the keyboard reached keeps Enter, Space and the arrows for itself, not the letters.
+#[test]
+fn a_shift_key_turns_while_a_button_has_the_keyboard_focus() {
+    let mut window = window_of(app_with(&[(0, 0, '/'), (1, 0, 'A')]));
+    drag(&mut window, &[(0, 0), (1, 0)]);
+    window.get_by_label("Grid").focus();
+    window.run();
+    window.key_press_modifiers(Modifiers::SHIFT, Key::L);
+    window.run();
+    let turned = window.state().editor.session.selection().unwrap();
+    assert_eq!((turned.w, turned.h), (1, 2));
+}
+
 /// The character in a cell of the first layer and the frame `frame`.
 fn char_in_frame(window: &Window, frame: usize, x: i32, y: i32) -> Option<char> {
     let doc = window.state().editor.session.doc();
@@ -388,13 +401,17 @@ fn no_group_splits_and_no_separator_starts_or_ends_a_line_at_every_width_up_to_1
             .iter()
             .map(|label| window.get_by_label(label).rect())
             .collect();
+        // The line of the tool options lies between the strip and the canvas, with a separator
+        // of its own: a separator belongs to the strip when its middle is within the strip.
+        let strip_bottom = rects.iter().map(Rect::bottom).fold(f32::MIN, f32::max);
         let separators: Vec<_> = vertical_lines(window)
             .into_iter()
             .filter(|&(x, top, bottom)| {
+                let middle = (top + bottom) / 2.0;
                 x > canvas.left() + 4.0
                     && x < canvas.right() - 4.0
-                    && top >= strip_top
-                    && bottom <= canvas.top()
+                    && middle >= strip_top
+                    && middle <= strip_bottom
             })
             .collect();
         assert!(!separators.is_empty(), "the separators are found {context}");

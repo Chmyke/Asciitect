@@ -1,11 +1,14 @@
 //! A live bitmap editor for the current brush glyph.
 
-use asciitect_core::GlyphId;
+use asciitect_core::{GlyphId, Grid, Session};
 use eframe::egui::{
     self, PointerButton, Rect, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use crate::{editor::Editor, theme};
+use crate::{editor::Editor, theme, widgets};
+
+/// What the New glyph window says of a character it cannot give a glyph.
+const UNUSABLE_CHARACTER: &str = "Use one unassigned, printable character.";
 
 #[derive(Default)]
 pub struct GlyphEditor {
@@ -13,7 +16,89 @@ pub struct GlyphEditor {
     character: String,
     error: Option<String>,
     stroke: Option<(GlyphId, PointerButton)>,
-    usage: Option<(GlyphId, u64, usize)>,
+    usage: UsageCache,
+}
+
+/// The number of cells showing a glyph, kept while it is still true.
+///
+/// Outside a glyph stroke the count holds as long as the session's revision does. A stroke moves
+/// the revision with every pixel yet never writes a cell, and a count scans every cell of every
+/// frame: so during a stroke it holds as long as the cells do, told by a copy of the grids that
+/// shares its cells with the document's until one of them writes. The copy is dropped when the
+/// stroke ends; kept at rest, it would make the next cell write copy the whole grid.
+#[derive(Default)]
+struct UsageCache {
+    entry: Option<Counted>,
+    /// How many times the cells were scanned.
+    #[cfg(test)]
+    scans: u32,
+}
+
+struct Counted {
+    id: GlyphId,
+    count: usize,
+    basis: Basis,
+}
+
+/// What a count was taken from, which says when it stops being true.
+enum Basis {
+    /// The revision moves with every change of the document, font and cells alike, which may
+    /// share one undo group.
+    Revision(u64),
+    /// The grids as they were: a cell written since is a grid that no longer shares its cells.
+    Cels(Vec<Grid>),
+}
+
+impl Basis {
+    fn of(session: &Session, stroking: bool) -> Self {
+        if stroking {
+            Self::Cels(session.doc().cels().to_vec())
+        } else {
+            Self::Revision(session.revision())
+        }
+    }
+
+    fn holds(&self, session: &Session) -> bool {
+        match self {
+            Self::Revision(revision) => *revision == session.revision(),
+            Self::Cels(copies) => {
+                let cels = session.doc().cels();
+                copies.len() == cels.len()
+                    && copies
+                        .iter()
+                        .zip(cels)
+                        .all(|(copy, cel)| copy.shares_cells_with(cel))
+            }
+        }
+    }
+}
+
+impl UsageCache {
+    /// The cells showing `id`; `stroking` tells whether a glyph stroke is going on.
+    fn count(&mut self, session: &Session, id: GlyphId, stroking: bool) -> usize {
+        match &mut self.entry {
+            Some(counted) if counted.id == id && counted.basis.holds(session) => {
+                // The count is still true; only what vouches for it changes with the stroke.
+                if matches!(counted.basis, Basis::Cels(_)) != stroking {
+                    counted.basis = Basis::of(session, stroking);
+                }
+                counted.count
+            }
+            entry => {
+                #[cfg(test)]
+                {
+                    self.scans += 1;
+                }
+                let count = session.glyph_usage(id);
+                *entry = Some(Counted {
+                    id,
+                    count,
+                    basis: Basis::of(session, stroking),
+                });
+                count
+            }
+        }
+    }
 }
 
 impl GlyphEditor {
@@ -38,13 +123,7 @@ impl GlyphEditor {
         };
         let font = editor.session.doc().font.clone();
         let glyph = font.get(id).unwrap();
-        let revision = editor.session.revision();
-        // The count is stable between edits; font and cell changes may share one undo group.
-        let count = match &self.usage {
-            Some((previous, rev, count)) if *previous == id && *rev == revision => *count,
-            _ => editor.session.glyph_usage(id),
-        };
-        self.usage = Some((id, revision, count));
+        let count = self.usage.count(&editor.session, id, self.stroke.is_some());
         ui.horizontal(|ui| {
             let name = glyph.ch().map_or_else(
                 || format!("#{}", id.0),
@@ -142,19 +221,24 @@ impl GlyphEditor {
             return;
         }
         let mut close = false;
-        let response = egui::Modal::new(egui::Id::new("new_glyph")).show(ctx, |ui| {
+        let response = widgets::steady_modal(ctx, egui::Id::new("new_glyph"), |ui| {
             ui.heading("New glyph");
-            ui.label("Character (optional)");
-            ui.text_edit_singleline(&mut self.character);
+            let label = ui.label("Character (optional)");
+            ui.text_edit_singleline(&mut self.character)
+                .labelled_by(label.id);
             ui.weak("Leave empty for a drawing symbol without a keyboard character.");
             let valid = self.character.chars().count() <= 1
                 && self
                     .character
                     .chars()
                     .all(|ch| editor.session.check_new_glyph_char(ch).is_ok());
-            if !valid {
-                ui.label("Use one unassigned, printable character.");
-            }
+            // What is wrong with the character, else why the last glyph could not be made.
+            let message = if valid {
+                self.error.as_deref()
+            } else {
+                Some(UNUSABLE_CHARACTER)
+            };
+            widgets::message_slot(ui, &[UNUSABLE_CHARACTER], message);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(valid, egui::Button::new("Create glyph"))
@@ -172,9 +256,6 @@ impl GlyphEditor {
                     close = true;
                 }
             });
-            if let Some(error) = &self.error {
-                ui.label(error);
-            }
         });
         if close || response.should_close() {
             self.new_open = false;
@@ -187,4 +268,78 @@ fn pixel_at(rect: Rect, step: f32, pos: egui::Pos2) -> (i32, i32) {
         ((pos.x - rect.left()) / step).floor() as i32,
         ((pos.y - rect.top()) / step).floor() as i32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A drawing with the `#` glyph (the brush's) painted at the first `n` cells of its top row.
+    fn editor_with_cells(n: i32) -> (Editor, GlyphId) {
+        let mut editor = Editor::blank(6, 4).unwrap();
+        let id = editor.session.brush.glyph.unwrap();
+        for x in 0..n {
+            editor.session.pointer_down(x, 0);
+            editor.session.pointer_up(x, 0);
+        }
+        (editor, id)
+    }
+
+    #[test]
+    fn a_glyph_stroke_counts_the_usage_once() {
+        let (mut editor, id) = editor_with_cells(3);
+        let session = &mut editor.session;
+        let mut usage = UsageCache::default();
+        assert_eq!(usage.count(session, id, false), 3);
+        assert_eq!(usage.count(session, id, false), 3);
+        assert_eq!(usage.scans, 1, "nothing changed at rest");
+        let before = session.revision();
+        session.begin_glyph_stroke(id, 0, 0, true);
+        assert_eq!(usage.count(session, id, true), 3);
+        let first = usage.scans;
+        for step in 1..=20 {
+            session.drag_glyph_stroke(step % 8, step / 8);
+            assert_eq!(usage.count(session, id, true), 3);
+        }
+        assert_ne!(session.revision(), before, "the stroke moved the revision");
+        assert_eq!(usage.scans, first, "twenty steps counted nothing more");
+        session.finish_glyph_stroke();
+        assert_eq!(usage.count(session, id, false), 3);
+        assert_eq!(
+            usage.scans, first,
+            "the end of the stroke counts nothing more"
+        );
+    }
+
+    #[test]
+    fn a_painted_cell_is_counted_again() {
+        let (mut editor, id) = editor_with_cells(3);
+        let session = &mut editor.session;
+        let mut usage = UsageCache::default();
+        usage.count(session, id, false);
+        session.begin_glyph_stroke(id, 0, 0, true);
+        assert_eq!(usage.count(session, id, true), 3);
+        let scans = usage.scans;
+        // A cell written during the stroke (a shortcut, an undo) moves the count.
+        session.pointer_down(4, 3);
+        session.pointer_up(4, 3);
+        assert_eq!(usage.count(session, id, true), 4);
+        assert_eq!(usage.scans, scans + 1);
+        session.finish_glyph_stroke();
+        session.pointer_down(5, 3);
+        session.pointer_up(5, 3);
+        assert_eq!(usage.count(session, id, false), 5);
+        assert_eq!(usage.scans, scans + 2);
+    }
+
+    #[test]
+    fn another_glyph_is_counted_on_its_own() {
+        let (mut editor, id) = editor_with_cells(2);
+        let session = &mut editor.session;
+        let mut usage = UsageCache::default();
+        assert_eq!(usage.count(session, id, false), 2);
+        let other = GlyphId(id.0 + 1);
+        assert_eq!(usage.count(session, other, false), 0);
+        assert_eq!(usage.scans, 2);
+    }
 }

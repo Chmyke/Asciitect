@@ -15,8 +15,10 @@ use crate::{bars, tools};
 /// Width of the tool column, in points: one 32-point button and its margins.
 pub const TOOLS_WIDTH: f32 = 48.0;
 
-/// Width of the color column, in points: eight palette blocks and its margins.
-pub const COLORS_WIDTH: f32 = 164.0;
+/// Width of the color column, in points: its left margin (8), eight palette blocks (144) and
+/// the lane of their scroll bar (8), the lane of the column's own bar in place of a right margin
+/// (8), and the point egui keeps for the line between the column and the canvas.
+pub const COLORS_WIDTH: f32 = 169.0;
 
 /// Width of the glyph panel, in points.
 pub const GLYPHS_WIDTH: f32 = 280.0;
@@ -92,7 +94,12 @@ fn button_width(ui: &Ui, text: &str) -> f32 {
 
 /// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
 /// the first line are taken; a group is preceded by a separator, except at the start of a line.
-fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]) -> [bool; N] {
+pub(crate) fn group_breaks<const N: usize>(
+    row: f32,
+    gap: f32,
+    first: f32,
+    widths: [f32; N],
+) -> [bool; N] {
     // `used` is where the next widget goes on its line, the gap after the last one included.
     let mut used = first + gap;
     widths.map(|width| {
@@ -108,7 +115,7 @@ fn group_breaks<const N: usize>(row: f32, gap: f32, first: f32, widths: [f32; N]
 }
 
 /// Starts a group, on the next line with no separator or after a separator on this one.
-fn begin_group(ui: &mut Ui, new_line: bool) {
+pub(crate) fn begin_group(ui: &mut Ui, new_line: bool) {
     if new_line {
         ui.end_row();
     } else {
@@ -176,7 +183,8 @@ pub fn show(
         asked = asked.or(bars::top(ui, editor, &mut panels.resize));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
-        bars::status(ui, editor, notice);
+        let editing = colors::edit_status(&mut panels.colors, &editor.session);
+        bars::status(ui, editor, editing.as_deref(), notice);
     });
     let timeline = egui::Panel::bottom("timeline")
         .default_size(panels.timeline_height.0)
@@ -193,9 +201,13 @@ pub fn show(
         .show(ui, |ui| {
             asked = asked.or(tools::show(ui, editor));
         });
+    // The column's scroll bar takes the place of the right margin, beside the blocks.
+    let mut colors_frame = egui::Frame::side_top_panel(ui.style());
+    colors_frame.inner_margin.right = 0;
     egui::Panel::left("colors")
         .exact_size(COLORS_WIDTH)
         .resizable(false)
+        .frame(colors_frame)
         .show(ui, |ui| {
             colors::show(ui, editor, &mut panels.colors, &mut panels.glyph_sheet);
         });
@@ -247,6 +259,7 @@ pub fn show(
                 ui.set_width(ui.available_width());
                 let playing = panels.animation.playback.is_playing();
                 asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
+                crate::tool_options::show(ui, &mut editor.session);
             });
         panels.surface.onion = panels.animation.onion && !panels.animation.playback.is_playing();
         canvas::show(

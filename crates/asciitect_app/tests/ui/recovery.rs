@@ -9,7 +9,7 @@ use asciitect_app::files::Picker;
 use asciitect_app::recovery::INTERVAL;
 use asciitect_io::{Recovery, write_project};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{ViewportCommand, ViewportEvent, ViewportId};
+use eframe::egui::{Key, ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::kittest::Queryable;
 
 /// Real time a backup written on its thread may take to land.
@@ -122,8 +122,45 @@ fn backups_can_be_discarded() {
     let mut window = window_of(App::new().with_recovery(dir.path().to_owned()));
     window.get_by_label("2 backups were found; the most recent opens, the others wait.");
     press(&mut window, "Discard backups");
+    window.get_by_label("Discard 2 backups?");
+    window.get_by_label("They cannot be recovered afterwards.");
+    assert_eq!(files(dir.path()).len(), 2, "the first click only asks");
+    press(&mut window, "Discard backups");
     assert!(window.state().dialog.is_none());
     assert!(files(dir.path()).is_empty());
+}
+
+#[test]
+fn one_backup_is_asked_about_in_the_singular() {
+    let dir = tempfile::tempdir().unwrap();
+    crashed_run(dir.path(), "session-one");
+    let mut window = window_of(App::new().with_recovery(dir.path().to_owned()));
+    press(&mut window, "Discard backups");
+    window.get_by_label("Discard the backup?");
+    window.get_by_label("It cannot be recovered afterwards.");
+}
+
+#[test]
+fn back_keeps_the_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    crashed_run(dir.path(), "session-one");
+    crashed_run(dir.path(), "session-two");
+    let mut window = window_of(App::new().with_recovery(dir.path().to_owned()));
+    press(&mut window, "Discard backups");
+    press(&mut window, "Back");
+    assert!(matches!(window.state().dialog, Some(Dialog::Recover(_))));
+    window.get_by_label("2 backups were found; the most recent opens, the others wait.");
+    assert_eq!(files(dir.path()).len(), 2);
+    // Escape does the same as Back: it never discards.
+    press(&mut window, "Discard backups");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(matches!(window.state().dialog, Some(Dialog::Recover(_))));
+    assert_eq!(files(dir.path()).len(), 2);
+    // And the offer still works: the most recent opens.
+    press(&mut window, "Recover");
+    assert!(window.state().dialog.is_none());
+    assert_eq!(window.state().editor.title(), "Untitled *");
 }
 
 #[test]
@@ -314,6 +351,7 @@ fn a_backup_that_cannot_be_discarded_says_so() {
     let stuck = dir.path().join("session-stuck.asciitect");
     std::fs::remove_file(&stuck).unwrap();
     std::fs::create_dir(&stuck).unwrap();
+    press(&mut window, "Discard backups");
     press(&mut window, "Discard backups");
     match &window.state().dialog {
         Some(Dialog::Error(message)) => {
