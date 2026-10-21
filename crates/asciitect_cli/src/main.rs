@@ -6,11 +6,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
-use asciitect_convert::{
-    Choices, ConvertError, Effort, Engine, Frames, GlyphChoices, Input, Plan, Settings, Source,
-    converted,
-};
-use asciitect_core::{Document, Grid, NewLayer, Rgb};
+use asciitect_convert::{Area, ConvertError, Recipe, Settings, Source, convert_to_layer};
+use asciitect_core::{Document, NewLayer};
 use asciitect_io::{
     GifOptions, ImportError, ImportOptions, export_gif, export_png, export_text, import_ttf,
     is_project_path, read_project, save_atomic, save_bytes_atomic, write_font_file, write_project,
@@ -266,58 +263,32 @@ fn reference_layer(doc: &Document, settings: Settings) -> Result<NewLayer, Refer
     let reference = doc.reference().ok_or(ReferenceError::NoReference)?;
     let (x, y, width, height) = reference.rect();
     let picture = &reference.picture;
-    let palette: Vec<Rgb> = doc.palette.colors().to_vec();
-    let mut engine = Engine::new(Input {
-        frames: vec![Source {
-            width: picture.width(),
-            height: picture.height(),
-            rgba: picture.rgba().clone(),
-        }],
-        area: asciitect_convert::Area {
-            x,
-            y,
-            width,
-            height,
-        },
-        cols: doc.cols(),
-        rows: doc.rows(),
-        font: doc.font.clone(),
-        shape: doc.cell_shape(),
-        palette: palette.clone(),
-    })
-    .map_err(ReferenceError::Convert)?;
-    let plan = Plan {
+    let source = Source {
+        width: picture.width(),
+        height: picture.height(),
+        rgba: picture.rgba().clone(),
+    };
+    let area = Area {
+        x,
+        y,
+        width,
+        height,
+    };
+    // A still picture: its one frame is never added to the drawing, so its duration is unread.
+    let durations = [doc.frames()[0].duration_ms];
+    let recipe = Recipe {
         settings,
-        glyphs: GlyphChoices::default(),
-        effort: Effort::Full,
-        frames: Frames::All,
-        ramp: None,
+        ..Recipe::default()
     };
-    let glyphs = GlyphChoices::default();
-    engine.start_apply(
-        &plan,
-        &Choices {
-            glyphs: &glyphs,
-            rules: &[],
-            variants: settings.variants,
-            seed: settings.seed,
-        },
-    );
-    while !engine.step().done {}
-    let (Some(selections), Some(colours)) = (engine.selections(), engine.selection_colours())
-    else {
-        unreachable!("the apply work is done once a step says so");
-    };
-    let made = converted(&selections.iter().collect::<Vec<_>>(), colours, &palette);
-    let mut cels = made.grids;
-    cels.resize_with(doc.frames().len(), || Grid::new(doc.cols(), doc.rows()));
-    Ok(NewLayer {
-        name: REFERENCE_LAYER.to_owned(),
-        colors: made.colors,
-        cels,
-        new_frames: Vec::new(),
-        palette_len: palette.len(),
-    })
+    convert_to_layer(
+        doc,
+        vec![source],
+        &durations,
+        area,
+        REFERENCE_LAYER,
+        &recipe,
+    )
+    .map_err(ReferenceError::Convert)
 }
 
 /// An outline font converted as the font panel of the application converts it, written as an

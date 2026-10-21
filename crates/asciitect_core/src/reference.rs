@@ -139,24 +139,10 @@ impl Reference {
     /// sides on the axis where it is tighter; the other axis is centered. Rounding can leave it
     /// a pixel larger than the drawing, and a sliver cannot be narrower than one pixel.
     pub fn fitted(picture: Picture, drawing_w: u32, drawing_h: u32) -> Self {
-        let (drawing_w, drawing_h) = (drawing_w.max(1), drawing_h.max(1));
-        let (picture_w, picture_h) = (u128::from(picture.width), u128::from(picture.height));
-        // The picture is at least as wide for its height as the drawing exactly when
-        // `picture_w / picture_h >= drawing_w / drawing_h`; then the widths decide.
-        let width = if picture_w * u128::from(drawing_h) >= picture_h * u128::from(drawing_w) {
-            u128::from(drawing_w)
-        } else {
-            rounded_div(u128::from(drawing_h) * picture_w, picture_h)
-        };
-        let width = u32::try_from(width.clamp(1, u128::from(MAX_REFERENCE_WIDTH)))
-            .unwrap_or(MAX_REFERENCE_WIDTH);
-        let height = height_at(&picture, width);
-        // WHY: the difference is divided as a signed number, so a picture that is a pixel too
-        // large sits a pixel off center rather than wrapping around.
-        let center = |drawing: u32, size: u32| offset((i64::from(drawing) - i64::from(size)) / 2);
+        let (x, y, width, _) = fitted_rect(picture.width, picture.height, drawing_w, drawing_h);
         let placement = Placement {
-            x: center(drawing_w, width),
-            y: center(drawing_h, height),
+            x,
+            y,
             width,
             opacity: 50,
             visible: true,
@@ -246,11 +232,50 @@ fn rounded_div(numerator: u128, denominator: u128) -> u128 {
     (numerator + denominator / 2) / denominator
 }
 
+/// Where a picture of `picture_w` by `picture_h` pixels lies once fitted into a drawing of
+/// `drawing_w` by `drawing_h` pixels, as `Reference::fitted` places it: x, y, width and height in
+/// drawing pixels. A side of 0 is taken as 1. What a conversion of an imported or pasted
+/// picture covers: the size alone decides, so no `Picture` (and no PNG) is needed.
+pub fn fitted_rect(
+    picture_w: u32,
+    picture_h: u32,
+    drawing_w: u32,
+    drawing_h: u32,
+) -> (i32, i32, u32, u32) {
+    let (drawing_w, drawing_h) = (drawing_w.max(1), drawing_h.max(1));
+    let (picture_w, picture_h) = (picture_w.max(1), picture_h.max(1));
+    let (wide_w, wide_h) = (u128::from(picture_w), u128::from(picture_h));
+    // The picture is at least as wide for its height as the drawing exactly when
+    // `picture_w / picture_h >= drawing_w / drawing_h`; then the widths decide.
+    let width = if wide_w * u128::from(drawing_h) >= wide_h * u128::from(drawing_w) {
+        u128::from(drawing_w)
+    } else {
+        rounded_div(u128::from(drawing_h) * wide_w, wide_h)
+    };
+    let width = u32::try_from(width.clamp(1, u128::from(MAX_REFERENCE_WIDTH)))
+        .unwrap_or(MAX_REFERENCE_WIDTH);
+    let height = height_of(picture_w, picture_h, width);
+    // WHY: the difference is divided as a signed number, so a picture that is a pixel too
+    // large sits a pixel off center rather than wrapping around.
+    let center = |drawing: u32, size: u32| offset((i64::from(drawing) - i64::from(size)) / 2);
+    (
+        center(drawing_w, width),
+        center(drawing_h, height),
+        width,
+        height,
+    )
+}
+
 /// The height of `picture` shown `width` pixels wide: `max(1, (width * h + w / 2) / w)`.
 fn height_at(picture: &Picture, width: u32) -> u32 {
+    height_of(picture.width, picture.height, width)
+}
+
+/// The height of a picture of `picture_w` by `picture_h` pixels shown `width` pixels wide.
+fn height_of(picture_w: u32, picture_h: u32, width: u32) -> u32 {
     let height = rounded_div(
-        u128::from(width) * u128::from(picture.height),
-        u128::from(picture.width),
+        u128::from(width) * u128::from(picture_h),
+        u128::from(picture_w.max(1)),
     );
     u32::try_from(height.max(1)).unwrap_or(u32::MAX)
 }
@@ -299,6 +324,24 @@ mod tests {
         assert_eq!(tall.rect(), (53, 0, 53, 159));
         assert_eq!(tall.placement.opacity, 50);
         assert!(tall.placement.visible);
+    }
+
+    #[test]
+    fn the_fitted_rectangle_of_a_size_is_that_of_the_fitted_reference() {
+        for (picture_w, picture_h, drawing_w, drawing_h) in [
+            (4, 4, 160, 160),
+            (16, 9, 320, 180),
+            (1920, 1280, 640, 400),
+            (3, 1000, 640, 400),
+            (1, 1, 7, 3),
+            (5000, 2, 128, 64),
+        ] {
+            assert_eq!(
+                fitted_rect(picture_w, picture_h, drawing_w, drawing_h),
+                Reference::fitted(picture(picture_w, picture_h), drawing_w, drawing_h).rect(),
+                "{picture_w} × {picture_h} in {drawing_w} × {drawing_h}"
+            );
+        }
     }
 
     #[test]

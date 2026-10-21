@@ -26,7 +26,7 @@ pub use mask::{Channel, Look, Mask};
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
 pub use reference::{
-    Corner, MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Picture, Placement, Reference,
+    Corner, MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Picture, Placement, Reference, fitted_rect,
 };
 pub use session::{
     Brush, Button, FillMode, Outline, Session, StateId, TextCursor, Tool, ToolSettings, ViewId,

@@ -4,7 +4,8 @@
 //! picks a shade per cell from them, cheaply, under the glyph choices, the variants and the
 //! replacement rules; `converted` turns the selections into grids and palette entries. For
 //! Apply, the engine selects every frame itself and keeps only the selections
-//! (`Engine::start_apply`), so that an animation fits in memory.
+//! (`Engine::start_apply`), so that an animation fits in memory; `layer` lays the result in the
+//! frames of a new layer of the drawing, the one way the command line and the workshop share.
 //! INVARIANTS: The same inputs give the same output on x86_64 and on wasm32, whatever the pace
 //! of the steps. Every float computation is made of `+`, `-`, `*`, `/` and `sqrt` only, which
 //! IEEE 754 defines exactly; powers and cube roots are written by hand in `math`. No hash table
@@ -16,6 +17,7 @@ mod colours;
 mod dither;
 mod engine;
 mod glyphs;
+mod layer;
 mod math;
 mod methods;
 mod output;
@@ -37,6 +39,7 @@ pub use engine::{
     most_cells,
 };
 pub use glyphs::{BLOCK_CHARS, GlyphInfo};
+pub use layer::{Recipe, applied_layer, convert_to_layer, drawing_input, new_layer};
 pub use output::{Converted, converted};
 pub use preselect::{Effort, FULL_GLYPHS, PREVIEW_GLYPHS};
 pub use rank::{Candidate, TOP};
