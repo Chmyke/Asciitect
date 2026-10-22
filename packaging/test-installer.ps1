@@ -91,7 +91,7 @@ try {
     [void](New-Item -ItemType Directory -Force $drawings)
     $drawing = Join-Path $drawings ($stem + '.asciitect')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'sample.asciitect') -Destination $drawing
-    $title = $stem + ' ' + [char]0x2014 + ' Asciitect'
+    $title = $stem + ' - Asciitect'
     $fakeAppData = Join-Path $work 'appdata'
     [void](New-Item -ItemType Directory -Force $fakeAppData)
     $env:APPDATA = $fakeAppData
