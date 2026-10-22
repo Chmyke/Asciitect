@@ -137,14 +137,23 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    /// Whether `text-ok` sits on the line a literal starts on, or alone in a comment line right
+    /// above it (a string that runs over several lines cannot take a comment after its start).
+    fn marked_ok(&self, line: usize) -> bool {
+        let has = |n: usize| {
+            self.lines
+                .get(n)
+                .is_some_and(|text| text.contains("text-ok"))
+        };
+        has(line - 1)
+            || (line >= 2 && has(line - 2) && self.lines[line - 2].trim_start().starts_with("//"))
+    }
+
     /// Whether a literal starting on `line` holds a text a person reads, here.
     fn is_visible(&self, line: usize, content: &str, raw: bool) -> bool {
         self.attribute_depth == 0
             && !self.calls.iter().any(|call| is_exempt_call(call))
-            && !self
-                .lines
-                .get(line - 1)
-                .is_some_and(|text| text.contains("text-ok"))
+            && !self.marked_ok(line)
             && has_words(content, raw)
     }
 }
@@ -474,6 +483,16 @@ mod scanner {
             x.expect(&format!("nested {}", "words"));
         "#;
         assert!(texts(source).is_empty());
+    }
+
+    #[test]
+    fn a_comment_line_right_above_marks_a_multi_line_string() {
+        let marked = "// text-ok: command line\nlet a = \"first line\n\\n second\";\n";
+        assert!(texts(marked).is_empty());
+        let far = "// text-ok\n\nlet a = \"first\";\n";
+        assert_eq!(texts(far), vec!["first".to_string()]);
+        let code = "let b = 1; // text-ok\nlet a = \"first\";\n";
+        assert_eq!(texts(code), vec!["first".to_string()]);
     }
 
     #[test]

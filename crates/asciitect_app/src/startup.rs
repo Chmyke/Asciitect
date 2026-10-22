@@ -21,14 +21,12 @@ const APP_ID: &str = "asciitect"; // text-ok
 /// The host of a file address that names this computer.
 const LOCAL_HOST: &str = "localhost"; // text-ok
 
-/// What `--help` prints. The command line stays outside the table of texts, so its words are
-/// spelled out here (`concat!` is a build input to the text check).
-pub const HELP: &str = concat!(
-    "Usage: asciitect [FILE]\n",
-    "Opens FILE, an .asciitect drawing, or a blank drawing.\n",
-    "  -h, --help     show this help\n",
-    "  -V, --version  show the version",
-);
+/// What `--help` prints.
+// text-ok: the command line stays outside the table of texts (lot R0 spec).
+pub const HELP: &str = "Usage: asciitect [FILE]\n\
+Opens FILE, an .asciitect drawing, or a blank drawing.\n  \
+-h, --help     show this help\n  \
+-V, --version  show the version";
 
 /// What `--version` prints.
 pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION"));
@@ -36,11 +34,9 @@ pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION"));
 /// What is printed for an argument the program does not understand.
 pub fn unknown_message(argument: &str) -> String {
     format!(
-        concat!(
-            "asciitect: unrecognized argument '{argument}'\n",
-            "Try 'asciitect --help' for more information.",
-        ),
-        argument = argument,
+        // text-ok: the command line stays outside the table of texts (lot R0 spec).
+        "asciitect: unrecognized argument '{argument}'\n\
+         Try 'asciitect --help' for more information."
     )
 }
 
