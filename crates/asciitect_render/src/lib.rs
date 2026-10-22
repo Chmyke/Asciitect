@@ -5,6 +5,7 @@ use std::fmt;
 use asciitect_core::{
     CellGeometry, CellRect, CellShape, Document, Font, Glyph, Grid, Palette, Rgb,
 };
+use asciitect_text::ErrorText;
 
 mod reduced;
 mod thumbnail;
@@ -48,16 +49,23 @@ pub enum RenderError {
     OutOfMemory,
 }
 
+impl RenderError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::NoSuchFrame => ErrorText::NoSuchFrame,
+            Self::BadScale => ErrorText::BadScale { max: MAX_SCALE },
+            Self::OutsideCanvas => ErrorText::RenderOutsideCanvas,
+            Self::Empty => ErrorText::RenderEmpty,
+            Self::TooLarge => ErrorText::RenderTooLarge,
+            Self::OutOfMemory => ErrorText::RenderOutOfMemory,
+        }
+    }
+}
+
 impl fmt::Display for RenderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSuchFrame => write!(f, "no such frame"),
-            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
-            Self::OutsideCanvas => write!(f, "the rectangle reaches outside the canvas"),
-            Self::Empty => write!(f, "the image would have no pixels"),
-            Self::TooLarge => write!(f, "the image would be too large"),
-            Self::OutOfMemory => write!(f, "not enough memory for the image"),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

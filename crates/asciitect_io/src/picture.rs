@@ -10,6 +10,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use asciitect_core::Picture;
+use asciitect_text::ErrorText;
 
 use crate::reading::{STEP_BYTES, UNITS_PER_BYTE};
 
@@ -52,28 +53,31 @@ pub enum ImageError {
     AnimationTooLarge,
 }
 
+impl ImageError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::NotAnImage => ErrorText::NotAnImage,
+            Self::Unreadable(detail) => ErrorText::Unreadable {
+                detail: detail.clone(),
+            },
+            Self::TooManyPixels => ErrorText::TooManyPixels {
+                millions: MAX_DECODED_PIXELS / 1_000_000,
+            },
+            Self::TooLarge => ErrorText::ReferenceTooLarge {
+                mib: MAX_PICTURE_PNG_BYTES >> 20,
+            },
+            Self::TooManyFrames => ErrorText::TooManyFrames {
+                max: crate::image_import::MAX_ANIMATION_FRAMES,
+            },
+            Self::AnimationTooLarge => ErrorText::AnimationTooLarge,
+        }
+    }
+}
+
 impl fmt::Display for ImageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotAnImage => write!(f, "This file is not a PNG, JPEG or GIF image."),
-            Self::Unreadable(detail) => write!(f, "The image could not be read: {detail}"),
-            Self::TooManyPixels => write!(
-                f,
-                "The image is too large: it has more than {} million pixels. Reduce it first.",
-                MAX_DECODED_PIXELS / 1_000_000
-            ),
-            Self::TooLarge => write!(
-                f,
-                "the reference image is larger than {} MiB",
-                MAX_PICTURE_PNG_BYTES >> 20
-            ),
-            Self::TooManyFrames => write!(
-                f,
-                "This GIF has too many images to convert (at most {}).",
-                crate::image_import::MAX_ANIMATION_FRAMES
-            ),
-            Self::AnimationTooLarge => write!(f, "This GIF is too large to convert."),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

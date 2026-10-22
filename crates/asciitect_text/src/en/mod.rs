@@ -2,5 +2,7 @@
 //! compile until it has its text.
 
 mod common;
+mod errors;
 
 pub(crate) use common::common;
+pub(crate) use errors::errors;

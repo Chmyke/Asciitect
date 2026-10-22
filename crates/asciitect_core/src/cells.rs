@@ -44,33 +44,10 @@ pub fn check_cells(
     Ok(())
 }
 
-/// The end of the message that refuses a drawing of `cells` cells under `limit`, which the
-/// error and the notice each start in their own way. In the browser the message also tells that
-/// the desktop app allows more.
-pub(crate) fn over_the_limit(cells: u64, limit: u64) -> String {
-    let hint = if limit == WEB_MAX_CELLS {
-        format!("; the desktop app allows {}", grouped(DESKTOP_MAX_CELLS))
-    } else {
-        String::new()
-    };
-    format!(
-        "{} is over the limit of {} (layers × frames × width × height){hint}",
-        grouped(cells),
-        grouped(limit)
-    )
-}
-
-/// `number` with a comma between each group of three digits: `52,428,800`.
-fn grouped(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+/// The limit of the desktop app, when `limit` is the browser one: the message that refuses a
+/// drawing then also tells that the desktop app allows more.
+pub(crate) fn desktop_hint(limit: u64) -> Option<u64> {
+    (limit == WEB_MAX_CELLS).then_some(DESKTOP_MAX_CELLS)
 }
 
 #[cfg(test)]
@@ -78,33 +55,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_grouped_by_thousands() {
-        for (number, text) in [
-            (0, "0"),
-            (7, "7"),
-            (999, "999"),
-            (1_000, "1,000"),
-            (20_000_000, "20,000,000"),
-            (52_428_800, "52,428,800"),
-            (u64::MAX, "18,446,744,073,709,551,615"),
-        ] {
-            assert_eq!(grouped(number), text);
-        }
-    }
-
-    #[test]
     fn only_the_browser_limit_points_at_the_desktop_one() {
-        let over = |limit| over_the_limit(52_428_800, limit);
-        let desktop = over(DESKTOP_MAX_CELLS);
-        assert!(
-            desktop.ends_with("(layers × frames × width × height)"),
-            "{desktop}"
-        );
-        let browser = over(WEB_MAX_CELLS);
-        assert!(
-            browser.ends_with("; the desktop app allows 50,000,000"),
-            "{browser}"
-        );
-        assert!(!over(1).contains("desktop"));
+        assert_eq!(desktop_hint(DESKTOP_MAX_CELLS), None);
+        assert_eq!(desktop_hint(WEB_MAX_CELLS), Some(DESKTOP_MAX_CELLS));
+        assert_eq!(desktop_hint(1), None);
     }
 }

@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+asciitect_text = { path = "../asciitect_text" }
 
 [features]
 # What only tests use: building blocks that skip the session and its history. Turned on by

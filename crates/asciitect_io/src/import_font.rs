@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ab_glyph_rasterizer::{Rasterizer, point};
 use asciitect_core::{Font, GlyphId, MAX_CELL_SIZE};
+use asciitect_text::ErrorText;
 use ttf_parser::Face;
 
 use crate::job::{Job, Progress, Step};
@@ -94,33 +95,31 @@ pub enum ImportError {
     Finished,
 }
 
+impl ImportError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::InvalidOptions => ErrorText::ImportInvalidOptions {
+                max_cell: MAX_CELL_SIZE,
+                max_pixel_height: MAX_PIXEL_HEIGHT,
+            },
+            Self::FileTooLarge => ErrorText::ImportFileTooLarge {
+                mib: MAX_IMPORT_BYTES / 1024 / 1024,
+            },
+            Self::InvalidFont => ErrorText::ImportInvalidFont,
+            Self::NoCharacters => ErrorText::ImportNoCharacters,
+            Self::TooManyGlyphs => ErrorText::ImportTooManyGlyphs {
+                limit: MAX_IMPORT_GLYPHS,
+            },
+            Self::ResourceLimit => ErrorText::ImportResourceLimit,
+            Self::Finished => ErrorText::ImportFinished,
+        }
+    }
+}
+
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidOptions => write!(
-                f,
-                "Use cells from 1 to {MAX_CELL_SIZE} pixels, a finite pixel height above 0 and at most {MAX_PIXEL_HEIGHT}, and a threshold from 1 to 255."
-            ),
-            Self::FileTooLarge => write!(
-                f,
-                "Font file exceeds the {} MiB import limit.",
-                MAX_IMPORT_BYTES / 1024 / 1024
-            ),
-            Self::InvalidFont => write!(f, "This file is not a valid supported outline font."),
-            Self::NoCharacters => write!(
-                f,
-                "This font has no supported non-control Unicode characters."
-            ),
-            Self::TooManyGlyphs => write!(
-                f,
-                "Font exceeds the {MAX_IMPORT_GLYPHS} character import limit."
-            ),
-            Self::ResourceLimit => write!(
-                f,
-                "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts walked per glyph, 16 Mi in total, 64 Ki charstring operations per glyph, 32 Mi in total, or 64 character maps). Try smaller cells or a smaller pixel height."
-            ),
-            Self::Finished => write!(f, "This import already finished."),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

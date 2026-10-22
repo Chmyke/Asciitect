@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use asciitect_core::{CellRect, Document};
 use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, render_region};
+use asciitect_text::ErrorText;
 
 use crate::{Job, Progress, Step};
 
@@ -23,23 +24,29 @@ pub enum ExportError {
     Finished,
 }
 
-impl fmt::Display for ExportError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ExportError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
         match self {
-            Self::NoSuchFrame => write!(f, "no such frame"),
-            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
+            Self::NoSuchFrame => ErrorText::NoSuchFrame,
+            Self::BadScale => ErrorText::BadScale { max: MAX_SCALE },
             Self::TooLarge {
                 even_at_scale_one: true,
-            } => write!(
-                f,
-                "the image would be too large even at scale 1; use a smaller canvas or font"
-            ),
+            } => ErrorText::ExportTooLargeAtScaleOne,
             Self::TooLarge {
                 even_at_scale_one: false,
-            } => write!(f, "the image would be too large; lower the scale"),
-            Self::Encode(message) => write!(f, "PNG encoding failed: {message}"),
-            Self::Finished => write!(f, "the export already finished"),
+            } => ErrorText::ExportTooLarge,
+            Self::Encode(message) => ErrorText::EncodePng {
+                message: message.clone(),
+            },
+            Self::Finished => ErrorText::ExportFinished,
         }
+    }
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

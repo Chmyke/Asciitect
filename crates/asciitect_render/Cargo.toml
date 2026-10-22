@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
+asciitect_text = { path = "../asciitect_text" }
 
 [dev-dependencies]
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use asciitect_core::Document;
 use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
+use asciitect_text::ErrorText;
 
 use crate::job::{Job, Progress, Step};
 
@@ -81,31 +82,33 @@ pub enum GifError {
     Internal(&'static str),
 }
 
+impl GifError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::BadScale => ErrorText::GifBadScale { max: MAX_SCALE },
+            Self::TooLarge => ErrorText::GifTooLarge,
+            Self::TooManyColors { transparent: true } => ErrorText::GifTooManyColorsTransparent,
+            Self::TooManyColors { transparent: false } => ErrorText::GifTooManyColors,
+            Self::FileTooLarge => ErrorText::GifFileTooLarge,
+            Self::OutOfMemory => ErrorText::GifOutOfMemory,
+            Self::PlaybackTooLarge => ErrorText::GifPlaybackTooLarge,
+            Self::PlaybackSize => ErrorText::GifPlaybackSize,
+            Self::NoImages => ErrorText::GifNoImages,
+            Self::UnsupportedDisposal => ErrorText::GifUnsupportedDisposal,
+            Self::OutsideCanvas => ErrorText::GifOutsideCanvas,
+            Self::Finished => ErrorText::GifFinished,
+            Self::Codec(message) => ErrorText::GifCodec {
+                message: message.clone(),
+            },
+            Self::Internal(what) => ErrorText::GifInternal { what },
+        }
+    }
+}
+
 impl fmt::Display for GifError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("GIF: ")?;
-        match self {
-            Self::BadScale => write!(f, "scale must be 1 to {MAX_SCALE}"),
-            Self::TooLarge => write!(f, "image too large; reduce the scale or canvas size"),
-            Self::TooManyColors { transparent: true } => write!(
-                f,
-                "too many colors for exact export: at most 255 opaque colors per image with transparency"
-            ),
-            Self::TooManyColors { transparent: false } => write!(
-                f,
-                "too many colors for exact export: at most 256 colors per image"
-            ),
-            Self::FileTooLarge => write!(f, "file too large; reduce the scale or animation length"),
-            Self::OutOfMemory => write!(f, "not enough memory; reduce the scale or canvas size"),
-            Self::PlaybackTooLarge => write!(f, "file too large"),
-            Self::PlaybackSize => write!(f, "image too large or empty"),
-            Self::NoImages => write!(f, "animation has no images"),
-            Self::UnsupportedDisposal => write!(f, "unsupported disposal in prepared animation"),
-            Self::OutsideCanvas => write!(f, "frame outside canvas"),
-            Self::Finished => write!(f, "export already finished"),
-            Self::Codec(message) => f.write_str(message),
-            Self::Internal(what) => f.write_str(what),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 
@@ -115,9 +118,16 @@ impl std::error::Error for GifError {}
 #[derive(Debug)]
 struct Overflow;
 
+impl Overflow {
+    /// The message of this error.
+    fn text(&self) -> ErrorText {
+        ErrorText::Overflow
+    }
+}
+
 impl fmt::Display for Overflow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "file too large")
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

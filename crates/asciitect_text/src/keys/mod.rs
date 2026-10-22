@@ -2,5 +2,7 @@
 //! its text needs; the table of each language decides how they read.
 
 mod common;
+mod errors;
 
 pub use common::CommonText;
+pub use errors::ErrorText;

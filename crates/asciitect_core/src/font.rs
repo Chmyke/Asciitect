@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+use asciitect_text::ErrorText;
+
 /// Largest glyph cell, in pixels per side.
 pub const MAX_CELL_SIZE: u32 = 64;
 
@@ -57,20 +59,25 @@ pub enum FontError {
     CharacterTaken(char),
 }
 
+impl FontError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::BadCellSize => ErrorText::BadCellSize { max: MAX_CELL_SIZE },
+            Self::BadBitmapSize => ErrorText::BadBitmapSize,
+            Self::DuplicateId(id) => ErrorText::DuplicateId { id: id.0 },
+            Self::UnknownGlyph(id) => ErrorText::UnknownGlyph { id: id.0 },
+            Self::IdExhausted => ErrorText::IdExhausted,
+            Self::TooManyGlyphs => ErrorText::TooManyGlyphs { max: MAX_GLYPHS },
+            Self::UnusableCharacter(_) => ErrorText::UnusableCharacter,
+            Self::CharacterTaken(ch) => ErrorText::CharacterTaken { ch: *ch },
+        }
+    }
+}
+
 impl fmt::Display for FontError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadCellSize => {
-                write!(f, "cell size must be 1 to {MAX_CELL_SIZE} pixels per side")
-            }
-            Self::BadBitmapSize => write!(f, "glyph bitmap does not match the cell size"),
-            Self::DuplicateId(id) => write!(f, "glyph {} is defined twice", id.0),
-            Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
-            Self::IdExhausted => write!(f, "no unused glyph identifier remains"),
-            Self::TooManyGlyphs => write!(f, "a font holds at most {MAX_GLYPHS} glyphs"),
-            Self::UnusableCharacter(_) => write!(f, "use a printable character"),
-            Self::CharacterTaken(ch) => write!(f, "another glyph already stands for {ch}"),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

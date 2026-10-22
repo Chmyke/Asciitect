@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
+asciitect_text = { path = "../asciitect_text" }
 asciitect_render = { path = "../asciitect_render" }
 ab_glyph_rasterizer = "0.1.10"
 png = "0.18.1"

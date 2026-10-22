@@ -19,6 +19,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use asciitect_core::{CellGeometry, CellShape, Font, GlyphId, MAX_CANVAS, Rgb};
+use asciitect_text::ErrorText;
 
 use crate::adjust::{Adjusted, Adjuster, ImageSettings, adjusting_estimate};
 use crate::budget::{Budget, CENTI};
@@ -174,15 +175,21 @@ pub enum ConvertError {
     TooLarge,
 }
 
+impl ConvertError {
+    /// What to tell the person.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::NoFrame => ErrorText::ConvertNoFrame,
+            Self::FrameSize => ErrorText::ConvertFrameSize,
+            Self::EmptyGrid => ErrorText::ConvertEmptyGrid,
+            Self::TooLarge => ErrorText::ConvertTooLarge,
+        }
+    }
+}
+
 impl std::fmt::Display for ConvertError {
-    /// What to tell the person, in English, as the interface is.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NoFrame => "The image holds no picture.",
-            Self::FrameSize => "The image could not be read.",
-            Self::EmptyGrid => "The drawing has no cells.",
-            Self::TooLarge => "This drawing is too large to convert.",
-        })
+        std::fmt::Display::fmt(&self.text(), f)
     }
 }
 

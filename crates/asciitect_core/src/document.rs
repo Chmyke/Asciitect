@@ -3,7 +3,9 @@ use std::fmt;
 mod timeline;
 pub use timeline::TimelineEdit;
 
-use crate::cells::over_the_limit;
+use asciitect_text::ErrorText;
+
+use crate::cells::desktop_hint;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
     MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Op, OpError, Palette, Placement, Reference,
@@ -163,34 +165,37 @@ pub enum DocError {
     Outdated,
 }
 
+impl DocError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::BadCanvasSize => ErrorText::BadCanvasSize { max: MAX_CANVAS },
+            Self::NoLayer => ErrorText::NoLayer,
+            Self::NoFrame => ErrorText::NoFrame,
+            Self::CelCount => ErrorText::CelCount,
+            Self::TooManyCells { cells, limit } => ErrorText::TooManyCells {
+                cells: *cells,
+                limit: *limit,
+                desktop_limit: desktop_hint(*limit),
+            },
+            Self::CelSize => ErrorText::CelSize,
+            Self::UnknownGlyph(id) => ErrorText::UnknownGlyph { id: id.0 },
+            Self::UnknownColor(id) => ErrorText::UnknownColor { id: id.0 },
+            Self::BadTag(index) => ErrorText::BadTag { index: *index },
+            Self::BadMirror => ErrorText::BadMirror,
+            Self::BadPicture => ErrorText::BadPicture,
+            Self::BadPlacement => ErrorText::BadPlacement {
+                max_width: MAX_REFERENCE_WIDTH,
+                max_offset: MAX_REFERENCE_OFFSET,
+            },
+            Self::Outdated => ErrorText::Outdated,
+        }
+    }
+}
+
 impl fmt::Display for DocError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BadCanvasSize => write!(f, "canvas must be 1 to {MAX_CANVAS} cells per side"),
-            Self::NoLayer => write!(f, "a document needs at least one layer"),
-            Self::NoFrame => write!(f, "a document needs at least one frame"),
-            Self::CelCount => write!(f, "expected one cel per layer and frame"),
-            Self::TooManyCells { cells, limit } => {
-                write!(f, "too many cells: {}", over_the_limit(*cells, *limit))
-            }
-            Self::CelSize => write!(f, "a cel does not match the canvas size"),
-            Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
-            Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
-            Self::BadTag(index) => write!(f, "tag {index} does not fit the frames"),
-            Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
-            Self::BadPicture => {
-                write!(
-                    f,
-                    "a picture is at least 1 by 1 pixel and holds 4 bytes per pixel"
-                )
-            }
-            Self::BadPlacement => write!(
-                f,
-                "a reference needs an opacity of 0 to 100, a width of 1 to {MAX_REFERENCE_WIDTH} \
-                 pixels and a position within {MAX_REFERENCE_OFFSET} pixels of the corner"
-            ),
-            Self::Outdated => write!(f, "the drawing changed since the layer was computed"),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

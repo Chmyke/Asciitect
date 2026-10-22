@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use asciitect_text::ErrorText;
+
 pub use crate::dirty::Dirty;
 
 use crate::{
@@ -154,18 +156,25 @@ pub enum OpError {
     ColorInUse(ColorId),
 }
 
+impl OpError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::NoSuchCel => ErrorText::NoSuchCel,
+            Self::OutOfBounds => ErrorText::OutOfBounds,
+            Self::UnknownGlyph(id) => ErrorText::UnknownGlyph { id: id.0 },
+            Self::UnknownColor(id) => ErrorText::UnknownColor { id: id.0 },
+            Self::BadCanvas => ErrorText::BadCanvas,
+            Self::BadMirror => ErrorText::BadMirror,
+            Self::NoReference => ErrorText::NoReference,
+            Self::ColorInUse(id) => ErrorText::ColorInUse { id: id.0 },
+        }
+    }
+}
+
 impl fmt::Display for OpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSuchCel => write!(f, "no such layer or frame"),
-            Self::OutOfBounds => write!(f, "cell outside the canvas"),
-            Self::UnknownGlyph(id) => write!(f, "unknown glyph {}", id.0),
-            Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
-            Self::BadCanvas => write!(f, "the canvas does not fit the document"),
-            Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
-            Self::NoReference => write!(f, "the drawing has no reference"),
-            Self::ColorInUse(id) => write!(f, "color {} is still in use", id.0),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

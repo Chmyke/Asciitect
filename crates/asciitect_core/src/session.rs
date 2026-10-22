@@ -13,7 +13,9 @@ pub use selection::PasteNotice;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::cells::over_the_limit;
+use asciitect_text::ErrorText;
+
+use crate::cells::desktop_hint;
 use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
@@ -238,14 +240,23 @@ pub enum Refused {
     LayerLocked,
 }
 
+impl Refused {
+    /// The notice for this refusal.
+    pub fn text(&self) -> ErrorText {
+        match self {
+            Self::TooManyCells { cells, limit } => ErrorText::TooManyCellsNotice {
+                cells: *cells,
+                limit: *limit,
+                desktop_limit: desktop_hint(*limit),
+            },
+            Self::LayerLocked => ErrorText::LayerLocked,
+        }
+    }
+}
+
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooManyCells { cells, limit } => {
-                write!(f, "Too many cells: {}", over_the_limit(*cells, *limit))
-            }
-            Self::LayerLocked => write!(f, "Layer locked: unlock it to type"),
-        }
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 

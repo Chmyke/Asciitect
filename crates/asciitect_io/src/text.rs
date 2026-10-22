@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use asciitect_text::ErrorText;
+
 /// Why a file could not be read, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormatError {
@@ -10,9 +12,19 @@ pub struct FormatError {
     pub message: String,
 }
 
+impl FormatError {
+    /// The message of this error.
+    pub fn text(&self) -> ErrorText {
+        ErrorText::FormatLine {
+            line: self.line,
+            message: self.message.clone(),
+        }
+    }
+}
+
 impl fmt::Display for FormatError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        fmt::Display::fmt(&self.text(), f)
     }
 }
 
