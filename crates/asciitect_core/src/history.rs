@@ -24,6 +24,9 @@ pub struct History {
     /// What the groups of `undo` and `redo` hold, in bytes.
     kept: usize,
     limit: usize,
+    /// A layer kept in step with the layer edits the history applies, undoes and redoes; see
+    /// `track_layer`.
+    tracked: Option<usize>,
 }
 
 impl Default for History {
@@ -36,6 +39,7 @@ impl Default for History {
             next_state: 0,
             kept: 0,
             limit: MAX_HISTORY_BYTES,
+            tracked: None,
         }
     }
 }
@@ -143,6 +147,27 @@ impl History {
             + self.open.as_ref().map_or(0, Group::payload)
     }
 
+    /// Starts following the layer at `layer`, or stops with `None`. Layers have no identity beyond
+    /// their index, so an insertion, a move, a removal, and the undo or redo of one, would leave
+    /// an index held outside on the wrong layer: the history moves this one with them, and drops
+    /// it when its layer is removed.
+    pub fn track_layer(&mut self, layer: Option<usize>) {
+        self.tracked = layer;
+    }
+
+    /// The followed layer, where it is now.
+    pub fn tracked_layer(&self) -> Option<usize> {
+        self.tracked
+    }
+
+    /// Where the followed layer is once `op` is applied; `None` when `op` leaves it where it is.
+    fn followed_by(&self, op: &Op) -> Option<Option<usize>> {
+        match (op, self.tracked) {
+            (Op::Timeline(edit), Some(layer)) => Some(edit.follow_layer(layer)),
+            _ => None,
+        }
+    }
+
     /// Opens a group so the next edits undo as one step; does nothing if one is already open.
     pub fn begin_group(&mut self) {
         if self.open.is_none() {
@@ -194,9 +219,13 @@ impl History {
 
     /// `apply`, taking the edit by value so it is not cloned.
     pub fn apply_owned(&mut self, doc: &mut Document, op: Op) -> Result<Dirty, OpError> {
+        let followed = self.followed_by(&op);
         let applied = apply_owned(doc, op)?;
         if !applied.changed {
             return Ok(Dirty::None);
+        }
+        if let Some(layer) = followed {
+            self.tracked = layer;
         }
         self.kept -= self.redo.drain(..).map(|group| group.bytes).sum::<usize>();
         match &mut self.open {
@@ -311,8 +340,12 @@ impl History {
         let mut reverse = Vec::with_capacity(group.operations.len());
         let mut broken = false;
         for op in group.operations.into_iter().rev() {
+            let followed = self.followed_by(&op);
             match apply_owned(doc, op) {
                 Ok(applied) => {
+                    if let Some(layer) = followed {
+                        self.tracked = layer;
+                    }
                     dirty = dirty.union(applied.dirty);
                     reverse.push(applied.inverse);
                 }
@@ -320,6 +353,7 @@ impl History {
             }
         }
         if broken {
+            self.tracked = None;
             self.forget_every_step();
             return (None, Dirty::All);
         }

@@ -53,6 +53,11 @@ pub enum TimelineText {
     LayerLocked { number: usize },
     UnlockLayer,
     LockLayer,
+    // The solo of a layer: the canvas shows it alone.
+    SoloMark,
+    LayerSolo { number: usize },
+    SoloLayer,
+    UnsoloLayer,
     Frame { number: usize },
     FrameTip { number: usize, ms: u32 },
     Layers,

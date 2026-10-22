@@ -52,6 +52,39 @@ pub enum TimelineEdit {
 }
 
 impl TimelineEdit {
+    /// Where the layer at `layer` is once this edit is applied: `None` if the edit removes it.
+    /// Layers have no identity beyond their index, so whatever follows one through the edits
+    /// of the history asks this.
+    pub(crate) fn follow_layer(&self, layer: usize) -> Option<usize> {
+        match *self {
+            Self::Layer {
+                index,
+                value: Some(_),
+                ..
+            } => Some(if layer >= index { layer + 1 } else { layer }),
+            Self::Layer {
+                index, value: None, ..
+            } => match layer.cmp(&index) {
+                std::cmp::Ordering::Less => Some(layer),
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some(layer - 1),
+            },
+            Self::MoveLayer { from, to } => Some(if layer == from {
+                to
+            } else if from < layer && layer <= to {
+                layer - 1
+            } else if to <= layer && layer < from {
+                layer + 1
+            } else {
+                layer
+            }),
+            Self::Frame { .. }
+            | Self::MoveFrame { .. }
+            | Self::Duration { .. }
+            | Self::LayerProperties { .. } => Some(layer),
+        }
+    }
+
     pub(crate) fn retained_bytes(&self) -> usize {
         let grids = match self {
             Self::Frame { cels, .. } | Self::Layer { cels, .. } => cels.as_slice(),

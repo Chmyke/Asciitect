@@ -547,6 +547,32 @@ impl Document {
         self.flatten_rect(frame, canvas)
     }
 
+    /// A drawing that holds the layer `layer` alone, shown whatever its eye says: how the screen
+    /// shows one layer by itself. The reference picture is left out; nothing draws it from here.
+    /// `None` when there is no such layer.
+    pub fn only_layer(&self, layer: usize) -> Option<Document> {
+        let properties = self.layers.get(layer)?;
+        let cels = (0..self.frames.len())
+            .map(|frame| self.cel(layer, frame).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        Some(Document {
+            cols: self.cols,
+            rows: self.rows,
+            palette: self.palette.clone(),
+            font: self.font.clone(),
+            cell_shape: self.cell_shape,
+            mirror: self.mirror,
+            layers: vec![Layer {
+                visible: true,
+                ..properties.clone()
+            }],
+            frames: self.frames.clone(),
+            cels,
+            tags: self.tags.clone(),
+            reference: None,
+        })
+    }
+
     /// Merges one cell without allocating a grid, using the same layer order as `flatten`.
     pub fn flatten_cell(&self, frame: usize, x: i32, y: i32) -> Option<Cell> {
         self.compose_cell(frame, x, y, None)

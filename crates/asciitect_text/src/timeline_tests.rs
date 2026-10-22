@@ -35,6 +35,10 @@ fn the_accessible_names_of_the_grid_carry_their_numbers() {
         TimelineText::LayerLocked { number: 3 }.to_string(),
         "Layer 3 locked"
     );
+    assert_eq!(
+        TimelineText::LayerSolo { number: 3 }.to_string(),
+        "Layer 3 solo"
+    );
     assert_eq!(TimelineText::Frame { number: 4 }.to_string(), "Frame 4");
     assert_eq!(
         TimelineText::FrameTip { number: 4, ms: 80 }.to_string(),

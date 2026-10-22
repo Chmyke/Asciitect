@@ -394,15 +394,15 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
                 Vec2::splat(TOGGLE_SIZE),
             )
         };
-        let (eye, lock) = (toggle(0.0), toggle(1.0));
+        let (eye, lock, solo) = (toggle(0.0), toggle(1.0), toggle(2.0));
         let number = layer + 1;
         let shown = layer_toggle(
             ui,
             eye,
             if properties.visible {
-                (Icon::Eye, theme::TEXT)
+                (Face::Icon(Icon::Eye), theme::TEXT)
             } else {
-                (Icon::EyeClosed, theme::DIM)
+                (Face::Icon(Icon::EyeClosed), theme::DIM)
             },
             &TimelineText::LayerVisible { number }.show(),
             &if properties.visible {
@@ -417,9 +417,9 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             ui,
             lock,
             if properties.locked {
-                (Icon::Lock, theme::TEXT)
+                (Face::Icon(Icon::Lock), theme::TEXT)
             } else {
-                (Icon::Unlock, theme::DIM.gamma_multiply(0.4))
+                (Face::Icon(Icon::Unlock), theme::DIM.gamma_multiply(0.4))
             },
             &TimelineText::LayerLocked { number }.show(),
             &if properties.locked {
@@ -430,7 +430,32 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             .show(),
             properties.locked,
         );
-        if shown.clicked() || held.clicked() {
+        let alone = editor.session.solo() == Some(layer);
+        let solo = layer_toggle(
+            ui,
+            solo,
+            (
+                Face::Letter(TimelineText::SoloMark.show()),
+                if alone {
+                    theme::BLUE
+                } else {
+                    theme::DIM.gamma_multiply(0.4)
+                },
+            ),
+            &TimelineText::LayerSolo { number }.show(),
+            &if alone {
+                TimelineText::UnsoloLayer
+            } else {
+                TimelineText::SoloLayer
+            }
+            .show(),
+            alone,
+        );
+        if solo.clicked() {
+            panel.playback.stop();
+            commit_rename(editor, panel);
+            editor.session.toggle_solo(layer);
+        } else if shown.clicked() || held.clicked() {
             let mut changed = properties.clone();
             if shown.clicked() {
                 changed.visible = !changed.visible;
@@ -441,7 +466,7 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             editor.session.update_layer_at(layer, changed);
         }
         let name_rect =
-            Rect::from_x_y_ranges(lock.right() + 8.0..=rect.right() - 6.0, rect.y_range());
+            Rect::from_x_y_ranges(solo.rect.right() + 8.0..=rect.right() - 6.0, rect.y_range());
         if panel
             .grid
             .rename
@@ -452,14 +477,33 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         } else {
             layer_name(ui, editor, panel, name_rect, layer, &properties, current);
         }
+        if dimmed(editor.session.solo(), layer) {
+            ui.painter()
+                .rect_filled(rect, 0.0, theme::BG.gamma_multiply(DIMMED_ALPHA));
+        }
     }
 }
 
-/// The eye or the padlock of a layer: a switch drawn as `icon` in its `color`.
+/// Whether the row of `layer` is dimmed: another layer is in `solo`, so this one is not shown.
+fn dimmed(solo: Option<usize>, layer: usize) -> bool {
+    solo.is_some_and(|solo| solo != layer)
+}
+
+/// How much of the row's own color the dimming of a row hides, from 0 to 1.
+const DIMMED_ALPHA: f32 = 0.55;
+
+/// What a switch of a layer shows.
+enum Face {
+    Icon(Icon),
+    /// A letter, as the solo has.
+    Letter(std::borrow::Cow<'static, str>),
+}
+
+/// The eye, the padlock or the solo of a layer: a switch drawn as `face` in its `color`.
 fn layer_toggle(
     ui: &Ui,
     rect: Rect,
-    (icon, color): (Icon, Color32),
+    (face, color): (Face, Color32),
     name: &str,
     tip: &str,
     on: bool,
@@ -474,7 +518,14 @@ fn layer_toggle(
     } else {
         color
     };
-    icons::paint(ui.painter(), rect, icon, color);
+    match face {
+        Face::Icon(icon) => icons::paint(ui.painter(), rect, icon, color),
+        Face::Letter(letter) => {
+            let font = TextStyle::Button.resolve(ui.style());
+            ui.painter()
+                .text(rect.center(), Align2::CENTER_CENTER, letter, font, color);
+        }
+    }
     response.on_hover_text(tip)
 }
 
@@ -1022,4 +1073,17 @@ fn drop_layer(
     commit_rename(editor, panel);
     editor.session.set_layer(layer);
     editor.session.move_layer(layers - 1 - landing);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dimmed;
+
+    #[test]
+    fn the_rows_of_the_layers_that_are_not_in_solo_are_dimmed() {
+        assert!(!dimmed(None, 0), "no solo, no row is dimmed");
+        assert!(!dimmed(Some(1), 1), "the layer in solo is not");
+        assert!(dimmed(Some(1), 0));
+        assert!(dimmed(Some(1), 2));
+    }
 }

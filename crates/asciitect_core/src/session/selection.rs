@@ -179,8 +179,14 @@ impl Session {
         if replacement == before {
             return None;
         }
-        self.doc
-            .compose_cell(self.frame, x, y, Some((self.layer, replacement)))
+        match self.solo() {
+            // Only the layer in solo is shown: the others add nothing under the cell.
+            Some(solo) if solo == self.layer => Some(replacement),
+            Some(_) => None,
+            None => self
+                .doc
+                .compose_cell(self.frame, x, y, Some((self.layer, replacement))),
+        }
     }
 
     /// Switches the active tool, cancelling an unfinished selection gesture when the tool changes,

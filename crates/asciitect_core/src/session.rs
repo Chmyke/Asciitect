@@ -461,6 +461,25 @@ impl Session {
         valid
     }
 
+    /// The layer shown alone on the canvas, if any. It is a way of looking at the drawing, not
+    /// part of it: it is not saved, exported or undone, but it follows its layer through the
+    /// layer edits and their undo and redo, and goes with the layer if it is deleted.
+    pub fn solo(&self) -> Option<usize> {
+        self.history.tracked_layer()
+    }
+
+    /// Shows `layer` alone, or all the layers again when it already is; either way it becomes the
+    /// edited layer, so that one does not draw on what is not shown. A layer that does not exist
+    /// changes nothing.
+    pub fn toggle_solo(&mut self, layer: usize) {
+        if !self.set_layer(layer) {
+            return;
+        }
+        let next = (self.solo() != Some(layer)).then_some(layer);
+        self.history.track_layer(next);
+        self.mark(Dirty::All);
+    }
+
     /// Makes `frame` the edited frame, dropping the selection and any floating paste; returns
     /// false, changing nothing, if there is no such frame. It ends the notices of a refusal, so
     /// that coming back to the frame does not revive them.

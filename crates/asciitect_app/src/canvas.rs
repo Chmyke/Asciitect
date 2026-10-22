@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Dirty, ViewId};
+use asciitect_core::{Button, Dirty, Document, Session, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
@@ -70,6 +70,9 @@ pub struct Surface {
     floating: crate::canvas_overlay::Floating,
     /// The picture laid under the cells.
     reference: crate::reference::ReferenceTexture,
+    /// The layer the textures were last filled for when one was in solo, and the drawing with
+    /// that layer alone, kept while the session reports nothing changed.
+    solo: Option<(usize, Document)>,
 }
 
 impl Surface {
@@ -78,7 +81,7 @@ impl Surface {
     fn sync_onion(
         &mut self,
         ctx: &egui::Context,
-        doc: &asciitect_core::Document,
+        doc: &Document,
         frame: usize,
         onion: (Filled, crate::animation::OnionSpan),
         changes: Dirty,
@@ -103,17 +106,42 @@ impl Surface {
         }
     }
 
+    /// The drawing with the layer in solo alone, or `None` without a solo; taken out of `self`,
+    /// which `sync` puts back. A solo that appeared, went or moved makes the whole canvas and
+    /// the onion skin to fill again; else the drawing is made again only after a change.
+    fn solo_view(
+        &mut self,
+        session: &Session,
+        dirty: &mut Dirty,
+        onion: &mut Dirty,
+    ) -> Option<(usize, Document)> {
+        let kept = self.solo.take();
+        let layer = session.solo();
+        if kept.as_ref().map(|(was, _)| *was) != layer {
+            *dirty = Dirty::All;
+            *onion = Dirty::All;
+        }
+        let layer = layer?;
+        match kept {
+            Some(view) if *dirty == Dirty::None && *onion == Dirty::None => Some(view),
+            _ => session.doc().only_layer(layer).map(|only| (layer, only)),
+        }
+    }
+
     /// Uploads what changed since the last call, with the cells in the shape the editor shows.
     /// Returns the image size in pixels at scale 1; the texture may hold it reduced (see
     /// `frame::display`). The filters follow the zoom as it stands now, which the frame
     /// changes later: `show` asks for another frame when that makes them wrong.
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
-        let dirty = editor.session.take_dirty();
-        let onion_changes = editor.session.take_changes(ONION_VIEW);
+        let mut dirty = editor.session.take_dirty();
+        let mut onion_changes = editor.session.take_changes(ONION_VIEW);
         self.floating.sync(&mut editor.session);
         let shape = editor.shown_shape();
-        let doc = editor.session.doc();
+        // A layer in solo is the only one the canvas shows, whatever its eye says. The filter
+        // lives here: the drawing, the previews and the exports keep every visible layer.
+        let solo = self.solo_view(&editor.session, &mut dirty, &mut onion_changes);
+        let doc = solo.as_ref().map_or(editor.session.doc(), |(_, only)| only);
         let shown = display(doc, shape, max_side);
         let options = canvas_texture(editor.view.zoom, shown.step);
         let filled = Filled {
@@ -166,9 +194,11 @@ impl Surface {
             None => {
                 self.texture = None;
                 self.shown = None;
+                self.solo = solo;
                 return None;
             }
         }
+        self.solo = solo;
         Some(shown.size)
     }
 }
@@ -547,6 +577,153 @@ mod tests {
             .into_iter()
             .map(|(pos, size, _)| (pos, size))
             .collect()
+    }
+
+    /// The pixels of the canvas texture as the last upload left them, patches included.
+    struct Screen {
+        pixels: Vec<Color32>,
+        width: usize,
+    }
+
+    impl Screen {
+        fn new() -> Self {
+            Self {
+                pixels: Vec::new(),
+                width: 0,
+            }
+        }
+
+        /// Takes the uploads egui has to send to the graphics card since the last call.
+        fn take(&mut self, ctx: &egui::Context) {
+            let mut delta = ctx.tex_manager().write().take_delta();
+            for (id, images) in &delta.set {
+                if *id == egui::TextureId::default() {
+                    continue;
+                }
+                for sent in images {
+                    let egui::ImageData::Color(image) = &sent.image;
+                    match sent.pos {
+                        None => {
+                            self.width = image.size[0];
+                            self.pixels = image.pixels.clone();
+                        }
+                        Some([x, y]) => {
+                            for row in 0..image.size[1] {
+                                let from = row * image.size[0];
+                                let to = (y + row) * self.width + x;
+                                self.pixels[to..to + image.size[0]]
+                                    .copy_from_slice(&image.pixels[from..from + image.size[0]]);
+                            }
+                        }
+                    }
+                }
+            }
+            delta.clear();
+        }
+
+        /// Whether the 8 by 8 pixels of the cell (`x`, `y`) show something.
+        fn shows(&self, x: usize, y: usize) -> bool {
+            (0..8).any(|row| {
+                (0..8)
+                    .any(|column| self.pixels[(y * 8 + row) * self.width + x * 8 + column].a() != 0)
+            })
+        }
+    }
+
+    /// A drawing of two layers, each painted in a cell of its own: (1, 1) on the bottom one and
+    /// (3, 1) on the top one, which is the active layer.
+    fn two_layers() -> Editor {
+        let mut editor = Editor::blank(6, 4).unwrap();
+        paint_cell(&mut editor, 1, 1);
+        editor.session.insert_layer().unwrap();
+        paint_cell(&mut editor, 3, 1);
+        editor
+    }
+
+    #[test]
+    fn a_layer_in_solo_is_the_only_one_the_canvas_shows() {
+        let ctx = egui::Context::default();
+        let mut editor = two_layers();
+        let (mut surface, mut screen) = (Surface::default(), Screen::new());
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(screen.shows(1, 1) && screen.shows(3, 1));
+        editor.session.toggle_solo(0);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(screen.shows(1, 1));
+        assert!(!screen.shows(3, 1), "the layer above is not shown");
+        editor.session.toggle_solo(1);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(!screen.shows(1, 1) && screen.shows(3, 1), "the solo moved");
+        editor.session.toggle_solo(1);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(
+            screen.shows(1, 1) && screen.shows(3, 1),
+            "the end of the solo"
+        );
+    }
+
+    #[test]
+    fn a_hidden_layer_in_solo_is_shown_and_its_eye_stays_closed() {
+        let ctx = egui::Context::default();
+        let mut editor = two_layers();
+        let mut hidden = editor.session.doc().layers()[0].clone();
+        hidden.visible = false;
+        editor.session.update_layer_at(0, hidden);
+        let (mut surface, mut screen) = (Surface::default(), Screen::new());
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(!screen.shows(1, 1));
+        editor.session.toggle_solo(0);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(screen.shows(1, 1) && !screen.shows(3, 1));
+        assert!(!editor.session.doc().layers()[0].visible);
+    }
+
+    #[test]
+    fn drawing_on_the_layer_in_solo_updates_the_screen_and_other_layers_stay_away() {
+        let ctx = egui::Context::default();
+        let mut editor = two_layers();
+        editor.session.toggle_solo(1);
+        let (mut surface, mut screen) = (Surface::default(), Screen::new());
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        paint_cell(&mut editor, 4, 2);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(screen.shows(4, 2), "a stroke on the layer in solo");
+        editor.session.set_layer(0);
+        paint_cell(&mut editor, 0, 0);
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(!screen.shows(0, 0), "a stroke on a layer that is not shown");
+        // Undo brings the layer in solo back to where it was, and so does the canvas.
+        editor.session.undo();
+        editor.session.undo();
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(!screen.shows(4, 2) && screen.shows(3, 1));
+    }
+
+    #[test]
+    fn a_solo_that_follows_its_layer_keeps_showing_it() {
+        let ctx = egui::Context::default();
+        let mut editor = two_layers();
+        editor.session.toggle_solo(1);
+        let (mut surface, mut screen) = (Surface::default(), Screen::new());
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        // A layer inserted under it pushes it up: the index changes, the layer shown does not.
+        editor.session.set_layer(0);
+        editor.session.insert_layer().unwrap();
+        assert_eq!(editor.session.solo(), Some(2));
+        surface.sync(&ctx, &mut editor);
+        screen.take(&ctx);
+        assert!(screen.shows(3, 1) && !screen.shows(1, 1));
     }
 
     #[test]

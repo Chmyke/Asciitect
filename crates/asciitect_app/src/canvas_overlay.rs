@@ -212,7 +212,8 @@ fn brush_composite(
     let doc = session.doc();
     let mut ink = None;
     for (layer, info) in doc.layers().iter().enumerate().rev() {
-        if !info.visible {
+        // The layer in solo is the only one shown, whatever its eye says.
+        if session.solo().map_or(!info.visible, |solo| solo != layer) {
             continue;
         }
         let stored = || {

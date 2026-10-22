@@ -399,6 +399,23 @@ fn adding_a_second_frame_moves_nothing() {
 }
 
 #[test]
+fn putting_a_layer_in_solo_moves_nothing() {
+    let mut window = window();
+    window
+        .get_by_role_and_label(Role::Button, "Add layer")
+        .click();
+    window.run();
+    for label in ["Layer 1 solo", "Layer 2 solo", "Layer 2 solo"] {
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label(label).click();
+            window.run();
+        });
+        assert_still(&found);
+    }
+    assert_eq!(window.state().editor.session.solo(), None);
+}
+
+#[test]
 fn playing_moves_nothing() {
     let mut window = window();
     window
