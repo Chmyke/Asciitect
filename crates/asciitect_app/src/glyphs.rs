@@ -331,9 +331,13 @@ type Categories = Vec<(GlyphCategory, Vec<GlyphId>)>;
 #[derive(Default)]
 pub struct GlyphTabs {
     selected: Option<Tab>,
-    /// The categories of the font, kept while the font is the same.
-    sorted: Option<(Font, Categories)>,
+    /// The categories of the font, kept while its glyphs (ids and characters) are the same: a stroke
+    /// in the glyph editor changes the font's data, not its categories.
+    sorted: Option<(Vec<GlyphKey>, Categories)>,
 }
+
+/// What decides the category of a glyph and the order of the groups.
+type GlyphKey = (GlyphId, Option<char>);
 
 impl GlyphTabs {
     /// The tab last shown; `None` until the sheet was drawn once.
@@ -341,13 +345,21 @@ impl GlyphTabs {
         self.selected
     }
 
+    /// Whether the categories kept no longer describe `font`.
+    fn stale(&self, font: &Font) -> bool {
+        self.sorted.as_ref().is_none_or(|(known, _)| {
+            known.len() != font.glyphs().len()
+                || !known
+                    .iter()
+                    .zip(font.glyphs())
+                    .all(|(&(id, ch), glyph)| id == glyph.id() && ch == glyph.ch())
+        })
+    }
+
     fn refresh(&mut self, font: &Font) {
-        if !self
-            .sorted
-            .as_ref()
-            .is_some_and(|(known, _)| known.same_data(font))
-        {
-            self.sorted = Some((font.clone(), categories(font)));
+        if self.stale(font) {
+            let key = font.glyphs().iter().map(|g| (g.id(), g.ch())).collect();
+            self.sorted = Some((key, categories(font)));
         }
     }
 
@@ -579,6 +591,33 @@ fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Resp
 mod tests {
     use super::*;
     use asciitect_io::default_font;
+
+    #[test]
+    fn the_categories_are_kept_for_the_same_glyphs_and_redone_for_other_ones() {
+        let build = |extra: bool| {
+            let mut font = Font::new(2, 2).unwrap();
+            for ch in ['a', '1', '-'] {
+                font.push(Some(ch), vec![true; 4]).unwrap();
+            }
+            if extra {
+                font.push(Some('b'), vec![false; 4]).unwrap();
+            }
+            font
+        };
+        let font = build(false);
+        let mut tabs = GlyphTabs::default();
+        assert!(tabs.stale(&font), "nothing kept yet");
+        tabs.refresh(&font);
+        assert!(!tabs.stale(&font));
+        // Same glyphs in other data, as after a stroke in the glyph editor.
+        let rebuilt = build(false);
+        assert!(!font.same_data(&rebuilt));
+        assert!(
+            !tabs.stale(&rebuilt),
+            "the data changed, the glyphs did not"
+        );
+        assert!(tabs.stale(&build(true)), "a glyph was added");
+    }
 
     #[test]
     fn a_glyph_is_drawn_in_whole_screen_pixels_and_shrunk_only_below_one() {

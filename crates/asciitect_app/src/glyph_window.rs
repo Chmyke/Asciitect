@@ -1,7 +1,8 @@
 //! ROLE: The floating character window: the glyph sheet, with its tabs, beside the brush glyph button.
 //! OWNER: The application owns the window's state; the layout shows it.
 //! INVARIANTS: It opens on the request the button raises and stays open after a pick; it closes on
-//! Escape, a press outside it or its close button, and nothing else moves when it opens or closes.
+//! Escape, a press outside it, its close button, the button again or a dialog, and nothing else
+//! moves when it opens or closes.
 
 use eframe::egui::{self, Area, Frame, Id, Key, Modifiers, Order, Rect, Sense, Vec2, vec2};
 
@@ -38,6 +39,11 @@ impl GlyphWindow {
         self.tabs.selected()
     }
 
+    /// Closes the window: a dialog or another window took the attention.
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
     /// Opens the window if the brush glyph button asked, draws it while it is open, and tells the
     /// color panel whether it is. Returns whether a glyph was double-clicked: the window is then
     /// closed and the glyph is to be opened in the glyph editor.
@@ -49,8 +55,9 @@ impl GlyphWindow {
         panel: &mut ColorPanel,
     ) -> bool {
         let was_open = self.open;
+        // The brush glyph button opens the window, and closes it when it is already open.
         if std::mem::take(&mut panel.open_glyph_window) {
-            self.open = true;
+            self.open = !self.open;
         }
         let mut edit = false;
         if let (true, Some(button)) = (self.open, panel.glyph_button) {
@@ -82,7 +89,7 @@ impl GlyphWindow {
                     ui.horizontal(|ui| {
                         ui.strong(FontsText::GlyphWindowTitle.show());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui.small_button("×");
+                            let close = ui.small_button(CommonText::CloseMark.show());
                             close.widget_info(|| {
                                 egui::WidgetInfo::labeled(
                                     egui::WidgetType::Button,

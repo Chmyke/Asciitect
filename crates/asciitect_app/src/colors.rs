@@ -89,9 +89,10 @@ pub fn parse_hex(text: &str) -> Option<Rgb> {
 }
 
 /// The palette, the brush block (its glyph button, its two color squares, the swap and reset
-/// buttons and the reading of both colors), the button that edits a shared swatch, then the picker; what the painting tools write is above the canvas
-/// (`tool_options`). The column holds whole in the usual window; in a shorter one it scrolls,
-/// its bar in the lane the panel leaves it on the right (`layout::COLORS_WIDTH`).
+/// buttons and the reading of both colors), the button that edits a shared swatch, then the
+/// picker; what the painting tools write is above the canvas (`tool_options`). The column holds
+/// whole in the usual window; in a shorter one it scrolls, its bar in the lane the panel leaves
+/// it on the right (`layout::COLORS_WIDTH`).
 pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
     let column = egui::ScrollArea::vertical()
         .id_salt("color_column")

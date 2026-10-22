@@ -202,6 +202,10 @@ impl App {
         self.backup(ui.ctx());
         self.keep_online_copy(ui.ctx());
         self.keyboard(ui.ctx());
+        // A dialog or another window over the editor takes the Escape key: the character window goes.
+        if self.modal_open() {
+            self.panels.glyph_window.close();
+        }
         let notice = self.notice.as_deref();
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);

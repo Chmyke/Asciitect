@@ -401,43 +401,6 @@ await scenario('a stop the program announced is left as it is when its trap reac
   check('the stop panel says that Asciitect stopped', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
 });
 
-// The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
-// F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
-await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, async (b) => {
-  await waitState(b, 'running');
-  await sleep(500);
-  const initial = await settled(b);
-  await press(b, 'F1', 'F1', 112);
-  check('F1 opens the help of Asciitect (the picture changes)', (await settled(b)) !== initial);
-  const f1 = await lastKey(b);
-  check('the page took F1 back from the browser (default action prevented)', f1?.key === 'F1' && f1.prevented === true, JSON.stringify(f1));
-  const f1Tabs = await strays(b);
-  check('F1 opened no browser tab', f1Tabs.length === 0, JSON.stringify(f1Tabs));
-  await press(b, 'Escape', 'Escape', 27);
-  let back = false;
-  for (let i = 0; i < 10 && !back; i++) { await sleep(300); back = (await settled(b)) === initial; }
-  check('Escape closes it (the first picture is back)', back);
-  await letter(b, 'e', CTRL);
-  check('Ctrl+E opens the export dialog (the picture changes)', (await settled(b)) !== initial);
-  const ctrlE = await lastKey(b);
-  check('the page took Ctrl+E back from the browser (default action prevented)', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === true, JSON.stringify(ctrlE));
-  await press(b, 'Escape', 'Escape', 27);
-  await settled(b);
-  await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
-  await letter(b, 'z', CTRL);
-  const undone = await titleBecomes(b, 'Untitled - Asciitect');
-  check('Ctrl+Z undoes it (no star)', undone === 'Untitled - Asciitect', undone);
-  await letter(b, 'y', CTRL);
-  const redone = await titleBecomes(b, 'Untitled * - Asciitect');
-  check('Ctrl+Y redoes it (star)', redone === 'Untitled * - Asciitect', redone);
-  // Plain letters still choose a tool: each of the eight gives its own picture.
-  const seen = new Set();
-  for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
-  check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
-  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
-});
-
 /**
  * Records every contextmenu event at the window, first in line (eframe stops its propagation at the
  * canvas, so only a capture listener on the window sees it), and whether its default action ended
@@ -619,6 +582,60 @@ await scenario("a right click on the timeline opens its menu, not the browser's"
 });
 
 const files = await fileScenarios({ scenario, check, noisy, press, letter, stroke, titleBecomes, waitState, main, CTRL, cli });
+
+// The shortcuts of the table reach Asciitect and nothing else: without the page's key listener,
+// F1 opens the browser's help site in a new tab and Ctrl+E goes to the address bar.
+await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  const initial = await settled(b);
+  const plain = await files.still(b);
+  await press(b, 'F1', 'F1', 112);
+  check('F1 opens the help of Asciitect (the picture changes)', (await settled(b)) !== initial);
+  const f1 = await lastKey(b);
+  check('the page took F1 back from the browser (default action prevented)', f1?.key === 'F1' && f1.prevented === true, JSON.stringify(f1));
+  const f1Tabs = await strays(b);
+  check('F1 opened no browser tab', f1Tabs.length === 0, JSON.stringify(f1Tabs));
+  // The search field of the help takes the focus on its first frame: eframe moves the DOM focus from the
+  // canvas to its hidden input, and gives it back when the window closes. A key sent while the focus is
+  // between the two can be lost, so the bench waits for each side of the hand-over before it goes on.
+  const focusOn = async (wanted) => {
+    let now;
+    for (let i = 0; i < 50; i++) {
+      now = await b.eval(`(() => { const a = document.activeElement; return a ? (a.id || a.tagName) : ''; })()`);
+      if (now === wanted) break;
+      await sleep(100);
+    }
+    return now;
+  };
+  const field = await focusOn('INPUT');
+  check('the search field of the help has the focus (the hidden input of eframe)', field === 'INPUT', field);
+  await press(b, 'Escape', 'Escape', 27);
+  const canvasFocus = await focusOn('asciitect_canvas');
+  check('Escape gives the focus back to the canvas', canvasFocus === 'asciitect_canvas', canvasFocus);
+  const closed = await files.still(b);
+  check('Escape closes it (the first picture is back)', files.within(closed, plain),
+    `focus ${canvasFocus}, state ${await b.eval('document.body.dataset.state')}, ${closed.length} pictures`);
+  await letter(b, 'e', CTRL);
+  check('Ctrl+E opens the export dialog (the picture changes)', (await settled(b)) !== initial);
+  const ctrlE = await lastKey(b);
+  check('the page took Ctrl+E back from the browser (default action prevented)', ctrlE?.key === 'e' && ctrlE.ctrl === true && ctrlE.prevented === true, JSON.stringify(ctrlE));
+  await press(b, 'Escape', 'Escape', 27);
+  await settled(b);
+  await stroke(b);
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+  await letter(b, 'z', CTRL);
+  const undone = await titleBecomes(b, 'Untitled - Asciitect');
+  check('Ctrl+Z undoes it (no star)', undone === 'Untitled - Asciitect', undone);
+  await letter(b, 'y', CTRL);
+  const redone = await titleBecomes(b, 'Untitled * - Asciitect');
+  check('Ctrl+Y redoes it (star)', redone === 'Untitled * - Asciitect', redone);
+  // Plain letters still choose a tool: each of the eight gives its own picture.
+  const seen = new Set();
+  for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
+  check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
 await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 
 main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();

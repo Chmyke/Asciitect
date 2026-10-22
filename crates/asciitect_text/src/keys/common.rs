@@ -11,6 +11,7 @@ pub enum CommonText {
     Cancel,
     Ok,
     Close,
+    CloseMark,
     Name,
 }
 

@@ -224,7 +224,7 @@ fn escape_a_press_outside_and_the_close_button_each_close_the_window() {
 }
 
 #[test]
-fn a_click_inside_the_window_or_on_the_button_keeps_it_open() {
+fn a_click_inside_keeps_the_window_open_and_a_click_on_the_button_closes_it() {
     let mut window = window();
     open(&mut window);
     let inside = window
@@ -235,7 +235,22 @@ fn a_click_inside_the_window_or_on_the_button_keeps_it_open() {
     window.run();
     assert!(is_open(&window), "inside");
     open(&mut window);
-    assert!(is_open(&window), "the button");
+    assert!(!is_open(&window), "the button toggles it closed");
+    open(&mut window);
+    assert!(is_open(&window), "and open again");
+}
+
+#[test]
+fn a_dialog_takes_the_window_s_place_and_the_escape_key() {
+    let mut window = window();
+    open(&mut window);
+    window.key_press(Key::F1);
+    window.run();
+    assert!(window.state().dialog.is_some(), "the help is open");
+    assert!(!is_open(&window), "the window gave way to the help");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.state().dialog.is_none(), "Escape closed the help");
 }
 
 #[test]

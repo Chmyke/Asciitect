@@ -181,3 +181,23 @@ fn help_explains_the_right_click() {
         );
     }
 }
+
+#[test]
+fn the_help_closes_inside_the_smallest_window() {
+    let size = vec2(
+        asciitect_app::layout::MIN_WINDOW[0],
+        asciitect_app::layout::MIN_WINDOW[1],
+    );
+    let mut window = window();
+    window.set_size(size);
+    window.run();
+    key(&mut window, Modifiers::NONE, Key::F1);
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    let close = window.get_by_role_and_label(Role::Button, "Close").rect();
+    assert!(
+        screen.contains_rect(close),
+        "Close stays inside the smallest window {size:?}: {close:?}"
+    );
+    press(&mut window, "Close");
+    assert!(window.state().dialog.is_none());
+}

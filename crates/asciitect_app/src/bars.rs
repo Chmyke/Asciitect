@@ -138,8 +138,9 @@ pub fn top(
         reference.button(ui);
         ui.separator();
         size_bar::show(ui, editor, panel);
-        // The name takes what the zoom group leaves, up to its place (the bar is built to leave it 70 points at the smallest window): the last
-        // of the left side, so that only a narrower window moves it.
+        // The name takes what the zoom group leaves, up to its place (the bar is built to leave it
+        // room at the smallest window): the last of the left side, so that only a narrower window
+        // moves it.
         let room = ui.available_width() - zoom_group_width(ui) - ui.spacing().item_spacing.x;
         document_name(ui, editor, room.clamp(0.0, NAME_WIDTH));
         // Right to left: the first button added is the rightmost.

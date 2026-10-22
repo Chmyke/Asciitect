@@ -10,6 +10,7 @@ pub(crate) fn common(t: &CommonText) -> Cow<'static, str> {
         CommonText::Cancel => "Cancel",
         CommonText::Ok => "OK",
         CommonText::Close => "Close",
+        CommonText::CloseMark => "×",
         CommonText::Name => "Name",
     })
 }

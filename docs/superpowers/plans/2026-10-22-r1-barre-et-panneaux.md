@@ -124,6 +124,14 @@
 
 - 2026-10-22 : plan écrit.
 - 2026-10-22 : lot R1 fait sur la branche `reprises-ascii-motion` (commits `785b158` à `8d57cc6`, depuis `731cc28`), pas encore fusionné. `verify.ps1` : ALL CHECKS PASSED, 2 360 tests, banc Edge compris. Le banc a demandé un réglage : le glyphe « / » du panneau n'est plus au même endroit depuis le tri par catégorie, donc le clic du scénario du miroir (`CLICKS` dans `packaging/web-bench/files.mjs`) est passé de (1022, 259) à (1215, 273). Une exécution a vu échouer une fois « Escape closes it » (scénario des raccourcis, F1) puis passer trois fois seul et à la reprise complète : sans doute un aléa de timing, à surveiller.
+- 2026-10-23 : correctifs de la revue finale de R1 (tests : 2 363 attendus, vus par `verify.ps1`) :
+  - Banc Edge, « Escape closes it » : le scénario attend maintenant que le focus passe au champ caché d'eframe après F1 et revienne au canvas après Échap, puis compare l'image avec `still()` (600 ms de calme) ; il est déplacé après `fileScenarios` pour l'utiliser. En cas d'échec il note le focus, l'état de la page et le nombre d'images.
+  - La fenêtre des glyphes se ferme quand un dialogue ou une autre fenêtre s'ouvre (`modal_open()`) : test `a_dialog_takes_the_window_s_place_and_the_escape_key` (F1 puis Échap ferme l'aide).
+  - Le « × » de fermeture vient de la table de textes (`CommonText::CloseMark`).
+  - Le bouton « Brush glyph » referme la fenêtre ouverte ; test `a_click_inside_keeps_the_window_open_and_a_click_on_the_button_closes_it`.
+  - Test `the_help_closes_inside_the_smallest_window` : « Close » reste dans la fenêtre à 880x560.
+  - Commentaires de `bars.rs` et `colors.rs` recoupés et rendus exacts.
+  - Les catégories du Typographe ne sont plus recalculées à chaque trait de l'éditeur de glyphes : le cache est indexé sur la liste (identifiant, caractère) ; test `the_categories_are_kept_for_the_same_glyphs_and_redone_for_other_ones`.
 - Décisions prises en route (choix · raison · comment annuler) :
   - Les glyphes récents ne sont pas oubliés par `use_font` (les identifiants sont gardés) : le cas du plan est remplacé par des tests d'annulation et de rétablissement. Rien à annuler.
   - Le suivi du solo reste dans l'historique, seul point de passage des modifications de calques ; à déplacer dans la session si besoin.
@@ -145,5 +153,4 @@
   - La hauteur de la grille du Typographe à la fenêtre minimale (environ 64 pt : assez ?).
   - Le bloc du pinceau : le glyphe, les deux carrés de couleur, la remise à zéro.
   - Le solo d'un calque : l'atténuation des autres, et que l'export reste complet.
-  - La fenêtre F1 à la hauteur minimale : le champ de recherche, la liste filtrée, le bouton « Close » encore visible.
   - La même chose dans Edge (version web).
