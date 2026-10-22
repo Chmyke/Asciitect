@@ -8,9 +8,13 @@ use eframe::egui::{
 };
 
 use crate::editor::{Editor, HandleDrag, ResizePreview};
+use crate::icons::{self, Icon};
 use crate::size_bar::SizeBar;
 use crate::theme;
 use asciitect_text::{CommonText, Phrase, ToolText};
+
+/// Side of the button that opens the cell shape panel, in points.
+const SHAPE_BUTTON: f32 = 28.0;
 
 /// Side of a canvas handle, in points.
 pub(crate) const HANDLE_SIZE: f32 = 10.0;
@@ -229,9 +233,15 @@ pub fn shape_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let glyph = (doc.font.cell_w(), doc.font.cell_h());
     // Keyed on the drawing, not on the box: a square drawing can always go back to native.
     let can_change_shape = glyph.0 != glyph.1 || doc.cell_shape() == CellShape::Square;
-    let button = ui
-        .button(ToolText::CellShape.show())
-        .on_hover_text(ToolText::SquareCellsTip.show());
+    let button = icons::button_sized(
+        ui,
+        Icon::CellShape,
+        SHAPE_BUTTON,
+        &ToolText::CellShape.show(),
+        &ToolText::CellShapeTip.show(),
+        panel.open,
+        true,
+    );
     let mut just_opened = false;
     if button.clicked() {
         panel.open = !panel.open;

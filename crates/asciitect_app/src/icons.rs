@@ -60,10 +60,11 @@ pub enum Icon {
     EyeClosed,
     Lock,
     Unlock,
+    CellShape,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 51] = [
+    pub const ALL: [Icon; 52] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -115,6 +116,7 @@ impl Icon {
         Self::EyeClosed,
         Self::Lock,
         Self::Unlock,
+        Self::CellShape,
     ];
 }
 
@@ -604,6 +606,21 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 (2.5, -6.6),
                 (3.5, -5.0),
             ]);
+        }
+        Icon::CellShape => {
+            // A tall cell and a square one: the shape of the cells.
+            painter.rect_stroke(
+                Rect::from_min_size(at(-9.0, -8.0), vec2(8.0, 16.0)),
+                1.5,
+                stroke,
+                StrokeKind::Middle,
+            );
+            painter.rect_stroke(
+                Rect::from_min_size(at(2.0, -4.0), vec2(8.0, 8.0)),
+                1.5,
+                stroke,
+                StrokeKind::Middle,
+            );
         }
         Icon::Reference => {
             // A picture: its frame, a mountain range along the bottom and a sun above it.

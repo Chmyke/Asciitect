@@ -109,6 +109,7 @@ pub enum ToolText {
         h: u64,
     },
     CellShape,
+    CellShapeTip,
     SizeAtLeast,
     SizeAtMost {
         max: u32,

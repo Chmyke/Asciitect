@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use asciitect_core::{Align, Anchor, CellGeometry, MAX_CANVAS};
+use asciitect_core::{Align, Anchor, CellGeometry, MAX_CANVAS, MAX_CELL_SIZE};
 use eframe::egui::{
     self, Key, Response, Sense, Stroke, TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
 };
@@ -29,7 +29,7 @@ const FIRST_REPEAT: f64 = 0.4;
 const REPEAT_EVERY: f64 = 0.1;
 
 /// Size of a step button, in points: two of them stand over one another beside a number.
-const STEP_SIZE: egui::Vec2 = vec2(18.0, 13.0);
+const STEP_SIZE: egui::Vec2 = vec2(16.0, 13.0);
 
 /// The most digits of a size: `MAX_CANVAS` has four.
 const DIGITS: usize = 4;
@@ -164,7 +164,8 @@ pub fn steps_after(held: f64) -> u32 {
 #[derive(Clone, Copy, Debug)]
 pub struct Hold {
     step: Step,
-    since: f64,
+    /// The time the button was pressed, in seconds of the window's clock.
+    pub since: f64,
     from: (u32, u32),
     /// The size the canvas will have when the button is let go.
     pub target: (u32, u32),
@@ -188,6 +189,11 @@ impl SizeBar {
     pub fn held(&self) -> Option<(u32, u32)> {
         self.hold.map(|hold| hold.target)
     }
+
+    /// The step button being held, if any.
+    pub fn hold(&self) -> Option<Hold> {
+        self.hold
+    }
 }
 
 /// One step button, drawn as a plus or a minus. Returns whether it is pressed right now, and
@@ -201,11 +207,24 @@ fn step_button(ui: &mut Ui, step: Step, why_not: Option<ToolText>, held: bool) -
     };
     let (rect, response) = ui.allocate_exact_size(STEP_SIZE, sense);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, step.name().show()));
-    // egui stops telling that a press is down on a widget after a long press: a button held on
-    // goes on while the button is down and the pointer is still over it.
-    let pressed = enabled
-        && (response.is_pointer_button_down_on()
-            || (held && ui.input(|i| i.pointer.primary_down()) && response.contains_pointer()));
+    // One rule, whatever the time: pressed from the press until the button is let go or the
+    // pointer leaves it. (egui stops telling that a press is down on a widget after a long
+    // press, so the state is read off the pointer.) A focused button is pressed likewise from
+    // the key going down until it goes up: a key that repeats is no new press.
+    let (pointer_started, pointer_down, key_started, key_down) = ui.input(|i| {
+        let keys = [Key::Enter, Key::Space];
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down(),
+            i.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key, pressed: true, repeat: false, .. } if keys.contains(key))
+            }),
+            keys.iter().any(|key| i.key_down(*key)),
+        )
+    });
+    let by_pointer = response.contains_pointer() && pointer_down && (held || pointer_started);
+    let by_key = response.has_focus() && key_down && (held || key_started);
+    let pressed = enabled && (by_pointer || by_key);
     if ui.is_rect_visible(rect) {
         let lit = enabled && (response.hovered() || pressed);
         let painter = ui.painter();
@@ -243,7 +262,7 @@ fn number_field(ui: &mut Ui, bar: &mut SizeBar, axis: Axis, shown: u32) -> Optio
         .unwrap_or_else(|| shown.to_string());
     let output = TextEdit::singleline(&mut text)
         .desired_width(width)
-        .margin(vec2(3.0, 2.0))
+        .margin(vec2(2.0, 2.0))
         .horizontal_align(egui::Align::Center)
         .char_limit(DIGITS)
         .show(ui);
@@ -318,13 +337,15 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
             let rows = number_field(ui, &mut panel.bar, Axis::Rows, shown.1);
             step_pair(ui, Axis::Rows);
             ui.label(ToolText::SizeCells.show());
-            resize::shape_button(ui, editor, panel);
             let geometry = CellGeometry::of(&editor.session.doc().font, editor.shown_shape());
             let (w, h) = geometry.image_size(shown.0, shown.1);
-            // As wide as four digits by four make it, so that a size gaining a digit moves nothing.
-            let widest = ToolText::SizePixels { w: 9999, h: 9999 }.show();
-            widgets::steady_label_left(ui, ToolText::SizePixels { w, h }.show(), &[widest])
-                .on_hover_text(ToolText::CanvasSize.show());
+            widgets::steady_label_left(
+                ui,
+                ToolText::SizePixels { w, h }.show(),
+                &[widest_pixels()],
+            )
+            .on_hover_text(ToolText::CanvasSize.show());
+            resize::shape_button(ui, editor, panel);
             (pressed, clicked, columns, rows)
         })
         .inner;
@@ -343,6 +364,12 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     };
     let now = ui.input(|i| i.time);
     let bar = &mut panel.bar;
+    // A size changed from outside (an undo, a redo) ends the hold: it goes on from nothing.
+    let stale = bar.hold.is_some_and(|hold| hold.from != size);
+    if stale {
+        bar.hold = None;
+    }
+    let pressed = pressed.filter(|_| !stale);
     let mut apply = None;
     match (pressed, bar.hold) {
         (Some(step), Some(hold)) if hold.step == step => {
@@ -373,6 +400,15 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         resize_to(ui, editor, target);
     }
     publish_preview(editor, panel);
+}
+
+/// The text of the size in pixels at its widest: the most columns and rows of the biggest cells.
+/// The readout keeps room for it, so that a size gaining a digit moves nothing.
+fn widest_pixels() -> String {
+    let side = u64::from(MAX_CANVAS) * u64::from(MAX_CELL_SIZE);
+    ToolText::SizePixels { w: side, h: side }
+        .show()
+        .into_owned()
 }
 
 /// Gives the canvas the size `target` as one undo step, if it is another size.

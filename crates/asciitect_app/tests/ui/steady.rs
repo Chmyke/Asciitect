@@ -452,7 +452,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
             )
         );
     }
-    for button in ["Fonts…", "Shape", "Add a column", "Remove a row"] {
+    for button in ["Fonts…", "Cell shape", "Add a column", "Remove a row"] {
         let found = sweep(|window| window.get_by_role_and_label(Role::Button, button).click());
         assert!(
             found.is_empty(),

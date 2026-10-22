@@ -95,7 +95,8 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         T::SizeCells => "cells".into(),
         T::SizeTimes => "×".into(),
         T::SizePixels { w, h } => format!("· {w} × {h} px").into(),
-        T::CellShape => "Shape".into(),
+        T::CellShape => "Cell shape".into(),
+        T::CellShapeTip => "Cell shape: square or native cells".into(),
         T::SizeAtLeast => "Already at the smallest size, 1 cell".into(),
         T::SizeAtMost { max } => format!("Already at the largest size, {max} cells").into(),
         T::SizeAtLimit { limit } => format!(

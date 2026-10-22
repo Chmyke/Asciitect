@@ -19,9 +19,9 @@ const BUTTON_SIDE: f32 = 32.0;
 /// shorter one leaves the rest empty, so the widgets after the name never move with it.
 pub const NAME_WIDTH: f32 = 220.0;
 
-/// The least room, in points, that makes the document name worth showing in the top bar: below it,
-/// in a window too narrow for it, only the mark of unsaved changes is shown.
-const NAME_LEAST: f32 = 40.0;
+/// The least room the top bar keeps for the document name, mark included, in points: the name is
+/// cut with "…" to it, and the rest of the bar gives way before it does.
+const NAME_LEAST: f32 = 70.0;
 
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
@@ -142,11 +142,10 @@ pub fn top(
         reference.button(ui);
         ui.separator();
         size_bar::show(ui, editor, panel);
-        ui.separator();
-        // The name takes what the zoom group leaves, up to its place: the last of the left side,
-        // so that it is the only one a bigger size or a narrower window moves.
+        // The name takes what the zoom group leaves, between `NAME_LEAST` and its place: the last
+        // of the left side, so that only a narrower window moves it.
         let room = ui.available_width() - zoom_group_width(ui) - ui.spacing().item_spacing.x;
-        document_name(ui, editor, room.clamp(0.0, NAME_WIDTH));
+        document_name(ui, editor, room.clamp(NAME_LEAST, NAME_WIDTH));
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
@@ -185,13 +184,10 @@ fn document_name(ui: &mut Ui, editor: &Editor, width: f32) {
     let mark_room = widgets::widest(ui, &["*"], TextStyle::Body).x + ui.spacing().item_spacing.x;
     let place = vec2(width, ui.spacing().interact_size.y);
     widgets::fixed_row(ui, place, |ui| {
-        // Too narrow a place shows the mark alone: the name is in the title of the window.
-        if width - mark_room >= NAME_LEAST {
-            ui.scope(|ui| {
-                ui.set_max_width(width - mark_room);
-                ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
-            });
-        }
+        ui.scope(|ui| {
+            ui.set_max_width(width - mark_room);
+            ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
+        });
         ui.add_visible(
             editor.is_modified(),
             egui::Label::new(egui::RichText::new("*").strong()),

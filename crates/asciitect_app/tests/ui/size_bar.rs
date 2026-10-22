@@ -4,7 +4,7 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::size_bar::{Axis, Step};
+use asciitect_app::size_bar::{Axis, Step, steps_after};
 use asciitect_core::{CellShape, Document, MAX_CANVAS};
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Role;
@@ -156,7 +156,15 @@ fn a_held_button_repeats_and_is_one_undo_step() {
         window.step();
     }
     let held = window.state().panels.resize.bar.held().unwrap();
-    assert!(held.0 > 19, "after a second the button repeated: {held:?}");
+    let since = window.state().panels.resize.bar.hold().unwrap().since;
+    let now = window.ctx.input(|i| i.time);
+    let times = steps_after(now - since);
+    assert!(times > 4, "after a second the button repeated: {times}");
+    assert_eq!(
+        held,
+        (16 + times, 8),
+        "once at the press, then as the clock says"
+    );
     let preview = window.state().editor.resize_preview.unwrap();
     assert_eq!((preview.cols, preview.rows), held);
     send(&mut window, [button(at, PointerButton::Primary, false)]);
@@ -359,41 +367,82 @@ fn the_steps_name_what_they_do() {
     );
 }
 
+/// A drawing of `cols` by `rows` cells of a font whose glyphs are `side` pixels square.
+fn drawing(cols: u32, rows: u32, side: u32) -> App {
+    let font = asciitect_core::Font::new(side, side).unwrap();
+    let mut app = App::new();
+    app.editor = Editor::new(Document::new(cols, rows, font).unwrap());
+    app
+}
+
 #[test]
 fn the_bar_and_the_name_fit_beside_the_zoom_at_both_window_sizes() {
     use asciitect_app::layout::MIN_WINDOW;
     for size in [USUAL_SIZE, eframe::egui::vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
-        let mut window = window_at(size);
-        // A change shows the unsaved mark after the name.
-        click(&mut window, 1, 1);
-        let zoom_out = window
-            .get_by_role_and_label(Role::Button, "Zoom out")
-            .rect();
-        let pixels = window
-            .query_all(egui_kittest::kittest::By::new())
-            .find(|node| {
-                node.accesskit_node()
-                    .value()
-                    .is_some_and(|value| value.starts_with('·') && value.ends_with(" px"))
-            })
-            .expect("the size in pixels")
-            .rect();
-        assert!(
-            pixels.right() <= zoom_out.left(),
-            "{size:?}: the pixels end at {}, the zoom starts at {}",
-            pixels.right(),
-            zoom_out.left()
-        );
-        let mark = window.get_by_label("*").rect();
-        assert!(
-            mark.right() <= zoom_out.left() + 0.5,
-            "{size:?}: the mark ends at {}, the zoom starts at {}",
-            mark.right(),
-            zoom_out.left()
-        );
-        let screen = eframe::egui::Rect::from_min_size(Default::default(), size);
-        assert!(screen.contains_rect(zoom_out), "{size:?}: {zoom_out:?}");
+        // The usual drawing, and the widest readout there is: 1024 cells of 64 pixels.
+        let drawings = [
+            window_sized(App::new(), size),
+            window_sized(drawing(MAX_CANVAS, 1, 64), size),
+            window_sized(drawing(MAX_CANVAS, MAX_CANVAS, 64), size),
+        ];
+        for mut window in drawings {
+            // A change shows the unsaved mark after the name.
+            window
+                .state_mut()
+                .editor
+                .mark_saved("castle_of_the_kings.asciitect".into());
+            click(&mut window, 1, 1);
+            let zoom_out = window
+                .get_by_role_and_label(Role::Button, "Zoom out")
+                .rect();
+            let shape = window
+                .get_by_role_and_label(Role::Button, &ToolText::CellShape.show())
+                .rect();
+            let name = window.get_by_label("castle_of_the_kings").rect();
+            let mark = window.get_by_label("*").rect();
+            assert!(
+                shape.right() <= name.left(),
+                "{size:?}: the shape button ends at {}, the name starts at {}",
+                shape.right(),
+                name.left()
+            );
+            assert!(
+                name.width() >= 50.0,
+                "{size:?}: the name shows only {} points",
+                name.width()
+            );
+            assert!(
+                mark.right() <= zoom_out.left() + 0.5,
+                "{size:?}: the mark ends at {}, the zoom starts at {}",
+                mark.right(),
+                zoom_out.left()
+            );
+            let screen = eframe::egui::Rect::from_min_size(Default::default(), size);
+            assert!(screen.contains_rect(zoom_out), "{size:?}: {zoom_out:?}");
+        }
     }
+}
+
+#[test]
+fn the_readout_comes_before_the_shape_button() {
+    let window = window();
+    let readout = pixels_node_rect(&window);
+    let shape = window
+        .get_by_role_and_label(Role::Button, &ToolText::CellShape.show())
+        .rect();
+    assert!(readout.right() <= shape.left());
+}
+
+fn pixels_node_rect(window: &Window) -> eframe::egui::Rect {
+    window
+        .query_all(egui_kittest::kittest::By::new())
+        .find(|node| {
+            node.accesskit_node()
+                .value()
+                .is_some_and(|value| value.starts_with('·') && value.ends_with(" px"))
+        })
+        .expect("the size in pixels")
+        .rect()
 }
 
 #[test]
@@ -411,4 +460,63 @@ fn a_step_button_reached_by_the_keyboard_acts_once_per_press() {
     assert_eq!(size(&window), (16, 10));
     undo(&mut window);
     assert_eq!(size(&window), (16, 9));
+}
+
+#[test]
+fn a_hold_ends_as_soon_as_the_pointer_leaves_the_button() {
+    let mut window = window();
+    let at = hold_on(&mut window, ToolText::AddColumn);
+    assert!(window.state().panels.resize.bar.held().is_some());
+    // Far from the button: at once, not after a delay.
+    let away = at + eframe::egui::vec2(300.0, 200.0);
+    send(&mut window, [Event::PointerMoved(away)]);
+    assert_eq!(window.state().panels.resize.bar.held(), None);
+    assert_eq!(size(&window), (17, 8), "what was asked for is done");
+    send(&mut window, [button(away, PointerButton::Primary, false)]);
+    undo(&mut window);
+    assert_eq!(size(&window), (16, 8), "in one step");
+}
+
+#[test]
+fn an_undo_during_a_hold_ends_it_and_it_does_not_start_again() {
+    let mut window = window();
+    type_in(&mut window, "Canvas columns", "20", Key::Enter);
+    let at = hold_on(&mut window, ToolText::AddColumn);
+    for _ in 0..30 {
+        window.step();
+    }
+    assert!(window.state().panels.resize.bar.held().is_some());
+    undo(&mut window);
+    for _ in 0..30 {
+        window.step();
+    }
+    assert_eq!(window.state().panels.resize.bar.held(), None);
+    assert_eq!(size(&window), (16, 8), "nothing more was applied");
+    send(&mut window, [button(at, PointerButton::Primary, false)]);
+    assert_eq!(size(&window), (16, 8));
+}
+
+#[test]
+fn a_key_that_repeats_on_a_step_button_is_one_press() {
+    let mut window = window();
+    window
+        .get_by_role_and_label(Role::Button, &ToolText::AddRow.show())
+        .focus();
+    window.run();
+    let key = |pressed, repeat| Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat,
+        modifiers: eframe::egui::Modifiers::NONE,
+    };
+    send(&mut window, [key(true, false)]);
+    for _ in 0..5 {
+        send(&mut window, [key(true, true)]);
+    }
+    send(&mut window, [key(false, false)]);
+    assert_eq!(size(&window), (16, 9), "a quick hold is one row");
+    undo(&mut window);
+    assert_eq!(size(&window), (16, 8));
+    assert!(!window.state().editor.session.can_undo());
 }
