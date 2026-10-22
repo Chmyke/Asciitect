@@ -469,6 +469,13 @@ fn paint(
     if surface.grid {
         crate::canvas_overlay::grid(painter, image, cols, rows);
     }
+    // What the font being tried lacks, as the font panel shows it.
+    for (x, y) in crate::canvas_overlay::lacking_cells(session) {
+        let rect = cells(x, y, 1, 1);
+        if rect.intersects(area) {
+            crate::fonts::dotted_outline(painter, rect.shrink(1.0));
+        }
+    }
     if let Some(outline) = session.selection_outline() {
         let rect = cells(outline.x, outline.y, outline.w, outline.h);
         painter.rect_stroke(

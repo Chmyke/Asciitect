@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::op::glyph_dirty;
-use crate::{Dirty, Font, FontError, GlyphId, Op, line_cells};
+use crate::closest::closest;
+use crate::op::{CellChange, glyph_dirty};
+use crate::{Dirty, Font, FontError, GlyphId, Grid, Ink, Op, line_cells};
 
 use super::{Gesture, Session, clamp};
 
@@ -22,6 +23,34 @@ pub(super) struct GlyphStroke {
 pub(super) struct FontTrial {
     original: Font,
     tried: Option<Font>,
+    /// The glyphs of the drawing whose character the tried font lacks, each with the number of
+    /// cells that use it. The drawing cannot change during a trial: priced once per font.
+    lacking: BTreeMap<GlyphId, usize>,
+    /// Whether the drawing shows those glyphs as the closest character of the tried font, and
+    /// keeps them so when the font is kept.
+    closest: bool,
+}
+
+/// The glyphs of `original` used in `cels` whose character `font` has no glyph for, each with
+/// the number of cells that use it. A glyph without a character is the person's own drawing:
+/// no font lacks it.
+fn lacking(cels: &[Grid], original: &Font, font: &Font) -> BTreeMap<GlyphId, usize> {
+    let absent: BTreeSet<GlyphId> = original
+        .glyphs()
+        .iter()
+        .filter(|glyph| glyph.ch().is_some_and(|ch| font.by_char(ch).is_none()))
+        .map(|glyph| glyph.id())
+        .collect();
+    let mut counts = BTreeMap::new();
+    if absent.is_empty() {
+        return counts;
+    }
+    for cell in cels.iter().flat_map(|grid| grid.cells()) {
+        if let Some(ink) = cell.ink.filter(|ink| absent.contains(&ink.glyph)) {
+            *counts.entry(ink.glyph).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 /// The font `font` makes of `old`: characters `font` has take its pixels, the others keep
@@ -159,6 +188,8 @@ impl Session {
         self.trial = Some(FontTrial {
             original: self.doc.font.clone(),
             tried: None,
+            lacking: BTreeMap::new(),
+            closest: false,
         });
     }
 
@@ -173,11 +204,25 @@ impl Session {
         let Some(trial) = &mut self.trial else {
             return Ok(());
         };
-        let shown = if *font == trial.original {
+        let mut shown = if *font == trial.original {
             trial.original.clone()
         } else {
             adapted(&trial.original, font)?
         };
+        trial.lacking = lacking(self.doc.cels(), &trial.original, font);
+        if trial.closest {
+            for &id in trial.lacking.keys() {
+                let target = shown
+                    .get(id)
+                    .and_then(|glyph| closest(font, glyph.ch(), glyph.bits()));
+                let bits = target
+                    .and_then(|target| font.get(target))
+                    .map(|glyph| glyph.bits().to_vec());
+                if let (Some(bits), Some(shown_bits)) = (bits, shown.bits_mut(id)) {
+                    *shown_bits = bits;
+                }
+            }
+        }
         trial.tried = Some(font.clone());
         if self.doc.font != shown {
             self.doc.font = shown;
@@ -188,12 +233,109 @@ impl Session {
 
     /// Keeps the font being tried as one undo step, the step `use_font` would record from the
     /// drawing's own font; none when nothing else was tried.
+    /// With `set_replace_lacking`, the closest character of the font takes the place of each
+    /// glyph it lacks, in the same step.
     pub fn finish_font_trial(&mut self) -> Result<(), FontError> {
-        match self.trial.as_mut().and_then(|trial| trial.tried.take()) {
-            Some(font) => self.use_font(font),
+        let Some(trial) = self.trial.as_mut() else {
+            return Ok(());
+        };
+        let replaced: Vec<GlyphId> = if trial.closest {
+            trial.lacking.keys().copied().collect()
+        } else {
+            Vec::new()
+        };
+        match trial.tried.take() {
+            Some(font) if replaced.is_empty() => self.use_font(font),
+            Some(font) => {
+                let mut result = Ok(());
+                self.one_step(|session| {
+                    result = session.use_font(font.clone());
+                    if result.is_ok() {
+                        session.replace_with_closest(&font, &replaced);
+                    }
+                });
+                result
+            }
             None => {
                 self.cancel_font_trial();
                 Ok(())
+            }
+        }
+    }
+
+    /// The glyphs of the drawing whose character the font being tried lacks, each with the
+    /// number of cells that use it, in every layer and frame; none outside a trial.
+    pub fn lacking_glyphs(&self) -> Option<&BTreeMap<GlyphId, usize>> {
+        self.trial.as_ref().map(|trial| &trial.lacking)
+    }
+
+    /// Whether the glyphs the font being tried lacks are shown, and kept, as its closest
+    /// characters.
+    pub fn replaces_lacking(&self) -> bool {
+        self.trial.as_ref().is_some_and(|trial| trial.closest)
+    }
+
+    /// Shows the glyphs the font being tried lacks as its closest characters, or as themselves
+    /// again. Does nothing outside a trial.
+    pub fn set_replace_lacking(&mut self, on: bool) -> Result<(), FontError> {
+        let Some(trial) = &mut self.trial else {
+            return Ok(());
+        };
+        if trial.closest == on {
+            return Ok(());
+        }
+        trial.closest = on;
+        let shown = trial
+            .tried
+            .clone()
+            .unwrap_or_else(|| trial.original.clone());
+        self.try_font(&shown)
+    }
+
+    /// Writes in every cel, in the open step, the glyph of the drawing's font that stands for
+    /// the closest character of `font` in place of each glyph of `ids`.
+    fn replace_with_closest(&mut self, font: &Font, ids: &[GlyphId]) {
+        let doc_font = &self.doc.font;
+        let targets: BTreeMap<GlyphId, GlyphId> = ids
+            .iter()
+            .filter_map(|&id| {
+                let glyph = doc_font.get(id)?;
+                let target = closest(font, glyph.ch(), glyph.bits())?;
+                let ch = font.get(target)?.ch()?;
+                Some((id, doc_font.by_char(ch)?))
+            })
+            .collect();
+        let (layers, frames) = (self.doc.layers().len(), self.doc.frames().len());
+        for layer in 0..layers {
+            for frame in 0..frames {
+                let Some(grid) = self.doc.cel(layer, frame) else {
+                    continue;
+                };
+                let cols = grid.cols();
+                let changes: Vec<CellChange> = grid
+                    .cells()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, cell)| {
+                        let ink = cell.ink?;
+                        let glyph = *targets.get(&ink.glyph)?;
+                        Some(CellChange {
+                            x: index as u32 % cols,
+                            y: index as u32 / cols,
+                            cell: crate::Cell {
+                                ink: Some(Ink { glyph, ..ink }),
+                                ..*cell
+                            },
+                        })
+                    })
+                    .collect();
+                if !changes.is_empty() {
+                    self.record(Op::SetCells {
+                        layer,
+                        frame,
+                        changes,
+                    });
+                }
             }
         }
     }

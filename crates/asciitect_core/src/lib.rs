@@ -3,6 +3,7 @@
 mod anchor;
 mod cell_shape;
 mod cells;
+mod closest;
 mod color;
 mod dirty;
 mod document;

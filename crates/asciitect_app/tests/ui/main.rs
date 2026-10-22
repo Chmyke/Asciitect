@@ -13,6 +13,7 @@ mod commands;
 mod failure;
 mod files;
 mod film;
+mod font_change;
 mod font_library;
 mod gif_export;
 mod glyphs;

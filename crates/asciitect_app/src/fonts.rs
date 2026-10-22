@@ -240,6 +240,7 @@ impl FontPanel {
                         ui.weak(
                             "Matching characters change throughout the drawing.\nUnmatched glyphs are kept and fitted to the new cell size.",
                         );
+                        self.lacking_controls(ui, editor);
                     });
             });
             ui.separator();
@@ -311,6 +312,37 @@ impl FontPanel {
                 editor.fit_pending |= cell_of(&editor.session.doc().font) != before;
             }
             Err(error) => self.error(error.to_string()),
+        }
+    }
+
+    /// What the font shown lacks of the drawing, dotted on it, and the choice to take the
+    /// closest characters instead. Both lines are always there: nothing below them moves.
+    fn lacking_controls(&mut self, ui: &mut Ui, editor: &mut Editor) {
+        let lacking = editor.session.lacking_glyphs();
+        let (characters, cells) = lacking.map_or((0, 0), |lacking| {
+            (lacking.len(), lacking.values().sum::<usize>())
+        });
+        if characters == 0 {
+            ui.label(ALL_CHARACTERS);
+        } else {
+            let plural =
+                |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+            ui.label(format!(
+                "This font lacks {} of the drawing ({}).",
+                plural(characters, "character"),
+                plural(cells, "cell")
+            ));
+        }
+        let mut replace = editor.session.replaces_lacking();
+        if ui
+            .add_enabled(
+                characters > 0,
+                egui::Checkbox::new(&mut replace, REPLACE_LACKING),
+            )
+            .changed()
+            && let Err(error) = editor.session.set_replace_lacking(replace)
+        {
+            self.error(error.to_string());
         }
     }
 
@@ -637,6 +669,13 @@ const AROUND_THE_LIST: f32 = 160.0;
 /// The lines kept for the message of the font panel, an error most of the time.
 const MESSAGE_LINES: usize = 2;
 
+/// What the panel says when the font shown has every character of the drawing.
+const ALL_CHARACTERS: &str = "Every character of the drawing is in this font.";
+
+/// The choice to show, then keep, the closest characters of the font shown in place of those it
+/// lacks.
+const REPLACE_LACKING: &str = "Replace them with the closest characters";
+
 /// What the panel says when the settings of a conversion are not those of its preview.
 const UPDATE_THE_PREVIEW: &str = "Update the preview to apply these settings.";
 
@@ -691,7 +730,11 @@ fn sample(ui: &mut Ui, font: Option<&Font>, sheet: &mut GlyphSheet) {
 /// The place of a character the font lacks: a dotted outline in the grey of secondary text, so
 /// that it is not mistaken for a space.
 fn dotted_cell(ui: &Ui, rect: Rect) {
-    let rect = rect.shrink(2.0);
+    dotted_outline(ui.painter(), rect.shrink(2.0));
+}
+
+/// The dotted outline that marks a character a font lacks, in the panel as on the drawing.
+pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect) {
     let outline = [
         rect.left_top(),
         rect.right_top(),
@@ -700,7 +743,7 @@ fn dotted_cell(ui: &Ui, rect: Rect) {
         rect.left_top(),
     ];
     let dashes = egui::Shape::dashed_line(&outline, (1.0, crate::theme::DIM), 2.0, 2.0);
-    ui.painter().extend(dashes);
+    painter.extend(dashes);
 }
 
 /// The height, in points, a font's name is written at: each pixel of the font is drawn with the
@@ -1810,6 +1853,67 @@ mod tests {
         assert!(!harness.state().0.is_open);
         assert!(!harness.state().1.session.font_trial());
         assert_eq!(harness.state().1.session.doc(), &original);
+    }
+
+    /// The panel open on a drawing with `╭` in its first cell, which the PC fonts lack.
+    fn panel_on_a_corner() -> PanelHarness {
+        let mut editor = Editor::blank(8, 4).unwrap();
+        let corner = editor.session.doc().font.by_char('╭').unwrap();
+        editor.session.brush.glyph = Some(corner);
+        editor.session.pointer_down(0, 0);
+        editor.session.pointer_up(0, 0);
+        let mut panel = FontPanel::default();
+        panel.open(&mut editor);
+        panel.library.clear();
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(1240.0, 820.0))
+            .build_ui_state(
+                |ui, (panel, editor): &mut (FontPanel, Editor)| {
+                    panel.show(ui.ctx(), editor);
+                },
+                (panel, editor),
+            );
+        crate::theme::apply(&harness.ctx);
+        harness.run();
+        harness
+    }
+
+    fn first_char(harness: &PanelHarness) -> Option<char> {
+        let doc = harness.state().1.session.doc();
+        let ink = doc.cel(0, 0).unwrap().get(0, 0).unwrap().ink?;
+        doc.font.get(ink.glyph)?.ch()
+    }
+
+    #[test]
+    fn the_panel_says_how_many_characters_of_the_drawing_the_font_lacks() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = panel_on_a_corner();
+        harness.get_by_label(ALL_CHARACTERS);
+        click(&mut harness, "VGA 8×16");
+        harness.get_by_label("This font lacks 1 character of the drawing (1 cell).");
+        assert!(harness.query_by_label(ALL_CHARACTERS).is_none());
+    }
+
+    #[test]
+    fn the_closest_character_replaces_a_lacking_one_only_when_asked() {
+        let mut harness = panel_on_a_corner();
+        click(&mut harness, "VGA 8×16");
+        click(&mut harness, "Apply font");
+        assert_eq!(first_char(&harness), Some('╭'), "kept as it was");
+        let mut harness = panel_on_a_corner();
+        click(&mut harness, "VGA 8×16");
+        {
+            use egui_kittest::kittest::Queryable;
+            harness.get_by_label(REPLACE_LACKING).scroll_to_me();
+            harness.run();
+            harness.get_by_label(REPLACE_LACKING).click();
+            harness.run();
+        }
+        assert!(harness.state().1.session.replaces_lacking());
+        click(&mut harness, "Apply font");
+        let replaced = first_char(&harness).unwrap();
+        assert_ne!(replaced, '╭');
+        assert!(library_font("VGA 8×16").by_char(replaced).is_some());
     }
 
     #[test]

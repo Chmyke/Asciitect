@@ -143,6 +143,40 @@ pub fn gesture(
     }
 }
 
+/// The cells of the current frame where a visible layer shows a glyph whose character the font
+/// being tried lacks, row by row; none outside a trial or when the closest characters replace
+/// them.
+pub fn lacking_cells(session: &Session) -> Vec<(i32, i32)> {
+    let Some(lacking) = session
+        .lacking_glyphs()
+        .filter(|lacking| !lacking.is_empty())
+    else {
+        return Vec::new();
+    };
+    if session.replaces_lacking() {
+        return Vec::new();
+    }
+    let doc = session.doc();
+    let cols = doc.cols();
+    let mut marked = vec![false; (cols * doc.rows()) as usize];
+    for (layer, _) in doc.layers().iter().enumerate().filter(|(_, l)| l.visible) {
+        let Some(grid) = doc.cel(layer, session.frame()) else {
+            continue;
+        };
+        for (index, cell) in grid.cells().iter().enumerate() {
+            if cell.ink.is_some_and(|ink| lacking.contains_key(&ink.glyph)) {
+                marked[index] = true;
+            }
+        }
+    }
+    marked
+        .iter()
+        .enumerate()
+        .filter(|(_, marked)| **marked)
+        .map(|(index, _)| ((index as u32 % cols) as i32, (index as u32 / cols) as i32))
+        .collect()
+}
+
 pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
     let overlap = image.intersect(kept);
     let shade = Color32::from_black_alpha(150);
@@ -215,6 +249,46 @@ mod tests {
     use asciitect_core::{Button, Cell, CellShape, Channel, ColorId, Document, Ink, Well};
     use asciitect_io::default_font;
     use eframe::egui;
+
+    #[test]
+    fn only_the_shown_cells_of_a_lacking_glyph_are_marked_while_a_font_is_tried() {
+        let mut doc = Document::new(4, 2, default_font()).unwrap();
+        let corner = doc.font.by_char('╭').unwrap();
+        let hash = doc.font.by_char('#').unwrap();
+        let hidden = doc.add_layer("Hidden");
+        doc.layer_mut(hidden).unwrap().visible = false;
+        let ink = |glyph| Cell {
+            ink: Some(Ink {
+                glyph,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        for (layer, x, y, glyph) in [
+            (0, 0, 0, corner),
+            (0, 3, 1, corner),
+            (0, 1, 0, hash),
+            (hidden, 2, 1, corner),
+        ] {
+            doc.cel_mut(layer, 0).unwrap().set(x, y, ink(glyph));
+        }
+        let mut session = Session::new(doc);
+        assert!(lacking_cells(&session).is_empty(), "no font is tried");
+        let vga = asciitect_io::builtin_fonts()
+            .iter()
+            .find(|entry| entry.name == "VGA 8×16")
+            .unwrap()
+            .font
+            .clone();
+        session.begin_font_trial();
+        session.try_font(&vga).unwrap();
+        assert_eq!(lacking_cells(&session), [(0, 0), (3, 1)]);
+        session.set_replace_lacking(true).unwrap();
+        assert!(
+            lacking_cells(&session).is_empty(),
+            "replaced cells are not marked"
+        );
+    }
 
     #[test]
     fn the_checkerboard_is_one_shape() {
