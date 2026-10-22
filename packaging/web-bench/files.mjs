@@ -651,12 +651,12 @@ export async function fileScenarios(kit) {
     // A drawing with empty cells, which the image shows through: the cells of sample, animation and square all
     // have an opaque background, under which an image would be hidden and could not be seen at all.
     await stroke(b);
-    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await titleBecomes(b, 'Untitled * - Asciitect');
     await ctrl(b, 's');
     await typeText(b, 'plain');
     await enter(b);
     const plainFile = await page.download('plain.asciitect');
-    check('the drawing is saved as plain.asciitect, before any image', !!plainFile && (await titleBecomes(b, 'plain \u2014 Asciitect')) === 'plain \u2014 Asciitect', JSON.stringify(page.downloads));
+    check('the drawing is saved as plain.asciitect, before any image', !!plainFile && (await titleBecomes(b, 'plain - Asciitect')) === 'plain - Asciitect', JSON.stringify(page.downloads));
     await park(b);
     const plain = await still(b);
     const hovered = await click(b, REFERENCE_BUTTON);
@@ -668,7 +668,7 @@ export async function fileScenarios(kit) {
     check('Import image opens the file chooser of the browser, for PNG, JPEG and GIF images', chose && allImages(page.chooser.at(-1).accept), `${JSON.stringify(page.chooser.at(-1))}: ${where(IMPORT_IMAGE)}`);
     await park(b);
     const laid = await still(b, 1000, 60000);
-    check('the title has a star: importing an image is a change of the drawing', (await titleBecomes(b, 'plain * \u2014 Asciitect')) === 'plain * \u2014 Asciitect', await b.eval('document.title'));
+    check('the title has a star: importing an image is a change of the drawing', (await titleBecomes(b, 'plain * - Asciitect')) === 'plain * - Asciitect', await b.eval('document.title'));
     // Under the cells: the canvas alone is compared (the Undo button and the star change the rest of the page).
     const under = differing(canvasOf(laid[0]), canvasOf(plain[0]));
     check('the canvas changes: the image shows through the empty cells', apart(laid.map(canvasOf), plain.map(canvasOf)) && under > 5000, `${under} pixels of the half-size canvas differ`);
@@ -677,7 +677,7 @@ export async function fileScenarios(kit) {
     await enter(b);
     const traced = await page.download('traced.asciitect');
     check('Ctrl+S then a new name downloads traced.asciitect', !!traced, JSON.stringify(page.downloads));
-    check('the title is traced, without a star', (await titleBecomes(b, 'traced \u2014 Asciitect')) === 'traced \u2014 Asciitect', await b.eval('document.title'));
+    check('the title is traced, without a star', (await titleBecomes(b, 'traced - Asciitect')) === 'traced - Asciitect', await b.eval('document.title'));
     const linesOf = (file) => readFileSync(file, 'latin1').split('\n');
     if (plainFile) {
       const lines = linesOf(plainFile);
@@ -721,12 +721,12 @@ export async function fileScenarios(kit) {
     // Opened again: the image comes out of the file. The drawing in between is the one saved before the image, so
     // that the reopening shows (the title changes) and the image cannot be a leftover of the session.
     const first = await opened(page, plainFile, 'plain');
-    check('the file saved before the image is opened, under its name, without a star', first.chose && first.title === 'plain \u2014 Asciitect', first.title);
+    check('the file saved before the image is opened, under its name, without a star', first.chose && first.title === 'plain - Asciitect', first.title);
     await park(b);
     const without = await still(b);
     check('it shows no image: its canvas is the one of the drawing before the import', near(canvasOf(without[0]), canvasOf(plain[0])), `${differing(canvasOf(without[0]), canvasOf(plain[0]))} pixels of the half-size canvas differ`);
     const second = await opened(page, traced, 'traced');
-    check('the file saved with the image is opened, under its name, without a star', second.chose && second.title === 'traced \u2014 Asciitect', second.title);
+    check('the file saved with the image is opened, under its name, without a star', second.chose && second.title === 'traced - Asciitect', second.title);
     await park(b);
     const back = await still(b);
     const left = differing(canvasOf(back[0]), canvasOf(shown[0]));
@@ -744,14 +744,14 @@ export async function fileScenarios(kit) {
     await click(b, REFERENCE_BUTTON);
     await still(b);
     const chose = await page.choose(REFERENCE, () => click(b, IMPORT_IMAGE));
-    check('Import image takes the checker', chose && (await titleBecomes(b, 'Untitled * — Asciitect')) === 'Untitled * — Asciitect', `${JSON.stringify(page.chooser.at(-1))}: ${await b.eval('document.title')}`);
+    check('Import image takes the checker', chose && (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', `${JSON.stringify(page.chooser.at(-1))}: ${await b.eval('document.title')}`);
     await park(b);
     await still(b, 1000, 60000);
     await ctrl(b, 's');
     await typeText(b, 'traced');
     await enter(b);
     const traced = await page.download('traced.asciitect');
-    check('the drawing with its reference is saved as traced.asciitect', !!traced && (await titleBecomes(b, 'traced — Asciitect')) === 'traced — Asciitect', JSON.stringify(page.downloads));
+    check('the drawing with its reference is saved as traced.asciitect', !!traced && (await titleBecomes(b, 'traced - Asciitect')) === 'traced - Asciitect', JSON.stringify(page.downloads));
     await park(b);
     const plain = await still(b);
     const where = (name) => `clicked at ${JSON.stringify(CLICKS[name])} in a ${VIEWPORT.width} x ${VIEWPORT.height} window: has the layout moved? read CLICKS again`;
@@ -768,7 +768,7 @@ export async function fileScenarios(kit) {
     const first = await openWorkshop('first time');
     console.log(`   measure: from Convert reference… to the first result shown: ${first.ms} ms (pictures every ${first.step} ms)`);
     await timedClick(b, APPLY);
-    check('Apply closes the workshop and puts a new layer in the drawing (the title has a star)', (await titleBecomes(b, 'traced * — Asciitect')) === 'traced * — Asciitect', `${await b.eval('document.title')}: ${where(APPLY)}`);
+    check('Apply closes the workshop and puts a new layer in the drawing (the title has a star)', (await titleBecomes(b, 'traced * - Asciitect')) === 'traced * - Asciitect', `${await b.eval('document.title')}: ${where(APPLY)}`);
     await park(b);
     await still(b);
     await ctrl(b, 's');
@@ -793,7 +793,7 @@ export async function fileScenarios(kit) {
     console.log(`   measure: from a click on a slider to its full result shown: ${moved.ms} ms (pictures every ${moved.step} ms)`);
     await escape(b);
     await park(b);
-    check('Escape closes the workshop and leaves the drawing as saved (no star, the page as before)', within(await still(b), saved) && (await b.eval('document.title')) === 'converted — Asciitect', await b.eval('document.title'));
+    check('Escape closes the workshop and leaves the drawing as saved (no star, the page as before)', within(await still(b), saved) && (await b.eval('document.title')) === 'converted - Asciitect', await b.eval('document.title'));
     silent(b);
   });
 
