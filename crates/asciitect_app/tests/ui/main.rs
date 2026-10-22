@@ -32,6 +32,7 @@ mod right_click;
 mod savepoints;
 mod selection;
 mod shapes;
+mod size_bar;
 mod solo;
 mod square_cells;
 mod startup;

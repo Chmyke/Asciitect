@@ -7,13 +7,21 @@ use eframe::egui::{self, TextStyle, Ui, vec2};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::reference_panel::ReferencePanel;
-use crate::resize::{self, ResizePanel};
+use crate::resize::ResizePanel;
 use crate::shortcuts::{Action, Keyboard};
+use crate::size_bar;
 use crate::{theme, view, widgets};
+
+/// Side of the buttons of the top bar, in points.
+const BUTTON_SIDE: f32 = 32.0;
 
 /// The room the top bar keeps for the document name, in points: a longer name is cut to fit, a
 /// shorter one leaves the rest empty, so the widgets after the name never move with it.
 pub const NAME_WIDTH: f32 = 220.0;
+
+/// The least room, in points, that makes the document name worth showing in the top bar: below it,
+/// in a window too narrow for it, only the mark of unsaved changes is shown.
+const NAME_LEAST: f32 = 40.0;
 
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
@@ -80,7 +88,7 @@ pub fn action_button(
     selected: bool,
     enabled: bool,
 ) -> bool {
-    action_button_sized(ui, icon, 32.0, action, selected, enabled)
+    action_button_sized(ui, icon, BUTTON_SIDE, action, selected, enabled)
 }
 
 /// `action_button` in a square of `size` points.
@@ -133,8 +141,12 @@ pub fn top(
         ui.separator();
         reference.button(ui);
         ui.separator();
-        document_name(ui, editor);
-        resize::size_button(ui, editor, panel);
+        size_bar::show(ui, editor, panel);
+        ui.separator();
+        // The name takes what the zoom group leaves, up to its place: the last of the left side,
+        // so that it is the only one a bigger size or a narrower window moves.
+        let room = ui.available_width() - zoom_group_width(ui) - ui.spacing().item_spacing.x;
+        document_name(ui, editor, room.clamp(0.0, NAME_WIDTH));
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
@@ -157,18 +169,29 @@ pub fn top(
     clicked
 }
 
-/// The document name and, right after it, the mark of unsaved changes, in a place of
-/// `NAME_WIDTH` that they keep whatever they are, so that the size button after it never moves.
-/// A name too long for the place is cut with "…" (it shows whole on hover), so that the mark has
-/// its room, shown or not.
-fn document_name(ui: &mut Ui, editor: &Editor) {
+/// The width of the zoom group at the right end of the top bar, spacings included: the help, fit
+/// and zoom in buttons, the zoom, and the zoom out button.
+fn zoom_group_width(ui: &Ui) -> f32 {
+    let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
+    let label = widgets::widest(ui, &zooms, TextStyle::Body).x;
+    4.0 * BUTTON_SIDE + label + 4.0 * ui.spacing().item_spacing.x
+}
+
+/// The document name and, right after it, the mark of unsaved changes, in a place of `width`
+/// (`NAME_WIDTH` at most) that they keep whatever they are, so that the widgets after it never
+/// move. A name too long for the place is cut with "…" (it shows whole on hover), so that the
+/// mark has its room, shown or not.
+fn document_name(ui: &mut Ui, editor: &Editor, width: f32) {
     let mark_room = widgets::widest(ui, &["*"], TextStyle::Body).x + ui.spacing().item_spacing.x;
-    let place = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
+    let place = vec2(width, ui.spacing().interact_size.y);
     widgets::fixed_row(ui, place, |ui| {
-        ui.scope(|ui| {
-            ui.set_max_width(NAME_WIDTH - mark_room);
-            ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
-        });
+        // Too narrow a place shows the mark alone: the name is in the title of the window.
+        if width - mark_room >= NAME_LEAST {
+            ui.scope(|ui| {
+                ui.set_max_width(width - mark_room);
+                ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
+            });
+        }
         ui.add_visible(
             editor.is_modified(),
             egui::Label::new(egui::RichText::new("*").strong()),

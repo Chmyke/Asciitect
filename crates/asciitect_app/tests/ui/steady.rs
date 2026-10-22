@@ -452,7 +452,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
             )
         );
     }
-    for button in ["Fonts…", "16 × 8"] {
+    for button in ["Fonts…", "Shape", "Add a column", "Remove a row"] {
         let found = sweep(|window| window.get_by_role_and_label(Role::Button, button).click());
         assert!(
             found.is_empty(),
@@ -973,10 +973,6 @@ fn a_label_sits_level_with_the_value_it_names() {
     let mut window = crate::common::window();
     open_export(&mut window);
     level("Export", &window, "Scale", spin(&window, "Scale"));
-    let mut window = crate::common::window();
-    window.get_by_role_and_label(Role::Button, "16 × 8").click();
-    window.run();
-    level("Canvas size", &window, "Rows", spin(&window, "Rows"));
     let mut window = converting_abel(u64::MAX);
     window.run();
     let cell = window.get_by_value("8 px").rect();

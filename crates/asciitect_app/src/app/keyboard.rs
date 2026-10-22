@@ -30,6 +30,7 @@ impl App {
     pub(super) fn escape_is_taken(&self) -> bool {
         self.editor.session.palette_edit().is_some()
             || self.panels.resize.open
+            || self.panels.resize.bar.is_typing()
             || self.panels.reference.open
             || self.panels.glyph_window.is_open()
             || self.editor.handle_drag.is_some()

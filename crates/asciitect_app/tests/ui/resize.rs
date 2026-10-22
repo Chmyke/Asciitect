@@ -2,11 +2,10 @@ use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::resize::{HANDLE_GUTTER, Handle, size_label};
+use asciitect_app::resize::{HANDLE_GUTTER, Handle};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::view::MIN_ZOOM;
-use asciitect_core::Anchor;
-use asciitect_text::{CommonText, Phrase, ToolText};
+use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -21,22 +20,26 @@ fn size(window: &Window) -> (u32, u32) {
     (doc.cols(), doc.rows())
 }
 
-/// Opens the size panel and asks for `cols` by `rows`.
-fn ask(window: &mut Window, cols: u32, rows: u32) {
-    let (now_cols, now_rows) = size(window);
-    press(window, &size_label(now_cols, now_rows));
-    let panel = &mut window.state_mut().panels.resize;
-    assert!(panel.open);
-    panel.cols = cols;
-    panel.rows = rows;
+/// Types `text` in the number called `name` of the size bar, then presses Enter.
+fn type_size(window: &mut Window, name: &str, text: &str) {
+    window.get_by_role_and_label(Role::SpinButton, name).focus();
+    window.run();
+    window.event(Event::Text(text.to_owned()));
+    window.run();
+    window.key_press(Key::Enter);
     window.run();
 }
 
-/// Opens the size panel with the keyboard: focus the button, press Enter.
-fn ask_keyboard(window: &mut Window) {
-    let (cols, rows) = size(window);
+/// Opens the cell shape panel from the size bar.
+fn open_panel(window: &mut Window) {
+    press(window, &ToolText::CellShape.show());
+    assert!(window.state().panels.resize.open);
+}
+
+/// Opens the cell shape panel with the keyboard: focus the button, press Enter.
+fn open_panel_keyboard(window: &mut Window) {
     window
-        .get_by_role_and_label(Role::Button, &size_label(cols, rows))
+        .get_by_role_and_label(Role::Button, &ToolText::CellShape.show())
         .focus();
     window.run();
     window.key_press(Key::Enter);
@@ -44,18 +47,11 @@ fn ask_keyboard(window: &mut Window) {
 }
 
 #[test]
-fn the_size_button_opens_a_panel_that_resizes_in_one_undo_step() {
+fn a_typed_size_resizes_in_one_undo_step() {
     let mut window = window();
     click(&mut window, 15, 7);
-    ask(&mut window, 20, 10);
-    let preview = window.state().editor.resize_preview.unwrap();
-    assert_eq!(
-        (preview.cols, preview.rows, preview.anchor),
-        (20, 10, Anchor::CENTER)
-    );
-    press(&mut window, &CommonText::Apply.show());
-    assert_eq!(size(&window), (20, 10));
-    assert!(!window.state().panels.resize.open);
+    type_size(&mut window, "Canvas columns", "20");
+    assert_eq!(size(&window), (20, 8));
     assert_eq!(window.state().editor.resize_preview, None);
     assert_eq!(painted(&window), 1);
     window.state_mut().editor.session.undo();
@@ -63,16 +59,27 @@ fn the_size_button_opens_a_panel_that_resizes_in_one_undo_step() {
 }
 
 #[test]
-fn the_size_panel_has_no_anchor_picker() {
+fn the_cell_shape_panel_has_no_size_and_no_anchor_picker() {
     let mut window = window();
-    ask(&mut window, 4, 4);
+    open_panel(&mut window);
     assert!(window.query_by_label("Anchor top left").is_none());
+    assert!(
+        window.query_by_label("Canvas columns").is_some(),
+        "the bar's own"
+    );
+    assert_eq!(
+        window
+            .query_all_by_role_and_label(Role::SpinButton, "Canvas columns")
+            .count(),
+        1,
+        "the panel does not ask for a size"
+    );
 }
 
 #[test]
 fn escape_closes_the_panel_without_resizing() {
     let mut window = window();
-    ask(&mut window, 20, 10);
+    open_panel(&mut window);
     window.key_press(Key::Escape);
     window.run();
     assert!(!window.state().panels.resize.open);
@@ -84,14 +91,12 @@ fn escape_closes_the_panel_without_resizing() {
 fn cutting_content_says_so_until_the_next_edit() {
     let mut window = window();
     click(&mut window, 15, 7);
-    ask(&mut window, 4, 4);
-    press(&mut window, &CommonText::Apply.show());
+    type_size(&mut window, "Canvas columns", "4");
     assert!(window.query_by_label_contains("Cropped").is_some());
     click(&mut window, 1, 1);
     assert!(window.query_by_label_contains("Cropped").is_none());
     let mut window = crate::common::window();
-    ask(&mut window, 20, 10);
-    press(&mut window, &CommonText::Apply.show());
+    type_size(&mut window, "Canvas columns", "20");
     assert!(
         window.query_by_label_contains("Cropped").is_none(),
         "growing cuts nothing"
@@ -109,26 +114,15 @@ fn a_canvas_wider_than_one_texture_is_shown_reduced_and_can_be_shrunk() {
             .is_none()
     );
     assert!(window.query_by_label("Canvas").is_some());
-    ask(&mut window, 100, 1);
-    press(&mut window, &CommonText::Apply.show());
+    type_size(&mut window, "Canvas columns", "100");
     assert_eq!(size(&window), (100, 1));
     assert!(window.query_by_label("Canvas").is_some());
 }
 
 #[test]
-fn enter_applies_the_size() {
-    let mut window = window();
-    ask(&mut window, 20, 10);
-    window.key_press(Key::Enter);
-    window.run();
-    assert_eq!(size(&window), (20, 10));
-    assert!(!window.state().panels.resize.open);
-}
-
-#[test]
 fn a_click_outside_closes_the_panel_without_resizing() {
     let mut window = window();
-    ask(&mut window, 20, 10);
+    open_panel(&mut window);
     let outside = cell_center(&window, 0, 0);
     send(
         &mut window,
@@ -146,9 +140,9 @@ fn a_click_outside_closes_the_panel_without_resizing() {
 }
 
 #[test]
-fn enter_on_the_focused_size_button_opens_the_panel_without_applying() {
+fn enter_on_the_focused_shape_button_opens_the_panel_without_applying() {
     let mut window = window();
-    ask_keyboard(&mut window);
+    open_panel_keyboard(&mut window);
     assert!(window.state().panels.resize.open);
     assert_eq!(size(&window), (16, 8));
     assert!(!window.state().editor.session.can_undo());
@@ -229,7 +223,7 @@ fn the_handles_sit_outside_the_drawing() {
 fn escape_closing_the_panel_keeps_the_selection() {
     let mut window = window();
     window.state_mut().editor.session.select_all();
-    ask(&mut window, 20, 10);
+    open_panel(&mut window);
     window.key_press(Key::Escape);
     window.run();
     assert!(!window.state().panels.resize.open);
@@ -353,7 +347,7 @@ fn a_drawing_that_overflows_even_at_a_quarter_still_shows_and_zooms() {
 fn the_handles_are_inert_while_the_size_panel_is_open() {
     let mut window = roomy();
     assert_eq!(handles_shown(&window), 8);
-    ask(&mut window, 20, 10);
+    open_panel(&mut window);
     assert_eq!(
         handles_shown(&window),
         0,

@@ -658,7 +658,7 @@ fn a_drag_the_canvas_stopped_following_does_not_come_back() {
         } else {
             // The size panel open leaves the canvas not editable.
             let panel = &mut window.state_mut().panels.resize;
-            (panel.open, panel.cols, panel.rows) = (true, 16, 8);
+            panel.open = true;
             window.event(Event::PointerMoved(start + vec2(20.0, 0.0)));
             window.run();
             window.state_mut().panels.resize.open = false;

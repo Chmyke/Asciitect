@@ -86,3 +86,21 @@ fn the_reading_line_names_both_colors_or_says_transparent() {
         "Glyph #FFD166 \u{b7} Background transparent"
     );
 }
+
+#[test]
+fn the_size_bar_reads_its_sizes_and_its_limits() {
+    assert_eq!(
+        ToolText::SizePixels { w: 640, h: 400 }.to_string(),
+        "\u{b7} 640 \u{d7} 400 px"
+    );
+    assert_eq!(
+        ToolText::SizeAtMost { max: 1024 }.to_string(),
+        "Already at the largest size, 1024 cells"
+    );
+    assert_eq!(
+        ToolText::SizeAtLimit { limit: 50_000_000 }.to_string(),
+        "No room to add: the drawing is at its limit of 50,000,000 cells \
+         (layers \u{d7} frames \u{d7} columns \u{d7} rows)"
+    );
+    assert_eq!(ToolText::SizeTimes.to_string(), "\u{d7}");
+}

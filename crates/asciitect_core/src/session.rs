@@ -805,6 +805,11 @@ impl Session {
         });
     }
 
+    /// How many cells the drawing may hold, layers × frames × columns × rows.
+    pub fn cell_budget(&self) -> u64 {
+        self.cell_budget
+    }
+
     /// Lowers or raises the number of cells the drawing may hold, to try the refusals without
     /// building a drawing of millions of cells.
     #[cfg(any(test, feature = "testing"))]

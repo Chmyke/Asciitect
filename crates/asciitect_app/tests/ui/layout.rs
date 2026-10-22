@@ -91,7 +91,7 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     );
 }
 
-/// Where the name, the unsaved mark and the size button of the top bar sit.
+/// Where the name, the unsaved mark and the zoom out button of the top bar sit.
 struct TopBar {
     name: Rect,
     mark: Rect,
@@ -99,7 +99,7 @@ struct TopBar {
 }
 
 /// The top bar of a window on a document saved as `name`, or on a new one for `None`, once a
-/// change makes its mark show; with it, where the size button sat before that change.
+/// change makes its mark show; with it, where the zoom out button sat before that change.
 fn top_bar_under(name: Option<&str>) -> (TopBar, Rect) {
     let mut window = window();
     if let Some(name) = name {
@@ -109,7 +109,11 @@ fn top_bar_under(name: Option<&str>) -> (TopBar, Rect) {
             .mark_saved(PathBuf::from(format!("{name}.asciitect")));
         window.run();
     }
-    let size = |window: &Window| window.get_by_role_and_label(Role::Button, "16 × 8").rect();
+    let size = |window: &Window| {
+        window
+            .get_by_role_and_label(Role::Button, "Zoom out")
+            .rect()
+    };
     let before = size(&window);
     click(&mut window, 1, 1);
     let bar = TopBar {
@@ -125,7 +129,7 @@ fn a_long_document_name_is_cut_and_moves_nothing() {
     let long = "x".repeat(200);
     let (castle, castle_before) = top_bar_under(Some("castle"));
     let (cut, cut_before) = top_bar_under(Some(&long));
-    // The size button sits in one place, whatever the name and whether the mark shows.
+    // The zoom buttons sit in one place, whatever the name and whether the mark shows.
     for size in [castle_before, cut_before, cut.size] {
         assert_eq!(size, castle.size);
     }

@@ -35,6 +35,7 @@ pub mod reference_panel;
 mod refusals;
 pub mod resize;
 pub mod shortcuts;
+pub mod size_bar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
 #[cfg(test)]

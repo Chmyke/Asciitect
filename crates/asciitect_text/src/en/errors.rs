@@ -278,7 +278,7 @@ fn over_the_limit(cells: u64, limit: u64, desktop_limit: Option<u64>) -> String 
 }
 
 /// `number` with a comma between each group of three digits: `52,428,800`.
-fn grouped(number: u64) -> String {
+pub(super) fn grouped(number: u64) -> String {
     let digits = number.to_string();
     let mut text = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

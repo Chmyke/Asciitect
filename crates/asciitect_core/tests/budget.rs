@@ -404,3 +404,11 @@ fn a_refusal_ends_when_another_frame_is_chosen() {
     assert!(s.set_frame(1 - other));
     assert_eq!(s.refused(), None, "coming back revives nothing");
 }
+
+#[test]
+fn the_session_tells_the_budget_it_holds() {
+    let mut session = session();
+    assert_eq!(session.cell_budget(), MAX_CELLS);
+    session.set_cell_budget(100);
+    assert_eq!(session.cell_budget(), 100);
+}

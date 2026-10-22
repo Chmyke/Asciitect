@@ -94,6 +94,28 @@ pub enum ToolText {
     AlreadySquare,
     BorderHint,
     SquareCellsTip,
+    // The size bar: step buttons, the pixel readout and the way to the cell shape.
+    AddColumn,
+    RemoveColumn,
+    AddRow,
+    RemoveRow,
+    HoldToRepeat,
+    ColumnsField,
+    RowsField,
+    SizeCells,
+    SizeTimes,
+    SizePixels {
+        w: u64,
+        h: u64,
+    },
+    CellShape,
+    SizeAtLeast,
+    SizeAtMost {
+        max: u32,
+    },
+    SizeAtLimit {
+        limit: u64,
+    },
     SizeLabel {
         cols: u32,
         rows: u32,

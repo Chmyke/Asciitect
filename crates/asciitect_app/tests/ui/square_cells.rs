@@ -4,11 +4,10 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::resize::size_label;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
 use asciitect_text::{CommonText, Phrase, ToolText};
-use eframe::egui::accesskit::Toggled;
+use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -47,11 +46,9 @@ fn press(window: &mut Window, label: &str) {
     window.run();
 }
 
-/// Opens the size panel from the button that shows the canvas size.
+/// Opens the cell shape panel from the size bar.
 fn open_panel(window: &mut Window) {
-    let doc = window.state().editor.session.doc();
-    let label = size_label(doc.cols(), doc.rows());
-    press(window, &label);
+    press(window, &ToolText::CellShape.show());
     assert!(window.state().panels.resize.open);
 }
 
@@ -221,25 +218,31 @@ fn apply_makes_square_cells_in_one_undo_step() {
 }
 
 #[test]
-fn size_and_square_cells_undo_together() {
+fn size_and_square_cells_are_two_undo_steps() {
     let mut window = tall();
-    open_panel(&mut window);
-    let panel = &mut window.state_mut().panels.resize;
-    (panel.cols, panel.rows) = (20, 10);
+    window
+        .get_by_role_and_label(Role::SpinButton, "Canvas columns")
+        .focus();
     window.run();
-    click_square_cells(&mut window);
-    press(&mut window, &CommonText::Apply.show());
+    window.event(Event::Text("20".to_owned()));
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+    make_square(&mut window);
     let doc = window.state().editor.session.doc();
     assert_eq!(
         (doc.cols(), doc.rows(), doc.cell_shape()),
-        (20, 10, CellShape::Square)
+        (20, 8, CellShape::Square)
     );
     window.state_mut().editor.session.undo();
     let doc = window.state().editor.session.doc();
     assert_eq!(
         (doc.cols(), doc.rows(), doc.cell_shape()),
-        (16, 8, CellShape::Native)
+        (20, 8, CellShape::Native),
+        "the shape was a step of its own"
     );
+    window.state_mut().editor.session.undo();
+    assert_eq!(window.state().editor.session.doc().cols(), 16);
 }
 
 #[test]
