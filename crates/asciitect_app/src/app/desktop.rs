@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use asciitect_text::FileText;
 use eframe::egui;
 
 use super::App;
@@ -78,7 +79,7 @@ impl App {
         let could_not_open = self.picker.could_not_open();
         let Some(path) = path else {
             if could_not_open {
-                self.fail(files::NO_FILE_DIALOG.to_owned());
+                self.fail(FileText::NoFileDialog.to_string());
             }
             return;
         };
@@ -140,7 +141,7 @@ impl App {
         if self.editor.is_project_file(&path) {
             self.panels
                 .fonts
-                .error("Refusing to overwrite a project with a font.".into());
+                .error(FileText::RefusingOverwriteWithFont.to_string());
             return;
         }
         let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
@@ -247,9 +248,12 @@ impl App {
             return;
         };
         let wait = autosave.tick(ctx.input(|i| i.time), &self.editor);
-        self.notice = autosave
-            .problem()
-            .map(|problem| format!("Automatic backup failed: {problem}"));
+        self.notice = autosave.problem().map(|problem| {
+            FileText::BackupFailed {
+                problem: problem.to_owned(),
+            }
+            .to_string()
+        });
         // Wake up for the next backup even if nothing else happens.
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
     }
@@ -275,7 +279,12 @@ impl App {
         if let Some(autosave) = &self.autosave
             && let Err(error) = autosave.discard(paths)
         {
-            self.fail(format!("Could not remove a backup: {error}"));
+            self.fail(
+                FileText::CouldNotRemoveBackup {
+                    error: error.to_string(),
+                }
+                .to_string(),
+            );
         }
     }
 

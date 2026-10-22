@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
 use asciitect_io::{save_atomic, save_bytes_atomic};
+use asciitect_text::FileText;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use crate::disk_stamp::DiskStamp;
 use crate::editor::Editor;
-use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
+use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION, IMAGE_EXTENSIONS, OUTLINE_FONT_EXTENSIONS};
 pub use crate::exchange::{PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION};
 
 /// A file the window needs, as a dialog is asked for it. The text of a file to write is the name
@@ -107,7 +108,7 @@ pub trait Picker {
 /// macOS pump the window's messages while their dialog is open (and macOS wants the main thread
 /// for it), so they keep the dialog on the window's thread.
 fn asks_apart() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(target_os = "linux") // text-ok
 }
 
 /// Runs `work` on a thread of its own. Its result arrives on the receiver, which sees a thread
@@ -116,7 +117,7 @@ fn asks_apart() -> bool {
 fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<Receiver<T>> {
     let (sender, receiver) = channel();
     std::thread::Builder::new()
-        .name("file dialog".to_owned())
+        .name("file dialog".to_owned()) // text-ok
         .spawn(move || {
             // A window that no longer waits has nothing to be told.
             let _ = sender.send(work());
@@ -124,10 +125,6 @@ fn apart<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option
         .ok()?;
     Some(receiver)
 }
-
-/// What the window says when no system dialog could open (see `dialog_failed`).
-pub const NO_FILE_DIALOG: &str =
-    "No file dialog could open. Install xdg-desktop-portal or zenity, then try again.";
 
 /// Whether a system dialog could not open at all since this was last asked, which clears it.
 /// Only Linux can say so: its dialogs come from a service that may be missing, and the library
@@ -168,7 +165,7 @@ struct DialogWatch {
 #[cfg(target_os = "linux")]
 impl DialogWatch {
     /// The module of rfd that logs the failure of its last resort.
-    const LAST_RESORT: &'static str = "rfd::backend::xdg_desktop_portal";
+    const LAST_RESORT: &'static str = "rfd::backend::xdg_desktop_portal"; // text-ok
 
     const fn new() -> Self {
         Self {
@@ -255,38 +252,47 @@ impl NativePicker {
         };
         let (dialog, saves) = match ask {
             Ask::OpenProject => (
-                dialog.add_filter("Asciitect project", &[PROJECT_EXTENSION]),
+                dialog.add_filter(FileText::FilterProject.to_string(), &[PROJECT_EXTENSION]),
                 false,
             ),
             Ask::SaveProject(name) => (
                 proposing(dialog, name, PROJECT_EXTENSION)
-                    .add_filter("Asciitect project", &[PROJECT_EXTENSION]),
+                    .add_filter(FileText::FilterProject.to_string(), &[PROJECT_EXTENSION]),
                 true,
             ),
             Ask::SavePng(name) => (
-                proposing(dialog, name, PNG_EXTENSION).add_filter("PNG image", &[PNG_EXTENSION]),
+                proposing(dialog, name, PNG_EXTENSION)
+                    .add_filter(FileText::FilterPng.to_string(), &[PNG_EXTENSION]),
                 true,
             ),
             Ask::SaveGif(name) => (
                 proposing(dialog, name, GIF_EXTENSION)
-                    .add_filter("GIF animation", &[GIF_EXTENSION]),
+                    .add_filter(FileText::FilterGif.to_string(), &[GIF_EXTENSION]),
                 true,
             ),
             Ask::SaveText(name) => (
-                proposing(dialog, name, TEXT_EXTENSION).add_filter("Plain text", &[TEXT_EXTENSION]),
+                proposing(dialog, name, TEXT_EXTENSION)
+                    .add_filter(FileText::FilterText.to_string(), &[TEXT_EXTENSION]),
                 true,
             ),
             Ask::OpenFont => (
-                dialog.add_filter("Font", &[FONT_EXTENSION, "ttf", "otf"]),
+                dialog.add_filter(
+                    FileText::FilterFont.to_string(),
+                    &[
+                        FONT_EXTENSION,
+                        OUTLINE_FONT_EXTENSIONS[0],
+                        OUTLINE_FONT_EXTENSIONS[1],
+                    ],
+                ),
                 false,
             ),
             Ask::SaveFont(name) => (
                 proposing(dialog, name, FONT_EXTENSION)
-                    .add_filter("Asciitect font", &[FONT_EXTENSION]),
+                    .add_filter(FileText::FilterAsciifont.to_string(), &[FONT_EXTENSION]),
                 true,
             ),
             Ask::OpenImage => (
-                dialog.add_filter("Images", &["png", "jpg", "jpeg", "gif"]),
+                dialog.add_filter(FileText::FilterImages.to_string(), &IMAGE_EXTENSIONS),
                 false,
             ),
         };
@@ -405,7 +411,7 @@ impl Editor {
     /// before a long export starts, and checked again when it is written.
     pub fn may_export_to(&self, path: &Path) -> Result<(), String> {
         if self.is_project_file(path) {
-            return Err(about(path, "refusing to overwrite a project"));
+            return Err(about(path, FileText::RefusingOverwriteProject));
         }
         Ok(())
     }

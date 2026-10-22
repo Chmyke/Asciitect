@@ -216,7 +216,7 @@ impl<T: Send + 'static, E: Send + 'static> Background<T, E> {
         let (sender, result) = mpsc::channel();
         let worker = shared.clone();
         std::thread::Builder::new()
-            .name("asciitect-work".into())
+            .name("asciitect-work".into()) // text-ok
             .spawn(move || run(job, &worker, &sender))?;
         Ok(Self { shared, result })
     }

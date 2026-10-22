@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use asciitect_text::FileText;
 use eframe::egui::{IconData, ViewportBuilder};
 
 use crate::preferences::{DEFAULT_WINDOW_SIZE, WindowPlacement};
@@ -15,13 +16,19 @@ use crate::preferences::{DEFAULT_WINDOW_SIZE, WindowPlacement};
 /// The name the desktop knows the program by. It is the name of the launcher file of the Linux
 /// package without its extension, which is how the desktop pairs a window with its launcher and
 /// its icon.
-const APP_ID: &str = "asciitect";
+const APP_ID: &str = "asciitect"; // text-ok
 
-/// What `--help` prints.
-pub const HELP: &str = "Usage: asciitect [FILE]\n\
-Opens FILE, an .asciitect drawing, or a blank drawing.\n  \
--h, --help     show this help\n  \
--V, --version  show the version";
+/// The host of a file address that names this computer.
+const LOCAL_HOST: &str = "localhost"; // text-ok
+
+/// What `--help` prints. The command line stays outside the table of texts, so its words are
+/// spelled out here (`concat!` is a build input to the text check).
+pub const HELP: &str = concat!(
+    "Usage: asciitect [FILE]\n",
+    "Opens FILE, an .asciitect drawing, or a blank drawing.\n",
+    "  -h, --help     show this help\n",
+    "  -V, --version  show the version",
+);
 
 /// What `--version` prints.
 pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION"));
@@ -29,8 +36,11 @@ pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION"));
 /// What is printed for an argument the program does not understand.
 pub fn unknown_message(argument: &str) -> String {
     format!(
-        "asciitect: unrecognized argument '{argument}'\n\
-         Try 'asciitect --help' for more information."
+        concat!(
+            "asciitect: unrecognized argument '{argument}'\n",
+            "Try 'asciitect --help' for more information.",
+        ),
+        argument = argument,
     )
 }
 
@@ -52,8 +62,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Launch {
         return Launch::Open(None);
     };
     match first.to_str() {
-        Some("-h" | "--help") => Launch::Help,
-        Some("-V" | "--version") => Launch::Version,
+        Some("-h" | "--help") => Launch::Help,       // text-ok
+        Some("-V" | "--version") => Launch::Version, // text-ok
         Some(option) if option.starts_with('-') => Launch::Unknown(option.to_owned()),
         Some(address) if let Some(rest) = after_file_scheme(address) => {
             match path_of_address(rest) {
@@ -68,8 +78,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Launch {
 
 /// What follows `file://` in `argument`, if that is how it begins.
 fn after_file_scheme(argument: &str) -> Option<&str> {
-    let (scheme, rest) = argument.split_at_checked("file://".len())?;
-    scheme.eq_ignore_ascii_case("file://").then_some(rest)
+    let (scheme, rest) = argument.split_at_checked("file://".len())?; // text-ok
+    scheme.eq_ignore_ascii_case("file://").then_some(rest) // text-ok
 }
 
 /// The path a file address names (`rest` follows `file://`), when the file is on this computer:
@@ -77,7 +87,7 @@ fn after_file_scheme(argument: &str) -> Option<&str> {
 /// character outside a small set written `%XX`.
 fn path_of_address(rest: &str) -> Option<PathBuf> {
     let (host, path) = rest.split_at(rest.find('/')?);
-    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+    if !host.is_empty() && !host.eq_ignore_ascii_case(LOCAL_HOST) {
         return None;
     }
     local_path(unescape(path)?)
@@ -124,7 +134,7 @@ fn local_path(bytes: Vec<u8>) -> Option<PathBuf> {
 /// `hidden`.
 pub fn viewport(placement: Option<WindowPlacement>, hidden: bool) -> ViewportBuilder {
     let mut viewport = ViewportBuilder::default()
-        .with_title("Asciitect")
+        .with_title(FileText::AppName.to_string())
         .with_app_id(APP_ID)
         .with_icon(Arc::new(IconData {
             rgba: crate::icon::rgba(256),

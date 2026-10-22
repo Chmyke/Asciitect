@@ -113,12 +113,16 @@ pub fn fixed_row<R>(ui: &mut Ui, size: Vec2, contents: impl FnOnce(&mut Ui) -> R
 /// A message that comes and goes, in a place kept for it: as tall as the tallest of `rooms`
 /// set at the available width, whether `message` shows or not, so its coming never moves what
 /// follows. A longer message takes the room it needs.
-pub fn message_slot(ui: &mut Ui, rooms: &[&str], message: Option<impl Into<WidgetText>>) {
+pub fn message_slot(
+    ui: &mut Ui,
+    rooms: &[impl AsRef<str>],
+    message: Option<impl Into<WidgetText>>,
+) {
     let width = ui.available_width();
     let height = rooms
         .iter()
         .map(|room| {
-            WidgetText::from(*room)
+            WidgetText::from(room.as_ref())
                 .into_galley(ui, Some(TextWrapMode::Wrap), width, TextStyle::Body)
                 .size()
                 .y

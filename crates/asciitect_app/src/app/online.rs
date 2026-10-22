@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use asciitect_io::read_project;
+use asciitect_text::FileText;
 use eframe::egui;
 
 use super::{App, Output};
@@ -192,7 +193,7 @@ impl App {
         self.notice = browser
             .backup_problem()
             .filter(|_| self.has_unsaved_work())
-            .map(|problem| format!("Automatic backup failed: {problem}"));
+            .map(|problem| FileText::BackupFailed { problem }.to_string());
         ctx.request_repaint_after(Duration::from_secs_f64(wait));
     }
 
@@ -204,7 +205,7 @@ impl App {
             return;
         };
         let Some(text) = browser.earlier_backup_text(id) else {
-            return self.fail("This backup is no longer available.".to_owned());
+            return self.fail(FileText::BackupGone.to_string());
         };
         match read_project(&text) {
             Ok(doc) => {
@@ -212,7 +213,12 @@ impl App {
                 browser.adopt_backup(id);
                 self.online_backup.recovered(&self.editor);
             }
-            Err(error) => self.fail(format!("The browser's backup cannot be read: {error}")),
+            Err(error) => self.fail(
+                FileText::BrowserBackupUnreadable {
+                    error: error.to_string(),
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -228,7 +234,7 @@ impl App {
     fn open_picked(&mut self, file: PickedFile) {
         match std::str::from_utf8(&file.bytes) {
             Ok(text) => self.start_open(file.name.clone(), text, PathBuf::from(&file.name)),
-            Err(_) => self.fail(format!("{}: {}", file.name, crate::exchange::NOT_UTF8)),
+            Err(_) => self.fail(format!("{}: {}", file.name, FileText::NotUtf8)),
         }
     }
 }

@@ -20,7 +20,7 @@ pub const SETTLE_SECONDS: f64 = 1.0;
 
 /// First line of the file. A newer version is read as if the file were absent, and never
 /// written over.
-const HEADER: &str = "asciitect-preferences 1";
+const HEADER: &str = "asciitect-preferences 1"; // text-ok
 
 /// The version that `HEADER` names.
 const VERSION: u64 = 1;
@@ -90,32 +90,32 @@ impl Preferences {
         let mut out = format!("{HEADER}\n");
         if let Some(window) = &self.window {
             out.push_str(&format!(
-                "window-size {} {}\n",
+                "window-size {} {}\n", // text-ok
                 window.size[0], window.size[1]
             ));
             if let Some([x, y]) = window.position {
-                out.push_str(&format!("window-position {x} {y}\n"));
+                out.push_str(&format!("window-position {x} {y}\n")); // text-ok
             }
-            out.push_str(&format!("window-maximized {}\n", flag(window.maximized)));
+            out.push_str(&format!("window-maximized {}\n", flag(window.maximized))); // text-ok
         }
-        out.push_str(&format!("grid {}\n", flag(self.grid)));
-        out.push_str(&format!("transparency {}\n", flag(self.transparency)));
-        out.push_str(&format!("onion {}\n", flag(self.onion)));
-        out.push_str(&format!("onion-before {}\n", self.onion_before));
-        out.push_str(&format!("onion-after {}\n", self.onion_after));
-        out.push_str(&format!("looping {}\n", flag(self.looping)));
-        out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab)));
-        out.push_str(&format!("timeline-height {}\n", self.timeline_height));
-        out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool)));
+        out.push_str(&format!("grid {}\n", flag(self.grid))); // text-ok
+        out.push_str(&format!("transparency {}\n", flag(self.transparency))); // text-ok
+        out.push_str(&format!("onion {}\n", flag(self.onion))); // text-ok
+        out.push_str(&format!("onion-before {}\n", self.onion_before)); // text-ok
+        out.push_str(&format!("onion-after {}\n", self.onion_after)); // text-ok
+        out.push_str(&format!("looping {}\n", flag(self.looping))); // text-ok
+        out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab))); // text-ok
+        out.push_str(&format!("timeline-height {}\n", self.timeline_height)); // text-ok
+        out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool))); // text-ok
         if let Some(dir) = &self.last_dir {
-            out.push_str(&format!("last-dir {}\n", dir.display()));
+            out.push_str(&format!("last-dir {}\n", dir.display())); // text-ok
         }
         out.push_str(&format!(
-            "export-format {}\n",
+            "export-format {}\n", // text-ok
             format_name(self.export_format)
         ));
-        out.push_str(&format!("export-scale {}\n", self.export_scale));
-        out.push_str(&format!("export-loop {}\n", flag(self.export_loop)));
+        out.push_str(&format!("export-scale {}\n", self.export_scale)); // text-ok
+        out.push_str(&format!("export-loop {}\n", flag(self.export_loop))); // text-ok
         self.convert.write(&mut out);
         out
     }
@@ -135,32 +135,23 @@ impl Preferences {
                 continue;
             };
             match key {
-                "window-size" => size = pair(value),
-                "window-position" => position = pair(value),
-                "window-maximized" => maximized = flag_of(value).unwrap_or(false),
-                "grid" => keep(&mut prefs.grid, flag_of(value)),
-                "transparency" => keep(&mut prefs.transparency, flag_of(value)),
-                "onion" => keep(&mut prefs.onion, flag_of(value)),
-                "onion-before" => keep(&mut prefs.onion_before, onion_count(value)),
-                "onion-after" => keep(&mut prefs.onion_after, onion_count(value)),
-                "looping" => keep(&mut prefs.looping, flag_of(value)),
-                "animation-tab" => keep(&mut prefs.animation_tab, flag_of(value)),
-                "timeline-height" => keep(
-                    &mut prefs.timeline_height,
-                    number(value).filter(|height| *height >= 0.0),
-                ),
-                "right-tool" => keep(&mut prefs.right_tool, tool_of(value)),
-                "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)),
-                "export-format" => keep(&mut prefs.export_format, format_of(value)),
-                "export-scale" => keep(
-                    &mut prefs.export_scale,
-                    value
-                        .parse()
-                        .ok()
-                        .filter(|scale| (1..=asciitect_render::MAX_SCALE).contains(scale)),
-                ),
-                "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),
-                key if key.starts_with("convert-") => prefs.convert.read(key, value),
+                "window-size" => size = pair(value),         // text-ok
+                "window-position" => position = pair(value), // text-ok
+                "window-maximized" => maximized = flag_of(value).unwrap_or(false), // text-ok
+                "grid" => keep(&mut prefs.grid, flag_of(value)), // text-ok
+                "transparency" => keep(&mut prefs.transparency, flag_of(value)), // text-ok
+                "onion" => keep(&mut prefs.onion, flag_of(value)), // text-ok
+                "onion-before" => keep(&mut prefs.onion_before, onion_count(value)), // text-ok
+                "onion-after" => keep(&mut prefs.onion_after, onion_count(value)), // text-ok
+                "looping" => keep(&mut prefs.looping, flag_of(value)), // text-ok
+                "animation-tab" => keep(&mut prefs.animation_tab, flag_of(value)), // text-ok
+                "timeline-height" => keep(&mut prefs.timeline_height, height_of(value)), // text-ok
+                "right-tool" => keep(&mut prefs.right_tool, tool_of(value)), // text-ok
+                "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)), // text-ok
+                "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
+                "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
+                "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),       // text-ok
+                key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
                 _ => {}
             }
         }
@@ -182,7 +173,7 @@ fn from_a_newer_version(text: &str) -> bool {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let header = text.lines().next().unwrap_or("").trim_end();
     header
-        .strip_prefix("asciitect-preferences ")
+        .strip_prefix("asciitect-preferences ") // text-ok
         .and_then(|version| version.parse::<u64>().ok())
         .is_some_and(|version| version > VERSION)
 }
@@ -243,6 +234,19 @@ fn flag_of(value: &str) -> Option<bool> {
     }
 }
 
+/// A height that is not negative.
+fn height_of(value: &str) -> Option<f32> {
+    number(value).filter(|height| *height >= 0.0)
+}
+
+/// A whole export scale the renderer takes.
+fn scale_of(value: &str) -> Option<u32> {
+    value
+        .parse()
+        .ok()
+        .filter(|scale| (1..=asciitect_render::MAX_SCALE).contains(scale))
+}
+
 /// A finite number.
 fn number(value: &str) -> Option<f32> {
     value
@@ -261,13 +265,13 @@ fn pair(value: &str) -> Option<[f32; 2]> {
 /// stored.
 fn tool_name(tool: Tool) -> &'static str {
     match tool {
-        Tool::Pencil => "pencil",
-        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference => "eraser",
-        Tool::Line => "line",
-        Tool::Rect => "rect",
-        Tool::Ellipse => "ellipse",
-        Tool::Fill => "fill",
-        Tool::Picker => "picker",
+        Tool::Pencil => "pencil", // text-ok
+        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference => "eraser", // text-ok
+        Tool::Line => "line",     // text-ok
+        Tool::Rect => "rect",     // text-ok
+        Tool::Ellipse => "ellipse", // text-ok
+        Tool::Fill => "fill",     // text-ok
+        Tool::Picker => "picker", // text-ok
     }
 }
 
@@ -275,30 +279,30 @@ fn tool_name(tool: Tool) -> &'static str {
 /// included, none.
 fn tool_of(value: &str) -> Option<Tool> {
     match value {
-        "pencil" => Some(Tool::Pencil),
-        "eraser" => Some(Tool::Eraser),
-        "line" => Some(Tool::Line),
-        "rect" => Some(Tool::Rect),
-        "ellipse" => Some(Tool::Ellipse),
-        "fill" => Some(Tool::Fill),
-        "picker" => Some(Tool::Picker),
+        "pencil" => Some(Tool::Pencil),   // text-ok
+        "eraser" => Some(Tool::Eraser),   // text-ok
+        "line" => Some(Tool::Line),       // text-ok
+        "rect" => Some(Tool::Rect),       // text-ok
+        "ellipse" => Some(Tool::Ellipse), // text-ok
+        "fill" => Some(Tool::Fill),       // text-ok
+        "picker" => Some(Tool::Picker),   // text-ok
         _ => None,
     }
 }
 
 fn format_name(format: ExportFormat) -> &'static str {
     match format {
-        ExportFormat::Png => "png",
-        ExportFormat::Gif => "gif",
-        ExportFormat::Text => "txt",
+        ExportFormat::Png => "png",  // text-ok
+        ExportFormat::Gif => "gif",  // text-ok
+        ExportFormat::Text => "txt", // text-ok
     }
 }
 
 fn format_of(value: &str) -> Option<ExportFormat> {
     match value {
-        "png" => Some(ExportFormat::Png),
-        "gif" => Some(ExportFormat::Gif),
-        "txt" => Some(ExportFormat::Text),
+        "png" => Some(ExportFormat::Png),  // text-ok
+        "gif" => Some(ExportFormat::Gif),  // text-ok
+        "txt" => Some(ExportFormat::Text), // text-ok
         _ => None,
     }
 }
@@ -395,7 +399,7 @@ pub fn file() -> Option<PathBuf> {
 /// The preferences file for an environment, so tests can give their own.
 #[cfg(not(target_arch = "wasm32"))]
 fn file_in(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    crate::recovery::data_dir(var).map(|dir| dir.join("preferences.txt"))
+    crate::recovery::data_dir(var).map(|dir| dir.join("preferences.txt")) // text-ok
 }
 
 /// The settings stored at `path`; the defaults when there is no readable file.
@@ -414,7 +418,7 @@ pub fn store(path: &Path, prefs: &Preferences) -> std::io::Result<()> {
     let stored = FileStore::new(path.to_owned()).read();
     if stored.is_some_and(|text| from_a_newer_version(&text)) {
         return Err(std::io::Error::other(
-            "the settings were written by a newer version",
+            asciitect_text::FileText::SettingsFromNewerVersion.to_string(),
         ));
     }
     write_text(path, &prefs.to_text())

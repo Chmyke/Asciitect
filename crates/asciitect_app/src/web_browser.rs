@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use asciitect_text::FileText;
 use eframe::egui;
 use js_sys::{Array, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure, prelude::wasm_bindgen};
@@ -27,17 +28,13 @@ use crate::browser::{
 };
 
 /// The one key under which the page's memory holds the text of the settings.
-const PREFERENCES_KEY: &str = "asciitect-preferences";
+const PREFERENCES_KEY: &str = "asciitect-preferences"; // text-ok
 
 /// How long a download's address stays valid before the page lets go of it, in milliseconds.
 const DOWNLOAD_ADDRESS_LIFETIME: i32 = 60_000;
 
 /// The name of the page's backup object on the window.
-const BACKUPS_KEY: &str = "asciitectBackups";
-
-/// Why there is no copy when the page's backup object is missing or fails: the words the page
-/// itself uses for a browser that keeps none.
-const NO_BACKUP: &str = "this browser keeps no backup";
+const BACKUPS_KEY: &str = "asciitectBackups"; // text-ok
 
 #[wasm_bindgen]
 extern "C" {
@@ -88,10 +85,10 @@ fn earlier_of(page: &PageBackups) -> Vec<EarlierBackup> {
     };
     list.iter()
         .filter_map(|copy| {
-            let id = Reflect::get(&copy, &JsValue::from_str("id"))
+            let id = Reflect::get(&copy, &JsValue::from_str("id")) // text-ok
                 .ok()?
                 .as_string()?;
-            let saved_at = Reflect::get(&copy, &JsValue::from_str("savedAt"))
+            let saved_at = Reflect::get(&copy, &JsValue::from_str("savedAt")) // text-ok
                 .ok()?
                 .as_f64()?;
             Some(EarlierBackup { id, saved_at })
@@ -131,9 +128,9 @@ impl WebBrowser {
     /// Listens for the page being left and for pastes. `ctx` is woken up when a file has
     /// arrived. The listeners live as long as the page.
     pub fn new(ctx: egui::Context) -> Result<Self, JsValue> {
-        let window = web_sys::window().ok_or("the page has no window")?;
-        let document = window.document().ok_or("the page has no document")?;
-        let body = document.body().ok_or("the page has no body")?;
+        let window = web_sys::window().ok_or("the page has no window")?; // text-ok
+        let document = window.document().ok_or("the page has no document")?; // text-ok
+        let body = document.body().ok_or("the page has no body")?; // text-ok
         let requests = Rc::new(RefCell::new(Requests::default()));
 
         // WHY: on the document, where the browser sends a paste whatever has the focus (the
@@ -157,7 +154,7 @@ impl WebBrowser {
                 }
             })
         };
-        document.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref())?;
+        document.add_event_listener_with_callback("paste", on_paste.as_ref().unchecked_ref())?; // text-ok
         on_paste.forget();
 
         let warn = Rc::new(Cell::new(false));
@@ -171,17 +168,19 @@ impl WebBrowser {
                 // Only a running page has a drawing to lose: once it has stopped, what it held is
                 // gone (or offered again from its backup), and asking would only get in the way
                 // of Reload.
-                if body.get_attribute("data-state").as_deref() != Some("running") {
+                let state = body.get_attribute("data-state"); // text-ok
+                let running = state.as_deref() == Some("running"); // text-ok
+                if !running {
                     return;
                 }
                 event.prevent_default();
                 if let Some(event) = event.dyn_ref::<BeforeUnloadEvent>() {
-                    event.set_return_value("Asciitect has unsaved changes.");
+                    event.set_return_value(&FileText::UnsavedChanges.to_string());
                 }
             })
         };
         window
-            .add_event_listener_with_callback("beforeunload", on_leave.as_ref().unchecked_ref())?;
+            .add_event_listener_with_callback("beforeunload", on_leave.as_ref().unchecked_ref())?; // text-ok
         on_leave.forget();
 
         let backups = page_backups(&window);
@@ -221,8 +220,8 @@ impl WebBrowser {
     /// Puts a hidden file input for `kind` in the page and opens its chooser. Whatever it answers
     /// carries `ticket` and is read only up to the limit of `kind` for its name.
     fn open_chooser(&self, kind: FileKind, ticket: Ticket) -> Result<HtmlInputElement, JsValue> {
-        let input: HtmlInputElement = self.document.create_element("input")?.dyn_into()?;
-        input.set_type("file");
+        let input: HtmlInputElement = self.document.create_element("input")?.dyn_into()?; // text-ok
+        input.set_type("file"); // text-ok
         input.set_hidden(true);
         input.set_accept(kind.accept());
         self.body.append_child(&input)?;
@@ -236,7 +235,7 @@ impl WebBrowser {
                 read(file, kind, ticket, requests.clone(), ctx.clone());
             })
         };
-        input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?;
+        input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?; // text-ok
         // One small closure per request, kept so that a late answer of a replaced request finds
         // it alive and is dropped by its ticket; requests are made by hand, one at a time.
         on_change.forget();
@@ -299,16 +298,16 @@ fn storage() -> Option<Storage> {
 
 /// Starts the download of `bytes` as a file called `name`: a link to a Blob, clicked.
 fn start_download(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
-    let window = web_sys::window().ok_or("the page has no window")?;
-    let document = window.document().ok_or("the page has no document")?;
-    let body = document.body().ok_or("the page has no body")?;
+    let window = web_sys::window().ok_or("the page has no window")?; // text-ok
+    let document = window.document().ok_or("the page has no document")?; // text-ok
+    let body = document.body().ok_or("the page has no body")?; // text-ok
     let parts = Array::new();
     parts.push(&Uint8Array::from(bytes));
     let options = BlobPropertyBag::new();
-    options.set_type("application/octet-stream");
+    options.set_type("application/octet-stream"); // text-ok
     let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
     let address = Url::create_object_url_with_blob(&blob)?;
-    let link: HtmlAnchorElement = document.create_element("a")?.dyn_into()?;
+    let link: HtmlAnchorElement = document.create_element("a")?.dyn_into()?; // text-ok
     link.set_href(&address);
     link.set_download(name);
     link.set_hidden(true);
@@ -354,7 +353,10 @@ impl Browser for WebBrowser {
     fn download(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         start_download(name, bytes).map_err(|error| {
             log::warn!("Could not start the download of {name}: {error:?}");
-            format!("{name}: the browser could not start the download")
+            FileText::DownloadNotStarted {
+                name: name.to_owned(),
+            }
+            .to_string()
         })
     }
 
@@ -382,15 +384,15 @@ impl Browser for WebBrowser {
     }
 
     fn store_backup(&self, text: &str) {
-        self.relay("keep a backup", |page| page.store(text));
+        self.relay("keep a backup", |page| page.store(text)); // text-ok
     }
 
     fn adopt_backup(&self, id: &str) {
-        self.relay("take an earlier backup", |page| page.adopt(id));
+        self.relay("take an earlier backup", |page| page.adopt(id)); // text-ok
     }
 
     fn drop_backup(&self) {
-        self.relay("remove its backup", PageBackups::remove);
+        self.relay("remove its backup", PageBackups::remove); // text-ok
     }
 
     fn discard_backups(&self, ids: &[String]) {
@@ -398,7 +400,7 @@ impl Browser for WebBrowser {
         for id in ids {
             list.push(&JsValue::from_str(id));
         }
-        self.relay("discard backups", |page| page.discard(&list));
+        self.relay("discard backups", |page| page.discard(&list)); // text-ok
     }
 
     fn backup_problem(&self) -> Option<String> {
@@ -407,8 +409,8 @@ impl Browser for WebBrowser {
         match &self.backups {
             Some(page) => page
                 .problem()
-                .unwrap_or_else(|_| Some(NO_BACKUP.to_owned())),
-            None => Some(NO_BACKUP.to_owned()),
+                .unwrap_or_else(|_| Some(FileText::BrowserKeepsNoBackup.to_string())),
+            None => Some(FileText::BrowserKeepsNoBackup.to_string()),
         }
     }
 }

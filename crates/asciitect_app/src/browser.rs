@@ -7,6 +7,8 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use asciitect_text::FileText;
+
 use crate::preferences::PreferencesStore;
 
 pub mod backup;
@@ -32,18 +34,18 @@ impl FileKind {
     /// The extensions the chooser offers, as an HTML `accept` list.
     pub fn accept(self) -> &'static str {
         match self {
-            Self::Project => ".asciitect",
-            Self::Font => ".asciifont,.ttf,.otf",
-            Self::Image => ".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif",
+            Self::Project => ".asciitect",        // text-ok
+            Self::Font => ".asciifont,.ttf,.otf", // text-ok
+            Self::Image => ".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif", // text-ok
         }
     }
 
     /// What the file is called in a message.
-    pub fn noun(self) -> &'static str {
+    pub fn noun(self) -> FileText {
         match self {
-            Self::Project => "Project file",
-            Self::Font => "Font file",
-            Self::Image => "Image file",
+            Self::Project => FileText::ProjectFile,
+            Self::Font => FileText::FontFile,
+            Self::Image => FileText::ImageFile,
         }
     }
 
@@ -62,11 +64,11 @@ impl FileKind {
     /// puts the name and ": " before it. For a font these are the desktop's own limits and
     /// words; a project has no size limit on the desktop, its 64 MiB is the page's own.
     pub fn too_large(self, name: &str) -> String {
-        format!(
-            "{} exceeds the {} MiB limit.",
-            self.noun(),
-            self.limit(name) / 1024 / 1024
-        )
+        FileText::FileTooLarge {
+            noun: self.noun().to_string(),
+            mib: self.limit(name) / 1024 / 1024,
+        }
+        .to_string()
     }
 }
 
@@ -78,7 +80,7 @@ pub fn is_outline_font(name: &str) -> bool {
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf")
+            extension.eq_ignore_ascii_case("ttf") || extension.eq_ignore_ascii_case("otf") // text-ok
         })
 }
 
@@ -86,10 +88,10 @@ pub fn is_outline_font(name: &str) -> bool {
 /// type the browser gives it, is an image to take: a file whose type starts with `image/`, in
 /// any case. Which images can be read is the importer's business, not the paste's.
 pub fn is_pasted_image(kind: &str, media_type: &str) -> bool {
-    kind == "file"
+    kind == "file" // text-ok
         && media_type
             .get(..6)
-            .is_some_and(|start| start.eq_ignore_ascii_case("image/"))
+            .is_some_and(|start| start.eq_ignore_ascii_case("image/")) // text-ok
 }
 
 /// Whether a file of `size` bytes, as the browser reports it (a floating-point number), is above
@@ -139,7 +141,7 @@ impl Arrival {
     pub fn unreadable(name: String) -> Self {
         Self::Unreadable {
             name,
-            reason: "the browser could not read the file".to_owned(),
+            reason: FileText::BrowserCouldNotRead.to_string(),
         }
     }
 }
@@ -296,9 +298,9 @@ mod tests {
             FileKind::Image.accept(),
             ".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif"
         );
-        assert_eq!(FileKind::Project.noun(), "Project file");
-        assert_eq!(FileKind::Font.noun(), "Font file");
-        assert_eq!(FileKind::Image.noun(), "Image file");
+        assert_eq!(FileKind::Project.noun().to_string(), "Project file");
+        assert_eq!(FileKind::Font.noun().to_string(), "Font file");
+        assert_eq!(FileKind::Image.noun().to_string(), "Image file");
     }
 
     #[test]

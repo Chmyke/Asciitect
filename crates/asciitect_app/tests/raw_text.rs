@@ -15,11 +15,7 @@ const PENDING: &[&str] = &[
     "animation/grid.rs",
     "animation/preview.rs",
     "animation/transport.rs",
-    "app.rs",
-    "app/desktop.rs",
-    "app/online.rs",
     "bars.rs",
-    "browser.rs",
     "canvas.rs",
     "canvas_overlay.rs",
     "canvas_overlay/floating.rs",
@@ -34,27 +30,16 @@ const PENDING: &[&str] = &[
     "dialogs/text_export.rs",
     "dialogs/working.rs",
     "editor.rs",
-    "exchange.rs",
-    "failure.rs",
-    "files.rs",
     "icon.rs",
     "layout.rs",
-    "main.rs",
     "mirror_axis.rs",
     "picker.rs",
-    "preferences.rs",
-    "recovery.rs",
-    "recovery/worker.rs",
     "reference.rs",
     "reference_panel.rs",
     "resize.rs",
     "shortcuts.rs",
-    "startup.rs",
     "tool_options.rs",
     "tools.rs",
-    "web_browser.rs",
-    "web_keys.rs",
-    "work.rs",
     "workshop/footer.rs",
     "workshop/glyph_sheet.rs",
     "workshop/job.rs",
@@ -255,7 +240,8 @@ fn scan(source: &str) -> Vec<Flag> {
                 let (content, next, newlines) = read_string(&src, i + 1);
                 line += newlines;
                 i = next;
-                if cx.is_visible(start_line, &content, false) {
+                // The ABI of an `extern` block (`"C"`) is a name for the compiler, not a text.
+                if last_path != "extern" && cx.is_visible(start_line, &content, false) {
                     flags.push(Flag {
                         line: start_line,
                         text: content,
@@ -488,6 +474,12 @@ mod scanner {
             x.expect(&format!("nested {}", "words"));
         "#;
         assert!(texts(source).is_empty());
+    }
+
+    #[test]
+    fn leaves_the_abi_of_an_extern_block_alone() {
+        assert!(texts("extern \"C\" {\n    fn f();\n}\n").is_empty());
+        assert!(texts("pub extern \"system\" fn f() {}\n").is_empty());
     }
 
     #[test]

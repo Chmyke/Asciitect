@@ -62,7 +62,7 @@ fn run(
         ..Default::default()
     };
     eframe::run_native(
-        "Asciitect",
+        &asciitect_text::FileText::AppName.to_string(),
         options,
         Box::new({
             let created = created.clone();
@@ -112,7 +112,7 @@ mod web {
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
 
-    const CANVAS_ID: &str = "asciitect_canvas";
+    const CANVAS_ID: &str = "asciitect_canvas"; // text-ok
 
     pub fn start() {
         // Before eframe installs its own hook (it chains to this one), so that even a panic
@@ -124,7 +124,7 @@ mod web {
             if let Err(error) = run().await {
                 // No WebGL 2 (or no WebGL at all): there is no degraded rendering to fall back on.
                 log::warn!("Asciitect cannot start: {error:?}");
-                set_state("unsupported");
+                set_state("unsupported"); // text-ok
             }
         });
     }
@@ -134,7 +134,7 @@ mod web {
             .and_then(|window| window.document())
             .and_then(|document| document.get_element_by_id(CANVAS_ID))
             .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok())
-            .ok_or_else(|| JsValue::from_str("the page has no canvas"))?;
+            .ok_or_else(|| JsValue::from_str("the page has no canvas"))?; // text-ok
         let options = WebOptions {
             webgl_context_option: WebGlContextOption::WebGl2,
             ..Default::default()
@@ -182,7 +182,7 @@ mod web {
             }
             if std::mem::take(&mut self.first_frame) {
                 // The page drops its loading text.
-                set_state("running");
+                set_state("running"); // text-ok
             }
         }
     }
@@ -193,7 +193,7 @@ mod web {
             .and_then(|window| window.document())
             .and_then(|document| document.body());
         if let Some(body) = body {
-            let _ = body.set_attribute("data-state", state);
+            let _ = body.set_attribute("data-state", state); // text-ok
         }
     }
 
@@ -204,7 +204,7 @@ mod web {
         previous: PanicHook,
     ) -> impl Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static {
         move |info| {
-            set_state("stopped");
+            set_state("stopped"); // text-ok
             previous(info);
         }
     }

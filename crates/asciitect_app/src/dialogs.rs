@@ -598,8 +598,12 @@ fn save_drawing(
         }
         edit.request_focus();
     }
-    let problem = file_name_problem(name);
-    widgets::message_slot(ui, &FILE_NAME_PROBLEMS, problem);
+    let problem = file_name_problem(name).map(|problem| problem.to_string());
+    widgets::message_slot(
+        ui,
+        &FILE_NAME_PROBLEMS.map(|room| room.to_string()),
+        problem.as_deref(),
+    );
     // Enter in the field ends it; with a name that cannot be used, the field keeps the focus.
     let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if entered && problem.is_some() {

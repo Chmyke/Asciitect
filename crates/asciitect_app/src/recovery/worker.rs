@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 
 use asciitect_core::Document;
 use asciitect_io::{Recovery, write_project};
+use asciitect_text::FileText;
 
 pub(super) struct Snapshot {
     pub revision: u64,
@@ -31,7 +32,7 @@ impl Worker {
     ) -> io::Result<Self> {
         let revision = snapshot.revision;
         let handle = thread::Builder::new()
-            .name("asciitect-autosave".to_owned())
+            .name("asciitect-autosave".to_owned()) // text-ok
             .spawn(move || {
                 let _owner = owner;
                 let text = write_project(&snapshot.document);
@@ -60,7 +61,7 @@ pub(super) fn publish(
 ) -> io::Result<bool> {
     let current = gate
         .lock()
-        .map_err(|_| io::Error::other("backup gate poisoned"))?;
+        .map_err(|_| io::Error::other(FileText::BackupGatePoisoned.to_string()))?;
     if *current != generation {
         return Ok(false);
     }
@@ -76,12 +77,12 @@ impl super::Autosave {
             self.owner = Some(Arc::new(self.recovery.claim(&self.name)?));
         }
         let Some(owner) = &self.owner else {
-            return Err(io::Error::other("backup owner missing"));
+            return Err(io::Error::other(FileText::BackupOwnerMissing.to_string()));
         };
         let directory = self
             .file
             .parent()
-            .ok_or_else(|| io::Error::other("backup directory missing"))?;
+            .ok_or_else(|| io::Error::other(FileText::BackupDirectoryMissing.to_string()))?;
         self.worker = Some(Worker::spawn(
             snapshot,
             (Recovery::new(directory), self.name.clone()),
@@ -101,10 +102,9 @@ impl super::Autosave {
             return;
         }
         if let Some(worker) = self.worker.take() {
-            let result = worker
-                .handle
-                .join()
-                .unwrap_or_else(|_| Err(io::Error::other("backup worker panicked")));
+            let result = worker.handle.join().unwrap_or_else(|_| {
+                Err(io::Error::other(FileText::BackupWorkerPanicked.to_string()))
+            });
             if worker.generation == self.generation {
                 match result {
                     Ok(true) => {

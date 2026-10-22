@@ -20,8 +20,8 @@ fn page_is_alive(window: &web_sys::Window) -> bool {
     let state = window
         .document()
         .and_then(|document| document.body())
-        .and_then(|body| body.get_attribute("data-state"));
-    matches!(state.as_deref(), Some("loading" | "running"))
+        .and_then(|body| body.get_attribute("data-state")); // text-ok
+    matches!(state.as_deref(), Some("loading" | "running")) // text-ok
 }
 
 /// Listens to every key press, before any element sees it (capture phase on the window), and
@@ -64,7 +64,7 @@ pub fn install() {
     });
     // The listener lives as long as the page.
     let _ = window.add_event_listener_with_callback_and_bool(
-        "keydown",
+        "keydown", // text-ok
         listener.as_ref().unchecked_ref(),
         true,
     );

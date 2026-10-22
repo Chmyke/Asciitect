@@ -5,22 +5,24 @@
 use std::path::PathBuf;
 
 use asciitect_io::{read_project, write_project};
+use asciitect_text::FileText;
 
 use crate::editor::Editor;
 
 /// The extension of a drawing file, without the dot.
 pub const PROJECT_EXTENSION: &str = asciitect_io::PROJECT_EXTENSION;
 /// The extension of a PNG export, without the dot.
-pub const PNG_EXTENSION: &str = "png";
+pub const PNG_EXTENSION: &str = "png"; // text-ok
 /// The extension of a text export, without the dot.
-pub const TEXT_EXTENSION: &str = "txt";
+pub const TEXT_EXTENSION: &str = "txt"; // text-ok
 /// The extension of a GIF export, without the dot.
-pub const GIF_EXTENSION: &str = "gif";
+pub const GIF_EXTENSION: &str = "gif"; // text-ok
+/// The extensions of the outline fonts that can be converted, without the dot.
+pub const OUTLINE_FONT_EXTENSIONS: [&str; 2] = ["ttf", "otf"]; // text-ok
+/// The extensions of the images that can be read, without the dot.
+pub const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "gif"]; // text-ok
 /// The extension of a bitmap font file, without the dot.
-pub const FONT_EXTENSION: &str = "asciifont";
-
-/// The message of a file that cannot be read as text, as the desktop's own file read words it.
-pub(crate) const NOT_UTF8: &str = "stream did not contain valid UTF-8";
+pub const FONT_EXTENSION: &str = "asciifont"; // text-ok
 
 /// The characters a file name cannot hold on Windows, the strictest system.
 const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
@@ -28,14 +30,14 @@ const FORBIDDEN: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 /// Why `name`, as typed, cannot be the name of a downloaded drawing, in words for the person;
 /// `None` when it can. It is judged as `project_stem` reads it: a name of spaces only, or of
 /// the extension only, is empty.
-pub fn file_name_problem(name: &str) -> Option<&'static str> {
+pub fn file_name_problem(name: &str) -> Option<FileText> {
     let stem = project_stem(name);
     if stem.is_empty() {
-        Some(NO_NAME)
+        Some(FileText::EnterAName)
     } else if stem.contains(FORBIDDEN) {
-        Some(FORBIDDEN_IN_NAME)
+        Some(FileText::NameForbiddenChars)
     } else if reserved_on_windows(stem) {
-        Some(RESERVED_ON_WINDOWS)
+        Some(FileText::NameReservedByWindows)
     } else {
         None
     }
@@ -59,10 +61,10 @@ pub fn reserved_on_windows(stem: &str) -> bool {
 }
 
 /// The devices that have no number.
-const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"]; // text-ok
 
 /// The devices that come with a number, from 0 to 9.
-const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
+const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"]; // text-ok
 
 /// Whether `base` is one of `NUMBERED_DEVICES` followed by one digit, `¹` `²` `³` included.
 fn numbered_device(base: &str) -> bool {
@@ -78,13 +80,12 @@ fn numbered_device(base: &str) -> bool {
             .any(|device| name.eq_ignore_ascii_case(device))
 }
 
-const NO_NAME: &str = "Enter a name.";
-const FORBIDDEN_IN_NAME: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
-/// Also the reason the font library gives for a font name Windows keeps.
-pub(crate) const RESERVED_ON_WINDOWS: &str = "This name is reserved by Windows: choose another.";
-
 /// Every reason `file_name_problem` gives: the window that shows one keeps the room for any.
-pub const FILE_NAME_PROBLEMS: [&str; 3] = [NO_NAME, FORBIDDEN_IN_NAME, RESERVED_ON_WINDOWS];
+pub const FILE_NAME_PROBLEMS: [FileText; 3] = [
+    FileText::EnterAName,
+    FileText::NameForbiddenChars,
+    FileText::NameReservedByWindows,
+];
 
 /// What a person typed as the name of a drawing, without the spaces around it and without any
 /// trailing `.asciitect` (in any letter case), which the download adds itself: the name a
@@ -122,7 +123,8 @@ impl Editor {
 
     /// Reads a project from the bytes of a file, as `from_text` does.
     pub fn from_bytes(name: &str, bytes: &[u8]) -> Result<Editor, String> {
-        let text = std::str::from_utf8(bytes).map_err(|_| format!("{name}: {NOT_UTF8}"))?;
+        let text =
+            std::str::from_utf8(bytes).map_err(|_| format!("{name}: {}", FileText::NotUtf8))?;
         Self::from_text(name, text)
     }
 
@@ -178,7 +180,10 @@ mod tests {
         std::fs::write(&path, bytes).unwrap();
         let desktop = Editor::open(&path).err().unwrap();
         let here = Editor::from_bytes("bin.asciitect", &bytes).err().unwrap();
-        assert_eq!(desktop, format!("{}: {NOT_UTF8}", path.display()));
+        assert_eq!(
+            desktop,
+            format!("{}: {}", path.display(), FileText::NotUtf8)
+        );
         assert_eq!(here, "bin.asciitect: stream did not contain valid UTF-8");
         let text = write_project(drawn().session.doc());
         assert_eq!(
@@ -193,11 +198,17 @@ mod tests {
     #[test]
     fn a_name_that_is_empty_or_holds_a_forbidden_character_has_a_reason() {
         for empty in ["", " ", "   "] {
-            assert_eq!(file_name_problem(empty), Some("Enter a name."), "{empty:?}");
+            assert_eq!(
+                file_name_problem(empty),
+                Some(FileText::EnterAName),
+                "{empty:?}"
+            );
         }
         for forbidden in ['\\', '/', ':', '*', '?', '"', '<', '>', '|'] {
             let name = format!("my{forbidden}art");
-            let reason = file_name_problem(&name).unwrap_or_default();
+            let reason = file_name_problem(&name)
+                .map(|problem| problem.to_string())
+                .unwrap_or_default();
             assert!(
                 reason.starts_with("A name cannot contain"),
                 "{name}: {reason}"
@@ -235,7 +246,7 @@ mod tests {
             assert!(reserved_on_windows(reserved), "{reserved:?}");
             assert_eq!(
                 file_name_problem(reserved),
-                Some(RESERVED_ON_WINDOWS),
+                Some(FileText::NameReservedByWindows),
                 "{reserved:?}"
             );
         }
@@ -251,9 +262,9 @@ mod tests {
             assert!(!reserved_on_windows(fine), "{fine:?}");
             assert_eq!(file_name_problem(fine), None, "{fine:?}");
         }
-        assert!(FILE_NAME_PROBLEMS.contains(&RESERVED_ON_WINDOWS));
+        assert!(FILE_NAME_PROBLEMS.contains(&FileText::NameReservedByWindows));
         assert_eq!(
-            RESERVED_ON_WINDOWS,
+            FileText::NameReservedByWindows.to_string(),
             "This name is reserved by Windows: choose another."
         );
     }
@@ -288,8 +299,11 @@ mod tests {
 
     #[test]
     fn a_name_is_judged_without_its_project_extension() {
-        assert_eq!(file_name_problem(".asciitect"), Some("Enter a name."));
-        assert_eq!(file_name_problem(" .ASCIITECT "), Some("Enter a name."));
+        assert_eq!(file_name_problem(".asciitect"), Some(FileText::EnterAName));
+        assert_eq!(
+            file_name_problem(" .ASCIITECT "),
+            Some(FileText::EnterAName)
+        );
         assert_eq!(file_name_problem("x.asciitect"), None);
         assert!(file_name_problem("a/b.asciitect").is_some());
     }

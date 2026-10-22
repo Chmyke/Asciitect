@@ -9,6 +9,7 @@ mod settings;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use asciitect_text::FileText;
 use eframe::egui::{self, Ui, ViewportCommand};
 
 use crate::browser::{Browser, BrowserStore, FileKind};
@@ -284,7 +285,10 @@ impl App {
     /// Keeps the window title current and asks before closing with unsaved changes, in place of
     /// any dialog that is open.
     fn window(&mut self, ctx: &egui::Context) {
-        let title = format!("{} - Asciitect", self.editor.title());
+        let title = FileText::WindowTitle {
+            name: self.editor.title(),
+        }
+        .to_string();
         if title != self.window_title {
             // The browser build sets the tab title itself: eframe's web backend only warns here.
             #[cfg(not(target_arch = "wasm32"))]
@@ -565,7 +569,12 @@ impl App {
                 };
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
-            Err(error) => self.fail(format!("Could not start the export: {error}")),
+            Err(error) => self.fail(
+                FileText::CouldNotStartExport {
+                    error: error.to_string(),
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -621,7 +630,13 @@ impl App {
                 };
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
-            Err(error) => self.fail(format!("Could not start reading {name}: {error}")),
+            Err(error) => self.fail(
+                FileText::CouldNotStartReadingFile {
+                    name,
+                    error: error.to_string(),
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -638,7 +653,12 @@ impl App {
                 };
                 self.dialog = Some(Dialog::Working(Box::new(work)));
             }
-            Err(error) => self.fail(format!("Could not start reading the image: {error}")),
+            Err(error) => self.fail(
+                FileText::CouldNotStartReadingImage {
+                    error: error.to_string(),
+                }
+                .to_string(),
+            ),
         }
     }
 
@@ -659,7 +679,7 @@ impl App {
 
     /// Whether a file can leave the window: written on the desktop, downloaded in a page.
     fn can_save_files(&self) -> bool {
-        self.browser.is_some() || cfg!(not(target_arch = "wasm32"))
+        self.browser.is_some() || cfg!(not(target_arch = "wasm32")) // text-ok
     }
 
     /// Hands an export over: as a download named after the drawing in a page, through the

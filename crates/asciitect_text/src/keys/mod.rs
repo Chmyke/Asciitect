@@ -3,8 +3,10 @@
 
 mod common;
 mod errors;
+mod file;
 mod fonts;
 
 pub use common::CommonText;
 pub use errors::ErrorText;
+pub use file::FileText;
 pub use fonts::FontsText;

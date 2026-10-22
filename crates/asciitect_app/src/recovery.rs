@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use asciitect_io::{Recovery, read_project};
+use asciitect_text::FileText;
 use eframe::egui::os::OperatingSystem;
 
 use crate::editor::Editor;
@@ -35,25 +36,26 @@ pub fn data_dir(var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
 pub fn data_dir_for(os: OperatingSystem, var: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let absolute = |name: &str| var(name).filter(|path| path.starts_with('/'));
     match os {
-        OperatingSystem::Windows => var("APPDATA")
+        OperatingSystem::Windows => var("APPDATA") // text-ok
             .filter(|dir| !dir.is_empty())
-            .map(|dir| PathBuf::from(dir).join("Asciitect")),
+            .map(|dir| PathBuf::from(dir).join("Asciitect")), // text-ok
         OperatingSystem::Mac => {
-            let home = PathBuf::from(absolute("HOME")?);
-            Some(home.join("Library/Application Support/Asciitect"))
+            let home = PathBuf::from(absolute("HOME")?); // text-ok
+            Some(home.join("Library/Application Support/Asciitect")) // text-ok
         }
         _ => {
-            let data = absolute("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-                absolute("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            let xdg_data = absolute("XDG_DATA_HOME"); // text-ok
+            let data = xdg_data.map(PathBuf::from).or_else(|| {
+                absolute("HOME").map(|home| PathBuf::from(home).join(".local/share")) // text-ok
             })?;
-            Some(data.join("asciitect"))
+            Some(data.join("asciitect")) // text-ok
         }
     }
 }
 
 /// The backup folder of this user, from the real environment.
 pub fn recovery_dir() -> Option<PathBuf> {
-    data_dir(|name| std::env::var(name).ok()).map(|dir| dir.join("recovery"))
+    data_dir(|name| std::env::var(name).ok()).map(|dir| dir.join("recovery")) // text-ok
 }
 
 /// Backs up the open document every `INTERVAL` seconds while it has unsaved changes.
@@ -75,6 +77,11 @@ pub struct Autosave {
     next_at: f64,
 }
 
+/// The file of the backup called `name` in `dir`.
+fn backup_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.asciitect")) // text-ok
+}
+
 impl Autosave {
     /// Backups named after this launch: its start time and process.
     pub fn new(dir: PathBuf) -> Self {
@@ -82,10 +89,10 @@ impl Autosave {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos());
         for attempt in 0_u64.. {
-            let name = format!("session-{nanos:020}-{}-{attempt}", std::process::id());
+            let name = format!("session-{nanos:020}-{}-{attempt}", std::process::id()); // text-ok
             let claim = Recovery::new(&dir).claim(&name);
             if matches!(&claim, Err(error) if error.kind() == io::ErrorKind::WouldBlock)
-                || dir.join(format!("{name}.asciitect")).exists()
+                || backup_file(&dir, &name).exists()
             {
                 continue;
             }
@@ -108,7 +115,7 @@ impl Autosave {
             Err(error) => (None, Some(error.to_string())),
         };
         Self {
-            file: dir.join(format!("{name}.asciitect")),
+            file: backup_file(&dir, &name),
             recovery,
             name,
             owner,
@@ -276,13 +283,18 @@ impl Autosave {
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "not an earlier backup",
+                FileText::NotAnEarlierBackup.to_string(),
             ));
         }
         let name = path
             .file_stem()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid backup name"))?;
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    FileText::InvalidBackupName.to_string(),
+                )
+            })?;
         self.recovery.claim(name)
     }
 }

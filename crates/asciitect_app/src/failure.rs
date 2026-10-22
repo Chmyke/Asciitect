@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
 
+use asciitect_text::FileText;
 use eframe::egui::os::OperatingSystem;
 
 use crate::App;
@@ -30,9 +31,6 @@ pub struct Message {
     pub title: String,
     pub body: String,
 }
-
-const CANNOT_START: &str = "Asciitect can't start";
-const STOPPED: &str = "Asciitect stopped";
 
 /// The message for a window that could not be opened on this system (see `startup_message_for`).
 pub fn startup_message(error: &eframe::Error) -> Message {
@@ -55,27 +53,19 @@ pub fn startup_message_for(error: &eframe::Error, os: OperatingSystem) -> Messag
     );
     if os == OperatingSystem::Nix && (graphics || window_system) {
         Message {
-            title: CANNOT_START.to_owned(),
-            body: format!(
-                "Asciitect could not open its window.\n\
-                 \u{2022} Start it inside a graphical session: WAYLAND_DISPLAY or DISPLAY must be \
-                 set. Over SSH, use the computer's own screen, or forward the display with \
-                 ssh -X.\n\
-                 \u{2022} Check the graphics drivers: it needs OpenGL 2.0 or later. Install or \
-                 update Mesa (the open-source drivers) or the driver of your graphics card.\n\n\
-                 Details: {details}"
-            ),
+            title: FileText::CannotStartTitle.to_string(),
+            body: FileText::WindowFailureOnLinux {
+                details: details.clone(),
+            }
+            .to_string(),
         }
     } else if graphics {
         Message {
-            title: CANNOT_START.to_owned(),
-            body: format!(
-                "Your computer could not open Asciitect's window: it needs a graphics driver \
-                 with OpenGL 2.0 or later.\n\
-                 \u{2022} Update your graphics card driver.\n\
-                 \u{2022} If you are using Remote Desktop, start Asciitect on the computer itself.\n\n\
-                 Details: {details}"
-            ),
+            title: FileText::CannotStartTitle.to_string(),
+            body: FileText::WindowFailureGraphics {
+                details: details.clone(),
+            }
+            .to_string(),
         }
     } else {
         cannot_open(&details)
@@ -84,16 +74,22 @@ pub fn startup_message_for(error: &eframe::Error, os: OperatingSystem) -> Messag
 
 fn cannot_open(details: &str) -> Message {
     Message {
-        title: CANNOT_START.to_owned(),
-        body: format!("Asciitect could not open its window.\n\nDetails: {details}"),
+        title: FileText::CannotStartTitle.to_string(),
+        body: FileText::CannotOpenWindow {
+            details: details.to_owned(),
+        }
+        .to_string(),
     }
 }
 
 /// For a panic before the app exists: what failed is not known to be the window.
 fn could_not_start(details: &str) -> Message {
     Message {
-        title: CANNOT_START.to_owned(),
-        body: format!("Asciitect could not start.\n\nDetails: {details}"),
+        title: FileText::CannotStartTitle.to_string(),
+        body: FileText::CouldNotStart {
+            details: details.to_owned(),
+        }
+        .to_string(),
     }
 }
 
@@ -106,13 +102,11 @@ pub fn crash_message(payload: &(dyn Any + Send), location: Option<&str>) -> Mess
 /// The window was running and is gone, from a panic or from an error of the event loop.
 fn stopped(details: &str) -> Message {
     Message {
-        title: STOPPED.to_owned(),
-        body: format!(
-            "Asciitect stopped because of an internal error.\n\
-             If your drawing had unsaved changes, Asciitect will offer to recover them the next \
-             time it starts (the last few seconds may be missing).\n\n\
-             Details: {details}"
-        ),
+        title: FileText::StoppedTitle.to_string(),
+        body: FileText::StoppedInternalError {
+            details: details.to_owned(),
+        }
+        .to_string(),
     }
 }
 
@@ -122,9 +116,13 @@ fn panic_details(payload: &(dyn Any + Send), location: Option<&str>) -> String {
         .downcast_ref::<&str>()
         .map(|text| (*text).to_owned())
         .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown error".to_owned());
+        .unwrap_or_else(|| FileText::UnknownError.to_string());
     match location {
-        Some(location) => format!("{text} at {location}"),
+        Some(location) => FileText::PanicAt {
+            text,
+            location: location.to_owned(),
+        }
+        .to_string(),
         None => text,
     }
 }
@@ -228,8 +226,8 @@ pub struct Hooks {
 impl Hooks {
     pub fn from_env() -> Self {
         Self {
-            crash: TestCrash::parse(std::env::var("ASCIITECT_TEST_CRASH").ok().as_deref()),
-            report: std::env::var_os("ASCIITECT_TEST_REPORT").map(PathBuf::from),
+            crash: TestCrash::parse(std::env::var("ASCIITECT_TEST_CRASH").ok().as_deref()), // text-ok
+            report: std::env::var_os("ASCIITECT_TEST_REPORT").map(PathBuf::from), // text-ok
         }
     }
 
@@ -295,7 +293,7 @@ impl Hooks {
 fn write_report(message: &Message, path: &Path) {
     let text = format!("{}\n\n{}", message.title, message.body);
     if let Err(error) = std::fs::write(path, text) {
-        eprintln!("Asciitect: cannot write {}: {error}", path.display());
+        eprintln!("Asciitect: cannot write {}: {error}", path.display()); // text-ok
     }
 }
 
@@ -314,8 +312,8 @@ impl TestCrash {
     /// The value of `ASCIITECT_TEST_CRASH`; anything unknown asks for nothing.
     fn parse(value: Option<&str>) -> Option<Self> {
         match value? {
-            "start" => Some(Self::Start),
-            "frame" => Some(Self::Frame),
+            "start" => Some(Self::Start), // text-ok
+            "frame" => Some(Self::Frame), // text-ok
             _ => None,
         }
     }
