@@ -208,7 +208,7 @@ impl GlyphEditor {
             .clicked()
         {
             match editor.session.duplicate_glyph(id) {
-                Ok(id) => editor.session.brush.glyph = Some(id),
+                Ok(id) => editor.session.use_glyph(Some(id)),
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
@@ -248,7 +248,7 @@ impl GlyphEditor {
                 {
                     match editor.session.add_glyph(self.character.chars().next()) {
                         Ok(id) => {
-                            editor.session.brush.glyph = Some(id);
+                            editor.session.use_glyph(Some(id));
                             close = true;
                         }
                         Err(error) => self.error = Some(error.to_string()),

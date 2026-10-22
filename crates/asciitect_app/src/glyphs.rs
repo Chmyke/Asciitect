@@ -382,7 +382,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
             });
     });
     if let Some(glyph) = chosen {
-        editor.session.brush.glyph = glyph;
+        editor.session.use_glyph(glyph);
     }
 }
 

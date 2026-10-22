@@ -105,6 +105,20 @@ impl Session {
         self.free_bg = fg_free;
     }
 
+    /// Gives the brush its starting colors: the first white of the palette for the glyph (a free
+    /// white when the palette has none, which does not join it) and no background. Like the
+    /// swap, it changes the brush only: it is not an undo step.
+    pub fn reset_brush_colors(&mut self) {
+        let white = Rgb::new(255, 255, 255);
+        match self.doc.palette.find(white) {
+            Some(id) => {
+                self.set_brush_color(Well::Glyph, id);
+            }
+            None => self.free_fg = Some(white),
+        }
+        self.clear_background();
+    }
+
     /// The brush with `glyph`, once the free colors the cells at `points` take have palette
     /// entries. A free color that no cell takes stays pending: the palette cannot lose an entry,
     /// so one that ends up unused must not join it.
@@ -195,7 +209,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Document, Font, GlyphId, Tool};
+    use crate::{Document, Font, GlyphId, Palette, Tool};
 
     const RED: Rgb = Rgb::new(250, 1, 2);
     const TEAL: Rgb = Rgb::new(3, 200, 190);
@@ -393,6 +407,53 @@ mod tests {
         s.swap_brush_colors();
         assert_eq!(s.brush_rgb(Well::Glyph), Some(RED));
         assert_eq!(s.brush_rgb(Well::Background), Some(TEAL));
+    }
+
+    #[test]
+    fn reset_takes_the_first_white_of_the_palette_and_a_transparent_background() {
+        let mut s = session();
+        let white = Rgb::new(255, 255, 255);
+        let first_white = s.doc().palette.find(white).unwrap();
+        let before = colors(&s);
+        s.set_brush_color(Well::Glyph, ColorId(4));
+        s.set_brush_color(Well::Background, ColorId(2));
+        s.reset_brush_colors();
+        assert_eq!(s.brush_entry(Well::Glyph), Some(first_white));
+        assert_eq!(s.brush_rgb(Well::Background), None);
+        assert_eq!(s.brush.bg, None);
+        s.set_free_color(Well::Glyph, RED);
+        s.set_free_color(Well::Background, TEAL);
+        s.reset_brush_colors();
+        assert_eq!(s.brush_entry(Well::Glyph), Some(first_white));
+        assert_eq!(s.brush_rgb(Well::Background), None);
+        assert_eq!(colors(&s), before);
+    }
+
+    #[test]
+    fn reset_without_a_white_in_the_palette_uses_a_free_white() {
+        let mut font = Font::new(1, 1).unwrap();
+        font.insert(GlyphId(35), Some('#'), vec![true]).unwrap();
+        let mut doc = Document::new(6, 4, font).unwrap();
+        doc.palette = Palette::from_colors(vec![RED, TEAL]);
+        let mut s = Session::new(doc);
+        let before = colors(&s);
+        s.set_brush_color(Well::Glyph, ColorId(0));
+        s.set_brush_color(Well::Background, ColorId(1));
+        s.reset_brush_colors();
+        assert_eq!(s.brush_rgb(Well::Glyph), Some(Rgb::new(255, 255, 255)));
+        assert_eq!(s.brush_entry(Well::Glyph), None);
+        assert_eq!(s.brush_rgb(Well::Background), None);
+        assert_eq!(colors(&s), before, "the palette does not grow");
+    }
+
+    #[test]
+    fn reset_is_not_an_undo_step_like_the_swap() {
+        let mut s = session();
+        s.set_brush_color(Well::Background, ColorId(2));
+        let (revision, state) = (s.revision(), s.state_id());
+        s.reset_brush_colors();
+        assert_eq!((s.revision(), s.state_id()), (revision, state));
+        assert!(!s.can_undo());
     }
 
     #[test]

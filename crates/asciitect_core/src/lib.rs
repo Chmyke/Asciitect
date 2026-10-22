@@ -8,6 +8,7 @@ mod color;
 mod dirty;
 mod document;
 mod font;
+mod glyph_category;
 mod grid;
 mod history;
 mod mask;
@@ -28,6 +29,7 @@ pub use document::{
     DocError, Document, DocumentParts, Frame, Layer, NewLayer, Tag, TimelineEdit, layer_name,
 };
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
+pub use glyph_category::{GlyphCategory, categories, category};
 pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use mask::{Channel, Look, Mask};

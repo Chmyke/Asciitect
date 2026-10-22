@@ -2,6 +2,7 @@ mod animation;
 mod colors;
 mod conversion;
 mod fonts;
+mod glyphs;
 mod reference;
 mod resize;
 mod selection;
@@ -286,6 +287,8 @@ pub struct Session {
     /// Colors chosen for the brush that are not in the palette yet.
     free_fg: Option<Rgb>,
     free_bg: Option<Rgb>,
+    /// The glyphs chosen lately, the latest first; see `use_glyph`.
+    recent: Vec<GlyphId>,
     /// The channels the painting tools write; never empty. Not part of the document.
     mask: Mask,
     /// How far the fill reaches. Not part of the document.
@@ -368,6 +371,7 @@ impl Session {
             },
             free_fg: None,
             free_bg: None,
+            recent: Vec::new(),
             mask: Mask::ALL,
             fill: FillMode::default(),
             filled: false,
