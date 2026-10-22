@@ -123,3 +123,27 @@
 ## État
 
 - 2026-10-22 : plan écrit.
+- 2026-10-22 : lot R1 fait sur la branche `reprises-ascii-motion` (commits `785b158` à `8d57cc6`, depuis `731cc28`), pas encore fusionné. `verify.ps1` : ALL CHECKS PASSED, 2 360 tests, banc Edge compris. Le banc a demandé un réglage : le glyphe « / » du panneau n'est plus au même endroit depuis le tri par catégorie, donc le clic du scénario du miroir (`CLICKS` dans `packaging/web-bench/files.mjs`) est passé de (1022, 259) à (1215, 273). Une exécution a vu échouer une fois « Escape closes it » (scénario des raccourcis, F1) puis passer trois fois seul et à la reprise complète : sans doute un aléa de timing, à surveiller.
+- Décisions prises en route (choix · raison · comment annuler) :
+  - Les glyphes récents ne sont pas oubliés par `use_font` (les identifiants sont gardés) : le cas du plan est remplacé par des tests d'annulation et de rétablissement. Rien à annuler.
+  - Le suivi du solo reste dans l'historique, seul point de passage des modifications de calques ; à déplacer dans la session si besoin.
+  - `toggle_solo` garde `Dirty::All` (une fois par clic, la prévisualisation du collage flottant en a besoin) : coût d'un rendu en plus par clic.
+  - L'onglet « Récents » est toujours là, grisé tant qu'aucun glyphe n'a servi : la règle « rien ne bouge » l'emporte sur « Récents si non vide » de la spec. Un onglet grisé de plus au départ.
+  - Le nom du document reste visible à 880 pt, coupé par une pointe de suspension (environ 70 pt au minimum), et sa largeur est prise sur la barre (la forme de case devient un bouton d'icône) : un « * » seul ne dit pas quel fichier est ouvert. Nom un peu plus étroit si on revient en arrière.
+  - `glyph_category.rs:117` porte `// dash-ok` : c'est une donnée de test (U+2014), le contrôle des tirets l'aurait rejetée.
+- Reports (mineurs, non traités) :
+  - Un identifiant de glyphe réutilisé après une annulation peut apparaître dans « Récents » ; les symboles de maths `< = > ^ | ~ ±` ne sont pas testés un à un ; U+00A1 à U+00BF vont en « Ponctuation » (lecture de la spec).
+  - Pas de test de pixels de la ligne de calque atténuée ; le banc Edge a décalé la position de la timeline (+26), vérifié par `verify.ps1`.
+  - Ligne de doc longue dans `colors.rs` (`show()`) ; la boîte de lecture pourrait déborder à 3 lignes dans une autre langue ; le test de teinte du glyphe est lâche.
+  - La grille du Typographe fait environ 64 pt à la fenêtre minimale 880x560 (piste : un menu d'onglets sur une ligne sous une hauteur seuil, avec un test plancher dans `steady.rs`) ; « × » écrit en dur pour fermer ; le bouton glyphe ne referme pas la fenêtre ; `layout.rs:36` dépend du libellé « Glyph # » ; `Listing::len` compte les identifiants sautés.
+  - Boutons +/- de 18x13 pt (petites cibles) ; la taille du canevas est affichée dans la barre du haut et la barre d'état.
+  - Le test de budget `steady` ne passe pas par la transition vers le grisé ; le test de saisie `steady` ne vérifie pas les chiffres tapés ; le commentaire de `bars.rs` sur les 70 pt est devenu approximatif ; la marque pourrait déborder si la place est inférieure à sa largeur (inatteignable).
+  - Pas de test kittest que « Close » reste visible à 880x560 (estimé vers 500/560 pt) ; `HELP_WIDTH` 560 réglée sur l'anglais ; double `.response` ; rien ne vérifie que des lettres tapées ne changent pas d'outil.
+- À regarder à l'œil sur le PC (fenêtre 880x560, puis plus grande) :
+  - La barre du haut : la barre de taille (+ et - , nombres, lecture en pixels) et le nom du document coupé par une pointe de suspension, sans que rien ne bouge au survol.
+  - La fenêtre des glyphes (bouton à côté du pinceau) et ses onglets, dont « Récents » grisé au départ.
+  - La hauteur de la grille du Typographe à la fenêtre minimale (environ 64 pt : assez ?).
+  - Le bloc du pinceau : le glyphe, les deux carrés de couleur, la remise à zéro.
+  - Le solo d'un calque : l'atténuation des autres, et que l'export reste complet.
+  - La fenêtre F1 à la hauteur minimale : le champ de recherche, la liste filtrée, le bouton « Close » encore visible.
+  - La même chose dans Edge (version web).
