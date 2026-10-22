@@ -97,13 +97,13 @@ fn is_exempt_call(path: &str) -> bool {
 }
 
 /// Whether the content of a literal can be read by a person: it has a letter once the escapes
-/// and the `{...}` placeholders of a format string are taken out.
-fn has_words(content: &str) -> bool {
+/// and the `{...}` placeholders of a format string are taken out (a raw string has no escapes).
+fn has_words(content: &str, raw: bool) -> bool {
     let mut chars = content.chars().peekable();
     let mut depth = 0usize;
     while let Some(c) = chars.next() {
         match c {
-            '\\' => {
+            '\\' if !raw => {
                 // An escape: `\n`, `\"`, `\u{2014}`.
                 if chars.next() == Some('u') && chars.peek() == Some(&'{') {
                     for d in chars.by_ref() {
@@ -122,12 +122,18 @@ fn has_words(content: &str) -> bool {
     false
 }
 
+/// Whether a line is a top-level attribute that builds only for tests: `#[cfg(test)]` or
+/// `#[cfg(all(test, ...))]`.
+fn is_test_cfg(line: &str) -> bool {
+    line == "#[cfg(test)]" || (line.starts_with("#[cfg(all(test,") && line.ends_with(")]"))
+}
+
 /// The part of a file that the check reads: everything above a test module at the top level.
 fn production_part(source: &str) -> &str {
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
     let mut offset = 0;
     for (i, line) in lines.iter().enumerate() {
-        if line.trim_end() == "#[cfg(test)]"
+        if is_test_cfg(line.trim_end())
             && lines
                 .get(i + 1)
                 .is_some_and(|next| next.starts_with("mod ") && next.trim_end().ends_with('{'))
@@ -150,14 +156,14 @@ struct Context<'a> {
 
 impl Context<'_> {
     /// Whether a literal starting on `line` holds a text a person reads, here.
-    fn is_visible(&self, line: usize, content: &str) -> bool {
+    fn is_visible(&self, line: usize, content: &str, raw: bool) -> bool {
         self.attribute_depth == 0
             && !self.calls.iter().any(|call| is_exempt_call(call))
             && !self
                 .lines
                 .get(line - 1)
                 .is_some_and(|text| text.contains("text-ok"))
-            && has_words(content)
+            && has_words(content, raw)
     }
 }
 
@@ -234,7 +240,8 @@ fn scan(source: &str) -> Vec<Flag> {
             '\'' => {
                 // A character literal, or a lifetime.
                 if src.get(i + 1) == Some(&'\\') {
-                    i += 2;
+                    // Skip the escaped character (it may be the quote), then up to the closing quote.
+                    i += 3;
                     while i < src.len() && src[i] != '\'' {
                         i += 1;
                     }
@@ -251,7 +258,7 @@ fn scan(source: &str) -> Vec<Flag> {
                 let (content, next, newlines) = read_string(&src, i + 1);
                 line += newlines;
                 i = next;
-                if cx.is_visible(start_line, &content) {
+                if cx.is_visible(start_line, &content, false) {
                     flags.push(Flag {
                         line: start_line,
                         text: content,
@@ -277,7 +284,7 @@ fn scan(source: &str) -> Vec<Flag> {
                             read_raw_string(&src, i + hashes + 1, hashes);
                         line += newlines;
                         i = next;
-                        if cx.is_visible(start_line, &content) {
+                        if cx.is_visible(start_line, &content, true) {
                             flags.push(Flag {
                                 line: start_line,
                                 text: content,
@@ -524,6 +531,25 @@ mod scanner {
     fn stops_at_the_test_module() {
         let source = "ui.label(\"Kept\");\n#[cfg(test)]\nmod tests {\n    fn t() { ui.label(\"Skipped\"); }\n}\n";
         assert_eq!(texts(source), vec!["Kept".to_string()]);
+    }
+
+    #[test]
+    fn stops_at_a_test_module_behind_a_compound_cfg() {
+        let source = "ui.label(\"Kept\");\n#[cfg(all(test, not(target_arch = \"wasm32\")))]\nmod tests {\n    fn t() { ui.label(\"Skipped\"); }\n}\n";
+        assert_eq!(texts(source), vec!["Kept".to_string()]);
+    }
+
+    #[test]
+    fn reads_on_after_an_escaped_quote_character() {
+        let source = "let q = '\\''; ui.label(\"After quote\");\n";
+        assert_eq!(texts(source), vec!["After quote".to_string()]);
+    }
+
+    #[test]
+    fn a_raw_string_keeps_its_backslashes() {
+        assert!(has_words("\\n", true));
+        assert!(!has_words("\\n", false));
+        assert_eq!(texts("ui.label(r\"\\n\");"), vec!["\\n".to_string()]);
     }
 
     #[test]

@@ -19,15 +19,22 @@ pub enum Lang {
     En,
 }
 
+impl Lang {
+    fn from_u8(value: u8) -> Lang {
+        match value {
+            x if x == Lang::En as u8 => Lang::En,
+            _ => Lang::En,
+        }
+    }
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 /// The language texts are shown in. English until `set_lang` says otherwise.
 pub fn lang() -> Lang {
     // Only one language exists; a new one adds its arm here.
-    match CURRENT.load(Ordering::Relaxed) {
-        0 => Lang::En,
-        _ => Lang::En,
-    }
+    // The only language there is; a new one adds its arm above this fallback.
+    Lang::from_u8(CURRENT.load(Ordering::Relaxed))
 }
 
 /// Changes the language of every text shown from now on.
