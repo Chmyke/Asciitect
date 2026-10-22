@@ -235,7 +235,10 @@ struct Painter {
 }
 
 impl Painter {
-    fn new(window: Window, reel: Reel) -> Self {
+    fn new(mut window: Window, reel: Reel) -> Self {
+        // Every glyph, in the order of the font: the sheet is walked by its rows.
+        window.get_by_role_and_label(Role::Tab, "All").click();
+        window.run();
         let font = &window.state().editor.session.doc().font;
         let mut items = HashMap::from([(FontsText::NoGlyph.to_string(), 0)]);
         let mut names = HashMap::from([(None, (FontsText::NoGlyph.to_string(), 0))]);

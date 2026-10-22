@@ -57,6 +57,10 @@ pub struct ColorPanel {
     /// shows that window takes the signal (reads it, then clears it); until it does, this
     /// stays set and changes nothing on screen.
     pub open_glyph_window: bool,
+    /// Where the brush glyph button was last drawn: the character window opens beside it.
+    pub glyph_button: Option<Rect>,
+    /// The character window is open; its button is outlined while it is. Set by the window.
+    pub glyph_window_open: bool,
     /// The color of the picker. Hue, saturation and value rather than RGB, so the hue stays
     /// while the color passes through a grey or a black.
     pub hsv: Hsv,
@@ -384,6 +388,7 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
     let (rect, response) = ui.allocate_exact_size(vec2(GLYPH_BUTTON, GLYPH_BUTTON), Sense::click());
     response
         .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, ToolText::BrushGlyph.show()));
+    panel.glyph_button = Some(rect);
     if ui.is_rect_visible(rect) {
         let session = &editor.session;
         let painter = ui.painter();
@@ -397,7 +402,7 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
             let tint = session.brush_rgb(Well::Glyph).map_or(theme::TEXT, to_color);
             glyphs::paint_glyph(ui, sheet, &session.doc().font, id, rect.shrink(4.0), tint);
         }
-        let outline = if response.hovered() {
+        let outline = if response.hovered() || panel.glyph_window_open {
             theme::BLUE
         } else {
             theme::LINE

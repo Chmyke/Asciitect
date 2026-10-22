@@ -1,0 +1,117 @@
+//! ROLE: The floating character window: the glyph sheet, with its tabs, beside the brush glyph button.
+//! OWNER: The application owns the window's state; the layout shows it.
+//! INVARIANTS: It opens on the request the button raises and stays open after a pick; it closes on
+//! Escape, a press outside it or its close button, and nothing else moves when it opens or closes.
+
+use eframe::egui::{self, Area, Frame, Id, Key, Modifiers, Order, Rect, Sense, Vec2, vec2};
+
+use asciitect_text::{CommonText, FontsText, Phrase};
+
+use crate::colors::ColorPanel;
+use crate::editor::Editor;
+use crate::glyphs::{self, GlyphSheet, GlyphTabs};
+
+/// Width of the sheet inside the window, in points: eight tiles and the lane of the scroll bar.
+const SHEET_WIDTH: f32 = 290.0;
+
+/// Height of the sheet inside the window, tabs included, in points. Kept whatever the tab, so
+/// the window never changes size.
+const SHEET_HEIGHT: f32 = 270.0;
+
+/// Gap between the brush glyph button and the window, in points.
+const GAP: f32 = 6.0;
+
+/// The character window. It has its own tab, apart from the Typographer panel's.
+#[derive(Default)]
+pub struct GlyphWindow {
+    open: bool,
+    tabs: GlyphTabs,
+}
+
+impl GlyphWindow {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The tab the window last showed.
+    pub fn tab(&self) -> Option<glyphs::Tab> {
+        self.tabs.selected()
+    }
+
+    /// Opens the window if the brush glyph button asked, draws it while it is open, and tells the
+    /// color panel whether it is. Returns whether a glyph was double-clicked: the window is then
+    /// closed and the glyph is to be opened in the glyph editor.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        editor: &mut Editor,
+        sheet: &mut GlyphSheet,
+        panel: &mut ColorPanel,
+    ) -> bool {
+        let was_open = self.open;
+        if std::mem::take(&mut panel.open_glyph_window) {
+            self.open = true;
+        }
+        let mut edit = false;
+        if let (true, Some(button)) = (self.open, panel.glyph_button) {
+            edit = self.draw(ctx, editor, sheet, button);
+        }
+        if self.open != was_open {
+            ctx.request_repaint();
+        }
+        panel.glyph_window_open = self.open;
+        edit
+    }
+
+    fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        editor: &mut Editor,
+        sheet: &mut GlyphSheet,
+        button: Rect,
+    ) -> bool {
+        let mut edit = false;
+        let shown = Area::new(Id::new("glyph_window")) // text-ok: the id of a window
+            .order(Order::Foreground)
+            .fixed_pos(button.right_top() + vec2(GAP, 0.0))
+            .constrain(true)
+            .sense(Sense::hover())
+            .show(ctx, |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(SHEET_WIDTH);
+                    ui.horizontal(|ui| {
+                        ui.strong(FontsText::GlyphWindowTitle.show());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let close = ui.small_button("×");
+                            close.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    CommonText::Close.show(),
+                                )
+                            });
+                            if close.on_hover_text(CommonText::Close.show()).clicked() {
+                                self.open = false;
+                            }
+                        });
+                    });
+                    ui.allocate_ui(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT), |ui| {
+                        ui.set_min_size(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT));
+                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs);
+                    });
+                });
+            });
+        let outside = ctx.input(|input| {
+            input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|at| !shown.response.rect.contains(at) && !button.contains(at))
+        });
+        if outside || ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) || edit
+        {
+            self.open = false;
+        }
+        edit
+    }
+}

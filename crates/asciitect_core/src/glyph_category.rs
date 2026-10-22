@@ -114,7 +114,7 @@ mod tests {
             ('$', GlyphCategory::Punctuation),
             ('¡', GlyphCategory::Punctuation),
             ('\u{2000}', GlyphCategory::Punctuation),
-            ('\u{2014}', GlyphCategory::Punctuation),
+            ('\u{2014}', GlyphCategory::Punctuation), // dash-ok
             ('\u{206F}', GlyphCategory::Punctuation),
             ('\u{2603}', GlyphCategory::Other),
             (' ', GlyphCategory::Other),

@@ -20,6 +20,7 @@ pub mod files;
 pub mod fonts;
 pub mod frame;
 pub mod glyph_editor;
+pub mod glyph_window;
 pub mod glyphs;
 pub mod icon;
 pub mod icons;

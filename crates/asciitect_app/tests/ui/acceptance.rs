@@ -74,6 +74,7 @@ fn draw_save_reopen_and_export() {
     right_click(&mut window, &swatch_name(ColorId(1)));
     key(&mut window, Modifiers::NONE, Key::U);
     drag(&mut window, &[(1, 1), (6, 4)]);
+    glyph_tab(&mut window, "Letters");
     press(&mut window, "Glyph A");
     press(&mut window, &swatch_name(ColorId(12)));
     press(&mut window, &ToolText::NoBackground.show());

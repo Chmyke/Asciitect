@@ -1,5 +1,5 @@
 use asciitect_app::editor::Editor;
-use asciitect_app::glyphs::{self, GlyphSheet};
+use asciitect_app::glyphs::{self, GlyphSheet, GlyphTabs};
 use asciitect_core::{Document, Font, GlyphId};
 use asciitect_text::FontsText;
 use eframe::egui::accesskit::Role;
@@ -7,7 +7,7 @@ use eframe::egui::{Event, Modifiers, MouseWheelUnit, Shape, TouchPhase, Vec2, ve
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-type Sheet = Harness<'static, (Editor, GlyphSheet)>;
+type Sheet = Harness<'static, (Editor, GlyphSheet, GlyphTabs)>;
 
 /// The sheet alone at `size`, on a font of `count` glyphs whose ids run down from `count`.
 fn sheet(count: u32, size: Vec2) -> Sheet {
@@ -20,8 +20,10 @@ fn sheet(count: u32, size: Vec2) -> Sheet {
         .with_size(size)
         .with_max_steps(100)
         .build_ui_state(
-            |ui, (editor, sheet): &mut (Editor, GlyphSheet)| glyphs::show(ui, editor, sheet),
-            (editor, GlyphSheet::default()),
+            |ui, (editor, sheet, tabs): &mut (Editor, GlyphSheet, GlyphTabs)| {
+                glyphs::show(ui, editor, sheet, tabs);
+            },
+            (editor, GlyphSheet::default(), GlyphTabs::default()),
         );
     window.run();
     window

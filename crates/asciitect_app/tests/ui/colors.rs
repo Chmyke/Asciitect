@@ -566,6 +566,7 @@ fn a_short_window_scrolls_the_color_column() {
 #[test]
 fn the_glyph_sheet_puts_a_glyph_on_the_brush() {
     let mut window = window();
+    glyph_tab(&mut window, "Letters");
     press(&mut window, "Glyph A");
     click(&mut window, 3, 1);
     assert_eq!(char_at(&window, 3, 1), Some('A'));
@@ -856,11 +857,15 @@ fn the_glyph_button_shows_a_checkerboard_when_the_background_is_transparent() {
 }
 
 #[test]
-fn clicking_the_glyph_button_asks_for_the_glyph_window() {
+fn clicking_the_glyph_button_opens_the_glyph_window_and_takes_the_request() {
     let mut window = window();
-    assert!(!window.state().panels.colors.open_glyph_window);
+    assert!(!window.state().panels.glyph_window.is_open());
     press(&mut window, &ToolText::BrushGlyph.show());
-    assert!(window.state().panels.colors.open_glyph_window);
+    assert!(window.state().panels.glyph_window.is_open());
+    assert!(
+        !window.state().panels.colors.open_glyph_window,
+        "the window cleared the request"
+    );
     assert_eq!(
         window.state().panels.colors.active,
         Well::Glyph,

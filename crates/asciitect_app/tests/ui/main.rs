@@ -16,6 +16,7 @@ mod film;
 mod font_change;
 mod font_library;
 mod gif_export;
+mod glyph_window;
 mod glyphs;
 mod layout;
 mod masks;

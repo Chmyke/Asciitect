@@ -30,7 +30,7 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     }
     let swatch = window.get_by_label(&swatch_name(ColorId(0))).rect();
     let canvas = window.get_by_label("Canvas").rect();
-    let glyph = window.get_by_label("Glyph A").rect();
+    let glyph = window.get_by_label("Glyph #").rect();
     assert!(tools[0].right() <= swatch.left());
     assert!(swatch.right() <= canvas.left());
     assert!(canvas.right() <= glyph.left());

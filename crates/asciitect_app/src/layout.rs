@@ -7,6 +7,7 @@ use eframe::egui::{self, Ui};
 use crate::canvas::{self, Surface};
 use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
+use crate::glyph_window::GlyphWindow;
 use crate::glyphs::{self, GlyphSheet};
 use crate::icons::{self, Icon};
 use crate::resize::ResizePanel;
@@ -58,6 +59,8 @@ pub struct Panels {
     pub surface: Surface,
     pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
+    pub glyph_tabs: glyphs::GlyphTabs,
+    pub glyph_window: GlyphWindow,
     pub resize: ResizePanel,
     pub reference: crate::reference_panel::ReferencePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
@@ -258,7 +261,7 @@ pub fn show(
                 egui::vec2(ui.available_width(), sheet_height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    glyphs::show(ui, editor, &mut panels.glyph_sheet);
+                    glyphs::show(ui, editor, &mut panels.glyph_sheet, &mut panels.glyph_tabs);
                 },
             );
             ui.separator();
@@ -283,6 +286,15 @@ pub fn show(
             canvas_editable && !panels.animation.playback.is_playing(),
         );
     });
+    // A double-click on a glyph of the window opens it in the glyph editor, on its tab.
+    if panels.glyph_window.show(
+        ui.ctx(),
+        editor,
+        &mut panels.glyph_sheet,
+        &mut panels.colors,
+    ) {
+        panels.animation.active_tab = false;
+    }
     asked
 }
 

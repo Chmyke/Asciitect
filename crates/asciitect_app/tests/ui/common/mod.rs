@@ -241,6 +241,13 @@ pub fn copied_texts(window: &mut Window, events: impl IntoIterator<Item = Event>
     copied
 }
 
+/// Shows the tab called `tab` in the glyph sheet of the Typographer panel (the character window
+/// must not be open: it has the same tabs).
+pub fn glyph_tab(window: &mut Window, tab: &str) {
+    window.get_by_label(tab).click();
+    window.run();
+}
+
 /// The one button called `label` that is not greyed, or, for any name but Apply and Cancel, the
 /// only one called so.
 pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {

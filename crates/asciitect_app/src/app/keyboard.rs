@@ -31,6 +31,7 @@ impl App {
         self.editor.session.palette_edit().is_some()
             || self.panels.resize.open
             || self.panels.reference.open
+            || self.panels.glyph_window.is_open()
             || self.editor.handle_drag.is_some()
             || self.editor.axis_drag.is_some()
     }

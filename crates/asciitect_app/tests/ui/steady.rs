@@ -1698,3 +1698,54 @@ fn changing_the_active_square_swapping_and_resetting_the_colors_move_nothing() {
         }
     }
 }
+
+#[test]
+fn opening_the_glyph_window_changing_its_tab_and_hovering_it_move_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label(&ToolText::BrushGlyph.show()).click();
+            window.run();
+        });
+        assert_still(&found);
+        let leftmost = |window: &Window, label: &str| {
+            window
+                .query_all_by_label(label)
+                .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+                .map(|node| node.rect().center())
+                .unwrap()
+        };
+        for tab in ["Digits", "Letters", "All"] {
+            let at = leftmost(&window, tab);
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            send(
+                &mut window,
+                [
+                    Event::PointerMoved(at),
+                    button(at, PointerButton::Primary, true),
+                    button(at, PointerButton::Primary, false),
+                ],
+            );
+            send(&mut window, [Event::PointerGone]);
+            // The glyphs of the tab change with it; every other widget stays.
+            let found = moves_by(&before, &places(&window), |name, was, now| {
+                !name.contains("\"Glyph ") && apart(was, now)
+            });
+            assert_still(&found);
+        }
+        let tile = leftmost(&window, "No glyph");
+        let found = change_moves(&mut window, |window| {
+            send(window, [Event::PointerMoved(tile)]);
+            for _ in 0..30 {
+                window.step();
+            }
+        });
+        assert_still(&found);
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}

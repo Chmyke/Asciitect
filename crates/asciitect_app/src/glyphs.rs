@@ -2,12 +2,15 @@
 //! OWNER: The application owns the sheet and its GPU cache.
 //! INVARIANTS: Only requested pages are rasterized; stale pages expire after one frame.
 
-use asciitect_core::{ColorId, Font, Glyph, GlyphId, Grid, Ink, Palette, Rgb};
+use asciitect_core::{
+    ColorId, Font, Glyph, GlyphCategory, GlyphId, Grid, Ink, Palette, Rgb, categories, category,
+};
 use asciitect_render::render_grid;
 use eframe::egui::{
     self, Color32, CursorIcon, Rect, Sense, StrokeKind, TextureHandle, TextureId, TextureOptions,
     Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2,
 };
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use asciitect_text::FontsText;
@@ -24,6 +27,9 @@ const TILE: u32 = 30;
 
 /// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
+
+/// Height of a tab, in points.
+const TAB_HEIGHT: f32 = 18.0;
 
 /// The name of a glyph button: its character when it has one, else its id.
 pub fn glyph_name(glyph: &Glyph) -> String {
@@ -288,15 +294,167 @@ fn paint_atlas_glyph(
     );
 }
 
-/// The sheet. A click on a glyph puts it on the brush; "No glyph" paints backgrounds only.
-pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
+/// One tab of the glyph sheet: the glyphs used lately, one category of the font, or every glyph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Recent,
+    Category(GlyphCategory),
+    All,
+}
+
+impl Tab {
+    fn name(self) -> String {
+        match self {
+            Self::Recent => FontsText::TabRecent,
+            Self::Category(GlyphCategory::Letters) => FontsText::TabLetters,
+            Self::Category(GlyphCategory::Digits) => FontsText::TabDigits,
+            Self::Category(GlyphCategory::Punctuation) => FontsText::TabPunctuation,
+            Self::Category(GlyphCategory::Math) => FontsText::TabMath,
+            Self::Category(GlyphCategory::Arrows) => FontsText::TabArrows,
+            Self::Category(GlyphCategory::Lines) => FontsText::TabLines,
+            Self::Category(GlyphCategory::Blocks) => FontsText::TabBlocks,
+            Self::Category(GlyphCategory::Geometric) => FontsText::TabGeometric,
+            Self::Category(GlyphCategory::Braille) => FontsText::TabBraille,
+            Self::Category(GlyphCategory::Other) => FontsText::TabOther,
+            Self::Category(GlyphCategory::Mine) => FontsText::TabMine,
+            Self::All => FontsText::TabAll,
+        }
+        .to_string()
+    }
+}
+
+/// The glyphs of a font by category, as `categories` gives them.
+type Categories = Vec<(GlyphCategory, Vec<GlyphId>)>;
+
+/// The tab a sheet shows, kept from one frame to the next. Each place that shows the sheet (the
+/// Typographer panel, the character window) has its own, so each remembers its own tab.
+#[derive(Default)]
+pub struct GlyphTabs {
+    selected: Option<Tab>,
+    /// The categories of the font, kept while the font is the same.
+    sorted: Option<(Font, Categories)>,
+}
+
+impl GlyphTabs {
+    /// The tab last shown; `None` until the sheet was drawn once.
+    pub fn selected(&self) -> Option<Tab> {
+        self.selected
+    }
+
+    fn refresh(&mut self, font: &Font) {
+        if !self
+            .sorted
+            .as_ref()
+            .is_some_and(|(known, _)| known.same_data(font))
+        {
+            self.sorted = Some((font.clone(), categories(font)));
+        }
+    }
+
+    fn groups(&self) -> &[(GlyphCategory, Vec<GlyphId>)] {
+        self.sorted.as_ref().map_or(&[], |(_, groups)| groups)
+    }
+
+    /// The tabs the font offers: Recent when `recent`, the categories it has, then All.
+    fn available(&self, recent: bool) -> Vec<Tab> {
+        let mut tabs = Vec::new();
+        if recent {
+            tabs.push(Tab::Recent);
+        }
+        tabs.extend(self.groups().iter().map(|(kind, _)| Tab::Category(*kind)));
+        tabs.push(Tab::All);
+        tabs
+    }
+
+    /// The tab to show: the one kept if the font still offers it, else the one holding the
+    /// brush glyph, else All. Kept from then on, so that picking a glyph never changes the tab.
+    fn resolve(&mut self, available: &[Tab], font: &Font, brush: Option<GlyphId>) -> Tab {
+        let kept = self.selected.filter(|tab| available.contains(tab));
+        let tab = kept.unwrap_or_else(|| {
+            let home = brush
+                .and_then(|id| font.get(id))
+                .map(|glyph| Tab::Category(category(glyph.ch())));
+            home.filter(|tab| available.contains(tab))
+                .unwrap_or(Tab::All)
+        });
+        self.selected = Some(tab);
+        tab
+    }
+}
+
+/// What a tab shows: every glyph of the font, or some of them by id.
+enum Listing<'a> {
+    All,
+    Ids(Cow<'a, [GlyphId]>),
+}
+
+impl Listing<'_> {
+    fn len(&self, font: &Font) -> usize {
+        match self {
+            Self::All => font.glyphs().len(),
+            Self::Ids(ids) => ids.len(),
+        }
+    }
+
+    /// The position in the font of the `n`th glyph.
+    fn index(&self, font: &Font, n: usize) -> Option<usize> {
+        match self {
+            Self::All => (n < font.glyphs().len()).then_some(n),
+            Self::Ids(ids) => font.glyph_index(*ids.get(n)?),
+        }
+    }
+}
+
+/// The sheet under its tabs. A click on a glyph puts it on the brush; "No glyph" paints
+/// backgrounds only. Returns whether a glyph was double-clicked, which asks for it to be opened
+/// in the glyph editor.
+pub fn show(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    sheet: &mut GlyphSheet,
+    tabs: &mut GlyphTabs,
+) -> bool {
     let font = &editor.session.doc().font;
     sheet.sync(ui.ctx(), font);
     ui.weak(&sheet.heading);
-    let size = TILE as f32;
+    tabs.refresh(font);
+    let recent = editor.session.recent_glyphs();
+    let available = tabs.available(!recent.is_empty());
     let current = editor.session.brush.glyph;
+    let mut tab = tabs.resolve(&available, font, current);
+    ui.horizontal_wrapped(|ui| {
+        // Tight tabs, so that the panel keeps room for its sheet and its editor.
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing = vec2(GAP, GAP);
+        spacing.button_padding = vec2(4.0, 1.0);
+        spacing.interact_size.y = TAB_HEIGHT;
+        for &candidate in &available {
+            let response = ui.selectable_label(candidate == tab, candidate.name());
+            // A tab to assistive technology, so that a tab and a button of the same name (Blocks)
+            // are told apart.
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_role(egui::accesskit::Role::Tab);
+            });
+            if response.clicked() {
+                tab = candidate;
+                tabs.selected = Some(tab);
+            }
+        }
+    });
+    let listing = match tab {
+        Tab::All => Listing::All,
+        Tab::Recent => Listing::Ids(Cow::Owned(recent)),
+        Tab::Category(kind) => Listing::Ids(Cow::Borrowed(
+            tabs.groups()
+                .iter()
+                .find(|(known, _)| *known == kind)
+                .map_or(&[][..], |(_, ids)| ids),
+        )),
+    };
+    let size = TILE as f32;
     // `Some(None)` is a click on "No glyph".
     let mut chosen = None;
+    let mut opened = false;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         // A font rarely fits the sheet: its bar stays drawn, so the glyphs below are never a
@@ -305,7 +463,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
         // The bar takes its own lane: the columns fit beside it.
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
-        let count = font.glyphs().len() + 1;
+        let count = listing.len(font) + 1;
         // The sheet keeps its height when every row fits, so a new glyph never moves the
         // glyph editor below it.
         egui::ScrollArea::vertical()
@@ -336,8 +494,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                                     {
                                         chosen = Some(None);
                                     }
-                                } else {
-                                    let index = item - 1;
+                                } else if let Some(index) = listing.index(font, item - 1) {
                                     let id = font.glyphs()[index].id();
                                     let texture = sheet.glyph_texture(ui.ctx(), font, index);
                                     let fallback;
@@ -371,8 +528,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                                             theme::TEXT,
                                         );
                                     }
-                                    if response.on_hover_text(name).clicked() {
+                                    let response = response.on_hover_text(name);
+                                    if response.clicked() {
                                         chosen = Some(Some(id));
+                                        opened |= response.double_clicked();
                                     }
                                 }
                             });
@@ -384,6 +543,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
     if let Some(glyph) = chosen {
         editor.session.use_glyph(glyph);
     }
+    opened
 }
 
 /// A square button; the selected one gets the accent outline.

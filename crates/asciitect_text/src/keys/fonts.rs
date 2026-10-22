@@ -83,6 +83,22 @@ pub enum FontsText {
         width: u32,
         height: u32,
     },
+    /// The title of the floating character window.
+    GlyphWindowTitle,
+    // Tabs of the glyph sheet and the character window.
+    TabRecent,
+    TabLetters,
+    TabDigits,
+    TabPunctuation,
+    TabMath,
+    TabArrows,
+    TabLines,
+    TabBlocks,
+    TabGeometric,
+    TabBraille,
+    TabOther,
+    TabMine,
+    TabAll,
     // Glyph editor.
     GlyphEditor,
     NewGlyph,

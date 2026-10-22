@@ -45,6 +45,7 @@ fn count_of(window: &Window, ch: char) -> usize {
 /// Draws an A in the top-left cell, selects that cell and copies it: the session now holds a
 /// clipboard of its own.
 fn copy_an_a(window: &mut Window) {
+    glyph_tab(window, "Letters");
     window
         .get_by_role_and_label(Role::Button, "Glyph A")
         .click();
