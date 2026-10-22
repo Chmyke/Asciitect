@@ -5,10 +5,9 @@ use eframe::egui::{
     self, PointerButton, Rect, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use crate::{editor::Editor, theme, widgets};
+use asciitect_text::{CommonText, FontsText};
 
-/// What the New glyph window says of a character it cannot give a glyph.
-const UNUSABLE_CHARACTER: &str = "Use one unassigned, printable character.";
+use crate::{editor::Editor, theme, widgets};
 
 #[derive(Default)]
 pub struct GlyphEditor {
@@ -104,8 +103,8 @@ impl UsageCache {
 impl GlyphEditor {
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
         ui.horizontal(|ui| {
-            ui.strong("Glyph editor");
-            if ui.small_button("New glyph").clicked() {
+            ui.strong(FontsText::GlyphEditor.to_string());
+            if ui.small_button(FontsText::NewGlyph.to_string()).clicked() {
                 editor.session.finish_glyph_stroke();
                 self.character.clear();
                 self.error = None;
@@ -118,7 +117,7 @@ impl GlyphEditor {
             .glyph
             .filter(|id| editor.session.doc().font.contains(*id))
         else {
-            ui.weak("Select a glyph to edit its pixels.");
+            ui.weak(FontsText::SelectGlyph.to_string());
             return;
         };
         let font = editor.session.doc().font.clone();
@@ -127,12 +126,12 @@ impl GlyphEditor {
         ui.horizontal(|ui| {
             let name = glyph.ch().map_or_else(
                 || format!("#{}", id.0),
-                |ch| format!("{ch} · U+{:04X}", ch as u32),
+                |ch| FontsText::GlyphCode { ch }.to_string(),
             );
             ui.label(name);
-            ui.weak(format!("{count} uses"));
+            ui.weak(FontsText::GlyphUses { count }.to_string());
         });
-        ui.weak("Edits update every use in the drawing.");
+        ui.weak(FontsText::EditsUpdate.to_string());
         let (w, h) = (font.cell_w(), font.cell_h());
         let height = (ui.available_height() - 88.0).clamp(64.0, 240.0);
         let step = (ui.available_width() / w as f32)
@@ -141,7 +140,9 @@ impl GlyphEditor {
             .max(1.0);
         let size = vec2(step * w as f32, step * h as f32);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Glyph pixels"));
+        response.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Other, true, FontsText::GlyphPixels.to_string())
+        });
         let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
         let pointer = ui.input(|i| i.pointer.clone());
         if self.stroke.is_some_and(|(active, _)| active != id) {
@@ -200,10 +201,10 @@ impl GlyphEditor {
             ui.painter()
                 .rect_stroke(cell, 0.0, (1.5, theme::BLUE), StrokeKind::Inside);
         }
-        ui.weak("Left: draw · Right: erase");
+        ui.weak(FontsText::DrawErase.to_string());
         if ui
-            .button("Duplicate glyph")
-            .on_hover_text("Create an independent variant; the drawing keeps the original.")
+            .button(FontsText::DuplicateGlyph.to_string())
+            .on_hover_text(FontsText::DuplicateGlyphHint.to_string())
             .clicked()
         {
             match editor.session.duplicate_glyph(id) {
@@ -222,26 +223,27 @@ impl GlyphEditor {
         }
         let mut close = false;
         let response = widgets::steady_modal(ctx, egui::Id::new("new_glyph"), |ui| {
-            ui.heading("New glyph");
-            let label = ui.label("Character (optional)");
+            ui.heading(FontsText::NewGlyph.to_string());
+            let label = ui.label(FontsText::CharacterOptional.to_string());
             ui.text_edit_singleline(&mut self.character)
                 .labelled_by(label.id);
-            ui.weak("Leave empty for a drawing symbol without a keyboard character.");
+            ui.weak(FontsText::LeaveEmpty.to_string());
             let valid = self.character.chars().count() <= 1
                 && self
                     .character
                     .chars()
                     .all(|ch| editor.session.check_new_glyph_char(ch).is_ok());
             // What is wrong with the character, else why the last glyph could not be made.
+            let unusable = FontsText::UnusableCharacter.to_string();
             let message = if valid {
-                self.error.as_deref()
+                self.error.clone()
             } else {
-                Some(UNUSABLE_CHARACTER)
+                Some(unusable.clone())
             };
-            widgets::message_slot(ui, &[UNUSABLE_CHARACTER], message);
+            widgets::message_slot(ui, &[&unusable], message);
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(valid, egui::Button::new("Create glyph"))
+                    .add_enabled(valid, egui::Button::new(FontsText::CreateGlyph.to_string()))
                     .clicked()
                 {
                     match editor.session.add_glyph(self.character.chars().next()) {
@@ -252,7 +254,7 @@ impl GlyphEditor {
                         Err(error) => self.error = Some(error.to_string()),
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(CommonText::Cancel.to_string()).clicked() {
                     close = true;
                 }
             });

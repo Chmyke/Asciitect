@@ -1,11 +1,13 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use asciitect_core::Font;
 use asciitect_io::{
     BuiltinFont, FontFileJob, FontImportJob, ImportOptions, Job, Step, builtin_fonts,
 };
+use asciitect_text::{CommonText, FontsText, Phrase};
 use eframe::egui::{
     self, Align2, CursorIcon, Rect, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType,
     emath::GuiRounding, pos2, vec2,
@@ -87,7 +89,7 @@ impl Default for FontPanel {
             options: ImportOptions::default(),
             message: None,
             #[cfg(not(target_arch = "wasm32"))]
-            name: "My font".into(),
+            name: FontsText::DefaultFontName.to_string(),
             rendered_options: None,
             pending_options: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -102,9 +104,6 @@ impl Default for FontPanel {
         }
     }
 }
-
-/// The first row of the list: the font the drawing has, before any other is tried on it.
-const DOCUMENT_FONT: &str = "Document font";
 
 /// The width of what the panel holds, and its margin and border, in points. The panel lies on the
 /// left edge of the window: its right edge is known before it is first drawn.
@@ -126,7 +125,7 @@ impl FontPanel {
         self.is_open = true;
         self.on_drawing = Some(font.clone());
         self.preview = Some(font);
-        self.label = DOCUMENT_FONT.into();
+        self.label = FontsText::DocumentFont.to_string();
         self.scroll_to_choice = false;
         self.builtins = builtin_fonts();
         self.message = None;
@@ -214,7 +213,7 @@ impl FontPanel {
         let response = modal.show(ctx, |ui| {
             ui.set_width(PANEL_WIDTH);
             ui.set_min_height(ctx.content_rect().height() - 2.0 * (PANEL_MARGIN + PANEL_BORDER));
-            ui.heading("Fonts");
+            ui.heading(FontsText::Fonts.to_string());
             // The list keeps all the height the window gives, whatever it holds: the panel
             // keeps its size, so nothing in it moves when a part of it comes or goes. It has
             // that height from the first frame, not from what the dialog had the frame before.
@@ -237,9 +236,7 @@ impl FontPanel {
                         ui.separator();
                         ui.strong(&self.label);
                         self.preview_controls(ui);
-                        ui.weak(
-                            "Matching characters change throughout the drawing.\nUnmatched glyphs are kept and fitted to the new cell size.",
-                        );
+                        ui.weak(FontsText::MatchingNote.to_string());
                         self.lacking_controls(ui, editor);
                     });
             });
@@ -249,7 +246,7 @@ impl FontPanel {
             ui.horizontal(|ui| {
                 let ready = self.preview.is_some() && !self.busy() && !self.settings_changed();
                 if ui
-                    .add_enabled(ready, egui::Button::new("Apply font"))
+                    .add_enabled(ready, egui::Button::new(FontsText::ApplyFont.to_string()))
                     .clicked()
                 {
                     match editor.session.finish_font_trial() {
@@ -262,7 +259,7 @@ impl FontPanel {
                         }
                     }
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(CommonText::Cancel.to_string()).clicked() {
                     close = true;
                 }
             });
@@ -323,21 +320,15 @@ impl FontPanel {
             (lacking.len(), lacking.values().sum::<usize>())
         });
         if characters == 0 {
-            ui.label(ALL_CHARACTERS);
+            ui.label(FontsText::AllCharactersPresent.to_string());
         } else {
-            let plural =
-                |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
-            ui.label(format!(
-                "This font lacks {} of the drawing ({}).",
-                plural(characters, "character"),
-                plural(cells, "cell")
-            ));
+            ui.label(FontsText::LacksCharacters { characters, cells }.to_string());
         }
         let mut replace = editor.session.replaces_lacking();
         if ui
             .add_enabled(
                 characters > 0,
-                egui::Checkbox::new(&mut replace, REPLACE_LACKING),
+                egui::Checkbox::new(&mut replace, FontsText::ReplaceLacking.to_string()),
             )
             .changed()
             && let Err(error) = editor.session.set_replace_lacking(replace)
@@ -347,8 +338,9 @@ impl FontPanel {
     }
 
     /// The rows of the list, in order: the drawing's own font, then the library.
-    fn row_names(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(DOCUMENT_FONT).chain(self.builtins.iter().map(|entry| entry.name))
+    fn row_names(&self) -> impl Iterator<Item = Cow<'static, str>> {
+        std::iter::once(FontsText::DocumentFont.show())
+            .chain(self.builtins.iter().map(|entry| Cow::Borrowed(entry.name)))
     }
 
     /// Down and up arrows pick the next and the previous row, unless a field takes the keys.
@@ -378,11 +370,17 @@ impl FontPanel {
     /// Previews the row at `index` of `row_names`.
     fn choose(&mut self, index: usize, editor: &Editor) {
         let (font, label) = match index.checked_sub(1) {
-            None => (editor.session.drawing_font().clone(), DOCUMENT_FONT),
-            Some(index) => (self.builtins[index].font.clone(), self.builtins[index].name),
+            None => (
+                editor.session.drawing_font().clone(),
+                FontsText::DocumentFont.show(),
+            ),
+            Some(index) => (
+                self.builtins[index].font.clone(),
+                Cow::Borrowed(self.builtins[index].name),
+            ),
         };
         self.preview = Some(font);
-        self.label = label.into();
+        self.label = label.into_owned();
         self.message = None;
         self.bytes = None;
         self.job = None;
@@ -391,7 +389,7 @@ impl FontPanel {
 
     /// The drawing's own font, then the fonts of the library, a row each; clicking one shows it.
     fn library_list(&mut self, ui: &mut Ui, editor: &Editor) {
-        ui.label("Built-in library");
+        ui.label(FontsText::BuiltInLibrary.to_string());
         let mut chosen = None;
         let scroll = std::mem::take(&mut self.scroll_to_choice);
         egui::Frame::group(ui.style())
@@ -400,15 +398,17 @@ impl FontPanel {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let own = editor.session.drawing_font();
-                let rows = std::iter::once((DOCUMENT_FONT, own, None)).chain(
+                let rows = std::iter::once((FontsText::DocumentFont.show(), own, None)).chain(
                     self.builtins
                         .iter()
                         .zip(&mut self.names)
-                        .map(|(entry, sheet)| (entry.name, &entry.font, Some(sheet))),
+                        .map(|(entry, sheet)| {
+                            (Cow::Borrowed(entry.name), &entry.font, Some(sheet))
+                        }),
                 );
                 for (index, (name, font, sheet)) in rows.enumerate() {
                     let selected = self.label == name;
-                    let response = library_row(ui, name, font, sheet, selected);
+                    let response = library_row(ui, &name, font, sheet, selected);
                     if selected && scroll {
                         response.scroll_to_me(None);
                     }
@@ -442,7 +442,12 @@ impl FontPanel {
         match FontImportJob::new(bytes, self.options) {
             Ok(job) => match Runner::start(job, self.pilot) {
                 Ok(runner) => self.job = Some(runner),
-                Err(error) => self.error(format!("Could not start font conversion: {error}")),
+                Err(error) => self.error(
+                    FontsText::CouldNotStartConversion {
+                        error: error.to_string(),
+                    }
+                    .to_string(),
+                ),
             },
             Err(error) => self.error(error.to_string()),
         }
@@ -466,7 +471,7 @@ impl FontPanel {
                 }
                 Poll::Lost => {
                     self.reading = None;
-                    self.error("The font file could not be read to the end.".into());
+                    self.error(FontsText::FontFileUnreadable.to_string());
                 }
             }
         }
@@ -489,7 +494,7 @@ impl FontPanel {
             Poll::Lost => {
                 self.job = None;
                 self.preview = None;
-                self.error("Font conversion could not finish.".into());
+                self.error(FontsText::ConversionUnfinished.to_string());
             }
         }
     }
@@ -498,13 +503,16 @@ impl FontPanel {
     fn import_controls(&mut self, ui: &mut Ui) {
         if self.bytes.is_some() {
             widgets::row(ui, |ui| {
-                let widest_cell = format!("{} px", asciitect_core::MAX_CELL_SIZE);
-                ui.label("Cell");
+                let widest_cell = FontsText::Pixels {
+                    value: asciitect_core::MAX_CELL_SIZE,
+                }
+                .to_string();
+                ui.label(FontsText::Cell.to_string());
                 widgets::steady_value(
                     ui,
                     egui::DragValue::new(&mut self.options.cell_w)
                         .range(1..=asciitect_core::MAX_CELL_SIZE)
-                        .suffix(" px"),
+                        .suffix(FontsText::PixelsSuffix.to_string()),
                     &widest_cell,
                 );
                 ui.label("×");
@@ -512,33 +520,43 @@ impl FontPanel {
                     ui,
                     egui::DragValue::new(&mut self.options.cell_h)
                         .range(1..=asciitect_core::MAX_CELL_SIZE)
-                        .suffix(" px"),
+                        .suffix(FontsText::PixelsSuffix.to_string()),
                     &widest_cell,
                 );
-                ui.label("Type size");
+                ui.label(FontsText::TypeSize.to_string());
                 // A typed size may show two decimals.
                 widgets::steady_value(
                     ui,
                     egui::DragValue::new(&mut self.options.pixel_height)
                         .range(1.0..=asciitect_io::MAX_PIXEL_HEIGHT)
-                        .suffix(" px"),
-                    &format!("{:.2} px", asciitect_io::MAX_PIXEL_HEIGHT),
+                        .suffix(FontsText::PixelsSuffix.to_string()),
+                    &FontsText::TypeSizePixels {
+                        value: asciitect_io::MAX_PIXEL_HEIGHT,
+                    }
+                    .to_string(),
                 );
             });
-            ui.add(egui::Slider::new(&mut self.options.threshold, 1..=255).text("Ink threshold"));
+            ui.add(
+                egui::Slider::new(&mut self.options.threshold, 1..=255)
+                    .text(FontsText::InkThreshold.to_string()),
+            );
             if ui
-                .add_enabled(!self.busy(), egui::Button::new("Update preview"))
+                .add_enabled(
+                    !self.busy(),
+                    egui::Button::new(FontsText::UpdatePreview.to_string()),
+                )
                 .clicked()
             {
                 self.start_import();
             }
             let changed = !self.busy() && self.settings_changed();
+            let hint = FontsText::UpdatePreviewHint.to_string();
             widgets::message_slot(
                 ui,
-                &[UPDATE_THE_PREVIEW],
-                changed.then(|| egui::RichText::new(UPDATE_THE_PREVIEW).weak()),
+                &[&hint],
+                changed.then(|| egui::RichText::new(hint.clone()).weak()),
             );
-            ui.weak("All supported printable characters are imported. Pixels outside the cell are clipped.");
+            ui.weak(FontsText::ImportNote.to_string());
         }
     }
 
@@ -547,9 +565,9 @@ impl FontPanel {
     /// conversion that starts or ends moves nothing under them.
     fn preview_controls(&mut self, ui: &mut Ui) {
         let working = if self.job.is_some() {
-            Some("Converting font…")
+            Some(FontsText::ConvertingFont)
         } else if self.reading.is_some() {
-            Some("Reading font…")
+            Some(FontsText::ReadingFont)
         } else {
             None
         };
@@ -559,14 +577,16 @@ impl FontPanel {
             ui.horizontal(|ui| {
                 if let Some(working) = working {
                     ui.spinner();
-                    ui.label(working);
+                    ui.label(working.to_string());
                 } else if let Some(font) = font {
-                    ui.weak(format!(
-                        "{} glyphs · {} × {} pixels",
-                        font.glyphs().len(),
-                        font.cell_w(),
-                        font.cell_h()
-                    ));
+                    ui.weak(
+                        FontsText::PreviewSummary {
+                            glyphs: font.glyphs().len(),
+                            width: font.cell_w(),
+                            height: font.cell_h(),
+                        }
+                        .to_string(),
+                    );
                 }
             });
         });
@@ -625,8 +645,12 @@ impl FontPanel {
                     self.label = label;
                 }
                 Step::Pending { .. } => {
-                    let runner = Runner::start(job, self.pilot)
-                        .map_err(|error| format!("Could not start reading the font: {error}"))?;
+                    let runner = Runner::start(job, self.pilot).map_err(|error| {
+                        FontsText::CouldNotStartReading {
+                            error: error.to_string(),
+                        }
+                        .to_string()
+                    })?;
                     self.reading = Some((runner, label));
                 }
             }
@@ -644,18 +668,21 @@ impl FontPanel {
         self.library_controls(ui);
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!self.busy(), egui::Button::new("Open font…"))
+                .add_enabled(
+                    !self.busy(),
+                    egui::Button::new(FontsText::OpenFont.to_string()),
+                )
                 .clicked()
             {
                 *request = Some(Request::Open);
             }
-            ui.weak(".asciifont, .ttf, .otf");
+            ui.weak(".asciifont, .ttf, .otf"); // text-ok: file extensions, spelled alike in every language
         });
     }
 
     /// The only way out of a page for the document's font: a download.
     fn export_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
-        if ui.button("Export .asciifont…").clicked() {
+        if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
             *request = Some(Request::Export);
         }
     }
@@ -669,16 +696,6 @@ const AROUND_THE_LIST: f32 = 160.0;
 /// The lines kept for the message of the font panel, an error most of the time.
 const MESSAGE_LINES: usize = 2;
 
-/// What the panel says when the font shown has every character of the drawing.
-const ALL_CHARACTERS: &str = "Every character of the drawing is in this font.";
-
-/// The choice to show, then keep, the closest characters of the font shown in place of those it
-/// lacks.
-const REPLACE_LACKING: &str = "Replace them with the closest characters";
-
-/// What the panel says when the settings of a conversion are not those of its preview.
-const UPDATE_THE_PREVIEW: &str = "Update the preview to apply these settings.";
-
 /// The size of a font's cell, in its pixels.
 fn cell_of(font: &Font) -> (u32, u32) {
     (font.cell_w(), font.cell_h())
@@ -687,10 +704,10 @@ fn cell_of(font: &Font) -> (u32, u32) {
 /// What the preview writes: letters, digits and signs, then what a font for drawing may lack:
 /// frames of every kind, blocks, shades, quarters, a few accents.
 const SAMPLE: [&str; 4] = [
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-    "abcdefghijklmnopqrstuvwxyz",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", // text-ok: a specimen of characters, not a sentence
+    "abcdefghijklmnopqrstuvwxyz", // text-ok
     "0123456789 !?@#$%&+-=()[]",
-    "┌─┐╔═╗╭━╮░▒▓█▀▄▌▐▖▗▘▝ éàçü",
+    "┌─┐╔═╗╭━╮░▒▓█▀▄▌▐▖▗▘▝ éàçü", // text-ok
 ];
 
 /// The place of one character of the preview, in points.
@@ -844,12 +861,12 @@ fn library_row(
         ui.painter().text(
             pos2(rect.right() - 2.0 * ROW_PADDING, rect.center().y),
             Align2::RIGHT_CENTER,
-            format!(
-                "{} × {} · {} glyphs",
-                font.cell_w(),
-                font.cell_h(),
-                font.glyphs().len()
-            ),
+            FontsText::LibraryRowSummary {
+                width: font.cell_w(),
+                height: font.cell_h(),
+                glyphs: font.glyphs().len(),
+            }
+            .to_string(),
             TextStyle::Body.resolve(ui.style()),
             crate::theme::DIM,
         );
@@ -863,7 +880,7 @@ impl FontPanel {
     /// while it is empty or short: the first font kept moves nothing.
     fn library_controls(&mut self, ui: &mut Ui) {
         if !self.browser && self.library_dir.is_some() {
-            ui.label("Your fonts");
+            ui.label(FontsText::YourFonts.to_string());
             let mut chosen = None;
             let height = 90.0;
             widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
@@ -873,7 +890,7 @@ impl FontPanel {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         if self.library.is_empty() {
-                            ui.weak("None yet.");
+                            ui.weak(FontsText::NoneYet.to_string());
                         }
                         for (name, path) in &self.library {
                             if ui.selectable_label(self.label == *name, name).clicked() {
@@ -893,19 +910,19 @@ impl FontPanel {
     /// The ways to keep the document's font, always open: opening them would push down all
     /// that follows. The library is one of them only where the window was given a folder for it.
     fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
-        ui.label("Save document font");
+        ui.label(FontsText::SaveDocumentFont.to_string());
         let has_library = self.library_dir.is_some();
         if has_library {
             ui.horizontal(|ui| {
-                ui.label("Name");
+                ui.label(FontsText::Name.to_string());
                 ui.text_edit_singleline(&mut self.name);
             });
         }
         ui.horizontal(|ui| {
-            if has_library && ui.button("Add to library").clicked() {
+            if has_library && ui.button(FontsText::AddToLibrary.to_string()).clicked() {
                 self.add_to_library(editor);
             }
-            if ui.button("Export .asciifont…").clicked() {
+            if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
                 *request = Some(Request::Export);
             }
         });
@@ -955,7 +972,12 @@ impl FontPanel {
                         self.library.push((name, path));
                     }
                 }
-                Err(error) => self.error(format!("Could not read the font library: {error}")),
+                Err(error) => self.error(
+                    FontsText::CouldNotReadLibrary {
+                        error: error.to_string(),
+                    }
+                    .to_string(),
+                ),
             }
         }
         self.library.sort_by(|a, b| a.0.cmp(&b.0));
@@ -993,7 +1015,7 @@ pub(crate) fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Ve
 /// (`App::with_font_library`); `None` where the system names no folder for the program's files.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_library_dir() -> Option<std::path::PathBuf> {
-    crate::recovery::data_dir(|key| std::env::var(key).ok()).map(|dir| dir.join("fonts"))
+    crate::recovery::data_dir(|key| std::env::var(key).ok()).map(|dir| dir.join("fonts")) // text-ok: a folder name
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1005,9 +1027,7 @@ fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(
             .chars()
             .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_'))
     {
-        return Err(
-            "Use a short font name with letters, numbers, spaces, dashes or underscores.".into(),
-        );
+        return Err(FontsText::BadFontName.to_string());
     }
     // The font file is named after the font, and a file can travel to Windows.
     if crate::exchange::reserved_on_windows(name) {
@@ -1018,9 +1038,9 @@ fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(
     // Keep earlier variants. Reserving the name also handles simultaneous windows.
     for index in 1..=10000 {
         let filename = if index == 1 {
-            format!("{name}.asciifont")
+            format!("{name}.asciifont") // text-ok: a file name
         } else {
-            format!("{name} {index}.asciifont")
+            format!("{name} {index}.asciifont") // text-ok: a file name
         };
         let path = dir.join(filename);
         match std::fs::OpenOptions::new()
@@ -1040,7 +1060,7 @@ fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(
             Err(error) => return Err(error.to_string()),
         }
     }
-    Err("Choose a different name for this font.".into())
+    Err(FontsText::ChooseDifferentName.to_string())
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1888,10 +1908,14 @@ mod tests {
     fn the_panel_says_how_many_characters_of_the_drawing_the_font_lacks() {
         use egui_kittest::kittest::Queryable;
         let mut harness = panel_on_a_corner();
-        harness.get_by_label(ALL_CHARACTERS);
+        harness.get_by_label(&FontsText::AllCharactersPresent.to_string());
         click(&mut harness, "VGA 8×16");
         harness.get_by_label("This font lacks 1 character of the drawing (1 cell).");
-        assert!(harness.query_by_label(ALL_CHARACTERS).is_none());
+        assert!(
+            harness
+                .query_by_label(&FontsText::AllCharactersPresent.to_string())
+                .is_none()
+        );
     }
 
     #[test]
@@ -1904,9 +1928,13 @@ mod tests {
         click(&mut harness, "VGA 8×16");
         {
             use egui_kittest::kittest::Queryable;
-            harness.get_by_label(REPLACE_LACKING).scroll_to_me();
+            harness
+                .get_by_label(&FontsText::ReplaceLacking.to_string())
+                .scroll_to_me();
             harness.run();
-            harness.get_by_label(REPLACE_LACKING).click();
+            harness
+                .get_by_label(&FontsText::ReplaceLacking.to_string())
+                .click();
             harness.run();
         }
         assert!(harness.state().1.session.replaces_lacking());

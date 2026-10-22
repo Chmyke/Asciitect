@@ -1,6 +1,7 @@
 use asciitect_app::editor::Editor;
 use asciitect_app::glyphs::{self, GlyphSheet};
 use asciitect_core::{Document, Font, GlyphId};
+use asciitect_text::FontsText;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, MouseWheelUnit, Shape, TouchPhase, Vec2, vec2};
 use egui_kittest::Harness;
@@ -78,7 +79,7 @@ fn a_sheet_too_long_to_fit_shows_its_scroll_bar_without_being_hovered() {
 #[test]
 fn the_scroll_bar_costs_the_glyph_panel_no_column() {
     let window = crate::common::window();
-    let first = window.get_by_label(glyphs::NO_GLYPH).rect();
+    let first = window.get_by_label(&FontsText::NoGlyph.to_string()).rect();
     let row = window
         .query_all_by_label_contains("Glyph ")
         .filter(|tile| (tile.rect().top() - first.top()).abs() < 0.5)

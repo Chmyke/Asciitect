@@ -14,12 +14,13 @@ use std::collections::HashMap;
 
 use super::*;
 use asciitect_app::colors::{NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH};
-use asciitect_app::glyphs::{NO_GLYPH, glyph_name};
+use asciitect_app::glyphs::glyph_name;
 use asciitect_app::layout::TimelineHeight;
 use asciitect_core::{
     Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Mirror, Tool,
     Well,
 };
+use asciitect_text::FontsText;
 use eframe::egui::{Modifiers, MouseWheelUnit, Rect, TouchPhase};
 use egui_kittest::kittest::NodeT;
 
@@ -237,8 +238,8 @@ struct Painter {
 impl Painter {
     fn new(window: Window, reel: Reel) -> Self {
         let font = &window.state().editor.session.doc().font;
-        let mut items = HashMap::from([(NO_GLYPH.to_owned(), 0)]);
-        let mut names = HashMap::from([(None, (NO_GLYPH.to_owned(), 0))]);
+        let mut items = HashMap::from([(FontsText::NoGlyph.to_string(), 0)]);
+        let mut names = HashMap::from([(None, (FontsText::NoGlyph.to_string(), 0))]);
         for (i, glyph) in font.glyphs().iter().enumerate() {
             items.insert(glyph_name(glyph), i + 1);
             names.insert(Some(glyph.id()), (glyph_name(glyph), i + 1));

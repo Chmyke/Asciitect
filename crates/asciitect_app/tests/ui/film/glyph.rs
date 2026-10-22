@@ -7,9 +7,9 @@
 //! glyph redrawn, no cell touched.
 
 use super::*;
-use asciitect_app::glyphs::NO_GLYPH;
 use asciitect_app::layout::TimelineHeight;
 use asciitect_core::{Document, GlyphId};
+use asciitect_text::FontsText;
 use eframe::egui::Vec2;
 
 const BEFORE: &str = "../../packaging/site/art/walls-before.asciitect";
@@ -113,7 +113,7 @@ pub(super) fn glyph_clip(limit: usize) -> Reel {
         "the whole dungeon is in sight"
     );
     // Not filmed: no brush glyph, so the glyph editor asks for one and picking `#` shows.
-    window.get_by_label(NO_GLYPH).click();
+    window.get_by_label(&FontsText::NoGlyph.to_string()).click();
     window.run();
     assert_eq!(window.state().editor.session.brush.glyph, None);
 

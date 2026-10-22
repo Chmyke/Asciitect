@@ -10,6 +10,8 @@ use eframe::egui::{
 };
 use std::collections::BTreeMap;
 
+use asciitect_text::FontsText;
+
 use crate::editor::Editor;
 use crate::theme;
 
@@ -23,12 +25,12 @@ const TILE: u32 = 30;
 /// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
 
-/// Name of the button that clears the brush glyph.
-pub const NO_GLYPH: &str = "No glyph";
-
 /// The name of a glyph button: its character when it has one, else its id.
 pub fn glyph_name(glyph: &Glyph) -> String {
-    format!("Glyph {}", glyph_label(glyph))
+    FontsText::GlyphName {
+        label: glyph_label(glyph),
+    }
+    .to_string()
 }
 
 /// The short text standing for a glyph: its character, else `#` and its id.
@@ -167,12 +169,12 @@ impl GlyphSheet {
                     .as_ref()
                     .is_none_or(|cached| cached.glyphs().len() != font.glyphs().len())
             {
-                self.heading = format!(
-                    "Glyphs · {} · {}×{}",
-                    font.glyphs().len(),
-                    font.cell_w(),
-                    font.cell_h()
-                );
+                self.heading = FontsText::GlyphsHeading {
+                    count: font.glyphs().len(),
+                    width: font.cell_w(),
+                    height: font.cell_h(),
+                }
+                .to_string();
             }
             self.font = Some(font.clone());
         }
@@ -198,7 +200,7 @@ impl GlyphSheet {
             let image = atlas(font, layout, number)?;
             let size = [image.width as usize, image.height as usize];
             let image = egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba);
-            page.texture = Some(ctx.load_texture("glyphs", image, TextureOptions::NEAREST));
+            page.texture = Some(ctx.load_texture("glyphs", image, TextureOptions::NEAREST)); // text-ok: a texture name
         }
         Some((page.texture.as_ref()?.id(), layout.uv(index)))
     }
@@ -315,8 +317,12 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                         for item in row * columns..((row + 1) * columns).min(count) {
                             ui.push_id(item, |ui| {
                                 if item == 0 {
-                                    let (rect, response) =
-                                        tile(ui, NO_GLYPH, current.is_none(), size);
+                                    let (rect, response) = tile(
+                                        ui,
+                                        &FontsText::NoGlyph.to_string(),
+                                        current.is_none(),
+                                        size,
+                                    );
                                     ui.painter().line_segment(
                                         [
                                             rect.shrink(7.0).left_bottom(),
@@ -325,7 +331,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, sheet: &mut GlyphSheet) {
                                         (1.5, theme::DIM),
                                     );
                                     if response
-                                        .on_hover_text("No glyph: paint backgrounds only")
+                                        .on_hover_text(FontsText::NoGlyphHint.to_string())
                                         .clicked()
                                     {
                                         chosen = Some(None);

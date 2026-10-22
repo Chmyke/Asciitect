@@ -3,6 +3,8 @@
 
 mod common;
 mod errors;
+mod fonts;
 
 pub(crate) use common::common;
 pub(crate) use errors::errors;
+pub(crate) use fonts::fonts;

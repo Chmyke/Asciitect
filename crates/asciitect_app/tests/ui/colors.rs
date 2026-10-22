@@ -5,11 +5,11 @@ use asciitect_app::colors::{
     WELL_BACKGROUND, WELL_GLYPH, swatch_name,
 };
 use asciitect_app::editor::Editor;
-use asciitect_app::glyphs::NO_GLYPH;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::{HUE_STRIP, Hsv, SQUARE_HEIGHT, STRIP_HEIGHT, SV_SQUARE};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, Rgb, Tool, Well};
+use asciitect_text::FontsText;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -194,7 +194,7 @@ fn a_long_palette_scrolls_and_keeps_the_wells_in_view() {
 #[test]
 fn a_brush_without_a_glyph_still_shows_its_preview() {
     let mut window = window();
-    press(&mut window, NO_GLYPH);
+    press(&mut window, &FontsText::NoGlyph.to_string());
     right_click(&mut window, &swatch_name(ColorId(2)));
     assert!(window.query_by_label(BRUSH_PREVIEW).is_some());
 }
@@ -554,7 +554,7 @@ fn the_glyph_sheet_puts_a_glyph_on_the_brush() {
     press(&mut window, "Glyph A");
     click(&mut window, 3, 1);
     assert_eq!(char_at(&window, 3, 1), Some('A'));
-    press(&mut window, NO_GLYPH);
+    press(&mut window, &FontsText::NoGlyph.to_string());
     right_click(&mut window, &swatch_name(ColorId(2)));
     click(&mut window, 4, 1);
     let cell = window
