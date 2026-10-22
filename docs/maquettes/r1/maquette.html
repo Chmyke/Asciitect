@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232c;--line:#283039;--text:#e6edf3;--dim:#8b98a5;--blue:#58a6ff;--amber:#d29922}
+body{margin:0;background:#06080b;color:var(--text);font:13px "Segoe UI",sans-serif;width:1600px}
+h1{font-size:22px;margin:18px 24px 4px}.sub{color:var(--dim);margin:0 24px 18px}
+.grid{display:grid;grid-template-columns:560px 1fr;gap:22px;padding:0 24px 24px}
+.box{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:18px 14px 14px;position:relative}
+.tag{position:absolute;top:-11px;left:12px;background:var(--amber);color:#000;font-weight:700;border-radius:10px;padding:1px 9px;font-size:12px}
+.lbl{color:var(--dim);font-size:12px;margin:2px 0 8px}
+.note{color:var(--dim);font-size:12.5px;margin-top:10px;line-height:1.5}
+.row{display:flex;align-items:center;gap:14px}
+.glyphbtn{width:64px;height:64px;background:#7a1f2b;border:2px solid var(--blue);border-radius:6px;display:flex;align-items:center;justify-content:center;font:900 46px/1 Consolas,monospace;color:#ffd166}
+.sw{position:relative;width:64px;height:64px}
+.sw .bgc{position:absolute;right:0;bottom:0;width:40px;height:40px;background:#7a1f2b;border:2px solid var(--line);border-radius:4px}
+.sw .fgc{position:absolute;left:0;top:0;width:40px;height:40px;background:#ffd166;border:2px solid var(--blue);border-radius:4px}
+.ic{width:26px;height:26px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;justify-content:center;background:var(--card)}
+.hex{font:12px Consolas;color:var(--dim)}
+.pop{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;width:470px;box-shadow:0 8px 24px #000a}
+.tabs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}.tabs span{background:var(--card2);border:1px solid var(--line);border-radius:5px;padding:3px 8px;font-size:12px}
+.tabs span.on{border-color:var(--blue);color:var(--blue)}
+.tiles{display:grid;grid-template-columns:repeat(12,34px);gap:3px}.tiles div{height:34px;background:var(--card2);display:flex;align-items:center;justify-content:center;font:700 20px Consolas}
+.tiles div.on{outline:2px solid var(--blue)}
+.bar{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 10px;display:flex;align-items:center;gap:8px}
+.num{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 10px;font:13px Consolas}
+.pm{display:flex;flex-direction:column;gap:2px}.pm span{width:20px;height:15px;border:1px solid var(--line);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:12px;background:var(--card2)}
+.layer{display:flex;align-items:center;gap:12px;background:var(--card2);padding:7px 10px;border-radius:5px;margin-bottom:4px}
+.s{width:22px;height:22px;border:1px solid var(--line);border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px}.s.on{background:var(--amber);color:#000;border-color:var(--amber)}
+.dimmed{opacity:.4}
+.search{background:var(--bg);border:1px solid var(--blue);border-radius:5px;padding:6px 10px;margin-bottom:8px}
+table{border-collapse:collapse;width:100%}td{padding:4px 6px;border-bottom:1px solid var(--line)}td.k{font:12px Consolas;color:var(--blue);text-align:right}
+mark{background:#d2992255;color:var(--text)}
+</style></head><body>
+<h1>Lot R1 : maquette (rien n'est codé)</h1><div class="sub">Couleurs d'Asciitect. Les pastilles orange numérotent les cinq parties.</div>
+<div class="grid">
+ <div class="box"><span class="tag">1 · Pinceau : caractère + couleurs</span>
+  <div class="lbl">Remplace l'aperçu du pinceau et les deux lignes « Glyph » / « Background ».</div>
+  <div class="row">
+   <div><div class="lbl">Caractère</div><div class="glyphbtn">#</div></div>
+   <div><div class="lbl">Couleurs</div><div class="row"><div class="sw"><div class="bgc"></div><div class="fgc"></div></div>
+    <div style="display:flex;flex-direction:column;gap:6px"><div class="ic">⇄</div><div class="ic">↺</div></div></div></div>
+  </div>
+  <div style="margin-top:10px" class="hex">Glyphe #FFD166 · Fond #7A1F2B</div>
+  <div class="note">• Le bouton du caractère montre le vrai glyphe de la police, dans la vraie couleur, sur le vrai fond : c'est l'aperçu du pinceau.<br>
+  • Clic sur le carré avant : on règle la couleur du glyphe ; sur le carré arrière : celle du fond (le sélecteur dessous suit). ⇄ échange (touche X), ↺ remet blanc sur fond transparent.<br>
+  • Fond transparent : carré arrière hachuré, comme aujourd'hui.</div>
+ </div>
+ <div class="box"><span class="tag">2 · Fenêtre des caractères (clic sur le bouton)</span>
+  <div class="pop">
+   <div class="tabs"><span>Récents</span><span class="on">Lettres</span><span>Chiffres</span><span>Ponctuation</span><span>Maths</span><span>Flèches</span><span>Traits</span><span>Blocs</span><span>Géométrie</span><span>Braille</span><span>Les miens</span><span>Tout</span></div>
+   <div class="tiles">
+    <div>A</div><div>B</div><div>C</div><div>D</div><div>E</div><div>F</div><div>G</div><div>H</div><div>I</div><div>J</div><div>K</div><div>L</div>
+    <div>M</div><div>N</div><div>O</div><div>P</div><div>Q</div><div>R</div><div>S</div><div>T</div><div>U</div><div>V</div><div>W</div><div>X</div>
+    <div>Y</div><div>Z</div><div>a</div><div>b</div><div class="on">c</div><div>d</div><div>e</div><div>f</div><div>g</div><div>h</div><div>i</div><div>j</div>
+   </div>
+   <div class="note">Catégories calculées sur la police du document : une catégorie vide n'apparaît pas, aucun glyphe absent. « Les miens » = glyphes créés sans caractère. Clic = au pinceau ; double-clic = ouvre le glyphe dans l'éditeur de glyphes. Les mêmes onglets s'ajoutent à la grille du panneau Typographer.</div>
+  </div>
+ </div>
+ <div class="box"><span class="tag">3 · Taille du canevas</span>
+  <div class="bar"><span style="color:var(--dim)">Canvas</span><div class="pm"><span>+</span><span>−</span></div><span class="num">80</span><span style="color:var(--dim)">×</span><span class="num">25</span><div class="pm"><span>+</span><span>−</span></div><span style="color:var(--dim)">cells</span><span style="margin-left:6px;color:var(--dim)">· 640 × 400 px</span></div>
+  <div class="note">• + et − ajoutent ou retirent une colonne ou une ligne (bouton maintenu : ça répète). Annulable.<br>• Les nombres se tapent directement ; les poignées autour du dessin restent.<br>• « 640 × 400 px » se lit, ne se tape pas : c'est la taille exacte du PNG et du GIF à l'échelle 1, pas carré compris.</div>
+ </div>
+ <div class="box"><span class="tag">4 · Solo de calque · 5 · Recherche des raccourcis</span>
+  <div class="row" style="align-items:flex-start;gap:24px">
+   <div style="width:260px">
+    <div class="layer"><span>👁</span><span>🔒</span><span class="s on">S</span><span>Personnage</span></div>
+    <div class="layer dimmed"><span>👁</span><span>🔒</span><span class="s">S</span><span>Décor</span></div>
+    <div class="layer dimmed"><span>👁</span><span>🔒</span><span class="s">S</span><span>Fond</span></div>
+    <div class="note">S = on ne voit que ce calque. Les autres sont estompés dans la liste.</div>
+   </div>
+   <div style="flex:1"><div class="search">sel|</div>
+    <table><tr><td><mark>Sel</mark>ect</td><td class="k">M</td></tr><tr><td>Flip <mark>sel</mark>ection</td><td class="k">Shift+H</td></tr><tr><td>Rotate <mark>sel</mark>ection</td><td class="k">Shift+R</td></tr></table>
+    <div class="note">La fenêtre F1 gagne un champ de recherche : il filtre par nom d'action et par touche (taper « ctrl+z » marche aussi).</div></div>
+  </div>
+ </div>
+</div></body></html>
