@@ -33,6 +33,9 @@ pub use working::{Destination, Work};
 /// Height, in points, above which the list of shortcuts and credits scrolls.
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
+/// Width, in points, of the shortcuts window, whatever its search leaves in the list.
+const HELP_WIDTH: f32 = 560.0;
+
 /// What to do once unsaved changes are saved or discarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pending {
@@ -148,8 +151,12 @@ pub enum Dialog {
         path: PathBuf,
         purpose: Purpose,
     },
-    /// Every shortcut, and where the built-in font comes from.
-    Help,
+    /// Every shortcut, and where the built-in font comes from. `query` is what the person
+    /// searches for; `fresh` is true until the first frame gives the field the focus.
+    Help {
+        query: String,
+        fresh: bool,
+    },
     /// The system's file dialog is open beside the window; this one waits for its answer.
     #[cfg(not(target_arch = "wasm32"))]
     Choosing(Box<Choosing>),
@@ -204,6 +211,14 @@ impl Dialog {
             gif: Box::new(gif),
             text: TextExportDialog::new(doc, frame),
             saves_files,
+        }
+    }
+
+    /// The shortcuts window, with an empty search field that takes the focus.
+    pub fn help() -> Self {
+        Self::Help {
+            query: String::new(),
+            fresh: true,
         }
     }
 
@@ -412,7 +427,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::ReplaceExisting { path, purpose } => {
                 confirm::replace_existing(ui, path, purpose)
             }
-            Dialog::Help => help(ui, Keyboard::of(ctx)),
+            Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -734,46 +749,105 @@ pub const MOUSE_HELP: [(DialogText, DialogText); 2] = [
     ),
 ];
 
-fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
+/// Whether a row of the shortcuts, named `name` and keyed `keys`, answers `query`: the query,
+/// without capitals or spaces, is part of the name or of the keys written the same way. An
+/// empty query answers every row.
+pub fn shortcut_matches(query: &str, name: &str, keys: &str) -> bool {
+    fn plain(text: &str) -> String {
+        text.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect()
+    }
+    let query = plain(query);
+    plain(name).contains(&query) || plain(keys).contains(&query)
+}
+
+fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Option<Answer> {
+    // Its own width, wide enough for the longest credit: the window never changes it.
+    ui.set_width(HELP_WIDTH);
     ui.heading(DialogText::Shortcuts.show());
-    // The list and the credits scroll so the Close button stays in a small window.
+    let search = ui
+        .horizontal(|ui| {
+            let label = ui.label(DialogText::SearchShortcuts.show());
+            egui::TextEdit::singleline(query)
+                .desired_width(200.0)
+                .show(ui)
+                .response
+                .response
+                .labelled_by(label.id)
+        })
+        .inner;
+    if std::mem::take(fresh) {
+        search.request_focus();
+    }
+    let query = query.as_str();
+    let found = |rows: Vec<(String, String)>| -> Vec<(String, String)> {
+        rows.into_iter()
+            .filter(|(name, how)| shortcut_matches(query, name, how))
+            .collect()
+    };
+    let shortcuts = found(
+        keys.actions()
+            .map(|action| {
+                let how = keys.binding(action).map(|binding| keys.describe(binding));
+                (action.label(), how.unwrap_or_default())
+            })
+            .collect(),
+    );
+    let mouse = found(
+        MOUSE_HELP
+            .iter()
+            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+            .chain(
+                crate::canvas::GESTURES
+                    .iter()
+                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+            )
+            .collect(),
+    );
+    let timeline = found(
+        crate::animation::GESTURES
+            .iter()
+            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+            .collect(),
+    );
+    // The list keeps its height and the window its width whatever the query leaves: the field
+    // above and the buttons below never move.
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
+        .auto_shrink(false)
         .show(ui, |ui| {
+            if shortcuts.is_empty() && mouse.is_empty() && timeline.is_empty() {
+                ui.label(DialogText::NoShortcutMatches.show());
+            }
             // text-ok: the id of the grid
             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
-                for action in keys.actions() {
-                    ui.label(action.label());
-                    ui.weak(
-                        keys.binding(action)
-                            .map(|binding| keys.describe(binding))
-                            .unwrap_or_default(),
-                    );
-                    ui.end_row();
-                }
+                let rows = |ui: &mut Ui, rows: &[(String, String)]| {
+                    for (name, how) in rows {
+                        ui.label(name);
+                        ui.weak(how);
+                        ui.end_row();
+                    }
+                };
+                rows(ui, &shortcuts);
                 // The mouse and the gestures share the columns of the keys, after a gap and a
                 // title.
-                ui.end_row();
-                ui.strong(DialogText::MouseAndCanvas.show());
-                ui.end_row();
-                let mouse = MOUSE_HELP
-                    .iter()
-                    .map(|(what, how)| (what.show(), how.show()));
-                let gestures = crate::canvas::GESTURES
-                    .iter()
-                    .map(|(what, how)| (what.show(), how.show()));
-                for (what, how) in mouse.chain(gestures) {
-                    ui.label(what);
-                    ui.weak(how);
+                if !mouse.is_empty() {
+                    if !shortcuts.is_empty() {
+                        ui.end_row();
+                    }
+                    ui.strong(DialogText::MouseAndCanvas.show());
                     ui.end_row();
+                    rows(ui, &mouse);
                 }
-                ui.end_row();
-                ui.strong(DialogText::Timeline.show());
-                ui.end_row();
-                for (what, how) in crate::animation::GESTURES {
-                    ui.label(what.show());
-                    ui.weak(how.show());
+                if !timeline.is_empty() {
+                    if !shortcuts.is_empty() || !mouse.is_empty() {
+                        ui.end_row();
+                    }
+                    ui.strong(DialogText::Timeline.show());
                     ui.end_row();
+                    rows(ui, &timeline);
                 }
             });
             ui.separator();
@@ -904,6 +978,25 @@ mod tests {
     }
 
     #[test]
+    fn a_query_finds_a_shortcut_by_its_name_or_its_keys() {
+        assert!(shortcut_matches("sel", "Flip selection", ""));
+        assert!(shortcut_matches("SEL", "Flip selection", ""));
+        assert!(shortcut_matches("ctrl+z", "Undo", "Ctrl+Z"));
+        assert!(shortcut_matches("CTRL + Z", "Undo", "Ctrl+Z"));
+        assert!(shortcut_matches("+", "Undo", "Ctrl+Z"));
+        assert!(shortcut_matches("flip s", "Flip selection", ""));
+        assert!(!shortcut_matches("ctrl+y", "Undo", "Ctrl+Z"));
+        assert!(!shortcut_matches("zzz", "Undo", ""));
+    }
+
+    #[test]
+    fn an_empty_query_finds_every_row() {
+        assert!(shortcut_matches("", "Undo", "Ctrl+Z"));
+        assert!(shortcut_matches("  ", "Undo", ""));
+        assert!(shortcut_matches("", "", ""));
+    }
+
+    #[test]
     fn the_help_tells_the_version_once() {
         let page = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
@@ -911,7 +1004,7 @@ mod tests {
                 |ui, dialog: &mut Dialog| {
                     show(ui.ctx(), dialog);
                 },
-                Dialog::Help,
+                Dialog::help(),
             );
         let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
         assert_eq!(page.query_all_by_label(version).count(), 1);

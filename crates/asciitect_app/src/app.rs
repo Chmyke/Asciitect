@@ -357,7 +357,7 @@ impl App {
                     self.can_save_files(),
                 ));
             }
-            Action::Help => self.dialog = Some(Dialog::Help),
+            Action::Help => self.dialog = Some(Dialog::help()),
             _ => self.edit(action),
         }
     }

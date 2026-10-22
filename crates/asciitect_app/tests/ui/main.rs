@@ -18,6 +18,7 @@ mod font_library;
 mod gif_export;
 mod glyph_window;
 mod glyphs;
+mod help_search;
 mod layout;
 mod masks;
 mod mirror;

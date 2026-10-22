@@ -72,6 +72,8 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::ReplaceName { name } => format!("Replace {name}?").into(),
         D::FileAlreadyExists => "A file with this name already exists in this folder.".into(),
         D::Shortcuts => "Shortcuts".into(),
+        D::SearchShortcuts => "Search shortcuts".into(),
+        D::NoShortcutMatches => "No shortcut matches".into(),
         D::MouseRightButton => "Right button on the canvas".into(),
         D::MouseRightButtonDoes => "Draws with the right-click tool (Eraser at first)".into(),
         D::MouseRightClickTool => "Right-click on a tool".into(),

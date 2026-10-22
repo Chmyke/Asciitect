@@ -41,7 +41,7 @@ fn the_help_of_a_page_has_no_save_as_and_no_key_for_new() {
     let browser = FakeBrowser::new();
     let mut page = window_in_browser(&browser);
     open_help(&mut page);
-    assert!(matches!(page.state().dialog, Some(Dialog::Help)));
+    assert!(matches!(page.state().dialog, Some(Dialog::Help { .. })));
     // The rows of the list are labels; the buttons of the bar behind are buttons.
     page.get_by_role_and_label(Role::Label, "New");
     page.get_by_role_and_label(Role::Label, "Save");

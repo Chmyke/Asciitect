@@ -82,6 +82,8 @@ pub enum DialogText {
     FileAlreadyExists,
     // Help.
     Shortcuts,
+    SearchShortcuts,
+    NoShortcutMatches,
     MouseRightButton,
     MouseRightButtonDoes,
     MouseRightClickTool,
