@@ -24,6 +24,7 @@ asciitect_core = { path = "../asciitect_core" }
 asciitect_convert = { path = "../asciitect_convert" }
 asciitect_render = { path = "../asciitect_render" }
 asciitect_io = { path = "../asciitect_io" }
+asciitect_text = { path = "../asciitect_text" }
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }
 
 # Without its default features, eframe needs a window system named on Linux. `winit` is named

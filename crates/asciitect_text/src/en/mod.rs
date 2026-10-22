@@ -1,0 +1,6 @@
+//! The English table: for each domain, a `match` with no catch-all arm, so a new key does not
+//! compile until it has its text.
+
+mod common;
+
+pub(crate) use common::common;

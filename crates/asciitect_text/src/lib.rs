@@ -1,0 +1,79 @@
+//! Every text the program shows, behind a typed key. No dependency, no UI.
+//!
+//! A domain is a file of keys in `keys/` (an enum, one variant per text) and a file of texts in
+//! `en/` (a `match` over the keys). A screen holds the key and asks it to `show()` in the current
+//! language, so no screen spells a text out.
+
+use std::borrow::Cow;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+mod en;
+mod keys;
+
+pub use keys::CommonText;
+
+/// A language the interface can speak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Lang {
+    En,
+}
+
+static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
+
+/// The language texts are shown in. English until `set_lang` says otherwise.
+pub fn lang() -> Lang {
+    // Only one language exists; a new one adds its arm here.
+    match CURRENT.load(Ordering::Relaxed) {
+        0 => Lang::En,
+        _ => Lang::En,
+    }
+}
+
+/// Changes the language of every text shown from now on.
+pub fn set_lang(lang: Lang) {
+    CURRENT.store(lang as u8, Ordering::Relaxed);
+}
+
+/// A key that reads as a text.
+pub trait Phrase {
+    /// The text in the given language.
+    fn in_lang(&self, lang: Lang) -> Cow<'static, str>;
+
+    /// The text in the current language.
+    fn show(&self) -> Cow<'static, str> {
+        self.in_lang(lang())
+    }
+}
+
+/// Implements `Display` for a key through `show()`, so a key can go straight into `format!`.
+#[macro_export]
+macro_rules! phrase_display {
+    ($ty:ty) => {
+        impl ::std::fmt::Display for $ty {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.write_str(&$crate::Phrase::show(self))
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn english_is_the_default() {
+        assert_eq!(lang(), Lang::En);
+    }
+
+    #[test]
+    fn show_uses_the_current_language() {
+        assert_eq!(CommonText::Cancel.show(), "Cancel");
+    }
+
+    #[test]
+    fn display_matches_show() {
+        assert_eq!(CommonText::Cancel.to_string(), "Cancel");
+    }
+}

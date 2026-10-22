@@ -144,6 +144,7 @@ dependencies = [
  "asciitect_core",
  "asciitect_io",
  "asciitect_render",
+ "asciitect_text",
  "eframe",
  "egui_kittest",
  "image",
@@ -209,6 +210,10 @@ version = "0.1.3"
 dependencies = [
  "asciitect_core",
 ]
+
+[[package]]
+name = "asciitect_text"
+version = "0.1.3"
 
 [[package]]
 name = "ash"
