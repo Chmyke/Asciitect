@@ -562,6 +562,10 @@ petits points. Tous sont corrigés, chacun avec son test.
 
 ### Fusion dans `main` (2026-10-22)
 
+**Verdict** : `verify.ps1` passe sur `d9e6d88` (la fusion, puis le contrôle des tirets longs
+venu de `main` entre-temps) : 2 186 tests, aucun échec (6 ignorés), banc Edge entièrement vert,
+scénarios de la référence et de l'atelier compris. `main` est avancé sur ce commit.
+
 La branche avait 68 commits d'avance et 168 de retard (lots A, B et C, nouvelle timeline,
 morceaux 3 et 4 du lot 7a). 54 conflits dans 26 fichiers, résolus dans le worktree
 `integration-conversion`, parti de `main` `2fc01f5`. Ce qui a demandé plus qu'une réunion des
