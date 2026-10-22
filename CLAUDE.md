@@ -169,3 +169,12 @@ espaces) dans un texte visible par l'utilisateur, application, version web, site
 une virgule, deux-points, des parenthèses, ou reformuler. Titre de fenêtre : « nom - Asciitect ».
 Un tiret seul qui tient lieu de valeur vide reste permis. Contrôle : `scripts/check-dashes.ps1`,
 lancé par `verify.ps1` ; une donnée voulue (entrée d'un analyseur) porte `dash-ok` en commentaire.
+
+## Règle permanente : tout texte visible passe par une clé (2026-10-22)
+
+À garder quand les sections ci-dessus partent. Aucun texte affiché n'est écrit en dur dans le
+code de l'application : il passe par une clé de la table `asciitect_text` (libellés, info-bulles,
+noms accesskit, titres, messages, textes de mesure). Une chaîne qui n'est pas affichée (identifiant,
+extension, clé de préférence, journal) porte `text-ok` en commentaire sur sa ligne. Toute clé
+nouvelle se range dans le bon domaine, sans doublon d'une phrase déjà là. Contrôle :
+`crates/asciitect_app/tests/raw_text.rs`, lancé par `verify.ps1`.

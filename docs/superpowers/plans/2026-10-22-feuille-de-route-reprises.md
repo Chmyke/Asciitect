@@ -62,3 +62,4 @@ et `lot7a-formes` restent à faire avec Mickaël.
 ## État
 
 - 2026-10-22 : feuille de route écrite. R0 à cadrer.
+- 2026-10-22 : R0 fait (clés de texte, `verify.ps1` PASS), sur la branche `reprises-ascii-motion`, pas encore fusionné dans `main`.

@@ -1,16 +1,12 @@
 //! No visible text is spelled out in the program: every one goes through a key of
 //! `asciitect_text`. This reads the source of the app and flags each string literal that holds a
-//! word. Files not yet moved to keys are listed in `PENDING`; the list only shrinks.
+//! word.
 //!
 //! A string that is not a visible text (a file extension, a stable identifier) carries
 //! `text-ok` in a comment on its line.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Files (relative to `src`) that still spell out some texts. A file leaves the list when its
-/// last text moves to a key, and the check fails if a file stays on it with nothing to flag.
-const PENDING: &[&str] = &[];
 
 /// One flagged string literal.
 #[derive(Debug, PartialEq, Eq)]
@@ -357,35 +353,20 @@ fn flagged_files() -> Vec<(String, Vec<Flag>)> {
 }
 
 #[test]
-fn no_raw_text_outside_pending_files() {
-    let found = flagged_files();
-    let mut problems = Vec::new();
-    for (file, flags) in &found {
-        if !PENDING.contains(&file.as_str()) {
-            for flag in flags {
-                problems.push(format!("{file}:{}: {:?}", flag.line, flag.text));
-            }
-        }
-    }
-    for pending in PENDING {
-        if !found.iter().any(|(file, _)| file == pending) {
-            problems.push(format!(
-                "{pending}: nothing left to flag, remove it from PENDING"
-            ));
-        }
-    }
+fn no_raw_text_in_the_app() {
+    let problems: Vec<String> = flagged_files()
+        .iter()
+        .flat_map(|(file, flags)| {
+            flags
+                .iter()
+                .map(move |flag| format!("{file}:{}: {:?}", flag.line, flag.text))
+        })
+        .collect();
     assert!(
         problems.is_empty(),
         "visible text must go through a key of asciitect_text (or carry `text-ok`):\n{}",
         problems.join("\n")
     );
-}
-
-#[test]
-fn pending_is_sorted() {
-    let mut sorted = PENDING.to_vec();
-    sorted.sort_unstable();
-    assert_eq!(PENDING, sorted.as_slice());
 }
 
 mod scanner {
