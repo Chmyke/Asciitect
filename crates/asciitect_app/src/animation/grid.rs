@@ -18,8 +18,9 @@ use crate::icons::{self, Icon};
 use crate::theme;
 use asciitect_text::{Phrase, TimelineText};
 
-/// Width of the column of layers, in points.
-const NAMES_WIDTH: f32 = 240.0;
+/// Width of the column of layers, in points: the room of the names, 240, and that of the three
+/// switches, the eye, the padlock and the solo, each `TOGGLE_SIZE` wide with 2 between.
+const NAMES_WIDTH: f32 = 240.0 + TOGGLE_SIZE + 2.0;
 
 /// Height of the row of frame numbers, each over its duration.
 const HEADER_HEIGHT: f32 = 40.0;
@@ -452,7 +453,7 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             alone,
         );
         if solo.clicked() {
-            panel.playback.stop();
+            // A way of looking at the drawing: a playback goes on, showing the layer alone.
             commit_rename(editor, panel);
             editor.session.toggle_solo(layer);
         } else if shown.clicked() || held.clicked() {

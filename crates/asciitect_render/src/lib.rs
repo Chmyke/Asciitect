@@ -9,7 +9,7 @@ use asciitect_text::ErrorText;
 
 mod reduced;
 mod thumbnail;
-pub use reduced::render_reduced;
+pub use reduced::{render_reduced, render_reduced_only};
 pub use thumbnail::render_thumbnail;
 
 /// Largest image the renderer will allocate, in pixels.
@@ -97,11 +97,24 @@ pub fn render_region_as(
     shape: CellShape,
     scale: u32,
 ) -> Result<Image, RenderError> {
+    render_region_only(doc, frame, rect, shape, scale, None)
+}
+
+/// `render_region_as` with the layer `only` alone when it is `Some`, whatever its eye says: the
+/// screen of a layer in solo.
+pub fn render_region_only(
+    doc: &Document,
+    frame: usize,
+    rect: CellRect,
+    shape: CellShape,
+    scale: u32,
+    only: Option<usize>,
+) -> Result<Image, RenderError> {
     if frame >= doc.frames().len() {
         return Err(RenderError::NoSuchFrame);
     }
     let grid = doc
-        .flatten_rect(frame, rect)
+        .flatten_rect_only(frame, rect, only)
         .ok_or(RenderError::OutsideCanvas)?;
     render_grid(&grid, &doc.font, shape, &doc.palette, scale)
 }

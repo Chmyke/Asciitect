@@ -1,6 +1,6 @@
 //! Onion skin is a disposable overlay, never part of the document or export.
 use asciitect_core::{CellRect, CellShape, Document};
-use asciitect_render::{Image, render_reduced};
+use asciitect_render::{Image, render_reduced_only};
 
 /// How many frames the onion skin shows before the current one and after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,7 @@ pub fn onion_image(
     shape: CellShape,
     step: u32,
     span: OnionSpan,
+    only: Option<usize>,
 ) -> Option<Image> {
     let whole = CellRect {
         x: 0,
@@ -49,14 +50,14 @@ pub fn onion_image(
         w: doc.cols(),
         h: doc.rows(),
     };
-    onion_region(doc, frame, whole, shape, step, span).map(|(_, _, image)| image)
+    onion_region(doc, frame, whole, shape, step, span, only).map(|(_, _, image)| image)
 }
 
 /// The overlay of `rect` with cells of `shape`, reduced by `step`, and where it starts in the overlay: a tint where
 /// a frame of `span` before (blue) or after (orange) shows a pixel the current frame does not,
 /// paler the farther the frame. The nearest frame wins a pixel; at the same distance, the one
 /// after. It depends on those frames only, so a change inside `rect` of any of them is mended
-/// by this region alone.
+/// by this region alone. With `only`, the frames show that layer alone, whatever its eye says.
 pub fn onion_region(
     doc: &Document,
     frame: usize,
@@ -64,8 +65,9 @@ pub fn onion_region(
     shape: CellShape,
     step: u32,
     span: OnionSpan,
+    only: Option<usize>,
 ) -> Option<(u32, u32, Image)> {
-    let (x, y, current) = render_reduced(doc, frame, rect, shape, step).ok()?;
+    let (x, y, current) = render_reduced_only(doc, frame, rect, shape, step, only).ok()?;
     let mut overlay = Image {
         width: current.width,
         height: current.height,
@@ -85,7 +87,7 @@ pub fn onion_region(
                 continue;
             };
             let tint = [r, g, b, alpha];
-            let (_, _, neighbor) = render_reduced(doc, index, rect, shape, step).ok()?;
+            let (_, _, neighbor) = render_reduced_only(doc, index, rect, shape, step, only).ok()?;
             for ((out, pixel), now) in overlay
                 .rgba
                 .as_chunks_mut::<4>()
@@ -130,11 +132,13 @@ mod tests {
     #[test]
     fn the_onion_skin_follows_the_shown_shape() {
         let doc = two_tall_frames();
-        let square = onion_image(&doc, 1, CellShape::Square, 1, OnionSpan::default()).unwrap();
+        let square =
+            onion_image(&doc, 1, CellShape::Square, 1, OnionSpan::default(), None).unwrap();
         let shown = display(&doc, CellShape::Square, u32::MAX);
         assert_eq!((square.width, square.height), shown.size);
         assert_eq!(shown.size, (80, 48));
-        let native = onion_image(&doc, 1, CellShape::Native, 1, OnionSpan::default()).unwrap();
+        let native =
+            onion_image(&doc, 1, CellShape::Native, 1, OnionSpan::default(), None).unwrap();
         assert_eq!((native.width, native.height), (40, 48));
     }
 
@@ -147,11 +151,27 @@ mod tests {
             w: 2,
             h: 1,
         };
-        let (x, y, part) =
-            onion_region(&doc, 1, rect, CellShape::Square, 1, OnionSpan::default()).unwrap();
+        let (x, y, part) = onion_region(
+            &doc,
+            1,
+            rect,
+            CellShape::Square,
+            1,
+            OnionSpan::default(),
+            None,
+        )
+        .unwrap();
         assert_eq!((x, y, part.width, part.height), (16, 16, 32, 16));
-        let (x, y, part) =
-            onion_region(&doc, 1, rect, CellShape::Native, 1, OnionSpan::default()).unwrap();
+        let (x, y, part) = onion_region(
+            &doc,
+            1,
+            rect,
+            CellShape::Native,
+            1,
+            OnionSpan::default(),
+            None,
+        )
+        .unwrap();
         assert_eq!((x, y, part.width, part.height), (8, 16, 16, 16));
     }
 
@@ -160,7 +180,7 @@ mod tests {
         // The glyph of the neighbor frame is 8 pixels wide, in the middle of a 16 pixel cell:
         // the padding on both sides has no ghost.
         let doc = two_tall_frames();
-        let ghost = onion_image(&doc, 1, CellShape::Square, 1, OnionSpan::default()).unwrap();
+        let ghost = onion_image(&doc, 1, CellShape::Square, 1, OnionSpan::default(), None).unwrap();
         let alpha = |x: usize, y: usize| ghost.rgba[(y * ghost.width as usize + x) * 4 + 3];
         let lit: Vec<usize> = (16..32)
             .filter(|&x| (16..32).any(|y| alpha(x, y) != 0))

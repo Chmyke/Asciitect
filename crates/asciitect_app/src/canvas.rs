@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Dirty, Document, Session, ViewId};
+use asciitect_core::{Button, Dirty, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
     Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
@@ -8,7 +8,7 @@ use eframe::egui::{
 };
 
 use crate::editor::Editor;
-use crate::frame::{Display, Update, color_image, display, update_for};
+use crate::frame::{Display, Update, color_image, display, update_for_only};
 use crate::view::{self, View};
 use crate::{mirror_axis, resize, theme};
 use asciitect_text::{Phrase, ToolText};
@@ -51,6 +51,8 @@ const ONION_VIEW: ViewId = ViewId(1);
 struct Filled {
     display: Display,
     options: TextureOptions,
+    /// The layer shown alone, if any: a texture filled for one layer is filled again for another.
+    only: Option<usize>,
 }
 
 /// The current frame as a texture, kept in step with the session.
@@ -70,9 +72,6 @@ pub struct Surface {
     floating: crate::canvas_overlay::Floating,
     /// The picture laid under the cells.
     reference: crate::reference::ReferenceTexture,
-    /// The layer the textures were last filled for when one was in solo, and the drawing with
-    /// that layer alone, kept while the session reports nothing changed.
-    solo: Option<(usize, Document)>,
 }
 
 impl Surface {
@@ -81,7 +80,7 @@ impl Surface {
     fn sync_onion(
         &mut self,
         ctx: &egui::Context,
-        doc: &Document,
+        doc: &asciitect_core::Document,
         frame: usize,
         onion: (Filled, crate::animation::OnionSpan),
         changes: Dirty,
@@ -91,40 +90,19 @@ impl Surface {
         if self.onion_texture.is_none() || self.onion_shown != Some(onion) || changes == Dirty::All
         {
             self.onion_shown = Some(onion);
-            self.onion_texture = crate::animation::onion_image(doc, frame, shape, step, span)
-                // text-ok: the name of the texture
-                .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
+            self.onion_texture =
+                crate::animation::onion_image(doc, frame, shape, step, span, filled.only)
+                    // text-ok: the name of the texture
+                    .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
             for rect in changes.regions(doc.cols(), doc.rows()) {
                 if let Some((x, y, image)) =
-                    crate::animation::onion_region(doc, frame, rect, shape, step, span)
+                    crate::animation::onion_region(doc, frame, rect, shape, step, span, filled.only)
                 {
                     texture.set_partial([x as usize, y as usize], color_image(&image), options);
                 }
             }
-        }
-    }
-
-    /// The drawing with the layer in solo alone, or `None` without a solo; taken out of `self`,
-    /// which `sync` puts back. A solo that appeared, went or moved makes the whole canvas and
-    /// the onion skin to fill again; else the drawing is made again only after a change.
-    fn solo_view(
-        &mut self,
-        session: &Session,
-        dirty: &mut Dirty,
-        onion: &mut Dirty,
-    ) -> Option<(usize, Document)> {
-        let kept = self.solo.take();
-        let layer = session.solo();
-        if kept.as_ref().map(|(was, _)| *was) != layer {
-            *dirty = Dirty::All;
-            *onion = Dirty::All;
-        }
-        let layer = layer?;
-        match kept {
-            Some(view) if *dirty == Dirty::None && *onion == Dirty::None => Some(view),
-            _ => session.doc().only_layer(layer).map(|only| (layer, only)),
         }
     }
 
@@ -134,19 +112,19 @@ impl Surface {
     /// changes later: `show` asks for another frame when that makes them wrong.
     pub fn sync(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<(u32, u32)> {
         let max_side = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(u32::MAX);
-        let mut dirty = editor.session.take_dirty();
-        let mut onion_changes = editor.session.take_changes(ONION_VIEW);
+        let dirty = editor.session.take_dirty();
+        let onion_changes = editor.session.take_changes(ONION_VIEW);
         self.floating.sync(&mut editor.session);
         let shape = editor.shown_shape();
-        // A layer in solo is the only one the canvas shows, whatever its eye says. The filter
-        // lives here: the drawing, the previews and the exports keep every visible layer.
-        let solo = self.solo_view(&editor.session, &mut dirty, &mut onion_changes);
-        let doc = solo.as_ref().map_or(editor.session.doc(), |(_, only)| only);
+        let doc = editor.session.doc();
         let shown = display(doc, shape, max_side);
         let options = canvas_texture(editor.view.zoom, shown.step);
         let filled = Filled {
             display: shown,
             options,
+            // A layer in solo is the only one the canvas shows, whatever its eye says. The filter
+            // lives here: the drawing, the previews and the exports keep every visible layer.
+            only: editor.session.solo(),
         };
         // A first texture, or a canvas shown at another size, in other cells or with other
         // filters, needs the whole image: the graphics card takes the filters from an upload.
@@ -162,7 +140,7 @@ impl Surface {
         } else {
             self.onion_texture = None;
         }
-        match update_for(doc, shape, frame, dirty, shown.step) {
+        match update_for_only(doc, shape, frame, dirty, shown.step, filled.only) {
             Some(Update::Full(image)) => match &mut self.texture {
                 Some(texture) => texture.set(color_image(&image), options),
                 None => {
@@ -194,11 +172,9 @@ impl Surface {
             None => {
                 self.texture = None;
                 self.shown = None;
-                self.solo = solo;
                 return None;
             }
         }
-        self.solo = solo;
         Some(shown.size)
     }
 }
@@ -724,6 +700,22 @@ mod tests {
         surface.sync(&ctx, &mut editor);
         screen.take(&ctx);
         assert!(screen.shows(3, 1) && !screen.shows(1, 1));
+    }
+
+    #[test]
+    fn a_stroke_with_a_solo_on_uploads_its_own_cell_and_nothing_more() {
+        let ctx = egui::Context::default();
+        let mut editor = two_layers();
+        editor.session.toggle_solo(1);
+        let mut surface = Surface::default();
+        surface.sync(&ctx, &mut editor);
+        uploads(&ctx);
+        // The solo does not widen what a stroke refreshes: one cell, as without it.
+        paint_cell(&mut editor, 4, 2);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![(Some([32, 16]), [8, 8])]);
+        surface.sync(&ctx, &mut editor);
+        assert_eq!(uploads(&ctx), vec![], "nothing changed");
     }
 
     #[test]

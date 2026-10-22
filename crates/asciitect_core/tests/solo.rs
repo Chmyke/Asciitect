@@ -1,4 +1,4 @@
-use asciitect_core::{Dirty, Document, Font, GlyphId, Layer, Session, ViewId};
+use asciitect_core::{CellRect, Dirty, Document, Font, GlyphId, Layer, Session, ViewId};
 
 fn session() -> Session {
     let mut font = Font::new(1, 1).unwrap();
@@ -83,21 +83,37 @@ fn the_flattened_drawing_ignores_the_solo() {
 }
 
 #[test]
-fn the_view_of_a_layer_holds_that_layer_alone_even_when_it_is_hidden() {
+fn flattening_one_layer_alone_reads_that_layer_even_when_it_is_hidden() {
     let mut s = three_layers();
     mark(&mut s, 0, 0);
     mark(&mut s, 2, 1);
     let mut hidden: Layer = s.doc().layers()[0].clone();
     hidden.visible = false;
     s.update_layer_at(0, hidden);
-    let only = s.doc().only_layer(0).unwrap();
-    assert_eq!(only.layers().len(), 1);
-    assert!(only.layers()[0].visible);
-    let cell = only.flatten(0).unwrap().get(0, 0).unwrap();
-    assert_eq!(cell.ink.map(|ink| ink.glyph), Some(GlyphId(1)));
-    assert_eq!(only.flatten(0).unwrap().get(1, 0).unwrap().ink, None);
-    assert!(!s.doc().layers()[0].visible, "the eye is unchanged");
-    assert!(s.doc().only_layer(3).is_none());
+    let doc = s.doc();
+    let rect = CellRect {
+        x: 0,
+        y: 0,
+        w: 3,
+        h: 2,
+    };
+    let only = doc.flatten_rect_only(0, rect, Some(0)).unwrap();
+    assert_eq!(
+        only.get(0, 0).unwrap().ink.map(|ink| ink.glyph),
+        Some(GlyphId(1))
+    );
+    assert_eq!(
+        only.get(1, 0).unwrap().ink,
+        None,
+        "the layer above is left out"
+    );
+    assert!(!doc.layers()[0].visible, "the eye is unchanged");
+    assert_eq!(
+        doc.flatten_rect_only(0, rect, None),
+        doc.flatten_rect(0, rect),
+        "without a layer it is the usual flatten"
+    );
+    assert!(doc.flatten_rect_only(0, rect, Some(3)).is_none());
 }
 
 #[test]

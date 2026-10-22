@@ -547,32 +547,6 @@ impl Document {
         self.flatten_rect(frame, canvas)
     }
 
-    /// A drawing that holds the layer `layer` alone, shown whatever its eye says: how the screen
-    /// shows one layer by itself. The reference picture is left out; nothing draws it from here.
-    /// `None` when there is no such layer.
-    pub fn only_layer(&self, layer: usize) -> Option<Document> {
-        let properties = self.layers.get(layer)?;
-        let cels = (0..self.frames.len())
-            .map(|frame| self.cel(layer, frame).cloned())
-            .collect::<Option<Vec<_>>>()?;
-        Some(Document {
-            cols: self.cols,
-            rows: self.rows,
-            palette: self.palette.clone(),
-            font: self.font.clone(),
-            cell_shape: self.cell_shape,
-            mirror: self.mirror,
-            layers: vec![Layer {
-                visible: true,
-                ..properties.clone()
-            }],
-            frames: self.frames.clone(),
-            cels,
-            tags: self.tags.clone(),
-            reference: None,
-        })
-    }
-
     /// Merges one cell without allocating a grid, using the same layer order as `flatten`.
     pub fn flatten_cell(&self, frame: usize, x: i32, y: i32) -> Option<Cell> {
         self.compose_cell(frame, x, y, None)
@@ -609,6 +583,21 @@ impl Document {
     /// `flatten` for one rectangle of the canvas. `None` when the frame does not
     /// exist, or the rectangle is empty or reaches outside the canvas.
     pub fn flatten_rect(&self, frame: usize, rect: CellRect) -> Option<Grid> {
+        self.flatten_rect_only(frame, rect, None)
+    }
+
+    /// `flatten_rect` with the layer `only` alone when it is `Some`, shown whatever its eye says:
+    /// how the screen shows a layer in solo. It reads that layer's cel and nothing else, and
+    /// copies no part of the drawing. `None` also when the layer does not exist.
+    pub fn flatten_rect_only(
+        &self,
+        frame: usize,
+        rect: CellRect,
+        only: Option<usize>,
+    ) -> Option<Grid> {
+        if only.is_some_and(|layer| layer >= self.layers.len()) {
+            return None;
+        }
         let inside = rect.w > 0
             && rect.h > 0
             && u64::from(rect.x) + u64::from(rect.w) <= u64::from(self.cols)
@@ -620,7 +609,7 @@ impl Document {
         // `flatten_cell`, which looks each layer up again for every cell.
         let visible: Vec<&[Cell]> = (0..self.layers.len())
             .rev()
-            .filter(|&layer| self.layers[layer].visible)
+            .filter(|&layer| only.map_or(self.layers[layer].visible, |only| only == layer))
             .map(|layer| {
                 self.cel(layer, frame)
                     .filter(|grid| (grid.cols(), grid.rows()) == (self.cols, self.rows))

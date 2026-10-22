@@ -89,4 +89,30 @@ mod tests {
         };
         assert_eq!(preview.pixels.unwrap().rgba, vec![255, 0, 0, 255]);
     }
+
+    #[test]
+    fn the_preview_of_an_export_holds_every_layer_whatever_is_in_solo() {
+        let mut doc = Document::new(2, 1, Font::new(1, 1).unwrap()).unwrap();
+        doc.add_layer("Top");
+        for (layer, x, color) in [(0, 0, 0), (1, 1, 1)] {
+            doc.cel_mut(layer, 0).unwrap().set(
+                x,
+                0,
+                Cell {
+                    ink: None,
+                    bg: Some(ColorId(color)),
+                },
+            );
+        }
+        let mut session = asciitect_core::Session::new(doc);
+        session.toggle_solo(0);
+        let Dialog::Export { preview, .. } = Dialog::export(session.doc()) else {
+            panic!("export dialog missing");
+        };
+        let rgba = preview.pixels.unwrap().rgba;
+        assert!(
+            rgba[3] != 0 && rgba[7] != 0,
+            "both cells are painted: {rgba:?}"
+        );
+    }
 }

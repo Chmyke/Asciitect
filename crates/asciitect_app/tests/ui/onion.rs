@@ -21,7 +21,7 @@ fn ghosts_only_show_changed_neighbor_pixels_without_touching_the_document() {
     doc.cel_mut(0, 0).unwrap().set(0, 0, cell);
     doc.cel_mut(0, 2).unwrap().set(2, 0, cell);
     let before = doc.clone();
-    let ghost = onion_image(&doc, 1, CellShape::Native, 1, OnionSpan::default()).unwrap();
+    let ghost = onion_image(&doc, 1, CellShape::Native, 1, OnionSpan::default(), None).unwrap();
     assert_eq!(ghost.rgba[7], 0);
     assert!(ghost.rgba[3] > 0);
     assert!(ghost.rgba[11] > 0);
@@ -60,7 +60,15 @@ fn an_onion_region_is_the_same_pixels_as_that_part_of_the_whole_overlay() {
         }
     }
     for frame in 0..3 {
-        let whole = onion_image(&doc, frame, CellShape::Native, 1, OnionSpan::default()).unwrap();
+        let whole = onion_image(
+            &doc,
+            frame,
+            CellShape::Native,
+            1,
+            OnionSpan::default(),
+            None,
+        )
+        .unwrap();
         let rect = CellRect {
             x: 1,
             y: 2,
@@ -74,6 +82,7 @@ fn an_onion_region_is_the_same_pixels_as_that_part_of_the_whole_overlay() {
             CellShape::Native,
             1,
             OnionSpan::default(),
+            None,
         )
         .unwrap();
         assert_eq!((part.width, part.height), (6, 6));
@@ -117,6 +126,7 @@ fn the_span_shows_farther_frames_fainter_and_the_nearest_wins() {
             before: 2,
             after: 2,
         },
+        None,
     )
     .unwrap();
     let alpha = |x: usize| ghost.rgba[x * 4 + 3];
@@ -135,7 +145,30 @@ fn the_span_shows_farther_frames_fainter_and_the_nearest_wins() {
             before: 0,
             after: 0,
         },
+        None,
     )
     .unwrap();
     assert!(none.rgba.iter().all(|&b| b == 0));
+}
+
+#[test]
+fn the_ghosts_of_a_layer_in_solo_come_from_that_layer_alone() {
+    let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();
+    doc.add_frame(100);
+    doc.add_frame(100);
+    let top = doc.add_layer("Top");
+    let color = |id| Cell {
+        ink: None,
+        bg: Some(ColorId(id)),
+    };
+    doc.cel_mut(0, 0).unwrap().set(0, 0, color(1));
+    doc.cel_mut(top, 2).unwrap().set(2, 0, color(2));
+    let span = OnionSpan::default();
+    let ghosts = |only| {
+        let image = onion_image(&doc, 1, CellShape::Native, 1, span, only).unwrap();
+        [0, 1, 2].map(|x| image.rgba[x * 4 + 3] != 0)
+    };
+    assert_eq!(ghosts(None), [true, false, true], "every layer");
+    assert_eq!(ghosts(Some(0)), [true, false, false], "the layer in solo");
+    assert_eq!(ghosts(Some(top)), [false, false, true], "the other one");
 }

@@ -171,4 +171,45 @@ mod tests {
             "cancel restores original colors"
         );
     }
+
+    #[test]
+    fn the_preview_shows_every_layer_while_one_is_in_solo() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(6, 4).unwrap();
+        for (layer, x) in [(0, 1), (1, 3)] {
+            if layer == 1 {
+                editor.session.insert_layer().unwrap();
+            }
+            editor.session.pointer_down(x, 1);
+            editor.session.pointer_up(x, 1);
+        }
+        editor.session.toggle_solo(0);
+        let mut preview = Preview::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            preview.show(ui, &mut editor)
+        });
+        let image = output
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(id, _)| **id != egui::TextureId::default())
+            .flat_map(|(_, sent)| sent.iter())
+            .map(|sent| match &sent.image {
+                egui::ImageData::Color(image) => image.clone(),
+            })
+            // The checkerboard is a texture too: the frame is the one of the drawing's size.
+            .find(|image| image.size == [48, 32])
+            .expect("the preview uploads its frame");
+        output.textures_delta.clear();
+        let shows = |x: usize| {
+            (0..8).any(|row| {
+                (0..8)
+                    .any(|column| image.pixels[(8 + row) * image.size[0] + x * 8 + column].a() != 0)
+            })
+        };
+        assert!(
+            shows(1) && shows(3),
+            "the layer above the solo is in the preview"
+        );
+    }
 }

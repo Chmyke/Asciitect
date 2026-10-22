@@ -1,7 +1,7 @@
 //! What to send to the screen after an edit: the whole frame, or only what changed.
 
 use asciitect_core::{CellGeometry, CellRect, CellShape, Dirty, Document};
-use asciitect_render::{Image, render_reduced, render_region_as};
+use asciitect_render::{Image, render_reduced_only, render_region_only};
 use eframe::egui::ColorImage;
 
 /// `image` as a graphics card gets it.
@@ -87,20 +87,33 @@ pub fn update_for(
     dirty: Dirty,
     step: u32,
 ) -> Option<Update> {
+    update_for_only(doc, shape, frame, dirty, step, None)
+}
+
+/// `update_for` with the layer `only` alone when it is `Some`, whatever its eye says: what the
+/// canvas shows of a layer in solo. Only the cells of `dirty` are read, and nothing is copied.
+pub fn update_for_only(
+    doc: &Document,
+    shape: CellShape,
+    frame: usize,
+    dirty: Dirty,
+    step: u32,
+    only: Option<usize>,
+) -> Option<Update> {
     if step > 1 {
-        return reduced_update(doc, shape, frame, dirty, step);
+        return reduced_update(doc, shape, frame, dirty, step, only);
     }
     let geometry = CellGeometry::of(&doc.font, shape);
     let patch = |rect: CellRect| {
         Some(Patch {
             x: rect.x * geometry.cell_w,
             y: rect.y * geometry.cell_h,
-            image: render_region_as(doc, frame, rect, shape, 1).ok()?,
+            image: render_region_only(doc, frame, rect, shape, 1, only).ok()?,
         })
     };
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_region_as(doc, frame, whole(doc), shape, 1)
+        Dirty::All => render_region_only(doc, frame, whole(doc), shape, 1, only)
             .ok()
             .map(Update::Full),
         Dirty::Cells(rect) => {
@@ -124,17 +137,19 @@ fn reduced_update(
     frame: usize,
     dirty: Dirty,
     step: u32,
+    only: Option<usize>,
 ) -> Option<Update> {
     match dirty {
         Dirty::None => Some(Update::Nothing),
-        Dirty::All => render_reduced(doc, frame, whole(doc), shape, step)
+        Dirty::All => render_reduced_only(doc, frame, whole(doc), shape, step, only)
             .ok()
             .map(|(_, _, image)| Update::Full(image)),
         Dirty::Cells(_) | Dirty::Tiles(_) => {
             let patches = dirty
                 .regions(doc.cols(), doc.rows())
                 .map(|rect| {
-                    let (x, y, image) = render_reduced(doc, frame, rect, shape, step).ok()?;
+                    let (x, y, image) =
+                        render_reduced_only(doc, frame, rect, shape, step, only).ok()?;
                     Some(Patch { x, y, image })
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -159,7 +174,7 @@ mod tests {
     use crate::test_fonts::tall_font;
     use asciitect_core::{CellShape, ColorId, Font, Rgb, Session, Tool};
     use asciitect_io::default_font;
-    use asciitect_render::{render_frame, render_region_as};
+    use asciitect_render::{render_frame, render_reduced, render_region_as};
 
     fn session() -> Session {
         Session::new(Document::new(6, 4, default_font()).unwrap())
