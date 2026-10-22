@@ -172,7 +172,48 @@ fn cases() -> Vec<(ErrorText, String)> {
             },
             "GIF: bad lzw".into(),
         ),
-        (E::GifInternal { what: "no palette" }, "GIF: no palette".into()),
+        (
+            E::GifInternal {
+                what: GifDefect::LostState,
+            },
+            "GIF: export lost its state".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::MissingFrame,
+            },
+            "GIF: missing frame".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::RenderFailed,
+            },
+            "GIF: could not render frame".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::InvalidMemoryLimit,
+            },
+            "GIF: invalid memory limit".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::MissingPalette,
+            },
+            "GIF: missing palette".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::MissingTransparencyEntry,
+            },
+            "GIF: missing transparency entry".into(),
+        ),
+        (
+            E::GifInternal {
+                what: GifDefect::MissingExactColor,
+            },
+            "GIF: missing exact color".into(),
+        ),
         (E::Overflow, "file too large".into()),
         (
             E::ImportInvalidOptions {
@@ -208,9 +249,81 @@ fn cases() -> Vec<(ErrorText, String)> {
         ),
         (
             E::Unreadable {
-                detail: "eof".into(),
+                reason: Box::new(E::ReadCutShort),
             },
-            "The image could not be read: eof".into(),
+            "The image could not be read: unexpected end of file".into(),
+        ),
+        (E::ReadAlready, "it was read already".into()),
+        (E::ReadTooBig { mib: 64 }, "it is larger than 64 MiB".into()),
+        (
+            E::ReadPixelBytes {
+                bytes: 17,
+                width: 2,
+                height: 2,
+            },
+            "17 bytes of pixels are not an image of 2 by 2 pixels".into(),
+        ),
+        (
+            E::ReadNoMemory,
+            "there is not enough memory to read it".into(),
+        ),
+        (
+            E::ReadColorKind,
+            "its colors are of a kind that is not read".into(),
+        ),
+        (E::ReadHeader, "its header could not be read".into()),
+        (E::ReadCutShort, "unexpected end of file".into()),
+        (E::ReadJpegDamaged, "the JPEG data is damaged".into()),
+        (E::ReadNoScreen, "its screen has no size".into()),
+        (E::ReadNoImage, "it holds no image".into()),
+        (
+            E::ReadCodec {
+                message: "decoder words".into(),
+            },
+            "decoder words".into(),
+        ),
+        (
+            E::PictureBytes {
+                bytes: 15,
+                width: 2,
+                height: 2,
+            },
+            "15 bytes of pixels cannot make a picture of 2 by 2 pixels".into(),
+        ),
+        (
+            E::PictureTooBig {
+                width: 9000,
+                height: 3,
+                max_side: 8192,
+                max_pixels: 67_108_864,
+            },
+            "9000 by 3 pixels is more than 8192 on a side or 67108864 in all".into(),
+        ),
+        (
+            E::ReferenceNotRgba,
+            "the reference image must be an 8-bit RGBA PNG".into(),
+        ),
+        (
+            E::ReferenceSide {
+                max_side: 8192,
+                max_pixels: 67_108_864,
+            },
+            "the reference image is larger than 8192 pixels on a side or 67108864 pixels in all"
+                .into(),
+        ),
+        (
+            E::ReferenceDamaged {
+                detail: "bad crc".into(),
+            },
+            "the reference image is damaged: bad crc".into(),
+        ),
+        (
+            E::ReferenceEndsEarly,
+            "the reference image is damaged: it ends before its last row".into(),
+        ),
+        (
+            E::ReferenceRowWidth,
+            "the reference image is damaged: a row is not as wide as the image".into(),
         ),
         (
             E::TooManyPixels { millions: 67 },
@@ -231,9 +344,145 @@ fn cases() -> Vec<(ErrorText, String)> {
         (
             E::FormatLine {
                 line: 3,
-                message: "bad row".into(),
+                message: Box::new(E::FileTrailing),
             },
-            "line 3: bad row".into(),
+            "line 3: unexpected content at the end of the file".into(),
+        ),
+        (E::FileUnexpectedEnd, "unexpected end of file".into()),
+        (
+            E::FileExpected {
+                keyword: "canvas".into(),
+            },
+            "expected `canvas`".into(),
+        ),
+        (
+            E::FileValueCount {
+                keyword: "frame".into(),
+                count: 1,
+            },
+            "`frame` takes 1 value(s)".into(),
+        ),
+        (
+            E::FileBadNumber { text: "x".into() },
+            "`x` is not a valid number".into(),
+        ),
+        (
+            E::FileTrailing,
+            "unexpected content at the end of the file".into(),
+        ),
+        (
+            E::FileNotOfKind {
+                kind: FormatKind::Project,
+            },
+            "not an Asciitect project file".into(),
+        ),
+        (
+            E::FileNotOfKind {
+                kind: FormatKind::Font,
+            },
+            "not an Asciitect font file".into(),
+        ),
+        (
+            E::FileNeedsNewer {
+                kind: FormatKind::Font,
+                version: 9,
+            },
+            "this font file needs a newer version of Asciitect (format 9)".into(),
+        ),
+        (
+            E::FileAlreadyRead {
+                kind: FormatKind::Project,
+            },
+            "the project was already read".into(),
+        ),
+        (
+            E::FileAlreadyRead {
+                kind: FormatKind::Font,
+            },
+            "the font was already read".into(),
+        ),
+        (
+            E::FileBadCharacter { text: "q".into() },
+            "`q` is not a valid character".into(),
+        ),
+        (
+            E::FileGlyphRow { width: 8 },
+            "a glyph row must be 8 characters of `.` or `#`".into(),
+        ),
+        (
+            E::FileBadColor { text: "zz".into() },
+            "`zz` is not a color".into(),
+        ),
+        (
+            E::FileCellShape {
+                text: "round".into(),
+            },
+            "unknown cell shape \"round\": expected native or square".into(),
+        ),
+        (
+            E::FileMirrorSyntax {
+                axis: MirrorAxis::Vertical,
+                text: "x".into(),
+            },
+            "mirror vertical axis \"x\" is not a place in half cells or -".into(),
+        ),
+        (
+            E::FileMirrorOutside {
+                axis: MirrorAxis::Horizontal,
+                place: 40,
+                max: 15,
+            },
+            "mirror horizontal axis 40 is outside the canvas: expected 1 to 15".into(),
+        ),
+        (
+            E::FileExpectedLayer,
+            "expected `layer <visible|hidden> <unlocked|locked> <name>`".into(),
+        ),
+        (E::FileExpectedTag, "expected `tag <from> <to> <name>`".into()),
+        (
+            E::FileExpectedCel { layer: 1, frame: 2 },
+            "expected `cel 1 2`".into(),
+        ),
+        (
+            E::FileCellCount {
+                expected: 4,
+                found: 3,
+            },
+            "expected 4 cells, found 3".into(),
+        ),
+        (
+            E::FileBadCell { token: "a:b".into() },
+            "bad cell `a:b`".into(),
+        ),
+        (
+            E::FileVisibility {
+                text: "maybe".into(),
+            },
+            "unknown visibility \"maybe\": expected visible or hidden".into(),
+        ),
+        (
+            E::FileOpacity,
+            "the opacity of the reference is 0 to 100".into(),
+        ),
+        (
+            E::FileReferenceWidth { max: 65_536 },
+            "the width of the reference is 1 to 65536 pixels".into(),
+        ),
+        (
+            E::FileReferencePosition { max: 1_048_576 },
+            "the position of the reference is within 1048576 pixels of the corner".into(),
+        ),
+        (
+            E::FileImageTooLong,
+            "the image is longer than the `png` line says".into(),
+        ),
+        (
+            E::FileExpectedBase64,
+            "expected a line of base64 text".into(),
+        ),
+        (
+            E::FileImagePadding,
+            "`=` ends the image: only its last line is padded".into(),
         ),
         (E::ConvertNoFrame, "The image holds no picture.".into()),
         (E::ConvertFrameSize, "The image could not be read.".into()),

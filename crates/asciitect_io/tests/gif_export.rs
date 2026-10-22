@@ -7,6 +7,7 @@ use asciitect_io::{
     GifError, GifJob, GifOptions, GifPlayback, Job, Step, export_gif, gif_dimensions,
 };
 use asciitect_render::render_frame;
+use asciitect_text::GifDefect;
 
 fn drawing() -> Document {
     let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();
@@ -750,7 +751,10 @@ fn each_gif_error_keeps_the_message_it_had_as_a_sentence() {
             GifError::Codec("format error".to_owned()),
             "GIF: format error",
         ),
-        (GifError::Internal("missing frame"), "GIF: missing frame"),
+        (
+            GifError::Internal(GifDefect::MissingFrame),
+            "GIF: missing frame",
+        ),
         (
             GifError::OutOfMemory,
             "GIF: not enough memory; reduce the scale or canvas size",

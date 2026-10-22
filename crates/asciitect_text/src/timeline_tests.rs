@@ -5,10 +5,13 @@ use super::*;
 
 #[test]
 fn a_frame_rate_reads_with_its_unit() {
-    let fps = |text: &str| TimelineText::Fps { text: text.into() }.to_string();
-    assert_eq!(fps("10"), "10 fps");
-    assert_eq!(fps("12.5"), "12.5 fps");
-    assert_eq!(fps("0.333"), "0.333 fps");
+    let fps = |value: f64, decimals: usize| TimelineText::Fps { value, decimals }.to_string();
+    assert_eq!(fps(10.0, 0), "10 fps");
+    assert_eq!(fps(12.5, 1), "12.5 fps");
+    assert_eq!(fps(12.5, 2), "12.5 fps");
+    assert_eq!(fps(1000.0 / 3.0, 3), "333.333 fps");
+    assert_eq!(fps(0.333, 3), "0.333 fps");
+    assert_eq!(fps(10.0, 2), "10 fps");
     assert_eq!(TimelineText::FpsBelowHundredth.to_string(), "< 0.01 fps");
 }
 

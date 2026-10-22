@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use asciitect_core::Document;
 use asciitect_render::{Image, MAX_PIXELS, MAX_SCALE, RenderError, render_frame};
-use asciitect_text::ErrorText;
+use asciitect_text::{ErrorText, GifDefect};
 
 use crate::job::{Job, Progress, Step};
 
@@ -79,7 +79,7 @@ pub enum GifError {
     /// The encoder or the decoder failed, with its message.
     Codec(String),
     /// What the export relies on did not hold: a defect, named by what was missing.
-    Internal(&'static str),
+    Internal(GifDefect),
 }
 
 impl GifError {
@@ -101,7 +101,7 @@ impl GifError {
             Self::Codec(message) => ErrorText::GifCodec {
                 message: message.clone(),
             },
-            Self::Internal(what) => ErrorText::GifInternal { what },
+            Self::Internal(what) => ErrorText::GifInternal { what: *what },
         }
     }
 }
@@ -288,7 +288,7 @@ impl GifJob {
                     }
                     let State::Encode(encode) = std::mem::replace(&mut self.state, State::Finished)
                     else {
-                        return Err(GifError::Internal("export lost its state"));
+                        return Err(GifError::Internal(GifDefect::LostState));
                     };
                     let encode = *encode;
                     let timing_adjusted = encode.timing_adjusted;
@@ -308,7 +308,7 @@ impl GifJob {
                     let current = encode
                         .pending
                         .take()
-                        .ok_or(GifError::Internal("missing frame"))?;
+                        .ok_or(GifError::Internal(GifDefect::MissingFrame))?;
                     encode.write(&current, scale)?;
                     encode.previous = Some(current);
                     encode.delay_ms = 0;
@@ -403,7 +403,7 @@ fn render(doc: &Document, index: usize) -> Result<Image, GifError> {
 fn render_error(error: RenderError) -> GifError {
     match error {
         RenderError::OutOfMemory => GifError::OutOfMemory,
-        _ => GifError::Internal("could not render frame"),
+        _ => GifError::Internal(GifDefect::RenderFailed),
     }
 }
 
@@ -443,7 +443,7 @@ mod tests {
         ] {
             assert_eq!(
                 render_error(other),
-                GifError::Internal("could not render frame"),
+                GifError::Internal(GifDefect::RenderFailed),
                 "{other}"
             );
         }

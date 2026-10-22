@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::fontblock::{FontRead, write_font};
 use crate::referenceblock::{ReferenceRead, write_reference};
 use crate::text::{FormatError, LineIndex, Lines, header};
+use asciitect_text::{ErrorText, FormatKind, MirrorAxis};
 
 /// The extension of a project file.
 pub const PROJECT_EXTENSION: &str = "asciitect";
@@ -281,7 +282,7 @@ impl ProjectRead {
                         lines.expect_end()?;
                         return Document::from_checked_cells(parts)
                             .map(Some)
-                            .map_err(|e| lines.error(e.to_string()));
+                            .map_err(|e| lines.error(e.text()));
                     }
                     let block = ReferenceRead::begin(lines)?;
                     self.stage = Stage::Reference(Box::new(Referenced { parts, block }));
@@ -295,10 +296,12 @@ impl ProjectRead {
                     return Document::from_checked_cells(open.parts)
                         .and_then(|doc| doc.with_reference(Some(reference)))
                         .map(Some)
-                        .map_err(|e| lines.error(e.to_string()));
+                        .map_err(|e| lines.error(e.text()));
                 }
                 Stage::Finished => {
-                    return Err(lines.error("the project was already read"));
+                    return Err(lines.error(ErrorText::FileAlreadyRead {
+                        kind: FormatKind::Project,
+                    }));
                 }
             }
         }
@@ -307,14 +310,14 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", "project", 4)?;
+    let format = header(lines, "asciitect", FormatKind::Project, 4)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
     let rows: u32 = lines.number(fields[1])?;
     let valid = 1..=MAX_CANVAS;
     if !valid.contains(&cols) || !valid.contains(&rows) {
-        return Err(lines.error(format!("canvas must be 1 to {MAX_CANVAS} cells per side")));
+        return Err(lines.error(DocError::BadCanvasSize.text()));
     }
     // Format 1 has no `cells` line, and its drawings have native cells; formats 2 and up have
     // it, and formats 3 and up a `mirror` line after it.
@@ -332,8 +335,11 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
     let mut palette = Palette::new();
     for _ in 0..count(lines, "palette")? {
         let text = lines.next_line()?.trim();
-        let rgb =
-            Rgb::from_hex(text).ok_or_else(|| lines.error(format!("`{text}` is not a color")))?;
+        let rgb = Rgb::from_hex(text).ok_or_else(|| {
+            lines.error(ErrorText::FileBadColor {
+                text: text.to_owned(),
+            })
+        })?;
         palette.push(rgb);
     }
     Ok(Start {
@@ -351,9 +357,9 @@ fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
     match lines.fields("cells", 1)?[0] {
         "native" => Ok(CellShape::Native),
         "square" => Ok(CellShape::Square),
-        other => Err(lines.error(format!(
-            "unknown cell shape \"{other}\": expected native or square"
-        ))),
+        other => Err(lines.error(ErrorText::FileCellShape {
+            text: other.to_owned(),
+        })),
     }
 }
 
@@ -362,28 +368,30 @@ fn read_cell_shape(lines: &mut Lines) -> Result<CellShape, FormatError> {
 /// canvas is refused by name.
 fn read_mirror(lines: &mut Lines, cols: u32, rows: u32) -> Result<Mirror, FormatError> {
     let fields = lines.fields("mirror", 2)?;
-    let axis = |text: &str, side: u32, name: &str| -> Result<Option<u32>, FormatError> {
+    let axis = |text: &str, side: u32, name: MirrorAxis| -> Result<Option<u32>, FormatError> {
         if text == "-" {
             return Ok(None);
         }
         let place: u32 = text.parse().map_err(|_| {
-            lines.error(format!(
-                "mirror {name} axis \"{text}\" is not a place in half cells or -"
-            ))
+            lines.error(ErrorText::FileMirrorSyntax {
+                axis: name,
+                text: text.to_owned(),
+            })
         })?;
         let in_canvas = (1..2 * side).contains(&place);
         if in_canvas {
             Ok(Some(place))
         } else {
-            Err(lines.error(format!(
-                "mirror {name} axis {place} is outside the canvas: expected 1 to {}",
-                2 * side - 1
-            )))
+            Err(lines.error(ErrorText::FileMirrorOutside {
+                axis: name,
+                place,
+                max: 2 * side - 1,
+            }))
         }
     };
     Ok(Mirror {
-        vertical: axis(fields[0], cols, "vertical")?,
-        horizontal: axis(fields[1], rows, "horizontal")?,
+        vertical: axis(fields[0], cols, MirrorAxis::Vertical)?,
+        horizontal: axis(fields[1], rows, MirrorAxis::Horizontal)?,
     })
 }
 
@@ -394,23 +402,22 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     let mut layers = Vec::new();
     let layer_count = count(lines, "layers")?;
     if layer_count == 0 {
-        return Err(lines.error(DocError::NoLayer.to_string()));
+        return Err(lines.error(DocError::NoLayer.text()));
     }
     // One frame at least, so layers alone over the budget are refused here, not at `frames`.
     check_budget(lines, layer_count, 1, &start)?;
     for _ in 0..layer_count {
-        const EXPECTED: &str = "expected `layer <visible|hidden> <unlocked|locked> <name>`";
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
         let visible = match (parts.next(), parts.next()) {
             (Some("layer"), Some("visible")) => true,
             (Some("layer"), Some("hidden")) => false,
-            _ => return Err(lines.error(EXPECTED)),
+            _ => return Err(lines.error(ErrorText::FileExpectedLayer)),
         };
         let locked = match parts.next() {
             Some("locked") => true,
             Some("unlocked") => false,
-            _ => return Err(lines.error(EXPECTED)),
+            _ => return Err(lines.error(ErrorText::FileExpectedLayer)),
         };
         layers.push(Layer {
             name: one_line(parts.next().unwrap_or("")),
@@ -422,7 +429,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     let mut frames = Vec::new();
     let frame_count = count(lines, "frames")?;
     if frame_count == 0 {
-        return Err(lines.error(DocError::NoFrame.to_string()));
+        return Err(lines.error(DocError::NoFrame.text()));
     }
     check_budget(lines, layer_count, frame_count, &start)?;
     for _ in 0..frame_count {
@@ -437,12 +444,12 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
         if parts.next() != Some("tag") {
-            return Err(lines.error("expected `tag <from> <to> <name>`"));
+            return Err(lines.error(ErrorText::FileExpectedTag));
         }
         let from = lines.number(parts.next().unwrap_or(""))?;
         let to = lines.number(parts.next().unwrap_or(""))?;
         if from > to || to >= frames.len() {
-            return Err(lines.error(DocError::BadTag(tags.len()).to_string()));
+            return Err(lines.error(DocError::BadTag(tags.len()).text()));
         }
         tags.push(Tag {
             name: one_line(parts.next().unwrap_or("")),
@@ -470,7 +477,7 @@ fn check_budget(
     start: &Start,
 ) -> Result<(), FormatError> {
     check_cells(layers, frames, start.cols, start.rows, MAX_CELLS)
-        .map_err(|e| lines.error(e.to_string()))
+        .map_err(|e| lines.error(e.text()))
 }
 
 impl Cels {
@@ -491,7 +498,7 @@ impl Cels {
                     cells,
                     limit: MAX_CELLS,
                 };
-                lines.error(refusal.to_string())
+                lines.error(refusal.text())
             })?;
         while self.cels.len() < total && lines.offset() < until {
             let (mut grid, y) = match self.open.take() {
@@ -505,14 +512,17 @@ impl Cels {
                     if lines.number::<usize>(fields[0])? != layer
                         || lines.number::<usize>(fields[1])? != frame
                     {
-                        return Err(lines.error(format!("expected `cel {layer} {frame}`")));
+                        return Err(lines.error(ErrorText::FileExpectedCel { layer, frame }));
                     }
                     (Grid::new(cols, rows), 0)
                 }
             };
             let tokens: Vec<&str> = lines.next_line()?.split_whitespace().collect();
             if tokens.len() != cols as usize {
-                return Err(lines.error(format!("expected {cols} cells, found {}", tokens.len())));
+                return Err(lines.error(ErrorText::FileCellCount {
+                    expected: cols as usize,
+                    found: tokens.len(),
+                }));
             }
             for (x, token) in tokens.into_iter().enumerate() {
                 let cell = read_cell(token, &self.font, &self.start.palette, lines)?;
@@ -544,7 +554,11 @@ fn read_cell(
     if token == "." {
         return Ok(Cell::EMPTY);
     }
-    let bad = || lines.error(format!("bad cell `{token}`"));
+    let bad = || {
+        lines.error(ErrorText::FileBadCell {
+            token: token.to_owned(),
+        })
+    };
     let parts: Vec<&str> = token.split(':').collect();
     let [glyph, fg, bg] = parts[..] else {
         return Err(bad());
@@ -552,7 +566,7 @@ fn read_cell(
     let color = |text: &str| -> Result<ColorId, FormatError> {
         let id = ColorId(lines.number(text)?);
         if !palette.contains(id) {
-            return Err(lines.error(format!("unknown color {}", id.0)));
+            return Err(lines.error(ErrorText::UnknownColor { id: id.0 }));
         }
         Ok(id)
     };
@@ -562,7 +576,7 @@ fn read_cell(
         _ => {
             let glyph = GlyphId(lines.number(glyph)?);
             if !font.contains(glyph) {
-                return Err(lines.error(format!("unknown glyph {}", glyph.0)));
+                return Err(lines.error(ErrorText::UnknownGlyph { id: glyph.0 }));
             }
             Some(Ink {
                 glyph,
@@ -717,15 +731,18 @@ mod tests {
     fn format_2_needs_the_cells_line() {
         let error = read_project(&TINY.replace("asciitect 1", "asciitect 2")).unwrap_err();
         assert_eq!(error.line, 3, "{error}");
-        assert!(error.message.contains("cells"), "{error}");
+        assert!(error.message.to_string().contains("cells"), "{error}");
     }
 
     #[test]
     fn an_unknown_cell_shape_is_refused() {
         let error = read_project(&format_2("round")).unwrap_err();
         assert_eq!(error.line, 3, "{error}");
-        assert!(error.message.contains("round"), "{error}");
-        assert!(error.message.contains("native or square"), "{error}");
+        assert!(error.message.to_string().contains("round"), "{error}");
+        assert!(
+            error.message.to_string().contains("native or square"),
+            "{error}"
+        );
     }
 
     /// `TINY` as a format 3 file, whose `mirror` line says `axes`.
@@ -800,7 +817,7 @@ mod tests {
         );
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 4, "{error}");
-        assert!(error.message.contains("mirror"), "{error}");
+        assert!(error.message.to_string().contains("mirror"), "{error}");
     }
 
     #[test]
@@ -809,8 +826,8 @@ mod tests {
         for (value, word) in [("0 -", "0"), ("4 -", "4"), ("x -", "x"), ("- 2", "2")] {
             let error = read_project(&format_3(value)).unwrap_err();
             assert_eq!(error.line, 4, "mirror {value}: {error}");
-            assert!(error.message.contains("mirror"), "{error}");
-            assert!(error.message.contains(word), "{error}");
+            assert!(error.message.to_string().contains("mirror"), "{error}");
+            assert!(error.message.to_string().contains(word), "{error}");
         }
     }
 
@@ -819,7 +836,10 @@ mod tests {
         let text = format_3("- -").replace("asciitect 3", "asciitect 5");
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 1, "{error}");
-        assert!(error.message.contains("newer version"), "{error}");
+        assert!(
+            error.message.to_string().contains("newer version"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1141,10 +1161,10 @@ mod tests {
         let (text, _) = format_4();
         let error = read_project(&text.replace("cells native\n", "")).unwrap_err();
         assert_eq!(error.line, 3, "{error}");
-        assert!(error.message.contains("cells"), "{error}");
+        assert!(error.message.to_string().contains("cells"), "{error}");
         let error = read_project(&text.replace("mirror - -\n", "")).unwrap_err();
         assert_eq!(error.line, 4, "{error}");
-        assert!(error.message.contains("mirror"), "{error}");
+        assert!(error.message.to_string().contains("mirror"), "{error}");
         let square = text.replace("cells native", "cells square");
         assert_eq!(
             read_project(&square).unwrap().cell_shape(),
@@ -1162,13 +1182,19 @@ mod tests {
         let error = read_project(without).unwrap_err();
         assert_eq!(error.line, without.matches('\n').count() + 1, "{error}");
         assert_eq!(error.line, reference_line + 1, "{error}");
-        assert!(error.message.contains("expected `reference`"), "{error}");
+        assert!(
+            error.message.to_string().contains("expected `reference`"),
+            "{error}"
+        );
         // The `png` line is as necessary.
         let lines: Vec<&str> = text.lines().collect();
         let only_placement = format!("{}\n", lines[..png_line].join("\n"));
         let error = read_project(&only_placement).unwrap_err();
         assert_eq!(error.line, png_line + 1, "{error}");
-        assert!(error.message.contains("expected `png`"), "{error}");
+        assert!(
+            error.message.to_string().contains("expected `png`"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1193,7 +1219,10 @@ mod tests {
                 .position(|l| l.starts_with("reference"))
                 .unwrap();
             assert_eq!(error.line, block + 1, "{error}");
-            assert!(error.message.contains("unexpected content"), "{error}");
+            assert!(
+                error.message.to_string().contains("unexpected content"),
+                "{error}"
+            );
         }
     }
 
@@ -1290,7 +1319,10 @@ mod tests {
         for (broken, line, needle) in cases {
             let error = read_project(&broken).unwrap_err();
             assert_eq!(error.line, line, "{broken:?} gave {error}");
-            assert!(error.message.contains(needle), "{broken:?} gave {error}");
+            assert!(
+                error.message.to_string().contains(needle),
+                "{broken:?} gave {error}"
+            );
         }
         // Trailing blank lines are as harmless after the block as after the cels.
         assert!(read_project(&format!("{text}\n\n")).is_ok());
@@ -1312,7 +1344,7 @@ mod tests {
         assert_ne!(split, text);
         let error = read_project(&split).unwrap_err();
         assert_eq!(error.line, png_line + 2, "{error}");
-        assert!(error.message.contains("last line"), "{error}");
+        assert!(error.message.to_string().contains("last line"), "{error}");
     }
 
     #[test]
@@ -1322,7 +1354,7 @@ mod tests {
         let error = read_project(&with_png(&text, &gray)).unwrap_err();
         assert_eq!(error.line, png_line + 1, "the line of `png`: {error}");
         assert_eq!(
-            error.message,
+            error.message.to_string(),
             "the reference image must be an 8-bit RGBA PNG"
         );
         // Nor is what is no image at all, or nothing.
@@ -1330,7 +1362,7 @@ mod tests {
             let error = read_project(&with_png(&text, bytes)).unwrap_err();
             assert_eq!(error.line, png_line + 1, "{error}");
             assert_eq!(
-                error.message,
+                error.message.to_string(),
                 "the reference image must be an 8-bit RGBA PNG"
             );
         }
@@ -1343,7 +1375,13 @@ mod tests {
         let wide = plain_png(8193, 1, png::ColorType::Rgba);
         let error = read_project(&with_png(&text, &wide)).unwrap_err();
         assert_eq!(error.line, png_line + 1, "{error}");
-        assert!(error.message.contains("larger than 8192 pixels"), "{error}");
+        assert!(
+            error
+                .message
+                .to_string()
+                .contains("larger than 8192 pixels"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1356,6 +1394,7 @@ mod tests {
         assert!(
             error
                 .message
+                .to_string()
                 .starts_with("the reference image is damaged: "),
             "{error}"
         );
@@ -1369,14 +1408,23 @@ mod tests {
         // One byte too many, and not a line of base64 to follow.
         let error = read_project(&format!("{before}png {}\n", limit + 1)).unwrap_err();
         assert_eq!(error.line, png_line + 1, "{error}");
-        assert_eq!(error.message, "the reference image is larger than 32 MiB");
+        assert_eq!(
+            error.message.to_string(),
+            "the reference image is larger than 32 MiB"
+        );
         // At the limit it is read: here, until the file ends, for the lines are not there.
         let error = read_project(&format!("{before}png {limit}\n")).unwrap_err();
-        assert!(!error.message.contains("larger than"), "{error}");
+        assert!(
+            !error.message.to_string().contains("larger than"),
+            "{error}"
+        );
         assert!(error.line > png_line + 1, "{error}");
         // A number past what a size can hold is not a number.
         let error = read_project(&format!("{before}png 99999999999999999999\n")).unwrap_err();
-        assert!(error.message.contains("not a valid number"), "{error}");
+        assert!(
+            error.message.to_string().contains("not a valid number"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1486,7 +1534,10 @@ mod tests {
             if let Some(line) = line {
                 assert_eq!(error.line, line, "{text:?} gave {error}");
             }
-            assert!(error.message.contains(needle), "{text:?} gave {error}");
+            assert!(
+                error.message.to_string().contains(needle),
+                "{text:?} gave {error}"
+            );
         }
     }
 
@@ -1519,6 +1570,7 @@ mod tests {
         assert!(
             error
                 .message
+                .to_string()
                 .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
             "{error}"
         );
@@ -1532,6 +1584,7 @@ mod tests {
         assert!(
             error
                 .message
+                .to_string()
                 .starts_with("too many cells: 50,331,648 is over the limit of 50,000,000"),
             "{error}"
         );
@@ -1548,6 +1601,7 @@ mod tests {
         assert!(
             error
                 .message
+                .to_string()
                 .starts_with("too many cells: 4,294,967,296 is over the limit of 50,000,000"),
             "{error}"
         );
@@ -1562,6 +1616,7 @@ mod tests {
         assert!(
             error
                 .message
+                .to_string()
                 .starts_with("too many cells: 18,446,744,073,709,551,615 is over the limit"),
             "{error}"
         );
@@ -1573,6 +1628,6 @@ mod tests {
         // counts and asks for the first cel, which this file does not have.
         let text = declaring(5, 5, 4, 5);
         let error = read_project(&text).unwrap_err();
-        assert_eq!(error.message, "expected `cel`", "{error}");
+        assert_eq!(error.message.to_string(), "expected `cel`", "{error}");
     }
 }

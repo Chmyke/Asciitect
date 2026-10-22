@@ -312,20 +312,20 @@ fn next_seed(seed: u32, time: f64) -> u32 {
 /// The heading of a section, with its lock at the right when it has one; one height either way.
 /// Returns the row, whose right end a heading without a lock may give a button.
 fn section(ui: &mut Ui, name: &WorkshopText, lock: Option<&mut bool>) -> Rect {
-    let name = name.to_string();
+    let heading = name.to_string();
     ui.separator();
     let height = ui.spacing().interact_size.y.max(LOCK);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.put(
         rect,
-        Label::new(RichText::new(&name).small().color(theme::DIM)),
+        Label::new(RichText::new(&heading).small().color(theme::DIM)),
     );
     if let Some(locked) = lock {
         let at = Rect::from_min_size(
             egui::pos2(rect.right() - LOCK, rect.center().y - LOCK / 2.0),
             Vec2::splat(LOCK),
         );
-        lock_button(ui, at, &name, locked);
+        lock_button(ui, at, name, locked);
     }
     rect
 }
@@ -352,12 +352,15 @@ fn text_width(ui: &Ui, text: &str, style: &egui::TextStyle) -> f32 {
     })
 }
 
-/// The lock of section `name` at `rect`: a click closes or opens it.
-fn lock_button(ui: &mut Ui, rect: Rect, name: &str, locked: &mut bool) {
-    // text-ok: id salt
-    let response = ui.interact(rect, ui.id().with(("lock", name)), Sense::click());
+/// The lock of the section headed `section` at `rect`: a click closes or opens it.
+fn lock_button(ui: &mut Ui, rect: Rect, section: &WorkshopText, locked: &mut bool) {
+    let response = ui.interact(
+        rect,
+        ui.id().with(("lock", section.to_string())), // text-ok: id salt
+        Sense::click(),
+    );
     let label = WorkshopText::LockSection {
-        name: name.to_owned(),
+        section: Box::new(section.clone()),
     }
     .to_string();
     let is_locked = *locked;

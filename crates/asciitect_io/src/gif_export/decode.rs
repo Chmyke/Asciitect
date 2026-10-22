@@ -5,6 +5,7 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use asciitect_render::Image;
+use asciitect_text::GifDefect;
 
 use super::{GifError, MAX_GIF_BYTES, MAX_GIF_PIXELS};
 
@@ -128,7 +129,8 @@ fn decoder(bytes: Arc<[u8]>) -> Result<gif::Decoder<Cursor<Arc<[u8]>>>, GifError
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     options.set_memory_limit(gif::MemoryLimit::Bytes(
-        NonZeroU64::new(MAX_GIF_PIXELS * 4).ok_or(GifError::Internal("invalid memory limit"))?,
+        NonZeroU64::new(MAX_GIF_PIXELS * 4)
+            .ok_or(GifError::Internal(GifDefect::InvalidMemoryLimit))?,
     ));
     options.check_frame_consistency(true);
     options.read_info(Cursor::new(bytes)).map_err(decoding)

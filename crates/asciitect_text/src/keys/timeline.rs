@@ -25,8 +25,8 @@ pub enum TimelineText {
     LongestDuration,
     DurationOfPicked { count: usize },
     DurationOfFrame,
-    // A frame rate: `text` is the number, already rounded to three significant digits.
-    Fps { text: String },
+    // A frame rate: `value` shown with `decimals` digits after the point, a trailing zero dropped.
+    Fps { value: f64, decimals: usize },
     FpsBelowHundredth,
     // The actions on the frames, in the bar and in the menu of a frame number.
     Frames,

@@ -11,8 +11,8 @@ mod en;
 mod keys;
 
 pub use keys::{
-    BarText, CommonText, DialogText, ErrorText, FileText, FontsText, ShortcutText, TimelineText,
-    ToolText, WorkshopText,
+    BarText, CommonText, DialogText, ErrorText, FileText, FontsText, FormatKind, GifDefect,
+    MirrorAxis, ShortcutText, TimelineText, ToolText, WorkshopText,
 };
 
 #[cfg(test)]
@@ -56,12 +56,13 @@ static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 /// The language texts are shown in. English until `set_lang` says otherwise.
 pub fn lang() -> Lang {
-    // Only one language exists; a new one adds its arm here.
-    // The only language there is; a new one adds its arm above this fallback.
+    // Only one language exists; a new one adds its arm in `from_u8`.
     Lang::from_u8(CURRENT.load(Ordering::Relaxed))
 }
 
-/// Changes the language of every text shown from now on.
+/// Changes the language of every text shown from now on, for the whole process: the program
+/// calls it once, at start-up or when the person picks a language. A test must not call it
+/// (tests run in parallel and all read `show()`); it asks `in_lang(Lang::X)` instead.
 pub fn set_lang(lang: Lang) {
     CURRENT.store(lang as u8, Ordering::Relaxed);
 }

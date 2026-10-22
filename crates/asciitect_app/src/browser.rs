@@ -65,7 +65,7 @@ impl FileKind {
     /// words; a project has no size limit on the desktop, its 64 MiB is the page's own.
     pub fn too_large(self, name: &str) -> String {
         FileText::FileTooLarge {
-            noun: self.noun().to_string(),
+            noun: Box::new(self.noun()),
             mib: self.limit(name) / 1024 / 1024,
         }
         .to_string()

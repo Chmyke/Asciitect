@@ -20,7 +20,7 @@ pub(crate) fn workshop(t: &WorkshopText) -> Cow<'static, str> {
         T::Seed => "Seed".into(),
         T::Shuffle => "Shuffle".into(),
         T::LockTip => "Lock this section against Shuffle".into(),
-        T::LockSection { name } => format!("Lock {name}").into(),
+        T::LockSection { section } => format!("Lock {section}").into(),
         T::NoBlocks => "This font has no block glyphs.".into(),
         T::EditGlyphs => "Edit\u{2026}".into(),
         T::SectionMethod => "METHOD".into(),

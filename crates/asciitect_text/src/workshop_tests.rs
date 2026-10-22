@@ -133,7 +133,7 @@ fn the_shade_zones_and_the_refusals_carry_their_values() {
     );
     assert_eq!(
         WorkshopText::LockSection {
-            name: "METHOD".into()
+            section: Box::new(WorkshopText::SectionMethod)
         }
         .to_string(),
         "Lock METHOD"

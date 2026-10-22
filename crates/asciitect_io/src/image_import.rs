@@ -6,12 +6,12 @@
 //! that a small file cannot ask for gigabytes; a picture made here is within every limit of
 //! `picture`; whatever a file holds, the result is straight 8-bit RGBA.
 
-use std::fmt::Display;
 use std::io::Cursor;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use asciitect_core::Picture;
+use asciitect_text::ErrorText;
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::errors::DecodeErrors;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -98,10 +98,9 @@ pub fn decode_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError>
 fn file_kind(bytes: &[u8]) -> Result<Kind, ImageError> {
     let kind = Kind::of(bytes).ok_or(ImageError::NotAnImage)?;
     if bytes.len() > MAX_IMAGE_FILE_BYTES {
-        return Err(unreadable(format!(
-            "it is larger than {} MiB",
-            MAX_IMAGE_FILE_BYTES >> 20
-        )));
+        return Err(unreadable(ErrorText::ReadTooBig {
+            mib: MAX_IMAGE_FILE_BYTES >> 20,
+        }));
     }
     Ok(kind)
 }
@@ -144,10 +143,11 @@ fn check_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<(), ImageError> {
     // around into a length that happens to match.
     let wanted = u128::from(width) * u128::from(height) * 4;
     if width == 0 || height == 0 || wanted != rgba.len() as u128 {
-        return Err(unreadable(format!(
-            "{} bytes of pixels are not an image of {width} by {height} pixels",
-            rgba.len()
-        )));
+        return Err(unreadable(ErrorText::ReadPixelBytes {
+            bytes: rgba.len(),
+            width,
+            height,
+        }));
     }
     Ok(())
 }
@@ -181,8 +181,15 @@ struct Raster {
     rgba: Vec<u8>,
 }
 
-fn unreadable(detail: impl Display) -> ImageError {
-    ImageError::Unreadable(detail.to_string())
+/// A decoder library's own words for why it could not read the image.
+fn codec(error: impl std::fmt::Display) -> ImageError {
+    ImageError::Unreadable(ErrorText::ReadCodec {
+        message: error.to_string(),
+    })
+}
+
+fn unreadable(reason: ErrorText) -> ImageError {
+    ImageError::Unreadable(reason)
 }
 
 /// Refuses an image that claims more pixels than `MAX_DECODED_PIXELS`. WHY: its header is read
@@ -196,7 +203,7 @@ fn check_size(width: u32, height: u32) -> Result<(), ImageError> {
 }
 
 fn out_of_memory() -> ImageError {
-    unreadable("there is not enough memory to read it")
+    unreadable(ErrorText::ReadNoMemory)
 }
 
 /// A buffer of `len` zero bytes, or the refusal of an image that needs more memory than there
@@ -239,11 +246,11 @@ fn decode_png(bytes: &[u8]) -> Result<Raster, ImageError> {
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
-    let header = decoder.read_header_info().map_err(unreadable)?;
+    let header = decoder.read_header_info().map_err(codec)?;
     check_size(header.width, header.height)?;
-    let mut reader = decoder.read_info().map_err(unreadable)?;
+    let mut reader = decoder.read_info().map_err(codec)?;
     let mut pixels = zeroed(reader.output_buffer_size().ok_or_else(out_of_memory)?)?;
-    let frame = reader.next_frame(&mut pixels).map_err(unreadable)?;
+    let frame = reader.next_frame(&mut pixels).map_err(codec)?;
     pixels.truncate(frame.buffer_size());
     let rgba = match (frame.color_type, frame.bit_depth) {
         (ColorType::Rgba, Eight) => pixels,
@@ -252,7 +259,7 @@ fn decode_png(bytes: &[u8]) -> Result<Raster, ImageError> {
         (ColorType::GrayscaleAlpha, Eight) => {
             widened(&pixels, |&[gray, alpha]| [gray, gray, gray, alpha])?
         }
-        _ => return Err(unreadable("its colors are of a kind that is not read")),
+        _ => return Err(unreadable(ErrorText::ReadColorKind)),
     };
     Ok(Raster {
         width: frame.width,
@@ -276,7 +283,7 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Raster, ImageError> {
     decoder.decode_headers().map_err(jpeg_error)?;
     let info = decoder
         .info()
-        .ok_or_else(|| unreadable("its header could not be read"))?;
+        .ok_or_else(|| unreadable(ErrorText::ReadHeader))?;
     let (width, height) = (u32::from(info.width), u32::from(info.height));
     check_size(width, height)?;
     let size = decoder.output_buffer_size().ok_or_else(out_of_memory)?;
@@ -304,9 +311,9 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Raster, ImageError> {
 fn jpeg_error(error: DecodeErrors) -> ImageError {
     match error {
         DecodeErrors::IoErrors(_) | DecodeErrors::ExhaustedData => {
-            unreadable("unexpected end of file")
+            unreadable(ErrorText::ReadCutShort)
         }
-        _ => unreadable("the JPEG data is damaged"),
+        _ => unreadable(ErrorText::ReadJpegDamaged),
     }
 }
 
@@ -428,11 +435,11 @@ fn gif_decoder(bytes: &[u8]) -> Result<OpenedGif<'_>, ImageError> {
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     options.set_memory_limit(gif::MemoryLimit::Bytes(IMAGE_BYTES));
-    let decoder = options.read_info(Cursor::new(bytes)).map_err(unreadable)?;
+    let decoder = options.read_info(Cursor::new(bytes)).map_err(codec)?;
     let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
     check_size(width, height)?;
     if width == 0 || height == 0 {
-        return Err(unreadable("its screen has no size"));
+        return Err(unreadable(ErrorText::ReadNoScreen));
     }
     Ok(OpenedGif {
         decoder,
@@ -503,8 +510,8 @@ fn decode_gif(bytes: &[u8]) -> Result<Raster, ImageError> {
     } = gif_decoder(bytes)?;
     let frame = decoder
         .read_next_frame()
-        .map_err(unreadable)?
-        .ok_or_else(|| unreadable("it holds no image"))?;
+        .map_err(codec)?
+        .ok_or_else(|| unreadable(ErrorText::ReadNoImage))?;
     let mut rgba = zeroed(screen_width * screen_height * 4)?;
     paint(&mut rgba, (screen_width, screen_height), frame, false);
     Ok(Raster {
@@ -542,7 +549,7 @@ fn decode_gif_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError>
     let frame_bytes = screen_width * screen_height * 4;
     let mut canvas = zeroed(frame_bytes)?;
     let mut frames: Vec<AnimationFrame> = Vec::new();
-    while let Some(image) = decoder.read_next_frame().map_err(unreadable)? {
+    while let Some(image) = decoder.read_next_frame().map_err(codec)? {
         if frames.len() == MAX_ANIMATION_FRAMES {
             return Err(ImageError::TooManyFrames);
         }
@@ -567,7 +574,7 @@ fn decode_gif_animation(bytes: &[u8]) -> Result<Vec<AnimationFrame>, ImageError>
         }
     }
     if frames.is_empty() {
-        return Err(unreadable("it holds no image"));
+        return Err(unreadable(ErrorText::ReadNoImage));
     }
     Ok(frames)
 }

@@ -32,8 +32,9 @@ pub enum WorkshopText {
     Seed,
     Shuffle,
     LockTip,
+    /// The lock of a section; `section` is the key of its heading.
     LockSection {
-        name: String,
+        section: Box<WorkshopText>,
     },
     NoBlocks,
     EditGlyphs,

@@ -108,6 +108,5 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         T::PressToPaste => "Press Ctrl+V to paste the image.".into(),
         T::ImportingImage => "Importing image…".into(),
         T::ImageReduced { width, height } => format!("The image was reduced to {width} × {height} to fit in the drawing file.").into(),
-        T::ReadAlready => "it was read already".into(),
     }
 }

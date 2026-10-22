@@ -1,4 +1,5 @@
 use asciitect_render::Image;
+use asciitect_text::GifDefect;
 
 use self::table::{Table, key};
 use super::GifError;
@@ -143,11 +144,11 @@ impl Colors {
     pub fn index(&self, pixel: &[u8]) -> Result<u8, GifError> {
         if pixel[3] == 0 {
             self.transparent
-                .ok_or(GifError::Internal("missing transparency entry"))
+                .ok_or(GifError::Internal(GifDefect::MissingTransparencyEntry))
         } else {
             self.indices
                 .get(key([pixel[0], pixel[1], pixel[2]]))
-                .ok_or(GifError::Internal("missing exact color"))
+                .ok_or(GifError::Internal(GifDefect::MissingExactColor))
         }
     }
 }
@@ -193,7 +194,7 @@ mod tests {
         assert!(empty.include(&image(&[[5, 5, 5, 255]])));
         assert_eq!(
             empty.index(&[0, 0, 0, 255]),
-            Err(GifError::Internal("missing exact color"))
+            Err(GifError::Internal(GifDefect::MissingExactColor))
         );
     }
 
@@ -205,7 +206,7 @@ mod tests {
         assert_eq!(colors.index(&[7, 8, 9, 1]).unwrap(), 0);
         assert_eq!(
             colors.index(&[200, 100, 50, 255]),
-            Err(GifError::Internal("missing exact color"))
+            Err(GifError::Internal(GifDefect::MissingExactColor))
         );
     }
 
@@ -224,7 +225,7 @@ mod tests {
         }
         assert_eq!(
             colors.index(&all[256]),
-            Err(GifError::Internal("missing exact color"))
+            Err(GifError::Internal(GifDefect::MissingExactColor))
         );
     }
 
@@ -235,7 +236,7 @@ mod tests {
         assert!(colors.include(&image(&some)));
         assert_eq!(
             colors.index(&[0, 0, 0, 0]),
-            Err(GifError::Internal("missing transparency entry"))
+            Err(GifError::Internal(GifDefect::MissingTransparencyEntry))
         );
         assert!(colors.finish(true));
         assert_eq!(colors.transparent, Some(3));
@@ -300,7 +301,7 @@ mod tests {
             // The search for a color that is not there ends, though every slot it meets is taken.
             assert_eq!(
                 colors.index(&pixels[256]),
-                Err(GifError::Internal("missing exact color"))
+                Err(GifError::Internal(GifDefect::MissingExactColor))
             );
             assert!(!colors.include(&image(&pixels[256..])));
         }

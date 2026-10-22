@@ -36,12 +36,12 @@ pub const MAX_IMAGE_FILE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_DECODED_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// Why an image could not become a picture.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ImageError {
     /// The file is none of the formats that are read.
     NotAnImage,
-    /// The file is of a format that is read, but it could not be: the reason, in plain words.
-    Unreadable(String),
+    /// The file is of a format that is read, but it could not be: the reason.
+    Unreadable(ErrorText),
     /// The image's header claims more than `MAX_DECODED_PIXELS` pixels: the file may be sound,
     /// but it is not decoded.
     TooManyPixels,
@@ -58,8 +58,8 @@ impl ImageError {
     pub fn text(&self) -> ErrorText {
         match self {
             Self::NotAnImage => ErrorText::NotAnImage,
-            Self::Unreadable(detail) => ErrorText::Unreadable {
-                detail: detail.clone(),
+            Self::Unreadable(reason) => ErrorText::Unreadable {
+                reason: Box::new(reason.clone()),
             },
             Self::TooManyPixels => ErrorText::TooManyPixels {
                 millions: MAX_DECODED_PIXELS / 1_000_000,
@@ -91,23 +91,26 @@ impl std::error::Error for ImageError {}
 pub fn picture_from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Picture, ImageError> {
     let wanted = u128::from(width) * u128::from(height) * 4;
     if width == 0 || height == 0 || wanted != rgba.len() as u128 {
-        return Err(ImageError::Unreadable(format!(
-            "{} bytes of pixels cannot make a picture of {width} by {height} pixels",
-            rgba.len()
-        )));
+        return Err(ImageError::Unreadable(ErrorText::PictureBytes {
+            bytes: rgba.len(),
+            width,
+            height,
+        }));
     }
     if width > MAX_PICTURE_SIDE
         || height > MAX_PICTURE_SIDE
         || u64::from(width) * u64::from(height) > MAX_PICTURE_PIXELS
     {
-        return Err(ImageError::Unreadable(format!(
-            "{width} by {height} pixels is more than {MAX_PICTURE_SIDE} on a side or \
-             {MAX_PICTURE_PIXELS} in all"
-        )));
+        return Err(ImageError::Unreadable(ErrorText::PictureTooBig {
+            width,
+            height,
+            max_side: MAX_PICTURE_SIDE,
+            max_pixels: MAX_PICTURE_PIXELS,
+        }));
     }
     let png = encode_stored(width, height, &rgba, MAX_PICTURE_PNG_BYTES)?;
     Picture::new(width, height, rgba.into(), png.into())
-        .map_err(|error| ImageError::Unreadable(error.to_string()))
+        .map_err(|error| ImageError::Unreadable(error.text()))
 }
 
 /// The compressions a stored PNG is tried with, the fastest first: the first whose PNG fits is
@@ -228,7 +231,11 @@ fn encode(
         writer.write_image_data(rgba)?;
         writer.finish()
     })();
-    written.map_err(|error| ImageError::Unreadable(error.to_string()))?;
+    written.map_err(|error| {
+        ImageError::Unreadable(ErrorText::ReadCodec {
+            message: error.to_string(),
+        })
+    })?;
     Ok(png)
 }
 
@@ -409,12 +416,11 @@ pub(crate) const PNG_ROWS_PER_STEP: u32 = {
     rows as u32
 };
 
-/// Why a PNG that is not the stored kind is refused.
-const NOT_RGBA: &str = "the reference image must be an 8-bit RGBA PNG";
-
-/// Why a PNG that is the stored kind cannot be read.
-fn damaged(error: impl fmt::Display) -> String {
-    format!("the reference image is damaged: {error}")
+/// Why a PNG that is the stored kind cannot be read, in the words of the decoder.
+fn damaged(error: impl fmt::Display) -> ErrorText {
+    ErrorText::ReferenceDamaged {
+        detail: error.to_string(),
+    }
 }
 
 /// What a step of the reading of a stored PNG did.
@@ -444,32 +450,32 @@ impl StoredPng {
     /// The chunks that come before the first row are read here, all at once: the stored PNG has
     /// none but the header, and a file that has more pays for them in this one call, at most
     /// `MAX_PICTURE_PNG_BYTES` of them.
-    pub(crate) fn begin(png: Arc<[u8]>) -> Result<Self, String> {
+    pub(crate) fn begin(png: Arc<[u8]>) -> Result<Self, ErrorText> {
         let mut decoder = png::Decoder::new(Cursor::new(png.clone()));
         decoder.set_ignore_text_chunk(true);
         decoder.set_ignore_iccp_chunk(true);
         let header = decoder
             .read_header_info()
-            .map_err(|_| NOT_RGBA.to_owned())?;
+            .map_err(|_| ErrorText::ReferenceNotRgba)?;
         if header.color_type != png::ColorType::Rgba
             || header.bit_depth != png::BitDepth::Eight
             || header.interlaced
         {
-            return Err(NOT_RGBA.to_owned());
+            return Err(ErrorText::ReferenceNotRgba);
         }
         let (width, height) = (header.width, header.height);
         if width > MAX_PICTURE_SIDE
             || height > MAX_PICTURE_SIDE
             || u64::from(width) * u64::from(height) > MAX_PICTURE_PIXELS
         {
-            return Err(format!(
-                "the reference image is larger than {MAX_PICTURE_SIDE} pixels on a side or \
-                 {MAX_PICTURE_PIXELS} pixels in all"
-            ));
+            return Err(ErrorText::ReferenceSide {
+                max_side: MAX_PICTURE_SIDE,
+                max_pixels: MAX_PICTURE_PIXELS,
+            });
         }
         let reader = decoder.read_info().map_err(damaged)?;
         if reader.info().animation_control.is_some() {
-            return Err(NOT_RGBA.to_owned());
+            return Err(ErrorText::ReferenceNotRgba);
         }
         Ok(Self {
             png,
@@ -484,7 +490,7 @@ impl StoredPng {
     /// Decodes at most `PNG_ROWS_PER_STEP` more rows; once all are decoded, the step after
     /// gives the picture, for moving its pixels into a buffer that can be shared is a step of
     /// its own.
-    pub(crate) fn step(&mut self) -> Result<StoredStep, String> {
+    pub(crate) fn step(&mut self) -> Result<StoredStep, ErrorText> {
         let row_len = self.width as usize * 4;
         if self.rows == self.height {
             return self.finish();
@@ -495,9 +501,9 @@ impl StoredPng {
                 .reader
                 .next_row()
                 .map_err(damaged)?
-                .ok_or_else(|| damaged("it ends before its last row"))?;
+                .ok_or(ErrorText::ReferenceEndsEarly)?;
             if row.data().len() != row_len {
-                return Err(damaged("a row is not as wide as the image"));
+                return Err(ErrorText::ReferenceRowWidth);
             }
             self.rgba.extend_from_slice(row.data());
         }
@@ -509,11 +515,11 @@ impl StoredPng {
     }
 
     /// The picture, its pixels moved into a buffer that clones share.
-    fn finish(&mut self) -> Result<StoredStep, String> {
+    fn finish(&mut self) -> Result<StoredStep, ErrorText> {
         let bytes = self.rgba.len() as u64;
         let rgba: Arc<[u8]> = std::mem::take(&mut self.rgba).into();
         let picture = Picture::new(self.width, self.height, rgba, self.png.clone())
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.text())?;
         Ok(StoredStep {
             cost: copying_units(bytes),
             picture: Some(picture),
@@ -543,7 +549,7 @@ mod tests {
     const NOT_RGBA: &str = "the reference image must be an 8-bit RGBA PNG";
 
     /// Decodes a stored PNG step by step: the picture and the rows each step decoded.
-    fn decode_all(png: Arc<[u8]>) -> Result<(Picture, Vec<u32>), String> {
+    fn decode_all(png: Arc<[u8]>) -> Result<(Picture, Vec<u32>), ErrorText> {
         let mut stored = StoredPng::begin(png)?;
         let mut rows = Vec::new();
         loop {
@@ -590,7 +596,7 @@ mod tests {
     fn refusal(png: Arc<[u8]>) -> String {
         match StoredPng::begin(png) {
             Ok(_) => panic!("the PNG was accepted"),
-            Err(message) => message,
+            Err(message) => message.to_string(),
         }
     }
 
@@ -837,8 +843,8 @@ mod tests {
             "This file is not a PNG, JPEG or GIF image."
         );
         assert_eq!(
-            ImageError::Unreadable("it is cut short".to_owned()).to_string(),
-            "The image could not be read: it is cut short"
+            ImageError::Unreadable(ErrorText::ReadCutShort).to_string(),
+            "The image could not be read: unexpected end of file"
         );
     }
 
@@ -890,7 +896,7 @@ mod tests {
         let picture = picture_from_rgba(40, 30, noisy_rgba(40, 30, 9)).unwrap();
         let png = picture.png();
         let cut: Arc<[u8]> = Arc::from(&png[..png.len() / 2]);
-        let message = decode_all(cut).unwrap_err();
+        let message = decode_all(cut).unwrap_err().to_string();
         assert!(
             message.starts_with("the reference image is damaged: "),
             "{message}"

@@ -37,9 +37,9 @@ pub enum FileText {
     ProjectFile,
     FontFile,
     ImageFile,
-    /// A file above the limit of its kind; `noun` names the kind.
+    /// A file above the limit of its kind; `noun` is the key that names the kind.
     FileTooLarge {
-        noun: String,
+        noun: Box<FileText>,
         mib: u64,
     },
     BrowserCouldNotRead,

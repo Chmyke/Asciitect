@@ -9,6 +9,7 @@ use asciitect_io::{
     AnimationFrame, ImageError, MAX_ANIMATION_FRAMES, MAX_DECODED_PIXELS, MAX_IMAGE_FILE_BYTES,
     MAX_PICTURE_PNG_BYTES, MAX_PICTURE_SIDE, decode_animation, import_picture, import_rgba,
 };
+use asciitect_text::ErrorText;
 
 const PLAIN_JPEG: &[u8] = include_bytes!("data/plain.jpg");
 const ORIENT6_JPEG: &[u8] = include_bytes!("data/orient6.jpg");
@@ -429,9 +430,11 @@ fn pixels_that_are_not_the_size_they_claim_are_refused() {
     ] {
         assert_eq!(
             import_rgba(width, height, vec![0; bytes]),
-            Err(ImageError::Unreadable(format!(
-                "{bytes} bytes of pixels are not an image of {width} by {height} pixels"
-            ))),
+            Err(ImageError::Unreadable(ErrorText::ReadPixelBytes {
+                bytes,
+                width,
+                height
+            })),
             "{width} x {height}, {bytes} bytes"
         );
     }
@@ -521,9 +524,11 @@ fn a_file_that_ends_too_soon_says_so_whatever_its_kind() {
         ("PNG", &png[..png.len() / 2]),
         ("JPEG", &PLAIN_JPEG[..PLAIN_JPEG.len() / 2]),
     ] {
+        // The PNG decoder's own words and the JPEG key read the same.
+        let error = import_picture(bytes).unwrap_err();
         assert_eq!(
-            import_picture(bytes),
-            Err(ImageError::Unreadable("unexpected end of file".to_owned())),
+            error.to_string(),
+            ImageError::Unreadable(ErrorText::ReadCutShort).to_string(),
             "{name}"
         );
     }
@@ -555,9 +560,7 @@ fn a_damaged_jpeg_says_so_in_plain_words() {
     ] {
         assert_eq!(
             import_picture(&bytes),
-            Err(ImageError::Unreadable(
-                "the JPEG data is damaged".to_owned()
-            )),
+            Err(ImageError::Unreadable(ErrorText::ReadJpegDamaged)),
             "{name}"
         );
     }
@@ -569,9 +572,7 @@ fn a_file_over_the_import_limit_is_refused_before_decoding() {
     bytes[..4].copy_from_slice(&SIGNATURE[..4]);
     assert_eq!(
         import_picture(&bytes),
-        Err(ImageError::Unreadable(
-            "it is larger than 64 MiB".to_owned()
-        ))
+        Err(ImageError::Unreadable(ErrorText::ReadTooBig { mib: 64 }))
     );
 }
 
@@ -632,11 +633,11 @@ fn a_gif_that_claims_too_many_pixels_is_refused_by_its_screen() {
 fn a_gif_without_any_image_is_refused() {
     assert_eq!(
         import_picture(&gif_without_image(4, 3)),
-        Err(ImageError::Unreadable("it holds no image".to_owned()))
+        Err(ImageError::Unreadable(ErrorText::ReadNoImage))
     );
     assert_eq!(
         import_picture(&gif_without_image(0, 3)),
-        Err(ImageError::Unreadable("its screen has no size".to_owned()))
+        Err(ImageError::Unreadable(ErrorText::ReadNoScreen))
     );
 }
 
@@ -818,7 +819,7 @@ fn what_is_no_image_is_refused_as_an_import_refuses_it() {
     assert_eq!(decode_animation(b"hello"), Err(ImageError::NotAnImage));
     assert_eq!(
         decode_animation(&gif_without_image(4, 3)),
-        Err(ImageError::Unreadable("it holds no image".to_owned()))
+        Err(ImageError::Unreadable(ErrorText::ReadNoImage))
     );
     assert_eq!(
         decode_animation(&gif_without_image(60_000, 60_000)),

@@ -1,15 +1,15 @@
 use std::fmt;
 use std::str::FromStr;
 
-use asciitect_text::ErrorText;
+use asciitect_text::{ErrorText, FormatKind};
 
 /// Why a file could not be read, and where.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FormatError {
     /// One-based line number.
     pub line: usize,
-    /// What is wrong, in plain words.
-    pub message: String,
+    /// What is wrong.
+    pub message: ErrorText,
 }
 
 impl FormatError {
@@ -17,7 +17,7 @@ impl FormatError {
     pub fn text(&self) -> ErrorText {
         ErrorText::FormatLine {
             line: self.line,
-            message: self.message.clone(),
+            message: Box::new(self.message.clone()),
         }
     }
 }
@@ -90,14 +90,14 @@ impl<'a> Lines<'a> {
             .get(self.next)
             .map(|&(from, to)| &self.text[from..to]);
         self.next += 1;
-        line.ok_or_else(|| self.error("unexpected end of file"))
+        line.ok_or_else(|| self.error(ErrorText::FileUnexpectedEnd))
     }
 
     /// An error located at the line most recently read.
-    pub(crate) fn error(&self, message: impl Into<String>) -> FormatError {
+    pub(crate) fn error(&self, message: ErrorText) -> FormatError {
         FormatError {
             line: self.next.max(1),
-            message: message.into(),
+            message,
         }
     }
 
@@ -110,18 +110,26 @@ impl<'a> Lines<'a> {
         let line = self.next_line()?;
         let mut parts = line.split_whitespace();
         if parts.next() != Some(keyword) {
-            return Err(self.error(format!("expected `{keyword}`")));
+            return Err(self.error(ErrorText::FileExpected {
+                keyword: keyword.to_owned(),
+            }));
         }
         let fields: Vec<&str> = parts.collect();
         if fields.len() != count {
-            return Err(self.error(format!("`{keyword}` takes {count} value(s)")));
+            return Err(self.error(ErrorText::FileValueCount {
+                keyword: keyword.to_owned(),
+                count,
+            }));
         }
         Ok(fields)
     }
 
     pub(crate) fn number<T: FromStr>(&self, text: &str) -> Result<T, FormatError> {
-        text.parse()
-            .map_err(|_| self.error(format!("`{text}` is not a valid number")))
+        text.parse().map_err(|_| {
+            self.error(ErrorText::FileBadNumber {
+                text: text.to_owned(),
+            })
+        })
     }
 
     /// Fails if anything but blank lines remains.
@@ -131,7 +139,7 @@ impl<'a> Lines<'a> {
             let line = &self.text[from..to];
             self.next += 1;
             if !line.trim().is_empty() {
-                return Err(self.error("unexpected content at the end of the file"));
+                return Err(self.error(ErrorText::FileTrailing));
             }
         }
         Ok(())
@@ -143,7 +151,7 @@ impl<'a> Lines<'a> {
 pub(crate) fn header(
     lines: &mut Lines,
     magic: &str,
-    kind: &str,
+    kind: FormatKind,
     newest: u32,
 ) -> Result<u32, FormatError> {
     let line = lines.next_line()?;
@@ -153,12 +161,10 @@ pub(crate) fn header(
         parts.next().and_then(|v| v.parse::<u32>().ok()),
     ) {
         (Some(found), Some(version)) if found == magic && version >= 1 => version,
-        _ => return Err(lines.error(format!("not an Asciitect {kind} file"))),
+        _ => return Err(lines.error(ErrorText::FileNotOfKind { kind })),
     };
     if version > newest {
-        return Err(lines.error(format!(
-            "this {kind} file needs a newer version of Asciitect (format {version})"
-        )));
+        return Err(lines.error(ErrorText::FileNeedsNewer { kind, version }));
     }
     Ok(version)
 }

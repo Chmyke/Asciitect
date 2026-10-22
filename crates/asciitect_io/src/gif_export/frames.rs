@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::io::Write;
 
 use asciitect_render::Image;
+use asciitect_text::GifDefect;
 
 use super::{GifError, encoding, palette::Colors};
 
@@ -133,7 +134,7 @@ fn frame(
     let scale = settings.scale;
     let colors = settings
         .colors
-        .ok_or(GifError::Internal("missing palette"))?;
+        .ok_or(GifError::Internal(GifDefect::MissingPalette))?;
     let mut indices = Vec::with_capacity((width * height * scale * scale) as usize);
     for y in top..top + height {
         let start = indices.len();

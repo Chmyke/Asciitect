@@ -17,7 +17,7 @@ use eframe::egui::{
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::shortcuts::{Action, Keyboard};
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{ErrorText, Phrase, ToolText};
 
 /// What the window says when an image cannot be read: `name`, the file's, then why, as for a
 /// project; a pasted image has no name, and then only why.
@@ -320,7 +320,7 @@ impl Job for ImportPictureJob {
                 }
             }
             (None, _) => {
-                return Err(ImageError::Unreadable(ToolText::ReadAlready.to_string()));
+                return Err(ImageError::Unreadable(ErrorText::ReadAlready));
             }
         };
         self.progress.done = 1;

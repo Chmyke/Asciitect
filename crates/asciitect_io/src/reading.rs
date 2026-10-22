@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use asciitect_core::{Document, Font};
+use asciitect_text::{ErrorText, FormatKind};
 
 use crate::fontblock::FontRead;
 use crate::project::ProjectRead;
@@ -132,11 +133,13 @@ impl Job for FontFileJob {
         let (read, over) = (&mut self.read, &mut self.over);
         self.text.step(|lines, until| {
             if *over {
-                return Err(lines.error("the font was already read"));
+                return Err(lines.error(ErrorText::FileAlreadyRead {
+                    kind: FormatKind::Font,
+                }));
             }
             let result = (|| {
                 if read.is_none() {
-                    header(lines, "asciifont", "font", 1)?;
+                    header(lines, "asciifont", FormatKind::Font, 1)?;
                     *read = Some(FontRead::begin(lines)?);
                 }
                 let font = read.as_mut().expect("the font block was begun");

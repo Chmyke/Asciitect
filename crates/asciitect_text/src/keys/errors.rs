@@ -7,6 +7,32 @@ use std::borrow::Cow;
 
 use crate::{Lang, Phrase, en};
 
+/// The kind of a project or font file, as a message names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatKind {
+    Project,
+    Font,
+}
+
+/// A mirror axis, as a message names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorAxis {
+    Vertical,
+    Horizontal,
+}
+
+/// What an export relied on that did not hold: a defect, not a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GifDefect {
+    LostState,
+    MissingFrame,
+    RenderFailed,
+    InvalidMemoryLimit,
+    MissingPalette,
+    MissingTransparencyEntry,
+    MissingExactColor,
+}
+
 /// The message of an error.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ErrorText {
@@ -102,7 +128,7 @@ pub enum ErrorText {
         message: String,
     },
     GifInternal {
-        what: &'static str,
+        what: GifDefect,
     },
     Overflow,
     // Font import.
@@ -122,9 +148,52 @@ pub enum ErrorText {
     ImportFinished,
     // Image import.
     NotAnImage,
+    /// The image could not be read, for `reason`.
     Unreadable {
+        reason: Box<ErrorText>,
+    },
+    ReadAlready,
+    ReadTooBig {
+        mib: usize,
+    },
+    ReadPixelBytes {
+        bytes: usize,
+        width: u32,
+        height: u32,
+    },
+    ReadNoMemory,
+    ReadColorKind,
+    ReadHeader,
+    ReadCutShort,
+    ReadJpegDamaged,
+    ReadNoScreen,
+    ReadNoImage,
+    /// The words of a decoder or encoder library, as it wrote them.
+    ReadCodec {
+        message: String,
+    },
+    PictureBytes {
+        bytes: usize,
+        width: u32,
+        height: u32,
+    },
+    PictureTooBig {
+        width: u32,
+        height: u32,
+        max_side: u32,
+        max_pixels: u64,
+    },
+    // A stored reference image.
+    ReferenceNotRgba,
+    ReferenceSide {
+        max_side: u32,
+        max_pixels: u64,
+    },
+    ReferenceDamaged {
         detail: String,
     },
+    ReferenceEndsEarly,
+    ReferenceRowWidth,
     TooManyPixels {
         millions: u64,
     },
@@ -138,8 +207,77 @@ pub enum ErrorText {
     // Text format.
     FormatLine {
         line: usize,
-        message: String,
+        message: Box<ErrorText>,
     },
+    FileUnexpectedEnd,
+    FileExpected {
+        keyword: String,
+    },
+    FileValueCount {
+        keyword: String,
+        count: usize,
+    },
+    FileBadNumber {
+        text: String,
+    },
+    FileTrailing,
+    FileNotOfKind {
+        kind: FormatKind,
+    },
+    FileNeedsNewer {
+        kind: FormatKind,
+        version: u32,
+    },
+    FileAlreadyRead {
+        kind: FormatKind,
+    },
+    FileBadCharacter {
+        text: String,
+    },
+    FileGlyphRow {
+        width: u32,
+    },
+    FileBadColor {
+        text: String,
+    },
+    FileCellShape {
+        text: String,
+    },
+    FileMirrorSyntax {
+        axis: MirrorAxis,
+        text: String,
+    },
+    FileMirrorOutside {
+        axis: MirrorAxis,
+        place: u32,
+        max: u32,
+    },
+    FileExpectedLayer,
+    FileExpectedTag,
+    FileExpectedCel {
+        layer: usize,
+        frame: usize,
+    },
+    FileCellCount {
+        expected: usize,
+        found: usize,
+    },
+    FileBadCell {
+        token: String,
+    },
+    FileVisibility {
+        text: String,
+    },
+    FileOpacity,
+    FileReferenceWidth {
+        max: u32,
+    },
+    FileReferencePosition {
+        max: i32,
+    },
+    FileImageTooLong,
+    FileExpectedBase64,
+    FileImagePadding,
     // Convert.
     ConvertNoFrame,
     ConvertFrameSize,

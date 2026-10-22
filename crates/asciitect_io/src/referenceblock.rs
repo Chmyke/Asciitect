@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use asciitect_core::{MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Placement, Reference};
+use asciitect_text::ErrorText;
 
 use crate::base64;
 use crate::picture::{ImageError, MAX_PICTURE_PNG_BYTES, StoredPng};
@@ -70,27 +71,26 @@ impl ReferenceRead {
             "visible" => true,
             "hidden" => false,
             other => {
-                return Err(lines.error(format!(
-                    "unknown visibility \"{other}\": expected visible or hidden"
-                )));
+                return Err(lines.error(ErrorText::FileVisibility {
+                    text: other.to_owned(),
+                }));
             }
         };
         // The limits of a placement, as `Document::with_reference` holds them, said here on the
         // line that breaks them.
         let offsets = -MAX_REFERENCE_OFFSET..=MAX_REFERENCE_OFFSET;
         if opacity > 100 {
-            return Err(lines.error("the opacity of the reference is 0 to 100"));
+            return Err(lines.error(ErrorText::FileOpacity));
         }
         if !(1..=MAX_REFERENCE_WIDTH).contains(&width) {
-            return Err(lines.error(format!(
-                "the width of the reference is 1 to {MAX_REFERENCE_WIDTH} pixels"
-            )));
+            return Err(lines.error(ErrorText::FileReferenceWidth {
+                max: MAX_REFERENCE_WIDTH,
+            }));
         }
         if !offsets.contains(&x) || !offsets.contains(&y) {
-            return Err(lines.error(format!(
-                "the position of the reference is within {MAX_REFERENCE_OFFSET} pixels of the \
-                 corner"
-            )));
+            return Err(lines.error(ErrorText::FileReferencePosition {
+                max: MAX_REFERENCE_OFFSET,
+            }));
         }
         let placement = Placement {
             x,
@@ -105,7 +105,7 @@ impl ReferenceRead {
         let png_line = lines.position();
         let len: usize = lines.number(fields[0])?;
         if len > MAX_PICTURE_PNG_BYTES {
-            return Err(lines.error(ImageError::TooLarge.to_string()));
+            return Err(lines.error(ImageError::TooLarge.text()));
         }
         Ok(Self {
             placement,
@@ -127,7 +127,7 @@ impl ReferenceRead {
         work: &mut u64,
     ) -> Result<Option<Reference>, FormatError> {
         let png_line = self.png_line;
-        let fault = |message: String| FormatError {
+        let fault = |message: ErrorText| FormatError {
             line: png_line,
             message,
         };
@@ -165,18 +165,18 @@ fn read_line(lines: &mut Lines, bytes: &mut Vec<u8>, len: usize) -> Result<(), F
     // WHY: a line that cannot fit is refused before it is decoded, so that a line of a
     // gigabyte costs no memory: four characters hold three bytes, less the padding.
     if (line.len() / 4 * 3).saturating_sub(2) > room {
-        return Err(lines.error("the image is longer than the `png` line says"));
+        return Err(lines.error(ErrorText::FileImageTooLong));
     }
     let chunk = match base64::decode(line) {
         Some(chunk) if !chunk.is_empty() => chunk,
-        _ => return Err(lines.error("expected a line of base64 text")),
+        _ => return Err(lines.error(ErrorText::FileExpectedBase64)),
     };
     if chunk.len() > room {
-        return Err(lines.error("the image is longer than the `png` line says"));
+        return Err(lines.error(ErrorText::FileImageTooLong));
     }
     // The writer pads only where the picture ends.
     if line.ends_with('=') && chunk.len() != room {
-        return Err(lines.error("`=` ends the image: only its last line is padded"));
+        return Err(lines.error(ErrorText::FileImagePadding));
     }
     bytes.extend_from_slice(&chunk);
     Ok(())

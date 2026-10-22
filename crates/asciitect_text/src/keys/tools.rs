@@ -133,7 +133,6 @@ pub enum ToolText {
         width: u32,
         height: u32,
     },
-    ReadAlready,
 }
 
 impl Phrase for ToolText {

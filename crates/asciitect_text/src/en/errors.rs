@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::ErrorText;
+use crate::{ErrorText, FormatKind, GifDefect, MirrorAxis};
 
 pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
     use ErrorText as E;
@@ -82,7 +82,15 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::GifOutsideCanvas => gif("frame outside canvas"),
         E::GifFinished => gif("export already finished"),
         E::GifCodec { message } => gif(message),
-        E::GifInternal { what } => gif(*what),
+        E::GifInternal { what } => gif(match what {
+            GifDefect::LostState => "export lost its state",
+            GifDefect::MissingFrame => "missing frame",
+            GifDefect::RenderFailed => "could not render frame",
+            GifDefect::InvalidMemoryLimit => "invalid memory limit",
+            GifDefect::MissingPalette => "missing palette",
+            GifDefect::MissingTransparencyEntry => "missing transparency entry",
+            GifDefect::MissingExactColor => "missing exact color",
+        }),
         E::Overflow => "file too large".into(),
         E::ImportInvalidOptions {
             max_cell,
@@ -104,7 +112,57 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::ImportResourceLimit => "Font exceeds an import resource limit (64 Mi pixels, 1024 pixels per raster side, 8192 outline commands per glyph, 4 Mi commands in total, 32 Ki glyph parts walked per glyph, 16 Mi in total, 64 Ki charstring operations per glyph, 32 Mi in total, or 64 character maps). Try smaller cells or a smaller pixel height.".into(),
         E::ImportFinished => "This import already finished.".into(),
         E::NotAnImage => "This file is not a PNG, JPEG or GIF image.".into(),
-        E::Unreadable { detail } => format!("The image could not be read: {detail}").into(),
+        E::Unreadable { reason } => format!("The image could not be read: {reason}").into(),
+        E::ReadAlready => "it was read already".into(),
+        E::ReadTooBig { mib } => format!("it is larger than {mib} MiB").into(),
+        E::ReadPixelBytes {
+            bytes,
+            width,
+            height,
+        } => format!("{bytes} bytes of pixels are not an image of {width} by {height} pixels")
+            .into(),
+        E::ReadNoMemory => "there is not enough memory to read it".into(),
+        E::ReadColorKind => "its colors are of a kind that is not read".into(),
+        E::ReadHeader => "its header could not be read".into(),
+        E::ReadCutShort => "unexpected end of file".into(),
+        E::ReadJpegDamaged => "the JPEG data is damaged".into(),
+        E::ReadNoScreen => "its screen has no size".into(),
+        E::ReadNoImage => "it holds no image".into(),
+        E::ReadCodec { message } => message.clone().into(),
+        E::PictureBytes {
+            bytes,
+            width,
+            height,
+        } => format!(
+            "{bytes} bytes of pixels cannot make a picture of {width} by {height} pixels"
+        )
+        .into(),
+        E::PictureTooBig {
+            width,
+            height,
+            max_side,
+            max_pixels,
+        } => format!(
+            "{width} by {height} pixels is more than {max_side} on a side or {max_pixels} in all"
+        )
+        .into(),
+        E::ReferenceNotRgba => "the reference image must be an 8-bit RGBA PNG".into(),
+        E::ReferenceSide {
+            max_side,
+            max_pixels,
+        } => format!(
+            "the reference image is larger than {max_side} pixels on a side or {max_pixels} pixels in all"
+        )
+        .into(),
+        E::ReferenceDamaged { detail } => {
+            format!("the reference image is damaged: {detail}").into()
+        }
+        E::ReferenceEndsEarly => {
+            "the reference image is damaged: it ends before its last row".into()
+        }
+        E::ReferenceRowWidth => {
+            "the reference image is damaged: a row is not as wide as the image".into()
+        }
         E::TooManyPixels { millions } => format!(
             "The image is too large: it has more than {millions} million pixels. Reduce it first."
         )
@@ -117,6 +175,63 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         }
         E::AnimationTooLarge => "This GIF is too large to convert.".into(),
         E::FormatLine { line, message } => format!("line {line}: {message}").into(),
+        E::FileUnexpectedEnd => "unexpected end of file".into(),
+        E::FileExpected { keyword } => format!("expected `{keyword}`").into(),
+        E::FileValueCount { keyword, count } => {
+            format!("`{keyword}` takes {count} value(s)").into()
+        }
+        E::FileBadNumber { text } => format!("`{text}` is not a valid number").into(),
+        E::FileTrailing => "unexpected content at the end of the file".into(),
+        E::FileNotOfKind { kind } => format!("not an Asciitect {} file", kind_noun(*kind)).into(),
+        E::FileNeedsNewer { kind, version } => format!(
+            "this {} file needs a newer version of Asciitect (format {version})",
+            kind_noun(*kind)
+        )
+        .into(),
+        E::FileAlreadyRead { kind } => {
+            format!("the {} was already read", kind_noun(*kind)).into()
+        }
+        E::FileBadCharacter { text } => format!("`{text}` is not a valid character").into(),
+        E::FileGlyphRow { width } => {
+            format!("a glyph row must be {width} characters of `.` or `#`").into()
+        }
+        E::FileBadColor { text } => format!("`{text}` is not a color").into(),
+        E::FileCellShape { text } => {
+            format!("unknown cell shape \"{text}\": expected native or square").into()
+        }
+        E::FileMirrorSyntax { axis, text } => format!(
+            "mirror {} axis \"{text}\" is not a place in half cells or -",
+            axis_noun(*axis)
+        )
+        .into(),
+        E::FileMirrorOutside { axis, place, max } => format!(
+            "mirror {} axis {place} is outside the canvas: expected 1 to {max}",
+            axis_noun(*axis)
+        )
+        .into(),
+        E::FileExpectedLayer => {
+            "expected `layer <visible|hidden> <unlocked|locked> <name>`".into()
+        }
+        E::FileExpectedTag => "expected `tag <from> <to> <name>`".into(),
+        E::FileExpectedCel { layer, frame } => format!("expected `cel {layer} {frame}`").into(),
+        E::FileCellCount { expected, found } => {
+            format!("expected {expected} cells, found {found}").into()
+        }
+        E::FileBadCell { token } => format!("bad cell `{token}`").into(),
+        E::FileVisibility { text } => {
+            format!("unknown visibility \"{text}\": expected visible or hidden").into()
+        }
+        E::FileOpacity => "the opacity of the reference is 0 to 100".into(),
+        E::FileReferenceWidth { max } => {
+            format!("the width of the reference is 1 to {max} pixels").into()
+        }
+        E::FileReferencePosition { max } => format!(
+            "the position of the reference is within {max} pixels of the corner"
+        )
+        .into(),
+        E::FileImageTooLong => "the image is longer than the `png` line says".into(),
+        E::FileExpectedBase64 => "expected a line of base64 text".into(),
+        E::FileImagePadding => "`=` ends the image: only its last line is padded".into(),
         E::ConvertNoFrame => "The image holds no picture.".into(),
         E::ConvertFrameSize => "The image could not be read.".into(),
         E::ConvertEmptyGrid => "The drawing has no cells.".into(),
@@ -125,6 +240,20 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::RenderEmpty => "the image would have no pixels".into(),
         E::RenderTooLarge => "the image would be too large".into(),
         E::RenderOutOfMemory => "not enough memory for the image".into(),
+    }
+}
+
+fn kind_noun(kind: FormatKind) -> &'static str {
+    match kind {
+        FormatKind::Project => "project",
+        FormatKind::Font => "font",
+    }
+}
+
+fn axis_noun(axis: MirrorAxis) -> &'static str {
+    match axis {
+        MirrorAxis::Vertical => "vertical",
+        MirrorAxis::Horizontal => "horizontal",
     }
 }
 

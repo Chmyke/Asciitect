@@ -1,4 +1,5 @@
 use asciitect_core::Font;
+use asciitect_text::FormatKind;
 
 use crate::fontblock::{read_font, write_font};
 use crate::text::{FormatError, LineIndex, Lines, header};
@@ -14,7 +15,7 @@ pub fn write_font_file(font: &Font) -> String {
 pub fn read_font_file(text: &str) -> Result<Font, FormatError> {
     let index = LineIndex::new(text);
     let mut lines = Lines::at(text, &index, 0);
-    header(&mut lines, "asciifont", "font", 1)?;
+    header(&mut lines, "asciifont", FormatKind::Font, 1)?;
     let font = read_font(&mut lines)?;
     lines.expect_end()?;
     Ok(font)
@@ -100,7 +101,10 @@ mod tests {
         for (text, line, needle) in cases {
             let error = read_font_file(text).unwrap_err();
             assert_eq!(error.line, line, "{text:?}");
-            assert!(error.message.contains(needle), "{text:?} gave {error}");
+            assert!(
+                error.message.to_string().contains(needle),
+                "{text:?} gave {error}"
+            );
         }
     }
 }

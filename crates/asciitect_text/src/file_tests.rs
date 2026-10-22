@@ -15,7 +15,7 @@ fn the_window_title_puts_the_drawing_before_the_program() {
 fn a_file_above_its_limit_names_its_kind_and_the_limit_in_whole_mebibytes() {
     assert_eq!(
         FileText::FileTooLarge {
-            noun: FileText::FontFile.to_string(),
+            noun: Box::new(FileText::FontFile),
             mib: 64
         }
         .to_string(),

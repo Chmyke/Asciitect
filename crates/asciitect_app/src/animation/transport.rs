@@ -16,15 +16,15 @@ use asciitect_text::{DialogText, Phrase, TimelineText};
 /// The widest frame rates shown beside the duration.
 fn widest_fps() -> [String; 3] {
     [
-        fps_label("1000"),
-        fps_label("0.0123"),
+        fps_label(1000.0, 0),
+        fps_label(0.0123, 4),
         TimelineText::FpsBelowHundredth.to_string(),
     ]
 }
 
-/// A frame rate whose number is already written.
-fn fps_label(text: &str) -> String {
-    TimelineText::Fps { text: text.into() }.to_string()
+/// A frame rate of `value` frames per second, shown with `decimals` digits after the point.
+fn fps_label(value: f64, decimals: usize) -> String {
+    TimelineText::Fps { value, decimals }.to_string()
 }
 
 /// A frame of `ms` milliseconds as frames per second, with three significant digits at most
@@ -35,13 +35,7 @@ pub fn fps_text(ms: u32) -> String {
         return TimelineText::FpsBelowHundredth.to_string();
     }
     let decimals = (2 - fps.log10().floor() as i32).max(0) as usize;
-    let text = format!("{fps:.decimals$}");
-    let text = if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        &text
-    };
-    fps_label(text)
+    fps_label(fps, decimals)
 }
 
 /// Shows the bar on one row, which never wraps: playback, display, duration, frames.

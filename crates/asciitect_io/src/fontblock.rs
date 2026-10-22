@@ -1,4 +1,5 @@
 use asciitect_core::{Font, FontError, GlyphId, MAX_GLYPHS};
+use asciitect_text::ErrorText;
 
 use crate::text::{FormatError, Lines};
 
@@ -44,9 +45,9 @@ impl FontRead {
         let cell_h: u32 = lines.number(fields[1])?;
         let count: usize = lines.number(fields[2])?;
         if count > MAX_GLYPHS {
-            return Err(lines.error(FontError::TooManyGlyphs.to_string()));
+            return Err(lines.error(FontError::TooManyGlyphs.text()));
         }
-        let font = Font::new(cell_w, cell_h).map_err(|e| lines.error(e.to_string()))?;
+        let font = Font::new(cell_w, cell_h).map_err(|e| lines.error(e.text()))?;
         Ok(Self { font, left: count })
     }
 
@@ -58,28 +59,27 @@ impl FontRead {
             let fields = lines.fields("glyph", 2)?;
             let id = GlyphId(lines.number(fields[0])?);
             if self.font.contains(id) {
-                return Err(lines.error(format!("glyph {} is defined twice", id.0)));
+                return Err(lines.error(FontError::DuplicateId(id).text()));
             }
             let ch = match fields[1] {
                 "-" => None,
-                text => Some(
-                    parse_char(text)
-                        .ok_or_else(|| lines.error(format!("`{text}` is not a valid character")))?,
-                ),
+                text => Some(parse_char(text).ok_or_else(|| {
+                    lines.error(ErrorText::FileBadCharacter {
+                        text: text.to_owned(),
+                    })
+                })?),
             };
             let mut bits = Vec::with_capacity((cell_w * cell_h) as usize);
             for _ in 0..cell_h {
                 let row = lines.next_line()?.trim();
                 if row.len() != cell_w as usize || !row.bytes().all(|b| b == b'.' || b == b'#') {
-                    return Err(lines.error(format!(
-                        "a glyph row must be {cell_w} characters of `.` or `#`"
-                    )));
+                    return Err(lines.error(ErrorText::FileGlyphRow { width: cell_w }));
                 }
                 bits.extend(row.bytes().map(|b| b == b'#'));
             }
             self.font
                 .insert(id, ch, bits)
-                .map_err(|e| lines.error(e.to_string()))?;
+                .map_err(|e| lines.error(e.text()))?;
             self.left -= 1;
         }
         Ok(self.left == 0)

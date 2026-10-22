@@ -26,7 +26,7 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
             format!("Duration of each of the {count} picked frames").into()
         }
         T::DurationOfFrame => "Duration of the frame".into(),
-        T::Fps { text } => format!("{text} fps").into(),
+        T::Fps { value, decimals } => format!("{} fps", rate(*value, *decimals)).into(),
         T::FpsBelowHundredth => "< 0.01 fps".into(),
         T::Frames => "Frames".into(),
         T::AddFrame => "Add frame".into(),
@@ -77,5 +77,15 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::GestureMoveHow => "Drag it".into(),
         T::GestureMoreActions => "More actions".into(),
         T::GestureMoreActionsHow => "Right-click a frame number or a layer name".into(),
+    }
+}
+
+/// `value` with `decimals` digits after the point and no useless zero: 12.50 is "12.5", 10.0 "10".
+fn rate(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        text
     }
 }
