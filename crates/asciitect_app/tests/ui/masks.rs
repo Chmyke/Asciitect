@@ -1,15 +1,11 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::colors::{EDIT_DONE, swatch_name};
+use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{GLYPHS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
-use asciitect_app::tool_options::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT,
-    MIRROR_TOP_BOTTOM, WRITES, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
-};
 use asciitect_core::{Channel, ColorId, Tool};
-use asciitect_text::BarText;
+use asciitect_text::{BarText, Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Event, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -22,13 +18,13 @@ fn click_label(window: &mut Window, label: &str) {
 #[test]
 fn the_writes_toggles_change_the_mask_and_keep_one_on() {
     let mut window = window();
-    click_label(&mut window, WRITES_GLYPH);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesGlyph.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     let mask = window.state().editor.session.mask();
     assert!(mask.has(Channel::Color));
     assert!(!mask.has(Channel::Glyph));
     assert!(!mask.has(Channel::Background));
-    click_label(&mut window, WRITES_COLOR);
+    click_label(&mut window, &ToolText::WritesColor.show());
     let mask = window.state().editor.session.mask();
     assert!(mask.has(Channel::Color), "the last channel stays on");
     assert!(!mask.has(Channel::Glyph) && !mask.has(Channel::Background));
@@ -39,20 +35,34 @@ fn the_toggles_tell_whether_their_channel_is_on() {
     let mut window = window();
     let state =
         |window: &Window, label: &str| window.get_by_label(label).accesskit_node().toggled();
-    for label in [WRITES_GLYPH, WRITES_COLOR, WRITES_BACKGROUND] {
+    for label in [
+        &ToolText::WritesGlyph.show(),
+        &ToolText::WritesColor.show(),
+        &ToolText::WritesBackground.show(),
+    ] {
         assert_eq!(state(&window, label), Some(Toggled::True), "{label}");
     }
-    click_label(&mut window, WRITES_GLYPH);
-    assert_eq!(state(&window, WRITES_GLYPH), Some(Toggled::False));
-    assert_eq!(state(&window, WRITES_COLOR), Some(Toggled::True));
+    click_label(&mut window, &ToolText::WritesGlyph.show());
+    assert_eq!(
+        state(&window, &ToolText::WritesGlyph.show()),
+        Some(Toggled::False)
+    );
+    assert_eq!(
+        state(&window, &ToolText::WritesColor.show()),
+        Some(Toggled::True)
+    );
 }
 
 #[test]
 fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
     let mut window = window();
     let greyed = |window: &Window| {
-        [FILL_TOUCHING, FILL_EVERYWHERE, FILL_ALL_FRAMES]
-            .map(|label| window.get_by_label(label).accesskit_node().is_disabled())
+        [
+            &ToolText::FillTouching.show(),
+            &ToolText::FillEverywhere.show(),
+            &ToolText::FillAllFrames.show(),
+        ]
+        .map(|label| window.get_by_label(label).accesskit_node().is_disabled())
     };
     assert_eq!(greyed(&window), [true; 3]);
     window.state_mut().perform(Action::Fill);
@@ -68,16 +78,18 @@ fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
 }
 
 /// The widgets of the line of the tool options.
-const OPTIONS: [&str; 8] = [
-    WRITES_GLYPH,
-    WRITES_BACKGROUND,
-    FILL_TOUCHING,
-    FILL_EVERYWHERE,
-    FILL_ALL_FRAMES,
-    FILLED,
-    MIRROR_LEFT_RIGHT,
-    MIRROR_TOP_BOTTOM,
-];
+fn options() -> [String; 8] {
+    [
+        ToolText::WritesGlyph.to_string(),
+        ToolText::WritesBackground.to_string(),
+        ToolText::FillTouching.to_string(),
+        ToolText::FillEverywhere.to_string(),
+        ToolText::FillAllFrames.to_string(),
+        ToolText::Filled.to_string(),
+        ToolText::MirrorLeftRight.to_string(),
+        ToolText::MirrorTopBottom.to_string(),
+    ]
+}
 
 /// The first widget of a group of the tool options, the word before its choices.
 fn group_label(window: &Window, name: &str) -> Rect {
@@ -107,8 +119,8 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
             "the canvas ends at {} where the glyph panel starts, at {size:?}",
             canvas.right()
         );
-        for label in OPTIONS {
-            let rect = window.get_by_label(label).rect();
+        for label in options() {
+            let rect = window.get_by_label(&label).rect();
             assert!(
                 rect.bottom() <= canvas.top(),
                 "{label} above the canvas at {size:?}"
@@ -120,10 +132,12 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
         }
         // The first widget of each group, in the order of the line.
         let groups = [
-            group_label(&window, WRITES),
-            group_label(&window, FILL_LABEL),
-            window.get_by_label(FILLED).rect(),
-            window.get_by_label(MIRROR_LEFT_RIGHT).rect(),
+            group_label(&window, &ToolText::Writes.show()),
+            group_label(&window, &ToolText::Fill.show()),
+            window.get_by_label(&ToolText::Filled.show()).rect(),
+            window
+                .get_by_label(&ToolText::MirrorLeftRight.show())
+                .rect(),
         ];
         let mut separators_owed = 0;
         for pair in groups.windows(2) {
@@ -157,7 +171,10 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
 
 /// How many separators were drawn between the top of the tool options and the canvas.
 fn separators_over_the_canvas(window: &Window) -> usize {
-    let top = window.get_by_label(WRITES_GLYPH).rect().top();
+    let top = window
+        .get_by_label(&ToolText::WritesGlyph.show())
+        .rect()
+        .top();
     let canvas = window.get_by_label("Canvas").rect().top();
     vertical_lines(window)
         .into_iter()
@@ -172,22 +189,22 @@ fn everywhere_and_all_frames_drive_the_session_fill() {
     window.run();
     assert!(
         window
-            .get_by_label(FILL_ALL_FRAMES)
+            .get_by_label(&ToolText::FillAllFrames.show())
             .accesskit_node()
             .is_disabled(),
         "All frames waits for Everywhere"
     );
-    click_label(&mut window, FILL_EVERYWHERE);
+    click_label(&mut window, &ToolText::FillEverywhere.show());
     assert!(window.state().editor.session.fill.everywhere);
     assert!(
         !window
-            .get_by_label(FILL_ALL_FRAMES)
+            .get_by_label(&ToolText::FillAllFrames.show())
             .accesskit_node()
             .is_disabled()
     );
-    click_label(&mut window, FILL_ALL_FRAMES);
+    click_label(&mut window, &ToolText::FillAllFrames.show());
     assert!(window.state().editor.session.fill.all_frames);
-    click_label(&mut window, FILL_TOUCHING);
+    click_label(&mut window, &ToolText::FillTouching.show());
     assert!(!window.state().editor.session.fill.everywhere);
 }
 
@@ -195,8 +212,8 @@ fn everywhere_and_all_frames_drive_the_session_fill() {
 fn color_alone_on_the_eraser_says_so_in_the_status_bar() {
     let mut window = window();
     click(&mut window, 4, 4);
-    click_label(&mut window, WRITES_GLYPH);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesGlyph.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     window.state_mut().perform(Action::Eraser);
     window.run();
     assert!(
@@ -212,7 +229,7 @@ fn color_alone_on_the_eraser_says_so_in_the_status_bar() {
             .is_some()
     );
     assert_eq!(char_at(&window, 4, 4), Some('#'), "nothing was erased");
-    click_label(&mut window, WRITES_GLYPH);
+    click_label(&mut window, &ToolText::WritesGlyph.show());
     assert!(
         window
             .query_by_label(&BarText::ErasesNothing.to_string())
@@ -229,8 +246,8 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
         .session
         .set_right_tool(Tool::Pencil);
     click(&mut window, 4, 4);
-    click_label(&mut window, WRITES_GLYPH);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesGlyph.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
@@ -279,8 +296,8 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
         .set_right_tool(Tool::Pencil);
     window.state_mut().editor.session.insert_layer().unwrap();
     window.state_mut().editor.session.set_layer(0);
-    click_label(&mut window, WRITES_GLYPH);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesGlyph.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
@@ -356,15 +373,15 @@ fn the_default_settings_show_no_reminder_in_the_status_bar() {
 #[test]
 fn an_unusual_setting_is_reminded_in_the_status_bar_and_forgotten_with_it() {
     let mut window = window();
-    click_label(&mut window, WRITES_COLOR);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesColor.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     assert!(
         window
             .query_by_label(&BarText::WritesGlyphOnly.to_string())
             .is_some()
     );
-    click_label(&mut window, WRITES_COLOR);
-    click_label(&mut window, WRITES_BACKGROUND);
+    click_label(&mut window, &ToolText::WritesColor.show());
+    click_label(&mut window, &ToolText::WritesBackground.show());
     assert!(
         window
             .query_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -372,13 +389,13 @@ fn an_unusual_setting_is_reminded_in_the_status_bar_and_forgotten_with_it() {
     );
     window.state_mut().perform(Action::Fill);
     window.run();
-    click_label(&mut window, FILL_EVERYWHERE);
+    click_label(&mut window, &ToolText::FillEverywhere.show());
     assert!(
         window
             .query_by_label(&BarText::FillEverywhereInFrame.to_string())
             .is_some()
     );
-    click_label(&mut window, FILL_ALL_FRAMES);
+    click_label(&mut window, &ToolText::FillAllFrames.show());
     assert!(
         window
             .query_by_label(&BarText::FillEverywhereInEveryFrame.to_string())
@@ -480,7 +497,9 @@ fn a_swatch_edit_shows_its_area_and_the_hex_field_without_scrolling() {
             assert!(window.state().editor.session.palette_edit().is_some());
             let canvas = window.get_by_label("Canvas").rect();
             let hex = window.get_by_role(Role::TextInput).rect();
-            let done = window.get_by_role_and_label(Role::Button, EDIT_DONE).rect();
+            let done = window
+                .get_by_role_and_label(Role::Button, &ToolText::EditDone.show())
+                .rect();
             let case = format!("fill {fill}, double-click {by_double_click}");
             for (name, rect) in [("hex field", hex), ("Done", done)] {
                 assert!(

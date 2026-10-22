@@ -35,6 +35,7 @@ pub(crate) fn checker_texture(ctx: &Context) -> TextureId {
         return texture.id();
     }
     let texture = ctx.load_texture(
+        // text-ok: the name of the texture
         "checkerboard",
         checker_image(),
         TextureOptions::NEAREST_REPEAT,

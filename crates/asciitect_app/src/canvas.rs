@@ -11,10 +11,7 @@ use crate::editor::Editor;
 use crate::frame::{Display, Update, color_image, display, update_for};
 use crate::view::{self, View};
 use crate::{mirror_axis, resize, theme};
-
-/// Shown instead of a canvas that cannot be drawn: one of its cels does not match it, which no
-/// file read gives (a canvas too large for one texture is shown reduced).
-pub const CANNOT_DISPLAY: &str = "This canvas cannot be displayed. It can still be saved.";
+use asciitect_text::{Phrase, ToolText};
 
 /// The filters of the canvas texture: crisp pixels when the image is enlarged, averaged pixels
 /// when it is reduced below 1:1. `zoom` is screen pixels per image pixel, `step` the image
@@ -92,6 +89,7 @@ impl Surface {
         {
             self.onion_shown = Some(onion);
             self.onion_texture = crate::animation::onion_image(doc, frame, shape, step, span)
+                // text-ok: the name of the texture
                 .map(|image| ctx.load_texture("onion-skin", color_image(&image), options));
         } else if let Some(texture) = &mut self.onion_texture {
             // Only the cells that changed: the overlay of a region depends on that region alone.
@@ -141,6 +139,7 @@ impl Surface {
                 Some(texture) => texture.set(color_image(&image), options),
                 None => {
                     let image = color_image(&image);
+                    // text-ok: the name of the texture
                     let texture = ctx.load_texture("canvas", image, options);
                     self.texture = Some(texture);
                 }
@@ -189,13 +188,15 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
         crate::reference::let_go(ui, editor);
-        ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
+        // `ToolText::CannotDisplay`: one of its cels does not match the canvas, which no file read
+        // gives (a canvas too large for one texture is shown reduced).
+        ui.centered_and_justified(|ui| ui.label(ToolText::CannotDisplay.show()));
         return;
     };
     // Not focusable (`Sense::drag()` would be): a canvas that Tab stopped on would hold the
     // focus, and with it Enter and the arrows, until something else took it.
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, ToolText::Canvas.show()));
     editor.canvas_area = Some(area);
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
@@ -305,13 +306,16 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 
 /// What the help window tells of the canvas: what happens, then how. Keep it in step with
 /// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
-pub const GESTURES: [(&str, &str); 6] = [
-    ("Zoom", "Wheel"),
-    ("Pan", "Space + drag · Middle drag"),
-    ("Move the selection", "Drag inside it"),
-    ("Cancel a shape or selection", "Esc while dragging"),
-    ("New line of text", "Enter"),
-    ("Stop typing", "Esc while typing"),
+pub const GESTURES: [(ToolText, ToolText); 6] = [
+    (ToolText::GestureZoom, ToolText::GestureZoomHow),
+    (ToolText::GesturePan, ToolText::GesturePanHow),
+    (
+        ToolText::GestureMoveSelection,
+        ToolText::GestureMoveSelectionHow,
+    ),
+    (ToolText::GestureCancel, ToolText::GestureCancelHow),
+    (ToolText::GestureNewLine, ToolText::GestureNewLineHow),
+    (ToolText::GestureStopTyping, ToolText::GestureStopTypingHow),
 ];
 
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.

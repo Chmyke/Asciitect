@@ -1,12 +1,13 @@
 //! The mirror axes on the canvas: each one painted where it lies, and moved by its handle in
 //! half cells.
 
+use asciitect_text::{Phrase, ToolText};
 use std::path::PathBuf;
 
 use crate::common::*;
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
-use asciitect_app::mirror_axis::{Axis, DRAG_TIP};
+use asciitect_app::mirror_axis::Axis;
 use asciitect_app::resize::Handle;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::{App, dialogs::Dialog, theme};
@@ -80,7 +81,7 @@ fn size(window: &Window) -> (u32, u32) {
 }
 
 fn handle_center(window: &Window, axis: Axis) -> Pos2 {
-    window.get_by_label(axis.name()).rect().center()
+    window.get_by_label(&axis.name().show()).rect().center()
 }
 
 /// Width and height of one cell on screen, in points.
@@ -129,7 +130,11 @@ fn an_axis_on_is_painted_where_it_lies() {
         horizontal: None,
     });
     assert_eq!(axis_places(&window).1, Vec::<f32>::new(), "an axis off");
-    assert!(window.query_by_label(Axis::Horizontal.name()).is_none());
+    assert!(
+        window
+            .query_by_label(&Axis::Horizontal.name().show())
+            .is_none()
+    );
 }
 
 #[test]
@@ -197,7 +202,11 @@ fn the_handle_tells_what_it_does() {
         window.step();
     }
     window.run();
-    assert!(window.query_by_label(DRAG_TIP).is_some());
+    assert!(
+        window
+            .query_by_label(&ToolText::DragAxisTip.show())
+            .is_some()
+    );
 }
 
 #[test]
@@ -267,8 +276,8 @@ fn a_drag_that_ends_where_it_began_adds_no_step() {
 #[test]
 fn the_handle_takes_the_drag_over_the_middle_resize_grip() {
     let mut window = mirrored(MIDDLE);
-    let grip = window.get_by_label(Handle::Top.name()).rect();
-    let triangle = window.get_by_label(Axis::Vertical.name()).rect();
+    let grip = window.get_by_label(&Handle::Top.name().show()).rect();
+    let triangle = window.get_by_label(&Axis::Vertical.name().show()).rect();
     assert!(
         grip.intersects(triangle),
         "the axis in the middle sits on the grip"
@@ -288,12 +297,28 @@ fn the_handle_takes_the_drag_over_the_middle_resize_grip() {
 #[test]
 fn no_handle_when_its_edge_is_off_screen() {
     let mut window = mirrored(MIDDLE);
-    assert!(window.query_by_label(Axis::Vertical.name()).is_some());
-    assert!(window.query_by_label(Axis::Horizontal.name()).is_some());
+    assert!(
+        window
+            .query_by_label(&Axis::Vertical.name().show())
+            .is_some()
+    );
+    assert!(
+        window
+            .query_by_label(&Axis::Horizontal.name().show())
+            .is_some()
+    );
     window.state_mut().editor.view.zoom = 32.0;
     window.run();
-    assert!(window.query_by_label(Axis::Vertical.name()).is_none());
-    assert!(window.query_by_label(Axis::Horizontal.name()).is_none());
+    assert!(
+        window
+            .query_by_label(&Axis::Vertical.name().show())
+            .is_none()
+    );
+    assert!(
+        window
+            .query_by_label(&Axis::Horizontal.name().show())
+            .is_none()
+    );
     let (xs, ys) = axis_places(&window);
     assert_eq!((xs.len(), ys.len()), (1, 1), "the axes still show");
 }

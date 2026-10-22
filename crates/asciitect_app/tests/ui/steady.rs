@@ -6,16 +6,15 @@ use std::collections::BTreeMap;
 use crate::common::fake_browser::FakeBrowser;
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::colors::{ADD_COLOR, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH, swatch_name};
+use asciitect_app::colors::swatch_name;
 use asciitect_app::dialogs::{Choosing, Dialog, Pending, Purpose};
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::picker::SV_SQUARE;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::BarText;
+use asciitect_text::{BarText, CommonText, Phrase, ToolText};
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -311,7 +310,7 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
             window.run();
         }
         for axis in [Axis::Vertical, Axis::Horizontal] {
-            let center = window.get_by_label(axis.name()).rect().center();
+            let center = window.get_by_label(&axis.name().show()).rect().center();
             let found = change_moves(&mut window, |window| {
                 send(window, [Event::PointerMoved(center)]);
             });
@@ -321,7 +320,7 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
             let others = |found: Vec<String>| -> Vec<String> {
                 found
                     .into_iter()
-                    .filter(|found| !found.contains(axis.name()))
+                    .filter(|found| !found.contains(&*axis.name().show()))
                     .collect()
             };
             let to = center + vec2(25.0, 25.0);
@@ -1115,7 +1114,7 @@ fn add_colors(window: &mut Window, count: u8) {
 
 /// What moved, leaving out the "+" block, which follows the last color of the palette.
 fn moves_but_the_plus_block(found: Vec<String>) -> Vec<String> {
-    let plus = format!("{:?} {ADD_COLOR:?}", Role::Button);
+    let plus = format!("{:?} {:?}", Role::Button, ToolText::AddColor.to_string());
     found
         .into_iter()
         .filter(|moved| !moved.starts_with(&plus))
@@ -1159,10 +1158,10 @@ fn the_color_column_has_nothing_to_scroll_in_the_usual_window() {
 #[test]
 fn starting_and_ending_a_shared_swatch_edit_moves_nothing() {
     let mut window = window();
-    for end in [EDIT_DONE, EDIT_CANCEL] {
+    for end in [&ToolText::EditDone.show(), &CommonText::Cancel.show()] {
         let found = change_moves(&mut window, |window| {
             window
-                .get_by_role_and_label(Role::Button, EDIT_SWATCH)
+                .get_by_role_and_label(Role::Button, &ToolText::EditSwatch.show())
                 .click();
             window.run();
         });
@@ -1505,7 +1504,9 @@ fn editing_a_swatch_by_double_click_and_picker_moves_nothing() {
     assert!(window.state().editor.session.palette_edit().is_some());
     assert_still(&found);
     let found = change_moves(&mut window, |window| {
-        let square = window.get_by_label(SV_SQUARE).rect();
+        let square = window
+            .get_by_label(&ToolText::SaturationAndValue.show())
+            .rect();
         drag_points(
             window,
             &[
@@ -1528,7 +1529,7 @@ fn editing_a_swatch_by_double_click_and_picker_moves_nothing() {
     assert_still(&found);
     let found = change_moves(&mut window, |window| {
         window
-            .get_by_role_and_label(Role::Button, EDIT_DONE)
+            .get_by_role_and_label(Role::Button, &ToolText::EditDone.show())
             .click();
         window.run();
     });

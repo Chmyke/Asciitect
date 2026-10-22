@@ -1,0 +1,147 @@
+//! Texts of the canvas and its tools: the color column and picker, the options of the painting
+//! tools, the size panel, the mirror axes and the reference image.
+
+use std::borrow::Cow;
+
+use crate::{Lang, Phrase, en};
+
+/// A text of the canvas and its tools.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolText {
+    // The canvas.
+    CannotDisplay,
+    Canvas,
+    CanvasSize,
+    GestureZoom,
+    GestureZoomHow,
+    GesturePan,
+    GesturePanHow,
+    GestureMoveSelection,
+    GestureMoveSelectionHow,
+    GestureCancel,
+    GestureCancelHow,
+    GestureNewLine,
+    GestureNewLineHow,
+    GestureStopTyping,
+    GestureStopTypingHow,
+    // The color column.
+    Colors,
+    Glyph,
+    Background,
+    WellGlyph,
+    WellBackground,
+    WellTip {
+        name: String,
+    },
+    NoBackground,
+    TransparentBackground,
+    BrushPreview,
+    HexField,
+    AddColor,
+    EditSwatch,
+    EditSwatchTip,
+    EditDone,
+    EditBanner,
+    EditBannerUsage {
+        count: usize,
+    },
+    SwatchName {
+        id: u32,
+    },
+    SwatchTip {
+        hex: String,
+    },
+    // The color picker.
+    SaturationAndValue,
+    Hue,
+    // The options of the painting tools.
+    Writes,
+    Color,
+    BackgroundShort,
+    FillTouchingShort,
+    FillEverywhereShort,
+    FillAllFramesShort,
+    Fill,
+    Filled,
+    MirrorLeftRight,
+    MirrorTopBottom,
+    WritesGlyph,
+    WritesColor,
+    WritesBackground,
+    FillTouching,
+    FillEverywhere,
+    FillAllFrames,
+    TipGlyph,
+    TipColor,
+    TipBackground,
+    TipFillGreyed,
+    TipFilled,
+    TipFilledGreyed,
+    // The tool buttons and the right-click tool.
+    RightBadge,
+    RightTipSet,
+    RightTipIs,
+    RightTipNever,
+    RightBadgeLetter,
+    // The size panel, its handles and the shape of the cells.
+    SquareCells,
+    AlreadySquare,
+    BorderHint,
+    SquareCellsTip,
+    SizeLabel {
+        cols: u32,
+        rows: u32,
+    },
+    EachCell {
+        w: u32,
+        h: u32,
+    },
+    EachCellSquare {
+        w: u32,
+        h: u32,
+        glyph_w: u32,
+        glyph_h: u32,
+    },
+    HandleLeft,
+    HandleRight,
+    HandleTop,
+    HandleBottom,
+    HandleTopLeft,
+    HandleTopRight,
+    HandleBottomLeft,
+    HandleBottomRight,
+    // The mirror axes.
+    DragAxisTip,
+    MirrorAxisLeftRight,
+    MirrorAxisTopBottom,
+    // The reference image and the conversions.
+    ReferenceImage,
+    ReferenceTip,
+    Convert,
+    ConvertReference,
+    ConvertImage,
+    ConvertPasted,
+    ImportImage,
+    PasteImage,
+    Opacity,
+    Visible,
+    RemoveReference,
+    NoClipboardImage,
+    PressToPaste,
+    ImportingImage,
+    ImageReduced {
+        width: u32,
+        height: u32,
+    },
+    ReadAlready,
+}
+
+impl Phrase for ToolText {
+    fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
+        match lang {
+            Lang::En => en::tools(self),
+        }
+    }
+}
+
+crate::phrase_display!(ToolText);

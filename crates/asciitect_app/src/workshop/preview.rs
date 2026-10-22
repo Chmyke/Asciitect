@@ -63,7 +63,7 @@ impl Preview {
         let Some(Update::Full(image)) =
             frame::update_for(previewed, shape, 0, Dirty::All, display.step)
         else {
-            return Err(crate::canvas::CANNOT_DISPLAY.to_owned());
+            return Err(asciitect_text::ToolText::CannotDisplay.to_string());
         };
         let pixels = color_image(&image);
         let texture = match self.drawing.take() {

@@ -11,21 +11,6 @@ use std::path::{Path, PathBuf};
 /// Files (relative to `src`) that still spell out some texts. A file leaves the list when its
 /// last text moves to a key, and the check fails if a file stays on it with nothing to flag.
 const PENDING: &[&str] = &[
-    "animation.rs",
-    "animation/grid.rs",
-    "animation/preview.rs",
-    "animation/transport.rs",
-    "canvas.rs",
-    "canvas_overlay.rs",
-    "canvas_overlay/floating.rs",
-    "colors.rs",
-    "mirror_axis.rs",
-    "picker.rs",
-    "reference.rs",
-    "reference_panel.rs",
-    "resize.rs",
-    "tool_options.rs",
-    "tools.rs",
     "workshop/footer.rs",
     "workshop/glyph_sheet.rs",
     "workshop/job.rs",

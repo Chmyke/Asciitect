@@ -1,0 +1,60 @@
+//! The texts of the timeline that carry values or choose their form: they read as they did when
+//! the screens spelled them out.
+
+use super::*;
+
+#[test]
+fn a_frame_rate_reads_with_its_unit() {
+    let fps = |text: &str| TimelineText::Fps { text: text.into() }.to_string();
+    assert_eq!(fps("10"), "10 fps");
+    assert_eq!(fps("12.5"), "12.5 fps");
+    assert_eq!(fps("0.333"), "0.333 fps");
+    assert_eq!(TimelineText::FpsBelowHundredth.to_string(), "< 0.01 fps");
+}
+
+#[test]
+fn the_texts_that_reserve_a_width_keep_their_letters() {
+    assert_eq!(TimelineText::LongestDuration.to_string(), "99999 ms");
+    assert_eq!(TimelineText::DurationSuffix.to_string(), " ms");
+}
+
+#[test]
+fn the_accessible_names_of_the_grid_carry_their_numbers() {
+    assert_eq!(
+        TimelineText::CelName { layer: 2, frame: 5 }.to_string(),
+        "Layer 2, frame 5"
+    );
+    assert_eq!(
+        TimelineText::LayerVisible { number: 3 }.to_string(),
+        "Layer 3 visible"
+    );
+    assert_eq!(
+        TimelineText::LayerLocked { number: 3 }.to_string(),
+        "Layer 3 locked"
+    );
+    assert_eq!(TimelineText::Frame { number: 4 }.to_string(), "Frame 4");
+    assert_eq!(
+        TimelineText::FrameTip { number: 4, ms: 80 }.to_string(),
+        "Frame 4 \u{b7} 80 ms"
+    );
+}
+
+#[test]
+fn the_duration_tip_names_how_many_frames_it_changes() {
+    assert_eq!(
+        TimelineText::DurationOfPicked { count: 3 }.to_string(),
+        "Duration of each of the 3 picked frames"
+    );
+}
+
+#[test]
+fn the_preview_names_the_reduction_of_the_pixels() {
+    assert_eq!(
+        TimelineText::PixelsOneToOne.to_string(),
+        "1:1 pixels \u{b7} scroll to inspect"
+    );
+    assert_eq!(
+        TimelineText::PixelsReduced { step: 4 }.to_string(),
+        "1:4 pixels \u{b7} scroll to inspect"
+    );
+}

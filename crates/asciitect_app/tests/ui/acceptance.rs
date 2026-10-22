@@ -2,10 +2,11 @@
 //! saves it, opens it again and exports it as PNG. This test does exactly that,
 //! through the window only.
 
+use asciitect_text::{Phrase, ToolText};
 use std::path::PathBuf;
 
 use crate::common::*;
-use asciitect_app::colors::{NO_BACKGROUND, swatch_name};
+use asciitect_app::colors::swatch_name;
 use asciitect_app::dialogs::MOUSE_HELP;
 use asciitect_app::files::Picker;
 use asciitect_core::{ColorId, DEFAULT_PALETTE_CREDIT};
@@ -75,7 +76,7 @@ fn draw_save_reopen_and_export() {
     drag(&mut window, &[(1, 1), (6, 4)]);
     press(&mut window, "Glyph A");
     press(&mut window, &swatch_name(ColorId(12)));
-    press(&mut window, NO_BACKGROUND);
+    press(&mut window, &ToolText::NoBackground.show());
     key(&mut window, Modifiers::NONE, Key::B);
     click(&mut window, 3, 2);
     assert_eq!(char_at(&window, 1, 1), Some('@'));
@@ -151,7 +152,7 @@ fn the_mouse_and_the_gestures_share_one_section_of_the_help() {
     let rows = MOUSE_HELP.iter().map(|(what, _)| what.to_string()).chain(
         asciitect_app::canvas::GESTURES
             .iter()
-            .map(|(what, _)| (*what).to_owned()),
+            .map(|(what, _)| what.to_string()),
     );
     for what in rows {
         let found: Vec<_> = window.query_all_by_label(&what).collect();

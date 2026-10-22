@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use asciitect_text::FileText;
+use asciitect_text::{FileText, ToolText};
 use eframe::egui;
 
 use super::App;
@@ -13,7 +13,7 @@ use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 use crate::files::{self, Ask};
 use crate::recovery::Autosave;
-use crate::reference_panel::{ImportPictureJob, NO_CLIPBOARD_IMAGE, ReferenceRequest};
+use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 
 /// The question a dialog is asked for `purpose`, with `name` proposed for a file to write.
 fn ask_for(purpose: &Purpose, name: String) -> Ask {
@@ -166,7 +166,7 @@ impl App {
                         let job = ImportPictureJob::pixels(image.width, image.height, image.rgba);
                         self.start_picture_import(job, converts, None);
                     }
-                    None => self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
+                    None => self.notify(ToolText::NoClipboardImage.to_string()),
                 }
             }
             // Reads no image: the window opens the workshop itself (`App::reference_request`).

@@ -1,6 +1,6 @@
 use crate::common::*;
-use asciitect_app::RIGHT_BADGE;
 use asciitect_core::{Button, Tool};
+use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
@@ -262,7 +262,7 @@ fn right_clicking_a_tool_button_sets_the_right_click_tool() {
     let mut window = window();
     let button_rect =
         |window: &Window, name: &str| window.get_by_role_and_label(Role::Button, name).rect();
-    let badge = |window: &Window| window.get_by_label(RIGHT_BADGE).rect();
+    let badge = |window: &Window| window.get_by_label(&ToolText::RightBadge.show()).rect();
     assert!(button_rect(&window, "Eraser").contains_rect(badge(&window)));
     window
         .get_by_role_and_label(Role::Button, "Fill")
@@ -286,7 +286,7 @@ fn right_clicking_a_tool_button_sets_the_right_click_tool() {
 fn the_badge_does_not_take_the_click_of_its_button() {
     let mut window = window();
     assert_eq!(window.state().editor.session.tool, Tool::Pencil);
-    window.get_by_label(RIGHT_BADGE).click();
+    window.get_by_label(&ToolText::RightBadge.show()).click();
     window.run();
     assert_eq!(window.state().editor.session.tool, Tool::Eraser);
 }

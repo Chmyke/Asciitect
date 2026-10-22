@@ -8,12 +8,7 @@ use eframe::egui::{
 };
 
 use crate::theme;
-
-/// Name of the square that picks saturation and value.
-pub const SV_SQUARE: &str = "Saturation and value";
-
-/// Name of the strip that picks the hue.
-pub const HUE_STRIP: &str = "Hue";
+use asciitect_text::{Phrase, ToolText};
 
 /// Height of the saturation and value square, in points.
 pub const SQUARE_HEIGHT: f32 = 120.0;
@@ -156,7 +151,9 @@ pub fn show(ui: &mut Ui, hsv: &mut Hsv) -> bool {
 
     let (square, response) =
         ui.allocate_exact_size(vec2(width, SQUARE_HEIGHT), Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, SV_SQUARE));
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Other, true, ToolText::SaturationAndValue.show())
+    });
     if let Some(pos) = response.interact_pointer_pos() {
         (hsv.s, hsv.v) = sv_at(square, pos);
         moved = true;
@@ -168,7 +165,7 @@ pub fn show(ui: &mut Ui, hsv: &mut Hsv) -> bool {
 
     let (strip, response) =
         ui.allocate_exact_size(vec2(width, STRIP_HEIGHT), Sense::click_and_drag());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, HUE_STRIP));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, ToolText::Hue.show()));
     if let Some(pos) = response.interact_pointer_pos() {
         hsv.h = hue_at(strip, pos);
         moved = true;

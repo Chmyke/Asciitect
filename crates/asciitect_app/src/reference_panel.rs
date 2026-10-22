@@ -17,35 +17,7 @@ use eframe::egui::{
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::shortcuts::{Action, Keyboard};
-
-/// Name of the button of the top bar.
-pub const BUTTON: &str = "Reference image";
-/// Tooltip of the button of the top bar: its panel also converts.
-pub const BUTTON_TIP: &str = "Reference and conversion";
-/// The heading of the panel's conversions.
-pub const CONVERT: &str = "Convert";
-/// The panel's way to the conversion workshop, on the reference.
-pub const CONVERT_REFERENCE: &str = "Convert reference…";
-/// The panel's way to the conversion workshop, on an image file.
-pub const CONVERT_IMAGE: &str = "Convert image…";
-/// The panel's way to the conversion workshop, on the clipboard's image.
-pub const CONVERT_PASTED: &str = "Convert pasted image";
-/// The panel's way to an image file.
-pub const IMPORT: &str = "Import image…";
-/// The panel's way to the clipboard's image.
-pub const PASTE: &str = "Paste image";
-/// The name beside the opacity slider.
-pub const OPACITY: &str = "Opacity";
-/// The box that shows or hides the reference.
-pub const VISIBLE: &str = "Visible";
-/// The button that takes the reference away.
-pub const REMOVE: &str = "Remove reference";
-/// What a paste on the desktop says when the clipboard has no image to give.
-pub const NO_CLIPBOARD_IMAGE: &str = "The clipboard holds no image.";
-/// What a page says while it waits for the person to paste an image.
-pub const PRESS_TO_PASTE: &str = "Press Ctrl+V to paste the image.";
-/// The heading of the dialog shown while an image is read.
-pub const IMPORTING: &str = "Importing image…";
+use asciitect_text::{Phrase, ToolText};
 
 /// What the window says when an image cannot be read: `name`, the file's, then why, as for a
 /// project; a pasted image has no name, and then only why.
@@ -59,7 +31,7 @@ pub fn import_failure(name: Option<&str>, error: &ImageError) -> String {
 /// What the window says once an image too large for a drawing file became a picture of `width`
 /// by `height` pixels.
 pub fn reduction_notice(width: u32, height: u32) -> String {
-    format!("The image was reduced to {width} × {height} to fit in the drawing file.")
+    ToolText::ImageReduced { width, height }.to_string()
 }
 
 /// The opacity the greyed slider shows without a reference: the one an imported image starts at.
@@ -112,7 +84,14 @@ pub struct ReferencePanel {
 impl ReferencePanel {
     /// The button of the top bar; a click opens or closes the panel under it.
     pub fn button(&mut self, ui: &mut Ui) {
-        let response = icons::button(ui, Icon::Reference, BUTTON, BUTTON_TIP, self.open, true);
+        let response = icons::button(
+            ui,
+            Icon::Reference,
+            &ToolText::ReferenceImage.show(),
+            &ToolText::ReferenceTip.show(),
+            self.open,
+            true,
+        );
         if response.clicked() {
             self.open = !self.open;
         }
@@ -148,10 +127,10 @@ impl ReferencePanel {
 fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<ReferenceRequest> {
     let mut request = None;
     ui.horizontal(|ui| {
-        if ui.button(IMPORT).clicked() {
+        if ui.button(ToolText::ImportImage.show()).clicked() {
             request = Some(ReferenceRequest::Import);
         }
-        if ui.button(PASTE).clicked() {
+        if ui.button(ToolText::PasteImage.show()).clicked() {
             request = Some(ReferenceRequest::Paste);
         }
     });
@@ -166,7 +145,7 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
         .horizontal(|ui| {
             // WHY: the name goes before the slider, not after its value as `Slider::text` puts
             // it, where it would move each time the value gains or loses a digit.
-            let label = ui.label(OPACITY);
+            let label = ui.label(ToolText::Opacity.show());
             let slider = Slider::new(&mut opacity, 0..=100)
                 .suffix(" %")
                 .update_while_editing(false);
@@ -178,27 +157,33 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
     // The box does what H does, and says so as the tool buttons do.
     let tip = Keyboard::of(ui.ctx()).tip(Action::ToggleReference);
     if ui
-        .add_enabled(enabled, Checkbox::new(&mut visible, VISIBLE))
+        .add_enabled(
+            enabled,
+            Checkbox::new(&mut visible, ToolText::Visible.show()),
+        )
         .on_hover_text(tip)
         .changed()
     {
         editor.session.toggle_reference();
     }
-    if ui.add_enabled(enabled, Button::new(REMOVE)).clicked() {
+    if ui
+        .add_enabled(enabled, Button::new(ToolText::RemoveReference.show()))
+        .clicked()
+    {
         editor.session.remove_reference();
     }
     ui.separator();
-    ui.strong(CONVERT);
+    ui.strong(ToolText::Convert.show());
     if ui
-        .add_enabled(enabled, Button::new(CONVERT_REFERENCE))
+        .add_enabled(enabled, Button::new(ToolText::ConvertReference.show()))
         .clicked()
     {
         request = Some(ReferenceRequest::ConvertReference);
     }
-    if ui.button(CONVERT_IMAGE).clicked() {
+    if ui.button(ToolText::ConvertImage.show()).clicked() {
         request = Some(ReferenceRequest::ConvertImage);
     }
-    if ui.button(CONVERT_PASTED).clicked() {
+    if ui.button(ToolText::ConvertPasted.show()).clicked() {
         request = Some(ReferenceRequest::ConvertPasted);
     }
     request
@@ -335,7 +320,7 @@ impl Job for ImportPictureJob {
                 }
             }
             (None, _) => {
-                return Err(ImageError::Unreadable("it was read already".to_owned()));
+                return Err(ImageError::Unreadable(ToolText::ReadAlready.to_string()));
             }
         };
         self.progress.done = 1;

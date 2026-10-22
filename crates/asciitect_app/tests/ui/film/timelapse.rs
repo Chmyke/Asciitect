@@ -13,14 +13,13 @@
 use std::collections::HashMap;
 
 use super::*;
-use asciitect_app::colors::{NO_BACKGROUND, WELL_BACKGROUND, WELL_GLYPH};
 use asciitect_app::glyphs::glyph_name;
 use asciitect_app::layout::TimelineHeight;
 use asciitect_core::{
     Cell, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Mirror, Tool,
     Well,
 };
-use asciitect_text::FontsText;
+use asciitect_text::{FontsText, Phrase, ToolText};
 use eframe::egui::{Modifiers, MouseWheelUnit, Rect, TouchPhase};
 use egui_kittest::kittest::NodeT;
 
@@ -408,9 +407,9 @@ impl Painter {
     fn well(&mut self, well: Well) {
         if self.window.state().panels.colors.active != well {
             let label = if well == Well::Glyph {
-                WELL_GLYPH
+                &ToolText::WellGlyph.show()
             } else {
-                WELL_BACKGROUND
+                &ToolText::WellBackground.show()
             };
             let to = self.window.get_by_label(label).rect().center();
             self.click(to);
@@ -420,7 +419,10 @@ impl Painter {
 
     fn color(&mut self, well: Well, color: Option<ColorId>) {
         self.well(well);
-        let label = color.map_or_else(|| NO_BACKGROUND.to_owned(), |c| format!("Color {}", c.0));
+        let label = color.map_or_else(
+            || ToolText::NoBackground.to_string(),
+            |c| format!("Color {}", c.0),
+        );
         let to = self.window.get_by_label(&label).rect().center();
         self.click(to);
     }

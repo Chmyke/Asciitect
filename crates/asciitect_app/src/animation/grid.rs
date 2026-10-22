@@ -16,6 +16,7 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
+use asciitect_text::{Phrase, TimelineText};
 
 /// Width of the column of layers, in points.
 const NAMES_WIDTH: f32 = 240.0;
@@ -312,7 +313,11 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
                     StrokeKind::Inside,
                 );
             }
-            let name = format!("Layer {}, frame {}", layer + 1, f + 1);
+            let name = TimelineText::CelName {
+                layer: layer + 1,
+                frame: f + 1,
+            }
+            .to_string();
             let response = ui.interact(rect, Id::new(("timeline-cel", layer, f)), Sense::click());
             response.widget_info(|| {
                 let mut info = WidgetInfo::selected(
@@ -321,7 +326,14 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
                     current_layer && current_frame,
                     &name,
                 );
-                info.current_text_value = Some(if drawn { "drawn" } else { "empty" }.into());
+                info.current_text_value = Some(
+                    if drawn {
+                        TimelineText::CelDrawn
+                    } else {
+                        TimelineText::CelEmpty
+                    }
+                    .to_string(),
+                );
                 info
             });
             if response.hovered() {
@@ -392,12 +404,13 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             } else {
                 (Icon::EyeClosed, theme::DIM)
             },
-            &format!("Layer {number} visible"),
-            if properties.visible {
-                "Hide the layer"
+            &TimelineText::LayerVisible { number }.show(),
+            &if properties.visible {
+                TimelineText::HideLayer
             } else {
-                "Show the layer"
-            },
+                TimelineText::ShowLayer
+            }
+            .show(),
             properties.visible,
         );
         let held = layer_toggle(
@@ -408,12 +421,13 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             } else {
                 (Icon::Unlock, theme::DIM.gamma_multiply(0.4))
             },
-            &format!("Layer {number} locked"),
-            if properties.locked {
-                "Unlock the layer"
+            &TimelineText::LayerLocked { number }.show(),
+            &if properties.locked {
+                TimelineText::UnlockLayer
             } else {
-                "Lock the layer: drawing leaves it alone"
-            },
+                TimelineText::LockLayer
+            }
+            .show(),
             properties.locked,
         );
         if shown.clicked() || held.clicked() {
@@ -624,7 +638,8 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             TextStyle::Small.resolve(ui.style()),
             theme::DIM,
         );
-        let name = format!("Frame {}", f + 1);
+        let number = f + 1;
+        let name = TimelineText::Frame { number }.to_string();
         let response = ui.interact(
             rect,
             Id::new(("timeline-frame", f)),
@@ -641,7 +656,7 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         if response.hovered() {
             hover_outline(ui, rect);
         }
-        let response = response.on_hover_text(format!("{name} · {ms} ms"));
+        let response = response.on_hover_text(TimelineText::FrameTip { number, ms }.show());
         if response.clicked() {
             panel.playback.stop();
             commit_rename(editor, panel);
@@ -703,7 +718,11 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.label(egui::RichText::new("Layers").small().weak());
+            ui.label(
+                egui::RichText::new(TimelineText::Layers.show())
+                    .small()
+                    .weak(),
+            );
             ui.add_space(6.0);
             let session = &editor.session;
             let layer = session.layer();
@@ -712,39 +731,39 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             let add = icons::button(
                 ui,
                 Icon::AddLayer,
-                "Add layer",
-                "Add a layer above",
+                &TimelineText::AddLayer.show(),
+                &TimelineText::AddLayerTip.show(),
                 false,
                 true,
             );
             let delete_tip = if count == 1 {
-                "A drawing keeps at least one layer"
+                TimelineText::KeepsOneLayer
             } else if locked {
-                "Layer is locked"
+                TimelineText::LayerIsLocked
             } else {
-                "Delete the layer"
+                TimelineText::DeleteLayerTip
             };
             let delete = icons::button(
                 ui,
                 Icon::Trash,
-                "Delete layer",
-                delete_tip,
+                &TimelineText::DeleteLayer.show(),
+                &delete_tip.show(),
                 false,
                 count > 1 && !locked,
             );
             let up = icons::button(
                 ui,
                 Icon::MoveLayerUp,
-                "Move layer up",
-                "Move the layer up",
+                &TimelineText::MoveLayerUp.show(),
+                &TimelineText::MoveLayerUpTip.show(),
                 false,
                 layer + 1 < count,
             );
             let down = icons::button(
                 ui,
                 Icon::MoveLayerDown,
-                "Move layer down",
-                "Move the layer down",
+                &TimelineText::MoveLayerDown.show(),
+                &TimelineText::MoveLayerDownTip.show(),
                 false,
                 layer > 0,
             );
@@ -813,23 +832,26 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = transport::picked(editor, panel);
     let count = editor.session.doc().frames().len();
     let all = picked.end() - picked.start() + 1 == count;
-    if ui.button("Add frame").clicked() {
+    if ui.button(TimelineText::AddFrame.show()).clicked() {
         transport::add_frame(editor, panel);
         ui.close();
     }
-    if ui.button("Duplicate frame").clicked() {
+    if ui.button(TimelineText::DuplicateFrame.show()).clicked() {
         transport::duplicate_frames(editor, panel);
         ui.close();
     }
     if ui
-        .add_enabled(!all, egui::Button::new("Delete frame"))
+        .add_enabled(!all, egui::Button::new(TimelineText::DeleteFrame.show()))
         .clicked()
     {
         transport::delete_frames(editor, panel);
         ui.close();
     }
     if ui
-        .add_enabled(*picked.start() > 0, egui::Button::new("Move frame left"))
+        .add_enabled(
+            *picked.start() > 0,
+            egui::Button::new(TimelineText::MoveFrameLeft.show()),
+        )
         .clicked()
     {
         transport::move_frames(editor, panel, false);
@@ -838,7 +860,7 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     if ui
         .add_enabled(
             picked.end() + 1 < count,
-            egui::Button::new("Move frame right"),
+            egui::Button::new(TimelineText::MoveFrameRight.show()),
         )
         .clicked()
     {
@@ -854,18 +876,29 @@ fn layer_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let count = session.doc().layers().len();
     let locked = session.doc().layers()[layer].locked;
     let entries = [
-        ("Add layer", true, Some(LayerAction::Add)),
+        (TimelineText::AddLayer, true, Some(LayerAction::Add)),
         (
-            "Delete layer",
+            TimelineText::DeleteLayer,
             count > 1 && !locked,
             Some(LayerAction::Delete),
         ),
-        ("Move layer up", layer + 1 < count, Some(LayerAction::Up)),
-        ("Move layer down", layer > 0, Some(LayerAction::Down)),
-        ("Rename layer", true, None),
+        (
+            TimelineText::MoveLayerUp,
+            layer + 1 < count,
+            Some(LayerAction::Up),
+        ),
+        (
+            TimelineText::MoveLayerDown,
+            layer > 0,
+            Some(LayerAction::Down),
+        ),
+        (TimelineText::RenameLayer, true, None),
     ];
     for (label, enabled, action) in entries {
-        if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+        if ui
+            .add_enabled(enabled, egui::Button::new(label.show()))
+            .clicked()
+        {
             match action {
                 Some(action) => layer_action(editor, panel, action),
                 None => open_rename(editor, panel, layer),

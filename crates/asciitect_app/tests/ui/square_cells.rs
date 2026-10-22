@@ -4,9 +4,10 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::resize::{ALREADY_SQUARE, APPLY, BORDER_HINT, SQUARE_CELLS, size_label};
+use asciitect_app::resize::size_label;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
+use asciitect_text::{CommonText, Phrase, ToolText};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -55,18 +56,22 @@ fn open_panel(window: &mut Window) {
 }
 
 fn click_square_cells(window: &mut Window) {
-    window.get_by_label(SQUARE_CELLS).click();
+    window.get_by_label(&ToolText::SquareCells.show()).click();
     window.run();
 }
 
 /// Whether the Square cells box is checked.
 fn square_cells_checked(window: &Window) -> bool {
-    window.get_by_label(SQUARE_CELLS).accesskit_node().toggled() == Some(Toggled::True)
+    window
+        .get_by_label(&ToolText::SquareCells.show())
+        .accesskit_node()
+        .toggled()
+        == Some(Toggled::True)
 }
 
 fn square_cells_disabled(window: &Window) -> bool {
     window
-        .get_by_label(SQUARE_CELLS)
+        .get_by_label(&ToolText::SquareCells.show())
         .accesskit_node()
         .is_disabled()
 }
@@ -75,7 +80,7 @@ fn square_cells_disabled(window: &Window) -> bool {
 fn make_square(window: &mut Window) {
     open_panel(window);
     click_square_cells(window);
-    press(window, APPLY);
+    press(window, &CommonText::Apply.show());
 }
 
 /// Gives the drawing the built-in font whose glyphs are 8 pixels wide and 16 high.
@@ -170,7 +175,7 @@ fn a_new_font_redraws_with_square_cells() {
 fn the_panel_offers_square_cells_with_the_cell_size() {
     let mut window = tall();
     open_panel(&mut window);
-    window.get_by_label(SQUARE_CELLS);
+    window.get_by_label(&ToolText::SquareCells.show());
     window.get_by_label("Each cell: 8 × 16 pixels");
     assert!(!square_cells_checked(&window));
     assert!(!square_cells_disabled(&window));
@@ -223,7 +228,7 @@ fn size_and_square_cells_undo_together() {
     (panel.cols, panel.rows) = (20, 10);
     window.run();
     click_square_cells(&mut window);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     let doc = window.state().editor.session.doc();
     assert_eq!(
         (doc.cols(), doc.rows(), doc.cell_shape()),
@@ -279,7 +284,7 @@ fn a_click_outside_keeps_native_cells() {
 fn with_a_square_font_the_box_is_greyed_and_says_why() {
     let mut window = window();
     open_panel(&mut window);
-    window.get_by_label(ALREADY_SQUARE);
+    window.get_by_label(&ToolText::AlreadySquare.show());
     assert!(square_cells_disabled(&window));
     click_square_cells(&mut window);
     assert!(!window.state().panels.resize.square);
@@ -300,7 +305,7 @@ fn a_square_drawing_with_a_square_font_can_be_unchecked() {
     open_panel(&mut window);
     assert!(square_cells_checked(&window));
     assert!(!square_cells_disabled(&window));
-    window.get_by_label(ALREADY_SQUARE);
+    window.get_by_label(&ToolText::AlreadySquare.show());
     click_square_cells(&mut window);
     assert!(!square_cells_checked(&window));
     assert!(
@@ -310,7 +315,7 @@ fn a_square_drawing_with_a_square_font_can_be_unchecked() {
     click_square_cells(&mut window);
     assert!(square_cells_checked(&window));
     let before = window.state().editor.session.state_id();
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert_eq!(shape(&window), CellShape::Square);
     assert_eq!(
         window.state().editor.session.state_id(),
@@ -320,7 +325,7 @@ fn a_square_drawing_with_a_square_font_can_be_unchecked() {
 
     open_panel(&mut window);
     click_square_cells(&mut window);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert_eq!(shape(&window), CellShape::Native);
 }
 
@@ -328,7 +333,7 @@ fn a_square_drawing_with_a_square_font_can_be_unchecked() {
 /// it. The panel is as wide as that sentence rounded up to a whole point, hence the point of
 /// leeway.
 fn hint_width_with_line_inside(window: &Window, line: &str) -> f32 {
-    let hint = window.get_by_label(BORDER_HINT).rect();
+    let hint = window.get_by_label(&ToolText::BorderHint.show()).rect();
     let line = window.get_by_label(line).rect();
     assert!(
         line.right() <= hint.right() + 1.0,
@@ -366,7 +371,7 @@ fn the_panel_keeps_one_width_whatever_the_box_and_the_drawing() {
 fn enter_on_the_focused_box_toggles_it_and_applies_nothing() {
     let mut window = tall();
     open_panel(&mut window);
-    window.get_by_label(SQUARE_CELLS).focus();
+    window.get_by_label(&ToolText::SquareCells.show()).focus();
     window.run();
     window.key_press(Key::Space);
     window.run();
@@ -411,7 +416,7 @@ fn applying_the_same_shape_keeps_the_zoom() {
     window.state_mut().editor.view.zoom = 6.0;
     window.run();
     open_panel(&mut window);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert_eq!(zoom(&window), 6.0);
     assert!(!window.state().editor.session.can_undo());
 }

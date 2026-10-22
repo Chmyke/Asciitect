@@ -5,8 +5,8 @@ use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
-use asciitect_app::tool_options::{FILLED, MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM};
 use asciitect_core::{Document, Mirror, Tool, ellipse_cells};
+use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Toggled;
 use eframe::egui::{Event, Key, Modifiers, PointerButton};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -76,7 +76,10 @@ fn a_drag_without_shift_keeps_the_dragged_frame() {
 }
 
 fn filled_is_greyed(window: &Window) -> bool {
-    window.get_by_label(FILLED).accesskit_node().is_disabled()
+    window
+        .get_by_label(&ToolText::Filled.show())
+        .accesskit_node()
+        .is_disabled()
 }
 
 #[test]
@@ -103,7 +106,7 @@ fn filled_is_greyed_until_rectangle_or_ellipse_is_on_a_button() {
 #[test]
 fn the_greyed_filled_toggle_says_why() {
     let mut window = window();
-    window.get_by_label(FILLED).hover();
+    window.get_by_label(&ToolText::Filled.show()).hover();
     // The tooltip waits for the pointer to rest.
     window.run_steps(60);
     assert!(
@@ -117,7 +120,7 @@ fn filled_makes_the_session_fill_shapes() {
     let mut window = window();
     window.state_mut().perform(Action::Rect);
     window.run();
-    window.get_by_label(FILLED).click();
+    window.get_by_label(&ToolText::Filled.show()).click();
     window.run();
     assert!(window.state().editor.session.filled);
     drag(&mut window, &[(1, 1), (4, 3)]);
@@ -131,7 +134,9 @@ fn toggled(window: &Window, name: &str) -> Option<Toggled> {
 #[test]
 fn mirror_toggles_set_the_axes_in_the_middle() {
     let mut window = window();
-    window.get_by_label(MIRROR_LEFT_RIGHT).click();
+    window
+        .get_by_label(&ToolText::MirrorLeftRight.show())
+        .click();
     window.run();
     assert_eq!(
         window.state().editor.session.mirror(),
@@ -140,8 +145,13 @@ fn mirror_toggles_set_the_axes_in_the_middle() {
             horizontal: None
         }
     );
-    assert_eq!(toggled(&window, MIRROR_LEFT_RIGHT), Some(Toggled::True));
-    window.get_by_label(MIRROR_TOP_BOTTOM).click();
+    assert_eq!(
+        toggled(&window, &ToolText::MirrorLeftRight.show()),
+        Some(Toggled::True)
+    );
+    window
+        .get_by_label(&ToolText::MirrorTopBottom.show())
+        .click();
     window.run();
     assert_eq!(
         window.state().editor.session.mirror(),
@@ -150,10 +160,15 @@ fn mirror_toggles_set_the_axes_in_the_middle() {
             horizontal: Some(8)
         }
     );
-    window.get_by_label(MIRROR_LEFT_RIGHT).click();
+    window
+        .get_by_label(&ToolText::MirrorLeftRight.show())
+        .click();
     window.run();
     assert_eq!(window.state().editor.session.mirror().vertical, None);
-    assert_eq!(toggled(&window, MIRROR_LEFT_RIGHT), Some(Toggled::False));
+    assert_eq!(
+        toggled(&window, &ToolText::MirrorLeftRight.show()),
+        Some(Toggled::False)
+    );
     // One undo step each: Ctrl+Z lights it again.
     send(
         &mut window,
@@ -166,7 +181,10 @@ fn mirror_toggles_set_the_axes_in_the_middle() {
         }],
     );
     assert_eq!(window.state().editor.session.mirror().vertical, Some(16));
-    assert_eq!(toggled(&window, MIRROR_LEFT_RIGHT), Some(Toggled::True));
+    assert_eq!(
+        toggled(&window, &ToolText::MirrorLeftRight.show()),
+        Some(Toggled::True)
+    );
 }
 
 #[test]
@@ -174,7 +192,10 @@ fn the_mirror_toggles_are_live_with_any_tool() {
     let mut window = window();
     window.state_mut().perform(Action::Select);
     window.run();
-    for name in [MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM] {
+    for name in [
+        &ToolText::MirrorLeftRight.show(),
+        &ToolText::MirrorTopBottom.show(),
+    ] {
         assert!(!window.get_by_label(name).accesskit_node().is_disabled());
     }
 }

@@ -7,13 +7,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use asciitect_io::{PngJob, ProjectJob};
-use asciitect_text::{CommonText, DialogText, Phrase};
+use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk_stamp::DiskStamp;
-use crate::reference_panel::{IMPORTING, ImageRead, ImportPictureJob, import_failure};
+use crate::reference_panel::{ImageRead, ImportPictureJob, import_failure};
 use crate::work::{Poll, Runner};
 
 /// Where a finished export goes.
@@ -59,7 +59,7 @@ impl Work {
         match self {
             Self::Png { .. } => DialogText::ExportingPng.show(),
             Self::Open { .. } => DialogText::OpeningProject.show(),
-            Self::Picture { .. } => Cow::Borrowed(IMPORTING),
+            Self::Picture { .. } => ToolText::ImportingImage.show(),
         }
     }
 

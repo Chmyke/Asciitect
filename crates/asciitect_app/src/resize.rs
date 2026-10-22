@@ -10,21 +10,7 @@ use eframe::egui::{
 use crate::dialogs::number;
 use crate::editor::{Editor, HandleDrag, ResizePreview};
 use crate::theme;
-
-/// Name of the button that applies the size asked for.
-pub const APPLY: &str = "Apply";
-
-/// Name of the box that gives the cells the shape of a square.
-pub const SQUARE_CELLS: &str = "Square cells";
-
-/// What the line under the Square cells box says when the font's cells are square already.
-pub const ALREADY_SQUARE: &str = "Your font's cells are already square";
-
-/// The sentence under the size panel's fields; its width is the panel's width.
-pub const BORDER_HINT: &str = "Drag a canvas border to resize one side.";
-
-/// What hovering the Square cells box says.
-const SQUARE_CELLS_TIP: &str = "Widen or heighten each cell to a square; glyphs keep their size";
+use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
 
 /// Side of a canvas handle, in points.
 pub(crate) const HANDLE_SIZE: f32 = 10.0;
@@ -65,16 +51,16 @@ impl Handle {
     ];
 
     /// Accessible name of the handle.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> ToolText {
         match self {
-            Self::Left => "Resize handle left",
-            Self::Right => "Resize handle right",
-            Self::Top => "Resize handle top",
-            Self::Bottom => "Resize handle bottom",
-            Self::TopLeft => "Resize handle top left",
-            Self::TopRight => "Resize handle top right",
-            Self::BottomLeft => "Resize handle bottom left",
-            Self::BottomRight => "Resize handle bottom right",
+            Self::Left => ToolText::HandleLeft,
+            Self::Right => ToolText::HandleRight,
+            Self::Top => ToolText::HandleTop,
+            Self::Bottom => ToolText::HandleBottom,
+            Self::TopLeft => ToolText::HandleTopLeft,
+            Self::TopRight => ToolText::HandleTopRight,
+            Self::BottomLeft => ToolText::HandleBottomLeft,
+            Self::BottomRight => ToolText::HandleBottomRight,
         }
     }
 
@@ -167,7 +153,7 @@ impl Handle {
 
 /// The size button's text, e.g. "80 × 25".
 pub fn size_label(cols: u32, rows: u32) -> String {
-    format!("{cols} × {rows}")
+    ToolText::SizeLabel { cols, rows }.to_string()
 }
 
 /// What the Square cells box says about the size of a cell, for a font whose glyphs measure
@@ -175,15 +161,19 @@ pub fn size_label(cols: u32, rows: u32) -> String {
 /// already has nothing to ask for, whatever the shape.
 pub fn cell_line(glyph_w: u32, glyph_h: u32, shape: CellShape) -> String {
     if glyph_w == glyph_h {
-        return ALREADY_SQUARE.to_owned();
+        return ToolText::AlreadySquare.to_string();
     }
     let cell = CellGeometry::new(glyph_w, glyph_h, shape);
     let (w, h) = (cell.cell_w, cell.cell_h);
     match shape {
-        CellShape::Native => format!("Each cell: {w} × {h} pixels"),
-        CellShape::Square => {
-            format!("Each cell: {w} × {h} pixels (glyphs stay {glyph_w} × {glyph_h}, centered)")
+        CellShape::Native => ToolText::EachCell { w, h }.to_string(),
+        CellShape::Square => ToolText::EachCellSquare {
+            w,
+            h,
+            glyph_w,
+            glyph_h,
         }
+        .to_string(),
     }
 }
 
@@ -214,7 +204,7 @@ fn pin_width(ui: &mut Ui) {
     let font = TextStyle::Body.resolve(ui.style());
     let hint = ui
         .painter()
-        .layout_no_wrap(BORDER_HINT.to_owned(), font, theme::TEXT);
+        .layout_no_wrap(ToolText::BorderHint.to_string(), font, theme::TEXT);
     ui.set_max_width(hint.size().x.ceil());
 }
 
@@ -223,8 +213,11 @@ fn pin_width(ui: &mut Ui) {
 /// are not. `glyph` is the width and height of the font's glyphs, in pixels. Returns the box.
 fn square_cells(ui: &mut Ui, checked: &mut bool, enabled: bool, glyph: (u32, u32)) -> Response {
     let checkbox = ui
-        .add_enabled(enabled, Checkbox::new(checked, SQUARE_CELLS))
-        .on_hover_text(SQUARE_CELLS_TIP);
+        .add_enabled(
+            enabled,
+            Checkbox::new(checked, ToolText::SquareCells.show()),
+        )
+        .on_hover_text(ToolText::SquareCellsTip.show());
     ui.weak(cell_line(glyph.0, glyph.1, shape_of(*checked)));
     checkbox
 }
@@ -239,7 +232,7 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let can_change_shape = glyph.0 != glyph.1 || doc.cell_shape() == CellShape::Square;
     let button = ui
         .button(size_label(cols, rows))
-        .on_hover_text("Canvas size");
+        .on_hover_text(ToolText::CanvasSize.show());
     let mut just_opened = false;
     if button.clicked() {
         panel.open = !panel.open;
@@ -254,14 +247,14 @@ pub fn size_button(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             pin_width(ui);
-            number(ui, "Columns", &mut panel.cols, MAX_CANVAS);
-            number(ui, "Rows", &mut panel.rows, MAX_CANVAS);
+            number(ui, &DialogText::Columns.show(), &mut panel.cols, MAX_CANVAS);
+            number(ui, &DialogText::Rows.show(), &mut panel.rows, MAX_CANVAS);
             let square_box = square_cells(ui, &mut panel.square, can_change_shape, glyph);
-            ui.weak(BORDER_HINT);
+            ui.weak(ToolText::BorderHint.show());
             // The Enter that opened the panel is not an Apply, and on the box it only toggles it.
             let enter =
                 !just_opened && !square_box.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.button(APPLY).clicked() || enter
+            ui.button(CommonText::Apply.show()).clicked() || enter
         })
         .is_some_and(|shown| shown.inner);
     if applied {
@@ -292,8 +285,8 @@ pub fn handles(ui: &Ui, editor: &mut Editor, area: Rect, image: Rect) -> Option<
         let Some(rect) = handle.hit_rect(area, image) else {
             continue;
         };
-        let response = ui.interact(rect, ui.id().with(handle.name()), Sense::drag());
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, handle.name()));
+        let response = ui.interact(rect, ui.id().with(handle.name().show()), Sense::drag());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, handle.name().show()));
         if response.hovered() || response.dragged() {
             ui.ctx().set_cursor_icon(handle.cursor());
         }
@@ -433,8 +426,8 @@ mod tests {
             cell_line(16, 8, Square),
             "Each cell: 16 × 16 pixels (glyphs stay 16 × 8, centered)"
         );
-        assert_eq!(cell_line(8, 8, Square), ALREADY_SQUARE);
-        assert_eq!(cell_line(8, 8, Native), ALREADY_SQUARE);
+        assert_eq!(cell_line(8, 8, Square), ToolText::AlreadySquare.to_string());
+        assert_eq!(cell_line(8, 8, Native), ToolText::AlreadySquare.to_string());
     }
 
     #[test]

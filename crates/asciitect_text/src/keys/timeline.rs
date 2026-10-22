@@ -1,0 +1,94 @@
+//! Texts of the timeline: the bar, the grid of cels, the preview and the gestures the help lists.
+
+use std::borrow::Cow;
+
+use crate::{Lang, Phrase, en};
+
+/// A text of the timeline.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimelineText {
+    // The bar: playback, display, duration, frames.
+    FirstFrame,
+    PreviousFrame,
+    NextFrame,
+    LastFrame,
+    LoopPlayback,
+    OnionSkin,
+    OnionSkinTip,
+    OnionSkinSettings,
+    OnionSkinSettingsTip,
+    OnionBefore,
+    OnionAfter,
+    OnionFramesBefore,
+    OnionFramesAfter,
+    DurationSuffix,
+    LongestDuration,
+    DurationOfPicked { count: usize },
+    DurationOfFrame,
+    // A frame rate: `text` is the number, already rounded to three significant digits.
+    Fps { text: String },
+    FpsBelowHundredth,
+    // The actions on the frames, in the bar and in the menu of a frame number.
+    Frames,
+    AddFrame,
+    AddFrameTip,
+    DuplicateFrame,
+    DuplicatePickedFramesTip,
+    DuplicateFrameTip,
+    DeleteFrame,
+    KeepsOneFrame,
+    DeletePickedFramesTip,
+    DeleteFrameTip,
+    MoveFrameLeft,
+    MoveLeft,
+    MoveFrameRight,
+    MoveRight,
+    // The grid of cels, the frame numbers and the layers.
+    CelName { layer: usize, frame: usize },
+    CelDrawn,
+    CelEmpty,
+    LayerVisible { number: usize },
+    HideLayer,
+    ShowLayer,
+    LayerLocked { number: usize },
+    UnlockLayer,
+    LockLayer,
+    Frame { number: usize },
+    FrameTip { number: usize, ms: u32 },
+    Layers,
+    AddLayer,
+    AddLayerTip,
+    KeepsOneLayer,
+    LayerIsLocked,
+    DeleteLayerTip,
+    DeleteLayer,
+    MoveLayerUp,
+    MoveLayerUpTip,
+    MoveLayerDown,
+    MoveLayerDownTip,
+    RenameLayer,
+    // The preview.
+    Preview,
+    PixelsOneToOne,
+    PixelsReduced { step: u32 },
+    AnimationPreview,
+    // The help: the gestures of the timeline, what happens then how.
+    GestureSelectFrames,
+    GestureSelectFramesHow,
+    GestureRenameLayer,
+    GestureRenameLayerHow,
+    GestureMove,
+    GestureMoveHow,
+    GestureMoreActions,
+    GestureMoreActionsHow,
+}
+
+impl Phrase for TimelineText {
+    fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
+        match lang {
+            Lang::En => en::timeline(self),
+        }
+    }
+}
+
+crate::phrase_display!(TimelineText);

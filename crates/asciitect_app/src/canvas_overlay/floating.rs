@@ -158,6 +158,7 @@ impl Floating {
                         texture.set(image, key.options);
                         texture
                     }
+                    // text-ok: the name of the texture
                     None => ctx.load_texture("floating-selection", image, key.options),
                 };
                 Piece {

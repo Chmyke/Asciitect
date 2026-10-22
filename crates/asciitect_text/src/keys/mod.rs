@@ -8,6 +8,8 @@ mod errors;
 mod file;
 mod fonts;
 mod shortcuts;
+mod timeline;
+mod tools;
 
 pub use bars::BarText;
 pub use common::CommonText;
@@ -16,3 +18,5 @@ pub use errors::ErrorText;
 pub use file::FileText;
 pub use fonts::FontsText;
 pub use shortcuts::ShortcutText;
+pub use timeline::TimelineText;
+pub use tools::ToolText;

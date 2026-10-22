@@ -1,5 +1,6 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
+use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
@@ -724,7 +725,7 @@ fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
     assert!(w.query_by_label("Animation preview").is_some());
     assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
     let notes = w
-        .query_all_by_label(asciitect_app::canvas::CANNOT_DISPLAY)
+        .query_all_by_label(&ToolText::CannotDisplay.show())
         .count();
     assert_eq!(notes, 0);
 }
@@ -1009,8 +1010,9 @@ fn the_help_lists_the_timeline_gestures() {
         .perform(asciitect_app::shortcuts::Action::Help);
     w.run();
     for (what, how) in asciitect_app::animation::GESTURES {
-        assert!(w.query_by_label(what).is_some(), "{what}");
-        assert!(w.query_by_label(how).is_some(), "{how}");
+        let (what, how) = (what.to_string(), how.to_string());
+        assert!(w.query_by_label(&what).is_some(), "{what}");
+        assert!(w.query_by_label(&how).is_some(), "{how}");
     }
     assert!(w.query_by_label("Double-click its name").is_some());
 }

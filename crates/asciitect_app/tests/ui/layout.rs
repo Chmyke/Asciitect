@@ -1,3 +1,4 @@
+use asciitect_text::{Phrase, ToolText};
 use std::path::PathBuf;
 
 use crate::common::*;
@@ -7,10 +8,6 @@ use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
-use asciitect_app::tool_options::{
-    FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM,
-    WRITES_GLYPH,
-};
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, vec2};
@@ -54,9 +51,11 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
             let turn = window
                 .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
                 .rect();
-            let options = window.get_by_label(WRITES_GLYPH).rect();
+            let options = window.get_by_label(&ToolText::WritesGlyph.show()).rect();
             // Where the line of the options breaks, the last groups make another one.
-            let last_options = window.get_by_label(MIRROR_TOP_BOTTOM).rect();
+            let last_options = window
+                .get_by_label(&ToolText::MirrorTopBottom.show())
+                .rect();
             let canvas = window.get_by_label("Canvas").rect();
             assert!(
                 options.top() - turn.bottom() < turn.height(),
@@ -208,13 +207,13 @@ fn the_version_shows_in_the_help_without_scrolling() {
 /// How many rows the line of the tool options takes: its widgets' distinct heights.
 fn option_rows(window: &Window) -> usize {
     let mut heights: Vec<f32> = [
-        WRITES_GLYPH,
-        FILL_TOUCHING,
-        FILL_EVERYWHERE,
-        FILL_ALL_FRAMES,
-        FILLED,
-        MIRROR_LEFT_RIGHT,
-        MIRROR_TOP_BOTTOM,
+        &ToolText::WritesGlyph.show(),
+        &ToolText::FillTouching.show(),
+        &ToolText::FillEverywhere.show(),
+        &ToolText::FillAllFrames.show(),
+        &ToolText::Filled.show(),
+        &ToolText::MirrorLeftRight.show(),
+        &ToolText::MirrorTopBottom.show(),
     ]
     .map(|name| window.get_by_label(name).rect().center().y)
     .to_vec();
@@ -237,8 +236,17 @@ fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
 
     let small = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     assert_eq!(option_rows(&small), 2);
-    let writes = small.get_by_label(WRITES_GLYPH).rect().center().y;
-    for name in [FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT, MIRROR_TOP_BOTTOM] {
+    let writes = small
+        .get_by_label(&ToolText::WritesGlyph.show())
+        .rect()
+        .center()
+        .y;
+    for name in [
+        &ToolText::FillTouching.show(),
+        &ToolText::Filled.show(),
+        &ToolText::MirrorLeftRight.show(),
+        &ToolText::MirrorTopBottom.show(),
+    ] {
         assert!(
             small.get_by_label(name).rect().center().y > writes + 8.0,
             "{name} on the second row"

@@ -2,6 +2,7 @@
 use crate::editor::Editor;
 use crate::frame::{Display, Update, color_image, display, update_for};
 use asciitect_core::{Dirty, ViewId};
+use asciitect_text::{Phrase, TimelineText, ToolText};
 use eframe::egui::{self, TextureHandle, TextureOptions, Ui};
 
 /// The preview's own account of the session's changes.
@@ -39,6 +40,7 @@ impl Preview {
             })
             .map(|image| {
                 ui.ctx().load_texture(
+                    // text-ok: the name of the texture
                     "animation-preview",
                     color_image(&image),
                     TextureOptions::NEAREST,
@@ -68,10 +70,10 @@ impl Preview {
                 Some(Update::Nothing) | None => {}
             }
         }
-        ui.strong("Preview");
+        ui.strong(TimelineText::Preview.show());
         match shown.step {
-            1 => ui.weak("1:1 pixels · scroll to inspect"),
-            step => ui.weak(format!("1:{step} pixels · scroll to inspect")),
+            1 => ui.weak(TimelineText::PixelsOneToOne.show()),
+            step => ui.weak(TimelineText::PixelsReduced { step }.show()),
         };
         if let Some(texture) = &self.texture {
             egui::ScrollArea::both()
@@ -84,7 +86,7 @@ impl Preview {
                         egui::WidgetInfo::labeled(
                             egui::WidgetType::Other,
                             true,
-                            "Animation preview",
+                            TimelineText::AnimationPreview.show(),
                         )
                     });
                     let ppp = ui.ctx().pixels_per_point();
@@ -105,7 +107,7 @@ impl Preview {
                     );
                 });
         } else {
-            ui.label(crate::canvas::CANNOT_DISPLAY);
+            ui.label(ToolText::CannotDisplay.show());
         }
     }
 }

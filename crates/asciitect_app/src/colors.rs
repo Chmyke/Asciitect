@@ -14,6 +14,7 @@ use crate::icons::Icon;
 use crate::picker::{self, Hsv};
 use crate::shortcuts::Action;
 use crate::theme;
+use asciitect_text::{CommonText, Phrase, ToolText};
 
 /// Side of a palette block, in points.
 const BLOCK: f32 = 18.0;
@@ -33,36 +34,6 @@ const PREVIEW: f32 = 48.0;
 
 /// Height of a well row, in points.
 const ROW: f32 = 24.0;
-
-/// Name of the row that makes the glyph color the one the palette changes.
-pub const WELL_GLYPH: &str = "Glyph color";
-
-/// Name of the row that makes the background color the one the palette changes.
-pub const WELL_BACKGROUND: &str = "Background color";
-
-/// Name of the block that makes the brush background transparent.
-pub const NO_BACKGROUND: &str = "No background";
-
-/// Name of the square that shows what the brush paints.
-pub const BRUSH_PREVIEW: &str = "Brush preview";
-
-/// Name of the hex field under the color picker.
-pub const HEX_FIELD: &str = "Hex";
-
-/// Name of the block that adds the picker's color to the palette.
-pub const ADD_COLOR: &str = "Add color";
-
-/// Name of the button that starts editing the swatch of the active well.
-pub const EDIT_SWATCH: &str = "Edit shared swatch";
-
-/// Name of the button that keeps the swatch being edited.
-pub const EDIT_DONE: &str = "Done";
-
-/// Name of the button that gives the swatch being edited its color back.
-pub const EDIT_CANCEL: &str = "Cancel";
-
-/// Tells, in the status bar, that a swatch is being edited and what that does to the drawing.
-pub const EDIT_BANNER: &str = "Editing swatch: every cell using it changes";
 
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
@@ -87,7 +58,7 @@ pub struct ColorPanel {
 
 /// The name of a palette swatch; tests find swatches by it.
 pub fn swatch_name(id: ColorId) -> String {
-    format!("Color {}", id.0)
+    ToolText::SwatchName { id: id.0 }.to_string()
 }
 
 /// Parses a color code: six hexadecimal digits, an initial `#` and spaces around allowed.
@@ -110,7 +81,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         let editing_now = editor.session.palette_edit();
         let reveal = editing_now.is_some() && editing_now != panel.edit_seen;
         panel.edit_seen = editing_now;
-        ui.weak("Colors");
+        ui.weak(ToolText::Colors.show());
         palette(ui, &mut editor.session, panel);
         ui.horizontal(|ui| {
             brush_preview(ui, editor, sheet);
@@ -225,16 +196,14 @@ fn swatch(
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!(
-            "#{} · click: paint the active color · right-click: background · double-click: edit",
-            rgb.to_hex()
-        ))
+        .on_hover_text(ToolText::SwatchTip { hex: rgb.to_hex() }.show())
 }
 
 /// The "+" block that adds the picker's color to the palette.
 fn add_block(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BLOCK, BLOCK), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, ADD_COLOR));
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, ToolText::AddColor.show()));
     if ui.is_rect_visible(rect) {
         let fill = if response.hovered() {
             theme::CARD2
@@ -252,7 +221,7 @@ fn add_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ADD_COLOR)
+        .on_hover_text(ToolText::AddColor.show())
 }
 
 /// The button that starts editing the swatch of the active well. While a swatch is edited, the
@@ -261,18 +230,21 @@ fn add_block(ui: &mut Ui) -> Response {
 fn edit_row(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
     ui.horizontal(|ui| {
         if session.palette_edit().is_some() {
-            if ui.button(EDIT_DONE).clicked() {
+            if ui.button(ToolText::EditDone.show()).clicked() {
                 session.finish_palette_edit();
             }
-            if ui.button(EDIT_CANCEL).clicked() {
+            if ui.button(CommonText::Cancel.show()).clicked() {
                 session.cancel_palette_edit();
             }
             return;
         }
         let entry = session.brush_entry(panel.active);
         if ui
-            .add_enabled(entry.is_some(), egui::Button::new(EDIT_SWATCH))
-            .on_hover_text("Change this palette color everywhere it is used")
+            .add_enabled(
+                entry.is_some(),
+                egui::Button::new(ToolText::EditSwatch.show()),
+            )
+            .on_hover_text(ToolText::EditSwatchTip.show())
             .clicked()
             && let Some(id) = entry
         {
@@ -305,11 +277,7 @@ pub fn edit_status(panel: &mut ColorPanel, session: &Session) -> Option<String> 
             count
         }
     };
-    let cells = match count {
-        1 => "1 cell uses this swatch".to_owned(),
-        _ => format!("{count} cells use this swatch"),
-    };
-    Some(format!("{EDIT_BANNER} · {cells}"))
+    Some(ToolText::EditBannerUsage { count }.to_string())
 }
 
 /// The color picker and its hex field. They show the swatch being edited, else the color of
@@ -334,7 +302,7 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
         }
     }
     ui.horizontal(|ui| {
-        let label = ui.label(HEX_FIELD);
+        let label = ui.label(ToolText::HexField.show());
         let field = TextEdit::singleline(&mut panel.hex)
             .desired_width(ui.available_width())
             .text_color_opt(panel.hex_error.then_some(theme::RED));
@@ -372,7 +340,9 @@ fn choose(session: &mut Session, panel: &mut ColorPanel, rgb: Rgb) {
 /// What the brush paints: the glyph in its color on its background.
 fn brush_preview(ui: &mut Ui, editor: &Editor, sheet: &mut GlyphSheet) {
     let (rect, response) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, BRUSH_PREVIEW));
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Other, true, ToolText::BrushPreview.show())
+    });
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -413,11 +383,11 @@ fn checkerboard(painter: &egui::Painter, rect: Rect) {
 /// A clickable row naming a well, with a square of its color. The active one is outlined.
 fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, width: f32) {
     let (name, word) = match well {
-        Well::Glyph => (WELL_GLYPH, "Glyph"),
-        Well::Background => (WELL_BACKGROUND, "Background"),
+        Well::Glyph => (ToolText::WellGlyph.show(), ToolText::Glyph.show()),
+        Well::Background => (ToolText::WellBackground.show(), ToolText::Background.show()),
     };
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &*name));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if response.hovered() {
@@ -442,7 +412,7 @@ fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, 
         painter.text(
             square.right_center() + vec2(8.0, 0.0),
             Align2::LEFT_CENTER,
-            word,
+            &*word,
             TextStyle::Body.resolve(ui.style()),
             theme::TEXT,
         );
@@ -452,7 +422,12 @@ fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, 
     }
     if response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{name}: the palette paints it"))
+        .on_hover_text(
+            ToolText::WellTip {
+                name: name.into_owned(),
+            }
+            .show(),
+        )
         .clicked()
     {
         panel.active = well;
@@ -462,7 +437,9 @@ fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, 
 /// The block that makes the brush background transparent.
 fn no_background_block(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BLOCK, BLOCK), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, NO_BACKGROUND));
+    response.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, true, ToolText::NoBackground.show())
+    });
     if ui.is_rect_visible(rect) {
         crossed(ui.painter(), rect);
         ui.painter().rect_stroke(
@@ -474,7 +451,7 @@ fn no_background_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Transparent background")
+        .on_hover_text(ToolText::TransparentBackground.show())
 }
 
 /// A crossed square: no color.

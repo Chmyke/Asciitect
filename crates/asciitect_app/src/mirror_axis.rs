@@ -10,9 +10,7 @@ use eframe::egui::{
 use crate::editor::Editor;
 use crate::resize::{HANDLE_OFFSET, HANDLE_SIZE};
 use crate::theme;
-
-/// What hovering an axis handle says.
-pub const DRAG_TIP: &str = "Drag to move the axis";
+use asciitect_text::{Phrase, ToolText};
 
 /// Width of the dashed axis, in points.
 const AXIS_WIDTH: f32 = 1.5;
@@ -35,10 +33,10 @@ impl Axis {
     pub const BOTH: [Axis; 2] = [Axis::Vertical, Axis::Horizontal];
 
     /// Accessible name of the axis's handle.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> ToolText {
         match self {
-            Self::Vertical => "Mirror axis left-right",
-            Self::Horizontal => "Mirror axis top-bottom",
+            Self::Vertical => ToolText::MirrorAxisLeftRight,
+            Self::Horizontal => ToolText::MirrorAxisTopBottom,
         }
     }
 
@@ -162,9 +160,9 @@ pub fn handles(ui: &mut Ui, editor: &mut Editor, area: Rect, image: Rect) -> Opt
             continue;
         };
         let response = ui
-            .interact(rect, ui.id().with(axis.name()), Sense::drag())
-            .on_hover_text(DRAG_TIP);
-        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, axis.name()));
+            .interact(rect, ui.id().with(axis.name().show()), Sense::drag())
+            .on_hover_text(ToolText::DragAxisTip.show());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, axis.name().show()));
         if response.hovered() || response.dragged() {
             ui.ctx().set_cursor_icon(axis.cursor());
         }

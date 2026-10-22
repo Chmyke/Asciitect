@@ -8,84 +8,14 @@ use eframe::egui::{
     self, Align, Align2, CursorIcon, Layout, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
     Vec2, WidgetInfo, WidgetType, vec2,
 };
+use std::borrow::Cow;
 
 use crate::icons::{self, Icon};
 use crate::{layout, theme, widgets};
+use asciitect_text::{Phrase, ToolText};
 
 /// Gap between two of the Writes toggles, in points.
 const TOGGLE_GAP: f32 = 3.0;
-
-/// Name of the label before the Writes toggles.
-pub const WRITES: &str = "Writes";
-
-/// Short word on the Glyph toggle.
-const WORD_GLYPH: &str = "Glyph";
-
-/// Short word on the Color toggle.
-const WORD_COLOR: &str = "Color";
-
-/// Short word on the Background toggle: abbreviated so the line fits the smallest window.
-const WORD_BACKGROUND: &str = "Backgr.";
-
-/// Short word on the Fill choice that fills the touching cells: shorter so the line fits.
-const WORD_TOUCHING: &str = "Local";
-
-/// Short word on the Fill choice that fills every matching cell.
-const WORD_EVERYWHERE: &str = "All";
-
-/// Short word on the Fill option that reaches every frame of the layer.
-const WORD_ALL_FRAMES: &str = "Frames";
-
-/// Label before the Fill choices.
-pub const FILL_LABEL: &str = "Fill";
-
-/// Name of the toggle that makes Rectangle and Ellipse fill their inside.
-pub const FILLED: &str = "Filled";
-
-/// Name of the toggle for the vertical mirror axis, which reflects left to right.
-pub const MIRROR_LEFT_RIGHT: &str = "Mirror left-right";
-
-/// Name of the toggle for the horizontal mirror axis, which reflects top to bottom.
-pub const MIRROR_TOP_BOTTOM: &str = "Mirror top-bottom";
-
-/// Name of the toggle that lets the painting tools write the glyph.
-pub const WRITES_GLYPH: &str = "Writes glyph";
-
-/// Name of the toggle that lets the painting tools write the glyph color.
-pub const WRITES_COLOR: &str = "Writes color";
-
-/// Name of the toggle that lets the painting tools write the background.
-pub const WRITES_BACKGROUND: &str = "Writes background";
-
-/// Name of the Fill choice that fills the cells touching the pressed one.
-pub const FILL_TOUCHING: &str = "Touching cells";
-
-/// Name of the Fill choice that fills every matching cell of the image.
-pub const FILL_EVERYWHERE: &str = "Everywhere";
-
-/// Name of the Fill option that reaches every frame of the layer too.
-pub const FILL_ALL_FRAMES: &str = "All frames";
-
-/// What the Glyph toggle says when the pointer rests on it.
-const TIP_GLYPH: &str =
-    "Writes glyph: the painting tools write the glyph. At least one Writes toggle stays on";
-
-/// What the Color toggle says when the pointer rests on it.
-const TIP_COLOR: &str =
-    "Writes color: the painting tools write the glyph color. At least one Writes toggle stays on";
-
-/// What the Background toggle says when the pointer rests on it.
-const TIP_BACKGROUND: &str = "Writes background: the painting tools write the background. At least one Writes toggle stays on";
-
-/// What the greyed Fill choices say when the pointer rests on them.
-const TIP_FILL_GREYED: &str = "Choose Fill, on either mouse button, to change how far it fills";
-
-/// What the Filled toggle says when the pointer rests on it.
-const TIP_FILLED: &str = "Filled: Rectangle and Ellipse paint their inside too";
-
-/// What the greyed Filled toggle says when the pointer rests on it.
-const TIP_FILLED_GREYED: &str =
-    "Choose Rectangle or Ellipse, on either mouse button, to fill their inside";
 
 /// The Writes toggles, the Fill choices, the Filled toggle and the Mirror toggles. Each group
 /// keeps together: when two do not fit side by side the line breaks between them, with no
@@ -109,7 +39,7 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
             });
         })
         .response
-        .on_disabled_hover_text(TIP_FILL_GREYED);
+        .on_disabled_hover_text(ToolText::TipFillGreyed.show());
         layout::begin_group(ui, filled_new_line);
         let shapes = [session.tool, session.right_tool()]
             .iter()
@@ -144,21 +74,33 @@ const ICON_TOGGLE: f32 = 30.0;
 
 /// How wide the Writes group is, in points: its label and its three toggles.
 fn writes_width(ui: &Ui) -> f32 {
-    let toggle = widgets::button_size(ui, &[WORD_GLYPH, WORD_COLOR, WORD_BACKGROUND]).x;
+    let toggle = widgets::button_size(ui, &writes_words()).x;
     // The label is followed by the usual gap, and the toggles by the closer one.
-    text_width(ui, WRITES) + ui.spacing().item_spacing.x + 3.0 * toggle + 2.0 * TOGGLE_GAP
+    text_width(ui, &ToolText::Writes.show())
+        + ui.spacing().item_spacing.x
+        + 3.0 * toggle
+        + 2.0 * TOGGLE_GAP
 }
 
 /// How wide the Fill group is, in points: its label, its two choices and its option.
 fn fill_width(ui: &Ui) -> f32 {
     let gap = ui.spacing().item_spacing.x;
-    text_width(ui, FILL_LABEL)
+    text_width(ui, &ToolText::Fill.show())
         + gap
-        + choice_width(ui, WORD_TOUCHING)
+        + choice_width(ui, &ToolText::FillTouchingShort.show())
         + gap
-        + choice_width(ui, WORD_EVERYWHERE)
+        + choice_width(ui, &ToolText::FillEverywhereShort.show())
         + gap
-        + choice_width(ui, WORD_ALL_FRAMES)
+        + choice_width(ui, &ToolText::FillAllFramesShort.show())
+}
+
+/// The short words on the Writes toggles: abbreviated so the line fits the smallest window.
+fn writes_words() -> [Cow<'static, str>; 3] {
+    [
+        ToolText::Glyph.show(),
+        ToolText::Color.show(),
+        ToolText::BackgroundShort.show(),
+    ]
 }
 
 /// How wide `text` is in the body font, in points.
@@ -174,21 +116,31 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
 
 /// The label `Writes` and its three toggles: the channels the painting tools write.
 fn writes(ui: &mut Ui, session: &mut Session) {
-    ui.weak(WRITES);
+    ui.weak(ToolText::Writes.show());
     ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
-    let size = widgets::button_size(ui, &[WORD_GLYPH, WORD_COLOR, WORD_BACKGROUND]);
+    let size = widgets::button_size(ui, &writes_words());
     for (channel, name, word, tip) in [
-        (Channel::Glyph, WRITES_GLYPH, WORD_GLYPH, TIP_GLYPH),
-        (Channel::Color, WRITES_COLOR, WORD_COLOR, TIP_COLOR),
+        (
+            Channel::Glyph,
+            ToolText::WritesGlyph,
+            ToolText::Glyph,
+            ToolText::TipGlyph,
+        ),
+        (
+            Channel::Color,
+            ToolText::WritesColor,
+            ToolText::Color,
+            ToolText::TipColor,
+        ),
         (
             Channel::Background,
-            WRITES_BACKGROUND,
-            WORD_BACKGROUND,
-            TIP_BACKGROUND,
+            ToolText::WritesBackground,
+            ToolText::BackgroundShort,
+            ToolText::TipBackground,
         ),
     ] {
         let on = session.mask().has(channel);
-        if toggle(ui, name, word, tip, on, size).clicked() {
+        if toggle(ui, &name.show(), &word.show(), &tip.show(), on, size).clicked() {
             // Refused for the last channel on: nothing changes then.
             session.toggle_channel(channel);
         }
@@ -224,11 +176,18 @@ fn toggle(ui: &mut Ui, name: &str, word: &str, tip: &str, on: bool, size: Vec2) 
 /// The Filled toggle: whether Rectangle and Ellipse paint their inside too.
 fn filled_block(ui: &mut Ui, session: &mut Session) {
     let size = Vec2::splat(ICON_TOGGLE);
-    let response = icon_toggle(ui, Icon::Filled, FILLED, TIP_FILLED, session.filled, size);
+    let response = icon_toggle(
+        ui,
+        Icon::Filled,
+        &ToolText::Filled.show(),
+        &ToolText::TipFilled.show(),
+        session.filled,
+        size,
+    );
     if response.clicked() {
         session.filled = !session.filled;
     }
-    response.on_disabled_hover_text(TIP_FILLED_GREYED);
+    response.on_disabled_hover_text(ToolText::TipFilledGreyed.show());
 }
 
 /// The two icon toggles of the mirror axes of the drawing, lit while they are on.
@@ -240,8 +199,8 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
     let left_right = icon_toggle(
         ui,
         Icon::MirrorLeftRight,
-        MIRROR_LEFT_RIGHT,
-        MIRROR_LEFT_RIGHT,
+        &ToolText::MirrorLeftRight.show(),
+        &ToolText::MirrorLeftRight.show(),
         mirror.vertical.is_some(),
         size,
     );
@@ -252,8 +211,8 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
     let top_bottom = icon_toggle(
         ui,
         Icon::MirrorTopBottom,
-        MIRROR_TOP_BOTTOM,
-        MIRROR_TOP_BOTTOM,
+        &ToolText::MirrorTopBottom.show(),
+        &ToolText::MirrorTopBottom.show(),
         mirror.horizontal.is_some(),
         size,
     );
@@ -286,21 +245,39 @@ fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, size: V
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
 /// with the second, the other frames of the layer too.
 fn fill_block(ui: &mut Ui, session: &mut Session) {
-    ui.weak(FILL_LABEL);
+    ui.weak(ToolText::Fill.show());
     let fill = &mut session.fill;
     // The short words are shown; the accessible names keep the whole ones.
-    let touching = ui.radio_value(&mut fill.everywhere, false, WORD_TOUCHING);
-    let everywhere_choice = ui.radio_value(&mut fill.everywhere, true, WORD_EVERYWHERE);
+    let touching = ui.radio_value(
+        &mut fill.everywhere,
+        false,
+        ToolText::FillTouchingShort.show(),
+    );
+    let everywhere_choice = ui.radio_value(
+        &mut fill.everywhere,
+        true,
+        ToolText::FillEverywhereShort.show(),
+    );
     let everywhere = fill.everywhere;
     touching.widget_info(|| {
-        WidgetInfo::selected(WidgetType::RadioButton, true, !everywhere, FILL_TOUCHING)
+        WidgetInfo::selected(
+            WidgetType::RadioButton,
+            true,
+            !everywhere,
+            ToolText::FillTouching.show(),
+        )
     });
     everywhere_choice.widget_info(|| {
-        WidgetInfo::selected(WidgetType::RadioButton, true, everywhere, FILL_EVERYWHERE)
+        WidgetInfo::selected(
+            WidgetType::RadioButton,
+            true,
+            everywhere,
+            ToolText::FillEverywhere.show(),
+        )
     });
     let frames = ui.add_enabled(
         everywhere,
-        egui::Checkbox::new(&mut fill.all_frames, WORD_ALL_FRAMES),
+        egui::Checkbox::new(&mut fill.all_frames, ToolText::FillAllFramesShort.show()),
     );
     let all_frames = fill.all_frames;
     frames.widget_info(|| {
@@ -308,7 +285,7 @@ fn fill_block(ui: &mut Ui, session: &mut Session) {
             WidgetType::Checkbox,
             everywhere,
             all_frames,
-            FILL_ALL_FRAMES,
+            ToolText::FillAllFrames.show(),
         )
     });
 }
@@ -343,10 +320,12 @@ mod tests {
         let label = |name: &str| harness.get_by_role_and_label(Role::Label, name).rect();
         let named = |name: &str| harness.get_by_label(name).rect();
         let taken = [
-            label(WRITES).left()..named(WRITES_BACKGROUND).right(),
-            label(FILL_LABEL).left()..named(FILL_ALL_FRAMES).right(),
-            named(FILLED).left()..named(FILLED).right(),
-            named(MIRROR_LEFT_RIGHT).left()..named(MIRROR_TOP_BOTTOM).right(),
+            label(&ToolText::Writes.show()).left()
+                ..named(&ToolText::WritesBackground.show()).right(),
+            label(&ToolText::Fill.show()).left()..named(&ToolText::FillAllFrames.show()).right(),
+            named(&ToolText::Filled.show()).left()..named(&ToolText::Filled.show()).right(),
+            named(&ToolText::MirrorLeftRight.show()).left()
+                ..named(&ToolText::MirrorTopBottom.show()).right(),
         ];
         for (worked_out, taken) in [writes, fill, filled, mirror].into_iter().zip(taken) {
             let actual = taken.end - taken.start;

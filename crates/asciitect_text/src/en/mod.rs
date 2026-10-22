@@ -8,6 +8,8 @@ mod errors;
 mod file;
 mod fonts;
 mod shortcuts;
+mod timeline;
+mod tools;
 
 pub(crate) use bars::bars;
 pub(crate) use common::common;
@@ -16,3 +18,5 @@ pub(crate) use errors::errors;
 pub(crate) use file::file;
 pub(crate) use fonts::fonts;
 pub(crate) use shortcuts::shortcuts;
+pub(crate) use timeline::timeline;
+pub(crate) use tools::tools;

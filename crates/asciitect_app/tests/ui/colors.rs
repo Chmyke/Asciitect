@@ -1,15 +1,12 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::colors::{
-    ADD_COLOR, BRUSH_PREVIEW, EDIT_BANNER, EDIT_CANCEL, EDIT_DONE, EDIT_SWATCH, NO_BACKGROUND,
-    WELL_BACKGROUND, WELL_GLYPH, swatch_name,
-};
+use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::picker::{HUE_STRIP, Hsv, SQUARE_HEIGHT, STRIP_HEIGHT, SV_SQUARE};
+use asciitect_app::picker::{Hsv, SQUARE_HEIGHT, STRIP_HEIGHT};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, Rgb, Tool, Well};
-use asciitect_text::FontsText;
+use asciitect_text::{CommonText, FontsText, Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -88,11 +85,11 @@ fn shared_color_edit_is_available_without_a_double_click() {
     let mut window = window();
     let id = brush(&window, Well::Glyph).unwrap();
     let original = color(&window, id.0);
-    press(&mut window, EDIT_SWATCH);
+    press(&mut window, &ToolText::EditSwatch.show());
     assert_eq!(window.state().editor.session.palette_edit(), Some(id));
     type_hex(&mut window, "1256ab");
     assert_eq!(color(&window, id.0), Rgb::new(0x12, 0x56, 0xab));
-    press(&mut window, EDIT_CANCEL);
+    press(&mut window, &CommonText::Cancel.show());
     assert_eq!(color(&window, id.0), original);
     assert!(!window.state().editor.session.can_undo());
 }
@@ -106,18 +103,18 @@ fn palette_clicks_color_the_active_well() {
         Some(ColorId(4)),
         "the glyph well starts active"
     );
-    click_label(&mut window, WELL_BACKGROUND);
+    click_label(&mut window, &ToolText::WellBackground.show());
     press(&mut window, &swatch_name(ColorId(12)));
     assert_eq!(brush(&window, Well::Background), Some(ColorId(12)));
     assert_eq!(brush(&window, Well::Glyph), Some(ColorId(4)));
-    click_label(&mut window, WELL_GLYPH);
+    click_label(&mut window, &ToolText::WellGlyph.show());
     right_click(&mut window, &swatch_name(ColorId(1)));
     assert_eq!(
         brush(&window, Well::Background),
         Some(ColorId(1)),
         "right-click is the background"
     );
-    click_label(&mut window, NO_BACKGROUND);
+    click_label(&mut window, &ToolText::NoBackground.show());
     assert_eq!(brush(&window, Well::Background), None);
 }
 
@@ -181,13 +178,13 @@ fn a_long_palette_scrolls_and_keeps_the_wells_in_view() {
         window.state_mut().editor.session.add_color(rgb);
     }
     window.run();
-    let well = window.get_by_label(WELL_GLYPH).rect();
+    let well = window.get_by_label(&ToolText::WellGlyph.show()).rect();
     assert!(
         well.bottom() <= 820.0,
         "the wells stay on screen: {}",
         well.bottom()
     );
-    click_label(&mut window, WELL_BACKGROUND);
+    click_label(&mut window, &ToolText::WellBackground.show());
     assert_eq!(window.state().panels.colors.active, Well::Background);
 }
 
@@ -196,7 +193,11 @@ fn a_brush_without_a_glyph_still_shows_its_preview() {
     let mut window = window();
     press(&mut window, &FontsText::NoGlyph.to_string());
     right_click(&mut window, &swatch_name(ColorId(2)));
-    assert!(window.query_by_label(BRUSH_PREVIEW).is_some());
+    assert!(
+        window
+            .query_by_label(&ToolText::BrushPreview.show())
+            .is_some()
+    );
 }
 
 #[test]
@@ -204,7 +205,7 @@ fn the_picker_follows_the_active_well() {
     let mut window = window();
     assert_eq!(window.state().panels.colors.hex, "ffffff");
     right_click(&mut window, &swatch_name(ColorId(11)));
-    click_label(&mut window, WELL_BACKGROUND);
+    click_label(&mut window, &ToolText::WellBackground.show());
     assert_eq!(
         window.state().panels.colors.hex,
         color(&window, 11).to_hex()
@@ -298,7 +299,7 @@ fn plus_adds_the_picker_color_at_once() {
     let mut window = window();
     let before = palette_len(&window);
     type_hex(&mut window, "123456");
-    click_label(&mut window, ADD_COLOR);
+    click_label(&mut window, &ToolText::AddColor.show());
     assert_eq!(palette_len(&window), before + 1);
     assert_eq!(brush(&window, Well::Glyph), Some(ColorId(before as u32)));
 }
@@ -317,7 +318,7 @@ fn editing_a_swatch_recolors_live_and_is_one_undo_step() {
         Rgb::new(255, 0, 0),
         "live, before Done"
     );
-    press(&mut window, EDIT_DONE);
+    press(&mut window, &ToolText::EditDone.show());
     assert_eq!(window.state().editor.session.palette_edit(), None);
     window.state_mut().editor.session.undo();
     assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
@@ -336,11 +337,11 @@ fn done_without_a_change_cancel_and_escape_leave_no_undo_step() {
     let mut window = window();
     let white = brush(&window, Well::Glyph).unwrap();
     double_click(&mut window, &swatch_name(white));
-    press(&mut window, EDIT_DONE);
+    press(&mut window, &ToolText::EditDone.show());
     assert!(!window.state().editor.session.can_undo());
     double_click(&mut window, &swatch_name(white));
     type_hex(&mut window, "ff0000");
-    press(&mut window, EDIT_CANCEL);
+    press(&mut window, &CommonText::Cancel.show());
     assert_eq!(color(&window, white.0), Rgb::new(255, 255, 255));
     double_click(&mut window, &swatch_name(white));
     type_hex(&mut window, "00ff00");
@@ -360,7 +361,7 @@ fn the_plus_block_finishes_a_swatch_edit_and_keeps_its_color() {
     let white = brush(&window, Well::Glyph).unwrap();
     double_click(&mut window, &swatch_name(white));
     type_hex(&mut window, "123456");
-    click_label(&mut window, ADD_COLOR);
+    click_label(&mut window, &ToolText::AddColor.show());
     assert_eq!(window.state().editor.session.palette_edit(), None);
     assert_eq!(color(&window, white.0), Rgb::new(0x12, 0x34, 0x56));
     window.state_mut().editor.session.undo();
@@ -428,7 +429,10 @@ fn the_picker_fits_the_color_column() {
     let (left, right) = (first.left(), first.left() + 152.0);
     let hex = window.get_by_role(Role::TextInput).rect();
     assert!(hex.right() <= right + 0.5, "hex field: {}", hex.right());
-    for (name, height) in [(SV_SQUARE, SQUARE_HEIGHT), (HUE_STRIP, STRIP_HEIGHT)] {
+    for (name, height) in [
+        (&ToolText::SaturationAndValue.show(), SQUARE_HEIGHT),
+        (&ToolText::Hue.show(), STRIP_HEIGHT),
+    ] {
         let rect = window.get_by_label(name).rect();
         assert!(rect.left() >= left - 0.5, "{name}: {rect:?}");
         assert!(rect.right() <= right + 0.5, "{name}: {rect:?}");
@@ -440,8 +444,14 @@ fn the_picker_fits_the_color_column() {
 #[test]
 fn the_picker_has_no_numeric_fields() {
     let window = window();
-    let picker_left = window.get_by_label(SV_SQUARE).rect().left();
-    let picker_right = window.get_by_label(SV_SQUARE).rect().right();
+    let picker_left = window
+        .get_by_label(&ToolText::SaturationAndValue.show())
+        .rect()
+        .left();
+    let picker_right = window
+        .get_by_label(&ToolText::SaturationAndValue.show())
+        .rect()
+        .right();
     assert!(
         !window.query_all_by_role(Role::SpinButton).any(|node| {
             let x = node.rect().center().x;
@@ -455,7 +465,9 @@ fn the_picker_has_no_numeric_fields() {
 fn clicking_the_square_picks_a_free_color_and_shows_its_hex() {
     let mut window = window();
     let before = palette_len(&window);
-    let square = window.get_by_label(SV_SQUARE).rect();
+    let square = window
+        .get_by_label(&ToolText::SaturationAndValue.show())
+        .rect();
     // Three quarters of the way right and a quarter down: s = 0.75, v = 0.75.
     let at = square.left_top() + vec2(square.width() * 0.75, square.height() * 0.25);
     drag_points(&mut window, &[at]);
@@ -474,7 +486,9 @@ fn clicking_the_square_picks_a_free_color_and_shows_its_hex() {
 /// Presses inside the square, then drags to `to`, which may lie outside: the picked position
 /// stops at the edge of the square.
 fn drag_in_square(window: &mut Window, to: impl FnOnce(Rect) -> Pos2) {
-    let square = window.get_by_label(SV_SQUARE).rect();
+    let square = window
+        .get_by_label(&ToolText::SaturationAndValue.show())
+        .rect();
     drag_points(window, &[square.center(), to(square)]);
 }
 
@@ -494,7 +508,7 @@ fn dragging_in_the_square_follows_the_pointer_and_stops_at_its_edge() {
 fn clicking_the_strip_changes_the_hue() {
     let mut window = window();
     type_hex(&mut window, "ff0000");
-    window.get_by_label(HUE_STRIP).click();
+    window.get_by_label(&ToolText::Hue.show()).click();
     window.run();
     assert!((window.state().panels.colors.hsv.h - 0.5).abs() < 0.01);
     assert_eq!(shown(&window, Well::Glyph), Some(Rgb::new(0, 255, 255)));
@@ -505,7 +519,7 @@ fn clicking_the_strip_changes_the_hue() {
 fn the_hue_survives_a_trip_through_grey() {
     let mut window = window();
     type_hex(&mut window, "ff0000");
-    window.get_by_label(HUE_STRIP).click();
+    window.get_by_label(&ToolText::Hue.show()).click();
     window.run();
     // The left edge is grey whatever the hue.
     drag_in_square(&mut window, |square| square.left_center() - vec2(30.0, 0.0));
@@ -610,15 +624,17 @@ fn column_and_palette_scroll() -> Window {
 fn no_widget_of_the_color_column_lies_under_a_scroll_bar() {
     let window = column_and_palette_scroll();
     let bars = column_scroll_bars(&window);
-    let named = [SV_SQUARE, HUE_STRIP, BRUSH_PREVIEW];
+    let named = [
+        ToolText::SaturationAndValue.to_string(),
+        ToolText::Hue.to_string(),
+        ToolText::BrushPreview.to_string(),
+    ];
     let covered: Vec<String> = window
         .query_all(By::new())
         .filter(|node| {
             let ak = node.accesskit_node();
             matches!(ak.role(), Role::Button | Role::TextInput)
-                || ak
-                    .label()
-                    .is_some_and(|label| named.contains(&label.as_str()))
+                || ak.label().is_some_and(|label| named.contains(&label))
         })
         .filter(|node| node.accesskit_node().bounding_box().is_some())
         .filter(|node| in_color_column(&window, node.rect()))
@@ -636,9 +652,11 @@ fn no_background_takes_the_click_while_the_column_scrolls() {
     let mut window = column_and_palette_scroll();
     right_click(&mut window, &swatch_name(ColorId(1)));
     assert_eq!(brush(&window, Well::Background), Some(ColorId(1)));
-    window.get_by_label(NO_BACKGROUND).scroll_to_me();
+    window
+        .get_by_label(&ToolText::NoBackground.show())
+        .scroll_to_me();
     window.run();
-    click_label(&mut window, NO_BACKGROUND);
+    click_label(&mut window, &ToolText::NoBackground.show());
     assert_eq!(brush(&window, Well::Background), None);
 }
 
@@ -646,8 +664,9 @@ fn no_background_takes_the_click_while_the_column_scrolls() {
 fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
     let mut window = window();
     click(&mut window, 2, 2);
-    press(&mut window, EDIT_SWATCH);
-    let told = window.get_by_label_contains(EDIT_BANNER);
+    press(&mut window, &ToolText::EditSwatch.show());
+    let banner = ToolText::EditBanner.to_string();
+    let told = window.get_by_label_contains(&banner);
     let ak = told.accesskit_node();
     let text = ak.label().or_else(|| ak.value()).unwrap_or_default();
     assert!(text.contains("1 cell uses this swatch"), "{text}");
@@ -656,6 +675,10 @@ fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
         "in the status bar, under the timeline: {:?}",
         told.rect()
     );
-    press(&mut window, EDIT_DONE);
-    assert!(window.query_by_label_contains(EDIT_BANNER).is_none());
+    press(&mut window, &ToolText::EditDone.show());
+    assert!(
+        window
+            .query_by_label_contains(&ToolText::EditBanner.show())
+            .is_none()
+    );
 }

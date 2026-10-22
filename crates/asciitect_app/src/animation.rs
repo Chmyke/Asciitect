@@ -6,6 +6,7 @@ mod preview;
 mod selection;
 mod transport;
 use crate::editor::Editor;
+use asciitect_text::TimelineText;
 use eframe::egui::{self, Ui};
 pub use onion::{OnionSpan, onion_image, onion_region};
 pub use playback::Playback;
@@ -13,11 +14,20 @@ pub use selection::FrameSelection;
 
 /// What the help window tells of the timeline: the gestures no icon shows, then how. Keep it
 /// in step with `grid`.
-pub const GESTURES: [(&str, &str); 4] = [
-    ("Select frames in a row", "Shift + click a frame number"),
-    ("Rename a layer", "Double-click its name"),
-    ("Move a frame or a layer", "Drag it"),
-    ("More actions", "Right-click a frame number or a layer name"),
+pub const GESTURES: [(TimelineText, TimelineText); 4] = [
+    (
+        TimelineText::GestureSelectFrames,
+        TimelineText::GestureSelectFramesHow,
+    ),
+    (
+        TimelineText::GestureRenameLayer,
+        TimelineText::GestureRenameLayerHow,
+    ),
+    (TimelineText::GestureMove, TimelineText::GestureMoveHow),
+    (
+        TimelineText::GestureMoreActions,
+        TimelineText::GestureMoreActionsHow,
+    ),
 ];
 
 pub struct AnimationPanel {

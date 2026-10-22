@@ -1,8 +1,8 @@
 use crate::common::*;
-use asciitect_app::canvas::CANNOT_DISPLAY;
 use asciitect_app::editor::Editor;
 use asciitect_app::view::{self, MAX_ZOOM, MIN_ZOOM};
 use asciitect_core::{Document, Font, Tool};
+use asciitect_text::{Phrase, ToolText};
 use eframe::egui::{
     self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, Vec2, pos2, vec2,
 };
@@ -230,7 +230,11 @@ fn a_canvas_too_large_for_one_texture_is_shown_reduced_and_can_be_drawn_on() {
     let doc = Document::new(1024, 1024, font).unwrap();
     window.state_mut().editor = Editor::new(doc);
     window.run();
-    assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
+    assert!(
+        window
+            .query_by_label(&ToolText::CannotDisplay.show())
+            .is_none()
+    );
     let canvas = window.get_by_label("Canvas").rect();
     drag_points(
         &mut window,

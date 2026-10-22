@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{CommonText, DialogText, Phrase};
+use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::editor::NEW_SIZE;
@@ -702,7 +702,7 @@ fn notice(ui: &mut Ui, message: &str) -> Option<Answer> {
 }
 
 fn paste(ui: &mut Ui) -> Option<Answer> {
-    ui.label(crate::reference_panel::PRESS_TO_PASTE);
+    ui.label(ToolText::PressToPaste.show());
     buttons(ui, &[Choice::Cancel]).map(|_| Answer::Cancel)
 }
 
@@ -761,7 +761,7 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                     .map(|(what, how)| (what.show(), how.show()));
                 let gestures = crate::canvas::GESTURES
                     .iter()
-                    .map(|&(what, how)| (Cow::Borrowed(what), Cow::Borrowed(how)));
+                    .map(|(what, how)| (what.show(), how.show()));
                 for (what, how) in mouse.chain(gestures) {
                     ui.label(what);
                     ui.weak(how);
@@ -771,8 +771,8 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                 ui.strong(DialogText::Timeline.show());
                 ui.end_row();
                 for (what, how) in crate::animation::GESTURES {
-                    ui.label(what);
-                    ui.weak(how);
+                    ui.label(what.show());
+                    ui.weak(how.show());
                     ui.end_row();
                 }
             });

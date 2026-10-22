@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use asciitect_io::read_project;
-use asciitect_text::FileText;
+use asciitect_text::{FileText, ToolText};
 use eframe::egui;
 
 use super::{App, Output};
@@ -17,7 +17,7 @@ use crate::exchange::{
     FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
 };
 use crate::fonts::Request;
-use crate::reference_panel::{ImportPictureJob, NO_CLIPBOARD_IMAGE, ReferenceRequest};
+use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 
 impl App {
     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
@@ -65,7 +65,7 @@ impl App {
                 Arrival::Unreadable { name, reason } => {
                     self.refuse(kind, format!("{name}: {reason}"));
                 }
-                Arrival::NoImage => self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
+                Arrival::NoImage => self.notify(ToolText::NoClipboardImage.to_string()),
             }
         }
     }

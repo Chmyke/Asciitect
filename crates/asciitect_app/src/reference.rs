@@ -234,6 +234,7 @@ impl ReferenceTexture {
             Uploaded {
                 picture: picture.clone(),
                 max_side,
+                // text-ok: the name of the texture
                 texture: ctx.load_texture("reference", image, PICTURE_TEXTURE),
                 covered,
             }

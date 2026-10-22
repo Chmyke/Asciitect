@@ -7,19 +7,7 @@ use crate::icons::{self, Icon};
 use crate::shortcuts::{Action, Keyboard};
 use crate::theme;
 use asciitect_core::Tool;
-
-/// The accessible name of the badge that marks the right-click tool's button.
-pub const RIGHT_BADGE: &str = "Right-click tool";
-/// Tooltip line of a tool that a right-click can take.
-pub const RIGHT_TIP_SET: &str = "Right-click: set as right-click tool";
-/// Tooltip line of the button that already is the right-click tool.
-pub const RIGHT_TIP_IS: &str = "This is the right-click tool";
-/// Tooltip line of a tool the right button refuses: Select and Text need more than one click,
-/// Reference writes no cell.
-pub const RIGHT_TIP_NEVER: &str = "Select, Text and Reference cannot be the right-click tool";
-
-/// The letter on the badge.
-const BADGE_LETTER: &str = "R";
+use asciitect_text::{Phrase, ToolText};
 
 /// Diameter of the badge, in points.
 const BADGE_SIZE: f32 = 12.0;
@@ -42,9 +30,9 @@ const TOOLS: [(Icon, Action); 10] = [
 /// The tooltip of a tool button: its name and key, then what a right-click on it does.
 pub fn tool_tip(keys: Keyboard, action: Action, right_tool: Tool) -> String {
     let line = match action.tool() {
-        Some(Tool::Select | Tool::Text | Tool::Reference) => RIGHT_TIP_NEVER,
-        tool if tool == Some(right_tool) => RIGHT_TIP_IS,
-        _ => RIGHT_TIP_SET,
+        Some(Tool::Select | Tool::Text | Tool::Reference) => ToolText::RightTipNever,
+        tool if tool == Some(right_tool) => ToolText::RightTipIs,
+        _ => ToolText::RightTipSet,
     };
     format!("{}\n{line}", keys.tip(action))
 }
@@ -60,14 +48,14 @@ pub fn badge_rect(button: Rect) -> Rect {
 fn badge(ui: &mut Ui, button: Rect) {
     let rect = badge_rect(button);
     ui.interact(rect, Id::new("right-click-tool-badge"), Sense::hover())
-        .widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, RIGHT_BADGE));
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, ToolText::RightBadge.show()));
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.circle_filled(rect.center(), BADGE_SIZE / 2.0, theme::AMBER);
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            BADGE_LETTER,
+            ToolText::RightBadgeLetter.show(),
             TextStyle::Small.resolve(ui.style()),
             theme::BG,
         );
@@ -120,7 +108,7 @@ mod tests {
         );
         for action in [Action::Select, Action::Text, Action::ReferenceTool] {
             assert!(
-                tip(action, Tool::Eraser).ends_with(RIGHT_TIP_NEVER),
+                tip(action, Tool::Eraser).ends_with(&ToolText::RightTipNever.to_string()),
                 "{action:?}"
             );
         }

@@ -1,12 +1,12 @@
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::canvas::CANNOT_DISPLAY;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::resize::{APPLY, HANDLE_GUTTER, Handle, size_label};
+use asciitect_app::resize::{HANDLE_GUTTER, Handle, size_label};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::view::MIN_ZOOM;
 use asciitect_core::Anchor;
+use asciitect_text::{CommonText, Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, Vec2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -53,7 +53,7 @@ fn the_size_button_opens_a_panel_that_resizes_in_one_undo_step() {
         (preview.cols, preview.rows, preview.anchor),
         (20, 10, Anchor::CENTER)
     );
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert_eq!(size(&window), (20, 10));
     assert!(!window.state().panels.resize.open);
     assert_eq!(window.state().editor.resize_preview, None);
@@ -85,13 +85,13 @@ fn cutting_content_says_so_until_the_next_edit() {
     let mut window = window();
     click(&mut window, 15, 7);
     ask(&mut window, 4, 4);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert!(window.query_by_label_contains("Cropped").is_some());
     click(&mut window, 1, 1);
     assert!(window.query_by_label_contains("Cropped").is_none());
     let mut window = crate::common::window();
     ask(&mut window, 20, 10);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert!(
         window.query_by_label_contains("Cropped").is_none(),
         "growing cuts nothing"
@@ -103,10 +103,14 @@ fn a_canvas_wider_than_one_texture_is_shown_reduced_and_can_be_shrunk() {
     let mut app = App::new();
     app.editor = Editor::blank(257, 1).unwrap();
     let mut window = window_of(app);
-    assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
+    assert!(
+        window
+            .query_by_label(&ToolText::CannotDisplay.show())
+            .is_none()
+    );
     assert!(window.query_by_label("Canvas").is_some());
     ask(&mut window, 100, 1);
-    press(&mut window, APPLY);
+    press(&mut window, &CommonText::Apply.show());
     assert_eq!(size(&window), (100, 1));
     assert!(window.query_by_label("Canvas").is_some());
 }
@@ -168,7 +172,7 @@ fn cell_size(window: &Window) -> Vec2 {
 }
 
 fn handle_center(window: &Window, handle: Handle) -> Pos2 {
-    window.get_by_label(handle.name()).rect().center()
+    window.get_by_label(&handle.name().show()).rect().center()
 }
 
 /// The usual window at a small zoom, so the handles stay in view while the canvas grows.
@@ -216,7 +220,7 @@ fn the_handles_sit_outside_the_drawing() {
     let cell = cell_size(&window);
     let image = Rect::from_min_max(first - cell / 2.0, last + cell / 2.0);
     for handle in Handle::ALL {
-        let rect = window.get_by_label(handle.name()).rect();
+        let rect = window.get_by_label(&handle.name().show()).rect();
         assert!(!image.intersects(rect), "{handle:?} covers a cell");
     }
 }
@@ -291,7 +295,7 @@ fn escape_during_a_handle_drag_cancels_it() {
 fn handles_shown(window: &Window) -> usize {
     Handle::ALL
         .iter()
-        .filter(|handle| window.query_by_label(handle.name()).is_some())
+        .filter(|handle| window.query_by_label(&handle.name().show()).is_some())
         .count()
 }
 
@@ -336,7 +340,11 @@ fn a_drawing_that_overflows_even_at_a_quarter_still_shows_and_zooms() {
     let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     press(&mut window, &Action::ZoomFit.label());
     assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
-    assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
+    assert!(
+        window
+            .query_by_label(&ToolText::CannotDisplay.show())
+            .is_none()
+    );
     press(&mut window, &Action::ZoomIn.label());
     assert_eq!(window.state().editor.view.zoom, 0.5);
 }

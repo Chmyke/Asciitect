@@ -52,4 +52,3 @@ pub mod workshop;
 
 pub use app::App;
 pub use bars::NAME_WIDTH;
-pub use tools::RIGHT_BADGE;
