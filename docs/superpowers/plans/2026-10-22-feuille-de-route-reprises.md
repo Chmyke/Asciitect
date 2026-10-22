@@ -63,4 +63,4 @@ et `lot7a-formes` restent à faire avec Mickaël.
 
 - 2026-10-22 : feuille de route écrite. R0 à cadrer.
 - 2026-10-22 : R0 fait (clés de texte, `verify.ps1` PASS, 2 256 tests), fusionné dans `main` en avance rapide (`24ba697`), pas poussé. Prochain lot : R1 à cadrer.
-- 2026-10-22 : R1 fait sur la branche `reprises-ascii-motion` (`verify.ps1` PASS, 2 360 tests), pas encore fusionné dans `main`. Détails dans l'État du plan `2026-10-22-r1-barre-et-panneaux.md`.
+- 2026-10-23 : R1 fait (`verify.ps1` PASS deux fois, 2 363 tests, banc Edge stable), fusionné dans `main` en avance rapide, pas poussé. Détails et liste « à regarder à l'œil » dans l'État du plan `2026-10-22-r1-barre-et-panneaux.md`. Prochain lot : R2 (pinceau) à cadrer.
