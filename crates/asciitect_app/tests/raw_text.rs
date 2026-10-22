@@ -3,7 +3,7 @@
 //! word.
 //!
 //! A string that is not a visible text (a file extension, a stable identifier) carries
-//! `text-ok` in a comment on its line.
+//! `text-ok` in the `//` comment that ends its line, or in a comment line right above it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,6 @@ fn is_exempt_call(path: &str) -> bool {
         "env!",
         "include_bytes!",
         "include_str!",
-        "concat!",
     ];
     EXACT.contains(&path)
         || path.ends_with("Id::new")
@@ -35,27 +34,50 @@ fn is_exempt_call(path: &str) -> bool {
         || path.starts_with("log::")
 }
 
+/// Whether `text` (what follows an opening `{`) starts a `{...}` placeholder of a format string:
+/// a name or a number, then maybe `:` and a format spec, then `}`. Returns the length of the
+/// placeholder after the `{`. A brace that opens no such placeholder is a plain character.
+fn placeholder_len(text: &[char]) -> Option<usize> {
+    let end = text.iter().position(|&c| c == '}')?;
+    let inside = &text[..end];
+    let name_len = inside
+        .iter()
+        .position(|&c| c == ':')
+        .unwrap_or(inside.len());
+    let is_name = inside[..name_len]
+        .iter()
+        .all(|c| c.is_alphanumeric() || *c == '_');
+    let spec_is_plain = inside[name_len..].iter().all(|&c| c != '{');
+    (is_name && spec_is_plain).then_some(end + 1)
+}
+
 /// Whether the content of a literal can be read by a person: it has a letter once the escapes
 /// and the `{...}` placeholders of a format string are taken out (a raw string has no escapes).
+/// `{{` and `}}` are braces to print, and a `{` that opens no placeholder is a plain character:
+/// neither hides the letters around it.
 fn has_words(content: &str, raw: bool) -> bool {
-    let mut chars = content.chars().peekable();
-    let mut depth = 0usize;
-    while let Some(c) = chars.next() {
-        match c {
+    let chars: Vec<char> = content.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
             '\\' if !raw => {
                 // An escape: `\n`, `\"`, `\u{2014}`.
-                if chars.next() == Some('u') && chars.peek() == Some(&'{') {
-                    for d in chars.by_ref() {
-                        if d == '}' {
-                            break;
-                        }
+                i += 1;
+                if chars.get(i) == Some(&'u') && chars.get(i + 1) == Some(&'{') {
+                    while i < chars.len() && chars[i] != '}' {
+                        i += 1;
                     }
                 }
+                i += 1;
             }
-            '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
-            c if depth == 0 && c.is_alphabetic() => return true,
-            _ => {}
+            '{' if chars.get(i + 1) == Some(&'{') => i += 2,
+            '}' if chars.get(i + 1) == Some(&'}') => i += 2,
+            '{' => match placeholder_len(&chars[i + 1..]) {
+                Some(len) => i += 1 + len,
+                None => i += 1,
+            },
+            c if c.is_alphabetic() => return true,
+            _ => i += 1,
         }
     }
     false
@@ -84,33 +106,38 @@ fn production_part(source: &str) -> &str {
     source
 }
 
+/// A `//` comment that carries `text-ok`.
+struct Mark {
+    line: usize,
+    /// Whether the comment is alone on its line, so that it speaks for the line below.
+    alone: bool,
+}
+
 /// Where the scanner is: what the literal under it sits inside.
-struct Context<'a> {
+struct Context {
     /// The call each open parenthesis belongs to (empty when it follows no name).
     calls: Vec<String>,
     /// Open brackets of the attribute being read, 0 outside one.
     attribute_depth: usize,
-    lines: &'a [&'a str],
+    /// The `//` comments read so far that say `text-ok`. A mark found in a literal or in a block
+    /// comment is none: only a line comment, read as such, counts.
+    marks: Vec<Mark>,
 }
 
-impl Context<'_> {
-    /// Whether `text-ok` sits on the line a literal starts on, or alone in a comment line right
-    /// above it (a string that runs over several lines cannot take a comment after its start).
+impl Context {
+    /// Whether a literal starting on `line` sits where a mark speaks for it: in the comment that
+    /// ends its line, or in a comment line right above it (a string that runs over several lines
+    /// cannot take a comment after its start).
     fn marked_ok(&self, line: usize) -> bool {
-        let has = |n: usize| {
-            self.lines
-                .get(n)
-                .is_some_and(|text| text.contains("text-ok"))
-        };
-        has(line - 1)
-            || (line >= 2 && has(line - 2) && self.lines[line - 2].trim_start().starts_with("//"))
+        self.marks
+            .iter()
+            .any(|mark| mark.line == line || (mark.alone && mark.line + 1 == line))
     }
 
     /// Whether a literal starting on `line` holds a text a person reads, here.
-    fn is_visible(&self, line: usize, content: &str, raw: bool) -> bool {
+    fn is_visible(&self, content: &str, raw: bool) -> bool {
         self.attribute_depth == 0
             && !self.calls.iter().any(|call| is_exempt_call(call))
-            && !self.marked_ok(line)
             && has_words(content, raw)
     }
 }
@@ -123,7 +150,7 @@ fn scan(source: &str) -> Vec<Flag> {
     let mut cx = Context {
         calls: Vec::new(),
         attribute_depth: 0,
-        lines: &lines,
+        marks: Vec::new(),
     };
     let mut flags = Vec::new();
     let mut line = 1usize;
@@ -138,8 +165,15 @@ fn scan(source: &str) -> Vec<Flag> {
                 i += 1;
             }
             '/' if src.get(i + 1) == Some(&'/') => {
+                let start = i;
                 while i < src.len() && src[i] != '\n' {
                     i += 1;
+                }
+                if src[start..i].iter().collect::<String>().contains("text-ok") {
+                    let alone = lines
+                        .get(line - 1)
+                        .is_some_and(|text| text.trim_start().starts_with("//"));
+                    cx.marks.push(Mark { line, alone });
                 }
             }
             '/' if src.get(i + 1) == Some(&'*') => {
@@ -207,7 +241,7 @@ fn scan(source: &str) -> Vec<Flag> {
                 line += newlines;
                 i = next;
                 // The ABI of an `extern` block (`"C"`) is a name for the compiler, not a text.
-                if last_path != "extern" && cx.is_visible(start_line, &content, false) {
+                if last_path != "extern" && cx.is_visible(&content, false) {
                     flags.push(Flag {
                         line: start_line,
                         text: content,
@@ -233,7 +267,7 @@ fn scan(source: &str) -> Vec<Flag> {
                             read_raw_string(&src, i + hashes + 1, hashes);
                         line += newlines;
                         i = next;
-                        if cx.is_visible(start_line, &content, true) {
+                        if cx.is_visible(&content, true) {
                             flags.push(Flag {
                                 line: start_line,
                                 text: content,
@@ -267,6 +301,8 @@ fn scan(source: &str) -> Vec<Flag> {
             }
         }
     }
+    // A mark may come after the literal it speaks for, on the same line.
+    flags.retain(|flag| !cx.marked_ok(flag.line));
     flags
 }
 
@@ -421,10 +457,61 @@ mod scanner {
             let b = env!("CARGO_PKG_NAME");
             let c = include_bytes!("assets/icon.png");
             let d = include_str!("assets/words.txt");
-            let e = concat!("two ", "parts");
             x.expect(&format!("nested {}", "words"));
         "#;
         assert!(texts(source).is_empty());
+    }
+
+    #[test]
+    fn concat_is_not_exempt() {
+        assert_eq!(
+            texts("let v = concat!(\"Asciitect \", env!(\"CARGO_PKG_VERSION\"));"),
+            vec!["Asciitect ".to_string()]
+        );
+        assert!(texts("let v = concat!(\"Asciitect \", \"x\"); // text-ok").is_empty());
+    }
+
+    #[test]
+    fn a_mark_counts_only_in_the_comment_that_ends_the_line() {
+        // Inside a literal, even the literal that is flagged.
+        assert_eq!(
+            texts("ui.label(\"text-ok shown\");"),
+            vec!["text-ok shown".to_string()]
+        );
+        assert_eq!(
+            texts("ui.label(\"see // text-ok here\");"),
+            vec!["see // text-ok here".to_string()]
+        );
+        // Inside a block comment.
+        assert_eq!(
+            texts("ui.label(\"Shown\"); /* text-ok */"),
+            vec!["Shown".to_string()]
+        );
+        // In a comment after the literal, on its line.
+        assert!(texts("ui.label(\"Hidden\"); // text-ok: id").is_empty());
+        // A trailing comment speaks for its own line only.
+        assert_eq!(
+            texts("let a = 1; // text-ok\nlet b = \"Shown\";\n"),
+            vec!["Shown".to_string()]
+        );
+        // A comment alone on the line above speaks for the line below.
+        assert!(texts("// text-ok: id\nlet b = \"Hidden\";\n").is_empty());
+    }
+
+    #[test]
+    fn escaped_and_unclosed_braces_do_not_hide_letters() {
+        assert!(has_words("{{Hidden}}", false));
+        assert!(!has_words("{{", false));
+        assert!(has_words("{n} {{items}}", false));
+        assert!(has_words("open { brace", false));
+        assert!(has_words("{n} items {", false));
+        assert!(has_words("{ letters", false));
+        assert!(!has_words("{n}", false));
+        assert!(!has_words("{}", false));
+        assert!(!has_words("{0} {1:>5}", false));
+        assert!(!has_words("{fps:.decimals$}", false));
+        assert!(!has_words("{{}}", false));
+        assert!(!has_words("{n}\\n", false));
     }
 
     #[test]

@@ -29,7 +29,7 @@ Opens FILE, an .asciitect drawing, or a blank drawing.\n  \
 -V, --version  show the version";
 
 /// What `--version` prints.
-pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION"));
+pub const VERSION: &str = concat!("asciitect ", env!("CARGO_PKG_VERSION")); // text-ok: command line
 
 /// What is printed for an argument the program does not understand.
 pub fn unknown_message(argument: &str) -> String {
