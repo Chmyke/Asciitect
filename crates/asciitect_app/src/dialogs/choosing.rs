@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::Ui;
 
 use super::{Answer, Purpose};
@@ -39,7 +40,7 @@ impl Choosing {
 }
 
 pub(super) fn show(ui: &mut Ui, choosing: &mut Choosing) -> Option<Answer> {
-    ui.heading("Waiting for the file dialog…");
+    ui.heading(DialogText::WaitingForFileDialog.show());
     let Some(path) = choosing.poll() else {
         ui.ctx().request_repaint_after(POLL);
         return None;

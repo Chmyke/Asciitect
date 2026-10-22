@@ -3,9 +3,11 @@
 //! frame after the one that first painted the dialog whole (laid out, faded in); Cancel wins over
 //! work that ends in the same frame; closing the dialog drops the runner, which cancels the work.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use asciitect_io::{PngJob, ProjectJob};
+use asciitect_text::{CommonText, DialogText, Phrase};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
@@ -53,11 +55,11 @@ pub enum Work {
 }
 
 impl Work {
-    fn title(&self) -> &'static str {
+    fn title(&self) -> Cow<'static, str> {
         match self {
-            Self::Png { .. } => "Exporting PNG",
-            Self::Open { .. } => "Opening project",
-            Self::Picture { .. } => IMPORTING,
+            Self::Png { .. } => DialogText::ExportingPng.show(),
+            Self::Open { .. } => DialogText::OpeningProject.show(),
+            Self::Picture { .. } => Cow::Borrowed(IMPORTING),
         }
     }
 
@@ -77,7 +79,7 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
     ui.add(egui::ProgressBar::new(fraction).show_percentage());
     // WHY: read before the work is polled, so that a Cancel pressed wins even in the frame in
     // which the work ends: nothing it made is then used.
-    if ui.button("Cancel").clicked() {
+    if ui.button(CommonText::Cancel.show()).clicked() {
         return Some(Answer::Cancel);
     }
     match work {

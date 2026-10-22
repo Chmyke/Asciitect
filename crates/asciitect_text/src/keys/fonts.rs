@@ -64,7 +64,6 @@ pub enum FontsText {
     YourFonts,
     NoneYet,
     SaveDocumentFont,
-    Name,
     AddToLibrary,
     CouldNotReadLibrary {
         error: String,

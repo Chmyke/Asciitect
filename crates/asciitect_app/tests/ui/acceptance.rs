@@ -148,12 +148,13 @@ fn the_mouse_and_the_gestures_share_one_section_of_the_help() {
     let titles: Vec<_> = window.query_all_by_label("Mouse and canvas").collect();
     assert_eq!(titles.len(), 1, "one Mouse and canvas title");
     let title = titles[0].rect().top();
-    let rows = MOUSE_HELP
-        .iter()
-        .chain(&asciitect_app::canvas::GESTURES)
-        .map(|(what, _)| *what);
+    let rows = MOUSE_HELP.iter().map(|(what, _)| what.to_string()).chain(
+        asciitect_app::canvas::GESTURES
+            .iter()
+            .map(|(what, _)| (*what).to_owned()),
+    );
     for what in rows {
-        let found: Vec<_> = window.query_all_by_label(what).collect();
+        let found: Vec<_> = window.query_all_by_label(&what).collect();
         assert_eq!(found.len(), 1, "{what} is told once");
         assert!(found[0].rect().top() > title, "{what} lies under the title");
     }
@@ -164,8 +165,8 @@ fn help_explains_the_right_click() {
     let mut window = window();
     key(&mut window, Modifiers::NONE, Key::F1);
     for (what, does) in MOUSE_HELP {
-        window.get_by_label(what);
-        window.get_by_label(does);
+        window.get_by_label(&what.to_string());
+        window.get_by_label(&does.to_string());
     }
     for size in [vec2(1240.0, 820.0), vec2(820.0, 560.0)] {
         window.set_size(size);

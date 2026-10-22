@@ -60,7 +60,6 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::YourFonts => "Your fonts".into(),
         F::NoneYet => "None yet.".into(),
         F::SaveDocumentFont => "Save document font".into(),
-        F::Name => "Name".into(),
         F::AddToLibrary => "Add to library".into(),
         F::CouldNotReadLibrary { error } => {
             format!("Could not read the font library: {error}").into()

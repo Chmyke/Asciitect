@@ -5,9 +5,10 @@
 
 use std::path::PathBuf;
 
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::Ui;
 
-use super::{Answer, buttons};
+use super::{Answer, Choice, buttons};
 #[cfg(not(target_arch = "wasm32"))]
 use super::{Pending, Purpose};
 
@@ -16,13 +17,16 @@ use super::{Pending, Purpose};
 /// saved, which only Replace and a file chosen carry on with.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn changed_on_disk(ui: &mut Ui, name: &str, then: Option<Pending>) -> Option<Answer> {
-    ui.heading("The file changed on disk");
-    ui.label(format!(
-        "Another program changed {name} after Asciitect last opened or saved it."
-    ));
-    match buttons(ui, &["Replace", "Save as…", "Cancel"])? {
-        "Replace" => Some(Answer::ReplaceChanged { then }),
-        "Save as…" => Some(Answer::SaveElsewhere { then }),
+    ui.heading(DialogText::FileChangedOnDisk.show());
+    ui.label(
+        DialogText::FileChangedBy {
+            name: name.to_owned(),
+        }
+        .show(),
+    );
+    match buttons(ui, &[Choice::Replace, Choice::SaveAs, Choice::Cancel])? {
+        Choice::Replace => Some(Answer::ReplaceChanged { then }),
+        Choice::SaveAs => Some(Answer::SaveElsewhere { then }),
         _ => Some(Answer::Cancel),
     }
 }
@@ -34,10 +38,15 @@ pub(super) fn replace_existing(
     path: &std::path::Path,
     purpose: &Purpose,
 ) -> Option<Answer> {
-    ui.heading(format!("Replace {}?", crate::files::file_name_of(path)));
-    ui.label("A file with this name already exists in this folder.");
-    match buttons(ui, &["Replace", "Cancel"])? {
-        "Replace" => Some(Answer::ReplaceExisting {
+    ui.heading(
+        DialogText::ReplaceName {
+            name: crate::files::file_name_of(path).to_string(),
+        }
+        .show(),
+    );
+    ui.label(DialogText::FileAlreadyExists.show());
+    match buttons(ui, &[Choice::Replace, Choice::Cancel])? {
+        Choice::Replace => Some(Answer::ReplaceExisting {
             path: path.to_owned(),
             purpose: purpose.clone(),
         }),
@@ -49,20 +58,17 @@ pub(super) fn replace_existing(
 /// they are. The words are those a page uses for its own copy of the work.
 pub(super) fn discard_backups(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     let (title, warning) = if files.len() == 1 {
-        (
-            "Discard the backup?".to_owned(),
-            "It cannot be recovered afterwards.",
-        )
+        (DialogText::DiscardTheBackup, DialogText::CannotBeRecovered)
     } else {
         (
-            format!("Discard {} backups?", files.len()),
-            "They cannot be recovered afterwards.",
+            DialogText::DiscardBackupsQuestion { count: files.len() },
+            DialogText::TheyCannotBeRecovered,
         )
     };
-    ui.heading(title);
-    ui.label(warning);
-    match buttons(ui, &["Discard backups", "Back"])? {
-        "Discard backups" => Some(Answer::DiscardBackups(files.to_vec())),
+    ui.heading(title.show());
+    ui.label(warning.show());
+    match buttons(ui, &[Choice::DiscardBackups, Choice::Back])? {
+        Choice::DiscardBackups => Some(Answer::DiscardBackups(files.to_vec())),
         _ => Some(Answer::KeepBackups(files.to_vec())),
     }
 }

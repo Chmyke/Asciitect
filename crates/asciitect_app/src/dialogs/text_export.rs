@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use asciitect_core::{Document, NO_CHARACTER};
 use asciitect_io::export_text;
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::{Color32, Label, RichText, ScrollArea, TextStyle, TextWrapMode, Ui, Vec2};
 
 /// Width, in points, of the scrolling preview, and the height it may take.
@@ -68,16 +69,19 @@ impl TextExportDialog {
                 return;
             }
         };
-        ui.label("Characters only: colors and glyph drawings are not exported.");
-        ui.label("Readers see it in their own font.");
+        ui.label(DialogText::CharactersOnly.show());
+        ui.label(DialogText::ReadersSeeOwnFont.show());
         if ready.without_character > 0 {
-            ui.label(format!(
-                "Glyphs without a character: {} cell(s), written as {NO_CHARACTER}",
-                ready.without_character
-            ));
+            ui.label(
+                DialogText::GlyphsWithoutCharacter {
+                    cells: ready.without_character,
+                    written_as: NO_CHARACTER,
+                }
+                .show(),
+            );
         }
         if ready.lines.is_empty() {
-            ui.weak("No characters: the file will be empty.");
+            ui.weak(DialogText::NoCharactersEmptyFile.show());
         } else {
             let row_height = ui.text_style_height(&TextStyle::Monospace);
             // Only the visible rows are built, so the scrolling range comes from the widest line.
@@ -115,7 +119,12 @@ impl TextExportDialog {
             });
             self.never_shown = false;
         }
-        ui.label(format!("{} bytes", ready.text.len()));
+        ui.label(
+            DialogText::Bytes {
+                count: ready.text.len(),
+            }
+            .show(),
+        );
     }
 }
 

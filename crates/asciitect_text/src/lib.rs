@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 mod en;
 mod keys;
 
-pub use keys::{CommonText, ErrorText, FileText, FontsText};
+pub use keys::{BarText, CommonText, DialogText, ErrorText, FileText, FontsText, ShortcutText};
 
 #[cfg(test)]
 mod error_tests;
@@ -20,6 +20,9 @@ mod fonts_tests;
 
 #[cfg(test)]
 mod file_tests;
+
+#[cfg(test)]
+mod dialog_tests;
 
 /// A language the interface can speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

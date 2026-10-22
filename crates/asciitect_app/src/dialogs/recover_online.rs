@@ -3,9 +3,10 @@
 //! second step that asks before the copies are deleted. Both steps are the same size, and nothing
 //! in the window moves from one to the other.
 
+use asciitect_text::DialogText;
 use eframe::egui::{Color32, Key, Modifiers, TextStyle, Ui};
 
-use super::{Answer, buttons};
+use super::{Answer, Choice, buttons};
 use crate::browser::EarlierBackup;
 
 /// The width of the window's text, in points, in both steps.
@@ -27,32 +28,31 @@ fn words(count: usize, confirming: bool) -> Words {
     if confirming {
         Words {
             title: if one {
-                "Discard the backup?".to_owned()
+                DialogText::DiscardTheBackup
             } else {
-                format!("Discard {count} backups?")
-            },
+                DialogText::DiscardBackupsQuestion { count }
+            }
+            .to_string(),
             lines: vec![
                 if one {
-                    "It cannot be recovered afterwards."
+                    DialogText::CannotBeRecovered
                 } else {
-                    "They cannot be recovered afterwards."
+                    DialogText::TheyCannotBeRecovered
                 }
-                .to_owned(),
+                .to_string(),
             ],
         }
     } else {
         Words {
-            title: "Recover unsaved work".to_owned(),
+            title: DialogText::RecoverUnsavedWork.to_string(),
             lines: vec![
                 if one {
-                    "This browser kept a backup of a drawing that was not downloaded.".to_owned()
+                    DialogText::BrowserKeptOneBackup
                 } else {
-                    format!(
-                        "This browser kept {count} backups of drawings that were not downloaded; \
-                         the most recent opens, the others wait."
-                    )
-                },
-                "A backup is a safety net, not a file: download the drawing to keep it.".to_owned(),
+                    DialogText::BrowserKeptBackups { count }
+                }
+                .to_string(),
+                DialogText::BackupIsSafetyNet.to_string(),
             ],
         }
     }
@@ -104,8 +104,8 @@ pub(super) fn show(
         }
     });
     if *confirming {
-        match buttons(ui, &["Discard backups", "Back"])? {
-            "Discard backups" => Some(Answer::DiscardOnlineBackups(
+        match buttons(ui, &[Choice::DiscardBackups, Choice::Back])? {
+            Choice::DiscardBackups => Some(Answer::DiscardOnlineBackups(
                 backups.iter().map(|backup| backup.id.clone()).collect(),
             )),
             _ => {
@@ -114,11 +114,14 @@ pub(super) fn show(
             }
         }
     } else {
-        match buttons(ui, &["Recover", "Discard backups", "Later"])? {
-            "Recover" => backups
+        match buttons(
+            ui,
+            &[Choice::Recover, Choice::DiscardBackups, Choice::Later],
+        )? {
+            Choice::Recover => backups
                 .last()
                 .map(|backup| Answer::RecoverOnline(backup.id.clone())),
-            "Discard backups" => {
+            Choice::DiscardBackups => {
                 *confirming = true;
                 None
             }

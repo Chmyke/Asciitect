@@ -298,7 +298,7 @@ fn the_reference_and_its_tool_move_no_button_and_not_the_drawing() {
             .filter(|action| action.tool().is_some())
             .map(|action| {
                 window
-                    .get_by_role_and_label(Role::Button, action.label())
+                    .get_by_role_and_label(Role::Button, &action.label())
                     .rect()
             })
             .collect::<Vec<Rect>>()
@@ -1262,7 +1262,7 @@ fn the_popup_moves_nothing_when_a_reference_arrives() {
         .iter()
         .map(|action| {
             window
-                .get_by_role_and_label(Role::Button, action.label())
+                .get_by_role_and_label(Role::Button, &action.label())
                 .rect()
         })
         .collect();

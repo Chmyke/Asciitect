@@ -1,12 +1,18 @@
 //! The keys: one enum per domain, one variant per visible text. A variant carries the values
 //! its text needs; the table of each language decides how they read.
 
+mod bars;
 mod common;
+mod dialogs;
 mod errors;
 mod file;
 mod fonts;
+mod shortcuts;
 
+pub use bars::BarText;
 pub use common::CommonText;
+pub use dialogs::DialogText;
 pub use errors::ErrorText;
 pub use file::FileText;
 pub use fonts::FontsText;
+pub use shortcuts::ShortcutText;

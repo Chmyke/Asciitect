@@ -7,16 +7,16 @@ pub const SIZES: [u32; 5] = [16, 24, 32, 48, 256];
 
 /// The letter on a 10 x 10 grid: `X` is the letter, `B` its bar.
 const LETTER: [&[u8; 10]; 10] = [
-    b"...XXXX...",
-    b"..XXXXXX..",
-    b".XXX..XXX.",
-    b".XX....XX.",
-    b".XX....XX.",
-    b".BBBBBBBB.",
-    b".BBBBBBBB.",
-    b".XX....XX.",
-    b".XX....XX.",
-    b".XX....XX.",
+    b"...XXXX...", // text-ok: pixels, not text
+    b"..XXXXXX..", // text-ok: pixels, not text
+    b".XXX..XXX.", // text-ok: pixels, not text
+    b".XX....XX.", // text-ok: pixels, not text
+    b".XX....XX.", // text-ok: pixels, not text
+    b".BBBBBBBB.", // text-ok: pixels, not text
+    b".BBBBBBBB.", // text-ok: pixels, not text
+    b".XX....XX.", // text-ok: pixels, not text
+    b".XX....XX.", // text-ok: pixels, not text
+    b".XX....XX.", // text-ok: pixels, not text
 ];
 
 /// The design is 16 units wide; the letter starts 3 units from the top-left corner.

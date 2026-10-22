@@ -1,6 +1,7 @@
 //! ROLE: Play the decoded export at its encoded delays and display exact pixels.
 
 use asciitect_io::GifPlayback;
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::{self, Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 
 pub(super) struct GifPreview {
@@ -59,11 +60,18 @@ impl GifPreview {
         let mut restart = false;
         ui.horizontal(|ui| {
             let label = if self.paused || self.ended {
-                "Play"
+                DialogText::Play
             } else {
-                "Pause"
-            };
-            if crate::widgets::steady_button(ui, label, &["Play", "Pause"]).clicked() {
+                DialogText::Pause
+            }
+            .show();
+            if crate::widgets::steady_button(
+                ui,
+                &label,
+                &[DialogText::Play.show(), DialogText::Pause.show()],
+            )
+            .clicked()
+            {
                 if self.ended {
                     restart = true;
                 } else if self.paused {
@@ -76,7 +84,7 @@ impl GifPreview {
                     self.pause_started = now;
                 }
             }
-            if ui.button("Restart").clicked() {
+            if ui.button(DialogText::Restart.show()).clicked() {
                 self.ended = false;
                 self.paused = false;
                 self.deadline = None;
@@ -128,7 +136,11 @@ impl GifPreview {
                     let (rect, response) = ui
                         .allocate_exact_size((native * factor).max(vec2(1.0, 1.0)), Sense::hover());
                     response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "GIF preview")
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Image,
+                            true,
+                            DialogText::GifPreview.show(),
+                        )
                     });
                     let region = if self.native_size {
                         let left = (viewport.min.x / factor).floor().max(0.0) as u32;
@@ -160,7 +172,7 @@ impl GifPreview {
                             texture.set(pixels, TextureOptions::NEAREST);
                         } else {
                             self.texture = Some(ui.ctx().load_texture(
-                                "gif-preview",
+                                "gif-preview", // text-ok: the name of a texture
                                 pixels,
                                 TextureOptions::NEAREST,
                             ));

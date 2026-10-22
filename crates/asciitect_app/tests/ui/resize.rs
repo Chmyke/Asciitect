@@ -307,7 +307,7 @@ fn every_handle_exists_at_the_fit_zoom() {
             let mut app = App::new();
             app.editor = Editor::blank(cols, rows).unwrap();
             let mut window = window_sized(app, size);
-            press(&mut window, Action::ZoomFit.label());
+            press(&mut window, &Action::ZoomFit.label());
             let area = window.get_by_label("Canvas").rect();
             // The zoom stops at a quarter: an image wider than the area even then has no
             // room for the handles on that axis, and panning brings them back.
@@ -334,10 +334,10 @@ fn a_drawing_that_overflows_even_at_a_quarter_still_shows_and_zooms() {
     // 1600 pixels wide: more than four times the smallest canvas area.
     app.editor = Editor::blank(200, 10).unwrap();
     let mut window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    press(&mut window, Action::ZoomFit.label());
+    press(&mut window, &Action::ZoomFit.label());
     assert_eq!(window.state().editor.view.zoom, MIN_ZOOM);
     assert!(window.query_by_label(CANNOT_DISPLAY).is_none());
-    press(&mut window, Action::ZoomIn.label());
+    press(&mut window, &Action::ZoomIn.label());
     assert_eq!(window.state().editor.view.zoom, 0.5);
 }
 

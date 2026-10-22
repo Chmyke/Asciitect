@@ -1,6 +1,7 @@
 //! The bar above the canvas and the status line below it.
 
 use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, PasteNotice, Tool};
+use asciitect_text::{BarText, Phrase};
 use eframe::egui::{self, TextStyle, Ui, vec2};
 
 use crate::editor::Editor;
@@ -14,44 +15,19 @@ use crate::{theme, view, widgets};
 /// shorter one leaves the rest empty, so the widgets after the name never move with it.
 pub const NAME_WIDTH: f32 = 220.0;
 
-/// Tells that Color alone has nothing to erase; shown while the session says an erasure was refused.
-pub const ERASES_NOTHING: &str = "Color alone erases nothing: turn on Glyph or Background";
-
-/// Reminder that only the glyph is written.
-pub const WRITES_GLYPH_ONLY: &str = "Writes: Glyph only";
-/// Reminder that only the glyph color is written.
-pub const WRITES_COLOR_ONLY: &str = "Writes: Color only";
-/// Reminder that only the background is written.
-pub const WRITES_BACKGROUND_ONLY: &str = "Writes: Background only";
-/// Reminder that the glyph and its color are written, not the background.
-pub const WRITES_GLYPH_AND_COLOR: &str = "Writes: Glyph and Color";
-/// Reminder that the glyph and the background are written, not the glyph color.
-pub const WRITES_GLYPH_AND_BACKGROUND: &str = "Writes: Glyph and Background";
-/// Reminder that the glyph color and the background are written, not the glyph.
-pub const WRITES_COLOR_AND_BACKGROUND: &str = "Writes: Color and Background";
-/// Reminder that a fill replaces every matching cell of the image.
-pub const FILL_EVERYWHERE_IN_FRAME: &str = "Fill: everywhere in this frame";
-/// Reminder that a fill replaces every matching cell of every frame of the layer.
-pub const FILL_EVERYWHERE_IN_EVERY_FRAME: &str = "Fill: everywhere in every frame";
-
-/// What the status bar says when a pasted text had nothing to draw.
-const NOTHING_TO_PASTE: &str = "Nothing to paste from this text";
-
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
 /// draw. Empty when nothing was lost, and then the status bar shows no line.
 pub fn paste_notice_text(notice: PasteNotice) -> String {
     match notice {
-        PasteNotice::Nothing => NOTHING_TO_PASTE.to_owned(),
+        PasteNotice::Nothing => BarText::NothingToPaste.to_string(),
         PasteNotice::Lost { missing, cut } => {
             let mut parts = Vec::new();
-            if missing == 1 {
-                parts.push("1 character not in the font: left empty".to_owned());
-            } else if missing > 1 {
-                parts.push(format!("{missing} characters not in the font: left empty"));
+            if missing > 0 {
+                parts.push(BarText::CharactersNotInFont { count: missing }.to_string());
             }
             if cut {
-                parts.push(format!("Cut to {MAX_CANVAS} × {MAX_CANVAS}"));
+                parts.push(BarText::CutTo { size: MAX_CANVAS }.to_string());
             }
             parts.join(" · ")
         }
@@ -68,7 +44,7 @@ pub fn reminders(
     tool: Tool,
     right_tool: Tool,
     erase_notice: bool,
-) -> Vec<&'static str> {
+) -> Vec<BarText> {
     let mut shown = Vec::new();
     let writes = match (
         mask.has(Channel::Glyph),
@@ -76,21 +52,21 @@ pub fn reminders(
         mask.has(Channel::Background),
     ) {
         (true, true, true) => None,
-        (true, false, false) => Some(WRITES_GLYPH_ONLY),
-        (false, true, false) => (!erase_notice).then_some(WRITES_COLOR_ONLY),
-        (false, false, true) => Some(WRITES_BACKGROUND_ONLY),
-        (true, true, false) => Some(WRITES_GLYPH_AND_COLOR),
-        (true, false, true) => Some(WRITES_GLYPH_AND_BACKGROUND),
-        (false, true, true) => Some(WRITES_COLOR_AND_BACKGROUND),
+        (true, false, false) => Some(BarText::WritesGlyphOnly),
+        (false, true, false) => (!erase_notice).then_some(BarText::WritesColorOnly),
+        (false, false, true) => Some(BarText::WritesBackgroundOnly),
+        (true, true, false) => Some(BarText::WritesGlyphAndColor),
+        (true, false, true) => Some(BarText::WritesGlyphAndBackground),
+        (false, true, true) => Some(BarText::WritesColorAndBackground),
         // A mask is never empty.
         (false, false, false) => None,
     };
     shown.extend(writes);
     if fill.everywhere && (tool == Tool::Fill || right_tool == Tool::Fill) {
         shown.push(if fill.all_frames {
-            FILL_EVERYWHERE_IN_EVERY_FRAME
+            BarText::FillEverywhereInEveryFrame
         } else {
-            FILL_EVERYWHERE_IN_FRAME
+            BarText::FillEverywhereInFrame
         });
     }
     shown
@@ -105,7 +81,7 @@ pub fn action_button(
     enabled: bool,
 ) -> bool {
     let tip = Keyboard::of(ui.ctx()).tip(action);
-    icons::button(ui, icon, action.label(), &tip, selected, enabled).clicked()
+    icons::button(ui, icon, &action.label(), &tip, selected, enabled).clicked()
 }
 
 /// File buttons: the same four on the desktop and in a page.
@@ -199,8 +175,19 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
         let doc = editor.session.doc();
         widgets::steady_label_left(
             ui,
-            egui::RichText::new(format!("{} × {} cells", doc.cols(), doc.rows())).weak(),
-            &[format!("{MAX_CANVAS} × {MAX_CANVAS} cells")],
+            egui::RichText::new(
+                BarText::CanvasCells {
+                    cols: doc.cols(),
+                    rows: doc.rows(),
+                }
+                .to_string(),
+            )
+            .weak(),
+            &[BarText::CanvasCells {
+                cols: MAX_CANVAS,
+                rows: MAX_CANVAS,
+            }
+            .to_string()],
         );
         // The place holds numbers up to the size of the largest canvas; a pointer far in the
         // margin of a zoomed-out one reads none, rather than numbers that would not fit.
@@ -223,7 +210,7 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
             session.erased_nothing(),
         ) {
             ui.separator();
-            ui.weak(text);
+            ui.weak(text.show());
         }
         if editor.crop_notice() {
             ui.separator();
@@ -232,7 +219,7 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
                 .binding(Action::Undo)
                 .map(|binding| keys.describe(binding))
                 .unwrap_or_default();
-            ui.weak(format!("Cropped · {undo} restores"));
+            ui.weak(BarText::CroppedUndoRestores { undo }.to_string());
         }
         if let Some(editing) = editing {
             ui.separator();
@@ -240,7 +227,7 @@ pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Optio
         }
         if editor.session.erased_nothing() {
             ui.separator();
-            ui.weak(ERASES_NOTHING);
+            ui.weak(BarText::ErasesNothing.show());
         }
         let pasted = session.paste_notice().map(paste_notice_text);
         if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
@@ -263,8 +250,12 @@ mod tests {
         Mask::new(glyph, color, background).unwrap()
     }
 
-    fn shown(mask: Mask, fill: FillMode, tool: Tool, right_tool: Tool) -> Vec<&'static str> {
-        reminders(mask, fill, tool, right_tool, false)
+    fn texts(reminders: Vec<BarText>) -> Vec<String> {
+        reminders.iter().map(ToString::to_string).collect()
+    }
+
+    fn shown(mask: Mask, fill: FillMode, tool: Tool, right_tool: Tool) -> Vec<String> {
+        texts(reminders(mask, fill, tool, right_tool, false))
     }
 
     #[test]
@@ -348,23 +339,23 @@ mod tests {
             all_frames: false,
         };
         assert_eq!(
-            reminders(
+            texts(reminders(
                 mask(false, true, false),
                 fill,
                 Tool::Fill,
                 Tool::Eraser,
                 true
-            ),
+            )),
             ["Fill: everywhere in this frame"]
         );
         assert_eq!(
-            reminders(
+            texts(reminders(
                 mask(true, false, false),
                 fill,
                 Tool::Fill,
                 Tool::Eraser,
                 true
-            ),
+            )),
             ["Writes: Glyph only", "Fill: everywhere in this frame"]
         );
     }

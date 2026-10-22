@@ -1,0 +1,62 @@
+//! Texts of the keyboard shortcuts: the name of each action, and the names of the keys and
+//! modifiers that tooltips and the help write.
+
+use std::borrow::Cow;
+
+use crate::{Lang, Phrase, en};
+
+/// A text of the shortcut table or of the keys it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortcutText {
+    // The name of each action, as tooltips and the help list it.
+    ActionNew,
+    ActionOpen,
+    ActionSave,
+    ActionSaveAs,
+    ActionExport,
+    ActionUndo,
+    ActionRedo,
+    ActionCut,
+    ActionCopy,
+    ActionPaste,
+    ActionDelete,
+    ActionSelectAll,
+    ActionDeselect,
+    ActionZoomIn,
+    ActionZoomOut,
+    ActionZoomFit,
+    ActionPencil,
+    ActionEraser,
+    ActionLine,
+    ActionRect,
+    ActionEllipse,
+    ActionFill,
+    ActionPicker,
+    ActionSelect,
+    ActionText,
+    ActionReferenceTool,
+    ActionSwapColors,
+    ActionToggleReference,
+    ActionFlipHorizontal,
+    ActionFlipVertical,
+    ActionRotateRight,
+    ActionRotateLeft,
+    ActionHelp,
+    // Modifiers, written with the plus that joins them to the key.
+    ModCmd,
+    ModCtrl,
+    ModShift,
+    // Keys that a tooltip names in words.
+    KeyEnter,
+    KeyEsc,
+}
+
+impl Phrase for ShortcutText {
+    fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
+        match lang {
+            Lang::En => en::shortcuts(self),
+        }
+    }
+}
+
+crate::phrase_display!(ShortcutText);

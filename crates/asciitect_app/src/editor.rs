@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use asciitect_core::{Anchor, CellShape, DocError, Document, Session, StateId};
 use asciitect_io::default_font;
+use asciitect_text::BarText;
 use eframe::egui::{Pos2, Rect};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,13 +203,13 @@ impl Editor {
         self.cropped_at == Some(self.session.revision())
     }
 
-    /// The file name without its extension, or "Untitled".
+    /// The file name without its extension, or the name of an untitled drawing.
     pub fn name(&self) -> String {
         self.path
             .as_deref()
             .and_then(|path| path.file_stem())
             .map_or_else(
-                || "Untitled".to_owned(),
+                || BarText::Untitled.to_string(),
                 |stem| stem.to_string_lossy().into_owned(),
             )
     }

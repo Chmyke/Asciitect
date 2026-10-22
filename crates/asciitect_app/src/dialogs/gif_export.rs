@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use asciitect_core::Document;
 use asciitect_io::{GifExport, GifJob, GifOptions, GifPlayback, Job, Progress, Step};
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::{Context, Ui};
 
 use super::gif_preview::GifPreview;
@@ -127,7 +128,7 @@ impl Prepare {
                     },
                 })
             }
-            Stage::Finished => Err("GIF preparation already finished".into()),
+            Stage::Finished => Err(DialogText::GifPreparationAlreadyFinished.to_string()),
         }
     }
 }
@@ -191,7 +192,7 @@ impl GifExportDialog {
     }
 
     pub(super) fn show(&mut self, ui: &mut Ui, scale: u32) {
-        ui.checkbox(&mut self.looping, "Loop");
+        ui.checkbox(&mut self.looping, DialogText::Loop.show());
         self.request(GifOptions {
             scale,
             looping: self.looping,
@@ -202,10 +203,15 @@ impl GifExportDialog {
                 self.error = Some(error);
                 self.ready = None;
             } else {
-                ui.label(format!("{} bytes", ready.bytes.len()));
-                ui.weak("Exact pixels · lossless optimization");
+                ui.label(
+                    DialogText::Bytes {
+                        count: ready.bytes.len(),
+                    }
+                    .show(),
+                );
+                ui.weak(DialogText::ExactPixels.show());
                 if ready.timing_adjusted {
-                    ui.label("Timing adjusted to GIF's 10 ms steps (minimum 20 ms).");
+                    ui.label(DialogText::TimingAdjusted.show());
                 }
             }
         }
@@ -213,11 +219,11 @@ impl GifExportDialog {
             ui.label(error);
         } else if let Some(work) = &self.work {
             let Progress { done, total } = work.progress();
-            ui.label(format!("Preparing GIF… {done} / {total}"));
+            ui.label(DialogText::PreparingGifProgress { done, total }.show());
         } else if self.wanted.is_some() && self.ready.is_none() {
             // A preparation is wanted but none runs yet: the settings are still moving, or the
             // worker of the previous ones has not ended. There is no count to give.
-            ui.label("Preparing GIF…");
+            ui.label(DialogText::PreparingGif.show());
         }
     }
 
@@ -281,7 +287,14 @@ impl GifExportDialog {
                         self.started += 1;
                         ctx.request_repaint();
                     }
-                    Err(error) => self.error = Some(format!("Could not start GIF export: {error}")),
+                    Err(error) => {
+                        self.error = Some(
+                            DialogText::CouldNotStartGifExport {
+                                error: error.to_string(),
+                            }
+                            .to_string(),
+                        )
+                    }
                 },
                 Err(error) => self.error = Some(error.to_string()),
             }
@@ -301,7 +314,7 @@ impl GifExportDialog {
                 self.work = None;
             }
             Poll::Lost => {
-                self.error = Some("GIF preparation could not finish.".into());
+                self.error = Some(DialogText::GifPreparationCouldNotFinish.to_string());
                 self.work = None;
             }
         }

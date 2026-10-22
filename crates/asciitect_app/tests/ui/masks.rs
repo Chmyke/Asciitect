@@ -8,11 +8,8 @@ use asciitect_app::tool_options::{
     FILL_ALL_FRAMES, FILL_EVERYWHERE, FILL_LABEL, FILL_TOUCHING, FILLED, MIRROR_LEFT_RIGHT,
     MIRROR_TOP_BOTTOM, WRITES, WRITES_BACKGROUND, WRITES_COLOR, WRITES_GLYPH,
 };
-use asciitect_app::{
-    ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_ONLY,
-    WRITES_GLYPH_AND_BACKGROUND, WRITES_GLYPH_ONLY,
-};
 use asciitect_core::{Channel, ColorId, Tool};
+use asciitect_text::BarText;
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Event, PointerButton, Rect, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -202,12 +199,25 @@ fn color_alone_on_the_eraser_says_so_in_the_status_bar() {
     click_label(&mut window, WRITES_BACKGROUND);
     window.state_mut().perform(Action::Eraser);
     window.run();
-    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "not yet");
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
+        "not yet"
+    );
     click(&mut window, 4, 4);
-    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_some()
+    );
     assert_eq!(char_at(&window, 4, 4), Some('#'), "nothing was erased");
     click_label(&mut window, WRITES_GLYPH);
-    assert!(window.query_by_label(ERASES_NOTHING).is_none());
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none()
+    );
 }
 
 #[test]
@@ -224,25 +234,42 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
-    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_some()
+    );
     window.state_mut().perform(Action::Pencil);
     window.run();
     assert!(
-        window.query_by_label(ERASES_NOTHING).is_none(),
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
         "the pencil erases nothing, so the notice is out of place"
     );
     window.state_mut().perform(Action::Eraser);
     window.run();
     assert!(
-        window.query_by_label(ERASES_NOTHING).is_none(),
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
         "coming back to the eraser does not revive it"
     );
     click(&mut window, 4, 4);
-    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_some()
+    );
     // An undo, a layer switch and a tool switch each end it; coming back does not revive it.
     window.state_mut().editor.session.undo();
     window.run();
-    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "undo");
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
+        "undo"
+    );
 
     let mut window = crate::common::window();
     window
@@ -257,13 +284,27 @@ fn the_erase_notice_does_not_linger_in_an_unrelated_context() {
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
-    assert!(window.query_by_label(ERASES_NOTHING).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_some()
+    );
     window.state_mut().editor.session.set_layer(1);
     window.run();
-    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "layer");
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
+        "layer"
+    );
     window.state_mut().editor.session.set_layer(0);
     window.run();
-    assert!(window.query_by_label(ERASES_NOTHING).is_none(), "and back");
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_none(),
+        "and back"
+    );
 }
 
 #[test]
@@ -278,30 +319,37 @@ fn the_erase_notice_fits_the_status_line_of_the_smallest_window() {
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
-    let notice = window.get_by_label(ERASES_NOTHING).rect();
+    let notice = window
+        .get_by_label(&BarText::ErasesNothing.to_string())
+        .rect();
     assert!(notice.right() <= MIN_WINDOW[0], "{}", notice.right());
     assert!(notice.bottom() <= MIN_WINDOW[1], "{}", notice.bottom());
 }
 
 /// The status bar reminders, as the labels the window shows.
-const REMINDERS: [&str; 8] = [
-    "Writes: Glyph only",
-    "Writes: Color only",
-    "Writes: Background only",
-    "Writes: Glyph and Color",
-    "Writes: Glyph and Background",
-    "Writes: Color and Background",
-    FILL_EVERYWHERE_IN_FRAME,
-    FILL_EVERYWHERE_IN_EVERY_FRAME,
-];
+fn reminders() -> Vec<String> {
+    [
+        BarText::WritesGlyphOnly,
+        BarText::WritesColorOnly,
+        BarText::WritesBackgroundOnly,
+        BarText::WritesGlyphAndColor,
+        BarText::WritesGlyphAndBackground,
+        BarText::WritesColorAndBackground,
+        BarText::FillEverywhereInFrame,
+        BarText::FillEverywhereInEveryFrame,
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect()
+}
 
 #[test]
 fn the_default_settings_show_no_reminder_in_the_status_bar() {
     let mut window = window();
     window.state_mut().perform(Action::Fill);
     window.run();
-    for text in REMINDERS {
-        assert!(window.query_by_label(text).is_none(), "{text}");
+    for text in reminders() {
+        assert!(window.query_by_label(&text).is_none(), "{text}");
     }
 }
 
@@ -310,26 +358,42 @@ fn an_unusual_setting_is_reminded_in_the_status_bar_and_forgotten_with_it() {
     let mut window = window();
     click_label(&mut window, WRITES_COLOR);
     click_label(&mut window, WRITES_BACKGROUND);
-    assert!(window.query_by_label(WRITES_GLYPH_ONLY).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::WritesGlyphOnly.to_string())
+            .is_some()
+    );
     click_label(&mut window, WRITES_COLOR);
     click_label(&mut window, WRITES_BACKGROUND);
-    assert!(window.query_by_label(WRITES_GLYPH_ONLY).is_none());
+    assert!(
+        window
+            .query_by_label(&BarText::WritesGlyphOnly.to_string())
+            .is_none()
+    );
     window.state_mut().perform(Action::Fill);
     window.run();
     click_label(&mut window, FILL_EVERYWHERE);
-    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_some());
+    assert!(
+        window
+            .query_by_label(&BarText::FillEverywhereInFrame.to_string())
+            .is_some()
+    );
     click_label(&mut window, FILL_ALL_FRAMES);
     assert!(
         window
-            .query_by_label(FILL_EVERYWHERE_IN_EVERY_FRAME)
+            .query_by_label(&BarText::FillEverywhereInEveryFrame.to_string())
             .is_some()
     );
-    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_none());
+    assert!(
+        window
+            .query_by_label(&BarText::FillEverywhereInFrame.to_string())
+            .is_none()
+    );
     window.state_mut().perform(Action::Pencil);
     window.run();
     assert!(
         window
-            .query_by_label(FILL_EVERYWHERE_IN_EVERY_FRAME)
+            .query_by_label(&BarText::FillEverywhereInEveryFrame.to_string())
             .is_none(),
         "Fill is on no button"
     );
@@ -350,8 +414,12 @@ fn the_reminders_fit_the_status_line_of_the_smallest_window() {
     window.run();
     window.event(Event::PointerMoved(cell_center(&window, 4, 4)));
     window.run();
-    for text in [WRITES_GLYPH_AND_BACKGROUND, FILL_EVERYWHERE_IN_EVERY_FRAME] {
-        let rect = window.get_by_label(text).rect();
+    for text in [
+        BarText::WritesGlyphAndBackground,
+        BarText::FillEverywhereInEveryFrame,
+    ] {
+        let text = text.to_string();
+        let rect = window.get_by_label(&text).rect();
         assert!(rect.right() <= MIN_WINDOW[0], "{text}: {}", rect.right());
         assert!(rect.bottom() <= MIN_WINDOW[1], "{text}: {}", rect.bottom());
     }
@@ -364,10 +432,19 @@ fn the_reminders_fit_the_status_line_of_the_smallest_window() {
     window.state_mut().perform(Action::Eraser);
     window.run();
     click(&mut window, 4, 4);
-    assert!(window.query_by_label(ERASES_NOTHING).is_some());
-    assert!(window.query_by_label(WRITES_COLOR_ONLY).is_none());
-    for text in [ERASES_NOTHING, FILL_EVERYWHERE_IN_EVERY_FRAME] {
-        let rect = window.get_by_label(text).rect();
+    assert!(
+        window
+            .query_by_label(&BarText::ErasesNothing.to_string())
+            .is_some()
+    );
+    assert!(
+        window
+            .query_by_label(&BarText::WritesColorOnly.to_string())
+            .is_none()
+    );
+    for text in [BarText::ErasesNothing, BarText::FillEverywhereInEveryFrame] {
+        let text = text.to_string();
+        let rect = window.get_by_label(&text).rect();
         assert!(rect.right() <= MIN_WINDOW[0], "{text}: {}", rect.right());
     }
 }

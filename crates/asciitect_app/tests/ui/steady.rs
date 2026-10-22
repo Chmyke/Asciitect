@@ -13,11 +13,9 @@ use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::SV_SQUARE;
 use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
-use asciitect_app::{
-    ERASES_NOTHING, FILL_EVERYWHERE_IN_FRAME, WRITES_COLOR_AND_BACKGROUND, WRITES_GLYPH_ONLY,
-};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
+use asciitect_text::BarText;
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -1210,8 +1208,12 @@ fn the_coordinates_hold_still_while_reminders_come_and_go() {
     let mut window = window();
     // A reminder comes with the mask, another with a fill that reaches far; they go the same way.
     type Change = fn(&mut Window);
-    let changes: [(&str, Change, Option<&str>); 5] = [
-        ("Glyph cut", toggle_glyph, Some(WRITES_COLOR_AND_BACKGROUND)),
+    let changes: [(&str, Change, Option<BarText>); 5] = [
+        (
+            "Glyph cut",
+            toggle_glyph,
+            Some(BarText::WritesColorAndBackground),
+        ),
         (
             "Fill chosen",
             |window| window.state_mut().perform(Action::Fill),
@@ -1220,7 +1222,7 @@ fn the_coordinates_hold_still_while_reminders_come_and_go() {
         (
             "Everywhere",
             |window| window.state_mut().editor.session.fill.everywhere = true,
-            Some(FILL_EVERYWHERE_IN_FRAME),
+            Some(BarText::FillEverywhereInFrame),
         ),
         (
             "Pencil chosen",
@@ -1235,7 +1237,7 @@ fn the_coordinates_hold_still_while_reminders_come_and_go() {
             window.run();
         });
         if let Some(shown) = shown {
-            window.get_by_label(shown);
+            window.get_by_label(&shown.to_string());
         }
         assert!(
             found.is_empty(),
@@ -1246,8 +1248,16 @@ fn the_coordinates_hold_still_while_reminders_come_and_go() {
             )
         );
     }
-    assert!(window.query_by_label(WRITES_COLOR_AND_BACKGROUND).is_none());
-    assert!(window.query_by_label(FILL_EVERYWHERE_IN_FRAME).is_none());
+    assert!(
+        window
+            .query_by_label(&BarText::WritesColorAndBackground.to_string())
+            .is_none()
+    );
+    assert!(
+        window
+            .query_by_label(&BarText::FillEverywhereInFrame.to_string())
+            .is_none()
+    );
 }
 
 #[test]
@@ -1255,20 +1265,20 @@ fn moving_the_pointer_from_cell_to_cell_moves_nothing_in_the_status_bar() {
     // First a reminder, then the eraser notice, which sits further along the status bar than any
     // reminder: whatever follows the coordinates must not move when they come or go.
     for (what, shown) in [
-        ("a reminder", WRITES_COLOR_AND_BACKGROUND),
-        ("the eraser notice", ERASES_NOTHING),
+        ("a reminder", BarText::WritesColorAndBackground),
+        ("the eraser notice", BarText::ErasesNothing),
     ] {
         let mut window = window();
         let session = &mut window.state_mut().editor.session;
         session.toggle_channel(Channel::Glyph);
-        if shown == ERASES_NOTHING {
+        if shown == BarText::ErasesNothing {
             session.toggle_channel(Channel::Background);
             window.state_mut().perform(Action::Eraser);
             window.run();
             click(&mut window, 1, 1);
         }
         window.run();
-        window.get_by_label(shown);
+        window.get_by_label(&shown.to_string());
         send(&mut window, [Event::PointerGone]);
         let cells = [(5, 5), (12, 5)].map(|(x, y)| cell_center(&window, x, y));
         for target in [Some(cells[0]), Some(cells[1]), None] {
@@ -1403,7 +1413,9 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
     session.toggle_channel(Channel::Color);
     session.toggle_channel(Channel::Background);
     send(&mut window, [Event::PointerGone]);
-    let reminder = window.get_by_label(WRITES_GLYPH_ONLY).rect();
+    let reminder = window
+        .get_by_label(&BarText::WritesGlyphOnly.to_string())
+        .rect();
     // The reminder has a separator of its own.
     let alone = separators_after(&window, "16 × 8 cells");
     let center = window.get_by_label("Canvas").rect().center();
@@ -1430,7 +1442,12 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         alone,
         "no cell to show"
     );
-    assert_eq!(window.get_by_label(WRITES_GLYPH_ONLY).rect(), reminder);
+    assert_eq!(
+        window
+            .get_by_label(&BarText::WritesGlyphOnly.to_string())
+            .rect(),
+        reminder
+    );
 
     // Beside the drawing and within the limit, the cell is shown.
     send(&mut window, [Event::PointerMoved(center + vec2(60.0, 0.0))]);
@@ -1441,7 +1458,12 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         "coordinates"
     );
     assert_eq!(separators_after(&window, "16 × 8 cells"), alone + 1);
-    assert_eq!(window.get_by_label(WRITES_GLYPH_ONLY).rect(), reminder);
+    assert_eq!(
+        window
+            .get_by_label(&BarText::WritesGlyphOnly.to_string())
+            .rect(),
+        reminder
+    );
 }
 
 /// A paste of text that draws nothing and says nothing adds nothing to the status bar.

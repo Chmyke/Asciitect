@@ -3,6 +3,7 @@
 
 use asciitect_core::Document;
 use asciitect_render::{Image, render_thumbnail};
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::{self, Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 
 const BOUNDS: (u32, u32) = (320, 200);
@@ -23,7 +24,7 @@ impl ExportPreview {
     pub(super) fn show(&mut self, ui: &mut Ui, scale: u32) {
         if let Some(image) = self.pixels.take() {
             self.texture = Some(ui.ctx().load_texture(
-                "png-preview",
+                "png-preview", // text-ok: the name of a texture
                 egui::ColorImage::from_rgba_unmultiplied(
                     [image.width as usize, image.height as usize],
                     &image.rgba,
@@ -32,7 +33,7 @@ impl ExportPreview {
             ));
         }
         let Some(texture) = &self.texture else {
-            ui.label("Preview unavailable");
+            ui.label(DialogText::PreviewUnavailable.show());
             return;
         };
         let native = texture.size_vec2();
@@ -44,7 +45,7 @@ impl ExportPreview {
         let (place, response) =
             ui.allocate_exact_size(vec2(BOUNDS.0 as f32, BOUNDS.1 as f32), Sense::hover());
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Image, true, "PNG preview")
+            egui::WidgetInfo::labeled(egui::WidgetType::Image, true, DialogText::PngPreview.show())
         });
         let rect = Rect::from_min_size(place.min, (native * zoom).floor());
         crate::canvas_overlay::checkerboard(ui.painter(), rect);

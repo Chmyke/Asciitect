@@ -137,7 +137,7 @@ fn x_and_the_button_swap_the_colors() {
     window.run();
     assert_eq!(brush(&window, Well::Glyph), Some(ColorId(1)));
     assert_eq!(brush(&window, Well::Background), Some(ColorId(4)));
-    press(&mut window, Action::SwapColors.label());
+    press(&mut window, &Action::SwapColors.label());
     assert_eq!(brush(&window, Well::Glyph), Some(ColorId(4)));
 }
 
@@ -146,7 +146,7 @@ fn x_is_a_letter_while_the_text_tool_types() {
     let mut window = window();
     right_click(&mut window, &swatch_name(ColorId(1)));
     let before = brush(&window, Well::Glyph);
-    press(&mut window, Action::Text.label());
+    press(&mut window, &Action::Text.label());
     click(&mut window, 2, 2);
     window.key_press(Key::X);
     send(&mut window, [Event::Text("x".into())]);
@@ -276,7 +276,7 @@ fn the_hex_field_takes_pasted_codes_and_flags_the_rest() {
 #[test]
 fn typing_in_the_hex_field_does_not_fire_shortcuts() {
     let mut window = window();
-    press(&mut window, Action::Line.label());
+    press(&mut window, &Action::Line.label());
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);

@@ -85,7 +85,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor) -> Option<Action> {
             let Some(tool) = action.tool() else { continue };
             let tip = tool_tip(keys, action, editor.session.right_tool());
             let selected = tool == editor.session.tool;
-            let response = icons::button(ui, icon, action.label(), &tip, selected, true);
+            let response = icons::button(ui, icon, &action.label(), &tip, selected, true);
             if response.clicked() {
                 clicked = Some(action);
             }
@@ -128,12 +128,11 @@ mod tests {
             tip(Action::ReferenceTool, Tool::Eraser),
             "Reference tool · P\nSelect, Text and Reference cannot be the right-click tool"
         );
+        let (what, does) = &crate::dialogs::MOUSE_HELP[1];
+        assert_eq!(what.to_string(), "Right-click on a tool");
         assert_eq!(
-            crate::dialogs::MOUSE_HELP[1],
-            (
-                "Right-click on a tool",
-                "Makes it the right-click tool (not Select, Text or Reference)"
-            )
+            does.to_string(),
+            "Makes it the right-click tool (not Select, Text or Reference)"
         );
     }
 

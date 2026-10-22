@@ -21,7 +21,7 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     let window = window();
     let tools = TOOLS.map(|tool| {
         window
-            .get_by_role_and_label(Role::Button, tool.label())
+            .get_by_role_and_label(Role::Button, &tool.label())
             .rect()
     });
     for pair in tools.windows(2) {
@@ -52,7 +52,7 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
             // The tallest buttons of the strip are the four turns, 32 points high: they end its
             // last line.
             let turn = window
-                .get_by_role_and_label(Role::Button, Action::FlipHorizontal.label())
+                .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
                 .rect();
             let options = window.get_by_label(WRITES_GLYPH).rect();
             // Where the line of the options breaks, the last groups make another one.
@@ -84,7 +84,7 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     // canvas, or a taller one, would eat into it.
     assert!(canvas.height() >= 95.0, "{}", canvas.height());
     let last_tool = window
-        .get_by_role_and_label(Role::Button, TOOLS[TOOLS.len() - 1].label())
+        .get_by_role_and_label(Role::Button, &TOOLS[TOOLS.len() - 1].label())
         .rect();
     assert!(
         last_tool.bottom() <= MIN_WINDOW[1],

@@ -4,6 +4,7 @@
 use std::cell::Cell;
 
 use asciitect_core::{Tool, Turn};
+use asciitect_text::ShortcutText;
 use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
@@ -114,42 +115,43 @@ impl Action {
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::New => "New",
-            Self::Open => "Open",
-            Self::Save => "Save",
-            Self::SaveAs => "Save as",
-            Self::Export => "Export…",
-            Self::Undo => "Undo",
-            Self::Redo => "Redo",
-            Self::Cut => "Cut",
-            Self::Copy => "Copy",
-            Self::Paste => "Paste",
-            Self::Delete => "Delete selection",
-            Self::SelectAll => "Select all",
-            Self::Deselect => "Deselect",
-            Self::ZoomIn => "Zoom in",
-            Self::ZoomOut => "Zoom out",
-            Self::ZoomFit => "Fit to window",
-            Self::Pencil => "Pencil",
-            Self::Eraser => "Eraser",
-            Self::Line => "Line",
-            Self::Rect => "Rectangle",
-            Self::Ellipse => "Ellipse",
-            Self::Fill => "Fill",
-            Self::Picker => "Color picker",
-            Self::Select => "Select",
-            Self::Text => "Text",
-            Self::ReferenceTool => "Reference tool",
-            Self::SwapColors => "Swap colors",
-            Self::ToggleReference => "Show or hide the reference",
-            Self::FlipHorizontal => "Flip horizontally",
-            Self::FlipVertical => "Flip vertically",
-            Self::RotateRight => "Rotate right",
-            Self::RotateLeft => "Rotate left",
-            Self::Help => "Shortcuts and credits",
-        }
+    pub fn label(self) -> String {
+        let name = match self {
+            Self::New => ShortcutText::ActionNew,
+            Self::Open => ShortcutText::ActionOpen,
+            Self::Save => ShortcutText::ActionSave,
+            Self::SaveAs => ShortcutText::ActionSaveAs,
+            Self::Export => ShortcutText::ActionExport,
+            Self::Undo => ShortcutText::ActionUndo,
+            Self::Redo => ShortcutText::ActionRedo,
+            Self::Cut => ShortcutText::ActionCut,
+            Self::Copy => ShortcutText::ActionCopy,
+            Self::Paste => ShortcutText::ActionPaste,
+            Self::Delete => ShortcutText::ActionDelete,
+            Self::SelectAll => ShortcutText::ActionSelectAll,
+            Self::Deselect => ShortcutText::ActionDeselect,
+            Self::ZoomIn => ShortcutText::ActionZoomIn,
+            Self::ZoomOut => ShortcutText::ActionZoomOut,
+            Self::ZoomFit => ShortcutText::ActionZoomFit,
+            Self::Pencil => ShortcutText::ActionPencil,
+            Self::Eraser => ShortcutText::ActionEraser,
+            Self::Line => ShortcutText::ActionLine,
+            Self::Rect => ShortcutText::ActionRect,
+            Self::Ellipse => ShortcutText::ActionEllipse,
+            Self::Fill => ShortcutText::ActionFill,
+            Self::Picker => ShortcutText::ActionPicker,
+            Self::Select => ShortcutText::ActionSelect,
+            Self::Text => ShortcutText::ActionText,
+            Self::ReferenceTool => ShortcutText::ActionReferenceTool,
+            Self::SwapColors => ShortcutText::ActionSwapColors,
+            Self::ToggleReference => ShortcutText::ActionToggleReference,
+            Self::FlipHorizontal => ShortcutText::ActionFlipHorizontal,
+            Self::FlipVertical => ShortcutText::ActionFlipVertical,
+            Self::RotateRight => ShortcutText::ActionRotateRight,
+            Self::RotateLeft => ShortcutText::ActionRotateLeft,
+            Self::Help => ShortcutText::ActionHelp,
+        };
+        name.to_string()
     }
 
     /// The key of the action in the table in force (see `rebind`).
@@ -302,10 +304,17 @@ impl Keyboard {
     pub fn describe(self, binding: Binding) -> String {
         let mut text = String::new();
         if binding.command {
-            text.push_str(if self.mac { "Cmd+" } else { "Ctrl+" });
+            text.push_str(
+                &if self.mac {
+                    ShortcutText::ModCmd
+                } else {
+                    ShortcutText::ModCtrl
+                }
+                .to_string(),
+            );
         }
         if binding.shift {
-            text.push_str("Shift+");
+            text.push_str(&ShortcutText::ModShift.to_string());
         }
         text.push_str(binding.key.symbol_or_name());
         text
@@ -315,7 +324,7 @@ impl Keyboard {
     pub fn tip(self, action: Action) -> String {
         match self.binding(action) {
             Some(binding) => format!("{} · {}", action.label(), self.describe(binding)),
-            None => action.label().to_owned(),
+            None => action.label(),
         }
     }
 

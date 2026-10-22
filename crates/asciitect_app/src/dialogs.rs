@@ -1,10 +1,12 @@
 //! Modal dialogs. A dialog only collects an answer; the window acts on it.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
+use asciitect_text::{CommonText, DialogText, Phrase};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::editor::NEW_SIZE;
@@ -428,13 +430,53 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
     answer
 }
 
-/// A row of buttons; returns the label of the one pressed.
-fn buttons(ui: &mut Ui, labels: &[&'static str]) -> Option<&'static str> {
+/// A button of a row of dialog buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice {
+    Create,
+    Cancel,
+    SaveChanges,
+    DiscardChanges,
+    Ok,
+    Recover,
+    DiscardBackups,
+    Later,
+    Back,
+    #[cfg(not(target_arch = "wasm32"))]
+    Replace,
+    #[cfg(not(target_arch = "wasm32"))]
+    SaveAs,
+    Close,
+}
+
+impl Choice {
+    fn label(self) -> Cow<'static, str> {
+        match self {
+            Self::Create => DialogText::Create.show(),
+            Self::Cancel => CommonText::Cancel.show(),
+            Self::SaveChanges => DialogText::SaveChanges.show(),
+            Self::DiscardChanges => DialogText::DiscardChanges.show(),
+            Self::Ok => CommonText::Ok.show(),
+            Self::Recover => DialogText::Recover.show(),
+            Self::DiscardBackups => DialogText::DiscardBackups.show(),
+            Self::Later => DialogText::Later.show(),
+            Self::Back => DialogText::Back.show(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Replace => DialogText::Replace.show(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::SaveAs => DialogText::SaveAsEllipsis.show(),
+            Self::Close => CommonText::Close.show(),
+        }
+    }
+}
+
+/// A row of buttons; returns the one pressed.
+fn buttons(ui: &mut Ui, choices: &[Choice]) -> Option<Choice> {
     let mut pressed = None;
     ui.horizontal(|ui| {
-        for &label in labels {
-            if ui.button(label).clicked() {
-                pressed = Some(label);
+        for &choice in choices {
+            if ui.button(choice.label()).clicked() {
+                pressed = Some(choice);
             }
         }
     });
@@ -451,20 +493,17 @@ pub(crate) fn number(ui: &mut Ui, name: &str, value: &mut u32, max: u32) {
 }
 
 fn new_document(ui: &mut Ui, cols: &mut u32, rows: &mut u32) -> Option<Answer> {
-    ui.heading("New document");
-    number(ui, "Columns", cols, MAX_CANVAS);
-    number(ui, "Rows", rows, MAX_CANVAS);
-    match buttons(ui, &["Create", "Cancel"])? {
-        "Create" => Some(Answer::Create {
+    ui.heading(DialogText::NewDocument.show());
+    number(ui, &DialogText::Columns.show(), cols, MAX_CANVAS);
+    number(ui, &DialogText::Rows.show(), rows, MAX_CANVAS);
+    match buttons(ui, &[Choice::Create, Choice::Cancel])? {
+        Choice::Create => Some(Answer::Create {
             cols: *cols,
             rows: *rows,
         }),
         _ => Some(Answer::Cancel),
     }
 }
-
-/// What the export dialog says where the window cannot hand a file over.
-const NO_FILE_EXPORT: &str = "File export is available in the desktop app.";
 
 /// The height of every page of the export dialog, in points: that of the tallest, the GIF
 /// page showing all it can (its controls, its preview, its size, its encoding and the timing
@@ -493,18 +532,25 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
         text,
         saves_files,
     } = view;
-    ui.heading(match *format {
-        ExportFormat::Png => "Export PNG",
-        ExportFormat::Gif => "Export GIF",
-        ExportFormat::Text => "Export text",
-    });
+    ui.heading(
+        match *format {
+            ExportFormat::Png => DialogText::ExportPng,
+            ExportFormat::Gif => DialogText::ExportGif,
+            ExportFormat::Text => DialogText::ExportText,
+        }
+        .show(),
+    );
     ui.horizontal(|ui| {
         for (choice, label) in [
-            (ExportFormat::Png, "PNG"),
-            (ExportFormat::Gif, "GIF"),
-            (ExportFormat::Text, "TXT"),
+            (ExportFormat::Png, DialogText::FormatPng),
+            (ExportFormat::Gif, DialogText::FormatGif),
+            (ExportFormat::Text, DialogText::FormatTxt),
         ] {
-            if ui.selectable_label(*format == choice, label).clicked() && *format != choice {
+            if ui
+                .selectable_label(*format == choice, label.show())
+                .clicked()
+                && *format != choice
+            {
                 if *format == ExportFormat::Gif {
                     gif.deactivate();
                 }
@@ -519,12 +565,12 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
             text.is_ready()
         }
         ExportFormat::Png | ExportFormat::Gif => {
-            number(ui, "Scale", scale, MAX_SCALE);
+            number(ui, &DialogText::Scale.show(), scale, MAX_SCALE);
             let (width, height) = (
                 u64::from(frame_px.0) * u64::from(*scale),
                 u64::from(frame_px.1) * u64::from(*scale),
             );
-            ui.weak(format!("{width} × {height} pixels"));
+            ui.weak(DialogText::ExportPixels { width, height }.show());
             if *format == ExportFormat::Gif {
                 gif.show(ui, *scale);
                 gif.is_ready()
@@ -532,18 +578,21 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
                 preview.show(ui, *scale);
                 let fits = width * height <= asciitect_render::MAX_PIXELS;
                 if !fits {
-                    ui.label("This image is too large. Reduce the scale or canvas size.");
+                    ui.label(DialogText::ImageTooLarge.show());
                 }
                 fits
             }
         }
     });
     if !saves_files {
-        ui.label(NO_FILE_EXPORT);
+        ui.label(DialogText::FileExportDesktopOnly.show());
     }
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(can_export && saves_files, egui::Button::new("Export"))
+            .add_enabled(
+                can_export && saves_files,
+                egui::Button::new(DialogText::Export.show()),
+            )
             .clicked()
         {
             match *format {
@@ -551,7 +600,7 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
                 ExportFormat::Gif => gif.bytes().map(|bytes| Answer::ExportGif { bytes }),
                 ExportFormat::Text => text.text().map(|text| Answer::ExportText { text }),
             }
-        } else if ui.button("Cancel").clicked() {
+        } else if ui.button(CommonText::Cancel.show()).clicked() {
             Some(Answer::Cancel)
         } else {
             None
@@ -561,11 +610,19 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
 }
 
 fn unsaved(ui: &mut Ui, name: &str, then: Pending) -> Option<Answer> {
-    ui.heading("Unsaved changes");
-    ui.label(format!("Save the changes to \u{201c}{name}\u{201d} first?"));
-    match buttons(ui, &["Save changes", "Discard changes", "Cancel"])? {
-        "Save changes" => Some(Answer::Save(then)),
-        "Discard changes" => Some(Answer::Discard(then)),
+    ui.heading(DialogText::UnsavedChanges.show());
+    ui.label(
+        DialogText::SaveChangesTo {
+            name: name.to_owned(),
+        }
+        .show(),
+    );
+    match buttons(
+        ui,
+        &[Choice::SaveChanges, Choice::DiscardChanges, Choice::Cancel],
+    )? {
+        Choice::SaveChanges => Some(Answer::Save(then)),
+        Choice::DiscardChanges => Some(Answer::Discard(then)),
         _ => Some(Answer::Cancel),
     }
 }
@@ -577,10 +634,10 @@ fn save_drawing(
     then: Option<Pending>,
     fresh: &mut bool,
 ) -> Option<Answer> {
-    ui.heading("Save drawing");
+    ui.heading(DialogText::SaveDrawing.show());
     let edit = ui
         .horizontal(|ui| {
-            let label = ui.label("Name");
+            let label = ui.label(CommonText::Name.show());
             egui::TextEdit::singleline(name)
                 .show(ui)
                 .response
@@ -615,11 +672,14 @@ fn save_drawing(
     };
     ui.horizontal(|ui| {
         if ui
-            .add_enabled(problem.is_none(), egui::Button::new("Download"))
+            .add_enabled(
+                problem.is_none(),
+                egui::Button::new(DialogText::Download.show()),
+            )
             .clicked()
         {
             Some(download(name))
-        } else if ui.button("Cancel").clicked() {
+        } else if ui.button(CommonText::Cancel.show()).clicked() {
             Some(Answer::Cancel)
         } else if entered && problem.is_none() {
             Some(download(name))
@@ -631,55 +691,56 @@ fn save_drawing(
 }
 
 fn error(ui: &mut Ui, message: &str) -> Option<Answer> {
-    ui.heading("Something went wrong");
+    ui.heading(DialogText::SomethingWentWrong.show());
     ui.label(message);
-    buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+    buttons(ui, &[Choice::Ok]).map(|_| Answer::Cancel)
 }
 
 fn notice(ui: &mut Ui, message: &str) -> Option<Answer> {
     ui.label(message);
-    buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+    buttons(ui, &[Choice::Ok]).map(|_| Answer::Cancel)
 }
 
 fn paste(ui: &mut Ui) -> Option<Answer> {
     ui.label(crate::reference_panel::PRESS_TO_PASTE);
-    buttons(ui, &["Cancel"]).map(|_| Answer::Cancel)
+    buttons(ui, &[Choice::Cancel]).map(|_| Answer::Cancel)
 }
 
 fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
-    ui.heading("Recover unsaved work");
-    ui.label("Asciitect closed before this work was saved.");
+    ui.heading(DialogText::RecoverUnsavedWork.show());
+    ui.label(DialogText::ClosedBeforeSaved.show());
     if files.len() > 1 {
-        ui.weak(format!(
-            "{} backups were found; the most recent opens, the others wait.",
-            files.len()
-        ));
+        ui.weak(DialogText::BackupsFound { count: files.len() }.show());
     }
-    match buttons(ui, &["Recover", "Discard backups", "Later"])? {
-        "Recover" => files.last().cloned().map(Answer::Recover),
-        "Discard backups" => Some(Answer::AskToDiscard(files.to_vec())),
+    match buttons(
+        ui,
+        &[Choice::Recover, Choice::DiscardBackups, Choice::Later],
+    )? {
+        Choice::Recover => files.last().cloned().map(Answer::Recover),
+        Choice::DiscardBackups => Some(Answer::AskToDiscard(files.to_vec())),
         _ => Some(Answer::Cancel),
     }
 }
 
 /// What the mouse does on top of the keyboard shortcuts: (what is done, what it does).
-pub const MOUSE_HELP: [(&str, &str); 2] = [
+pub const MOUSE_HELP: [(DialogText, DialogText); 2] = [
     (
-        "Right button on the canvas",
-        "Draws with the right-click tool (Eraser at first)",
+        DialogText::MouseRightButton,
+        DialogText::MouseRightButtonDoes,
     ),
     (
-        "Right-click on a tool",
-        "Makes it the right-click tool (not Select, Text or Reference)",
+        DialogText::MouseRightClickTool,
+        DialogText::MouseRightClickToolDoes,
     ),
 ];
 
 fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
-    ui.heading("Shortcuts");
+    ui.heading(DialogText::Shortcuts.show());
     // The list and the credits scroll so the Close button stays in a small window.
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .show(ui, |ui| {
+            // text-ok: the id of the grid
             egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
                 for action in keys.actions() {
                     ui.label(action.label());
@@ -693,15 +754,21 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                 // The mouse and the gestures share the columns of the keys, after a gap and a
                 // title.
                 ui.end_row();
-                ui.strong("Mouse and canvas");
+                ui.strong(DialogText::MouseAndCanvas.show());
                 ui.end_row();
-                for (what, how) in MOUSE_HELP.iter().chain(&crate::canvas::GESTURES) {
-                    ui.label(*what);
-                    ui.weak(*how);
+                let mouse = MOUSE_HELP
+                    .iter()
+                    .map(|(what, how)| (what.show(), how.show()));
+                let gestures = crate::canvas::GESTURES
+                    .iter()
+                    .map(|&(what, how)| (Cow::Borrowed(what), Cow::Borrowed(how)));
+                for (what, how) in mouse.chain(gestures) {
+                    ui.label(what);
+                    ui.weak(how);
                     ui.end_row();
                 }
                 ui.end_row();
-                ui.strong("Timeline");
+                ui.strong(DialogText::Timeline.show());
                 ui.end_row();
                 for (what, how) in crate::animation::GESTURES {
                     ui.label(what);
@@ -710,7 +777,7 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
                 }
             });
             ui.separator();
-            ui.heading("Credits");
+            ui.heading(DialogText::Credits.show());
             for credit in font_credits() {
                 ui.label(credit);
             }
@@ -718,8 +785,13 @@ fn help(ui: &mut Ui, keys: Keyboard) -> Option<Answer> {
         });
     ui.separator();
     // Outside the list, so the version, which a bug report needs, never waits for a scroll.
-    ui.weak(concat!("Asciitect ", env!("CARGO_PKG_VERSION")));
-    buttons(ui, &["Close"]).map(|_| Answer::Cancel)
+    ui.weak(
+        DialogText::AppVersion {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+        .show(),
+    );
+    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

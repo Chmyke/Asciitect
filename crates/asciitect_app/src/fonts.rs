@@ -914,7 +914,7 @@ impl FontPanel {
         let has_library = self.library_dir.is_some();
         if has_library {
             ui.horizontal(|ui| {
-                ui.label(FontsText::Name.to_string());
+                ui.label(CommonText::Name.to_string());
                 ui.text_edit_singleline(&mut self.name);
             });
         }
