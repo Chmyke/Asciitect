@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use asciitect_core::{Anchor, CellShape, DocError, Document, Session, StateId};
 use asciitect_io::default_font;
-use eframe::egui::Pos2;
+use eframe::egui::{Pos2, Rect};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk_stamp::DiskStamp;
@@ -63,6 +63,11 @@ pub struct Editor {
     /// The right edge, in points, of a panel lying over the left of the canvas: the drawing is
     /// fitted into what it leaves visible.
     pub overlay_right: Option<f32>,
+    /// The left edge, in points, of a panel lying over the right of the canvas.
+    pub overlay_left: Option<f32>,
+    /// Where the canvas lay in the last frame, in points: what a window over it shows the
+    /// drawing in.
+    pub canvas_area: Option<Rect>,
     /// Smooth wheel travel, in points, not yet worth a zoom step.
     pub wheel: f32,
     /// The size the open size panel would give the canvas.
@@ -90,6 +95,8 @@ impl Editor {
             hover: None,
             fit_pending: true,
             overlay_right: None,
+            overlay_left: None,
+            canvas_area: None,
             wheel: 0.0,
             resize_preview: None,
             handle_drag: None,

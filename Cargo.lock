@@ -138,7 +138,9 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 name = "asciitect_app"
 version = "0.1.2"
 dependencies = [
+ "arboard",
  "asciitect_app",
+ "asciitect_convert",
  "asciitect_core",
  "asciitect_io",
  "asciitect_render",
@@ -162,9 +164,20 @@ dependencies = [
 name = "asciitect_cli"
 version = "0.1.2"
 dependencies = [
+ "asciitect_convert",
  "asciitect_core",
  "asciitect_io",
  "tempfile",
+]
+
+[[package]]
+name = "asciitect_convert"
+version = "0.1.2"
+dependencies = [
+ "asciitect_convert",
+ "asciitect_core",
+ "asciitect_io",
+ "asciitect_render",
 ]
 
 [[package]]
@@ -187,6 +200,7 @@ dependencies = [
  "png",
  "tempfile",
  "ttf-parser",
+ "zune-jpeg",
 ]
 
 [[package]]

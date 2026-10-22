@@ -2,9 +2,12 @@
 //! valid and what changed on screen was reported; undoing everything gives the drawing back,
 //! and redoing everything gives the last state back.
 
+use std::sync::Arc;
+
 use asciitect_core::{
-    Align, Anchor, Cell, ColorId, Dirty, Document, FillMode, Font, GlyphId, Ink, Layer, MAX_CANVAS,
-    Mirror, Palette, Reflection, Rgb, Session, Tag, Tool, Well, turned_char,
+    Align, Anchor, Cell, ColorId, Dirty, Document, FillMode, Font, GlyphId, Grid, Ink, Layer,
+    MAX_CANVAS, Mirror, NewLayer, Palette, Picture, Placement, Reflection, Rgb, Session, Tag, Tool,
+    Well, turned_char,
 };
 
 /// Xorshift: the same seed gives the same session everywhere.
@@ -95,6 +98,91 @@ fn coordinate(rng: &mut Rng, size: u32) -> i32 {
     }
 }
 
+/// A picture of 1 to 8 pixels a side, random pixels and a stand-in for its PNG.
+fn small_picture(rng: &mut Rng) -> Picture {
+    let (width, height) = (rng.range(1, 8) as u32, rng.range(1, 8) as u32);
+    let rgba: Arc<[u8]> = (0..width * height * 4)
+        .map(|_| rng.below(256) as u8)
+        .collect();
+    Picture::new(width, height, rgba, vec![0x89, b'P', b'N', b'G'].into()).unwrap()
+}
+
+/// A placement over and around a small drawing, now and then one outside the limits, which the
+/// session must refuse.
+fn placement(rng: &mut Rng) -> Placement {
+    if rng.chance(5) {
+        return Placement {
+            x: i32::MAX,
+            y: i32::MIN,
+            width: 0,
+            opacity: 255,
+            visible: true,
+        };
+    }
+    Placement {
+        x: rng.range(-300, 300) as i32,
+        y: rng.range(-300, 300) as i32,
+        width: rng.range(1, 400) as u32,
+        opacity: rng.below(101) as u8,
+        visible: rng.chance(70),
+    }
+}
+
+/// A converted layer for `doc`: up to 3 colors to add, up to 2 frames to add, cells of every
+/// color it will have, the new ones most often. Now and then one computed for another state of
+/// the drawing, which the session must refuse.
+fn converted(rng: &mut Rng, doc: &Document) -> NewLayer {
+    let colors: Vec<Rgb> = (0..rng.below(4))
+        .map(|_| Rgb::new(rng.below(256) as u8, 40, 50))
+        .collect();
+    let new_frames: Vec<u32> = (0..rng.below(3))
+        .map(|_| rng.range(1, 300) as u32)
+        .collect();
+    let mut palette_len = doc.palette.len();
+    let (mut cols, mut frames) = (doc.cols(), doc.frames().len() + new_frames.len());
+    match rng.below(20) {
+        0 => palette_len += 1,
+        1 => cols += 1,
+        2 => frames += 1,
+        _ => {}
+    }
+    let total = (palette_len + colors.len()) as u64;
+    let color = |rng: &mut Rng| {
+        let low = if rng.chance(70) && !colors.is_empty() {
+            palette_len as u64
+        } else {
+            0
+        };
+        ColorId((low + rng.below(total - low)) as u32)
+    };
+    let glyphs: Vec<GlyphId> = doc.font.glyphs().iter().map(|glyph| glyph.id()).collect();
+    let cels = (0..frames)
+        .map(|_| {
+            let mut grid = Grid::new(cols, doc.rows());
+            for y in 0..doc.rows() as i32 {
+                for x in 0..cols as i32 {
+                    if rng.chance(50) {
+                        let ink = (rng.chance(70) && !glyphs.is_empty()).then(|| Ink {
+                            glyph: rng.pick(&glyphs),
+                            fg: color(rng),
+                        });
+                        let bg = rng.chance(40).then(|| color(rng));
+                        grid.set(x, y, Cell { ink, bg });
+                    }
+                }
+            }
+            grid
+        })
+        .collect();
+    NewLayer {
+        name: format!("c{}", rng.below(3)),
+        colors,
+        cels,
+        new_frames,
+        palette_len,
+    }
+}
+
 /// One public action of the session, chosen at random; returns its name.
 fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
     let (cols, rows) = (s.doc().cols(), s.doc().rows());
@@ -105,7 +193,7 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
         .iter()
         .map(|glyph| glyph.id())
         .collect();
-    match rng.below(40) {
+    match rng.below(50) {
         0..=2 => {
             s.set_tool(rng.pick(&[
                 Tool::Pencil,
@@ -117,6 +205,7 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 Tool::Picker,
                 Tool::Select,
                 Tool::Text,
+                Tool::Reference,
             ]));
             s.filled = rng.chance(30);
             s.set_square_shapes(rng.chance(30));
@@ -306,6 +395,40 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
             }
             "add glyph"
         }
+        37..=38 => {
+            s.set_reference(small_picture(rng));
+            "set_reference"
+        }
+        39..=41 => {
+            // Now and then the very placement it already has: that one records nothing.
+            let current = s.reference().map(|reference| reference.placement);
+            let next = match current {
+                Some(current) if rng.chance(20) => current,
+                _ => placement(rng),
+            };
+            s.place_reference(next);
+            "place_reference"
+        }
+        42 => {
+            if rng.chance(50) {
+                s.begin_reference_gesture();
+            } else {
+                s.end_reference_gesture();
+            }
+            "reference gesture"
+        }
+        43 => {
+            s.toggle_reference();
+            "toggle_reference"
+        }
+        44 => {
+            s.remove_reference();
+            "remove_reference"
+        }
+        45..=46 => {
+            let _ = s.apply_conversion(converted(rng, s.doc()));
+            "apply_conversion"
+        }
         _ => {
             let _ = s.use_font(font(rng));
             "use_font"
@@ -378,10 +501,14 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
     let mut seen = vec![first_colors(&start, 0)];
     // The window calls a drawing saved by its state id: one id is always one document.
     let mut states = vec![(start_state, s.committed_snapshot())];
+    // Whether a color joined the palette outside the history: undo cannot give its state back.
+    let mut added_outside = false;
     for _ in 0..steps {
         let (before, frame) = (s.doc().clone(), s.frame());
         let action = act(&mut rng, &mut s);
         done.push(action);
+        added_outside |= s.doc().palette.len() > before.palette.len()
+            && !matches!(action, "apply_conversion" | "redo");
         let (state, committed) = (s.state_id(), s.committed_snapshot());
         match states.iter().find(|(id, _)| *id == state) {
             Some((_, known)) if *known != committed => {
@@ -395,6 +522,20 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
             .map_err(|e| format!("invalid document ({e:?}) after {done:?}"))?;
         if s.layer() >= doc.layers().len() || s.frame() >= doc.frames().len() {
             return Err(format!("active cel out of range after {done:?}"));
+        }
+        // Nothing of the session names a color the palette does not have: neither the brush
+        // nor the cells a paste shows.
+        let known = |id: ColorId| doc.palette.contains(id);
+        let mut shown = (0..doc.rows() as i32)
+            .flat_map(|y| (0..doc.cols() as i32).map(move |x| (x, y)))
+            .filter_map(|(x, y)| s.selection_preview_at(x, y));
+        if !known(s.brush.fg)
+            || s.brush.bg.is_some_and(|bg| !known(bg))
+            || shown.any(|cell| {
+                cell.ink.is_some_and(|ink| !known(ink.fg)) || cell.bg.is_some_and(|bg| !known(bg))
+            })
+        {
+            return Err(format!("a color past the palette's end after {done:?}"));
         }
         let state = first_colors(doc, 0);
         if matches!(action, "undo" | "redo") && !seen.contains(&state) {
@@ -457,7 +598,7 @@ fn run(seed: u64, steps: usize) -> Result<(), String> {
             "undoing everything did not give the drawing back, after {done:?}"
         ));
     }
-    if s.doc().palette.len() == colors && s.state_id() != start_state {
+    if !added_outside && s.state_id() != start_state {
         return Err(format!(
             "undoing everything did not give the first state back, after {done:?}"
         ));
@@ -480,6 +621,10 @@ const ONE_STEP: &[&str] = &[
     "update_layer",
     "add glyph",
     "use_font",
+    "set_reference",
+    "toggle_reference",
+    "remove_reference",
+    "apply_conversion",
 ];
 
 /// Replays `seed` action by action; whenever a one-step action changed the drawing, a single

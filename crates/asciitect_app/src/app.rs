@@ -22,7 +22,9 @@ use crate::layout::{self, Panels};
 use crate::preferences::{Keeper, Preferences};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::recovery::Autosave;
+use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
+use crate::workshop::WorkshopSource;
 
 /// An export the export dialog asked for.
 enum Output {
@@ -65,6 +67,9 @@ pub struct App {
     /// The kind of file last asked of the browser and not answered yet. The first answer takes
     /// it (a later one is dropped); a cancelled chooser leaves it set until the next request.
     awaiting: Option<FileKind>,
+    /// Whether the image awaited from the page is to be converted rather than laid under the
+    /// drawing.
+    converting: bool,
     /// How long work such as a PNG export advances: a worker on the desktop, the frames in a
     /// page; tests drive it in frames.
     pub pilot: crate::work::Pilot,
@@ -93,6 +98,7 @@ impl Default for App {
             browser: None,
             warned: false,
             awaiting: None,
+            converting: false,
             pilot: crate::work::Pilot::default(),
             online_backup: Default::default(),
         }
@@ -111,6 +117,31 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             None => {}
         }
+    }
+
+    /// Does what the reference panel asked for: in a page, through the browser's chooser or a
+    /// paste in the page; on the desktop, through the system's dialog or clipboard.
+    fn reference_request(&mut self, request: ReferenceRequest) {
+        if request == ReferenceRequest::ConvertReference {
+            self.open_workshop(WorkshopSource::Reference);
+            return;
+        }
+        match self.browser {
+            Some(_) => self.reference_request_online(request),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.reference_request_with_picker(request),
+            // A page without its browser interface cannot reach any image.
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
+    /// Opens the conversion workshop on `source`, where the person left it last time.
+    fn open_workshop(&mut self, source: WorkshopSource) {
+        let workshop = &mut self.panels.workshop;
+        let remembered = workshop.remembered().clone();
+        workshop.set_pilot(self.pilot);
+        workshop.open(&mut self.editor, source, &remembered);
     }
 
     pub fn new() -> Self {
@@ -150,10 +181,14 @@ impl App {
         self.remembering(prefs, Some(Box::new(BrowserStore(browser))))
     }
 
-    /// Whether a window over the editor takes the person's attention: a dialog, the font panel
-    /// or the new-glyph window. Playback stops and shortcuts wait while one is open.
+    /// Whether a window over the editor takes the person's attention: a dialog, the font panel,
+    /// the new-glyph window or the conversion workshop. Playback stops and shortcuts wait while
+    /// one is open.
     fn modal_open(&self) -> bool {
-        self.dialog.is_some() || self.panels.fonts.is_open || self.panels.glyph_editor.new_open
+        self.dialog.is_some()
+            || self.panels.fonts.is_open
+            || self.panels.glyph_editor.new_open
+            || self.panels.workshop.is_open
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -170,7 +205,16 @@ impl App {
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
+        // A dialog takes the place of the reference panel, which ends its drag, if any.
+        if self.dialog.is_some() {
+            self.panels.reference.open = false;
+        }
+        if let Some(request) = self.panels.reference.show(ui.ctx(), &mut self.editor) {
+            self.reference_request(request);
+        }
         if self.dialog.is_none() {
+            // Applied or closed, the workshop leaves nothing for the window to do.
+            let _ = self.panels.workshop.show(ui.ctx(), &mut self.editor);
             if let Some(request) = self.panels.fonts.show(ui.ctx(), &mut self.editor) {
                 self.font_request(request);
             }
@@ -185,6 +229,13 @@ impl App {
                 self.export_settings = settings;
             }
             if let Some(answer) = answer {
+                // A paste no longer waited for is not taken when it comes after all.
+                if matches!(self.dialog, Some(Dialog::Paste)) {
+                    self.awaiting = None;
+                    if let Some(browser) = &self.browser {
+                        browser.disarm_paste();
+                    }
+                }
                 self.dialog = None;
                 self.answer(answer);
                 if self.dialog.is_none() {
@@ -331,6 +382,7 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
+            Action::ToggleReference => session.toggle_reference(),
             // Files, help, tools and turns are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
@@ -350,7 +402,8 @@ impl App {
             | Action::Fill
             | Action::Picker
             | Action::Select
-            | Action::Text => {}
+            | Action::Text
+            | Action::ReferenceTool => {}
         }
     }
 
@@ -432,6 +485,28 @@ impl App {
             }
             Answer::RecoverOnline(id) => self.recover_online(&id),
             Answer::DiscardOnlineBackups(ids) => self.discard_online(&ids),
+            Answer::Imported(imported) => {
+                let (width, height) = (imported.picture.width(), imported.picture.height());
+                self.editor.session.set_reference(imported.picture);
+                if imported.reduced_from.is_some() {
+                    let notice = crate::reference_panel::reduction_notice(width, height);
+                    self.dialog = Some(Dialog::Notice(notice));
+                }
+            }
+            Answer::Decoded { frames, name } => {
+                let source = match name {
+                    // The file's name, not the folders before it (a path on the desktop).
+                    Some(name) => WorkshopSource::File {
+                        name: std::path::Path::new(&name).file_name().map_or_else(
+                            || name.clone(),
+                            |file| file.to_string_lossy().into_owned(),
+                        ),
+                        frames,
+                    },
+                    None => WorkshopSource::Pasted { frames },
+                };
+                self.open_workshop(source);
+            }
         }
     }
 
@@ -550,6 +625,23 @@ impl App {
         }
     }
 
+    /// Starts reading an image into the reference: the "Importing image…" dialog shows first,
+    /// then the image, once read, replaces any reference as one undo step. `name`, the file's,
+    /// starts the message of an image that cannot be read; a pasted image has none.
+    fn start_import(&mut self, job: ImportPictureJob, name: Option<String>) {
+        match crate::work::Runner::start(job, self.pilot) {
+            Ok(runner) => {
+                let work = Work::Picture {
+                    runner,
+                    name,
+                    painted_in: None,
+                };
+                self.dialog = Some(Dialog::Working(Box::new(work)));
+            }
+            Err(error) => self.fail(format!("Could not start reading the image: {error}")),
+        }
+    }
+
     /// Hands a finished export over: written on the desktop, downloaded in a page.
     fn deliver(&mut self, bytes: &[u8], to: Destination) {
         let delivered = match to {
@@ -619,6 +711,10 @@ impl App {
         self.panels.animation = self.panels.animation.for_new_document();
         self.panels.fonts = self.panels.fonts.for_new_document();
         self.panels.glyph_editor = crate::glyph_editor::GlyphEditor::default();
+        // What the workshop remembers belongs to the person, not to the file.
+        let remembered = self.panels.workshop.remembered().clone();
+        self.panels.workshop = crate::workshop::Workshop::default();
+        self.panels.workshop.remember(remembered);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(autosave) = &mut self.autosave {
             autosave.document_replaced();
@@ -627,10 +723,19 @@ impl App {
 
     /// Says what went wrong, after the dialog already open if there is one.
     fn fail(&mut self, message: String) {
-        let error = Dialog::Error(message);
+        self.say(Dialog::Error(message));
+    }
+
+    /// Says `message`, which reports nothing wrong, after the dialog already open if there is one.
+    fn notify(&mut self, message: String) {
+        self.say(Dialog::Notice(message));
+    }
+
+    /// Shows `dialog`, or keeps it for when the one already open closes.
+    fn say(&mut self, dialog: Dialog) {
         match self.dialog {
-            Some(_) => self.queued = Some(error),
-            None => self.dialog = Some(error),
+            Some(_) => self.queued = Some(dialog),
+            None => self.dialog = Some(dialog),
         }
     }
 }

@@ -29,6 +29,8 @@ pub mod picker;
 pub mod preferences;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod recovery;
+pub mod reference;
+pub mod reference_panel;
 mod refusals;
 pub mod resize;
 pub mod shortcuts;
@@ -46,6 +48,7 @@ pub mod web_browser;
 pub mod web_keys;
 mod widgets;
 pub mod work;
+pub mod workshop;
 
 pub use app::App;
 pub use bars::{

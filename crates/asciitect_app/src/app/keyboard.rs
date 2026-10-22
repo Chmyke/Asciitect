@@ -25,11 +25,12 @@ impl App {
     }
 
     /// Something transient is open that Escape calls off, and calling it off is all Escape
-    /// does then: a swatch being edited, the size panel, a handle or a mirror axis being dragged.
-    /// They see the key later in the frame.
+    /// does then: a swatch being edited, the size or the reference panel, a handle or a mirror
+    /// axis being dragged. They see the key later in the frame.
     pub(super) fn escape_is_taken(&self) -> bool {
         self.editor.session.palette_edit().is_some()
             || self.panels.resize.open
+            || self.panels.reference.open
             || self.editor.handle_drag.is_some()
             || self.editor.axis_drag.is_some()
     }

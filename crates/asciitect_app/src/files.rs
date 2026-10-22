@@ -1,6 +1,7 @@
-//! Opening, saving and exporting the document through the system's file dialogs and the disk.
-//! Desktop only: it is not compiled for the browser, which hands files over and takes them as
-//! downloads through `browser::Browser` (see `exchange` for what both worlds share).
+//! Opening, saving and exporting the document through the system's file dialogs and the disk,
+//! and the image of the system's clipboard. Desktop only: it is not compiled for the browser,
+//! which hands files over and takes them as downloads through `browser::Browser` (see `exchange`
+//! for what both worlds share).
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
@@ -27,6 +28,8 @@ pub enum Ask {
     /// A font file of any kind: a bitmap font or an outline font.
     OpenFont,
     SaveFont(String),
+    /// An image to lay under the drawing or to convert: PNG, JPEG or GIF.
+    OpenImage,
 }
 
 /// Puts `ask` to the method of `picker` that answers it, and waits for the answer.
@@ -39,10 +42,20 @@ pub fn answer_now(picker: &dyn Picker, ask: &Ask) -> Option<PathBuf> {
         Ask::SaveText(name) => picker.save_text(name),
         Ask::OpenFont => picker.open_font(),
         Ask::SaveFont(name) => picker.save_font(name),
+        Ask::OpenImage => picker.pick_image(),
     }
 }
 
-/// Where files are chosen. The desktop asks with system dialogs; tests answer directly.
+/// An image the clipboard holds: straight RGBA pixels, row by row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Where files are chosen, and where an image to paste comes from. The desktop asks with system
+/// dialogs and reads the system clipboard; tests answer directly.
 pub trait Picker {
     fn open_project(&self) -> Option<PathBuf>;
     fn save_project(&self, suggested_name: &str) -> Option<PathBuf>;
@@ -58,6 +71,14 @@ pub trait Picker {
         None
     }
     fn save_font(&self, _suggested_name: &str) -> Option<PathBuf> {
+        None
+    }
+    /// An image to lay under the drawing: PNG, JPEG or GIF.
+    fn pick_image(&self) -> Option<PathBuf> {
+        None
+    }
+    /// The image on the clipboard; `None` when it holds none or cannot be read.
+    fn clipboard_image(&self) -> Option<ClipboardImage> {
         None
     }
     /// The folder the dialogs open in, when one is remembered.
@@ -264,6 +285,10 @@ impl NativePicker {
                     .add_filter("Asciitect font", &[FONT_EXTENSION]),
                 true,
             ),
+            Ask::OpenImage => (
+                dialog.add_filter("Images", &["png", "jpg", "jpeg", "gif"]),
+                false,
+            ),
         };
         Opening { dialog, saves }
     }
@@ -280,6 +305,19 @@ impl Picker for NativePicker {
 
     fn could_not_open(&self) -> bool {
         dialog_failed()
+    }
+
+    fn pick_image(&self) -> Option<PathBuf> {
+        self.opening(&Ask::OpenImage).open()
+    }
+
+    fn clipboard_image(&self) -> Option<ClipboardImage> {
+        let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
+        Some(ClipboardImage {
+            width: u32::try_from(image.width).ok()?,
+            height: u32::try_from(image.height).ok()?,
+            rgba: image.bytes.into_owned(),
+        })
     }
 
     fn open_project(&self) -> Option<PathBuf> {

@@ -59,6 +59,10 @@ pub enum Purpose {
     ExportText(std::sync::Arc<str>),
     OpenFont,
     SaveFont,
+    /// An image to read: into the reference, or for the conversion workshop when `converts`.
+    OpenImage {
+        converts: bool,
+    },
 }
 
 /// The file format chosen in the export dialog.
@@ -118,6 +122,10 @@ pub enum Dialog {
         fresh: bool,
     },
     Error(String),
+    /// A sentence to read and dismiss, such as an image reduced to fit in the drawing file.
+    Notice(String),
+    /// The browser version waits for the image the person pastes: what to press, and Cancel.
+    Paste,
     /// Backups left by a run that ended before its work was saved, oldest first.
     Recover(Vec<PathBuf>),
     /// The last question before these backups are deleted for good; Back, or Escape, returns to
@@ -336,6 +344,14 @@ pub enum Answer {
     RecoverOnline(String),
     /// Deletes these earlier copies of the browser, named by their ids.
     DiscardOnlineBackups(Vec<String>),
+    /// An image was read: it becomes the reference.
+    Imported(asciitect_io::Imported),
+    /// An image was read to be converted: the workshop opens on its images. `name` is the
+    /// file's; a pasted image has none.
+    Decoded {
+        frames: Vec<asciitect_io::AnimationFrame>,
+        name: Option<String>,
+    },
 }
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
@@ -382,6 +398,8 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 save_drawing(ui, name, then.clone(), fresh)
             }
             Dialog::Error(message) => error(ui, message),
+            Dialog::Notice(message) => notice(ui, message),
+            Dialog::Paste => paste(ui),
             Dialog::Recover(files) => recover(ui, files),
             Dialog::ConfirmDiscard(files) => confirm::discard_backups(ui, files),
             #[cfg(not(target_arch = "wasm32"))]
@@ -614,6 +632,16 @@ fn error(ui: &mut Ui, message: &str) -> Option<Answer> {
     buttons(ui, &["OK"]).map(|_| Answer::Cancel)
 }
 
+fn notice(ui: &mut Ui, message: &str) -> Option<Answer> {
+    ui.label(message);
+    buttons(ui, &["OK"]).map(|_| Answer::Cancel)
+}
+
+fn paste(ui: &mut Ui) -> Option<Answer> {
+    ui.label(crate::reference_panel::PRESS_TO_PASTE);
+    buttons(ui, &["Cancel"]).map(|_| Answer::Cancel)
+}
+
 fn recover(ui: &mut Ui, files: &[PathBuf]) -> Option<Answer> {
     ui.heading("Recover unsaved work");
     ui.label("Asciitect closed before this work was saved.");
@@ -638,7 +666,7 @@ pub const MOUSE_HELP: [(&str, &str); 2] = [
     ),
     (
         "Right-click on a tool",
-        "Makes it the right-click tool (not Select or Text)",
+        "Makes it the right-click tool (not Select, Text or Reference)",
     ),
 ];
 

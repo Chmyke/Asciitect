@@ -27,6 +27,7 @@ pub enum Icon {
     Picker,
     Select,
     Text,
+    Reference,
     Keyboard,
     Swap,
     FlipHorizontal,
@@ -61,7 +62,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 49] = [
+    pub const ALL: [Icon; 50] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -80,6 +81,7 @@ impl Icon {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::Reference,
         Self::Keyboard,
         Self::Swap,
         Self::FlipHorizontal,
@@ -589,6 +591,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 (2.5, -6.6),
                 (3.5, -5.0),
             ]);
+        }
+        Icon::Reference => {
+            // A picture: its frame, a mountain range along the bottom and a sun above it.
+            let frame = Rect::from_center_size(center, vec2(20.0, 16.0));
+            painter.rect_stroke(frame, 1.5, stroke, StrokeKind::Middle);
+            line(&[
+                (-10.0, 6.0),
+                (-4.0, -1.0),
+                (0.0, 3.0),
+                (3.0, 0.0),
+                (10.0, 6.0),
+            ]);
+            painter.circle_stroke(at(4.5, -4.0), 2.0, stroke);
         }
     }
 }

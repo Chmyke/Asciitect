@@ -17,3 +17,4 @@ crates/asciitect_io/assets/library/NOTICES.txt text eol=lf
 crates/asciitect_io/assets/library-src/*/LICENSE text eol=lf
 crates/asciitect_io/assets/library-src/viler/LICENSE.TXT text eol=lf
 changelog.json text eol=lf
+*.jpg binary

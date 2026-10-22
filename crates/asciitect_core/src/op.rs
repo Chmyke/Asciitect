@@ -6,7 +6,8 @@ use std::fmt;
 pub use crate::dirty::Dirty;
 
 use crate::{
-    Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Mirror, Rgb,
+    Cell, CellRect, CellShape, ColorId, Document, Font, GlyphId, Grid, MAX_CANVAS, Mirror,
+    Placement, Reference, Rgb,
 };
 
 /// A new value for the cell at column `x`, row `y` of a cel.
@@ -72,6 +73,25 @@ pub enum Op {
     SetMirror {
         mirror: Mirror,
     },
+    /// Replaces the reference picture, or removes it with `None`. Importing a picture, replacing
+    /// it and removing it are done, and undone, this way.
+    SetReference {
+        reference: Option<Reference>,
+    },
+    /// Moves, resizes or restyles the reference without touching its picture, so that a drag
+    /// does not copy the picture into every step of the history.
+    PlaceReference {
+        placement: Placement,
+    },
+    /// Appends colors to the palette, in order. Applying a conversion adds its colors this way.
+    AppendColors {
+        colors: Vec<Rgb>,
+    },
+    /// Keeps the first `len` palette colors, the inverse of `AppendColors`; refused while a cell
+    /// refers to a color it would remove.
+    TruncatePalette {
+        len: usize,
+    },
 }
 
 impl Op {
@@ -82,7 +102,15 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
-            Self::SetPaletteColor { .. } | Self::SetCellShape { .. } | Self::SetMirror { .. } => 0,
+            Self::SetPaletteColor { .. }
+            | Self::SetCellShape { .. }
+            | Self::SetMirror { .. }
+            | Self::PlaceReference { .. }
+            | Self::TruncatePalette { .. } => 0,
+            Self::AppendColors { colors } => colors.capacity() * std::mem::size_of::<Rgb>(),
+            Self::SetReference { reference } => reference
+                .as_ref()
+                .map_or(0, |reference| reference.picture.retained_bytes()),
             Self::SetGlyphPixels {
                 changes, footprint, ..
             } => {
@@ -108,7 +136,8 @@ impl Op {
 pub enum OpError {
     /// A layer or frame index is out of range, or a timeline edit cannot apply there.
     NoSuchCel,
-    /// A cell or glyph pixel lies outside its grid, or a tag does not fit the frames.
+    /// A cell or glyph pixel lies outside its grid, a tag does not fit the frames, or the
+    /// placement of a reference is outside its limits.
     OutOfBounds,
     /// A cell or the edit refers to a glyph missing from the font.
     UnknownGlyph(GlyphId),
@@ -119,6 +148,10 @@ pub enum OpError {
     BadCanvas,
     /// A mirror axis lies outside the canvas.
     BadMirror,
+    /// The edit places a reference the document does not have.
+    NoReference,
+    /// A cell refers to a color the edit would remove from the palette.
+    ColorInUse(ColorId),
 }
 
 impl fmt::Display for OpError {
@@ -130,6 +163,8 @@ impl fmt::Display for OpError {
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadCanvas => write!(f, "the canvas does not fit the document"),
             Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
+            Self::NoReference => write!(f, "the drawing has no reference"),
+            Self::ColorInUse(id) => write!(f, "color {} is still in use", id.0),
         }
     }
 }
@@ -318,6 +353,70 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             Ok(Applied {
                 changed: previous != mirror,
                 inverse: Op::SetMirror { mirror: previous },
+                dirty: Dirty::None,
+            })
+        }
+        // WHY: the reference lies under the cells and is in no rendering of them, so neither of
+        // these edits has a part of the grid to redraw; `changed` still tells the editor.
+        Op::SetReference { reference } => {
+            if reference
+                .as_ref()
+                .is_some_and(|reference| !reference.placement.is_valid())
+            {
+                return Err(OpError::OutOfBounds);
+            }
+            let same = doc.reference() == reference.as_ref();
+            let previous = doc.set_reference(reference);
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::SetReference {
+                    reference: previous,
+                },
+                dirty: Dirty::None,
+            })
+        }
+        Op::PlaceReference { placement } => {
+            let current = doc.placement_mut().ok_or(OpError::NoReference)?;
+            if !placement.is_valid() {
+                return Err(OpError::OutOfBounds);
+            }
+            let previous = std::mem::replace(current, placement);
+            Ok(Applied {
+                changed: previous != placement,
+                inverse: Op::PlaceReference {
+                    placement: previous,
+                },
+                dirty: Dirty::None,
+            })
+        }
+        // WHY: no cell refers to a color past the end of the palette, so neither edit changes
+        // a pixel of the grid.
+        Op::AppendColors { colors } => {
+            let len = doc.palette.len();
+            for &rgb in &colors {
+                doc.palette.push(rgb);
+            }
+            Ok(Applied {
+                changed: !colors.is_empty(),
+                inverse: Op::TruncatePalette { len },
+                dirty: Dirty::None,
+            })
+        }
+        Op::TruncatePalette { len } => {
+            if len > doc.palette.len() {
+                return Err(OpError::UnknownColor(ColorId(len as u32)));
+            }
+            let removed = |id: ColorId| id.0 as usize >= len;
+            for cell in doc.cels().iter().flat_map(Grid::cells) {
+                let mut used = cell.ink.map(|ink| ink.fg).into_iter().chain(cell.bg);
+                if let Some(id) = used.find(|&id| removed(id)) {
+                    return Err(OpError::ColorInUse(id));
+                }
+            }
+            let colors = doc.palette.truncate(len);
+            Ok(Applied {
+                changed: !colors.is_empty(),
+                inverse: Op::AppendColors { colors },
                 dirty: Dirty::None,
             })
         }
@@ -842,6 +941,7 @@ mod tests {
             (OpError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (OpError::UnknownColor(ColorId(99)), "unknown color 99"),
             (OpError::BadCanvas, "the canvas does not fit the document"),
+            (OpError::ColorInUse(ColorId(70)), "color 70 is still in use"),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);
@@ -856,6 +956,14 @@ mod tests {
         }
         let bitmaps = 3 * (64 + std::mem::size_of::<crate::Glyph>());
         assert!(Op::ReplaceFont { font }.retained_bytes() >= bitmaps);
+    }
+
+    #[test]
+    fn appended_colors_are_retained_and_a_truncation_retains_nothing() {
+        let colors = vec![Rgb::new(1, 2, 3); 10];
+        let bytes = 10 * std::mem::size_of::<Rgb>();
+        assert!(Op::AppendColors { colors }.retained_bytes() >= bytes);
+        assert_eq!(Op::TruncatePalette { len: 3 }.retained_bytes(), 0);
     }
 
     #[test]

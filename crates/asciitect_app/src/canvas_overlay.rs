@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
+use crate::reference::Ground;
 use crate::{theme, view};
 
 mod floating;
@@ -28,7 +29,7 @@ fn checker_image() -> ColorImage {
 }
 
 /// The texture of the checkerboard, which the context keeps once it has loaded it.
-fn checker_texture(ctx: &Context) -> TextureId {
+pub(crate) fn checker_texture(ctx: &Context) -> TextureId {
     let key = Id::new("checkerboard-texture");
     if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(key)) {
         return texture.id();
@@ -46,7 +47,7 @@ fn checker_texture(ctx: &Context) -> TextureId {
 /// The part of the repeated checker texture that lies under `rect`. The texture is two tiles
 /// wide, so the tiles keep the places they have on the screen, whatever the rectangle: those of
 /// one checkerboard line up with those of another, and with the one of the whole drawing.
-fn checker_uv(rect: Rect) -> Rect {
+pub(crate) fn checker_uv(rect: Rect) -> Rect {
     let period = 2.0 * TILE;
     let to_uv = |point: Pos2| pos2(point.x / period, point.y / period);
     Rect::from_min_max(to_uv(rect.min), to_uv(rect.max))
@@ -107,7 +108,7 @@ pub fn gesture(
     image: Rect,
     editor: &Editor,
     sheet: &mut GlyphSheet,
-    transparency: bool,
+    ground: &Ground,
 ) {
     let session = &editor.session;
     let doc = session.doc();
@@ -130,12 +131,10 @@ pub fn gesture(
             continue;
         }
         let (ink, bg) = brush_composite(session, tool, x, y, reflection);
-        painter.rect_filled(rect, 0.0, theme::CARD);
-        if transparency && bg.is_none() {
-            checkerboard(painter, rect.intersect(painter.clip_rect()));
-        }
         if let Some(rgb) = bg {
             painter.rect_filled(rect, 0.0, color(rgb));
+        } else {
+            ground.paint(painter, rect);
         }
         if let Some((id, rgb)) = ink {
             let place = glyph_box(rect, geometry);
@@ -351,7 +350,7 @@ mod tests {
         let mut sheet = GlyphSheet::default();
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.painter().clone();
-            gesture(ui, &painter, image, editor, &mut sheet, false);
+            gesture(ui, &painter, image, editor, &mut sheet, &Ground::default());
         });
         let boxes = output
             .shapes

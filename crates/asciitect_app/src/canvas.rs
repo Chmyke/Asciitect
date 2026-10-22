@@ -35,6 +35,16 @@ pub fn canvas_texture(zoom: f32, step: u32) -> TextureOptions {
     }
 }
 
+/// The filters of a picture uploaded seldom and shown at any size, the reference and the
+/// workshop's preview: those of a reduced canvas, whose mipmaps cost a rebuild at each upload
+/// only.
+pub const PICTURE_TEXTURE: TextureOptions = TextureOptions {
+    magnification: TextureFilter::Nearest,
+    minification: TextureFilter::Linear,
+    wrap_mode: TextureWrapMode::ClampToEdge,
+    mipmap_mode: Some(TextureFilter::Linear),
+};
+
 /// The onion skin's own account of the session's changes.
 const ONION_VIEW: ViewId = ViewId(1);
 
@@ -61,6 +71,8 @@ pub struct Surface {
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
     floating: crate::canvas_overlay::Floating,
+    /// The picture laid under the cells.
+    reference: crate::reference::ReferenceTexture,
 }
 
 impl Surface {
@@ -176,6 +188,7 @@ impl Surface {
 pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
+        crate::reference::let_go(ui, editor);
         ui.centered_and_justified(|ui| ui.label(CANNOT_DISPLAY));
         return;
     };
@@ -183,13 +196,14 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     // focus, and with it Enter and the arrows, until something else took it.
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, "Canvas"));
+    editor.canvas_area = Some(area);
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.
     // The handles sit around the image: leave them room, or they would fall outside the area.
-    // A panel over the left of the canvas leaves the rest: the drawing is fitted there.
+    // Panels over the sides of the canvas leave the rest: the drawing is fitted there.
     if editor.fit_pending && ui.ctx().cumulative_pass_nr() > 0 {
-        let visible = view::uncovered(area, editor.overlay_right);
+        let visible = view::uncovered(area, editor.overlay_right, editor.overlay_left);
         let room = visible.size() - Vec2::splat(2.0 * resize::HANDLE_GUTTER);
         editor.view = View {
             zoom: view::fit(room, image_px, ppp),
@@ -209,10 +223,16 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
     let mut hovered_axis = None;
-    if editable {
-        if !panning {
+    if editable && !panning {
+        // The Reference tool takes the left button over the reference; the cells get the rest.
+        if !crate::reference::gestures(ui, &response, editor, image) {
             gestures(ui, &response, editor, image);
         }
+    } else {
+        // A drag of the reference lasts only while the canvas follows it.
+        crate::reference::let_go(ui, editor);
+    }
+    if editable {
         hovered_handle = resize::handles(ui, editor, area, image);
         // After the resize band: an axis handle lies over it and takes the pointer there.
         hovered_axis = mirror_axis::handles(ui, editor, area, image);
@@ -228,13 +248,17 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         let icon = if panning {
             CursorIcon::Grabbing
         } else {
-            CursorIcon::Crosshair
+            editable
+                .then(|| crate::reference::cursor(ui, editor, image))
+                .flatten()
+                .unwrap_or(CursorIcon::Crosshair)
         };
         ui.ctx().set_cursor_icon(icon);
     }
     let painter = ui.painter_at(area);
     paint(ui, &painter, area, image, editor, surface);
     if editable {
+        crate::reference::paint_handles(&painter, editor, image);
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
         mirror_axis::paint(&painter, editor, area, image, hovered_axis);
     }
@@ -292,8 +316,9 @@ pub const GESTURES: [(&str, &str); 6] = [
 
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Space pans only while egui drags the left button: after a tap of the other button ended that
-/// drag, the stroke goes on and Space waits for the next press. Returns whether it pans.
-fn zoom_and_pan(
+/// drag, the stroke goes on and Space waits for the next press. Returns whether it pans. The
+/// conversion workshop, which lies over the canvas, moves the view with it too.
+pub(crate) fn zoom_and_pan(
     ui: &Ui,
     response: &Response,
     editor: &mut Editor,
@@ -396,11 +421,13 @@ fn paint(
     surface: &mut Surface,
 ) {
     painter.rect_filled(area, 0.0, theme::BG);
-    // Transparent cells show the card color.
-    painter.rect_filled(image, 0.0, theme::CARD);
-    if surface.transparency {
-        crate::canvas_overlay::checkerboard(painter, image.intersect(area));
-    }
+    // Transparent cells show what lies under them: the card color, the checkerboard, the
+    // reference. The previews show it under their empty cells too.
+    let ground = crate::reference::Ground {
+        transparency: surface.transparency,
+        reference: surface.reference.shown(ui.ctx(), image, editor),
+    };
+    ground.paint(painter, image);
     if let Some(texture) = &surface.texture {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         painter.image(texture.id(), image, uv, Color32::WHITE);
@@ -426,7 +453,7 @@ fn paint(
         image,
         editor,
         &mut surface.preview_sheet,
-        surface.transparency,
+        &ground,
     );
     // Over the onion skin and the brush preview, which it covers where it changes cells.
     if let Some(filled) = surface.shown {
@@ -436,7 +463,7 @@ fn paint(
             session,
             filled.display,
             filled.options,
-            surface.transparency,
+            &ground,
         );
     }
     if surface.grid {

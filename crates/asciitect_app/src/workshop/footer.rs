@@ -1,0 +1,151 @@
+//! ROLE: The footers of the workshop's columns: the source's line under the title, and the
+//! bottom of the shade column, from the choice of the image shown to Cancel and Apply.
+//! INVARIANTS: Every zone keeps its place and its height, empty or not: nothing moves when a
+//! result, a progress or a picked shade comes or goes. Nothing is cut: a long name ends early
+//! with `…` on the source's line and wraps on the result's.
+
+use eframe::egui::{self, Align, Label, Layout, Ui, Vec2};
+
+use super::job::Computer;
+use super::shade_panel::{self, text_zone};
+use super::source::Picture;
+use super::{Asked, CLICK_HELP, Open, layout};
+
+impl Open {
+    /// The bottom of the shade column, in a bottom-up `ui`: Cancel and Apply, what the result
+    /// is, how far the engine is, how many cells share the shade picked, the click help, Hold to
+    /// compare and the choice of the image shown. Returns the button pressed.
+    pub(super) fn footer(&mut self, ui: &mut Ui, applying: bool) -> Option<Asked> {
+        let mut asked = None;
+        let can_apply = self.computer.is_some() && !applying;
+        let name = &self.picture.layer;
+        let result = self
+            .added()
+            .map_or_else(String::new, |added| result_line(name, &added.to_string()));
+        // Longer than the line ever gets (the name, already cut as the drawing cuts it, and the
+        // most colours): its zone keeps its height before the first result too.
+        let result_template = result_line(name, &u16::MAX.to_string());
+        let progress = self
+            .computer
+            .as_ref()
+            .and_then(Computer::progress)
+            .map_or_else(String::new, |progress| {
+                format!("Converting… {} / {}", progress.done, progress.total)
+            });
+        let share = self.picked.map_or_else(String::new, |picked| {
+            format!("{} cells share this shade", picked.cells)
+        });
+        let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
+        let row = Vec2::new(ui.available_width(), layout::button_height(ui));
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                asked = Some(Asked::Cancel);
+            }
+            if ui
+                .add_enabled(can_apply, egui::Button::new("Apply"))
+                .clicked()
+            {
+                asked = Some(Asked::Apply);
+            }
+        });
+        // Each zone keeps its place and its height, empty or not.
+        text_zone(ui, &result, &result_template);
+        let most = u32::MAX.to_string();
+        text_zone(ui, &progress, &format!("Converting… {most} / {most}"));
+        text_zone(ui, &share, &format!("{most} cells share this shade"));
+        text_zone(ui, CLICK_HELP, CLICK_HELP);
+        let compare = ui.add_enabled(can_compare, egui::Button::new(shade_panel::COMPARE));
+        let held = compare.is_pointer_button_down_on();
+        if held != self.comparing {
+            self.comparing = held;
+            // The middle was painted before this column: the next frame shows the change.
+            ui.ctx().request_repaint();
+        }
+        self.image_chooser(ui, !applying);
+        asked
+    }
+
+    /// The choice of the image shown, `Image {i} of {n}` over a slider, in a bottom-up `ui`:
+    /// greyed for a still picture rather than absent, so that nothing moves. A change shows that
+    /// image, which goes in the same frame of the drawing.
+    fn image_chooser(&mut self, ui: &mut Ui, enabled: bool) {
+        let images = self.picture.frames.len().max(1);
+        let mut shown = self.tuning.frame + 1;
+        let width = ui.available_width();
+        let height = ui.spacing().interact_size.y;
+        // Bottom-up: the slider's place first, then the name above it.
+        let (slider_rect, _) =
+            ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        let name = format!("Image {shown} of {images}");
+        let most = asciitect_io::MAX_ANIMATION_FRAMES;
+        let template = format!("Image {most} of {most}");
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let zone = ui.ctx().fonts_mut(|fonts| {
+            fonts
+                .layout(template, font, egui::Color32::PLACEHOLDER, width)
+                .size()
+                .y
+        });
+        let (label_rect, _) = ui.allocate_exact_size(Vec2::new(width, zone), egui::Sense::hover());
+        let label = ui.put(label_rect, Label::new(name).wrap());
+        let changed = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(slider_rect), |ui| {
+                ui.spacing_mut().slider_width = width;
+                let slider = egui::Slider::new(&mut shown, 1..=images).show_value(false);
+                ui.add_enabled(enabled && images > 1, slider)
+                    .labelled_by(label.id)
+                    .changed()
+            })
+            .inner;
+        if changed && shown - 1 != self.tuning.frame {
+            self.tuning.frame = shown - 1;
+            self.ask_preview();
+        }
+    }
+}
+
+/// The source's line under the title, `{name} · {w} × {h}`, on one line: a name too long for
+/// the column ends early with `…`, the size is always whole; the whole line shows on
+/// hovering it. Nothing is cut.
+pub(super) fn source_line(ui: &mut Ui, picture: &Picture) {
+    if picture.title.is_empty() {
+        ui.label("");
+        return;
+    }
+    let size = format!(" · {} × {}", picture.size.0, picture.size.1);
+    let whole = format!("{}{size}", picture.title);
+    let width = ui.available_width();
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let fits = |text: &str| {
+        ui.ctx().fonts_mut(|fonts| {
+            fonts
+                .layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+                <= width
+        })
+    };
+    let line = if fits(&whole) {
+        whole.clone()
+    } else {
+        // The longest start of the name that fits with `…` and the size.
+        let chars: Vec<char> = picture.title.chars().collect();
+        let with = |kept: usize| format!("{}…{size}", chars[..kept].iter().collect::<String>());
+        let (mut low, mut high) = (0, chars.len());
+        while low < high {
+            let middle = (low + high).div_ceil(2);
+            if fits(&with(middle)) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        with(low)
+    };
+    ui.add(Label::new(line).extend()).on_hover_text(whole);
+}
+
+/// What the result line says of a layer named `name` adding `added` colours.
+fn result_line(name: &str, added: &str) -> String {
+    format!("Result: a new layer “{name}”, {added} colours added to the palette")
+}

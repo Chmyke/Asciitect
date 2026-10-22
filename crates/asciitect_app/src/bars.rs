@@ -5,6 +5,7 @@ use eframe::egui::{self, TextStyle, Ui, vec2};
 
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::reference_panel::ReferencePanel;
 use crate::resize::{self, ResizePanel};
 use crate::shortcuts::{Action, Keyboard};
 use crate::{theme, view, widgets};
@@ -115,9 +116,14 @@ const FILES: [(Icon, Action); 4] = [
     (Icon::Export, Action::Export),
 ];
 
-/// Files, undo and redo, the document name and size, then the zoom on the right.
-/// Returns the clicked action.
-pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<Action> {
+/// Files, undo and redo, the reference image, the document name and size, then the zoom on the
+/// right. Returns the clicked action.
+pub fn top(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut ResizePanel,
+    reference: &mut ReferencePanel,
+) -> Option<Action> {
     let mut clicked = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
@@ -136,6 +142,8 @@ pub fn top(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) -> Option<
                 clicked = Some(action);
             }
         }
+        ui.separator();
+        reference.button(ui);
         ui.separator();
         document_name(ui, editor);
         resize::size_button(ui, editor, panel);

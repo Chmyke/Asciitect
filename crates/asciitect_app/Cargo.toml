@@ -11,6 +11,9 @@ license.workspace = true
 # environment variables that make it panic and write its message to a file. Never on in the
 # program that is shipped; `cargo test` turns it on through the dev-dependency below.
 test-hooks = []
+# What only tests read of the workshop (its tuning set from outside, the pixels of its preview,
+# its jobs counted): turned on by the dev-dependency below, never by a program.
+testing = []
 
 [[bin]]
 name = "asciitect"
@@ -18,6 +21,7 @@ path = "src/main.rs"
 
 [dependencies]
 asciitect_core = { path = "../asciitect_core" }
+asciitect_convert = { path = "../asciitect_convert" }
 asciitect_render = { path = "../asciitect_render" }
 asciitect_io = { path = "../asciitect_io" }
 eframe = { version = "0.36.2", default-features = false, features = ["default_fonts", "glow"] }
@@ -35,8 +39,10 @@ log = "0.4"
 
 # Native file dialogs; the browser build has none (lot 5). The dialogs are parented to the
 # window, whose handle `raw-window-handle` names (already in Cargo.lock through eframe and rfd,
-# which neither re-exports it).
+# which neither re-exports it). The clipboard's image, for a pasted reference: arboard is already
+# in Cargo.lock through eframe, with this feature.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { version = "3.6.1", default-features = false, features = ["image-data"] }
 rfd = "0.17.2"
 raw-window-handle = "0.6"
 
@@ -47,15 +53,15 @@ js-sys = "0.3"
 log = "0.4"
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "Document", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent", "Navigator", "Node", "Storage", "Url", "Window"] }
+web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "ClipboardEvent", "DataTransfer", "DataTransferItem", "DataTransferItemList", "Document", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent", "Navigator", "Node", "Storage", "Url", "Window"] }
 
 [build-dependencies]
 winresource = "0.1"
 
 [dev-dependencies]
-# The package asks the feature of itself: it is on whenever the tests are built (the binary the
-# end-to-end tests start included) and in no build that is not for tests.
-asciitect_app = { path = ".", features = ["test-hooks"] }
+# The package asks its features of itself: they are on whenever the tests are built (the binary
+# the end-to-end tests start included) and in no build that is not for tests.
+asciitect_app = { path = ".", features = ["test-hooks", "testing"] }
 asciitect_core = { path = "../asciitect_core", features = ["testing"] }
 egui_kittest = { version = "0.36.2", features = ["wgpu"] }
 # Names the image type that egui_kittest hands back when it renders a window (feature wgpu).

@@ -16,6 +16,7 @@ use crate::exchange::{
     FONT_EXTENSION, GIF_EXTENSION, PNG_EXTENSION, PROJECT_EXTENSION, TEXT_EXTENSION, file_name,
 };
 use crate::fonts::Request;
+use crate::reference_panel::{ImportPictureJob, NO_CLIPBOARD_IMAGE, ReferenceRequest};
 
 impl App {
     /// Asks the browser for a file of `kind`. The file comes back later, through `receive`; a
@@ -37,10 +38,25 @@ impl App {
             let Some(kind) = self.awaiting.take() else {
                 continue;
             };
+            // The paste waited for has come: what it brings, or why it is refused, follows.
+            let pasted = matches!(self.dialog, Some(Dialog::Paste));
+            if pasted {
+                self.dialog = None;
+            }
             match arrival {
                 Arrival::File(file) => match kind {
                     FileKind::Project => self.open_picked(file),
                     FileKind::Font => self.font_picked(file),
+                    // A pasted image has no name of its own: the browser makes one up.
+                    FileKind::Image => {
+                        let job = ImportPictureJob::file(file.bytes.into());
+                        let job = if self.converting {
+                            job.for_conversion()
+                        } else {
+                            job
+                        };
+                        self.start_import(job, (!pasted).then_some(file.name));
+                    }
                 },
                 Arrival::TooLarge { name, .. } => {
                     self.refuse(kind, format!("{name}: {}", kind.too_large(&name)))
@@ -48,6 +64,7 @@ impl App {
                 Arrival::Unreadable { name, reason } => {
                     self.refuse(kind, format!("{name}: {reason}"));
                 }
+                Arrival::NoImage => self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
             }
         }
     }
@@ -105,8 +122,29 @@ impl App {
     /// otherwise.
     fn refuse(&mut self, kind: FileKind, message: String) {
         match kind {
-            FileKind::Project => self.fail(message),
+            FileKind::Project | FileKind::Image => self.fail(message),
             FileKind::Font => self.panels.fonts.arrival_failed(message),
+        }
+    }
+
+    /// What the reference panel asked for, in a page: the browser's chooser for an image file,
+    /// or the next image the person pastes in the page, which the page waits for in a dialog;
+    /// the image goes under the drawing or to the conversion workshop.
+    pub(super) fn reference_request_online(&mut self, request: ReferenceRequest) {
+        self.converting = request.converts();
+        match request {
+            ReferenceRequest::Import | ReferenceRequest::ConvertImage => {
+                self.ask_for_file(FileKind::Image);
+            }
+            ReferenceRequest::Paste | ReferenceRequest::ConvertPasted => {
+                if let Some(browser) = &self.browser {
+                    browser.arm_paste();
+                    self.awaiting = Some(FileKind::Image);
+                    self.dialog = Some(Dialog::Paste);
+                }
+            }
+            // Reads no image: the window opens the workshop itself (`App::reference_request`).
+            ReferenceRequest::ConvertReference => {}
         }
     }
 

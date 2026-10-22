@@ -11,6 +11,7 @@ if ($major -lt 22) { throw "Node.js $major is installed, the browser bench needs
 # program cargo built for the tests of this folder (verify.ps1 runs them just before).
 $cli = Join-Path $PSScriptRoot '../target/debug/asciitect-cli.exe'
 if (-not (Test-Path -LiteralPath $cli)) { throw 'No asciitect-cli.exe: run cargo build -p asciitect_cli (verify.ps1 builds it with the tests).' }
-node (Join-Path $PSScriptRoot 'web-bench/bench.mjs') $site $cli
+# Anything after the script's name goes to the bench: `--only <part of a scenario name>` runs one scenario.
+node (Join-Path $PSScriptRoot 'web-bench/bench.mjs') $site $cli @args
 if ($LASTEXITCODE -ne 0) { throw 'The browser bench failed.' }
 Write-Output 'Browser bench: passed'

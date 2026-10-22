@@ -6,13 +6,11 @@
 
 use asciitect_core::{CellRect, Dirty, Document, Font, Grid, Outline, Session, ViewId};
 use asciitect_render::{Image, render_reduced};
-use eframe::egui::{
-    Color32, Context, Mesh, Painter, Rect, Shape, TextureHandle, TextureOptions, pos2, vec2,
-};
+use eframe::egui::{Color32, Context, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
 
-use super::{checker_texture, checker_uv};
 use crate::frame::{Display, color_image};
-use crate::{theme, view};
+use crate::reference::Ground;
+use crate::view;
 
 /// The floating selection's own account of the session's changes. The interface numbers the
 /// views: 1 is the canvas's onion skin, 2 the animation preview.
@@ -85,7 +83,8 @@ impl Floating {
 
     /// Draws the floating selection where the canvas, drawn in `image` with the cells of
     /// `display` and the filters of `options` of its texture, has its cells. What is drawn
-    /// covers what the canvas shows under the cells that change, and only these.
+    /// covers what the canvas shows under the cells that change, and only these; `ground` shows
+    /// under those that have no background.
     pub fn paint(
         &mut self,
         painter: &Painter,
@@ -93,7 +92,7 @@ impl Floating {
         session: &Session,
         display: Display,
         options: TextureOptions,
-        transparency: bool,
+        ground: &Ground,
     ) {
         let Some(outline) = session
             .selection_outline()
@@ -135,22 +134,8 @@ impl Floating {
             view::cells_rect(image, cols, rows, x, y, cells.w, cells.h)
         };
         for piece in drawn.pieces.iter().flatten() {
-            let mut backing = if transparency {
-                Mesh::with_texture(checker_texture(painter.ctx()))
-            } else {
-                Mesh::default()
-            };
-            for run in &piece.backing {
-                let place = at(*run);
-                if transparency {
-                    backing.add_rect_with_uv(place, checker_uv(place), Color32::WHITE);
-                } else {
-                    backing.add_colored_rect(place, theme::CARD);
-                }
-            }
-            if !backing.is_empty() {
-                painter.add(Shape::mesh(backing));
-            }
+            let backing: Vec<Rect> = piece.backing.iter().map(|run| at(*run)).collect();
+            ground.paint_all(painter, &backing);
             let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             painter.image(piece.texture.id(), at(piece.cells), whole, Color32::WHITE);
         }
@@ -267,9 +252,10 @@ fn render_piece(session: &Session, cells: CellRect, display: Display) -> (Image,
 mod tests {
     use super::*;
     use crate::frame::display;
+    use crate::theme;
     use asciitect_core::{CellGeometry, CellShape, ColorId, Rgb, Tool, Turn};
     use asciitect_io::default_font;
-    use eframe::egui::{self, Pos2, epaint};
+    use eframe::egui::{self, Mesh, Pos2, Shape, epaint};
     use std::sync::Arc;
 
     /// Where the top-left corner of the drawing lies on the screen of these tests.
@@ -358,7 +344,11 @@ mod tests {
                 let size = vec2(shown.size.0 as f32, shown.size.1 as f32);
                 let image = Rect::from_min_size(ORIGIN, size);
                 let options = TextureOptions::NEAREST;
-                floating.paint(ui.painter(), image, session, shown, options, transparency);
+                let ground = Ground {
+                    transparency,
+                    reference: None,
+                };
+                floating.paint(ui.painter(), image, session, shown, options, &ground);
             });
             let frame = Frame {
                 shapes: std::mem::take(&mut output.shapes),

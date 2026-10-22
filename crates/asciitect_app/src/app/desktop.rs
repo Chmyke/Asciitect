@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 
 use super::App;
+use crate::browser::FileKind;
 use crate::dialogs::{Choosing, Destination, Dialog, Pending, Purpose};
 use crate::editor::Editor;
 use crate::exchange::{FONT_EXTENSION, GIF_EXTENSION};
 use crate::files::{self, Ask};
 use crate::recovery::Autosave;
+use crate::reference_panel::{ImportPictureJob, NO_CLIPBOARD_IMAGE, ReferenceRequest};
 
 /// The question a dialog is asked for `purpose`, with `name` proposed for a file to write.
 fn ask_for(purpose: &Purpose, name: String) -> Ask {
@@ -22,6 +24,7 @@ fn ask_for(purpose: &Purpose, name: String) -> Ask {
         Purpose::ExportText(_) => Ask::SaveText(name),
         Purpose::OpenFont => Ask::OpenFont,
         Purpose::SaveFont => Ask::SaveFont(name),
+        Purpose::OpenImage { .. } => Ask::OpenImage,
     }
 }
 
@@ -29,7 +32,7 @@ fn ask_for(purpose: &Purpose, name: String) -> Ask {
 /// `None` for the purposes that open a file.
 fn extension_of(purpose: &Purpose) -> Option<&'static str> {
     match purpose {
-        Purpose::OpenProject | Purpose::OpenFont => None,
+        Purpose::OpenProject | Purpose::OpenFont | Purpose::OpenImage { .. } => None,
         Purpose::SaveProject { .. } => Some(files::PROJECT_EXTENSION),
         Purpose::ExportPng { .. } => Some(files::PNG_EXTENSION),
         Purpose::ExportGif(_) => Some(GIF_EXTENSION),
@@ -128,6 +131,7 @@ impl App {
                 }
             }
             Purpose::SaveFont => self.write_font(path),
+            Purpose::OpenImage { converts } => self.read_image(&path, converts),
         }
     }
 
@@ -145,6 +149,55 @@ impl App {
                 .fonts
                 .error(format!("{}: {error}", path.display()));
         }
+    }
+
+    /// Asks for the image the person chooses, or reads the clipboard's, into the reference or for
+    /// the conversion workshop; or says why it cannot.
+    pub(super) fn reference_request_with_picker(&mut self, request: ReferenceRequest) {
+        let converts = request.converts();
+        match request {
+            ReferenceRequest::Import | ReferenceRequest::ConvertImage => {
+                self.choose(Purpose::OpenImage { converts });
+            }
+            ReferenceRequest::Paste | ReferenceRequest::ConvertPasted => {
+                match self.picker.clipboard_image() {
+                    Some(image) => {
+                        let job = ImportPictureJob::pixels(image.width, image.height, image.rgba);
+                        self.start_picture_import(job, converts, None);
+                    }
+                    None => self.notify(NO_CLIPBOARD_IMAGE.to_owned()),
+                }
+            }
+            // Reads no image: the window opens the workshop itself (`App::reference_request`).
+            ReferenceRequest::ConvertReference => {}
+        }
+    }
+
+    /// Reads the image file at `path` into the reference, or for the conversion workshop when
+    /// `converts`; or says why it cannot. The image's path is not kept.
+    fn read_image(&mut self, path: &Path, converts: bool) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let kind = FileKind::Image;
+        match crate::fonts::read_up_to(path, kind.limit(&name)) {
+            Ok(Some(bytes)) => {
+                let job = ImportPictureJob::file(bytes.into());
+                self.start_picture_import(job, converts, Some(path.display().to_string()));
+            }
+            Ok(None) => self.fail(format!("{}: {}", path.display(), kind.too_large(&name))),
+            Err(error) => self.fail(format!("{}: {error}", path.display())),
+        }
+    }
+
+    /// Starts reading `job`, for the conversion workshop when `converts`. `named` is the file the
+    /// image comes from; a pasted image has none.
+    fn start_picture_import(
+        &mut self,
+        job: ImportPictureJob,
+        converts: bool,
+        named: Option<String>,
+    ) {
+        let job = if converts { job.for_conversion() } else { job };
+        self.start_import(job, named);
     }
 
     /// Opens the project at `path` in this window, asking first about unsaved changes. It is the

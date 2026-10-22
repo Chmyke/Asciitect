@@ -14,10 +14,10 @@ use crate::{Job, Progress, Step};
 
 /// Bytes of the file a step reads, about. Measured on the desktop (release), a project is read
 /// at about 55 MB/s: a step takes about 9 ms there.
-const STEP_BYTES: usize = 512 * 1024;
+pub(crate) const STEP_BYTES: usize = 512 * 1024;
 
 /// Two work units per byte read: a million units take about 9 ms, as for the other jobs.
-const UNITS_PER_BYTE: u64 = 2;
+pub(crate) const UNITS_PER_BYTE: u64 = 2;
 
 /// The text of a file, its lines, and where the reading stands.
 struct Text {
@@ -84,10 +84,21 @@ impl Job for ProjectJob {
     type Output = Document;
     type Error = FormatError;
 
-    /// About `STEP_BYTES` of the file. An error ends the job: `read_project` gives the same.
+    /// About `STEP_BYTES` of the file, or a few rows of the reference picture, which cost what
+    /// they weigh. An error ends the job: `read_project` gives the same.
     fn step(&mut self) -> Result<Step<Document>, FormatError> {
         let read = &mut self.read;
-        self.text.step(|lines, until| read.read(lines, until))
+        let step = self.text.step(|lines, until| read.read(lines, until))?;
+        let work = self.read.work();
+        Ok(match step {
+            Step::Pending { cost } => Step::Pending {
+                cost: cost.saturating_add(work),
+            },
+            Step::Done { cost, output } => Step::Done {
+                cost: cost.saturating_add(work),
+                output,
+            },
+        })
     }
 
     fn progress(&self) -> Progress {
@@ -150,8 +161,11 @@ impl Job for FontFileJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{advance, read_font_file, read_project, write_font_file, write_project};
-    use asciitect_core::{Cell, CellShape, ColorId, Ink, Session};
+    use crate::picture::{PNG_ROWS_PER_STEP, copying_units, decoding_units, noisy_rgba};
+    use crate::{
+        advance, picture_from_rgba, read_font_file, read_project, write_font_file, write_project,
+    };
+    use asciitect_core::{Cell, CellShape, ColorId, Ink, Placement, Reference, Session};
 
     /// A project of about 3 MB: several steps.
     fn big() -> Document {
@@ -248,6 +262,182 @@ mod tests {
         assert_eq!(stepped.cell_shape(), CellShape::Square);
         assert_eq!(stepped, read_project(&text).unwrap());
         assert_eq!(stepped, doc);
+    }
+
+    /// A drawing with a reference picture of `width` by `height` noisy pixels, hidden, at the
+    /// edge of what a placement allows.
+    fn referenced(width: u32, height: u32) -> Document {
+        let picture = picture_from_rgba(width, height, noisy_rgba(width, height, 11)).unwrap();
+        let reference = Reference {
+            picture,
+            placement: Placement {
+                x: -1_048_576,
+                y: 7,
+                width: 65_536,
+                opacity: 35,
+                visible: false,
+            },
+        };
+        let mut doc = Document::new(6, 3, crate::default_font()).unwrap();
+        let hash = doc.font.by_char('#').unwrap();
+        let ink = Some(Ink {
+            glyph: hash,
+            fg: ColorId(1),
+        });
+        doc.cel_mut(0, 0).unwrap().set(2, 1, Cell { ink, bg: None });
+        doc.with_reference(Some(reference)).unwrap()
+    }
+
+    #[test]
+    fn a_drawing_with_a_reference_read_step_by_step_is_the_same_drawing() {
+        // Cut after every byte of the file in turn: the placement, the base64 lines and the
+        // rows of the picture must each survive every pause.
+        let doc = referenced(40, 30);
+        let text = write_project(&doc);
+        assert!(text.contains("\nreference -1048576 7 65536 35 hidden\npng "));
+
+        let index = LineIndex::new(&text);
+        let mut lines = Lines::at(&text, &index, 0);
+        let mut read = ProjectRead::default();
+        let mut pauses = 0;
+        let stepped = loop {
+            pauses += 1;
+            assert!(pauses <= text.len() + 1, "the reading never ends");
+            if let Some(doc) = read.read(&mut lines, pauses).unwrap() {
+                break doc;
+            }
+        };
+        assert!(pauses > text.len() / 2, "{pauses} pauses");
+        assert_eq!(stepped, read_project(&text).unwrap());
+        assert_eq!(stepped, doc);
+    }
+
+    #[test]
+    fn a_large_reference_is_read_in_steps_that_each_fit_a_budget() {
+        // Noise does not compress: the PNG is about 4 MiB, the text about 5.6 MB, and 1024
+        // rows of 4 KiB to decode.
+        let doc = referenced(1024, 1024);
+        let text: Arc<str> = Arc::from(write_project(&doc));
+        let png_bytes = doc.reference().unwrap().picture.png().len();
+        let text_steps = text.len().div_ceil(STEP_BYTES);
+        let decode_steps = 1024usize.div_ceil(PNG_ROWS_PER_STEP as usize);
+        assert!(text_steps > 8, "{text_steps} steps of text");
+        assert!(png_bytes > 3 << 20, "{png_bytes} bytes of PNG");
+
+        // A step reads a slice of text up to its end of line, or decodes rows, never both: the
+        // most it costs is a step of text and the longest line of the file.
+        let longest_line = text.lines().map(str::len).max().unwrap() as u64;
+        let most = (STEP_BYTES as u64 + longest_line) * UNITS_PER_BYTE;
+        let mut job = ProjectJob::new(text.clone());
+        let mut steps = 0;
+        let read = loop {
+            steps += 1;
+            match advance(&mut job, 0).unwrap() {
+                Step::Pending { cost } => assert!(cost <= most, "step {steps} cost {cost}"),
+                Step::Done { cost, output } => {
+                    assert!(cost <= most, "last step cost {cost}");
+                    break output;
+                }
+            }
+        };
+        // The text takes about `text_steps`; the 1024 rows take `decode_steps` more, and the
+        // picture one step of its own.
+        let expected = text_steps + decode_steps + 1;
+        assert!(
+            (expected..=expected + 2).contains(&steps),
+            "{steps} steps, expected about {expected}"
+        );
+        assert_eq!(job.progress().done, job.progress().total);
+        assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn a_step_that_decodes_rows_costs_what_it_decodes() {
+        // After the text, each step is rows of pixels and costs what they weigh, so that a call
+        // with a budget runs several of them and stops once the budget is spent.
+        let doc = referenced(256, 256);
+        let text: Arc<str> = Arc::from(write_project(&doc));
+        let mut job = ProjectJob::new(text.clone());
+        let mut costs = Vec::new();
+        loop {
+            match job.step().unwrap() {
+                Step::Pending { cost } => costs.push(cost),
+                Step::Done { cost, .. } => {
+                    costs.push(cost);
+                    break;
+                }
+            }
+        }
+        let rows_cost = decoding_units(u64::from(PNG_ROWS_PER_STEP) * 256 * 4);
+        let decode_steps = 256usize.div_ceil(PNG_ROWS_PER_STEP as usize);
+        let (last, decoding) = costs.split_last().unwrap();
+        let decoding = &decoding[decoding.len() - decode_steps..];
+        assert!(
+            decoding
+                .iter()
+                .all(|&cost| cost > rows_cost && cost <= rows_cost + 1),
+            "{decoding:?}"
+        );
+        // The step that gives the picture moves its pixels, and decodes nothing.
+        let moved = copying_units(256 * 256 * 4);
+        assert!((moved..=moved + 1).contains(last), "{last} for {moved}");
+
+        let mut job = ProjectJob::new(text);
+        let mut calls = 0;
+        while let Step::Pending { .. } =
+            advance(&mut job, STEP_BYTES as u64 * UNITS_PER_BYTE).unwrap()
+        {
+            calls += 1;
+        }
+        assert!(
+            calls + 1 < costs.len(),
+            "{calls} calls for {} steps",
+            costs.len()
+        );
+    }
+
+    #[test]
+    fn a_broken_reference_fails_at_the_same_line_whatever_the_pace() {
+        let text = write_project(&referenced(40, 30));
+        let png_line = text
+            .lines()
+            .position(|line| line.starts_with("png "))
+            .unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        let base64_line = png_line + 1;
+        // A character that is not base64, in the middle of the picture, then a picture cut
+        // short, then a picture that is no RGBA PNG.
+        let mut bad_character = lines.clone();
+        bad_character[base64_line].replace_range(500..501, "!");
+        let cut = &lines[base64_line][..300];
+        let mut cut_short = lines.clone();
+        cut_short[base64_line] = cut.to_owned();
+        let gray = {
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+            encoder.set_color(png::ColorType::Grayscale);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[0, 1, 2, 3]).unwrap();
+            writer.finish().unwrap();
+            bytes
+        };
+        lines.truncate(png_line);
+        lines.push(format!("png {}", gray.len()));
+        lines.push(format!("  {}", crate::base64::encode(&gray)));
+        for broken in [bad_character, cut_short, lines] {
+            let broken = format!("{}\n", broken.join("\n"));
+            let expected = read_project(&broken).unwrap_err();
+            let (error, calls) = run(ProjectJob::new(Arc::from(broken.as_str())), 0);
+            assert_eq!(error.unwrap_err(), expected);
+            assert!(calls >= 1);
+        }
+    }
+
+    #[test]
+    fn a_project_job_can_move_to_another_thread() {
+        fn is_send<T: Send>() {}
+        is_send::<ProjectJob>();
     }
 
     #[test]

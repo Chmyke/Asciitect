@@ -23,23 +23,20 @@ impl Session {
     }
 
     /// Resizes the canvas of every layer and frame as one undo step. `anchor` says which
-    /// part of the drawing stays put. Returns whether content was cut off. Refused, changing
-    /// nothing but `refused()`, when the drawing would pass the cell budget. Each mirror axis
-    /// that is on goes back to the middle of the new canvas, in the same step.
+    /// part of the drawing stays put; the reference moves with the cells. Returns whether
+    /// content was cut off. Refused, changing nothing but `refused()`, when the drawing would pass
+    /// the cell budget. Each mirror axis that is on goes back to the middle of the new canvas, in
+    /// the same step.
     pub fn resize_canvas(
         &mut self,
         cols: u32,
         rows: u32,
         anchor: Anchor,
     ) -> Result<bool, DocError> {
-        let Some((op, cropped)) = self.prepare_resize(cols, rows, anchor)? else {
+        let Some((ops, cropped)) = self.prepare_resize(cols, rows, anchor)? else {
             return Ok(false);
         };
-        if self.doc.mirror().is_on() {
-            self.one_step(|session| session.record_resize(op, cols, rows));
-        } else {
-            self.commit(op);
-        }
+        self.one_step(|session| session.record_resize(ops, cols, rows));
         Ok(cropped)
     }
 
@@ -72,44 +69,46 @@ impl Session {
         self.finish_palette_edit();
         let cropped = resize.as_ref().is_some_and(|&(_, cropped)| cropped);
         self.one_step(|session| {
-            if let Some((op, _)) = resize {
-                session.record_resize(op, cols, rows);
+            if let Some((ops, _)) = resize {
+                session.record_resize(ops, cols, rows);
             }
             session.set_cell_shape(shape);
         });
         Ok(cropped)
     }
 
-    /// Inside an undo step: writes the resize `op`, and puts each mirror axis that is on back in
+    /// Inside an undo step: writes the resize `ops`, and puts each mirror axis that is on back in
     /// the middle of the new canvas.
     ///
     /// WHY: the axes are turned off first. `Op::SetMirror` is refused when an axis lies outside
     /// the canvas it meets, and undo replays the steps backwards, so the old axes must be put back
     /// on the old canvas and the new ones taken off the new canvas, never the other way round.
-    fn record_resize(&mut self, op: Op, cols: u32, rows: u32) {
+    fn record_resize(&mut self, ops: Vec<Op>, cols: u32, rows: u32) {
         let mirror = self.doc.mirror();
-        if !mirror.is_on() {
-            self.commit(op);
-            return;
+        if mirror.is_on() {
+            self.commit(Op::SetMirror {
+                mirror: Mirror::OFF,
+            });
         }
-        self.commit(Op::SetMirror {
-            mirror: Mirror::OFF,
-        });
-        self.commit(op);
-        self.commit(Op::SetMirror {
-            mirror: mirror.centered(cols, rows),
-        });
+        for op in ops {
+            self.commit(op);
+        }
+        if mirror.is_on() {
+            self.commit(Op::SetMirror {
+                mirror: mirror.centered(cols, rows),
+            });
+        }
     }
 
-    /// Checks the size, then ends what belongs to the old canvas and builds the edit that
-    /// resizes it, with whether it cuts content off. `None` when the size does not change, and
-    /// then nothing is touched.
+    /// Checks the size, then ends what belongs to the old canvas and builds the edits that
+    /// resize it (the cells, then the reference moved with them), with whether they cut content
+    /// off. `None` when the size does not change, and then nothing is touched.
     fn prepare_resize(
         &mut self,
         cols: u32,
         rows: u32,
         anchor: Anchor,
-    ) -> Result<Option<(Op, bool)>, DocError> {
+    ) -> Result<Option<(Vec<Op>, bool)>, DocError> {
         let valid = 1..=MAX_CANVAS;
         if !valid.contains(&cols) || !valid.contains(&rows) {
             return Err(DocError::BadCanvasSize);
@@ -125,9 +124,12 @@ impl Session {
         if self.drag().is_some() {
             self.end_gesture();
         }
+        // So does a drag of the reference: it goes on from where the reference lay.
+        self.end_reference_gesture();
         self.text_cursor = None;
         self.selection = None;
         let (dx, dy) = anchor.offsets(old, (cols, rows));
+        let reference = self.reference_moved_with_cells(dx, dy);
         let filled = |cels: &[Grid]| -> usize {
             cels.iter()
                 .flat_map(|grid| grid.cells())
@@ -142,7 +144,9 @@ impl Session {
             .map(|grid| grid.resized(cols, rows, dx, dy))
             .collect();
         let cropped = filled(&cels) < before;
-        Ok(Some((Op::ReplaceCanvas { cols, rows, cels }, cropped)))
+        let mut ops = vec![Op::ReplaceCanvas { cols, rows, cels }];
+        ops.extend(reference.map(|placement| Op::PlaceReference { placement }));
+        Ok(Some((ops, cropped)))
     }
 
     /// After an undo or a redo: a selection and a text cursor do not survive a size change.

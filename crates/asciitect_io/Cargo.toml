@@ -11,6 +11,8 @@ asciitect_core = { path = "../asciitect_core" }
 asciitect_render = { path = "../asciitect_render" }
 ab_glyph_rasterizer = "0.1.10"
 png = "0.18.1"
+# Reads the JPEG files of the reference image; its `zune_core` types are re-exported.
+zune-jpeg = "0.5.15"
 gif = { version = "=0.14.2", default-features = false, features = ["std", "raii_no_panic"] }
 # Exact: import_font/components.rs prices the composite-glyph walk of this very version.
 # Only `std`: the import never selects a variation, so a variable font gives its default

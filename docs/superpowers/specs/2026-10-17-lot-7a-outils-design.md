@@ -1213,6 +1213,9 @@ R0979, R0951 pour la symétrie) et qu'aucun éditeur ASCII étudié n'offre ense
   morceau refuse proprement un dessin symétrique (« needs a newer version of Asciitect
   (format 3) ») et lit tous les autres.
 - La lecture de l'en-tête passe à un maximum de 3 pour un dessin ; `.asciifont` reste au format 1.
+  [fusion de la conversion d'image, 2026-10-22] Le format 4 est venu ensuite : le format 3 suivi,
+  après les cels, de l'image de référence. La lecture va jusqu'à 4, et c'est le format 5 qui
+  demande une version plus récente.
 - La copie de secours, l'enregistrement en ligne et le CLI passent par la même écriture ; le
   rendu du CLI ignore la symétrie.
 

@@ -34,7 +34,9 @@ pub enum Action {
     Picker,
     Select,
     Text,
+    ReferenceTool,
     SwapColors,
+    ToggleReference,
     FlipHorizontal,
     FlipVertical,
     RotateRight,
@@ -75,7 +77,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 31] = [
+    pub const ALL: [Action; 33] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -101,7 +103,9 @@ impl Action {
         Self::Picker,
         Self::Select,
         Self::Text,
+        Self::ReferenceTool,
         Self::SwapColors,
+        Self::ToggleReference,
         Self::FlipHorizontal,
         Self::FlipVertical,
         Self::RotateRight,
@@ -137,7 +141,9 @@ impl Action {
             Self::Picker => "Color picker",
             Self::Select => "Select",
             Self::Text => "Text",
+            Self::ReferenceTool => "Reference tool",
             Self::SwapColors => "Swap colors",
+            Self::ToggleReference => "Show or hide the reference",
             Self::FlipHorizontal => "Flip horizontally",
             Self::FlipVertical => "Flip vertically",
             Self::RotateRight => "Rotate right",
@@ -183,7 +189,9 @@ impl Action {
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
             Self::Text => plain(Key::T),
+            Self::ReferenceTool => plain(Key::P),
             Self::SwapColors => plain(Key::X),
+            Self::ToggleReference => plain(Key::H),
             Self::FlipHorizontal => shift(Key::H),
             Self::FlipVertical => shift(Key::V),
             Self::RotateRight => shift(Key::R),
@@ -203,6 +211,7 @@ impl Action {
             Self::Picker => Some(Tool::Picker),
             Self::Select => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
+            Self::ReferenceTool => Some(Tool::Reference),
             _ => None,
         }
     }
@@ -456,6 +465,7 @@ mod tests {
             Tool::Picker,
             Tool::Select,
             Tool::Text,
+            Tool::Reference,
         ] {
             assert!(tools.contains(&tool), "{tool:?}");
         }
@@ -640,7 +650,11 @@ mod tests {
         // Shift+L turns, L alone is the Line tool, and R alone is nothing.
         assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
         assert_eq!(resolve(Key::R, Modifiers::NONE), None);
-        assert_eq!(resolve(Key::H, Modifiers::NONE), None);
+        // H alone shows or hides the reference.
+        assert_eq!(
+            resolve(Key::H, Modifiers::NONE),
+            Some(Action::ToggleReference)
+        );
         assert_eq!(resolve(Key::H, Modifiers::COMMAND | Modifiers::SHIFT), None);
         assert_eq!(Action::FlipHorizontal.tip(), "Flip horizontally · Shift+H");
         assert_eq!(Action::FlipVertical.tip(), "Flip vertically · Shift+V");
@@ -662,7 +676,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 31);
+        assert_eq!(Action::ALL.len(), 33);
     }
 
     #[test]

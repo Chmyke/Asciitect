@@ -11,6 +11,7 @@ name = "asciitect-cli"
 path = "src/main.rs"
 
 [dependencies]
+asciitect_convert = { path = "../asciitect_convert" }
 asciitect_core = { path = "../asciitect_core" }
 asciitect_io = { path = "../asciitect_io" }
 

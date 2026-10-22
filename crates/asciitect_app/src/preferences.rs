@@ -1,5 +1,6 @@
 //! What the editor remembers from one launch to the next: the window, the display toggles,
-//! the folder of the file dialogs and the export settings. Never anything of a document.
+//! the folder of the file dialogs, the export settings and those of the conversion workshop
+//! (`convert-*`, written by `workshop::Remembered`). Never anything of a document.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -11,6 +12,7 @@ use asciitect_core::Tool;
 use crate::animation::OnionSpan;
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
+use crate::workshop::Remembered;
 
 /// Seconds without a change before the settings are stored: a window being dragged is not
 /// stored sixty times a second.
@@ -48,13 +50,15 @@ pub struct Preferences {
     /// The right panel shows Animation rather than Typographer.
     pub animation_tab: bool,
     pub timeline_height: f32,
-    /// The tool of the right mouse button: never Select or Text.
+    /// The tool of the right mouse button: never Select, Text or Reference.
     pub right_tool: Tool,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
     pub export_scale: u32,
     pub export_loop: bool,
+    /// Where the conversion workshop opens: its last settings, locks, seed and glyph choices.
+    pub convert: Remembered,
 }
 
 impl Default for Preferences {
@@ -75,6 +79,7 @@ impl Default for Preferences {
             export_format: export.format,
             export_scale: export.scale,
             export_loop: export.looping,
+            convert: Remembered::default(),
         }
     }
 }
@@ -111,6 +116,7 @@ impl Preferences {
         ));
         out.push_str(&format!("export-scale {}\n", self.export_scale));
         out.push_str(&format!("export-loop {}\n", flag(self.export_loop)));
+        self.convert.write(&mut out);
         out
     }
 
@@ -154,6 +160,7 @@ impl Preferences {
                         .filter(|scale| (1..=asciitect_render::MAX_SCALE).contains(scale)),
                 ),
                 "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),
+                key if key.starts_with("convert-") => prefs.convert.read(key, value),
                 _ => {}
             }
         }
@@ -250,11 +257,12 @@ fn pair(value: &str) -> Option<[f32; 2]> {
     Some([number(a)?, number(b)?])
 }
 
-/// The file name of a right-click tool. Select and Text cannot be one and are never stored.
+/// The file name of a right-click tool. Select, Text and Reference cannot be one and are never
+/// stored.
 fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Pencil => "pencil",
-        Tool::Eraser | Tool::Select | Tool::Text => "eraser",
+        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference => "eraser",
         Tool::Line => "line",
         Tool::Rect => "rect",
         Tool::Ellipse => "ellipse",
@@ -263,7 +271,8 @@ fn tool_name(tool: Tool) -> &'static str {
     }
 }
 
-/// The right-click tool a file name designates; anything else, Select and Text included, none.
+/// The right-click tool a file name designates; anything else, Select, Text and Reference
+/// included, none.
 fn tool_of(value: &str) -> Option<Tool> {
     match value {
         "pencil" => Some(Tool::Pencil),
@@ -422,6 +431,8 @@ fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use asciitect_convert::{ColourSource, Locks, Method, Settings};
+
     use super::*;
 
     fn remembered() -> Preferences {
@@ -444,6 +455,31 @@ mod tests {
             export_format: ExportFormat::Gif,
             export_scale: 2,
             export_loop: false,
+            convert: Remembered {
+                settings: Settings {
+                    method: Method::Density,
+                    brightness: -20,
+                    contrast: 35,
+                    gamma: 14,
+                    sharpen: 60,
+                    texture: 80,
+                    colours: ColourSource::Drawing,
+                    dither: 45,
+                    variants: 12,
+                    edge_threshold: 25,
+                    seed: 4_000_000_000,
+                },
+                locks: Locks {
+                    method: true,
+                    image: false,
+                    colours: true,
+                    dither: false,
+                },
+                count: 24,
+                banned: vec!['A', ' '],
+                favourite: vec!['█'],
+                ramp: Some(vec![' ', '.', ':', '#']),
+            },
         }
     }
 
@@ -463,7 +499,26 @@ mod tests {
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
-        export-loop 0\n";
+        export-loop 0\n\
+        convert-method density\n\
+        convert-edge-threshold 25\n\
+        convert-brightness -20\n\
+        convert-contrast 35\n\
+        convert-gamma 14\n\
+        convert-sharpen 60\n\
+        convert-texture 80\n\
+        convert-colours drawing\n\
+        convert-count 24\n\
+        convert-dither 45\n\
+        convert-variants 12\n\
+        convert-seed 4000000000\n\
+        convert-lock-method 1\n\
+        convert-lock-image 0\n\
+        convert-lock-colours 1\n\
+        convert-lock-dither 0\n\
+        convert-banned 41 20\n\
+        convert-favourite 2588\n\
+        convert-ramp 20 2e 3a 23\n";
 
     #[test]
     fn an_onion_span_out_of_bounds_or_missing_gives_one_and_one() {
@@ -525,12 +580,67 @@ mod tests {
             timeline-height NaN\n\
             right-tool select\n\
             right-tool text\n\
+            right-tool reference\n\
             right-tool brush\n\
             export-format bmp\n\
             window-size 10 abc\n\
             window-position 5 5\n\
-            last-dir \n";
+            last-dir \n\
+            convert-method blobs\n\
+            convert-edge-threshold 101\n\
+            convert-brightness -101\n\
+            convert-contrast 7.5\n\
+            convert-gamma 1\n\
+            convert-gamma 51\n\
+            convert-sharpen -1\n\
+            convert-texture\n\
+            convert-colours rainbow\n\
+            convert-count 1\n\
+            convert-count 65\n\
+            convert-dither 300\n\
+            convert-variants x\n\
+            convert-seed -1\n\
+            convert-seed 4294967296\n\
+            convert-lock-method yes\n\
+            convert-lock-image 2\n\
+            convert-banned 41 zz\n\
+            convert-favourite d800\n\
+            convert-ramp 110000\n\
+            convert-rules 1 2\n";
         assert_eq!(Preferences::from_text(text), Preferences::default());
+    }
+
+    #[test]
+    fn the_conversion_settings_come_back_whatever_the_order_of_their_lines() {
+        // The count before or after the source of the colours: From image takes it either way.
+        for text in [
+            "asciitect-preferences 1\nconvert-colours image\nconvert-count 40\n",
+            "asciitect-preferences 1\nconvert-count 40\nconvert-colours image\n",
+        ] {
+            let convert = Preferences::from_text(text).convert;
+            assert_eq!(convert.settings.colours, ColourSource::FromImage(40));
+            assert_eq!(convert.count, 40);
+        }
+        // Each line on its own: a wrong one keeps its default, the others are read.
+        let text =
+            "asciitect-preferences 1\nconvert-seed 12\nconvert-dither 900\nconvert-variants 7\n";
+        let convert = Preferences::from_text(text).convert;
+        assert_eq!(convert.settings.seed, 12);
+        assert_eq!(convert.settings.dither, Settings::default().dither);
+        assert_eq!(convert.settings.variants, 7);
+    }
+
+    #[test]
+    fn the_conversion_defaults_are_those_of_the_command_line() {
+        let convert = Preferences::default().convert;
+        assert_eq!(convert.settings, Settings::default());
+        assert_eq!(convert.locks, Locks::default());
+        assert!(convert.banned.is_empty() && convert.favourite.is_empty());
+        assert_eq!(convert.ramp, None);
+        assert_eq!(
+            Preferences::from_text(&Preferences::default().to_text()).convert,
+            convert
+        );
     }
 
     #[test]
@@ -828,7 +938,23 @@ mod tests {
              right-tool eraser\n\
              export-format png\n\
              export-scale 4\n\
-             export-loop 1\n",
+             export-loop 1\n\
+             convert-method shape\n\
+             convert-edge-threshold 30\n\
+             convert-brightness 0\n\
+             convert-contrast 0\n\
+             convert-gamma 10\n\
+             convert-sharpen 0\n\
+             convert-texture 50\n\
+             convert-colours image\n\
+             convert-count 16\n\
+             convert-dither 0\n\
+             convert-variants 0\n\
+             convert-seed 0\n\
+             convert-lock-method 0\n\
+             convert-lock-image 0\n\
+             convert-lock-colours 0\n\
+             convert-lock-dither 0\n",
             "the file text of the defaults has not moved"
         );
     }

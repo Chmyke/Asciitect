@@ -84,7 +84,7 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     // canvas, or a taller one, would eat into it.
     assert!(canvas.height() >= 95.0, "{}", canvas.height());
     let last_tool = window
-        .get_by_role_and_label(Role::Button, Action::Text.label())
+        .get_by_role_and_label(Role::Button, TOOLS[TOOLS.len() - 1].label())
         .rect();
     assert!(
         last_tool.bottom() <= MIN_WINDOW[1],

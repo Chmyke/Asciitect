@@ -62,6 +62,16 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       « hors v1 » de la spec (`docs/superpowers/specs/2026-10-02-asciitect-design.md:56`).
       C'est un gros lot, à cadrer à part. Il découpe l'image selon le pas du dessin, natif ou
       carré.
+      **Fait le 2026-10-22, fusionné dans `main` le même jour** : image de référence, moteur,
+      atelier (fichier, image collée, GIF animé). Dans Edge, la page convertit la référence octet
+      pour octet comme `asciitect-cli`. Une référence s'enregistre en **format 4** (le format 3
+      est celui des axes de symétrie). Compte rendu, fusion comprise : « État » de
+      `docs/superpowers/plans/2026-10-17-conversion-3-atelier.md`. Pas encore dans le journal des
+      versions : partira avec la version d'après la 0.1.2, avec le morceau 4 du lot 7a. Reste à
+      voir à l'œil sur le PC (liste en fin d'« État ») : les deux colonnes à sa taille de fenêtre
+      et en étroit (la colonne de gauche défile maintenant, sa barre à côté des cadenas), cadenas
+      et planche des glyphes, les huit vignettes sur une photo douce, un GIF de 100 images et
+      plus, Hold to compare, les trois entrées Convert (bureau et Edge), un nom de fichier long.
    c. **Conversion vidéo en animation ASCII, dans la première version** (décisions de Mickaël,
       2026-10-17, questions à choix). C'est une extension de 8b, à cadrer une fois la conversion
       d'image posée, dans un lot qui la suit. Chaque image de la source passe par le même

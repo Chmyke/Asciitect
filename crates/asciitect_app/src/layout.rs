@@ -58,8 +58,10 @@ pub struct Panels {
     pub colors: ColorPanel,
     pub glyph_sheet: GlyphSheet,
     pub resize: ResizePanel,
+    pub reference: crate::reference_panel::ReferencePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
+    pub workshop: crate::workshop::Workshop,
     pub timeline_height: TimelineHeight,
 }
 
@@ -177,10 +179,19 @@ pub fn show(
 ) -> Option<Action> {
     let mut asked = None;
     panels.animation.tick(ui.ctx(), editor);
-    // A click that closes the size panel is the panel's: the canvas under it ignores it.
-    let canvas_editable = !panels.resize.open && !panels.animation.playback.is_playing();
+    // A click that closes the size or the reference panel is the panel's: the canvas under it
+    // ignores it.
+    let canvas_editable = !panels.resize.open
+        && !panels.reference.open
+        && !panels.workshop.is_open
+        && !panels.animation.playback.is_playing();
     egui::Panel::top("top_bar").show(ui, |ui| {
-        asked = asked.or(bars::top(ui, editor, &mut panels.resize));
+        asked = asked.or(bars::top(
+            ui,
+            editor,
+            &mut panels.resize,
+            &mut panels.reference,
+        ));
     });
     egui::Panel::bottom("status_bar").show(ui, |ui| {
         let editing = colors::edit_status(&mut panels.colors, &editor.session);

@@ -21,7 +21,7 @@ pub mod fake_browser;
 pub type Window = Harness<'static, App>;
 
 /// The tools in the order of the tool column.
-pub const TOOLS: [Action; 9] = [
+pub const TOOLS: [Action; 10] = [
     Action::Pencil,
     Action::Eraser,
     Action::Line,
@@ -31,6 +31,7 @@ pub const TOOLS: [Action; 9] = [
     Action::Picker,
     Action::Select,
     Action::Text,
+    Action::ReferenceTool,
 ];
 
 /// The usual size of the window in a test.

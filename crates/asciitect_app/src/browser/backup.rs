@@ -118,6 +118,10 @@ mod tests {
             None
         }
 
+        fn arm_paste(&self) {}
+
+        fn disarm_paste(&self) {}
+
         fn download(&self, _name: &str, _bytes: &[u8]) -> Result<(), String> {
             Ok(())
         }

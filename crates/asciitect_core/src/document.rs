@@ -6,7 +6,8 @@ pub use timeline::TimelineEdit;
 use crate::cells::over_the_limit;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
-    Mirror, Palette, check_cells,
+    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Op, OpError, Palette, Placement, Reference,
+    Rgb, check_cells,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -37,6 +38,94 @@ pub struct Tag {
     pub to: usize,
 }
 
+/// The most characters the name of a converted layer keeps.
+const MAX_LAYER_NAME_CHARS: usize = 64;
+
+/// The name a converted layer named `name` takes in the drawing: its first 64 characters.
+///
+/// WHY: one cut, read by the edits that add the layer and by whatever shows its name before
+/// (the workshop's result line), so that both say the same name.
+pub fn layer_name(name: &str) -> String {
+    name.chars().take(MAX_LAYER_NAME_CHARS).collect()
+}
+
+/// The layer a conversion makes, ready to join the drawing on top of the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewLayer {
+    /// Cut to its first 64 characters when the layer joins the drawing, so that the preview and
+    /// the apply agree.
+    pub name: String,
+    /// Appended to the palette, in order.
+    pub colors: Vec<Rgb>,
+    /// One grid per frame, frames that do not exist yet included.
+    pub cels: Vec<Grid>,
+    /// Durations of the frames to add at the end, in ms.
+    pub new_frames: Vec<u32>,
+    /// The length of the palette the layer was computed against: its first color is
+    /// `ColorId(palette_len)`.
+    pub palette_len: usize,
+}
+
+impl NewLayer {
+    /// Whether the layer fits `doc` as it is, its glyphs read in `font`: the palette, canvas
+    /// and frames it was computed for, and only glyphs and colors it will have.
+    pub(crate) fn check(&self, doc: &Document, font: &Font) -> Result<(), DocError> {
+        let fits = self.palette_len == doc.palette.len()
+            && self.cels.len().checked_sub(self.new_frames.len()) == Some(doc.frames.len())
+            && self
+                .cels
+                .iter()
+                .all(|grid| (grid.cols(), grid.rows()) == (doc.cols, doc.rows));
+        if !fits {
+            return Err(DocError::Outdated);
+        }
+        let colors = self.palette_len + self.colors.len();
+        for cell in self.cels.iter().flat_map(Grid::cells) {
+            if let Some(ink) = cell.ink {
+                if !font.contains(ink.glyph) {
+                    return Err(DocError::UnknownGlyph(ink.glyph));
+                }
+                if ink.fg.0 as usize >= colors {
+                    return Err(DocError::UnknownColor(ink.fg));
+                }
+            }
+            if let Some(bg) = cell.bg
+                && bg.0 as usize >= colors
+            {
+                return Err(DocError::UnknownColor(bg));
+            }
+        }
+        Ok(())
+    }
+
+    /// The edits that add the layer to `doc`, which it fits: its colors, then the missing
+    /// frames, empty on the other layers, then the layer on top, visible and unlocked.
+    pub(crate) fn into_ops(self, doc: &Document) -> Vec<Op> {
+        let empty = || Grid::new(doc.cols, doc.rows);
+        let mut ops = vec![Op::AppendColors {
+            colors: self.colors,
+        }];
+        for (offset, &duration_ms) in self.new_frames.iter().enumerate() {
+            ops.push(Op::Timeline(TimelineEdit::Frame {
+                index: doc.frames.len() + offset,
+                value: Some(Frame { duration_ms }),
+                cels: (0..doc.layers.len()).map(|_| empty()).collect(),
+                tags: doc.tags.clone(),
+            }));
+        }
+        ops.push(Op::Timeline(TimelineEdit::Layer {
+            index: doc.layers.len(),
+            value: Some(Layer {
+                name: layer_name(&self.name),
+                visible: true,
+                locked: false,
+            }),
+            cels: self.cels,
+        }));
+        ops
+    }
+}
+
 /// Why a set of parts does not form a valid document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocError {
@@ -65,6 +154,13 @@ pub enum DocError {
     BadTag(usize),
     /// A mirror axis lies outside the canvas.
     BadMirror,
+    /// A picture has no pixel, or its pixels do not fill four bytes each.
+    BadPicture,
+    /// The reference's opacity, width or position is outside its limits.
+    BadPlacement,
+    /// A converted layer was computed for another state of the drawing: its palette length,
+    /// canvas size or frame count has changed since.
+    Outdated,
 }
 
 impl fmt::Display for DocError {
@@ -82,6 +178,18 @@ impl fmt::Display for DocError {
             Self::UnknownColor(id) => write!(f, "unknown color {}", id.0),
             Self::BadTag(index) => write!(f, "tag {index} does not fit the frames"),
             Self::BadMirror => write!(f, "a mirror axis lies outside the canvas"),
+            Self::BadPicture => {
+                write!(
+                    f,
+                    "a picture is at least 1 by 1 pixel and holds 4 bytes per pixel"
+                )
+            }
+            Self::BadPlacement => write!(
+                f,
+                "a reference needs an opacity of 0 to 100, a width of 1 to {MAX_REFERENCE_WIDTH} \
+                 pixels and a position within {MAX_REFERENCE_OFFSET} pixels of the corner"
+            ),
+            Self::Outdated => write!(f, "the drawing changed since the layer was computed"),
         }
     }
 }
@@ -131,6 +239,9 @@ pub struct Document {
     cels: Vec<Grid>,
     /// Named frame ranges; `validate` checks that they fit the frames.
     pub tags: Vec<Tag>,
+    /// The picture laid under the cells to trace over. It is no layer: nothing that is drawn,
+    /// flattened or exported reads it.
+    reference: Option<Reference>,
 }
 
 /// One cell of a frame, from what its visible layers hold there, top layer first: the first
@@ -173,6 +284,7 @@ impl Document {
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![Grid::new(cols, rows)],
             tags: Vec::new(),
+            reference: None,
         })
     }
 
@@ -211,6 +323,70 @@ impl Document {
             frames: parts.frames,
             cels: parts.cels,
             tags: parts.tags,
+            reference: None,
+        }
+    }
+
+    /// The same document holding `reference` (or none), or `DocError::BadPlacement` when its
+    /// placement is outside the limits. The one way to build a document that has a reference.
+    pub fn with_reference(mut self, reference: Option<Reference>) -> Result<Self, DocError> {
+        if reference.as_ref().is_some_and(|r| !r.placement.is_valid()) {
+            return Err(DocError::BadPlacement);
+        }
+        self.reference = reference;
+        Ok(self)
+    }
+
+    /// The drawing `Session::apply_conversion` makes of this one with `layer`, everything else
+    /// untouched: what a preview of the conversion shows. `DocError::Outdated` when the layer
+    /// was computed for another state of the drawing.
+    pub fn with_new_layer(&self, layer: &NewLayer) -> Result<Document, DocError> {
+        layer.check(self, &self.font)?;
+        let mut doc = self.clone();
+        for op in layer.clone().into_ops(self) {
+            crate::apply_owned(&mut doc, op).map_err(|error| match error {
+                OpError::UnknownGlyph(id) => DocError::UnknownGlyph(id),
+                OpError::UnknownColor(id) => DocError::UnknownColor(id),
+                _ => DocError::Outdated,
+            })?;
+        }
+        Ok(doc)
+    }
+
+    /// The drawing reduced to its frame `frame`: the cels of every layer there, and the
+    /// palette, font, cell shape, mirror axes, layers and reference as they are; no tag. A frame
+    /// past the last is empty on every layer, as the frames a converted layer adds are. Nothing
+    /// of the other frames is copied.
+    ///
+    /// WHY: what the workshop shows of a conversion is one frame of `with_new_layer`; made from
+    /// this one frame, it costs one frame, however long the animation is, and is drawn by the
+    /// same function as the whole drawing.
+    pub fn one_frame(&self, frame: usize) -> Document {
+        let layers = self.layers.len();
+        let cels = if frame < self.frames.len() {
+            self.cels[frame * layers..(frame + 1) * layers].to_vec()
+        } else {
+            (0..layers)
+                .map(|_| Grid::new(self.cols, self.rows))
+                .collect()
+        };
+        let duration_ms = self
+            .frames
+            .get(frame)
+            .or(self.frames.last())
+            .map_or(100, |frame| frame.duration_ms);
+        Document {
+            cols: self.cols,
+            rows: self.rows,
+            palette: self.palette.clone(),
+            font: self.font.clone(),
+            cell_shape: self.cell_shape,
+            mirror: self.mirror,
+            layers: self.layers.clone(),
+            frames: vec![Frame { duration_ms }],
+            cels,
+            tags: Vec::new(),
+            reference: self.reference.clone(),
         }
     }
 
@@ -227,6 +403,11 @@ impl Document {
     /// Whether the cells are as large as the glyphs or square.
     pub fn cell_shape(&self) -> CellShape {
         self.cell_shape
+    }
+
+    /// The picture laid under the cells, or `None` when there is none.
+    pub fn reference(&self) -> Option<&Reference> {
+        self.reference.as_ref()
     }
 
     /// The size of a cell in pixels and the place of the glyph in it, from the font and the
@@ -248,6 +429,20 @@ impl Document {
     /// Moves the mirror axes and returns the previous ones.
     pub(crate) fn set_mirror(&mut self, mirror: Mirror) -> Mirror {
         std::mem::replace(&mut self.mirror, mirror)
+    }
+
+    /// Swaps in another reference (or none) and returns the previous one. The caller guarantees
+    /// a valid placement.
+    pub(crate) fn set_reference(&mut self, reference: Option<Reference>) -> Option<Reference> {
+        std::mem::replace(&mut self.reference, reference)
+    }
+
+    /// The placement of the reference, writable, or `None` when there is no reference. The
+    /// caller guarantees a valid placement.
+    pub(crate) fn placement_mut(&mut self) -> Option<&mut Placement> {
+        self.reference
+            .as_mut()
+            .map(|reference| &mut reference.placement)
     }
 
     /// All layers, bottom first.
@@ -459,6 +654,13 @@ impl Document {
             if tag.from > tag.to || tag.to >= self.frames.len() {
                 return Err(DocError::BadTag(index));
             }
+        }
+        if self
+            .reference
+            .as_ref()
+            .is_some_and(|reference| !reference.placement.is_valid())
+        {
+            return Err(DocError::BadPlacement);
         }
         Ok(())
     }
@@ -865,6 +1067,35 @@ mod tests {
     }
 
     #[test]
+    fn validate_refuses_a_reference_placed_outside_its_limits() {
+        let picture = crate::Picture::new(1, 1, vec![0; 4].into(), vec![0].into()).unwrap();
+        let mut doc = Document::from_parts(parts()).unwrap();
+        assert_eq!(
+            doc.reference(),
+            None,
+            "a document from parts has no reference"
+        );
+        doc.reference = Some(Reference::fitted(picture, 16, 8));
+        assert_eq!(doc.validate(), Ok(()));
+        type Breakage = fn(&mut Placement);
+        let cases: [Breakage; 4] = [
+            |p| p.opacity = 101,
+            |p| p.width = 0,
+            |p| p.width = MAX_REFERENCE_WIDTH + 1,
+            |p| p.y = MAX_REFERENCE_OFFSET + 1,
+        ];
+        for (index, break_it) in cases.into_iter().enumerate() {
+            let mut broken = doc.clone();
+            break_it(broken.placement_mut().unwrap());
+            assert_eq!(
+                broken.validate(),
+                Err(DocError::BadPlacement),
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
     fn document_errors_explain_themselves() {
         let cases = [
             (
@@ -879,6 +1110,10 @@ mod tests {
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),
             (DocError::BadTag(2), "tag 2 does not fit the frames"),
             (DocError::BadMirror, "a mirror axis lies outside the canvas"),
+            (
+                DocError::Outdated,
+                "the drawing changed since the layer was computed",
+            ),
             (
                 DocError::TooManyCells {
                     cells: 52_428_800,
