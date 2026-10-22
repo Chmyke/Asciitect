@@ -63,7 +63,7 @@ fn a_project_handed_over_at_launch_is_shown() {
         "dessin été",
         "nothing is marked as changed"
     );
-    assert_eq!(app.window_title(), "dessin été — Asciitect");
+    assert_eq!(app.window_title(), "dessin été - Asciitect");
 }
 
 #[test]

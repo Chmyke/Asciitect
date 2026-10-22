@@ -62,7 +62,7 @@ pub const EDIT_DONE: &str = "Done";
 pub const EDIT_CANCEL: &str = "Cancel";
 
 /// Tells, in the status bar, that a swatch is being edited and what that does to the drawing.
-pub const EDIT_BANNER: &str = "Editing swatch — every cell using it changes";
+pub const EDIT_BANNER: &str = "Editing swatch: every cell using it changes";
 
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]

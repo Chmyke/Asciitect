@@ -284,7 +284,7 @@ impl App {
     /// Keeps the window title current and asks before closing with unsaved changes, in place of
     /// any dialog that is open.
     fn window(&mut self, ctx: &egui::Context) {
-        let title = format!("{} — Asciitect", self.editor.title());
+        let title = format!("{} - Asciitect", self.editor.title());
         if title != self.window_title {
             // The browser build sets the tab title itself: eframe's web backend only warns here.
             #[cfg(not(target_arch = "wasm32"))]

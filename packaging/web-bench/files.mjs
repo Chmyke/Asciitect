@@ -483,7 +483,7 @@ export async function fileScenarios(kit) {
   const silent = (b) => check('the console is silent: no error, no warning', noisy(b).length === 0, JSON.stringify(noisy(b)));
   const opened = async (page, file, name) => {
     const chose = await page.choose(file, () => ctrl(page.b, 'o'));
-    const title = await titleBecomes(page.b, `${name} \u2014 Asciitect`);
+    const title = await titleBecomes(page.b, `${name} - Asciitect`);
     return { chose, title };
   };
 
@@ -497,14 +497,14 @@ export async function fileScenarios(kit) {
     await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 800, y: 790, button: 'left', buttons: 1, clickCount: 1 });
     await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 800, y: 790, button: 'left', clickCount: 1 });
     await sleep(300);
-    check('the page has been used and the drawing is as it was (the title is unchanged)', (await b.eval('navigator.userActivation.hasBeenActive')) === true && (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+    check('the page has been used and the drawing is as it was (the title is unchanged)', (await b.eval('navigator.userActivation.hasBeenActive')) === true && (await b.eval('document.title')) === 'Untitled - Asciitect', await b.eval('document.title'));
     const untouched = await page.leave();
     check('a page nobody drew on is left without a question', untouched.asked.length === 0 && untouched.left, JSON.stringify(untouched));
     await b.goto(`${main.url}/index.html`);
     await waitState(b, 'running');
     await sleep(500);
     await stroke(b);
-    check('a stroke puts the star in the tab title', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    check('a stroke puts the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     const cancels = await pageCancelsLeave(b, true);
     check('the page itself cancels a leave when the drawing is unsaved (a synthetic beforeunload is defaultPrevented)', cancels === true, String(cancels));
     page.dialogs.length = 0;
@@ -513,7 +513,7 @@ export async function fileScenarios(kit) {
     check('leaving a page with a star shows the confirmation of the browser', page.dialogs[0] === 'beforeunload', JSON.stringify(page.dialogs));
     await b.send('Page.handleJavaScriptDialog', { accept: false }).catch(() => {});
     await Promise.race([refused, sleep(1500)]);
-    check('answering "stay" keeps the page and its star', (await b.eval('location.href')).startsWith(main.url) && (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('location.href + " " + document.title'));
+    check('answering "stay" keeps the page and its star', (await b.eval('location.href')).startsWith(main.url) && (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('location.href + " " + document.title'));
     await park(b);
     const closed = await still(b);
     await ctrl(b, 's');
@@ -526,7 +526,7 @@ export async function fileScenarios(kit) {
       const r = run('check', file);
       check('asciitect-cli check accepts the downloaded file', r.status === 0, `status ${r.status}: ${r.output}`);
     }
-    check('the title is the new name without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
+    check('the title is the new name without a star', (await titleBecomes(b, 'castle - Asciitect')) === 'castle - Asciitect', await b.eval('document.title'));
     const lets = await pageCancelsLeave(b, false);
     check('the page itself lets a leave go once the drawing is saved (a synthetic beforeunload is not defaultPrevented)', lets === false, String(lets));
     const left = await page.leave();
@@ -537,10 +537,10 @@ export async function fileScenarios(kit) {
   await fileScenario('the name window refuses an empty name and a forbidden one, Escape saves nothing', {}, async (page) => {
     const { b } = page;
     await stroke(b);
-    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await titleBecomes(b, 'Untitled * - Asciitect');
     await park(b);
     const closed = await still(b);
-    const unsaved = async () => (await page.nothingDownloaded(300)) && (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect';
+    const unsaved = async () => (await page.nothingDownloaded(300)) && (await b.eval('document.title')) === 'Untitled * - Asciitect';
     await ctrl(b, 's');
     const named = await seen(b);
     check('Ctrl+S opens the name window', apart(named, closed));
@@ -572,7 +572,7 @@ export async function fileScenarios(kit) {
     await press2.press('Download');
     const file = await page.download('by-button.asciitect');
     check('Download (reached by Tab, pressed with Space) downloads by-button.asciitect', !!file, JSON.stringify(page.downloads));
-    check('the title follows', (await titleBecomes(b, 'by-button \u2014 Asciitect')) === 'by-button \u2014 Asciitect', await b.eval('document.title'));
+    check('the title follows', (await titleBecomes(b, 'by-button - Asciitect')) === 'by-button - Asciitect', await b.eval('document.title'));
     silent(b);
   });
 
@@ -580,7 +580,7 @@ export async function fileScenarios(kit) {
     const { b } = page;
     const { chose, title } = await opened(page, SAMPLE, 'sample');
     check('Ctrl+O opens the file chooser of the browser, for projects', chose && /asciitect/.test(page.chooser.at(-1).accept ?? ''), JSON.stringify(page.chooser.at(-1)));
-    check('sample is shown under its name, without a star', title === 'sample \u2014 Asciitect', title);
+    check('sample is shown under its name, without a star', title === 'sample - Asciitect', title);
     await ctrl(b, 's');
     await enter(b);
     identical('sample saved again is the same file, byte for byte', await page.download('sample.asciitect'), SAMPLE);
@@ -621,7 +621,7 @@ export async function fileScenarios(kit) {
   await fileScenario('a drawing with square cells is saved again byte for byte, its PNG export is that of asciitect-cli', {}, async (page) => {
     const { b } = page;
     const { title } = await opened(page, SQUARE, 'square');
-    check('square is shown under its name, without a star', title === 'square \u2014 Asciitect', title);
+    check('square is shown under its name, without a star', title === 'square - Asciitect', title);
     await ctrl(b, 's');
     await enter(b);
     identical('square saved again is the same file, byte for byte', await page.download('square.asciitect'), SQUARE);
@@ -800,7 +800,7 @@ export async function fileScenarios(kit) {
   await fileScenario('a drawing of three frames is saved again byte for byte, its GIF export is that of asciitect-cli', {}, async (page) => {
     const { b } = page;
     const { title } = await opened(page, ANIMATION, 'animation');
-    check('animation is shown under its name, without a star', title === 'animation \u2014 Asciitect', title);
+    check('animation is shown under its name, without a star', title === 'animation - Asciitect', title);
     await ctrl(b, 's');
     await enter(b);
     identical('animation saved again is the same file, byte for byte', await page.download('animation.asciitect'), ANIMATION);
@@ -873,7 +873,7 @@ export async function fileScenarios(kit) {
     const refused = await still(b);
     rmSync(big, { force: true });
     check('a window appears with the refusal (the picture changes)', apart(refused, before));
-    check('the title is unchanged', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+    check('the title is unchanged', (await b.eval('document.title')) === 'Untitled - Asciitect', await b.eval('document.title'));
     await escape(b);
     check('Escape closes it and the drawing is as before', within(await still(b), before));
     check('nothing was downloaded, the console is silent', (await page.nothingDownloaded(300)) && noisy(b).length === 0, JSON.stringify(noisy(b)));
@@ -921,7 +921,7 @@ export async function fileScenarios(kit) {
     await ctrl(b, 's');
     await typeText(b, 'saved');
     await enter(b);
-    check('the drawing is saved (the title has no star)', !!(await page.download('saved.asciitect')) && (await titleBecomes(b, 'saved \u2014 Asciitect')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    check('the drawing is saved (the title has no star)', !!(await page.download('saved.asciitect')) && (await titleBecomes(b, 'saved - Asciitect')) === 'saved - Asciitect', await b.eval('document.title'));
     await letter(b, 'm'); // the Select tool
     await sleep(300);
     const mouse = (type, x, y, buttons) => b.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
@@ -932,17 +932,17 @@ export async function fileScenarios(kit) {
     for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 310 + i * 12, 1);
     await mouse('mouseReleased', 680, 390, 0);
     await sleep(400);
-    check('selecting changed nothing in the drawing (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    check('selecting changed nothing in the drawing (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     await mouse('mousePressed', 640, 350, 1);
     for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 350 - i * 6, 1);
     await sleep(500);
-    check('lifting the selection changed nothing in the drawing yet (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    check('lifting the selection changed nothing in the drawing yet (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const lifted = await page.leave(false);
     check('with the selection floating, leaving shows the confirmation of the browser', lifted.asked[0] === 'beforeunload' && !lifted.left, JSON.stringify(lifted));
     check('answering "stay" keeps the page', (await b.eval('location.href')).startsWith(main.url), await b.eval('location.href'));
     await mouse('mouseReleased', 672, 326, 0);
     await sleep(500);
-    check('putting the selection down on empty cells left the drawing as saved (the title has no star)', (await b.eval('document.title')) === 'saved \u2014 Asciitect', await b.eval('document.title'));
+    check('putting the selection down on empty cells left the drawing as saved (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const down = await page.leave();
     check('nothing floats and nothing is unsaved: leaving asks nothing', down.asked.length === 0 && down.left, JSON.stringify(down));
     silent(b);
@@ -959,12 +959,12 @@ export async function fileScenarios(kit) {
     // The first chooser answers late: the second request has begun.
     await b.send('DOM.setFileInputFiles', { files: [ANIMATION], backendNodeId: first.node });
     await sleep(1500);
-    check('the late answer of the first request opens nothing (the title is unchanged)', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+    check('the late answer of the first request opens nothing (the title is unchanged)', (await b.eval('document.title')) === 'Untitled - Asciitect', await b.eval('document.title'));
     await b.send('DOM.setFileInputFiles', { files: [SAMPLE], backendNodeId: second.node });
-    check('the answer of the second request opens its file', (await titleBecomes(b, 'sample \u2014 Asciitect')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    check('the answer of the second request opens its file', (await titleBecomes(b, 'sample - Asciitect')) === 'sample - Asciitect', await b.eval('document.title'));
     await b.send('DOM.setFileInputFiles', { files: [ANIMATION], backendNodeId: first.node });
     await sleep(1500);
-    check('the first chooser answering once more changes nothing', (await b.eval('document.title')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    check('the first chooser answering once more changes nothing', (await b.eval('document.title')) === 'sample - Asciitect', await b.eval('document.title'));
     silent(b);
   });
 
@@ -1017,7 +1017,7 @@ export async function fileScenarios(kit) {
     const { b } = page;
     await fixedWindow(b);
     await stroke(b);
-    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await titleBecomes(b, 'Untitled * - Asciitect');
     await park(b);
     const drawn = await still(b);
     await ctrl(b, 'o');
@@ -1027,20 +1027,20 @@ export async function fileScenarios(kit) {
     const focus = focusIn(page, WINDOWS.unsaved);
     const chose = await page.choose(SAMPLE, () => focus.press('Discard changes', { focusLost: true }));
     check('Discard changes then opens the chooser of the browser', chose, String(page.chooser.length));
-    check('and the file chosen replaces the drawing, without a star', (await titleBecomes(b, 'sample \u2014 Asciitect')) === 'sample \u2014 Asciitect', await b.eval('document.title'));
+    check('and the file chosen replaces the drawing, without a star', (await titleBecomes(b, 'sample - Asciitect')) === 'sample - Asciitect', await b.eval('document.title'));
     silent(b);
   });
 
   await fileScenario('a name typed with spaces and its extension is saved under the name alone', {}, async (page) => {
     const { b } = page;
     await stroke(b);
-    await titleBecomes(b, 'Untitled * \u2014 Asciitect');
+    await titleBecomes(b, 'Untitled * - Asciitect');
     await ctrl(b, 's');
     await typeText(b, '  castle.asciitect  ');
     await enter(b);
     const file = await page.download('castle.asciitect');
     check('the download is called exactly castle.asciitect', !!file && page.started.length === 1 && page.started[0] === 'castle.asciitect', JSON.stringify(page.started));
-    check('the title is castle, without a star', (await titleBecomes(b, 'castle \u2014 Asciitect')) === 'castle \u2014 Asciitect', await b.eval('document.title'));
+    check('the title is castle, without a star', (await titleBecomes(b, 'castle - Asciitect')) === 'castle - Asciitect', await b.eval('document.title'));
     if (file) ran('asciitect-cli check accepts the downloaded file', run('check', file));
     silent(b);
   });
@@ -1060,7 +1060,7 @@ export async function fileScenarios(kit) {
     await sleep(500);
     check('the pasted text floats above the drawing (the picture changes)', apart(await still(b), before));
     await enter(b); // lays the paste
-    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    check('Enter lays it: the drawing is modified (the title has a star)', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     await ctrl(b, 'a');
     await press(b, 'H', 'KeyH', 72, 8); // Shift+H: flips the selection, here the whole canvas
     await sleep(500);
@@ -1110,7 +1110,7 @@ export async function fileScenarios(kit) {
     await park(b);
     const lit = toggle((await still(b))[0]);
     check('the Mirror left-right toggle lights up (its picture changes)', !off.equals(lit));
-    check('the stroke made the drawing modified (the title has a star)', (await titleBecomes(b, 'Untitled * \u2014 Asciitect')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+    check('the stroke made the drawing modified (the title has a star)', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     await ctrl(b, 's');
     await enter(b);
     const file = await page.download('Untitled.asciitect');
@@ -1127,7 +1127,7 @@ export async function fileScenarios(kit) {
       check('one slash (47) on the left and its turned copy, a backslash (92), on the mirrored column', JSON.stringify(written) === JSON.stringify(['5,10=47', '5,69=92']), JSON.stringify(written));
       ran('asciitect-cli check accepts the downloaded file', run('check', file));
       const { chose, title } = await opened(page, file, 'Untitled');
-      check('the file is opened again under its name, without a star', chose && title === 'Untitled \u2014 Asciitect', `${chose} ${title}`);
+      check('the file is opened again under its name, without a star', chose && title === 'Untitled - Asciitect', `${chose} ${title}`);
       await park(b);
       const again = toggle((await still(b))[0]);
       check('the toggle is lit again: the axis came back with the file', again.equals(lit) && !again.equals(off));

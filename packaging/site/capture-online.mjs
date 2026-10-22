@@ -79,7 +79,7 @@ try {
   await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
   const name = basename(project, extname(project));
-  await until(browser, `document.title === ${JSON.stringify(`${name} — Asciitect`)}`, `the title "${name} — Asciitect"`);
+  await until(browser, `document.title === ${JSON.stringify(`${name} - Asciitect`)}`, `the title "${name} - Asciitect"`);
   if (!chosen) throw new Error('the title changed but the file chooser was never answered');
 
   // egui repaints on demand and animates: take the picture once it stopped changing.

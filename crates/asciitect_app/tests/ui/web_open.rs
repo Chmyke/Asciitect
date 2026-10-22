@@ -78,7 +78,7 @@ fn the_button_asks_too_and_the_chosen_project_is_shown_under_its_name() {
     let state = window.state();
     assert_eq!(state.editor.session.doc(), &doc);
     assert_eq!(state.editor.title(), "castle");
-    assert_eq!(state.window_title(), "castle — Asciitect");
+    assert_eq!(state.window_title(), "castle - Asciitect");
     assert!(!state.editor.is_modified());
     window.get_by_label("4 × 3 cells");
     assert_eq!(

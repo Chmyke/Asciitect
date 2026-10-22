@@ -17,7 +17,7 @@ const ENTRY_KEYS = new Set(['version', 'date', 'first', 'quiet', 'items']);
 const ITEM_KEYS = new Set(['tag', 'en', 'fr']);
 const TAG_LABELS = { new: 'New', fix: 'Fixed' };
 // Mickael's rule for visible text: no long dash.
-const LONG_DASH = /\u2014|\s\u2013\s/;
+const LONG_DASH = /\u2014|\s\u2013\s/; // dash-ok: the rule itself
 
 /** [major, minor, patch] of "X.Y.Z", or null. */
 function parseVersion(text) {
