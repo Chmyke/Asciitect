@@ -1,5 +1,5 @@
-//! The color column: the document palette, the brush preview, its two color wells and the
-//! color picker.
+//! The color column: the document palette, the brush block (its glyph button and its two color
+//! squares) and the color picker.
 
 use asciitect_core::{ColorId, Rgb, Session, Well};
 use eframe::egui::{
@@ -7,10 +7,10 @@ use eframe::egui::{
     TextStyle, Ui, WidgetInfo, WidgetType, vec2,
 };
 
-use crate::bars::action_button;
+use crate::bars::action_button_sized;
 use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::picker::{self, Hsv};
 use crate::shortcuts::Action;
 use crate::theme;
@@ -29,17 +29,34 @@ const PALETTE_ROWS: usize = 9;
 /// Vertical gap between the parts of the column, in points.
 const COLUMN_GAP: f32 = 8.0;
 
-/// Side of the brush preview, in points.
-const PREVIEW: f32 = 48.0;
+/// Side of the brush glyph button, in points.
+const GLYPH_BUTTON: f32 = 64.0;
 
-/// Height of a well row, in points.
-const ROW: f32 = 24.0;
+/// Side of each of the two color squares, in points.
+const SQUARE: f32 = 26.0;
+
+/// How far the back square lies right of and below the front one, in points. More than the
+/// square's half, so the back square keeps a clickable part around its center.
+const SQUARE_SHIFT: f32 = 16.0;
+
+/// Side of the swap and reset buttons, in points.
+const SMALL_BUTTON: f32 = 26.0;
+
+/// Gap between the parts of the brush block, in points.
+const BLOCK_GAP: f32 = 4.0;
+
+/// Lines the color reading keeps, so a longer or shorter text never moves what lies below.
+const READING_LINES: f32 = 2.0;
 
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
 pub struct ColorPanel {
     /// The well a click on the palette paints.
     pub active: Well,
+    /// Raised by a click on the brush glyph button: the glyph window is asked for. Whatever
+    /// shows that window takes the signal (reads it, then clears it); until it does, this
+    /// stays set and changes nothing on screen.
+    pub open_glyph_window: bool,
     /// The color of the picker. Hue, saturation and value rather than RGB, so the hue stays
     /// while the color passes through a grey or a black.
     pub hsv: Hsv,
@@ -67,8 +84,8 @@ pub fn parse_hex(text: &str) -> Option<Rgb> {
     Rgb::from_hex(text.strip_prefix('#').unwrap_or(text))
 }
 
-/// The palette, the brush preview with the swap button, the two wells, the button that edits a
-/// shared swatch, then the picker; what the painting tools write is above the canvas
+/// The palette, the brush block (its glyph button, its two color squares, the swap and reset
+/// buttons and the reading of both colors), the button that edits a shared swatch, then the picker; what the painting tools write is above the canvas
 /// (`tool_options`). The column holds whole in the usual window; in a shorter one it scrolls,
 /// its bar in the lane the panel leaves it on the right (`layout::COLORS_WIDTH`).
 pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
@@ -83,25 +100,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         panel.edit_seen = editing_now;
         ui.weak(ToolText::Colors.show());
         palette(ui, &mut editor.session, panel);
-        ui.horizontal(|ui| {
-            brush_preview(ui, editor, sheet);
-            if action_button(ui, Icon::Swap, Action::SwapColors, false, true) {
-                editor.session.swap_brush_colors();
-            }
-        });
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
-            let session = &mut editor.session;
-            let full = ui.available_width();
-            well_row(ui, session, panel, Well::Glyph, full);
-            ui.horizontal(|ui| {
-                let width = full - BLOCK - ui.spacing().item_spacing.x;
-                well_row(ui, session, panel, Well::Background, width);
-                if no_background_block(ui).clicked() {
-                    session.clear_background();
-                }
-            });
-        });
+        brush_block(ui, editor, panel, sheet);
         let edit_top = ui.cursor().min;
         edit_row(ui, &mut editor.session, panel);
         picker(ui, &mut editor.session, panel);
@@ -337,33 +336,82 @@ fn choose(session: &mut Session, panel: &mut ColorPanel, rgb: Rgb) {
     }
 }
 
-/// What the brush paints: the glyph in its color on its background.
-fn brush_preview(ui: &mut Ui, editor: &Editor, sheet: &mut GlyphSheet) {
-    let (rect, response) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), Sense::hover());
-    response.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Other, true, ToolText::BrushPreview.show())
+/// The brush block: the glyph button, the two color squares with the block that clears the
+/// background under them, the swap and reset buttons, then the reading of both colors.
+fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(BLOCK_GAP, BLOCK_GAP);
+        ui.horizontal(|ui| {
+            glyph_button(ui, editor, panel, sheet);
+            ui.vertical(|ui| {
+                color_squares(ui, &editor.session, panel);
+                if no_background_block(ui).clicked() {
+                    editor.session.clear_background();
+                }
+            });
+            ui.vertical(|ui| {
+                if action_button_sized(
+                    ui,
+                    Icon::Swap,
+                    SMALL_BUTTON,
+                    Action::SwapColors,
+                    false,
+                    true,
+                ) {
+                    editor.session.swap_brush_colors();
+                }
+                let reset = icons::button_sized(
+                    ui,
+                    Icon::Reset,
+                    SMALL_BUTTON,
+                    &ToolText::ResetColors.show(),
+                    &ToolText::ResetColorsTip.show(),
+                    false,
+                    true,
+                );
+                if reset.clicked() {
+                    editor.session.reset_brush_colors();
+                }
+            });
+        });
+        reading(ui, &editor.session);
     });
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let session = &editor.session;
-    let painter = ui.painter();
-    match session.brush_rgb(Well::Background) {
-        Some(rgb) => {
-            painter.rect_filled(rect, 0.0, to_color(rgb));
+}
+
+/// What the brush paints: the glyph in its color on its background (a checkerboard when it has
+/// none). A click raises `ColorPanel::open_glyph_window`.
+fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
+    let (rect, response) = ui.allocate_exact_size(vec2(GLYPH_BUTTON, GLYPH_BUTTON), Sense::click());
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, ToolText::BrushGlyph.show()));
+    if ui.is_rect_visible(rect) {
+        let session = &editor.session;
+        let painter = ui.painter();
+        match session.brush_rgb(Well::Background) {
+            Some(rgb) => {
+                painter.rect_filled(rect, 0.0, to_color(rgb));
+            }
+            None => checkerboard(painter, rect),
         }
-        None => checkerboard(painter, rect),
+        if let Some(id) = session.brush.glyph {
+            let tint = session.brush_rgb(Well::Glyph).map_or(theme::TEXT, to_color);
+            glyphs::paint_glyph(ui, sheet, &session.doc().font, id, rect.shrink(4.0), tint);
+        }
+        let outline = if response.hovered() {
+            theme::BLUE
+        } else {
+            theme::LINE
+        };
+        ui.painter()
+            .rect_stroke(rect, 0.0, Stroke::new(1.0, outline), StrokeKind::Outside);
     }
-    if let Some(id) = session.brush.glyph {
-        let tint = session.brush_rgb(Well::Glyph).map_or(theme::TEXT, to_color);
-        glyphs::paint_glyph(ui, sheet, &session.doc().font, id, rect.shrink(4.0), tint);
+    if response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(ToolText::BrushGlyphTip.show())
+        .clicked()
+    {
+        panel.open_glyph_window = true;
     }
-    ui.painter().rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, theme::LINE),
-        StrokeKind::Outside,
-    );
 }
 
 /// A 2 x 2 checkerboard: what a transparent background looks like.
@@ -380,57 +428,96 @@ fn checkerboard(painter: &egui::Painter, rect: Rect) {
     }
 }
 
-/// A clickable row naming a well, with a square of its color. The active one is outlined.
-fn well_row(ui: &mut Ui, session: &Session, panel: &mut ColorPanel, well: Well, width: f32) {
-    let (name, word) = match well {
-        Well::Glyph => (ToolText::WellGlyph.show(), ToolText::Glyph.show()),
-        Well::Background => (ToolText::WellBackground.show(), ToolText::Background.show()),
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &*name));
-    if ui.is_rect_visible(rect) {
+/// The two color squares, one over the other: the glyph color in front (up and left), the
+/// background color behind (down and right, crossed when transparent). A click makes a square
+/// the active well; the back one stays clickable where the front one does not cover it.
+fn color_squares(ui: &mut Ui, session: &Session, panel: &mut ColorPanel) {
+    let side = SQUARE + SQUARE_SHIFT;
+    let (area, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+    let front = Rect::from_min_size(area.min, vec2(SQUARE, SQUARE));
+    let back = front.translate(vec2(SQUARE_SHIFT, SQUARE_SHIFT));
+    // The back square is added first: where they overlap, the front one gets the click.
+    let back_response = square_response(ui, back, Well::Background);
+    let front_response = square_response(ui, front, Well::Glyph);
+    if ui.is_rect_visible(area) {
         let painter = ui.painter();
-        if response.hovered() {
-            painter.rect_filled(rect, 3.0, theme::CARD2);
-        }
-        let square = Rect::from_min_size(
-            rect.left_center() + vec2(3.0, -BLOCK / 2.0),
-            vec2(BLOCK, BLOCK),
-        );
-        match session.brush_rgb(well) {
-            Some(rgb) => {
-                painter.rect_filled(square, 0.0, to_color(rgb));
+        for (rect, well) in [(back, Well::Background), (front, Well::Glyph)] {
+            match session.brush_rgb(well) {
+                Some(rgb) => {
+                    painter.rect_filled(rect, 0.0, to_color(rgb));
+                }
+                None => crossed(painter, rect),
             }
-            None => crossed(painter, square),
+            if panel.active != well {
+                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+            }
         }
+        // The active square is outlined last: the front one never hides the outline of the back.
+        let active = match panel.active {
+            Well::Glyph => front,
+            Well::Background => back,
+        };
         painter.rect_stroke(
-            square,
+            active,
             0.0,
-            Stroke::new(1.0, theme::LINE),
-            StrokeKind::Outside,
+            Stroke::new(2.0, theme::BLUE),
+            StrokeKind::Inside,
         );
-        painter.text(
-            square.right_center() + vec2(8.0, 0.0),
-            Align2::LEFT_CENTER,
-            &*word,
-            TextStyle::Body.resolve(ui.style()),
-            theme::TEXT,
-        );
-        if panel.active == well {
-            painter.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::BLUE), StrokeKind::Inside);
+    }
+    for (response, well) in [
+        (back_response, Well::Background),
+        (front_response, Well::Glyph),
+    ] {
+        let tip = ToolText::WellTip {
+            name: well_name(well),
+        };
+        if response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(tip.show())
+            .clicked()
+        {
+            panel.active = well;
         }
     }
-    if response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(
-            ToolText::WellTip {
-                name: name.into_owned(),
-            }
-            .show(),
-        )
-        .clicked()
-    {
-        panel.active = well;
+}
+
+/// What the squares call a well.
+fn well_name(well: Well) -> String {
+    match well {
+        Well::Glyph => ToolText::WellGlyph.to_string(),
+        Well::Background => ToolText::WellBackground.to_string(),
+    }
+}
+
+/// The clickable area of one color square, named for tests and screen readers.
+fn square_response(ui: &mut Ui, rect: Rect, well: Well) -> Response {
+    let id = ui.id().with(("brush_square", well as u8)); // text-ok: an id salt
+    let response = ui.interact(rect, id, Sense::click());
+    let name = well_name(well);
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
+    response
+}
+
+/// "Glyph #FFD166 · Background #7A1F2B" (or "transparent"), in a box of a fixed height.
+fn reading(ui: &mut Ui, session: &Session) {
+    let hex = |well| {
+        session
+            .brush_rgb(well)
+            .map(|rgb| rgb.to_hex().to_uppercase())
+    };
+    let text = ToolText::ColorsReadout {
+        glyph: hex(Well::Glyph).unwrap_or_default(),
+        background: hex(Well::Background),
+    }
+    .to_string();
+    let font = TextStyle::Small.resolve(ui.style());
+    let wrap = ui.available_width();
+    let galley = ui.painter().layout(text.clone(), font, theme::DIM, wrap);
+    let line = galley.rows.first().map_or(12.0, |row| row.height());
+    let (rect, response) = ui.allocate_exact_size(vec2(wrap, line * READING_LINES), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+    if ui.is_rect_visible(rect) {
+        ui.painter().galley(rect.min, galley, theme::DIM);
     }
 }
 

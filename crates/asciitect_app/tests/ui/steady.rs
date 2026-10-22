@@ -1649,3 +1649,52 @@ fn a_huge_duration_moves_nothing() {
         assert!(window.query_by_label("< 0.01 fps").is_some());
     }
 }
+
+#[test]
+fn changing_the_active_square_swapping_and_resetting_the_colors_move_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        window.get_by_label(&ToolText::WellGlyph.show()).click();
+        window.run();
+        // A background makes the swap real; the right-click is the background.
+        let pos = window
+            .get_by_label(&swatch_name(ColorId(12)))
+            .rect()
+            .center();
+        send(
+            &mut window,
+            [
+                Event::PointerMoved(pos),
+                button(pos, PointerButton::Secondary, true),
+                button(pos, PointerButton::Secondary, false),
+            ],
+        );
+        type Change = fn(&mut Window);
+        let changes: [(&str, Change); 5] = [
+            ("the back square", |window| {
+                window
+                    .get_by_label(&ToolText::WellBackground.show())
+                    .click();
+            }),
+            ("the front square", |window| {
+                window.get_by_label(&ToolText::WellGlyph.show()).click();
+            }),
+            ("swap", |window| {
+                window.get_by_label(&Action::SwapColors.label()).click();
+            }),
+            ("reset", |window| {
+                window.get_by_label(&ToolText::ResetColors.show()).click();
+            }),
+            ("no background", |window| {
+                window.get_by_label(&ToolText::NoBackground.show()).click();
+            }),
+        ];
+        for (name, change) in changes {
+            let found = change_moves(&mut window, |window| {
+                change(window);
+                window.run();
+            });
+            assert!(found.is_empty(), "{name}: {found:#?}");
+        }
+    }
+}

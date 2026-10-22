@@ -27,7 +27,6 @@ pub enum ToolText {
     // The color column.
     Colors,
     Glyph,
-    Background,
     WellGlyph,
     WellBackground,
     WellTip {
@@ -35,7 +34,14 @@ pub enum ToolText {
     },
     NoBackground,
     TransparentBackground,
-    BrushPreview,
+    BrushGlyph,
+    BrushGlyphTip,
+    ResetColors,
+    ResetColorsTip,
+    ColorsReadout {
+        glyph: String,
+        background: Option<String>,
+    },
     HexField,
     AddColor,
     EditSwatch,

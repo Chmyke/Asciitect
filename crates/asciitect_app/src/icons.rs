@@ -30,6 +30,7 @@ pub enum Icon {
     Reference,
     Keyboard,
     Swap,
+    Reset,
     FlipHorizontal,
     FlipVertical,
     RotateRight,
@@ -62,7 +63,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 50] = [
+    pub const ALL: [Icon; 51] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -84,6 +85,7 @@ impl Icon {
         Self::Reference,
         Self::Keyboard,
         Self::Swap,
+        Self::Reset,
         Self::FlipHorizontal,
         Self::FlipVertical,
         Self::RotateRight,
@@ -353,6 +355,17 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(4.0, -7.0), (8.0, -3.0), (4.0, 1.0)]);
             line(&[(8.0, 4.0), (-8.0, 4.0)]);
             line(&[(-4.0, 0.0), (-8.0, 4.0), (-4.0, 8.0)]);
+        }
+        Icon::Reset => {
+            // An open circle turning back: the arrow sits at the start of the arc.
+            let arc: Vec<(f32, f32)> = (0..=10)
+                .map(|step| {
+                    let angle = (-60.0_f32 + 300.0 * step as f32 / 10.0).to_radians();
+                    (7.0 * angle.cos(), 7.0 * angle.sin())
+                })
+                .collect();
+            line(&arc);
+            line(&[(3.0, -8.0), (3.5, -4.0), (7.5, -4.5)]);
         }
         Icon::Text => {
             line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);

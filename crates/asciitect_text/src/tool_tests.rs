@@ -66,3 +66,23 @@ fn sizes_read_with_the_multiplication_sign() {
         "The image was reduced to 8192 \u{d7} 9 to fit in the drawing file."
     );
 }
+
+#[test]
+fn the_reading_line_names_both_colors_or_says_transparent() {
+    assert_eq!(
+        ToolText::ColorsReadout {
+            glyph: "FFD166".into(),
+            background: Some("7A1F2B".into())
+        }
+        .to_string(),
+        "Glyph #FFD166 \u{b7} Background #7A1F2B"
+    );
+    assert_eq!(
+        ToolText::ColorsReadout {
+            glyph: "FFD166".into(),
+            background: None
+        }
+        .to_string(),
+        "Glyph #FFD166 \u{b7} Background transparent"
+    );
+}

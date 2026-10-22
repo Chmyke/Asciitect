@@ -5,10 +5,11 @@ use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::picker::{Hsv, SQUARE_HEIGHT, STRIP_HEIGHT};
 use asciitect_app::shortcuts::Action;
-use asciitect_core::{ColorId, Rgb, Tool, Well};
+use asciitect_app::theme;
+use asciitect_core::{ColorId, GlyphId, Rgb, Tool, Well};
 use asciitect_text::{CommonText, FontsText, Phrase, ToolText};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, PointerButton, Pos2, Rect, vec2};
+use eframe::egui::{Color32, Event, Key, PointerButton, Pos2, Rect, Shape, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 fn press(window: &mut Window, label: &str) {
@@ -195,7 +196,7 @@ fn a_brush_without_a_glyph_still_shows_its_preview() {
     right_click(&mut window, &swatch_name(ColorId(2)));
     assert!(
         window
-            .query_by_label(&ToolText::BrushPreview.show())
+            .query_by_label(&ToolText::BrushGlyph.show())
             .is_some()
     );
 }
@@ -627,7 +628,7 @@ fn no_widget_of_the_color_column_lies_under_a_scroll_bar() {
     let named = [
         ToolText::SaturationAndValue.to_string(),
         ToolText::Hue.to_string(),
-        ToolText::BrushPreview.to_string(),
+        ToolText::BrushGlyph.to_string(),
     ];
     let covered: Vec<String> = window
         .query_all(By::new())
@@ -681,4 +682,222 @@ fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
             .query_by_label_contains(&ToolText::EditBanner.show())
             .is_none()
     );
+}
+
+/// The filled rectangles and the tinted images the last frame drew, with their fill or tint.
+fn painted_rects(window: &Window) -> Vec<(Rect, Color32)> {
+    fn collect(shape: &Shape, found: &mut Vec<(Rect, Color32)>) {
+        match shape {
+            Shape::Rect(rect) if rect.fill.a() > 0 => found.push((rect.rect, rect.fill)),
+            Shape::Mesh(mesh) if !mesh.vertices.is_empty() => {
+                found.push((mesh.calc_bounds(), mesh.vertices[0].color));
+            }
+            Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        collect(&clipped.shape, &mut found);
+    }
+    found
+}
+
+/// The fills drawn within the brush glyph button, the biggest rectangle first.
+fn glyph_button_fills(window: &Window) -> Vec<Color32> {
+    let button = window
+        .get_by_label(&ToolText::BrushGlyph.show())
+        .rect()
+        .expand(0.5);
+    let mut inside: Vec<_> = painted_rects(window)
+        .into_iter()
+        .filter(|(rect, _)| button.contains_rect(*rect))
+        .collect();
+    inside.sort_by(|a, b| b.0.area().total_cmp(&a.0.area()));
+    inside.into_iter().map(|(_, fill)| fill).collect()
+}
+
+fn rgb_color(rgb: Rgb) -> Color32 {
+    Color32::from_rgb(rgb.r, rgb.g, rgb.b)
+}
+
+/// Whether the last frame drew a blue outline around `square`.
+fn outlined(window: &Window, square: Rect) -> bool {
+    fn has(shape: &Shape, square: Rect) -> bool {
+        match shape {
+            Shape::Rect(rect) => {
+                rect.fill.a() == 0
+                    && rect.stroke.color == theme::BLUE
+                    && square.expand(1.0).contains_rect(rect.rect)
+                    && rect.rect.width() > square.width() - 3.0
+            }
+            Shape::Vec(shapes) => shapes.iter().any(|shape| has(shape, square)),
+            _ => false,
+        }
+    }
+    window
+        .output()
+        .shapes
+        .iter()
+        .any(|clipped| has(&clipped.shape, square))
+}
+
+fn a_glyph() -> GlyphId {
+    GlyphId('A' as u32)
+}
+
+#[test]
+fn the_front_square_is_the_glyph_color_and_the_back_one_the_background() {
+    let mut window = window();
+    let front = window.get_by_label(&ToolText::WellGlyph.show()).rect();
+    let back = window.get_by_label(&ToolText::WellBackground.show()).rect();
+    assert!(
+        front.min.x < back.min.x && front.min.y < back.min.y,
+        "the front square is up and left: {front:?} {back:?}"
+    );
+    assert!(front.intersects(back), "the squares overlap");
+    assert_eq!(window.state().panels.colors.active, Well::Glyph);
+    // The back square takes the clicks where the front one does not cover it.
+    click_label(&mut window, &ToolText::WellBackground.show());
+    assert_eq!(window.state().panels.colors.active, Well::Background);
+    // The overlap belongs to the front square.
+    let overlap = front.intersect(back).center();
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(overlap),
+            button(overlap, PointerButton::Primary, true),
+            button(overlap, PointerButton::Primary, false),
+        ],
+    );
+    assert_eq!(window.state().panels.colors.active, Well::Glyph);
+}
+
+#[test]
+fn the_squares_show_their_colors_and_the_active_one_is_outlined() {
+    let mut window = window();
+    press(&mut window, &swatch_name(ColorId(4)));
+    right_click(&mut window, &swatch_name(ColorId(12)));
+    let glyph = rgb_color(color(&window, 4));
+    let background = rgb_color(color(&window, 12));
+    let front = window.get_by_label(&ToolText::WellGlyph.show()).rect();
+    let back = window.get_by_label(&ToolText::WellBackground.show()).rect();
+    let rects = painted_rects(&window);
+    assert!(rects.contains(&(front, glyph)), "front square: {rects:?}");
+    assert!(
+        rects.contains(&(back, background)),
+        "back square: {rects:?}"
+    );
+    assert!(outlined(&window, front), "the glyph square is outlined");
+    assert!(!outlined(&window, back));
+    click_label(&mut window, &ToolText::WellBackground.show());
+    assert!(outlined(&window, back), "the background square is outlined");
+    assert!(!outlined(&window, front));
+}
+
+#[test]
+fn the_reading_line_names_both_colors() {
+    let mut window = window();
+    press(&mut window, &swatch_name(ColorId(4)));
+    let hex = color(&window, 4).to_hex().to_uppercase();
+    let read = |window: &Window| -> String {
+        window
+            .get_by_label_contains("\u{b7} Background")
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        read(&window),
+        format!("Glyph #{hex} \u{b7} Background transparent")
+    );
+    right_click(&mut window, &swatch_name(ColorId(12)));
+    let back = color(&window, 12).to_hex().to_uppercase();
+    assert_eq!(
+        read(&window),
+        format!("Glyph #{hex} \u{b7} Background #{back}")
+    );
+}
+
+#[test]
+fn the_glyph_button_draws_the_glyph_in_its_color_on_the_background() {
+    let mut window = window();
+    window.state_mut().editor.session.use_glyph(Some(a_glyph()));
+    press(&mut window, &swatch_name(ColorId(4)));
+    right_click(&mut window, &swatch_name(ColorId(12)));
+    let fills = glyph_button_fills(&window);
+    let glyph = rgb_color(color(&window, 4));
+    let background = rgb_color(color(&window, 12));
+    assert_eq!(
+        fills.first(),
+        Some(&background),
+        "the background is under it all: {fills:?}"
+    );
+    assert!(fills.contains(&glyph), "the glyph is tinted: {fills:?}");
+    let button = window.get_by_label(&ToolText::BrushGlyph.show()).rect();
+    assert!(
+        button.width() >= 56.0 && button.height() >= 56.0,
+        "about 64 points: {button:?}"
+    );
+}
+
+#[test]
+fn the_glyph_button_shows_a_checkerboard_when_the_background_is_transparent() {
+    let window = window();
+    assert_eq!(
+        window.state().editor.session.brush_entry(Well::Background),
+        None
+    );
+    let fills = glyph_button_fills(&window);
+    assert!(
+        fills.contains(&theme::CARD) && fills.contains(&theme::CARD2),
+        "{fills:?}"
+    );
+}
+
+#[test]
+fn clicking_the_glyph_button_asks_for_the_glyph_window() {
+    let mut window = window();
+    assert!(!window.state().panels.colors.open_glyph_window);
+    press(&mut window, &ToolText::BrushGlyph.show());
+    assert!(window.state().panels.colors.open_glyph_window);
+    assert_eq!(
+        window.state().panels.colors.active,
+        Well::Glyph,
+        "it picks no square"
+    );
+}
+
+#[test]
+fn reset_gives_a_white_glyph_on_no_background_and_keeps_the_brush_glyph() {
+    let mut window = window();
+    window.state_mut().editor.session.use_glyph(Some(a_glyph()));
+    press(&mut window, &swatch_name(ColorId(4)));
+    right_click(&mut window, &swatch_name(ColorId(12)));
+    click_label(&mut window, &ToolText::WellBackground.show());
+    let undoable = window.state().editor.session.can_undo();
+    press(&mut window, &ToolText::ResetColors.show());
+    let session = &window.state().editor.session;
+    assert_eq!(
+        session.brush_rgb(Well::Glyph),
+        Some(Rgb::new(255, 255, 255))
+    );
+    assert_eq!(session.brush_rgb(Well::Background), None);
+    assert_eq!(session.brush.glyph, Some(a_glyph()));
+    assert_eq!(session.can_undo(), undoable, "not an undo step");
+    assert_eq!(
+        window.state().panels.colors.active,
+        Well::Background,
+        "the active square stays"
+    );
+}
+
+#[test]
+fn the_swap_button_exchanges_the_squares() {
+    let mut window = window();
+    press(&mut window, &swatch_name(ColorId(4)));
+    right_click(&mut window, &swatch_name(ColorId(12)));
+    press(&mut window, &Action::SwapColors.label());
+    assert_eq!(brush(&window, Well::Glyph), Some(ColorId(12)));
+    assert_eq!(brush(&window, Well::Background), Some(ColorId(4)));
 }

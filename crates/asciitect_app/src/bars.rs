@@ -80,8 +80,20 @@ pub fn action_button(
     selected: bool,
     enabled: bool,
 ) -> bool {
+    action_button_sized(ui, icon, 32.0, action, selected, enabled)
+}
+
+/// `action_button` in a square of `size` points.
+pub fn action_button_sized(
+    ui: &mut Ui,
+    icon: Icon,
+    size: f32,
+    action: Action,
+    selected: bool,
+    enabled: bool,
+) -> bool {
     let tip = Keyboard::of(ui.ctx()).tip(action);
-    icons::button(ui, icon, &action.label(), &tip, selected, enabled).clicked()
+    icons::button_sized(ui, icon, size, &action.label(), &tip, selected, enabled).clicked()
 }
 
 /// File buttons: the same four on the desktop and in a page.
