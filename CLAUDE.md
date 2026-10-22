@@ -132,6 +132,16 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    `crates/asciitect_app/src/fonts.rs` (`lot5-sites` garde l'ancien panneau, avec
    `widgets::steady_modal`) ; garder le panneau de `main` et y reporter les aides de
    `widgets.rs` qui s'appliquent.
+11. Décidé le 2026-10-22 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) après l'étude d'Ascii-Motion
+   (`research_notes/Audit concurrentiel éditeurs ASCII/ascii_motion.md`). Positionnement : « l'Aseprite
+   du texte, où la police est la matière » (glyphes retouchés en direct, GIF exact, bureau sans
+   compte) ; démo phare : retoucher un glyphe pendant qu'une animation tourne. Communication : **ne
+   pas nommer Ascii-Motion**, ne jamais annoncer ce qui n'est pas livré. **Tout reprendre** de
+   l'étude, sauf comptes, cloud, galerie et plume de Bézier ; images clés en **modèle complet**
+   (blocs étirables, ce qui revient sur « image par image ») ; shaders avec un interrupteur « aperçu
+   du GIF ». Ordre des lots R0 à R11 et leur état :
+   `docs/superpowers/plans/2026-10-22-feuille-de-route-reprises.md`.
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à

@@ -1,0 +1,64 @@
+# Feuille de route : tout ce qu'on reprend d'Ascii-Motion
+
+Date : 2026-10-22. Source : `research_notes/Audit concurrentiel éditeurs ASCII/ascii_motion.md`
+(les numéros entre crochets renvoient aux points de cette étude). Branche de départ :
+`reprises-ascii-motion`, tirée de `main` `abee33b` (0.1.3).
+
+## Décisions de Mickaël (2026-10-22, questions à choix)
+
+- **Tout** reprendre, sauf : comptes, cloud et galerie (pas de serveur) ; plume de Bézier.
+  Les exports en code (React, Ink, OpenTUI, Bubbletea) restent.
+- **Shaders et GIF** : un interrupteur « aperçu du GIF ». Coupé, l'écran montre toutes les
+  nuances ; allumé, il montre le GIF tel qu'il sera écrit, réduit à 256 couleurs par image.
+- **Images clés : modèle complet.** Un calque porte des blocs de dessin qui s'étirent dans le
+  temps ; les réglages (effets, shaders, transformations de calque) s'animent par images clés
+  avec courbes. Cela **revient sur « image par image »** du positionnement du même jour : le
+  dessin à la main image par image reste possible (un bloc d'une image), mais n'est plus le seul
+  modèle.
+- L'ordre ci-dessous m'a été délégué (« dans l'ordre le plus logique pour la programmation »).
+
+## Principe de l'ordre
+
+1. D'abord ce dont tout le reste dépend (les textes traduits).
+2. Puis les petits lots qui ne touchent pas au modèle du document : valeur visible tôt, peu de
+   risque, aucun travail refait plus tard.
+3. Puis le **changement de modèle** (timeline complète, format de fichier), **avant** tout ce qui
+   lit ce modèle : effets, shaders, générateurs, exports, MCP. Faits avant, ils seraient à
+   reprendre.
+4. Le MCP après les exports et les effets, pour que sa liste de commandes ne change plus.
+5. Le thème clair quand toute l'interface existe : chaque élément reçoit ses deux jeux de couleurs
+   une seule fois.
+6. L'accueil et le titre animé en dernier : ils montrent le logiciel fini.
+
+Chaque lot : cadrage (questions), spec, plan, code test d'abord, `verify.ps1` PASS, fusion dans
+`main`. Un lot qui ajoute un texte visible le traduit dans toutes les langues dans le même lot.
+
+## Les lots, dans l'ordre
+
+| Lot | Contenu [points de l'étude] | Effort | Dépend de |
+|---|---|---|---|
+| **R0** | Traduction : clés, table par langue (anglais, français), choix de la langue, contrôle dans `verify.ps1`. Déjà décidé (`CLAUDE.md`, point 6). | L | rien |
+| **R1** | Barre et panneaux : couleurs en une icône [1] ; bouton du caractère, catégories calculées sur la police, récents, double-clic vers la retouche [2] ; taille du canevas avec + et -, pixels affichés [3] ; recherche dans les raccourcis [15] ; solo de calque [19]. | M | R0 |
+| **R2** | Pinceau : taille et forme, gomme réglée à part, avec masques, symétrie et clic droit [4]. | M | R0 |
+| **R3** | Outils : lasso et baguette magique [11] ; boîte ASCII à jonctions [9] ; dégradé tramé sur la densité de la police (`density_ramp` à exposer) [8] ; grandes lettres FIGlet, licences triées [12]. | L | R2 |
+| **R4** | **Timeline complète** : blocs de dessin étirables, images clés avec courbes, transformations de calque (position, échelle, rotation, ancre), opacité, groupes [17, 19]. Format de fichier 5 et ouverture des formats 1 à 4. Le GIF exact et la pelure d'oignon suivent. | XL | R0 |
+| **R5** | Effets : registre à réglages déclaratifs ; effets par case animables (teinte, niveaux, remplacer couleurs ou glyphes, dispersion, vague, tremblement, traînées) et filtres appliqués [13]. | L | R4 |
+| **R6** | Shaders : lueur, distorsion d'écran, lignes de balayage, aberration chromatique, flou, pixellisation, calculés sur le processeur, animables ; interrupteur « aperçu du GIF » [16]. | L à XL | R4, R5 |
+| **R7** | Générateurs : ondes, bruit, particules, pluie, pluie « Matrix », texte animé [18]. | L | R4, R5 |
+| **R8** | Exports : suite de PNG et feuille de sprites ; SVG fidèle à la police ; ANSI ; HTML ; JSON ; composants React, Ink, OpenTUI, Bubbletea [7]. Tous rendent effets et shaders. | L | R4 à R7 |
+| **R9** | MCP : d'abord sans fenêtre sur les fichiers, avec les outils de police ; puis en direct avec l'application de bureau ; puis la version web par un pont local [6]. Une seule liste de commandes avec l'interface, test de parité. | L + L | R4 à R8 |
+| **R10** | Thème clair, bouton soleil ou lune, contraste vérifié automatiquement ; le dessin garde son propre fond [14]. | M à L | R1 à R9 |
+| **R11** | Fenêtre d'accueil avec « Don't show again » et la démo phare ; titre animé fait dans Asciitect [5, 10]. | M | tout |
+
+**Hors de cette liste, déjà décidé ailleurs** : la conversion vidéo (8c), les images
+intermédiaires par glyphes voisins (7b), la copie de secours en ligne (9a). L'**export vidéo**
+(MP4, WebM) reste hors v1 par la décision du 2026-10-17 ; à rouvrir avec Mickaël après R8 s'il le
+veut.
+
+**Avant R0** : la vérification Windows de `CLAUDE.md` (parties 9.5, 6 et 8.6 de
+`docs/sante/2026-10-cloud.md`) et la liste « à regarder à l'œil » des plans `conversion-3-atelier`
+et `lot7a-formes` restent à faire avec Mickaël.
+
+## État
+
+- 2026-10-22 : feuille de route écrite. R0 à cadrer.
