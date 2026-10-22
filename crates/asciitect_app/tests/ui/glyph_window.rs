@@ -7,7 +7,7 @@ use asciitect_core::{GlyphCategory, GlyphId};
 use asciitect_text::{CommonText, FontsText, Phrase, ToolText};
 use eframe::egui::{Event, Key, PointerButton, Pos2};
 use egui_kittest::Node;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const TAB_NAMES: [&str; 13] = [
     "Recent",
@@ -133,10 +133,19 @@ fn the_window_and_the_panel_offer_the_same_tabs_from_the_font() {
     }
     for name in TAB_NAMES {
         let count = by_x(&window, name).len();
-        let wanted = if expected.contains(&name) { 2 } else { 0 };
+        let wanted = if expected.contains(&name) || name == "Recent" {
+            2
+        } else {
+            0
+        };
         assert_eq!(count, wanted, "the tab {name}: window and panel");
     }
-    assert!(by_x(&window, "Recent").is_empty(), "nothing was used yet");
+    assert!(
+        by_x(&window, "Recent")
+            .iter()
+            .all(|tab| tab.accesskit_node().is_disabled()),
+        "nothing was used yet: Recent is greyed"
+    );
 }
 
 #[test]
@@ -152,7 +161,12 @@ fn a_click_puts_the_glyph_on_the_brush_and_the_window_stays_open() {
         Some(GlyphId('A' as u32))
     );
     assert!(is_open(&window));
-    assert_eq!(by_x(&window, "Recent").len(), 2, "the pick is now recent");
+    assert!(
+        by_x(&window, "Recent")
+            .iter()
+            .all(|tab| !tab.accesskit_node().is_disabled()),
+        "the pick is now recent"
+    );
 }
 
 #[test]
@@ -279,7 +293,11 @@ fn a_font_without_the_tab_falls_back_to_the_tab_of_the_brush_glyph() {
     assert_ne!(shown, Tab::Category(GlyphCategory::Mine));
     assert_ne!(shown, Tab::Recent, "the lost glyph was the only recent one");
     assert!(by_x(&window, "Mine").is_empty());
-    assert!(by_x(&window, "Recent").is_empty());
+    assert!(
+        by_x(&window, "Recent")
+            .iter()
+            .all(|tab| tab.accesskit_node().is_disabled())
+    );
     assert!(
         window
             .query_by_label(&format!("Glyph #{}", mine.0))

@@ -1749,3 +1749,36 @@ fn opening_the_glyph_window_changing_its_tab_and_hovering_it_move_nothing() {
         assert_still(&found);
     }
 }
+
+#[test]
+fn picking_the_first_glyph_moves_no_tab() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        let tabs = |window: &Window| {
+            let mut found: Vec<_> = window
+                .query_all_by_role(Role::Tab)
+                .map(|node| {
+                    (
+                        node.accesskit_node().label().unwrap_or_default(),
+                        node.rect(),
+                    )
+                })
+                .collect();
+            found.sort_by(|a, b| a.0.cmp(&b.0));
+            found
+        };
+        let before = tabs(&window);
+        assert!(before.iter().any(|(name, _)| name == "Recent"));
+        glyph_tab(&mut window, "Letters");
+        let before_pick = tabs(&window);
+        window.get_by_label("Glyph A").click();
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        assert!(
+            !window.state().editor.session.recent_glyphs().is_empty(),
+            "a glyph is recent now"
+        );
+        assert_eq!(tabs(&window), before_pick, "no tab moved");
+        assert_eq!(before.len(), before_pick.len());
+    }
+}

@@ -87,6 +87,8 @@ pub enum FontsText {
     GlyphWindowTitle,
     // Tabs of the glyph sheet and the character window.
     TabRecent,
+    /// Why the Recent tab is greyed.
+    TabRecentNone,
     TabLetters,
     TabDigits,
     TabPunctuation,

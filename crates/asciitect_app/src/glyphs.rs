@@ -355,12 +355,10 @@ impl GlyphTabs {
         self.sorted.as_ref().map_or(&[], |(_, groups)| groups)
     }
 
-    /// The tabs the font offers: Recent when `recent`, the categories it has, then All.
-    fn available(&self, recent: bool) -> Vec<Tab> {
-        let mut tabs = Vec::new();
-        if recent {
-            tabs.push(Tab::Recent);
-        }
+    /// The tabs the font offers: Recent (always, so that no tab shifts when the first glyph is
+    /// picked), the categories it has, then All.
+    fn available(&self) -> Vec<Tab> {
+        let mut tabs = vec![Tab::Recent];
         tabs.extend(self.groups().iter().map(|(kind, _)| Tab::Category(*kind)));
         tabs.push(Tab::All);
         tabs
@@ -419,9 +417,15 @@ pub fn show(
     ui.weak(&sheet.heading);
     tabs.refresh(font);
     let recent = editor.session.recent_glyphs();
-    let available = tabs.available(!recent.is_empty());
+    let available = tabs.available();
     let current = editor.session.brush.glyph;
-    let mut tab = tabs.resolve(&available, font, current);
+    // Recent can only be shown once a glyph was used.
+    let usable: Vec<Tab> = available
+        .iter()
+        .copied()
+        .filter(|tab| *tab != Tab::Recent || !recent.is_empty())
+        .collect();
+    let mut tab = tabs.resolve(&usable, font, current);
     ui.horizontal_wrapped(|ui| {
         // Tight tabs, so that the panel keeps room for its sheet and its editor.
         let spacing = ui.spacing_mut();
@@ -429,7 +433,13 @@ pub fn show(
         spacing.button_padding = vec2(4.0, 1.0);
         spacing.interact_size.y = TAB_HEIGHT;
         for &candidate in &available {
-            let response = ui.selectable_label(candidate == tab, candidate.name());
+            let none_yet = candidate == Tab::Recent && recent.is_empty();
+            let response = ui
+                .add_enabled(
+                    !none_yet,
+                    egui::Button::selectable(candidate == tab, candidate.name()),
+                )
+                .on_disabled_hover_text(FontsText::TabRecentNone.to_string());
             // A tab to assistive technology, so that a tab and a button of the same name (Blocks)
             // are told apart.
             ui.ctx().accesskit_node_builder(response.id, |node| {
