@@ -96,7 +96,7 @@ fn enter_downloads_one_file_with_the_text_of_the_project_and_the_drawing_takes_i
     }
     assert!(window.state().dialog.is_none());
     assert_eq!(window.state().editor.title(), "my art");
-    assert_eq!(window.state().window_title(), "my art — Asciitect");
+    assert_eq!(window.state().window_title(), "my art - Asciitect");
     assert!(!window.state().editor.is_modified());
     assert_eq!(*browser.leaving.borrow(), [true, false]);
 }

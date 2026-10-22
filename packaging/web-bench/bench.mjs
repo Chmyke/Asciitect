@@ -231,13 +231,13 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   check('the loading text shows before the first frame', first.state === 'loading' && first.loading === 'flex', JSON.stringify(first));
   check('the loading text is gone once running', last.state === 'running' && last.loading === 'none', JSON.stringify(last));
   check('no message panel shows', (await panels(b)).length === 0, JSON.stringify(await panels(b)));
-  check('the tab title is the window title', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+  check('the tab title is the window title', (await b.eval('document.title')) === 'Untitled - Asciitect', await b.eval('document.title'));
   check('the canvas shows and holds a WebGL 2 context', (await canvasDisplay(b)) === 'block' && (await b.eval(`document.getElementById('asciitect_canvas').getContext('webgl2') instanceof WebGL2RenderingContext`)));
   check('the console is silent: no error, no warning', noisy(b).length === 0, JSON.stringify(noisy(b)));
   const foreign = b.requests.filter((url) => !url.startsWith(main.url + '/') && !url.startsWith('data:'));
   check('the page asked only for its own files', foreign.length === 0 && b.requests.some((url) => url.endsWith('/' + program.wasm)), JSON.stringify(foreign));
   await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
   // A smaller window: the software goes on.
   await b.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
   await sleep(800);
@@ -256,7 +256,7 @@ await scenario('starts, draws, survives a reload and a resize', { inject: [RECOR
   const reload = [await reloading, await loaded];
   check('the reload then goes through', reload[0] === 'sent' && reload[1] === 'loaded', reload.join(', '));
   await waitState(b, 'running');
-  check('a reload starts again', (await b.eval('document.title')) === 'Untitled \u2014 Asciitect', await b.eval('document.title'));
+  check('a reload starts again', (await b.eval('document.title')) === 'Untitled - Asciitect', await b.eval('document.title'));
   check('the console is still silent after the reload', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
@@ -264,7 +264,7 @@ await scenario('a 150 % screen', { flags: ['--force-device-scale-factor=1.5'] },
   await waitState(b, 'running');
   check('the screen really is at 150 %', (await b.eval('devicePixelRatio')) === 1.5, String(await b.eval('devicePixelRatio')));
   await stroke(b);
-  check('a stroke lands on the canvas', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  check('a stroke lands on the canvas', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
@@ -359,7 +359,7 @@ await scenario('the program stops: the panel says it ran out of memory, Reload a
   await waitState(b, 'running');
   // An unsaved drawing: a page that was still running would ask before it is left.
   await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
   await b.eval(`import('./${program.glue}').then(async (m) => { const wasm = await m.default(); setTimeout(() => { wasm.${allocator}(0x7fffffff, 1); wasm.${allocator}(0x7fffffff, 1); }, 0); return true; })`);
   await waitState(b, 'out-of-memory');
   check('the memory panel replaces the software', JSON.stringify(await panels(b)) === JSON.stringify([MEMORY]), JSON.stringify(await panels(b)));
@@ -379,7 +379,7 @@ await scenario('the program stops: the panel says it ran out of memory, Reload a
 await scenario('a trap that is not about memory shows the stop panel', {}, async (b) => {
   await waitState(b, 'running');
   await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * — Asciitect', await b.eval('document.title'));
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
   await b.eval(`setTimeout(() => { throw new WebAssembly.RuntimeError('unreachable'); })`);
   await waitState(b, 'stopped');
   check('the stop panel says that Asciitect stopped, not that it ran out of memory', JSON.stringify(await panels(b)) === JSON.stringify([STOPPED]), JSON.stringify(await panels(b)));
@@ -424,13 +424,13 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   await press(b, 'Escape', 'Escape', 27);
   await settled(b);
   await stroke(b);
-  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * \u2014 Asciitect', await b.eval('document.title'));
+  check('a stroke puts the star in the tab title', (await b.eval('document.title')) === 'Untitled * - Asciitect', await b.eval('document.title'));
   await letter(b, 'z', CTRL);
-  const undone = await titleBecomes(b, 'Untitled \u2014 Asciitect');
-  check('Ctrl+Z undoes it (no star)', undone === 'Untitled \u2014 Asciitect', undone);
+  const undone = await titleBecomes(b, 'Untitled - Asciitect');
+  check('Ctrl+Z undoes it (no star)', undone === 'Untitled - Asciitect', undone);
   await letter(b, 'y', CTRL);
-  const redone = await titleBecomes(b, 'Untitled * \u2014 Asciitect');
-  check('Ctrl+Y redoes it (star)', redone === 'Untitled * \u2014 Asciitect', redone);
+  const redone = await titleBecomes(b, 'Untitled * - Asciitect');
+  check('Ctrl+Y redoes it (star)', redone === 'Untitled * - Asciitect', redone);
   // Plain letters still choose a tool: each of the eight gives its own picture.
   const seen = new Set();
   for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
@@ -610,7 +610,7 @@ await scenario("a right click on the timeline opens its menu, not the browser's"
   await sleep(200);
   await mouse('mousePressed', TIMELINE.duplicate, 'left', 1);
   await mouse('mouseReleased', TIMELINE.duplicate, 'left');
-  const starred = 'Untitled * \u2014 Asciitect';
+  const starred = 'Untitled * - Asciitect';
   const title = await titleBecomes(b, starred);
   check('its entry Duplicate frame changes the drawing (star in the title)', title === starred, title === starred ? title : `${title} ${where}`);
   const tabs = await strays(b);

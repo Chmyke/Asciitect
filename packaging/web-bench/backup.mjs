@@ -17,8 +17,8 @@ import { ANIMATION, SAMPLE } from './files.mjs';
 const NO_BACKUP = 'this browser keeps no backup';
 const NO_ROOM = 'the browser has no room left for it';
 const REFUSED = 'the browser refused it';
-const STARRED = 'Untitled * — Asciitect';
-const PLAIN = 'Untitled — Asciitect';
+const STARRED = 'Untitled * - Asciitect';
+const PLAIN = 'Untitled - Asciitect';
 /** How long a copy takes to appear after a stroke: the check at 10 s of page time, then the write. */
 const COPY_WITHIN = 16000;
 

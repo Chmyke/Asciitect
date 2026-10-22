@@ -185,7 +185,7 @@ fn press_button(reel: &mut Reel, window: &mut Window, label: &str) {
 /// The first clip: choose the pencil, a glyph and a color, then draw a wavy stroke in the sky.
 fn editor_clip(reel_limit: usize) -> Reel {
     let mut window = film_window(CAMPFIRE);
-    assert_eq!(window.state().window_title(), "campfire — Asciitect");
+    assert_eq!(window.state().window_title(), "campfire - Asciitect");
     zoom_on_the_sky(&mut window);
     // Not filmed: another tool is active, so the choice of the pencil shows.
     window.get_by_role_and_label(Role::Button, "Fill").click();

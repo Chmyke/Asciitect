@@ -114,3 +114,11 @@ et en français (`fr`), sans tiret long. Une version sans rien de visible reçoi
 et une liste vide. La version de `Cargo.toml` doit être l'entrée la plus récente : `verify.ps1`
 le contrôle, et `packaging/site/build-site.ps1` refuse de publier sans elle. Un nouveau contenu
 prend un nouveau numéro, jamais l'ancien (détail dans `docs/publier.md`).
+
+## Règle permanente : pas de tiret long dans l'interface (2026-10-21)
+
+À garder quand les sections ci-dessus partent. Jamais de tiret long (« — », ni « – » entre deux
+espaces) dans un texte visible par l'utilisateur, application, version web, site ou installateur :
+une virgule, deux-points, des parenthèses, ou reformuler. Titre de fenêtre : « nom - Asciitect ».
+Un tiret seul qui tient lieu de valeur vide reste permis. Contrôle : `scripts/check-dashes.ps1`,
+lancé par `verify.ps1` ; une donnée voulue (entrée d'un analyseur) porte `dash-ok` en commentaire.

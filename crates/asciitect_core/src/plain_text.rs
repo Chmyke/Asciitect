@@ -140,7 +140,8 @@ mod tests {
             assert_eq!(cell_char(&font, inked(glyph)), None, "{:04X}", ch as u32);
         }
         for ch in [
-            'é', '\u{00A0}', '\u{2014}', '\u{2030}', '█', '中', '\u{FFFD}',
+            'é', '\u{00A0}', '\u{2030}', '█', '中', '\u{FFFD}',
+            '\u{2014}', // dash-ok: input data
         ] {
             let glyph = font.push(Some(ch), vec![true]).unwrap();
             assert_eq!(

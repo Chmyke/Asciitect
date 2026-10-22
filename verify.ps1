@@ -29,6 +29,9 @@ try {
     & (Join-Path $PSScriptRoot 'scripts/check-rust-version.ps1')
     # Never let a stray bless flag rewrite the golden reference during verification.
     if (Test-Path Env:ASCIITECT_BLESS) { Remove-Item Env:ASCIITECT_BLESS }
+    # No long dash in interface text (the rule of every project).
+    & (Join-Path $PSScriptRoot 'scripts/check-dashes.ps1')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit 1 }
     cargo clippy --workspace --all-targets --locked -- -D warnings

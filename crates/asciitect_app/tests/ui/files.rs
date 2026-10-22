@@ -386,9 +386,9 @@ fn the_window_title_names_the_document() {
         .editor
         .mark_saved(PathBuf::from("castle.asciitect"));
     window.run();
-    assert_eq!(window.state().window_title(), "castle — Asciitect");
+    assert_eq!(window.state().window_title(), "castle - Asciitect");
     click(&mut window, 3, 2);
-    assert_eq!(window.state().window_title(), "castle * — Asciitect");
+    assert_eq!(window.state().window_title(), "castle * - Asciitect");
 }
 
 #[test]
