@@ -136,7 +136,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 
 [[package]]
 name = "asciitect_app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "arboard",
  "asciitect_app",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "asciitect_cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "asciitect_convert",
  "asciitect_core",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "asciitect_convert"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "asciitect_convert",
  "asciitect_core",
@@ -182,14 +182,14 @@ dependencies = [
 
 [[package]]
 name = "asciitect_core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "asciitect_core",
 ]
 
 [[package]]
 name = "asciitect_io"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ab_glyph_rasterizer",
  "asciitect_core",
@@ -205,7 +205,7 @@ dependencies = [
 
 [[package]]
 name = "asciitect_render"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "asciitect_core",
 ]

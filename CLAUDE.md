@@ -66,8 +66,8 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       atelier (fichier, image collée, GIF animé). Dans Edge, la page convertit la référence octet
       pour octet comme `asciitect-cli`. Une référence s'enregistre en **format 4** (le format 3
       est celui des axes de symétrie). Compte rendu, fusion comprise : « État » de
-      `docs/superpowers/plans/2026-10-17-conversion-3-atelier.md`. Pas encore dans le journal des
-      versions : partira avec la version d'après la 0.1.2, avec le morceau 4 du lot 7a. Reste à
+      `docs/superpowers/plans/2026-10-17-conversion-3-atelier.md`. Dans le journal à la **0.1.3**
+      (2026-10-22), avec le morceau 4 du lot 7a ; mise en ligne après sa vérification. Reste à
       voir à l'œil sur le PC (liste en fin d'« État ») : les deux colonnes à sa taille de fenêtre
       et en étroit (la colonne de gauche défile maintenant, sa barre à côté des cadenas), cadenas
       et planche des glyphes, les huit vignettes sur une photo douce, un GIF de 100 images et

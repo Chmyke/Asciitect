@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.1.3",
+    "date": "2026-10-22",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Turn a picture into ASCII art: open it or paste it, tune the look right on your drawing, and it lands on a new layer you can retouch cell by cell.",
+        "fr": "Transformez une image en art ASCII : ouvrez-la ou collez-la, réglez le rendu directement sur votre dessin, et elle arrive sur un nouveau calque à retoucher case par case."
+      },
+      {
+        "tag": "new",
+        "en": "Animated GIFs convert too, frame by frame with their timing, so you can turn them into a far more stylish GIF.",
+        "fr": "Les GIF animés se convertissent aussi, image par image et durées comprises, de quoi en refaire un GIF bien plus stylé."
+      },
+      {
+        "tag": "new",
+        "en": "Slip a photo under your drawing and trace over it: H hides it, the P tool moves and resizes it.",
+        "fr": "Glissez une photo sous votre dessin pour la décalquer : H la cache, l'outil P la déplace et la redimensionne."
+      },
+      {
+        "tag": "new",
+        "en": "Draw with mirrors: switch on left-right symmetry, top-bottom or both, and every stroke is copied across with its characters turned, so both wings of your butterfly finally match.",
+        "fr": "Dessinez en miroir : activez la symétrie gauche-droite, haut-bas ou les deux, et chaque trait se recopie en face, caractères retournés : les deux ailes du papillon sont enfin pareilles."
+      },
+      {
+        "tag": "new",
+        "en": "Round things at last: an Ellipse tool on O, filled rectangles and ellipses, and Shift for squares and circles that stay perfect even with tall cells.",
+        "fr": "Enfin des rondeurs : un outil Ellipse sur la touche O, des rectangles et des ellipses pleins, et Maj pour des carrés et des cercles parfaits, même avec des cases hautes."
+      }
+    ]
+  },
+  {
     "version": "0.1.2",
     "date": "2026-10-21",
     "items": [
