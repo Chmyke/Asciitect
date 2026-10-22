@@ -19,10 +19,6 @@ const BUTTON_SIDE: f32 = 32.0;
 /// shorter one leaves the rest empty, so the widgets after the name never move with it.
 pub const NAME_WIDTH: f32 = 220.0;
 
-/// The least room the top bar keeps for the document name, mark included, in points: the name is
-/// cut with "…" to it, and the rest of the bar gives way before it does.
-const NAME_LEAST: f32 = 70.0;
-
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
 /// draw. Empty when nothing was lost, and then the status bar shows no line.
@@ -142,10 +138,10 @@ pub fn top(
         reference.button(ui);
         ui.separator();
         size_bar::show(ui, editor, panel);
-        // The name takes what the zoom group leaves, between `NAME_LEAST` and its place: the last
+        // The name takes what the zoom group leaves, up to its place (the bar is built to leave it 70 points at the smallest window): the last
         // of the left side, so that only a narrower window moves it.
         let room = ui.available_width() - zoom_group_width(ui) - ui.spacing().item_spacing.x;
-        document_name(ui, editor, room.clamp(NAME_LEAST, NAME_WIDTH));
+        document_name(ui, editor, room.clamp(0.0, NAME_WIDTH));
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
@@ -185,7 +181,7 @@ fn document_name(ui: &mut Ui, editor: &Editor, width: f32) {
     let place = vec2(width, ui.spacing().interact_size.y);
     widgets::fixed_row(ui, place, |ui| {
         ui.scope(|ui| {
-            ui.set_max_width(width - mark_room);
+            ui.set_max_width((width - mark_room).max(0.0));
             ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
         });
         ui.add_visible(

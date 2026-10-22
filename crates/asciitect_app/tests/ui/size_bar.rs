@@ -520,3 +520,18 @@ fn a_key_that_repeats_on_a_step_button_is_one_press() {
     assert_eq!(size(&window), (16, 8));
     assert!(!window.state().editor.session.can_undo());
 }
+
+#[test]
+fn an_undo_of_another_edit_during_a_hold_ends_it_too() {
+    let mut window = window();
+    click(&mut window, 3, 3);
+    let at = hold_on(&mut window, ToolText::AddRow);
+    assert!(window.state().panels.resize.bar.held().is_some());
+    undo(&mut window);
+    for _ in 0..30 {
+        window.step();
+    }
+    assert_eq!(window.state().panels.resize.bar.held(), None);
+    send(&mut window, [button(at, PointerButton::Primary, false)]);
+    assert_eq!(size(&window), (16, 8), "nothing was applied");
+}

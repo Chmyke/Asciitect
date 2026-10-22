@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use asciitect_core::{Align, Anchor, CellGeometry, MAX_CANVAS, MAX_CELL_SIZE};
+use asciitect_core::{Align, Anchor, CellGeometry, MAX_CANVAS, MAX_CELL_SIZE, StateId};
 use eframe::egui::{
     self, Key, Response, Sense, Stroke, TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
 };
@@ -167,6 +167,8 @@ pub struct Hold {
     /// The time the button was pressed, in seconds of the window's clock.
     pub since: f64,
     from: (u32, u32),
+    /// The state of the document when the button was pressed.
+    state: StateId,
     /// The size the canvas will have when the button is let go.
     pub target: (u32, u32),
 }
@@ -248,7 +250,9 @@ fn step_button(ui: &mut Ui, step: Step, why_not: Option<ToolText>, held: bool) -
         None => format!("{} · {}", step.name().show(), ToolText::HoldToRepeat.show()),
     };
     let response = response.on_hover_text(tip);
-    (pressed, enabled && response.clicked())
+    // A click that is not the end of a press this button saw begin: a quick tap, or the keyboard.
+    let tapped = enabled && response.clicked() && (pointer_started || key_started);
+    (pressed, tapped)
 }
 
 /// The field of a number, `shown` when it is not being typed. Returns the size asked for once
@@ -365,7 +369,10 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
     let now = ui.input(|i| i.time);
     let bar = &mut panel.bar;
     // A size changed from outside (an undo, a redo) ends the hold: it goes on from nothing.
-    let stale = bar.hold.is_some_and(|hold| hold.from != size);
+    let state = editor.session.state_id();
+    let stale = bar
+        .hold
+        .is_some_and(|hold| hold.from != size || hold.state != state);
     if stale {
         bar.hold = None;
     }
@@ -387,6 +394,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ResizePanel) {
                 step,
                 since: now,
                 from: size,
+                state,
                 target: room.after(step, size, 1),
             });
         }

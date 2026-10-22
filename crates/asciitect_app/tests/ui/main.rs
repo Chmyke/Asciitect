@@ -37,6 +37,7 @@ mod solo;
 mod square_cells;
 mod startup;
 mod steady;
+mod steady_size_bar;
 mod text;
 mod text_export;
 mod theme;
