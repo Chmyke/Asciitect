@@ -12,7 +12,7 @@ mod keys;
 
 pub use keys::{
     BarText, CommonText, DialogText, ErrorText, FileText, FontsText, ShortcutText, TimelineText,
-    ToolText,
+    ToolText, WorkshopText,
 };
 
 #[cfg(test)]
@@ -32,6 +32,9 @@ mod timeline_tests;
 
 #[cfg(test)]
 mod tool_tests;
+
+#[cfg(test)]
+mod workshop_tests;
 
 /// A language the interface can speak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

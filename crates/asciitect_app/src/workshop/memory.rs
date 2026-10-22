@@ -102,37 +102,37 @@ impl Remembered {
     /// Its lines of the preferences file, `key value` each.
     pub fn write(&self, out: &mut String) {
         let s = &self.settings;
-        let mut line = |key: &str, value: String| out.push_str(&format!("convert-{key} {value}\n"));
-        line("method", method_name(s.method).to_owned());
-        line("edge-threshold", s.edge_threshold.to_string());
-        line("brightness", s.brightness.to_string());
-        line("contrast", s.contrast.to_string());
-        line("gamma", s.gamma.to_string());
-        line("sharpen", s.sharpen.to_string());
-        line("texture", s.texture.to_string());
+        let mut line = |key: &str, value: String| out.push_str(&format!("convert-{key} {value}\n")); // text-ok
+        line("method", method_name(s.method).to_owned()); // text-ok
+        line("edge-threshold", s.edge_threshold.to_string()); // text-ok
+        line("brightness", s.brightness.to_string()); // text-ok
+        line("contrast", s.contrast.to_string()); // text-ok
+        line("gamma", s.gamma.to_string()); // text-ok
+        line("sharpen", s.sharpen.to_string()); // text-ok
+        line("texture", s.texture.to_string()); // text-ok
         let (colours, count) = match s.colours {
-            ColourSource::Drawing => ("drawing", self.count),
-            ColourSource::FromImage(count) => ("image", count),
+            ColourSource::Drawing => ("drawing", self.count), // text-ok
+            ColourSource::FromImage(count) => ("image", count), // text-ok
         };
-        line("colours", colours.to_owned());
-        line("count", count.to_string());
-        line("dither", s.dither.to_string());
-        line("variants", s.variants.to_string());
-        line("seed", s.seed.to_string());
+        line("colours", colours.to_owned()); // text-ok
+        line("count", count.to_string()); // text-ok
+        line("dither", s.dither.to_string()); // text-ok
+        line("variants", s.variants.to_string()); // text-ok
+        line("seed", s.seed.to_string()); // text-ok
         let locks = &self.locks;
         for (key, locked) in [
-            ("lock-method", locks.method),
-            ("lock-image", locks.image),
-            ("lock-colours", locks.colours),
-            ("lock-dither", locks.dither),
+            ("lock-method", locks.method),   // text-ok
+            ("lock-image", locks.image),     // text-ok
+            ("lock-colours", locks.colours), // text-ok
+            ("lock-dither", locks.dither),   // text-ok
         ] {
             line(key, if locked { "1" } else { "0" }.to_owned());
         }
         // An empty list is the default: no line.
         for (key, list) in [
-            ("banned", Some(&self.banned)),
-            ("favourite", Some(&self.favourite)),
-            ("ramp", self.ramp.as_ref()),
+            ("banned", Some(&self.banned)),       // text-ok
+            ("favourite", Some(&self.favourite)), // text-ok
+            ("ramp", self.ramp.as_ref()),         // text-ok
         ] {
             if let Some(list) = list.filter(|list| !list.is_empty()) {
                 line(key, code_points(list));
@@ -143,23 +143,26 @@ impl Remembered {
     /// Takes in the line `key value` of the preferences file, if `key` is one of its own and
     /// `value` can be read; anything else changes nothing.
     pub fn read(&mut self, key: &str, value: &str) {
+        // text-ok: every key of the file starts so
         let Some(key) = key.strip_prefix("convert-") else {
             return;
         };
         let s = &mut self.settings;
         match key {
-            "method" => keep(&mut s.method, method_of(value)),
-            "edge-threshold" => keep(&mut s.edge_threshold, within(value, 0, 100)),
-            "brightness" => keep(&mut s.brightness, within(value, -100, 100)),
-            "contrast" => keep(&mut s.contrast, within(value, -100, 100)),
-            "gamma" => keep(&mut s.gamma, within(value, 2, 50)),
-            "sharpen" => keep(&mut s.sharpen, within(value, 0, 100)),
-            "texture" => keep(&mut s.texture, within(value, 0, 100)),
+            "method" => keep(&mut s.method, method_of(value)), // text-ok
+            "edge-threshold" => keep(&mut s.edge_threshold, within(value, 0, 100)), // text-ok
+            "brightness" => keep(&mut s.brightness, within(value, -100, 100)), // text-ok
+            "contrast" => keep(&mut s.contrast, within(value, -100, 100)), // text-ok
+            "gamma" => keep(&mut s.gamma, within(value, 2, 50)), // text-ok
+            "sharpen" => keep(&mut s.sharpen, within(value, 0, 100)), // text-ok
+            "texture" => keep(&mut s.texture, within(value, 0, 100)), // text-ok
+            // text-ok
             "colours" => match value {
-                "drawing" => s.colours = ColourSource::Drawing,
-                "image" => s.colours = ColourSource::FromImage(self.count),
+                "drawing" => s.colours = ColourSource::Drawing, // text-ok
+                "image" => s.colours = ColourSource::FromImage(self.count), // text-ok
                 _ => {}
             },
+            // text-ok
             "count" => {
                 if let Some(count) = within(value, 2, 64) {
                     self.count = count;
@@ -168,15 +171,16 @@ impl Remembered {
                     }
                 }
             }
-            "dither" => keep(&mut s.dither, within(value, 0, 100)),
-            "variants" => keep(&mut s.variants, within(value, 0, 100)),
-            "seed" => keep(&mut s.seed, value.parse().ok()),
-            "lock-method" => keep(&mut self.locks.method, flag_of(value)),
-            "lock-image" => keep(&mut self.locks.image, flag_of(value)),
-            "lock-colours" => keep(&mut self.locks.colours, flag_of(value)),
-            "lock-dither" => keep(&mut self.locks.dither, flag_of(value)),
-            "banned" => keep(&mut self.banned, chars_of(value)),
-            "favourite" => keep(&mut self.favourite, chars_of(value)),
+            "dither" => keep(&mut s.dither, within(value, 0, 100)), // text-ok
+            "variants" => keep(&mut s.variants, within(value, 0, 100)), // text-ok
+            "seed" => keep(&mut s.seed, value.parse().ok()),        // text-ok
+            "lock-method" => keep(&mut self.locks.method, flag_of(value)), // text-ok
+            "lock-image" => keep(&mut self.locks.image, flag_of(value)), // text-ok
+            "lock-colours" => keep(&mut self.locks.colours, flag_of(value)), // text-ok
+            "lock-dither" => keep(&mut self.locks.dither, flag_of(value)), // text-ok
+            "banned" => keep(&mut self.banned, chars_of(value)),    // text-ok
+            "favourite" => keep(&mut self.favourite, chars_of(value)), // text-ok
+            // text-ok
             "ramp" => {
                 if let Some(ramp) = chars_of(value) {
                     self.ramp = Some(ramp);
@@ -220,19 +224,19 @@ fn chars_of(value: &str) -> Option<Vec<char>> {
 
 fn method_name(method: Method) -> &'static str {
     match method {
-        Method::Shape => "shape",
-        Method::Density => "density",
-        Method::Edges => "edges",
-        Method::Blocks => "blocks",
+        Method::Shape => "shape",     // text-ok
+        Method::Density => "density", // text-ok
+        Method::Edges => "edges",     // text-ok
+        Method::Blocks => "blocks",   // text-ok
     }
 }
 
 fn method_of(value: &str) -> Option<Method> {
     match value {
-        "shape" => Some(Method::Shape),
-        "density" => Some(Method::Density),
-        "edges" => Some(Method::Edges),
-        "blocks" => Some(Method::Blocks),
+        "shape" => Some(Method::Shape),     // text-ok
+        "density" => Some(Method::Density), // text-ok
+        "edges" => Some(Method::Edges),     // text-ok
+        "blocks" => Some(Method::Blocks),   // text-ok
         _ => None,
     }
 }

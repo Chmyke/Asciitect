@@ -10,17 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// Files (relative to `src`) that still spell out some texts. A file leaves the list when its
 /// last text moves to a key, and the check fails if a file stays on it with nothing to flag.
-const PENDING: &[&str] = &[
-    "workshop/footer.rs",
-    "workshop/glyph_sheet.rs",
-    "workshop/job.rs",
-    "workshop/memory.rs",
-    "workshop/mod.rs",
-    "workshop/preview.rs",
-    "workshop/settings_panel.rs",
-    "workshop/shade_panel.rs",
-    "workshop/source.rs",
-];
+const PENDING: &[&str] = &[];
 
 /// One flagged string literal.
 #[derive(Debug, PartialEq, Eq)]

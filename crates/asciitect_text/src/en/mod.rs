@@ -10,6 +10,7 @@ mod fonts;
 mod shortcuts;
 mod timeline;
 mod tools;
+mod workshop;
 
 pub(crate) use bars::bars;
 pub(crate) use common::common;
@@ -20,3 +21,4 @@ pub(crate) use fonts::fonts;
 pub(crate) use shortcuts::shortcuts;
 pub(crate) use timeline::timeline;
 pub(crate) use tools::tools;
+pub(crate) use workshop::workshop;

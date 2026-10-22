@@ -4,12 +4,13 @@
 //! result, a progress or a picked shade comes or goes. Nothing is cut: a long name ends early
 //! with `…` on the source's line and wraps on the result's.
 
+use asciitect_text::{CommonText, WorkshopText};
 use eframe::egui::{self, Align, Label, Layout, Ui, Vec2};
 
 use super::job::Computer;
-use super::shade_panel::{self, text_zone};
+use super::shade_panel::text_zone;
 use super::source::Picture;
-use super::{Asked, CLICK_HELP, Open, layout};
+use super::{Asked, Open, layout};
 
 impl Open {
     /// The bottom of the shade column, in a bottom-up `ui`: Cancel and Apply, what the result
@@ -21,28 +22,35 @@ impl Open {
         let name = &self.picture.layer;
         let result = self
             .added()
-            .map_or_else(String::new, |added| result_line(name, &added.to_string()));
+            .map_or_else(String::new, |added| result_line(name, added));
         // Longer than the line ever gets (the name, already cut as the drawing cuts it, and the
         // most colours): its zone keeps its height before the first result too.
-        let result_template = result_line(name, &u16::MAX.to_string());
+        let result_template = result_line(name, usize::from(u16::MAX));
         let progress = self
             .computer
             .as_ref()
             .and_then(Computer::progress)
             .map_or_else(String::new, |progress| {
-                format!("Converting… {} / {}", progress.done, progress.total)
+                WorkshopText::Converting {
+                    done: progress.done,
+                    total: progress.total,
+                }
+                .to_string()
             });
         let share = self.picked.map_or_else(String::new, |picked| {
-            format!("{} cells share this shade", picked.cells)
+            WorkshopText::CellsShareShade {
+                cells: picked.cells,
+            }
+            .to_string()
         });
         let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
         let row = Vec2::new(ui.available_width(), layout::button_height(ui));
         ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            if ui.button("Cancel").clicked() {
+            if ui.button(CommonText::Cancel.to_string()).clicked() {
                 asked = Some(Asked::Cancel);
             }
             if ui
-                .add_enabled(can_apply, egui::Button::new("Apply"))
+                .add_enabled(can_apply, egui::Button::new(CommonText::Apply.to_string()))
                 .clicked()
             {
                 asked = Some(Asked::Apply);
@@ -50,11 +58,21 @@ impl Open {
         });
         // Each zone keeps its place and its height, empty or not.
         text_zone(ui, &result, &result_template);
-        let most = u32::MAX.to_string();
-        text_zone(ui, &progress, &format!("Converting… {most} / {most}"));
-        text_zone(ui, &share, &format!("{most} cells share this shade"));
-        text_zone(ui, CLICK_HELP, CLICK_HELP);
-        let compare = ui.add_enabled(can_compare, egui::Button::new(shade_panel::COMPARE));
+        let progress_template = WorkshopText::Converting {
+            done: u32::MAX,
+            total: u32::MAX,
+        };
+        text_zone(ui, &progress, &progress_template.to_string());
+        let share_template = WorkshopText::CellsShareShade {
+            cells: u32::MAX as usize,
+        };
+        text_zone(ui, &share, &share_template.to_string());
+        let help = WorkshopText::ClickHelp.to_string();
+        text_zone(ui, &help, &help);
+        let compare = ui.add_enabled(
+            can_compare,
+            egui::Button::new(WorkshopText::CompareHold.to_string()),
+        );
         let held = compare.is_pointer_button_down_on();
         if held != self.comparing {
             self.comparing = held;
@@ -76,9 +94,13 @@ impl Open {
         // Bottom-up: the slider's place first, then the name above it.
         let (slider_rect, _) =
             ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
-        let name = format!("Image {shown} of {images}");
+        let name = WorkshopText::ImageOf { shown, images }.to_string();
         let most = asciitect_io::MAX_ANIMATION_FRAMES;
-        let template = format!("Image {most} of {most}");
+        let template = WorkshopText::ImageOf {
+            shown: most,
+            images: most,
+        }
+        .to_string();
         let font = egui::TextStyle::Body.resolve(ui.style());
         let zone = ui.ctx().fonts_mut(|fonts| {
             fonts
@@ -146,6 +168,10 @@ pub(super) fn source_line(ui: &mut Ui, picture: &Picture) {
 }
 
 /// What the result line says of a layer named `name` adding `added` colours.
-fn result_line(name: &str, added: &str) -> String {
-    format!("Result: a new layer “{name}”, {added} colours added to the palette")
+fn result_line(name: &str, added: usize) -> String {
+    WorkshopText::ResultLine {
+        name: name.to_owned(),
+        added,
+    }
+    .to_string()
 }

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use asciitect_convert::{Candidate, Colours, GlyphChoices, Ranked, Rule, Shade};
 use asciitect_core::{Font, GlyphId, Rgb};
+use asciitect_text::WorkshopText;
 use eframe::egui::{
     self, Align, Button, Color32, CursorIcon, Label, Layout, Rect, Response, RichText, Sense,
     StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
@@ -18,11 +19,6 @@ use eframe::egui::{
 
 use crate::glyphs::{self, GlyphSheet as Atlas};
 use crate::theme;
-
-/// The button that shows the picture in place of the result while it is held.
-pub const COMPARE: &str = "Hold to compare with the image";
-/// What the rule list says of its rules.
-pub const RULES_NOTE: &str = "Each one undoes on its own. They stay valid when sliders move.";
 
 /// The glyph tiles: the glyph of the shade, then those that may replace it.
 pub const TILES: usize = 8;
@@ -45,9 +41,25 @@ const RULE_TILE: f32 = 22.0;
 /// Space between two tiles or swatches, in points.
 const GAP: f32 = 4.0;
 
-/// The longest texts of the zones, which give them their height.
-const SHADE_TEMPLATE: &str = "“#65535” on #ffffff";
-const INK_TEMPLATE: &str = "ink #ffffff · 4294967295 cells";
+/// The longest text of the shade zone, which gives it its height.
+fn shade_template() -> String {
+    WorkshopText::ShadeOn {
+        glyph: "#65535".to_owned(),
+        // text-ok: a colour, only as long as the longest
+        background: "ffffff".to_owned(),
+    }
+    .to_string()
+}
+
+/// The longest text of the ink zone, which gives it its height.
+fn ink_template() -> String {
+    WorkshopText::ShadeInk {
+        // text-ok: a colour, only as long as the longest
+        ink: "ffffff".to_owned(),
+        cells: u32::MAX as usize,
+    }
+    .to_string()
+}
 
 /// The shade picked by a click on the drawing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,18 +110,19 @@ impl ShadePanel {
     /// click asked for.
     pub fn show(&mut self, ui: &mut Ui, seen: &Seen) -> Option<Action> {
         let mut action = None;
-        heading(ui, "SELECTED SHADE");
+        heading(ui, &WorkshopText::SelectedShade);
         self.selected(ui, seen);
-        heading(ui, "GLYPH · BEST MATCHES FIRST");
+        heading(ui, &WorkshopText::GlyphBestMatches);
         action = action.or(self.glyph_tiles(ui, seen));
         action = action.or(choice_buttons(ui, seen));
-        heading(ui, "FOREGROUND · NEARBY COLOURS");
+        heading(ui, &WorkshopText::ForegroundNearby);
         action = action.or(swatches(ui, seen, Side::Ink));
-        heading(ui, "BACKGROUND · NEARBY COLOURS");
+        heading(ui, &WorkshopText::BackgroundNearby);
         action = action.or(swatches(ui, seen, Side::Background));
-        heading(ui, "REPLACEMENTS");
+        heading(ui, &WorkshopText::Replacements);
         action = action.or(self.rule_list(ui, seen));
-        text_zone(ui, RULES_NOTE, RULES_NOTE);
+        let note = WorkshopText::RulesNote.to_string();
+        text_zone(ui, &note, &note);
         action
     }
 
@@ -121,12 +134,16 @@ impl ShadePanel {
                 .glyph
                 .map_or_else(|| " ".to_owned(), |id| glyph_text(seen.font, id));
             (
-                format!("“{text}” on #{}", hex(seen.colours, shade.bg)),
-                format!(
-                    "ink #{} · {} cells",
-                    hex(seen.colours, shade.fg),
-                    picked.cells
-                ),
+                WorkshopText::ShadeOn {
+                    glyph: text,
+                    background: hex(seen.colours, shade.bg),
+                }
+                .to_string(),
+                WorkshopText::ShadeInk {
+                    ink: hex(seen.colours, shade.fg),
+                    cells: picked.cells,
+                }
+                .to_string(),
             )
         });
         ui.horizontal_top(|ui| {
@@ -134,8 +151,8 @@ impl ShadePanel {
             let shade = seen.picked.map(|picked| picked.shade);
             self.paint_shade(ui, seen, shade, rect);
             ui.vertical(|ui| {
-                text_zone(ui, &first, SHADE_TEMPLATE);
-                text_zone(ui, &second, INK_TEMPLATE);
+                text_zone(ui, &first, &shade_template());
+                text_zone(ui, &second, &ink_template());
             });
         });
     }
@@ -178,10 +195,13 @@ impl ShadePanel {
                         bg: shade.bg,
                     });
                     let name = glyph.map_or_else(
-                        || "Empty".to_owned(),
+                        || WorkshopText::Empty.to_string(),
                         |id| {
-                            let state = if current { "current" } else { "replace" };
-                            format!("Glyph {} · {state}", glyph_text(seen.font, id))
+                            WorkshopText::GlyphTile {
+                                glyph: glyph_text(seen.font, id),
+                                current,
+                            }
+                            .to_string()
                         },
                     );
                     let response = self.tile(ui, seen, vec2(width, TILE_HEIGHT), replaced, &name);
@@ -324,10 +344,10 @@ impl ShadePanel {
             UiBuilder::new()
                 .max_rect(count)
                 .layout(Layout::left_to_right(Align::Center)),
-            |ui| ui.add(Label::new(format!("{cells} cells")).wrap()),
+            |ui| ui.add(Label::new(WorkshopText::RuleCells { cells }.to_string()).wrap()),
         );
-        let label = format!("Remove rule {}", place + 1);
-        let response = ui.interact(cross, ui.id().with(("rule", place)), Sense::click());
+        let label = WorkshopText::RemoveRule { place: place + 1 }.to_string();
+        let response = ui.interact(cross, ui.id().with(("rule", place)), Sense::click()); // text-ok: id salt
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
         let stroke_color = if response.hovered() {
             theme::TEXT
@@ -386,15 +406,14 @@ fn swatches(ui: &mut Ui, seen: &Seen, side: Side) -> Option<Action> {
             };
             let (rect, response) = ui.allocate_exact_size(vec2(width, SWATCH_HEIGHT), sense);
             let name = colour.map_or_else(
-                || "Empty".to_owned(),
+                || WorkshopText::Empty.to_string(),
                 |colour| {
-                    let side = if side == Side::Ink {
-                        "Ink"
-                    } else {
-                        "Background"
-                    };
-                    let current = if at == 0 { " · current" } else { "" };
-                    format!("{side} #{}{current}", colour.to_hex())
+                    WorkshopText::Swatch {
+                        background: side == Side::Background,
+                        hex: colour.to_hex(),
+                        current: at == 0,
+                    }
+                    .to_string()
                 },
             );
             response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, &name));
@@ -446,11 +465,13 @@ fn choice_buttons(ui: &mut Ui, seen: &Seen) -> Option<Action> {
         ui.spacing_mut().item_spacing.x = GAP;
         let ban = ui.add_enabled(
             glyph.is_some(),
-            Button::selectable(banned, "Ban glyph").min_size(vec2(width, height)),
+            Button::selectable(banned, WorkshopText::BanGlyph.to_string())
+                .min_size(vec2(width, height)),
         );
         let favour = ui.add_enabled(
             glyph.is_some(),
-            Button::selectable(favourite, "Favourite glyph").min_size(vec2(width, height)),
+            Button::selectable(favourite, WorkshopText::FavouriteGlyph.to_string())
+                .min_size(vec2(width, height)),
         );
         if let Some(id) = glyph {
             if ban.clicked() {
@@ -540,9 +561,9 @@ fn ink_of(candidates: &[Candidate], glyph: GlyphId) -> Option<u16> {
 }
 
 /// The heading of a zone: small, dimmed, one line.
-fn heading(ui: &mut Ui, name: &str) {
+fn heading(ui: &mut Ui, name: &WorkshopText) {
     ui.separator();
-    ui.label(RichText::new(name).small().color(theme::DIM));
+    ui.label(RichText::new(name.to_string()).small().color(theme::DIM));
 }
 
 /// `text`, wrapped, in a zone as high as `template` needs at the width of `ui`: the zone keeps

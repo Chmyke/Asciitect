@@ -38,6 +38,7 @@ use asciitect_convert::{GlyphChoices, Rule, Settings, Shade};
 use asciitect_core::{Document, GlyphId};
 #[cfg(feature = "testing")]
 use asciitect_render::Image;
+use asciitect_text::WorkshopText;
 use eframe::egui::{self, Align, CursorIcon, Key, Label, Layout, Modifiers, Rect, Ui, Vec2};
 
 use crate::editor::Editor;
@@ -55,12 +56,7 @@ use preview::Preview;
 use settings_panel::SettingsPanel;
 use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates};
 use source::Picture;
-pub use source::{PASTED_NAME, REFERENCE_NAME, WorkshopSource};
-
-/// The heading of the workshop.
-pub const TITLE: &str = "Convert image";
-/// What the middle says before a cell is clicked.
-pub const CLICK_HELP: &str = "Click a cell to replace every cell of the same shade";
+pub use source::{REFERENCE_NAME, WorkshopSource};
 
 /// What came of the workshop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -804,7 +800,7 @@ impl Open {
     /// conversion. A change computes again, quickly while a slider is held and fully once it
     /// is let go.
     fn settings_column(&mut self, ui: &mut Ui, doc: &Document) {
-        ui.heading(TITLE);
+        ui.heading(WorkshopText::Title.to_string());
         footer::source_line(ui, &self.picture);
         // Two lines, whatever the message: what follows never moves.
         let width = ui.available_width();

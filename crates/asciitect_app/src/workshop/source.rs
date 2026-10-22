@@ -11,9 +11,7 @@ use asciitect_convert::{
 };
 use asciitect_core::{CellGeometry, Document, layer_name};
 use asciitect_io::AnimationFrame;
-/// The name of the layer a conversion of a pasted image makes.
-pub const PASTED_NAME: &str = "Pasted image";
-
+use asciitect_text::WorkshopText;
 /// What the workshop converts.
 pub enum WorkshopSource {
     /// The reference of the drawing, where it lies.
@@ -69,7 +67,8 @@ impl Picture {
                 (name, stem, frames)
             }
             WorkshopSource::Pasted { frames } => {
-                (PASTED_NAME.to_owned(), PASTED_NAME.to_owned(), frames)
+                let name = WorkshopText::PastedImage.to_string();
+                (name.clone(), name, frames)
             }
         };
         let first = frames
@@ -118,9 +117,7 @@ impl Picture {
             ConvertError::TooLarge => {
                 let geometry = CellGeometry::of(&doc.font, doc.cell_shape());
                 let most = most_cells(geometry.cell_w, geometry.cell_h, self.frames.len());
-                format!(
-                    "This drawing is too large to convert (at most {most} cells at this pitch)."
-                )
+                WorkshopText::TooLarge { most }.to_string()
             }
             error => error.to_string(),
         })

@@ -71,6 +71,7 @@ impl Preview {
                 texture.set(pixels, PICTURE_TEXTURE);
                 texture
             }
+            // text-ok: texture name
             None => ctx.load_texture("workshop-preview", pixels, PICTURE_TEXTURE),
         };
         self.drawing = Some((texture, display));
@@ -98,6 +99,7 @@ impl Preview {
         }
         match &mut self.highlight {
             Some(texture) => texture.set(mask, CELL_TEXTURE),
+            // text-ok: texture name
             None => self.highlight = Some(ctx.load_texture("workshop-shade", mask, CELL_TEXTURE)),
         }
     }

@@ -10,6 +10,7 @@ mod fonts;
 mod shortcuts;
 mod timeline;
 mod tools;
+mod workshop;
 
 pub use bars::BarText;
 pub use common::CommonText;
@@ -20,3 +21,4 @@ pub use fonts::FontsText;
 pub use shortcuts::ShortcutText;
 pub use timeline::TimelineText;
 pub use tools::ToolText;
+pub use workshop::WorkshopText;

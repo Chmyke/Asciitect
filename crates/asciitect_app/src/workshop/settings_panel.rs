@@ -7,6 +7,7 @@
 
 use asciitect_convert::{ColourSource, Method, Settings};
 use asciitect_core::{CellGeometry, CellShape, Document};
+use asciitect_text::WorkshopText;
 use eframe::egui::{
     self, Button, DragValue, Label, Rect, Response, RichText, Sense, Slider, Ui, Vec2, WidgetInfo,
     WidgetType, emath::Numeric, vec2,
@@ -17,29 +18,18 @@ use super::glyph_sheet::Sheet;
 use super::layout::button_height;
 use crate::theme;
 
-/// The name of the seed field.
-pub const SEED: &str = "Seed";
-/// The button that throws the dice.
-pub const SHUFFLE: &str = "Shuffle";
-/// The tooltip of a section's lock.
-pub const LOCK_TIP: &str = "Lock this section against Shuffle";
-/// The tooltip of Blocks when the font has nothing to draw blocks with.
-pub const NO_BLOCKS: &str = "This font has no block glyphs.";
-/// The button that opens the glyph sheet.
-pub const EDIT_GLYPHS: &str = "Edit…";
-
 /// The names before a slider or a field: the column of names is as wide as the widest, so
 /// that none is cut.
-const NAMES: [&str; 9] = [
-    "Edge threshold",
-    "Brightness",
-    "Contrast",
-    "Gamma",
-    "Sharpen",
-    "Detail ↔ Texture",
-    "Count",
-    "Dither",
-    "Variants",
+const NAMES: [WorkshopText; 9] = [
+    WorkshopText::EdgeThreshold,
+    WorkshopText::Brightness,
+    WorkshopText::Contrast,
+    WorkshopText::Gamma,
+    WorkshopText::Sharpen,
+    WorkshopText::DetailTexture,
+    WorkshopText::Count,
+    WorkshopText::Dither,
+    WorkshopText::Variants,
 ];
 /// The widest value a slider or a field of the column shows: every value box is as wide as it,
 /// so that no value moves the edge of its box (Brightness and Contrast go down to -100).
@@ -48,11 +38,11 @@ const WIDEST_VALUE: &str = "-100";
 const LOCK: f32 = 18.0;
 
 /// The methods, in the order of their buttons.
-const METHODS: [(Method, &str); 4] = [
-    (Method::Shape, "Shape"),
-    (Method::Density, "Density"),
-    (Method::Edges, "Edges"),
-    (Method::Blocks, "Blocks"),
+const METHODS: [(Method, WorkshopText); 4] = [
+    (Method::Shape, WorkshopText::MethodShape),
+    (Method::Density, WorkshopText::MethodDensity),
+    (Method::Edges, WorkshopText::MethodEdges),
+    (Method::Blocks, WorkshopText::MethodBlocks),
 ];
 
 /// What a frame of the column did to the tuning.
@@ -103,25 +93,25 @@ impl SettingsPanel {
         } = tuning;
         let settings = &mut recipe.settings;
 
-        section(ui, "METHOD", Some(&mut locks.method));
+        section(ui, &WorkshopText::SectionMethod, Some(&mut locks.method));
         self.methods(ui, settings, &mut edited);
         let edges = settings.method == Method::Edges;
         slider(
             ui,
-            "Edge threshold",
+            &WorkshopText::EdgeThreshold,
             &mut settings.edge_threshold,
             0..=100,
             edges,
             &mut edited,
         );
 
-        section(ui, "SIZE", None);
+        section(ui, &WorkshopText::SectionSize, None);
         line(ui, &size_line(doc));
 
-        section(ui, "IMAGE", Some(&mut locks.image));
+        section(ui, &WorkshopText::SectionImage, Some(&mut locks.image));
         slider(
             ui,
-            "Brightness",
+            &WorkshopText::Brightness,
             &mut settings.brightness,
             -100..=100,
             true,
@@ -129,7 +119,7 @@ impl SettingsPanel {
         );
         slider(
             ui,
-            "Contrast",
+            &WorkshopText::Contrast,
             &mut settings.contrast,
             -100..=100,
             true,
@@ -138,7 +128,7 @@ impl SettingsPanel {
         gamma(ui, &mut settings.gamma, &mut edited);
         slider(
             ui,
-            "Sharpen",
+            &WorkshopText::Sharpen,
             &mut settings.sharpen,
             0..=100,
             true,
@@ -146,7 +136,7 @@ impl SettingsPanel {
         );
         slider(
             ui,
-            "Detail ↔ Texture",
+            &WorkshopText::DetailTexture,
             &mut settings.texture,
             0..=100,
             true,
@@ -155,8 +145,10 @@ impl SettingsPanel {
 
         // Edit… takes the place a lock has in the other headings: the line below has the whole
         // width, and its length never moves the button.
-        let heading = section(ui, "GLYPHS", None);
-        let edit = at_the_right(ui, heading, |ui| ui.button(EDIT_GLYPHS));
+        let heading = section(ui, &WorkshopText::SectionGlyphs, None);
+        let edit = at_the_right(ui, heading, |ui| {
+            ui.button(WorkshopText::EditGlyphs.to_string())
+        });
         let density = settings.method == Method::Density;
         line(ui, self.sheet.summary(&doc.font, recipe, density));
         if edit.clicked() {
@@ -169,13 +161,13 @@ impl SettingsPanel {
         }
         let settings = &mut recipe.settings;
 
-        section(ui, "COLOURS", Some(&mut locks.colours));
+        section(ui, &WorkshopText::SectionColours, Some(&mut locks.colours));
         colours(ui, settings, count, &mut edited);
 
-        section(ui, "DITHER", Some(&mut locks.dither));
+        section(ui, &WorkshopText::SectionDither, Some(&mut locks.dither));
         slider(
             ui,
-            "Dither",
+            &WorkshopText::Dither,
             &mut settings.dither,
             0..=100,
             true,
@@ -183,7 +175,7 @@ impl SettingsPanel {
         );
         slider(
             ui,
-            "Variants",
+            &WorkshopText::Variants,
             &mut settings.variants,
             0..=100,
             true,
@@ -198,7 +190,7 @@ impl SettingsPanel {
         let mut seed = settings.seed;
         let mut shuffled = false;
         ui.horizontal(|ui| {
-            let label = ui.label(SEED);
+            let label = ui.label(WorkshopText::Seed.to_string());
             // As wide as the largest seed, typed or not: Shuffle never moves.
             let width = text_width(ui, &u32::MAX.to_string(), &egui::TextStyle::Body)
                 + 2.0 * ui.spacing().button_padding.x
@@ -216,7 +208,7 @@ impl SettingsPanel {
             if field.changed() {
                 shuffled = true;
             }
-            if ui.button(SHUFFLE).clicked() {
+            if ui.button(WorkshopText::Shuffle.to_string()).clicked() {
                 seed = next_seed(settings.seed, ui.input(|input| input.time));
                 shuffled = true;
             }
@@ -236,11 +228,11 @@ impl SettingsPanel {
         ui.horizontal(|ui| {
             for (method, name) in METHODS {
                 let enabled = method != Method::Blocks || self.has_blocks;
-                let button = Button::new(name).selected(settings.method == method);
+                let button = Button::new(name.to_string()).selected(settings.method == method);
                 let response = ui
                     .add_enabled_ui(enabled, |ui| ui.add_sized(vec2(width, height), button))
                     .inner
-                    .on_disabled_hover_text(NO_BLOCKS);
+                    .on_disabled_hover_text(WorkshopText::NoBlocks.to_string());
                 if response.clicked() && settings.method != method {
                     settings.method = method;
                     edited.changed = true;
@@ -259,11 +251,11 @@ fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edi
     let from_image = matches!(settings.colours, ColourSource::FromImage(_));
     ui.horizontal(|ui| {
         for (source, name) in [
-            (ColourSource::Drawing, "Drawing palette"),
-            (ColourSource::FromImage(*kept), "From image"),
+            (ColourSource::Drawing, WorkshopText::DrawingPalette),
+            (ColourSource::FromImage(*kept), WorkshopText::FromImage),
         ] {
             let selected = from_image == matches!(source, ColourSource::FromImage(_));
-            let button = Button::new(name).selected(selected);
+            let button = Button::new(name.to_string()).selected(selected);
             if ui.add_sized(vec2(width, height), button).clicked() && !selected {
                 settings.colours = source;
                 edited.changed = true;
@@ -271,7 +263,7 @@ fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edi
         }
     });
     let mut count = *kept;
-    let field = named(ui, "Count", |ui| {
+    let field = named(ui, &WorkshopText::Count, |ui| {
         ui.add_enabled(
             from_image,
             DragValue::new(&mut count)
@@ -291,17 +283,14 @@ fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edi
 pub fn size_line(doc: &Document) -> String {
     let shape = doc.cell_shape();
     let cell = CellGeometry::of(&doc.font, shape);
-    let pitch = match shape {
-        CellShape::Native => "native",
-        CellShape::Square => "square",
-    };
-    format!(
-        "{} × {} cells · pitch {pitch} {}×{}",
-        doc.cols(),
-        doc.rows(),
-        cell.cell_w,
-        cell.cell_h
-    )
+    WorkshopText::SizeLine {
+        cols: doc.cols(),
+        rows: doc.rows(),
+        square: shape == CellShape::Square,
+        cell_w: cell.cell_w,
+        cell_h: cell.cell_h,
+    }
+    .to_string()
 }
 
 /// The seed Shuffle draws after `seed`, mixed with the clock of the interface (`time`, in
@@ -322,20 +311,21 @@ fn next_seed(seed: u32, time: f64) -> u32 {
 
 /// The heading of a section, with its lock at the right when it has one; one height either way.
 /// Returns the row, whose right end a heading without a lock may give a button.
-fn section(ui: &mut Ui, name: &str, lock: Option<&mut bool>) -> Rect {
+fn section(ui: &mut Ui, name: &WorkshopText, lock: Option<&mut bool>) -> Rect {
+    let name = name.to_string();
     ui.separator();
     let height = ui.spacing().interact_size.y.max(LOCK);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.put(
         rect,
-        Label::new(RichText::new(name).small().color(theme::DIM)),
+        Label::new(RichText::new(&name).small().color(theme::DIM)),
     );
     if let Some(locked) = lock {
         let at = Rect::from_min_size(
             egui::pos2(rect.right() - LOCK, rect.center().y - LOCK / 2.0),
             Vec2::splat(LOCK),
         );
-        lock_button(ui, at, name, locked);
+        lock_button(ui, at, &name, locked);
     }
     rect
 }
@@ -364,8 +354,12 @@ fn text_width(ui: &Ui, text: &str, style: &egui::TextStyle) -> f32 {
 
 /// The lock of section `name` at `rect`: a click closes or opens it.
 fn lock_button(ui: &mut Ui, rect: Rect, name: &str, locked: &mut bool) {
+    // text-ok: id salt
     let response = ui.interact(rect, ui.id().with(("lock", name)), Sense::click());
-    let label = format!("Lock {name}");
+    let label = WorkshopText::LockSection {
+        name: name.to_owned(),
+    }
+    .to_string();
     let is_locked = *locked;
     response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_locked, &label));
     if response.clicked() {
@@ -379,7 +373,7 @@ fn lock_button(ui: &mut Ui, rect: Rect, name: &str, locked: &mut bool) {
         theme::DIM
     };
     paint_lock(ui, rect, *locked, color);
-    response.on_hover_text(LOCK_TIP);
+    response.on_hover_text(WorkshopText::LockTip.to_string());
 }
 
 /// A padlock in lines, its shackle open when it is not `locked`.
@@ -409,7 +403,7 @@ fn paint_lock(ui: &Ui, rect: Rect, locked: bool, color: egui::Color32) {
 /// A slider named `name` over `range`, greyed unless `enabled`.
 fn slider<N: Numeric>(
     ui: &mut Ui,
-    name: &str,
+    name: &WorkshopText,
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
     enabled: bool,
@@ -426,7 +420,7 @@ fn slider<N: Numeric>(
 
 /// The gamma slider: stored in tenths, shown as the power it raises to.
 fn gamma(ui: &mut Ui, gamma: &mut u8, edited: &mut Edited) {
-    let response = named(ui, "Gamma", |ui| {
+    let response = named(ui, &WorkshopText::Gamma, |ui| {
         ui.add(
             Slider::new(gamma, 2..=50)
                 .custom_formatter(|value, _| format!("{:.1}", value / 10.0))
@@ -439,17 +433,17 @@ fn gamma(ui: &mut Ui, gamma: &mut u8, edited: &mut Edited) {
 
 /// A row with `name` in the width of the widest of `NAMES`, then the control `add` makes,
 /// named by it.
-fn named(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+fn named(ui: &mut Ui, name: &WorkshopText, add: impl FnOnce(&mut Ui) -> Response) -> Response {
     let names = NAMES
         .iter()
-        .map(|name| text_width(ui, name, &egui::TextStyle::Body))
+        .map(|name| text_width(ui, &name.to_string(), &egui::TextStyle::Body))
         .fold(0.0, f32::max);
     ui.horizontal(|ui| {
         let height = ui.spacing().interact_size.y;
         let (rect, _) = ui.allocate_exact_size(vec2(names.ceil(), height), Sense::hover());
         // WHY: the box fits every name, so nothing is ever cut; `truncate` keeps a name that
         // did not fit off the slider, and lets the test of the column see it.
-        let label = ui.put(rect, Label::new(name).truncate());
+        let label = ui.put(rect, Label::new(name.to_string()).truncate());
         // A value box is at least `interact_size.x` wide: as wide as the widest value, it keeps
         // one width whatever it shows.
         let value = text_width(ui, WIDEST_VALUE, &egui::TextStyle::Body)

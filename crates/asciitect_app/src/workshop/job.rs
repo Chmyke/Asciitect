@@ -13,6 +13,7 @@ use std::sync::{Arc, Weak};
 
 use asciitect_convert::{Colours, Engine, Frames, Plan, Ranked, Recipe};
 use asciitect_io::{Job, Progress, Step};
+use asciitect_text::WorkshopText;
 use eframe::egui;
 
 use crate::work::{Pilot, Poll, Runner};
@@ -240,7 +241,7 @@ impl Computer {
                 Poll::Lost => {
                     self.running = None;
                     self.stop = None;
-                    return Err(LOST.to_owned());
+                    return Err(WorkshopText::ConversionLost.to_string());
                 }
             }
         }
@@ -295,13 +296,13 @@ impl Computer {
                 self.running = Some((runner, work));
                 Ok(())
             }
-            Err(error) => Err(format!("Could not start the conversion: {error}")),
+            Err(error) => Err(WorkshopText::CouldNotStart {
+                error: error.to_string(),
+            }
+            .to_string()),
         }
     }
 }
-
-/// What the workshop says once its engine is lost.
-const LOST: &str = "The conversion stopped unexpectedly.";
 
 #[cfg(test)]
 mod tests {

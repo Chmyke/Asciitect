@@ -7,6 +7,7 @@
 
 use asciitect_convert::{GlyphChoices, Recipe};
 use asciitect_core::{Font, Glyph, GlyphId};
+use asciitect_text::WorkshopText;
 use eframe::egui::{
     self, CursorIcon, Popup, PopupCloseBehavior, Rect, Response, Sense, StrokeKind, Ui, WidgetInfo,
     WidgetType, vec2,
@@ -35,13 +36,13 @@ enum State {
 }
 
 impl State {
-    fn name(self) -> &'static str {
+    fn name(self) -> WorkshopText {
         match self {
-            Self::Allowed => "allowed",
-            Self::Banned => "banned",
-            Self::Favourite => "favourite",
-            Self::InRamp => "in the ramp",
-            Self::OutOfRamp => "out of the ramp",
+            Self::Allowed => WorkshopText::GlyphAllowed,
+            Self::Banned => WorkshopText::GlyphBanned,
+            Self::Favourite => WorkshopText::GlyphFavourite,
+            Self::InRamp => WorkshopText::GlyphInRamp,
+            Self::OutOfRamp => WorkshopText::GlyphOutOfRamp,
         }
     }
 }
@@ -81,9 +82,9 @@ fn summary(font: &Font, choices: &GlyphChoices, ramp: Option<&[GlyphId]>, densit
             .iter()
             .filter(|glyph| in_ramp(ramp, glyph.id()))
             .count();
-        return format!("{count} glyphs in the ramp");
+        return WorkshopText::GlyphsInRamp { count }.to_string();
     }
-    let (mut allowed, mut banned, mut favourite) = (0, 0, 0);
+    let (mut allowed, mut banned, mut favourite) = (0usize, 0usize, 0usize);
     for glyph in glyphs {
         match choice(choices, glyph.id()) {
             State::Banned => banned += 1,
@@ -91,7 +92,12 @@ fn summary(font: &Font, choices: &GlyphChoices, ramp: Option<&[GlyphId]>, densit
             _ => allowed += 1,
         }
     }
-    format!("{allowed} allowed · {banned} banned · {favourite} favourite")
+    WorkshopText::GlyphsSummary {
+        allowed,
+        banned,
+        favourite,
+    }
+    .to_string()
 }
 
 /// The ramp as a sorted set and the line of the GLYPHS section, made again only when what they
