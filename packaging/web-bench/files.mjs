@@ -121,7 +121,7 @@ const APPLY = 'Apply button of the workshop';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [MIRROR_TOGGLE]: { x: 819, y: 133 },
-  [SLASH_GLYPH]: { x: 1022, y: 259 },
+  [SLASH_GLYPH]: { x: 1215, y: 273 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
