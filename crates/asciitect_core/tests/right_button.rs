@@ -1,8 +1,8 @@
 //! The right button has a tool of its own, and the first button pressed leads a gesture.
 
 use asciitect_core::{
-    Brush, Button, Cell, Channel, ColorId, Document, FillMode, Font, GlyphId, Ink, Mask, Session,
-    Tool, ToolSettings,
+    Brush, BrushTip, Button, Cell, Channel, ColorId, Document, FillMode, Font, GlyphId, Ink, Mask,
+    Session, Tool, ToolSettings,
 };
 
 const HASH: GlyphId = GlyphId(35);
@@ -266,6 +266,8 @@ fn tool_settings_carry_over_and_stay_valid() {
                 all_frames: false,
             },
             filled: true,
+            pencil_tip: BrushTip::default(),
+            eraser_tip: BrushTip::default(),
         }
     );
 

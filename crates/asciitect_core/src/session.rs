@@ -20,9 +20,9 @@ use crate::cells::desktop_hint;
 use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
-    Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId, History, Ink,
-    Look, MAX_CELLS, Mask, Op, Reflection, Rgb, check_cells, ellipse_cells, flood_cells,
-    line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
+    BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId,
+    History, Ink, Look, MAX_CELLS, Mask, Op, Reflection, Rgb, check_cells, ellipse_cells,
+    flood_cells, footprint, line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -85,6 +85,10 @@ pub struct ToolSettings {
     pub fill: FillMode,
     /// Whether Rectangle and Ellipse paint their inside too.
     pub filled: bool,
+    /// The tip of the pencil.
+    pub pencil_tip: BrushTip,
+    /// The tip of the eraser.
+    pub eraser_tip: BrushTip,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -297,6 +301,10 @@ pub struct Session {
     pub filled: bool,
     /// Whether Rectangle and Ellipse make a square or a circle on screen (Shift held).
     square_shapes: bool,
+    /// The tip of the pencil. Not part of the document.
+    pencil_tip: BrushTip,
+    /// The tip of the eraser. Not part of the document.
+    eraser_tip: BrushTip,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<EraseRefusal>,
@@ -376,6 +384,8 @@ impl Session {
             fill: FillMode::default(),
             filled: false,
             square_shapes: false,
+            pencil_tip: BrushTip::default(),
+            eraser_tip: BrushTip::default(),
             erase_refused: None,
             cell_budget: MAX_CELLS,
             refused: None,
@@ -664,11 +674,16 @@ impl Session {
             .map_or_else(Vec::new, |drag| self.shape_writes(drag, drag.last))
     }
 
-    /// The hovered cell of a pencil or eraser and its reflections, as the stroke would write
-    /// them: during a stroke, the copies follow its press and leave the cells it owns alone.
+    /// The footprint of the hovered cell and its reflections, as the stroke would write them:
+    /// the tip of the stroke in progress, else of `tip_tool`, else a single cell. During a
+    /// stroke, the copies follow its press and leave the cells it owns alone.
     pub fn hover_copies(&self, at: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
         let mirror = self.doc.mirror();
-        let copies = mirror.copies(&[at]);
+        let tool = match self.drag() {
+            Some(drag) => Some(drag.tool),
+            None => self.tip_tool(),
+        };
+        let copies = mirror.copies(&self.tip_cells(tool, &[at]));
         match self.drag() {
             Some(drag) if matches!(drag.tool, Tool::Pencil | Tool::Eraser) => {
                 mirrored_writes(mirror, drag.start, &copies, &mut drag.owned.clone())
@@ -863,6 +878,8 @@ impl Session {
             mask: self.mask,
             fill: self.fill,
             filled: self.filled,
+            pencil_tip: self.pencil_tip,
+            eraser_tip: self.eraser_tip,
         }
     }
 
@@ -872,7 +889,38 @@ impl Session {
         self.mask = settings.mask;
         self.fill = settings.fill;
         self.filled = settings.filled;
+        self.pencil_tip = settings.pencil_tip;
+        self.eraser_tip = settings.eraser_tip;
         self.erase_refused = None;
+    }
+
+    /// The tip of `tool`: only the pencil and the eraser have one.
+    pub fn tip(&self, tool: Tool) -> Option<BrushTip> {
+        match tool {
+            Tool::Pencil => Some(self.pencil_tip),
+            Tool::Eraser => Some(self.eraser_tip),
+            _ => None,
+        }
+    }
+
+    /// Gives the pencil or the eraser a new tip. Returns false, changing nothing, for another
+    /// tool. A tip is a setting: it joins no undo step, and a stroke in progress takes it from
+    /// its next point.
+    pub fn set_tip(&mut self, tool: Tool, tip: BrushTip) -> bool {
+        match tool {
+            Tool::Pencil => self.pencil_tip = tip,
+            Tool::Eraser => self.eraser_tip = tip,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The tool whose tip the size keys and the hover outline follow: the left tool when it is
+    /// the pencil or the eraser, else the right tool when it is one, else none.
+    pub fn tip_tool(&self) -> Option<Tool> {
+        [self.tool, self.right_tool]
+            .into_iter()
+            .find(|tool| matches!(tool, Tool::Pencil | Tool::Eraser))
     }
 
     /// The tool of the pointer gesture in progress, which a tool change does not alter.
@@ -1281,10 +1329,37 @@ impl Session {
     /// that writes each; the stroke remembers the cells their owner wrote.
     fn stroke_writes(&mut self, points: &[(i32, i32)]) -> Vec<((i32, i32), Reflection)> {
         let mirror = self.doc.mirror();
+        let Some(Gesture::Pointer(drag)) = &self.gesture else {
+            return Vec::new();
+        };
+        let cells = self.tip_cells(Some(drag.tool), points);
         let Some(Gesture::Pointer(drag)) = &mut self.gesture else {
             return Vec::new();
         };
-        mirrored_writes(mirror, drag.start, &mirror.copies(points), &mut drag.owned)
+        mirrored_writes(mirror, drag.start, &mirror.copies(&cells), &mut drag.owned)
+    }
+
+    /// `points` each widened to the footprint of the tip of `tool`, every cell once, in the order
+    /// it first appears. A tool without a tip, or a tip of one cell, leaves `points` as they are.
+    /// The footprint is not cut to the canvas: the cells outside are ignored when written, and
+    /// their reflections may still land inside.
+    fn tip_cells(&self, tool: Option<Tool>, points: &[(i32, i32)]) -> Vec<(i32, i32)> {
+        let tip = tool.and_then(|tool| self.tip(tool));
+        let Some(tip) = tip.filter(|tip| tip.size > 1) else {
+            return points.to_vec();
+        };
+        let offsets = footprint(tip, self.doc.geometry());
+        let mut seen = std::collections::HashSet::with_capacity(points.len() * offsets.len());
+        let mut cells = Vec::with_capacity(points.len() * offsets.len());
+        for &(x, y) in points {
+            for &(dx, dy) in &offsets {
+                let cell = (x + dx, y + dy);
+                if seen.insert(cell) {
+                    cells.push(cell);
+                }
+            }
+        }
+        cells
     }
 
     /// Paints the pencil stroke in progress along `points`, with its reflections: the cells join
