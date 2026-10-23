@@ -9,7 +9,8 @@ use asciitect_core::{BrushTip, TipShape, Tool};
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{
-    Color32, Event, Key, MouseWheelUnit, PointerButton, Rect, Shape, TouchPhase, Vec2, pos2, vec2,
+    Color32, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Rect, Shape, TouchPhase, Vec2,
+    pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
@@ -575,4 +576,179 @@ fn hovering_the_drawing_previews_every_cell_a_press_writes() {
         ],
     );
     assert_eq!(painted(&window), copies.len());
+}
+
+/// A press of `key` as a keyboard sends it, with the `typed` text a layout makes of it.
+fn press(key: Key, modifiers: Modifiers, typed: Option<&str>) -> Vec<Event> {
+    let mut events = vec![Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }];
+    events.extend(typed.map(|text| Event::Text(text.to_owned())));
+    events
+}
+
+fn pencil_size(window: &Window) -> u8 {
+    tip(window, Tool::Pencil).size
+}
+
+#[test]
+fn the_bracket_keys_shrink_and_grow_the_tip_by_one_within_the_range() {
+    let mut window = window();
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(pencil_size(&window), 2);
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(pencil_size(&window), 3);
+    send(
+        &mut window,
+        press(Key::OpenBracket, Modifiers::NONE, Some("[")),
+    );
+    assert_eq!(pencil_size(&window), 2);
+    assert!(
+        shows(&window, ToolText::BrushRound, 2),
+        "the button says so"
+    );
+    for _ in 0..3 {
+        send(
+            &mut window,
+            press(Key::OpenBracket, Modifiers::NONE, Some("[")),
+        );
+    }
+    assert_eq!(pencil_size(&window), 1, "kept at the smallest size");
+    set_tip(&mut window, Tool::Pencil, TipShape::Square, 20);
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(
+        tip(&window, Tool::Pencil),
+        BrushTip::new(TipShape::Square, 20),
+        "kept at the largest size, and the shape stays"
+    );
+}
+
+#[test]
+fn a_key_press_and_its_text_act_once_and_two_presses_act_twice() {
+    let mut window = window();
+    let mut both = press(Key::CloseBracket, Modifiers::NONE, Some("]"));
+    both.extend(press(Key::CloseBracket, Modifiers::NONE, Some("]")));
+    send(&mut window, both);
+    assert_eq!(pencil_size(&window), 3, "two presses, one step each");
+    // A key press alone (a page without the text event) acts too.
+    send(&mut window, press(Key::CloseBracket, Modifiers::NONE, None));
+    assert_eq!(pencil_size(&window), 4);
+}
+
+#[test]
+fn a_bracket_typed_without_a_known_key_acts_like_the_key() {
+    let mut window = window();
+    // An AZERTY keyboard: the character comes with no bracket key, or with AltGr on a digit.
+    send(&mut window, [Event::Text("]".into())]);
+    assert_eq!(pencil_size(&window), 2);
+    let altgr = Modifiers::CTRL | Modifiers::ALT;
+    send(&mut window, press(Key::Num5, altgr, Some("[")));
+    assert_eq!(pencil_size(&window), 1, "AltGr+5 writes `[` once");
+    send(
+        &mut window,
+        [Event::Text("a".into()), Event::Text("[]".into())],
+    );
+    assert_eq!(pencil_size(&window), 1, "other text sets nothing");
+}
+
+#[test]
+fn the_keys_follow_the_tool_the_group_follows() {
+    let mut window = window();
+    window.state_mut().perform(Action::Eraser);
+    window.run();
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(tip(&window, Tool::Eraser).size, 2);
+    assert_eq!(pencil_size(&window), 1);
+    // Another left tool: the right tool decides, and with none of the two, nothing changes.
+    window.state_mut().perform(Action::Line);
+    window.run();
+    assert_eq!(window.state().editor.session.tip_tool(), Some(Tool::Eraser));
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(tip(&window, Tool::Eraser).size, 3);
+    assert!(window.state_mut().editor.session.set_right_tool(Tool::Fill));
+    window.run();
+    assert_eq!(window.state().editor.session.tip_tool(), None);
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(tip(&window, Tool::Eraser).size, 3);
+    assert_eq!(pencil_size(&window), 1);
+}
+
+#[test]
+fn typing_a_text_writes_the_bracket_and_sets_nothing() {
+    let mut window = window();
+    window.key_press(Key::T);
+    window.run();
+    click(&mut window, 1, 1);
+    send(
+        &mut window,
+        press(Key::OpenBracket, Modifiers::NONE, Some("[")),
+    );
+    send(
+        &mut window,
+        press(Key::CloseBracket, Modifiers::NONE, Some("]")),
+    );
+    assert_eq!(char_at(&window, 1, 1), Some('['));
+    assert_eq!(char_at(&window, 2, 1), Some(']'));
+    assert_eq!(pencil_size(&window), 1);
+}
+
+#[test]
+fn a_bracket_typed_in_the_size_field_stays_out_and_sets_nothing() {
+    let mut window = window();
+    type_size(&mut window, "[", Key::Enter);
+    assert_eq!(pencil_size(&window), 1);
+    open_menu(&mut window);
+    window
+        .get_by_role_and_label(Role::SpinButton, &text(ToolText::BrushSizeField))
+        .focus();
+    window.run();
+    for typed in ["1", "[", "2", "]"] {
+        window.event(Event::Text(typed.into()));
+        window.run();
+    }
+    assert_eq!(size_field(&window), "12", "only the digits stay");
+    assert_eq!(pencil_size(&window), 1, "and no step was taken");
+}
+
+#[test]
+fn the_shortcuts_window_lists_both_actions_and_the_search_for_brush_finds_them() {
+    let mut window = window();
+    window.state_mut().perform(Action::Help);
+    window.run();
+    window.get_by_role_and_label(Role::Label, "Smaller brush");
+    window.get_by_role_and_label(Role::Label, "Larger brush");
+    window.get_by_role_and_label(Role::Label, "[");
+    window.get_by_role_and_label(Role::Label, "]");
+    window.event(Event::Text("brush".into()));
+    window.run();
+    window.get_by_role_and_label(Role::Label, "Smaller brush");
+    window.get_by_role_and_label(Role::Label, "Larger brush");
+    assert!(
+        window
+            .query_by_role_and_label(Role::Label, "Undo")
+            .is_none(),
+        "the search filtered the rows"
+    );
 }

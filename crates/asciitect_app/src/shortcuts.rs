@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use asciitect_core::{Tool, Turn};
-use asciitect_text::ShortcutText;
+use asciitect_text::{ShortcutText, ToolText};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
@@ -38,6 +38,8 @@ pub enum Action {
     ReferenceTool,
     SwapColors,
     ToggleReference,
+    SmallerBrush,
+    LargerBrush,
     FlipHorizontal,
     FlipVertical,
     RotateRight,
@@ -78,7 +80,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 33] = [
+    pub const ALL: [Action; 35] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -107,6 +109,8 @@ impl Action {
         Self::ReferenceTool,
         Self::SwapColors,
         Self::ToggleReference,
+        Self::SmallerBrush,
+        Self::LargerBrush,
         Self::FlipHorizontal,
         Self::FlipVertical,
         Self::RotateRight,
@@ -145,6 +149,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::SwapColors => ShortcutText::ActionSwapColors,
             Self::ToggleReference => ShortcutText::ActionToggleReference,
+            // The brush stepper of the tool options says the same words.
+            Self::SmallerBrush => return ToolText::BrushSmaller.to_string(),
+            Self::LargerBrush => return ToolText::BrushLarger.to_string(),
             Self::FlipHorizontal => ShortcutText::ActionFlipHorizontal,
             Self::FlipVertical => ShortcutText::ActionFlipVertical,
             Self::RotateRight => ShortcutText::ActionRotateRight,
@@ -194,6 +201,8 @@ impl Action {
             Self::ReferenceTool => plain(Key::P),
             Self::SwapColors => plain(Key::X),
             Self::ToggleReference => plain(Key::H),
+            Self::SmallerBrush => plain(Key::OpenBracket),
+            Self::LargerBrush => plain(Key::CloseBracket),
             Self::FlipHorizontal => shift(Key::H),
             Self::FlipVertical => shift(Key::V),
             Self::RotateRight => shift(Key::R),
@@ -214,6 +223,15 @@ impl Action {
             Self::Select => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
             Self::ReferenceTool => Some(Tool::Reference),
+            _ => None,
+        }
+    }
+
+    /// How much the action changes the brush size: -1 to shrink it, 1 to grow it.
+    pub fn brush_step(self) -> Option<i8> {
+        match self {
+            Self::SmallerBrush => Some(-1),
+            Self::LargerBrush => Some(1),
             _ => None,
         }
     }
@@ -676,6 +694,26 @@ mod tests {
     }
 
     #[test]
+    fn the_brackets_shrink_and_grow_the_brush_and_name_it_in_the_tooltips() {
+        assert_eq!(
+            resolve(Key::OpenBracket, Modifiers::NONE),
+            Some(Action::SmallerBrush)
+        );
+        assert_eq!(
+            resolve(Key::CloseBracket, Modifiers::NONE),
+            Some(Action::LargerBrush)
+        );
+        assert_eq!(resolve(Key::OpenBracket, Modifiers::COMMAND), None);
+        assert_eq!(Action::SmallerBrush.brush_step(), Some(-1));
+        assert_eq!(Action::LargerBrush.brush_step(), Some(1));
+        assert_eq!(Action::Pencil.brush_step(), None);
+        assert_eq!(Action::SmallerBrush.tip(), "Smaller brush · [");
+        assert_eq!(Action::LargerBrush.tip(), "Larger brush · ]");
+        // A page leaves a plain character to the browser, which a text field needs.
+        assert!(!belongs_to_page(Key::OpenBracket, Modifiers::NONE, true));
+    }
+
+    #[test]
     fn the_four_turns_come_in_the_order_of_the_core_and_just_before_help() {
         let turns: Vec<Turn> = Action::ALL.iter().filter_map(|a| a.turn()).collect();
         assert_eq!(turns, Turn::ALL);
@@ -685,7 +723,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 33);
+        assert_eq!(Action::ALL.len(), 35);
     }
 
     #[test]

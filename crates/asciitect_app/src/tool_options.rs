@@ -1,8 +1,8 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
 //! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and
-//! Ellipse fill their inside, and the mirror axes of the drawing. All are always there, Fill and Filled greyed while their tools are on
-//! neither mouse button, and Brush while neither is the Pencil or the Eraser, so choosing a tool
-//! never moves anything.
+//! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
+//! Filled greyed while their tools are on neither mouse button, and Brush while neither is the
+//! Pencil or the Eraser, so choosing a tool never moves anything.
 
 use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, Session, TipShape, Tool};
 use eframe::egui::{
@@ -34,9 +34,9 @@ impl BrushMenu {
 const TOGGLE_GAP: f32 = 3.0;
 
 /// The Brush group, the Writes toggles, the Fill choices, the Filled toggle and the Mirror
-/// toggles. Each group keeps together: when two do not fit side by side the line breaks between them, with no
-/// separator at the end of a line or at the start of the next, as in the strip above (see
-/// `layout::group_breaks`).
+/// toggles. Each group keeps together: when two do not fit side by side the line breaks between
+/// them, with no separator at the end of a line or at the start of the next, as in the strip
+/// above (see `layout::group_breaks`).
 pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
     ui.horizontal_wrapped(|ui| {
         let gap = ui.spacing().item_spacing.x;

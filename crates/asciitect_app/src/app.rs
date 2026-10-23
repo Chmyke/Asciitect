@@ -337,6 +337,11 @@ impl App {
             }
             return;
         }
+        if let Some(step) = action.brush_step() {
+            // A setting, not an edit: it neither stops the playback nor joins an undo step.
+            self.step_brush(step);
+            return;
+        }
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             // A text cursor left behind would swallow the next shortcut letters.
@@ -411,8 +416,24 @@ impl App {
             | Action::Picker
             | Action::Select
             | Action::Text
-            | Action::ReferenceTool => {}
+            | Action::ReferenceTool
+            | Action::SmallerBrush
+            | Action::LargerBrush => {}
         }
+    }
+
+    /// Grows (`step` 1) or shrinks (-1) the tip of the tool the Brush group follows by one, within
+    /// the sizes a tip can have. With no such tool nothing changes.
+    fn step_brush(&mut self, step: i8) {
+        let session = &mut self.editor.session;
+        let Some(tool) = session.tip_tool() else {
+            return;
+        };
+        let Some(tip) = session.tip(tool) else {
+            return;
+        };
+        let size = tip.size.saturating_add_signed(step);
+        session.set_tip(tool, asciitect_core::BrushTip::new(tip.shape, size));
     }
 
     /// Where a paste floats: under the pointer, brought back into the image when it is in the

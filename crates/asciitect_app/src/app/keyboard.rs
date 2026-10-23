@@ -14,6 +14,41 @@ fn focused_widget_owns(key: Key) -> bool {
     )
 }
 
+/// The brush action a typed character stands for, when it is exactly `[` or `]` and those are
+/// still the keys of the actions.
+fn bracket_action(ctx: &egui::Context, text: &str) -> Option<Action> {
+    let action = match text {
+        "[" => Action::SmallerBrush,
+        "]" => Action::LargerBrush,
+        _ => return None,
+    };
+    (Keyboard::of(ctx).binding(action) == action.default_binding()).then_some(action)
+}
+
+/// Where the last brush key press is kept: the action and the pass it was seen in.
+fn keyed_brush_slot() -> egui::Id {
+    egui::Id::new("asciitect-keyed-brush")
+}
+
+/// Notes that a key press just ran the brush `action`, so that the text event the same press
+/// brings is not taken for a second press.
+fn note_keyed_brush(ctx: &egui::Context, action: Action) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(keyed_brush_slot(), Some((action, pass))));
+}
+
+/// Whether `action` was run by a key press in this pass or the one before, which the typed
+/// character is then the echo of; the note is used up. The text event follows its key in the same
+/// pass, or in the next one when the platform splits them.
+fn take_keyed_brush(ctx: &egui::Context, action: Action) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    let noted = ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<Option<(Action, u64)>>(keyed_brush_slot())
+            .take()
+    });
+    noted.is_some_and(|(noted, at)| noted == action && pass.saturating_sub(at) <= 1)
+}
+
 impl App {
     /// Copies or cuts, then puts the text of the clipboard on the system clipboard: the window
     /// only receives a paste when that holds text.
@@ -25,8 +60,8 @@ impl App {
     }
 
     /// Something transient is open that Escape calls off, and calling it off is all Escape
-    /// does then: a swatch being edited, the size or the reference panel, the Brush menu, a handle or a mirror
-    /// axis being dragged. They see the key later in the frame.
+    /// does then: a swatch being edited, the size or the reference panel, the Brush menu, a
+    /// handle or a mirror axis being dragged. They see the key later in the frame.
     pub(super) fn escape_is_taken(&self) -> bool {
         self.editor.session.palette_edit().is_some()
             || self.panels.resize.open
@@ -65,6 +100,15 @@ impl App {
                 Event::Text(text) if typing => {
                     for ch in text.chars() {
                         self.editor.session.type_char(ch);
+                    }
+                }
+                Event::Text(text) => {
+                    // AltGr layouts (AZERTY) write `[` and `]` with a modifier egui may not map
+                    // to the bracket keys: the typed character stands in for the key.
+                    if let Some(action) = bracket_action(ctx, &text)
+                        && !take_keyed_brush(ctx, action)
+                    {
+                        self.perform(action);
                     }
                 }
                 Event::Key {
@@ -122,6 +166,9 @@ impl App {
                         && !matches!(action, Action::Cut | Action::Copy | Action::Paste)
                         && !(action == Action::Deselect && self.escape_is_taken())
                     {
+                        if action.brush_step().is_some() {
+                            note_keyed_brush(ctx, action);
+                        }
                         self.perform(action);
                     }
                 }
