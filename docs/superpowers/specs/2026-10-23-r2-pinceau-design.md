@@ -24,9 +24,14 @@ symétrie, clic droit, annulation d'un trait en une fois.
 
 ## Ce qui se voit
 
-- **Groupe « Brush »** en tête de la ligne des réglages au-dessus du dessin (`tool_options.rs`),
-  avant « Writes » : quatre interrupteurs à icône (Round, Square, Horizontal line, Vertical
-  line ; infobulle = nom), puis `[-] N [+]`.
+- **Bouton du pinceau** en tête de la ligne des réglages au-dessus du dessin (`tool_options.rs`),
+  avant « Writes » : il montre l'icône de la forme et la taille (« ● 7 »), sa largeur ne change
+  pas de 1 à 20. Un clic ouvre un petit menu : les quatre formes (Round, Square, Horizontal
+  line, Vertical line) et `[-] N [+]`. La molette sur le bouton change la taille sans l'ouvrir.
+  Décision de Mickaël (2026-10-23, deux questions à choix, A1 chaque fois), qui remplace la
+  maquette : quatre interrupteurs puis `[-] N [+]` faisaient passer la ligne de 2 à 3 rangées à
+  880x560 (dessin de 97 à 55 pt), et un groupe compact (bouton de forme puis `[-] N [+]`,
+  79 pt) n'y tenait toujours pas (11 pt de trop).
 - Toujours présent ; grisé (avec infobulle) quand ni le bouton gauche ni le bouton droit n'a le
   crayon ou la gomme. Règle « rien ne bouge » : choisir un outil, survoler, griser ne déplacent
   rien (`steady.rs`).
