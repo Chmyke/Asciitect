@@ -21,7 +21,7 @@ use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId,
-    History, Ink, Look, MAX_CELLS, Mask, Op, Reflection, Rgb, check_cells, ellipse_cells,
+    History, Ink, Look, MAX_CELLS, Mask, Op, Outline, Reflection, Rgb, check_cells, ellipse_cells,
     flood_cells, footprint, line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
 };
 
@@ -167,26 +167,6 @@ pub struct TextCursor {
     pub x: i32,
     pub y: i32,
     home_x: i32,
-}
-
-/// A rectangle of cells that may reach past the canvas, e.g. a selection being moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Outline {
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-}
-
-impl From<CellRect> for Outline {
-    fn from(rect: CellRect) -> Self {
-        Self {
-            x: rect.x as i32,
-            y: rect.y as i32,
-            w: rect.w,
-            h: rect.h,
-        }
-    }
 }
 
 fn rect_points(rect: CellRect) -> impl Iterator<Item = (i32, i32)> {
