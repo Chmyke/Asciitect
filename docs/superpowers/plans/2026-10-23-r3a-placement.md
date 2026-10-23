@@ -47,3 +47,6 @@
 ## État
 
 - 2026-10-23 : plan écrit.
+- 2026-10-23 : lot R3a fait (`37333ca`, `dbaabd5`), relu sans défaut. `verify.ps1` : PASS, 2 423 tests, banc Edge compris ; wasm 8 182 841 octets, marge 4 400 071 octets sous 12 Mio. Le test `every_tool_button_is_whole_beside_the_timeline` mesure les panneaux d'egui (kittest donne le rectangle entier d'un bouton rogné) ; il échouait avant la correction (Select, Text, Reference sous la timeline) et échouerait pour un 13e outil à 880x560 (environ 36 pt de marge pour le 12e). Aucun test existant recalé ; seules les coordonnées de la timeline du banc ont bougé de 48 pt.
+- Reports (mineurs) : la hauteur libre est mesurée jusqu'à la barre d'état sans la marge intérieure du panneau ; le message d'erreur de `build-web.ps1` écrit « 12 MiB » en dur ; un outil hors de la liste `TOOLS` des tests échapperait au contrôle.
+- À regarder à l'œil sur le PC : à 880x560, les 10 outils visibles, la timeline qui commence à droite de la colonne ; rien d'autre n'a bougé ; même chose dans Edge.
