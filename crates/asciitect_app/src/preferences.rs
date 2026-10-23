@@ -7,7 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use asciitect_core::Tool;
+use asciitect_core::{BrushTip, MAX_SIZE, MIN_SIZE, TipShape, Tool};
 
 use crate::animation::OnionSpan;
 use crate::dialogs::{ExportFormat, ExportSettings};
@@ -52,6 +52,9 @@ pub struct Preferences {
     pub timeline_height: f32,
     /// The tool of the right mouse button: never Select, Text or Reference.
     pub right_tool: Tool,
+    /// The tips of the pencil and of the eraser: an outline and a size.
+    pub pencil_tip: BrushTip,
+    pub eraser_tip: BrushTip,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
@@ -75,6 +78,8 @@ impl Default for Preferences {
             animation_tab: false,
             timeline_height: DEFAULT_TIMELINE_HEIGHT,
             right_tool: Tool::Eraser,
+            pencil_tip: BrushTip::default(),
+            eraser_tip: BrushTip::default(),
             last_dir: None,
             export_format: export.format,
             export_scale: export.scale,
@@ -107,6 +112,8 @@ impl Preferences {
         out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab))); // text-ok
         out.push_str(&format!("timeline-height {}\n", self.timeline_height)); // text-ok
         out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool))); // text-ok
+        out.push_str(&format!("pencil-brush {}\n", tip_text(self.pencil_tip))); // text-ok
+        out.push_str(&format!("eraser-brush {}\n", tip_text(self.eraser_tip))); // text-ok
         if let Some(dir) = &self.last_dir {
             out.push_str(&format!("last-dir {}\n", dir.display())); // text-ok
         }
@@ -147,6 +154,8 @@ impl Preferences {
                 "animation-tab" => keep(&mut prefs.animation_tab, flag_of(value)), // text-ok
                 "timeline-height" => keep(&mut prefs.timeline_height, height_of(value)), // text-ok
                 "right-tool" => keep(&mut prefs.right_tool, tool_of(value)), // text-ok
+                "pencil-brush" => keep(&mut prefs.pencil_tip, tip_of(value)), // text-ok
+                "eraser-brush" => keep(&mut prefs.eraser_tip, tip_of(value)), // text-ok
                 "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)), // text-ok
                 "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
@@ -288,6 +297,33 @@ fn tool_of(value: &str) -> Option<Tool> {
         "picker" => Some(Tool::Picker),   // text-ok
         _ => None,
     }
+}
+
+/// The `shape size` text of a brush tip.
+fn tip_text(tip: BrushTip) -> String {
+    let shape = match tip.shape {
+        TipShape::Round => "round",           // text-ok
+        TipShape::Square => "square",         // text-ok
+        TipShape::Horizontal => "horizontal", // text-ok
+        TipShape::Vertical => "vertical",     // text-ok
+    };
+    format!("{shape} {}", tip.size)
+}
+
+/// The brush tip a `shape size` text designates. A size out of range is brought back into
+/// range; an unknown shape or a missing or unreadable size designates none.
+fn tip_of(value: &str) -> Option<BrushTip> {
+    let (shape, size) = value.split_once(' ')?;
+    let shape = match shape {
+        "round" => TipShape::Round,           // text-ok
+        "square" => TipShape::Square,         // text-ok
+        "horizontal" => TipShape::Horizontal, // text-ok
+        "vertical" => TipShape::Vertical,     // text-ok
+        _ => return None,
+    };
+    let size = size.trim().parse::<i64>().ok()?;
+    let size = size.clamp(i64::from(MIN_SIZE), i64::from(MAX_SIZE));
+    Some(BrushTip::new(shape, u8::try_from(size).ok()?))
 }
 
 fn format_name(format: ExportFormat) -> &'static str {
@@ -455,6 +491,8 @@ mod tests {
             animation_tab: true,
             timeline_height: 260.5,
             right_tool: Tool::Fill,
+            pencil_tip: BrushTip::new(TipShape::Vertical, 7),
+            eraser_tip: BrushTip::new(TipShape::Square, 20),
             last_dir: Some(PathBuf::from("C:/My drawings/ascii art")),
             export_format: ExportFormat::Gif,
             export_scale: 2,
@@ -500,6 +538,8 @@ mod tests {
         animation-tab 1\n\
         timeline-height 260.5\n\
         right-tool fill\n\
+        pencil-brush vertical 7\n\
+        eraser-brush square 20\n\
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
@@ -572,6 +612,28 @@ mod tests {
     }
 
     #[test]
+    fn a_tip_size_out_of_range_is_brought_back_and_a_broken_tip_line_keeps_the_default() {
+        let tips = |lines: &str| {
+            let prefs = Preferences::from_text(&format!("asciitect-preferences 1\n{lines}"));
+            (prefs.pencil_tip, prefs.eraser_tip)
+        };
+        let default = BrushTip::default();
+        let round = |size| BrushTip::new(TipShape::Round, size);
+        assert_eq!(tips("pencil-brush round 99\n").0, round(20));
+        assert_eq!(tips("pencil-brush round 99999999999\n").0, round(20));
+        assert_eq!(tips("pencil-brush round 0\n").0, round(1));
+        assert_eq!(
+            tips("eraser-brush horizontal -4\n").1,
+            BrushTip::new(TipShape::Horizontal, 1)
+        );
+        assert_eq!(tips("eraser-brush blob 3\n").1, default);
+        assert_eq!(tips("eraser-brush square\n").1, default);
+        assert_eq!(tips("eraser-brush square x\n").1, default);
+        assert_eq!(tips("pencil-brush\n"), (default, default));
+        assert_eq!(tips(""), (default, default));
+    }
+
+    #[test]
     fn unknown_keys_and_bad_values_keep_the_defaults() {
         let text = "asciitect-preferences 1\n\
             colour 3\n\
@@ -586,6 +648,9 @@ mod tests {
             right-tool text\n\
             right-tool reference\n\
             right-tool brush\n\
+            pencil-brush blob 3\n\
+            eraser-brush square\n\
+            pencil-brush round three\n\
             export-format bmp\n\
             window-size 10 abc\n\
             window-position 5 5\n\
@@ -940,6 +1005,8 @@ mod tests {
              animation-tab 0\n\
              timeline-height 210\n\
              right-tool eraser\n\
+             pencil-brush round 1\n\
+             eraser-brush round 1\n\
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n\

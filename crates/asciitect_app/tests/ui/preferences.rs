@@ -10,7 +10,7 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_app::preferences::{self, Preferences, WindowPlacement};
-use asciitect_core::{Channel, Tool};
+use asciitect_core::{BrushTip, Channel, TipShape, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -458,4 +458,33 @@ fn a_new_document_keeps_the_tool_settings() {
     wait_for_the_write(&mut window);
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("right-tool fill\n"), "{text}");
+}
+
+#[test]
+fn the_pencil_and_eraser_tips_are_written_and_come_back_at_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    let pencil = BrushTip::new(TipShape::Vertical, 7);
+    let eraser = BrushTip::new(TipShape::Square, 12);
+    {
+        let session = &mut window.state_mut().editor.session;
+        assert!(session.set_tip(Tool::Pencil, pencil));
+        assert!(session.set_tip(Tool::Eraser, eraser));
+    }
+    window.run();
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("pencil-brush vertical 7\n"), "{text}");
+    assert!(text.contains("eraser-brush square 12\n"), "{text}");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let window = window_of(app);
+    let session = &window.state().editor.session;
+    assert_eq!(session.tip(Tool::Pencil), Some(pencil));
+    assert_eq!(session.tip(Tool::Eraser), Some(eraser));
 }

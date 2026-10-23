@@ -1,5 +1,6 @@
 //! The person's settings: what the window starts from, and keeping them current.
 
+use asciitect_core::Tool;
 use eframe::egui;
 
 use super::App;
@@ -35,6 +36,8 @@ impl App {
         }
         // A tool the preferences cannot name leaves the session's own right-click tool.
         self.editor.session.set_right_tool(prefs.right_tool);
+        self.editor.session.set_tip(Tool::Pencil, prefs.pencil_tip);
+        self.editor.session.set_tip(Tool::Eraser, prefs.eraser_tip);
         self.panels.workshop.remember(prefs.convert.clone());
         self.keeper = Keeper::new(prefs, store);
         self
@@ -91,6 +94,8 @@ impl App {
                 self.panels.timeline_height.0
             },
             right_tool: self.editor.session.right_tool(),
+            pencil_tip: self.editor.session.tip(Tool::Pencil).unwrap_or_default(),
+            eraser_tip: self.editor.session.tip(Tool::Eraser).unwrap_or_default(),
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
