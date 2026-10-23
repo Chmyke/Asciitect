@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::region::{bit, set, words_for};
 use crate::{Cell, Grid, Mask, Region};
 
 /// Cells of a straight line, both ends included, ordered from `from` to `to` (Bresenham).
@@ -295,6 +296,59 @@ pub fn matching_cells(grid: &Grid, model: Cell, mask: Mask) -> Vec<(i32, i32)> {
     found
 }
 
+/// The cells of `flood_cells` as a region, built without a list of cells: one bit per cell of
+/// the grid, filled a row run at a time (scanline), so that a whole picture costs a few bits
+/// per cell and the pending runs stay few. `None` outside the grid.
+pub(crate) fn flood_region(grid: &Grid, start: (i32, i32), mask: Mask) -> Option<Region> {
+    let target = grid.get(start.0, start.1)?;
+    let (cols, rows) = (grid.cols() as usize, grid.rows() as usize);
+    let cells = grid.cells();
+    let mut taken = vec![0u64; words_for((cols * rows) as u64)];
+    let free =
+        |taken: &[u64], index: usize| !bit(taken, index as u64) && mask.same(cells[index], target);
+    let mut pending = vec![(start.0 as usize, start.1 as usize)];
+    while let Some((x, y)) = pending.pop() {
+        let row = y * cols;
+        if bit(&taken, (row + x) as u64) {
+            continue;
+        }
+        let (mut left, mut right) = (x, x);
+        while left > 0 && free(&taken, row + left - 1) {
+            left -= 1;
+        }
+        while right + 1 < cols && free(&taken, row + right + 1) {
+            right += 1;
+        }
+        for col in left..=right {
+            set(&mut taken, (row + col) as u64);
+        }
+        // One seed per run of free cells in the rows above and below the run just taken.
+        for next in [y.checked_sub(1), Some(y + 1).filter(|&next| next < rows)]
+            .into_iter()
+            .flatten()
+        {
+            let mut in_run = false;
+            for col in left..=right {
+                let open = free(&taken, next * cols + col);
+                if open && !in_run {
+                    pending.push((col, next));
+                }
+                in_run = open;
+            }
+        }
+    }
+    Region::from_bits(0, 0, cols as u32, rows as u32, taken)
+}
+
+/// The cells of `matching_cells` as a region, built without a list of cells.
+pub(crate) fn matching_region(grid: &Grid, model: Cell, mask: Mask) -> Option<Region> {
+    let cols = grid.cols() as usize;
+    let cells = grid.cells();
+    Region::from_predicate(0, 0, grid.cols(), grid.rows(), |x, y| {
+        mask.same(cells[y as usize * cols + x as usize], model)
+    })
+}
+
 /// The cells a lasso takes inside the canvas `0..cols` by `0..rows`: the cells of `path` (the
 /// cells the pointer went through, in order), those of the straight line closing it back to its
 /// start, and the cells whose centre the closed polygon of the path's centres surrounds by the
@@ -388,6 +442,61 @@ pub(crate) fn lasso_region(path: &[(i32, i32)], cols: u32, rows: u32) -> Option<
 mod tests {
     use super::*;
     use crate::{Cell, ColorId, GlyphId, Ink};
+
+    /// A 31 x 17 grid of three kinds of cells laid out by a fixed pseudo-random rule: many
+    /// islands, holes and runs.
+    fn speckled() -> Grid {
+        let mut grid = Grid::new(31, 17);
+        let mut seed = 12_345u32;
+        for y in 0..17 {
+            for x in 0..31 {
+                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                let cell = match (seed >> 16) % 3 {
+                    0 => Cell::EMPTY,
+                    kind => Cell {
+                        ink: Some(Ink {
+                            glyph: GlyphId(1),
+                            fg: ColorId(kind),
+                        }),
+                        bg: None,
+                    },
+                };
+                grid.set(x, y, cell);
+            }
+        }
+        grid
+    }
+
+    #[test]
+    fn the_regions_of_flood_and_matching_hold_the_same_cells_as_their_lists() {
+        let grid = speckled();
+        let masks = [
+            Mask::ALL,
+            Mask::new(true, false, false).unwrap(),
+            Mask::new(false, true, false).unwrap(),
+        ];
+        for mask in masks {
+            for y in 0..17 {
+                for x in 0..31 {
+                    assert_eq!(
+                        flood_region(&grid, (x, y), mask),
+                        Region::from_cells(flood_cells(&grid, (x, y), mask)),
+                        "flood from ({x}, {y}) with {mask:?}"
+                    );
+                }
+            }
+            for y in 0..3 {
+                let model = grid.get(y, y).unwrap();
+                assert_eq!(
+                    matching_region(&grid, model, mask),
+                    Region::from_cells(matching_cells(&grid, model, mask)),
+                    "matching ({y}, {y}) with {mask:?}"
+                );
+            }
+        }
+        assert_eq!(flood_region(&grid, (31, 0), Mask::ALL), None);
+        assert_eq!(flood_region(&grid, (-1, 0), Mask::ALL), None);
+    }
 
     #[test]
     fn line_includes_both_ends_in_order() {

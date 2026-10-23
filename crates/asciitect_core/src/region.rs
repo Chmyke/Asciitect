@@ -51,15 +51,18 @@ pub struct Region {
     bits: Option<Arc<[u64]>>,
 }
 
-fn bit(bits: &[u64], index: u64) -> bool {
+/// Whether the bit `index` of `bits` is set.
+pub(crate) fn bit(bits: &[u64], index: u64) -> bool {
     bits[(index >> 6) as usize] >> (index & 63) & 1 == 1
 }
 
-fn set(bits: &mut [u64], index: u64) {
+/// Sets the bit `index` of `bits`.
+pub(crate) fn set(bits: &mut [u64], index: u64) {
     bits[(index >> 6) as usize] |= 1 << (index & 63);
 }
 
-fn words_for(count: u64) -> usize {
+/// How many words hold `count` bits.
+pub(crate) fn words_for(count: u64) -> usize {
     count.div_ceil(64) as usize
 }
 
@@ -118,6 +121,13 @@ impl Region {
                 index += 1;
             }
         }
+        Self::assemble(x, y, w, h, bits)
+    }
+
+    /// The region of the cells of the box `(x, y, w, h)` whose bit is set in `bits`, row by row
+    /// (bit `row * w + col`, `words_for(w * h)` words); `None` when no bit is.
+    pub(crate) fn from_bits(x: i32, y: i32, w: u32, h: u32, bits: Vec<u64>) -> Option<Region> {
+        debug_assert_eq!(bits.len(), words_for(u64::from(w) * u64::from(h)));
         Self::assemble(x, y, w, h, bits)
     }
 

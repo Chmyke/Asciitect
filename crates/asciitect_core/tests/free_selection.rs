@@ -509,3 +509,48 @@ fn with_shift_a_floating_paste_is_set_down_first() {
         Some(&rect(14, 7, 3, 2).union(&rect(0, 8, 2, 2)))
     );
 }
+
+/// The largest drawing, every cell alike, with the wand chosen.
+fn large_uniform() -> Session {
+    let side = asciitect_core::MAX_CANVAS;
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut s = Session::new(Document::new(side, side, font).unwrap());
+    s.set_tool(Tool::Select);
+    s.set_select_shape(SelectShape::Wand);
+    s
+}
+
+#[test]
+fn the_wand_on_a_large_uniform_picture_takes_the_whole_rectangle() {
+    let side = asciitect_core::MAX_CANVAS;
+    let mut s = large_uniform();
+    click(&mut s, (500, 300));
+    let whole = rect(0, 0, side, side);
+    assert_eq!(s.selection(), Some(&whole));
+    assert!(
+        s.selection().unwrap().is_rect(),
+        "a full rectangle carries no bits"
+    );
+    s.clear_selection();
+    s.fill.everywhere = true;
+    click(&mut s, (500, 300));
+    assert_eq!(s.selection(), Some(&whole));
+    assert!(s.selection().unwrap().is_rect());
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing only means something in release")]
+fn the_wand_on_the_largest_picture_is_quick() {
+    let mut s = large_uniform();
+    for everywhere in [false, true] {
+        s.clear_selection();
+        s.fill.everywhere = everywhere;
+        let start = std::time::Instant::now();
+        click(&mut s, (500, 300));
+        let elapsed = start.elapsed();
+        eprintln!("wand on 1024 x 1024 cells, All {everywhere}: {elapsed:?}");
+        assert!(s.selection().unwrap().is_rect());
+        assert!(elapsed.as_secs_f64() < 0.25, "took {elapsed:?}");
+    }
+}

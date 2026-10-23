@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::history::Selections;
-use crate::shape::lasso_region;
+use crate::shape::{flood_region, lasso_region, matching_region};
 use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
@@ -325,12 +325,12 @@ impl Session {
     fn wand_region(&self, point: (i32, i32)) -> Option<Region> {
         let grid = self.doc.cel(self.layer, self.frame)?;
         let model = grid.get(point.0, point.1)?;
-        let cells = if self.fill.everywhere {
-            matching_cells(grid, model, self.mask)
+        // Straight to bits: a list of the cells of a whole picture would weigh far more.
+        if self.fill.everywhere {
+            matching_region(grid, model, self.mask)
         } else {
-            flood_cells(grid, point, self.mask)
-        };
-        Region::from_cells(cells)
+            flood_region(grid, point, self.mask)
+        }
     }
 
     /// Cancels only the unfinished selection gesture, preserving its original selection; it also
