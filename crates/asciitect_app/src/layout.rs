@@ -62,7 +62,7 @@ pub struct Panels {
     pub glyph_tabs: glyphs::GlyphTabs,
     pub glyph_window: GlyphWindow,
     pub resize: ResizePanel,
-    pub brush: crate::stepper::StepperState,
+    pub brush: crate::tool_options::BrushMenu,
     pub reference: crate::reference_panel::ReferencePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,

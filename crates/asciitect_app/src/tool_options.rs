@@ -1,6 +1,6 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
-//! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror
-//! axes of the drawing. All are always there, Fill and Filled greyed while their tools are on
+//! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and
+//! Ellipse fill their inside, and the mirror axes of the drawing. All are always there, Fill and Filled greyed while their tools are on
 //! neither mouse button, and Brush while neither is the Pencil or the Eraser, so choosing a tool
 //! never moves anything.
 
@@ -16,14 +16,28 @@ use crate::stepper::{self, StepperState};
 use crate::{layout, theme, widgets};
 use asciitect_text::{Phrase, ToolText};
 
+/// What the Brush group keeps between frames: its stepper and whether its menu was open.
+#[derive(Default)]
+pub struct BrushMenu {
+    stepper: StepperState,
+    open: bool,
+}
+
+impl BrushMenu {
+    /// Whether the menu was open in the last frame: Escape then closes it and does nothing else.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
 /// Gap between two of the Writes toggles, in points.
 const TOGGLE_GAP: f32 = 3.0;
 
-/// The Brush group, the Writes toggles, the Fill choices, the Filled toggle and the Mirror toggles. Each group
-/// keeps together: when two do not fit side by side the line breaks between them, with no
+/// The Brush group, the Writes toggles, the Fill choices, the Filled toggle and the Mirror
+/// toggles. Each group keeps together: when two do not fit side by side the line breaks between them, with no
 /// separator at the end of a line or at the start of the next, as in the strip above (see
 /// `layout::group_breaks`).
-pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut StepperState) {
+pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
     ui.horizontal_wrapped(|ui| {
         let gap = ui.spacing().item_spacing.x;
         let [
@@ -156,7 +170,7 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
 /// four shapes and the stepper of the size. The tip is the one of the tool the group is about
 /// (`Session::tip_tool`); with neither mouse button on the Pencil or the Eraser the group is
 /// greyed and shows the pencil's tip. The wheel over the closed button changes the size.
-fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
+fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
     let tool = session.tip_tool().unwrap_or(Tool::Pencil);
     let Some(tip) = session.tip(tool) else {
         return;
@@ -171,11 +185,15 @@ fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
     let button = brush_button(ui, current.0, tip.size, &name);
     let popup = Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    // The menu edits the tip of the tool the group follows: with none, it goes.
+    if !ui.is_enabled() {
+        Popup::close_id(ui.ctx(), popup.get_id());
+    }
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
-    if let Some(asked) = stepper::wheel(ui, state, wheel, u32::from(tip.size), &range) {
+    if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(tip.size), &range) {
         session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
     }
-    popup.show(|ui| {
+    let shown = popup.show(|ui| {
         for shape in TipShape::ALL {
             let (icon, label) = shape_look(shape);
             if shape_row(ui, icon, &label.show(), shape == tip.shape) {
@@ -191,13 +209,19 @@ fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
         };
         let tip = session.tip(tool).unwrap_or(tip);
         ui.horizontal(|ui| {
-            if let Some(asked) =
-                stepper::show(ui, state, u32::from(tip.size), &range, BRUSH_DIGITS, &names)
-            {
+            if let Some(asked) = stepper::show(
+                ui,
+                &mut menu.stepper,
+                u32::from(tip.size),
+                &range,
+                BRUSH_DIGITS,
+                &names,
+            ) {
                 session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
             }
         });
     });
+    menu.open = shown.is_some();
 }
 
 /// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`
@@ -466,7 +490,7 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 100.0))
             .build_ui_state(
-                |ui, (session, brush, widths): &mut (Session, StepperState, [f32; 5])| {
+                |ui, (session, brush, widths): &mut (Session, BrushMenu, [f32; 5])| {
                     *widths = [
                         brush_width(ui),
                         writes_width(ui),
@@ -476,7 +500,7 @@ mod tests {
                     ];
                     show(ui, session, brush);
                 },
-                (session, StepperState::default(), [0.0; 5]),
+                (session, BrushMenu::default(), [0.0; 5]),
             );
         // The program's own look: sizes depend on it.
         theme::apply(&harness.ctx);

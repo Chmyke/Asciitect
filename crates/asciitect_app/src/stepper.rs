@@ -14,10 +14,10 @@ use crate::widgets;
 use asciitect_text::{Phrase, ToolText};
 
 /// How long a step button must be held before it repeats, in seconds.
-pub const FIRST_REPEAT: f64 = 0.4;
+const FIRST_REPEAT: f64 = 0.4;
 
 /// Then how long between two repeats, in seconds: ten a second.
-pub const REPEAT_EVERY: f64 = 0.1;
+const REPEAT_EVERY: f64 = 0.1;
 
 /// How many times a step button has acted once it has been held `held` seconds: once at the
 /// press, then once after 400 ms, then ten more a second.
@@ -97,7 +97,7 @@ pub fn step_button(
 
 /// How wide the field of a number of `digits` digits is, in points: room for the most digits,
 /// whatever is typed in it.
-pub fn field_width(ui: &Ui, digits: usize) -> f32 {
+fn field_width(ui: &Ui, digits: usize) -> f32 {
     widgets::widest(ui, &["0".repeat(digits)], TextStyle::Body).x + 2.0
 }
 
@@ -159,7 +159,7 @@ pub fn number_field(
 pub struct StepperState {
     typing: Option<String>,
     hold: Option<Hold>,
-    /// The wheel travel not yet worth a step (see `canvas::wheel_steps`).
+    /// The wheel travel, in notches, not yet worth a step (see `notches`).
     wheel_rest: f32,
 }
 
@@ -174,16 +174,35 @@ struct Hold {
     last: u32,
 }
 
-impl StepperState {
-    /// Whether the number is being typed.
-    pub fn is_typing(&self) -> bool {
-        self.typing.is_some()
-    }
+/// Wheel travel, in points, that makes one notch on smooth wheels, trackpads and browsers,
+/// which report a notch as 100 points.
+const POINTS_PER_NOTCH: f32 = 100.0;
 
-    /// Whether a button is being held.
-    pub fn is_held(&self) -> bool {
-        self.hold.is_some()
+/// The whole notches the wheel events of a frame turned, up being positive. A line or a page is
+/// one notch, 100 points is one; what is left of a notch stays in `rest` for the next events.
+/// Events without vertical travel, or with a travel that is not finite, count for nothing.
+fn notches(events: &[egui::Event], rest: &mut f32) -> i64 {
+    let mut steps: i64 = 0;
+    for event in events {
+        let egui::Event::MouseWheel { unit, delta, .. } = event else {
+            continue;
+        };
+        if delta.y == 0.0 || !delta.y.is_finite() {
+            continue;
+        }
+        *rest += match unit {
+            egui::MouseWheelUnit::Point => delta.y / POINTS_PER_NOTCH,
+            egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => delta.y,
+        };
+        let whole = rest.trunc();
+        *rest -= whole;
+        // Two travels near the largest float add up past it.
+        if !rest.is_finite() {
+            *rest = 0.0;
+        }
+        steps = steps.saturating_add(whole as i64);
     }
+    steps
 }
 
 /// The number `value` after the wheel turned over `hovered` this frame, within `range`: one
@@ -200,7 +219,7 @@ pub fn wheel(
         state.wheel_rest = 0.0;
         return None;
     }
-    let steps = ui.input(|i| crate::canvas::wheel_steps(&i.events, &mut state.wheel_rest));
+    let steps = ui.input(|i| notches(&i.events, &mut state.wheel_rest));
     ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
     let target =
         (i64::from(value) + steps).clamp(i64::from(*range.start()), i64::from(*range.end())) as u32;
@@ -219,15 +238,10 @@ pub struct Names {
 }
 
 /// The size of a stepper's buttons, in points: as high as the toggles beside it.
-pub const BUTTON_SIZE: Vec2 = vec2(14.0, 22.0);
+const BUTTON_SIZE: Vec2 = vec2(14.0, 22.0);
 
 /// The gap between the parts of a stepper, in points.
-pub const GAP: f32 = 2.0;
-
-/// How wide a stepper of a number of `digits` digits is, in points.
-pub fn width(ui: &Ui, digits: usize) -> f32 {
-    2.0 * BUTTON_SIZE.x + field_width(ui, digits) + 2.0 * GAP
-}
+const GAP: f32 = 2.0;
 
 /// A number with a `-` before it and a `+` after, in the row it is called in. A press changes
 /// the number at once, then again after 400 ms, then ten more a second; a number typed is
@@ -329,5 +343,36 @@ mod tests {
         assert_eq!(steps_after(0.5), 3);
         assert_eq!(steps_after(1.4), 12);
         assert_eq!(steps_after(2.4), 22);
+    }
+
+    fn wheel(unit: egui::MouseWheelUnit, y: f32) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit,
+            delta: vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn a_notch_is_one_step_whether_the_wheel_counts_in_lines_or_in_points() {
+        use egui::MouseWheelUnit::{Line, Page, Point};
+        let mut rest = 0.0;
+        assert_eq!(notches(&[wheel(Line, 1.0)], &mut rest), 1);
+        assert_eq!(notches(&[wheel(Page, -1.0)], &mut rest), -1);
+        // A Chrome notch is 100 points.
+        assert_eq!(notches(&[wheel(Point, 100.0)], &mut rest), 1);
+        assert_eq!(notches(&[wheel(Point, -100.0)], &mut rest), -1);
+        // Smooth travel adds up to a step, and the rest is kept.
+        let smooth = [wheel(Point, 40.0), wheel(Point, 40.0)];
+        assert_eq!(notches(&smooth, &mut rest), 0);
+        assert_eq!(notches(&[wheel(Point, 40.0)], &mut rest), 1);
+        assert_eq!(notches(&[wheel(Point, 100.0)], &mut rest), 1);
+        // Nothing for a sideways swipe or an infinite travel; a huge one keeps `rest` sound.
+        let mut rest = 0.0;
+        let nothing = [wheel(Line, 0.0), wheel(Line, f32::INFINITY)];
+        assert_eq!(notches(&nothing, &mut rest), 0);
+        notches(&[wheel(Line, f32::MAX), wheel(Line, f32::MAX)], &mut rest);
+        assert!(rest.is_finite());
     }
 }

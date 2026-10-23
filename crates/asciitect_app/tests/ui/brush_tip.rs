@@ -425,6 +425,67 @@ fn the_wheel_over_the_closed_button_steps_the_size_by_one_a_notch_within_the_ran
 }
 
 #[test]
+fn a_wheel_notch_is_one_step_in_lines_and_in_points() {
+    let mut window = window();
+    let at = brush_button(&window).rect().center();
+    let points = |y: f32| Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase: TouchPhase::Move,
+        modifiers: Default::default(),
+    };
+    send(&mut window, [Event::PointerMoved(at), points(100.0)]);
+    assert_eq!(
+        tip(&window, Tool::Pencil).size,
+        2,
+        "a browser notch is 100 points"
+    );
+    send(&mut window, [points(-100.0)]);
+    assert_eq!(tip(&window, Tool::Pencil).size, 1);
+    send(&mut window, [wheel(1.0)]);
+    assert_eq!(
+        tip(&window, Tool::Pencil).size,
+        2,
+        "a line notch is one step"
+    );
+}
+
+#[test]
+fn escape_closes_the_menu_and_keeps_the_selection() {
+    let mut window = window();
+    window.state_mut().editor.session.select_all();
+    open_menu(&mut window);
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(!menu_is_open(&window));
+    assert!(
+        window.state().editor.session.selection().is_some(),
+        "the Escape was the menu's"
+    );
+    // With the menu closed, Escape deselects as usual.
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.state().editor.session.selection().is_none());
+}
+
+#[test]
+fn the_menu_closes_when_no_tip_tool_is_on_a_button() {
+    let mut window = window();
+    open_menu(&mut window);
+    window.state_mut().perform(Action::Line);
+    assert!(
+        window
+            .state_mut()
+            .editor
+            .session
+            .set_right_tool(Tool::Picker)
+    );
+    window.run_steps(3);
+    assert!(!menu_is_open(&window), "the greyed group has no menu");
+    assert_eq!(tip(&window, Tool::Pencil).size, 1);
+}
+
+#[test]
 fn the_wheel_over_the_button_scrolls_nothing_else() {
     let mut window = window();
     let at = brush_button(&window).rect().center();
