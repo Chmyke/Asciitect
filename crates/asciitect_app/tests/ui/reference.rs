@@ -293,14 +293,9 @@ fn undoing_the_import_during_a_drag_cancels_the_drag() {
 fn the_reference_and_its_tool_move_no_button_and_not_the_drawing() {
     let mut window = window_at_zoom_2(drawing());
     let buttons = |window: &Window| {
-        Action::ALL
+        TOOLS
             .iter()
-            .filter(|action| action.tool().is_some())
-            .map(|action| {
-                window
-                    .get_by_role_and_label(Role::Button, &action.label())
-                    .rect()
-            })
+            .map(|action| tool_button(window, *action).rect())
             .collect::<Vec<Rect>>()
     };
     let before = (buttons(&window), image_rect(&window));

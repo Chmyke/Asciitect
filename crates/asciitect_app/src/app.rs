@@ -344,6 +344,9 @@ impl App {
         }
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
+            if let Some(shape) = action.select_shape() {
+                self.editor.session.set_select_shape(shape);
+            }
             // A text cursor left behind would swallow the next shortcut letters.
             self.editor.session.set_tool(tool);
             return;
@@ -415,6 +418,8 @@ impl App {
             | Action::Fill
             | Action::Picker
             | Action::Select
+            | Action::Lasso
+            | Action::Wand
             | Action::Text
             | Action::ReferenceTool
             | Action::SmallerBrush

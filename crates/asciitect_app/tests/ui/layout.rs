@@ -8,7 +8,7 @@ use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
-use asciitect_core::ColorId;
+use asciitect_core::{ColorId, SelectShape};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Key, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -109,25 +109,31 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         vec2(1024.0, 700.0),
         vec2(1280.0, 800.0),
     ] {
-        let window = window_at(size);
+        let mut window = window_at(size);
         let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
         let (status, timeline) = (
             panel_rect(&window, "status_bar"),
             panel_rect(&window, "timeline"),
         );
-        for tool in TOOLS {
-            let rect = window
-                .get_by_role_and_label(Role::Button, &tool.label())
-                .rect();
-            assert!(screen.contains_rect(rect), "{tool:?} at {size:?}: {rect:?}");
-            assert!(
-                rect.bottom() <= status.top(),
-                "{tool:?} at {size:?} reaches the status bar: {rect:?}"
-            );
-            assert!(
-                !rect.intersects(timeline),
-                "{tool:?} at {size:?} touches the timeline: {rect:?}"
-            );
+        // The Select button is named after its variant: it is found whichever that is.
+        for shape in SelectShape::ALL {
+            window.state_mut().editor.session.set_select_shape(shape);
+            window.run();
+            for tool in TOOLS {
+                let rect = tool_button(&window, tool).rect();
+                assert!(
+                    screen.contains_rect(rect),
+                    "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
+                );
+                assert!(
+                    rect.bottom() <= status.top(),
+                    "{tool:?} at {size:?} reaches the status bar: {rect:?}"
+                );
+                assert!(
+                    !rect.intersects(timeline),
+                    "{tool:?} at {size:?} touches the timeline: {rect:?}"
+                );
+            }
         }
     }
     let window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));

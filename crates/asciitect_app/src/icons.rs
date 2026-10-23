@@ -26,6 +26,8 @@ pub enum Icon {
     Fill,
     Picker,
     Select,
+    Lasso,
+    Wand,
     Text,
     Reference,
     Keyboard,
@@ -68,7 +70,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 56] = [
+    pub const ALL: [Icon; 58] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -86,6 +88,8 @@ impl Icon {
         Self::Fill,
         Self::Picker,
         Self::Select,
+        Self::Lasso,
+        Self::Wand,
         Self::Text,
         Self::Reference,
         Self::Keyboard,
@@ -166,14 +170,12 @@ pub fn button_sized(
         if selected || response.hovered() {
             ui.painter().rect_filled(rect, 6.0, theme::CARD2);
         }
-        let color = if !enabled {
-            theme::DIM.linear_multiply(0.4)
-        } else if selected || response.hovered() {
-            theme::BLUE
-        } else {
-            theme::TEXT
-        };
-        paint(ui.painter(), rect, icon, color);
+        paint(
+            ui.painter(),
+            rect,
+            icon,
+            ink(selected || response.hovered(), enabled),
+        );
     }
     let response = if enabled {
         response.on_hover_cursor(CursorIcon::PointingHand)
@@ -182,6 +184,67 @@ pub fn button_sized(
     };
     response.on_hover_text(tip)
 }
+
+/// The color of the icon of a button: the accent when it is lit (hovered or selected), dim when
+/// it is greyed. A mark drawn on the button beside its icon takes the same color.
+pub fn ink(lit: bool, enabled: bool) -> Color32 {
+    if !enabled {
+        theme::DIM.linear_multiply(0.4)
+    } else if lit {
+        theme::BLUE
+    } else {
+        theme::TEXT
+    }
+}
+
+/// A row of a menu opened by a button: an icon, a name and, at the right, a key, lit when it is
+/// the current choice or hovered. `size` is the row's, the same for every row of the menu; the
+/// icon takes a square as high as the row. `name` alone is its accessible name. Returns whether
+/// it was clicked.
+pub fn menu_row(
+    ui: &mut Ui,
+    size: egui::Vec2,
+    icon: Icon,
+    name: &str,
+    key: Option<&str>,
+    current: bool,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, current, name));
+    if ui.is_rect_visible(rect) {
+        let lit = current || response.hovered();
+        if lit {
+            ui.painter().rect_filled(rect, 3.0, theme::CARD2);
+        }
+        let color = if lit { theme::TEXT } else { theme::DIM };
+        let icon_rect = Rect::from_min_size(rect.min, vec2(rect.height(), rect.height()));
+        paint(ui.painter(), icon_rect, icon, color);
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        ui.painter().text(
+            egui::pos2(icon_rect.right() + MENU_GAP, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            name,
+            font.clone(),
+            color,
+        );
+        if let Some(key) = key {
+            ui.painter().text(
+                egui::pos2(rect.right() - MENU_PAD, rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                key,
+                font,
+                theme::DIM,
+            );
+        }
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+/// The gap between the icon and the name of a menu row, in points.
+pub const MENU_GAP: f32 = 3.0;
+
+/// The room after the last word of a menu row, in points.
+pub const MENU_PAD: f32 = 12.0;
 
 /// Draws an icon centered in `rect`, within about 10 points of the center.
 pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -349,6 +412,23 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(right, y), (right, end)]);
                 y += 5.0;
             }
+        }
+        Icon::Lasso => {
+            // A loop of rope, its end hanging down at the left.
+            painter.add(egui::epaint::EllipseShape::stroke(
+                at(1.0, -3.0),
+                vec2(8.0, 5.0),
+                stroke,
+            ));
+            line(&quad((-4.0, 1.5), (-8.0, 4.0), (-5.0, 9.0)));
+        }
+        Icon::Wand => {
+            // A stick with a spark at its tip.
+            line(&[(-8.0, 8.0), (1.0, -1.0)]);
+            line(&[(5.0, -10.0), (5.0, -2.0)]);
+            line(&[(1.0, -6.0), (9.0, -6.0)]);
+            line(&[(3.3, -7.7), (6.7, -4.3)]);
+            line(&[(3.3, -4.3), (6.7, -7.7)]);
         }
         Icon::Keyboard => {
             let body = Rect::from_center_size(center, vec2(22.0, 16.0));

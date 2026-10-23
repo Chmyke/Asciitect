@@ -279,26 +279,11 @@ fn shape_row(ui: &mut Ui, icon: Icon, name: &str, current: bool) -> bool {
         .map(|shape| text_width(ui, &shape_look(shape).1.show()))
         .into_iter()
         .fold(0.0, f32::max);
-    let size = vec2(ICON_TOGGLE + TOGGLE_GAP + widest + 12.0, ICON_TOGGLE);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, current, name));
-    if ui.is_rect_visible(rect) {
-        let lit = current || response.hovered();
-        if lit {
-            ui.painter().rect_filled(rect, 3.0, theme::CARD2);
-        }
-        let ink = if lit { theme::TEXT } else { theme::DIM };
-        let icon_rect = egui::Rect::from_min_size(rect.min, Vec2::splat(ICON_TOGGLE));
-        icons::paint(ui.painter(), icon_rect, icon, ink);
-        ui.painter().text(
-            egui::pos2(icon_rect.right() + TOGGLE_GAP, rect.center().y),
-            Align2::LEFT_CENTER,
-            name,
-            TextStyle::Body.resolve(ui.style()),
-            ink,
-        );
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    let size = vec2(
+        ICON_TOGGLE + icons::MENU_GAP + widest + icons::MENU_PAD,
+        ICON_TOGGLE,
+    );
+    icons::menu_row(ui, size, icon, name, None, current)
 }
 
 /// The label `Writes` and its three toggles: the channels the painting tools write.

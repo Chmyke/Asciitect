@@ -271,7 +271,7 @@ fn right_clicking_a_tool_button_sets_the_right_click_tool() {
     let session = &window.state().editor.session;
     assert_eq!(session.right_tool(), Tool::Fill);
     assert_eq!(session.tool, Tool::Pencil);
-    for name in ["Select", "Text"] {
+    for name in ["Rectangle selection", "Text"] {
         window
             .get_by_role_and_label(Role::Button, name)
             .click_secondary();

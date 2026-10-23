@@ -61,13 +61,15 @@ impl App {
     }
 
     /// Something transient is open that Escape calls off, and calling it off is all Escape
-    /// does then: a swatch being edited, the size or the reference panel, the Brush menu, a
-    /// handle or a mirror axis being dragged. They see the key later in the frame.
+    /// does then: a swatch being edited, the size or the reference panel, the Brush menu or the
+    /// menu of the Select button, a handle or a mirror axis being dragged. They see the key
+    /// later in the frame.
     pub(super) fn escape_is_taken(&self) -> bool {
         self.editor.session.palette_edit().is_some()
             || self.panels.resize.open
             || self.panels.resize.bar.is_typing()
             || self.panels.brush.is_open()
+            || self.panels.select_menu.is_open()
             || self.panels.reference.open
             || self.panels.glyph_window.is_open()
             || self.editor.handle_drag.is_some()

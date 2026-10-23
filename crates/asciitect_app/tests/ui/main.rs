@@ -16,6 +16,7 @@ mod files;
 mod film;
 mod font_change;
 mod font_library;
+mod free_selection;
 mod gif_export;
 mod glyph_window;
 mod glyphs;

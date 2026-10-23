@@ -1999,3 +1999,105 @@ fn change_moves_at(
     send(window, [Event::PointerMoved(at)]);
     moves(&before, &places(window))
 }
+
+/// Clicks the Select button of the tool column, whatever variant it shows.
+fn click_select_button(window: &mut Window) {
+    tool_button(window, Action::Select).click();
+    window.run();
+}
+
+#[test]
+fn opening_choosing_and_closing_the_select_menu_moves_nothing() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::Select);
+        window.run();
+        let found = change_moves(&mut window, click_select_button);
+        assert_still(&found);
+        // Hover each row of the open menu.
+        let column = tool_button(&window, Action::Select).rect();
+        for variant in SELECT_VARIANTS {
+            let center = window
+                .query_all(By::new().role(Role::Button))
+                .filter(|node| {
+                    node.accesskit_node()
+                        .label()
+                        .is_some_and(|label| label == variant.label())
+                })
+                .map(|node| node.rect())
+                .find(|rect| rect.left() >= column.right())
+                .unwrap_or_else(|| panic!("no row for {variant:?}"))
+                .center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+            });
+            assert_still(&found);
+        }
+        // A choice in the menu, then Escape, then a click outside.
+        let lasso = window
+            .query_all(By::new().role(Role::Button))
+            .filter(|node| {
+                node.accesskit_node()
+                    .label()
+                    .is_some_and(|label| label == "Lasso")
+            })
+            .map(|node| node.rect().center())
+            .next()
+            .expect("the Lasso row");
+        let found = change_moves(&mut window, |window| {
+            send(
+                window,
+                [
+                    Event::PointerMoved(lasso),
+                    button(lasso, PointerButton::Primary, true),
+                    button(lasso, PointerButton::Primary, false),
+                ],
+            );
+        });
+        // The row that went had the name the button takes: followed by its name, it seems to
+        // land on the button. The button itself is followed below.
+        let found: Vec<_> = found
+            .into_iter()
+            .filter(|found| !found.starts_with("Button \"Lasso\""))
+            .collect();
+        assert_still(&found);
+        assert_eq!(tool_button(&window, Action::Select).rect(), column);
+        assert_eq!(
+            window.state().editor.session.select_shape(),
+            asciitect_core::SelectShape::Lasso
+        );
+        click_select_button(&mut window);
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+        click_select_button(&mut window);
+        let outside = cell_center(&window, 8, 4);
+        let found = change_moves(&mut window, |window| {
+            send(
+                window,
+                [
+                    Event::PointerMoved(outside),
+                    button(outside, PointerButton::Primary, true),
+                    button(outside, PointerButton::Primary, false),
+                ],
+            );
+        });
+        assert_still(&found);
+        // The keys change the variant, and so the icon and the name of the button.
+        for key in [Key::W, Key::M, Key::Q] {
+            let found = change_moves(&mut window, |window| {
+                window.key_press(key);
+                window.run();
+            });
+            assert_still(&found);
+            // Renamed, the button is not followed by `moves`: it is looked at here.
+            assert_eq!(
+                tool_button(&window, Action::Select).rect(),
+                column,
+                "{key:?}"
+            );
+        }
+    }
+}

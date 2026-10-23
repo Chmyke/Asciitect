@@ -63,6 +63,7 @@ pub struct Panels {
     pub glyph_window: GlyphWindow,
     pub resize: ResizePanel,
     pub brush: crate::tool_options::BrushMenu,
+    pub select_menu: tools::VariantMenu,
     pub reference: crate::reference_panel::ReferencePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
@@ -206,7 +207,7 @@ pub fn show(
         .exact_size(TOOLS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
-            asked = asked.or(tools::show(ui, editor));
+            asked = asked.or(tools::show(ui, editor, &mut panels.select_menu));
         });
     // text-ok: the id of a panel
     let timeline = egui::Panel::bottom("timeline")

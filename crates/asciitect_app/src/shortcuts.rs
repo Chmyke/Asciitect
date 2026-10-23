@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use asciitect_core::{Tool, Turn};
+use asciitect_core::{SelectShape, Tool, Turn};
 use asciitect_text::{ShortcutText, ToolText};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
@@ -34,6 +34,8 @@ pub enum Action {
     Fill,
     Picker,
     Select,
+    Lasso,
+    Wand,
     Text,
     ReferenceTool,
     SwapColors,
@@ -80,7 +82,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 35] = [
+    pub const ALL: [Action; 37] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -105,6 +107,8 @@ impl Action {
         Self::Fill,
         Self::Picker,
         Self::Select,
+        Self::Lasso,
+        Self::Wand,
         Self::Text,
         Self::ReferenceTool,
         Self::SwapColors,
@@ -145,6 +149,8 @@ impl Action {
             Self::Fill => ShortcutText::ActionFill,
             Self::Picker => ShortcutText::ActionPicker,
             Self::Select => ShortcutText::ActionSelect,
+            Self::Lasso => ShortcutText::ActionLasso,
+            Self::Wand => ShortcutText::ActionWand,
             Self::Text => ShortcutText::ActionText,
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::SwapColors => ShortcutText::ActionSwapColors,
@@ -197,6 +203,8 @@ impl Action {
             Self::Fill => plain(Key::G),
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
+            Self::Lasso => plain(Key::Q),
+            Self::Wand => plain(Key::W),
             Self::Text => plain(Key::T),
             Self::ReferenceTool => plain(Key::P),
             Self::SwapColors => plain(Key::X),
@@ -211,6 +219,8 @@ impl Action {
         }
     }
 
+    /// The tool the action chooses. Select, Lasso and Wand all choose the Select tool, each
+    /// with its variant (`select_shape`).
     pub fn tool(self) -> Option<Tool> {
         match self {
             Self::Pencil => Some(Tool::Pencil),
@@ -220,10 +230,29 @@ impl Action {
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
             Self::Picker => Some(Tool::Picker),
-            Self::Select => Some(Tool::Select),
+            Self::Select | Self::Lasso | Self::Wand => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
             Self::ReferenceTool => Some(Tool::Reference),
             _ => None,
+        }
+    }
+
+    /// The variant of the Select tool the action chooses with it.
+    pub fn select_shape(self) -> Option<SelectShape> {
+        match self {
+            Self::Select => Some(SelectShape::Rect),
+            Self::Lasso => Some(SelectShape::Lasso),
+            Self::Wand => Some(SelectShape::Wand),
+            _ => None,
+        }
+    }
+
+    /// The action that chooses the Select tool with `shape`.
+    pub fn of_select_shape(shape: SelectShape) -> Self {
+        match shape {
+            SelectShape::Rect => Self::Select,
+            SelectShape::Lasso => Self::Lasso,
+            SelectShape::Wand => Self::Wand,
         }
     }
 
@@ -723,7 +752,36 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 35);
+        assert_eq!(Action::ALL.len(), 37);
+    }
+
+    #[test]
+    fn m_q_and_w_choose_select_with_one_of_its_variants() {
+        for (key, action, shape, tip) in [
+            (
+                Key::M,
+                Action::Select,
+                SelectShape::Rect,
+                "Rectangle selection · M",
+            ),
+            (Key::Q, Action::Lasso, SelectShape::Lasso, "Lasso · Q"),
+            (Key::W, Action::Wand, SelectShape::Wand, "Magic wand · W"),
+        ] {
+            assert_eq!(resolve(key, Modifiers::NONE), Some(action), "{key:?}");
+            assert_eq!(action.tool(), Some(Tool::Select), "{action:?}");
+            assert_eq!(action.select_shape(), Some(shape), "{action:?}");
+            assert_eq!(Action::of_select_shape(shape), action);
+            assert_eq!(action.tip(), tip);
+        }
+        assert_eq!(Action::Pencil.select_shape(), None);
+        // The three stand together, in the order of the menu, where Select stood.
+        let position = |action| Action::ALL.iter().position(|a| *a == action).unwrap();
+        assert_eq!(position(Action::Select) + 1, position(Action::Lasso));
+        assert_eq!(position(Action::Lasso) + 1, position(Action::Wand));
+        assert_eq!(position(Action::Wand) + 1, position(Action::Text));
+        // A page leaves the plain letters to the browser, which a text field needs.
+        assert!(!belongs_to_page(Key::Q, Modifiers::NONE, true));
+        assert!(!belongs_to_page(Key::W, Modifiers::NONE, true));
     }
 
     #[test]

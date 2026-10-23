@@ -103,6 +103,12 @@ pub enum ToolText {
     RightTipSet,
     RightTipIs,
     RightTipNever,
+    /// The line of the tooltip of a button with variants that names the two others, each
+    /// with its key: a second click on the button offers them.
+    ClickAgain {
+        first: String,
+        second: String,
+    },
     RightBadgeLetter,
     // The size panel, its handles and the shape of the cells.
     SquareCells,

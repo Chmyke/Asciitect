@@ -92,6 +92,7 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         T::RightTipIs => "This is the right-click tool".into(),
         T::RightTipNever => "Select, Text and Reference cannot be the right-click tool".into(),
         T::RightBadgeLetter => "R".into(),
+        T::ClickAgain { first, second } => format!("Click again: {first}, {second}").into(),
         T::SquareCells => "Square cells".into(),
         T::AlreadySquare => "Your font's cells are already square".into(),
         T::BorderHint => "Drag a canvas border to resize one side.".into(),

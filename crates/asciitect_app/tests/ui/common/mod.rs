@@ -34,6 +34,32 @@ pub const TOOLS: [Action; 10] = [
     Action::ReferenceTool,
 ];
 
+/// The variants of the Select button, in the order of its menu.
+pub const SELECT_VARIANTS: [Action; 3] = [Action::Select, Action::Lasso, Action::Wand];
+
+/// The button of `tool` in the tool column. The Select button is named after its current
+/// variant, whichever that is, and the row of that variant in its open menu has the same name:
+/// the button is the one in the column, at the left of the menu.
+pub fn tool_button(window: &Window, tool: Action) -> Node<'_> {
+    let names: Vec<String> = if SELECT_VARIANTS.contains(&tool) {
+        SELECT_VARIANTS
+            .iter()
+            .map(|variant| variant.label())
+            .collect()
+    } else {
+        vec![tool.label()]
+    };
+    window
+        .query_all(By::new().role(Role::Button))
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| names.contains(&label))
+        })
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .unwrap_or_else(|| panic!("no button for {tool:?}"))
+}
+
 /// The usual size of the window in a test.
 pub const USUAL_SIZE: Vec2 = vec2(1240.0, 820.0);
 
