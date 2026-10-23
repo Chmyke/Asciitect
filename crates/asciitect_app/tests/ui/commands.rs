@@ -416,7 +416,7 @@ fn a_typed_plus_zooms_in_once_like_the_equals_key() {
         ]
     };
     let fitted = window.state().editor.view.zoom;
-    let mut zoomed = |window: &mut Window, events: Vec<Event>, why: &str| {
+    let zoomed = |window: &mut Window, events: Vec<Event>, why: &str| {
         let before = window.state().editor.view.zoom;
         window.input_mut().events.extend(events);
         window.run();
