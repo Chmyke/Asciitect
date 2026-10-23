@@ -2,9 +2,13 @@
 //! dragged.
 //! INVARIANTS: The borders are worked out again only when the session counts a change of the
 //! shape (`selection_revision`) or shows another shape, never for a move that keeps it; a frame
-//! paints only the bands in sight, and allocates nothing in proportion to the drawing. A
+//! finds the bands in sight line by line without walking the others, paints at most
+//! `MOST_BANDS` of them (the box of the shape past that), and allocates nothing in proportion
+//! to the drawing. A
 //! rectangle is drawn as it always was, by egui's 1 pt blue stroke just outside its cells; the
 //! bands of any other shape cover the pixels that stroke would, at whole pixels per point.
+
+use std::ops::Range;
 
 use asciitect_core::{Edge, Region, Session};
 use eframe::egui::{Painter, Rect, Stroke, StrokeKind, epaint::RectShape, pos2, vec2};
@@ -131,17 +135,132 @@ fn band_rect(
     }
 }
 
-/// Paints the bands of a shape whose origin is the cell `origin`, those in sight only.
+/// The most bands a frame paints. Past it, as with the wand taking every other cell of a large
+/// picture, cells are a few pixels wide and their outline is unreadable: the box of the shape
+/// is outlined instead, so that a frame stays short whatever the drawing. One band costs about
+/// 0.2 microseconds to paint and tessellate (release build), so this many take about 2 ms.
+const MOST_BANDS: usize = 10_000;
+
+/// The bands of a shape, kept line by line so that a frame finds those in sight without
+/// walking the others: horizontal ones by corner row then column, vertical ones by corner
+/// column then row, the order `bands` gives them in.
+struct Lines {
+    /// The width and the height of the shape, in cells.
+    size: (u32, u32),
+    horizontal: Vec<Band>,
+    vertical: Vec<Band>,
+    /// Where the bands of each corner row start in `horizontal`, then where the last ends.
+    row_starts: Vec<usize>,
+    /// Where the bands of each corner column start in `vertical`, then where the last ends.
+    col_starts: Vec<usize>,
+}
+
+impl Lines {
+    /// The bands of `shape`, by line.
+    fn of(shape: &Region) -> Self {
+        let bounds = shape.bounds();
+        let (horizontal, vertical): (Vec<Band>, Vec<Band>) =
+            bands(shape).into_iter().partition(|band| band.horizontal);
+        // The corner lines run from 0 to the side, both included.
+        let starts = |found: &[Band], side: u32| -> Vec<usize> {
+            (0..=side + 1)
+                .map(|line| found.partition_point(|band| band.at < line))
+                .collect()
+        };
+        Lines {
+            size: (bounds.w, bounds.h),
+            row_starts: starts(&horizontal, bounds.h),
+            col_starts: starts(&vertical, bounds.w),
+            horizontal,
+            vertical,
+        }
+    }
+
+    /// The bands of `found` on the corner lines `lines` that run over part of `along`, one
+    /// slice per line, each found by halving: the cost follows the lines, not the bands.
+    fn meeting<'a>(
+        found: &'a [Band],
+        starts: &'a [usize],
+        lines: Range<u32>,
+        along: Range<u32>,
+    ) -> impl Iterator<Item = &'a [Band]> + Clone + 'a {
+        lines.map(move |line| {
+            let on = &found[starts[line as usize]..starts[line as usize + 1]];
+            let first = on.partition_point(|band| band.to <= along.start);
+            let last = on.partition_point(|band| band.from < along.end);
+            &on[first..last.max(first)]
+        })
+    }
+}
+
+/// The corner lines along one axis of a shape `side` cells long whose origin is the cell
+/// `origin`, on cells `step` points long from `start`, that may hold a band meeting `low..high`.
+/// A band is 1 pt thick and may reach 1 pt past its end: a margin of 2 pt, and one more cell
+/// for the rounding to pixels. The exact test is left to the painting.
+fn lines_in_sight(
+    start: f32,
+    step: f32,
+    origin: i32,
+    side: u32,
+    (low, high): (f32, f32),
+) -> Range<u32> {
+    let margin = (2.0 / step).ceil() + 1.0;
+    let first = ((low - start) / step).floor() - margin - origin as f32;
+    let last = ((high - start) / step).ceil() + margin - origin as f32;
+    // An infinite sight saturates, and a NaN (no sight) gives nothing.
+    let clamp = |line: f32| line.clamp(0.0, side as f32 + 1.0) as u32;
+    clamp(first)..clamp(last)
+}
+
+/// Paints the bands of a shape whose origin is the cell `origin`, those in sight only; when
+/// more than `MOST_BANDS` meet the sight, the box of the shape instead, as a rectangle.
 fn paint_bands(
     painter: &Painter,
     image: Rect,
     size: (u32, u32),
     origin: (i32, i32),
-    bands: &[Band],
+    lines: &Lines,
 ) {
     let sight = painter.clip_rect();
     let ppp = painter.pixels_per_point();
-    for band in bands {
+    let cell = vec2(
+        image.width() / size.0 as f32,
+        image.height() / size.1 as f32,
+    );
+    let cols = lines_in_sight(
+        image.min.x,
+        cell.x,
+        origin.0,
+        lines.size.0,
+        (sight.min.x, sight.max.x),
+    );
+    let rows = lines_in_sight(
+        image.min.y,
+        cell.y,
+        origin.1,
+        lines.size.1,
+        (sight.min.y, sight.max.y),
+    );
+    let across = Lines::meeting(
+        &lines.horizontal,
+        &lines.row_starts,
+        rows.clone(),
+        cols.clone(),
+    );
+    let down = Lines::meeting(&lines.vertical, &lines.col_starts, cols, rows);
+    let count: usize = across.clone().chain(down.clone()).map(<[Band]>::len).sum();
+    if count > MOST_BANDS {
+        let (w, h) = lines.size;
+        let rect = view::cells_rect(image, size.0, size.1, origin.0, origin.1, w, h);
+        painter.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0, theme::BLUE),
+            StrokeKind::Outside,
+        );
+        return;
+    }
+    for band in across.chain(down).flatten() {
         let rect = band_rect(image, size, origin, band, ppp);
         if rect.intersects(sight) {
             // Already on the pixels it should be: rounding it again would move its outer side.
@@ -158,7 +277,7 @@ struct Drawn {
     /// session (a drawing opened since) cannot pass for this one. Its cells are shared with the
     /// selection, so keeping it copies nothing.
     shape: Region,
-    bands: Vec<Band>,
+    lines: Lines,
 }
 
 /// The outline of the selection, kept between frames: worked out again when the session says
@@ -193,7 +312,7 @@ impl SelectionOutline {
         if !fresh {
             self.drawn = Some(Drawn {
                 revision,
-                bands: bands(&shape),
+                lines: Lines::of(&shape),
                 shape,
             });
         }
@@ -205,7 +324,7 @@ impl SelectionOutline {
             image,
             (cols, rows),
             (bounds.x, bounds.y),
-            &drawn.bands,
+            &drawn.lines,
         );
     }
 
@@ -358,7 +477,7 @@ mod tests {
             });
             let now = rendered(ppp, move |painter| {
                 let shape = Region::rect(0, 0, w, h).unwrap();
-                paint_bands(painter, image, (cols, rows), (x, y), &bands(&shape));
+                paint_bands(painter, image, (cols, rows), (x, y), &Lines::of(&shape));
             });
             let differ = before
                 .enumerate_pixels()
@@ -412,7 +531,8 @@ mod tests {
         session.select_region(Region::from_cells([(1, 1), (1, 2), (2, 2)]).unwrap());
         assert_eq!(paint(&mut outline, &session), 6);
         assert_eq!(outline.revision(), Some(session.selection_revision()));
-        let bands_of = |outline: &SelectionOutline| outline.drawn.as_ref().unwrap().bands.as_ptr();
+        let bands_of =
+            |outline: &SelectionOutline| outline.drawn.as_ref().unwrap().lines.horizontal.as_ptr();
         let l_bands = bands_of(&outline);
         // Another shape is worked out again.
         session.select_region(Region::from_cells([(0, 0), (1, 0), (0, 1)]).unwrap());
@@ -454,14 +574,118 @@ mod tests {
         let ctx = egui::Context::default();
         let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
         let shape = Region::from_cells([(0, 0), (99, 0)]).unwrap();
-        let found = bands(&shape);
+        assert_eq!(bands(&shape).len(), 8);
+        let lines = Lines::of(&shape);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let painter = ui.painter_at(Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0, 40.0)));
-            paint_bands(&painter, image, (100, 75), (0, 0), &found);
+            paint_bands(&painter, image, (100, 75), (0, 0), &lines);
         });
         output.textures_delta.clear();
         // The first cell's four, not the far one's.
-        assert_eq!(found.len(), 8);
         assert_eq!(blue_rects(&output), 4);
+    }
+
+    /// Every other cell of a square of `side` cells: what the wand with "All" takes on a
+    /// checkerboard, the shape with the most bands for its size.
+    fn checkerboard(side: i32) -> Region {
+        Region::from_cells(
+            (0..side)
+                .flat_map(|y| (0..side).map(move |x| (x, y)))
+                .filter(|(x, y)| (x + y) % 2 == 0),
+        )
+        .unwrap()
+    }
+
+    /// Paints the bands of `lines` for a shape at the origin of a canvas of `side` cells drawn
+    /// in `image`, seen through `sight`, and gives the frame's output.
+    fn paint_in_sight(lines: &Lines, side: u32, image: Rect, sight: Rect) -> egui::FullOutput {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 800.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            paint_bands(&ui.painter_at(sight), image, (side, side), (0, 0), lines);
+        });
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The blue strokes of a frame: the box drawn in place of the bands.
+    fn blue_strokes(output: &egui::FullOutput) -> Vec<Rect> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(rect) if rect.stroke == Stroke::new(1.0, theme::BLUE) => {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn too_many_bands_in_sight_outline_the_box_of_the_shape() {
+        let side = asciitect_core::MAX_CANVAS;
+        let lines = Lines::of(&checkerboard(side as i32));
+        // The whole picture in sight, as at fit zoom: two million bands, the box instead.
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 800.0));
+        let output = paint_in_sight(&lines, side, image, image);
+        assert_eq!(blue_rects(&output), 0);
+        let strokes = blue_strokes(&output);
+        assert_eq!(strokes.len(), 1);
+        let whole = view::cells_rect(image, side, side, 0, 0, side, side);
+        assert!(strokes[0].distance_to_pos(whole.min) < 1.0, "{strokes:?}");
+        assert!(strokes[0].distance_to_pos(whole.max) < 1.0, "{strokes:?}");
+        // Zoomed in on a corner, the few cells in sight are outlined each.
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(8192.0, 8192.0));
+        let corner = Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0, 40.0));
+        let output = paint_in_sight(&lines, side, image, corner);
+        assert!(blue_strokes(&output).is_empty());
+        let painted = blue_rects(&output);
+        assert!((20..MOST_BANDS).contains(&painted), "{painted}");
+    }
+
+    #[test]
+    fn an_l_is_still_outlined_as_a_staircase() {
+        let shape = Region::from_cells([(0, 0), (0, 1), (1, 1)]).unwrap();
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(80.0, 80.0));
+        let output = paint_in_sight(&Lines::of(&shape), 10, image, image);
+        assert!(blue_strokes(&output).is_empty());
+        assert_eq!(blue_rects(&output), 6);
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn a_frame_stays_short_whatever_the_bands() {
+        // The largest picture at fit zoom, then a shape with nearly as many bands as are
+        // painted, in sight.
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 800.0));
+        for side in [asciitect_core::MAX_CANVAS, 70] {
+            let started = std::time::Instant::now();
+            let lines = Lines::of(&checkerboard(side as i32));
+            let worked_out = started.elapsed();
+            let count = lines.horizontal.len() + lines.vertical.len();
+            let ctx = egui::Context::default();
+            let input = || egui::RawInput {
+                screen_rect: Some(image),
+                ..Default::default()
+            };
+            let mut frame = std::time::Duration::MAX;
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                let output = ctx.run_ui(input(), |ui| {
+                    paint_bands(ui.painter(), image, (side, side), (0, 0), &lines);
+                });
+                let meshes = ctx.tessellate(output.shapes, output.pixels_per_point);
+                frame = frame.min(started.elapsed());
+                std::hint::black_box(meshes);
+            }
+            eprintln!(
+                "{side} x {side}: {count} bands, worked out in {worked_out:?}, a frame painted and tessellated in {frame:?}"
+            );
+            assert!(frame.as_micros() < 5_000, "{side}: {frame:?}");
+        }
     }
 }
