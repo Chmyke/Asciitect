@@ -52,7 +52,14 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
                 .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
                 .rect();
             // The Brush group comes first on the line.
-            let options = window.get_by_label(&ToolText::BrushRound.show()).rect();
+            let options = window
+                .get_by_label(
+                    &ToolText::BrushShape {
+                        name: ToolText::BrushRound.show().into_owned(),
+                    }
+                    .show(),
+                )
+                .rect();
             // Where the line of the options breaks, the last groups make another one.
             let last_options = window
                 .get_by_label(&ToolText::MirrorTopBottom.show())
@@ -79,9 +86,10 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
-    // The strip takes two lines here and the tool options three more (Brush, Writes, then Fill,
-    // Filled and Mirror): 55 points are left for the drawing, and the bound keeps 2 of them as
-    // a margin on purpose. Another line above the canvas, or a taller one, would eat into it.
+    // The strip takes two lines here and the tool options three (Brush, Writes, then Fill, Filled
+    // and Mirror: the Brush group does not fit beside Writes at this width): 55 points are left
+    // for the drawing, and the bound keeps 2 of them as a margin on purpose. Another line above
+    // the canvas, or a taller one, would eat into it.
     assert!(canvas.height() >= 53.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, &TOOLS[TOOLS.len() - 1].label())
@@ -212,8 +220,6 @@ fn the_version_shows_in_the_help_without_scrolling() {
 /// How many rows the line of the tool options takes: its widgets' distinct heights.
 fn option_rows(window: &Window) -> usize {
     let mut heights: Vec<f32> = [
-        &ToolText::BrushRound.show(),
-        &ToolText::BrushLarger.show(),
         &ToolText::WritesGlyph.show(),
         &ToolText::FillTouching.show(),
         &ToolText::FillEverywhere.show(),
@@ -231,30 +237,34 @@ fn option_rows(window: &Window) -> usize {
         .count()
 }
 
-/// The line of the tool options is one row at 1600 x 800 and three at the smallest window,
-/// where Brush has the first, Writes the second, and Fill, Filled and Mirror the third; the
-/// canvas keeps the height it had at 1600 x 800 (the Brush group made the line two rows at
-/// 1280 x 800, and four at 880 x 560 before Fill, Filled and Mirror shared a row).
+/// The line of the tool options is one row at 1280 x 800 and, at the smallest window, one for
+/// Brush, one for Writes and one for Fill, Filled and Mirror (of the last two Writes widgets'
+/// heights, two distinct rows are counted); the canvas keeps the height it
+/// had before at 1280 x 800 (the 30-point icon toggles cost 12 points of it at 880 x 560).
 #[test]
-fn the_tool_options_take_one_row_at_1600_and_three_at_the_smallest_window() {
-    let wide = window_at(vec2(1600.0, 800.0));
+fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
+    let wide = window_at(vec2(1280.0, 800.0));
     assert_eq!(option_rows(&wide), 1);
     let height = wide.get_by_label("Canvas").rect().height();
-    assert!(height >= 415.0, "canvas {height} high at 1600 x 800");
+    assert!(height >= 415.0, "canvas {height} high at 1280 x 800");
 
     let small = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
-    assert_eq!(option_rows(&small), 3);
-    let row = |window: &Window, name: &str| window.get_by_label(name).rect().center().y;
-    let brush = row(&small, &ToolText::BrushRound.show());
-    let writes = row(&small, &ToolText::WritesGlyph.show());
-    assert!(writes > brush + 8.0, "Writes on the second row");
+    assert_eq!(option_rows(&small), 2);
+    let writes = small
+        .get_by_label(&ToolText::WritesGlyph.show())
+        .rect()
+        .center()
+        .y;
     for name in [
         &ToolText::FillTouching.show(),
         &ToolText::Filled.show(),
         &ToolText::MirrorLeftRight.show(),
         &ToolText::MirrorTopBottom.show(),
     ] {
-        assert!(row(&small, name) > writes + 8.0, "{name} on the third row");
+        assert!(
+            small.get_by_label(name).rect().center().y > writes + 8.0,
+            "{name} on the second row"
+        );
     }
     let height = small.get_by_label("Canvas").rect().height();
     assert!(height >= 53.0, "canvas {height} high at 880 x 560");

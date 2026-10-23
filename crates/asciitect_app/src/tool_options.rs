@@ -6,8 +6,8 @@
 
 use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, Session, TipShape, Tool};
 use eframe::egui::{
-    self, Align, Align2, CursorIcon, Layout, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
-    Vec2, WidgetInfo, WidgetType, vec2,
+    self, Align, Align2, CursorIcon, Layout, Popup, PopupCloseBehavior, Response, Sense, Stroke,
+    StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 use std::borrow::Cow;
 
@@ -89,18 +89,16 @@ const MIRROR_WIDTH: f32 = 2.0 * ICON_TOGGLE + TOGGLE_GAP;
 /// line fits the smallest window.
 const ICON_TOGGLE: f32 = 30.0;
 
+/// The size of the shape button of the Brush group, in points: narrower than the other icon
+/// toggles, so that the whole line takes one row at 1280 points.
+const BRUSH_BUTTON: Vec2 = vec2(26.0, ICON_TOGGLE);
+
 /// The most digits of a brush size: `MAX_SIZE` has two.
 const BRUSH_DIGITS: usize = 2;
 
-/// How wide the Brush group is, in points: its label, its four shapes and its stepper.
+/// How wide the Brush group is, in points: the shape button and the stepper.
 fn brush_width(ui: &Ui) -> f32 {
-    let gap = ui.spacing().item_spacing.x;
-    text_width(ui, &ToolText::Brush.show())
-        + gap
-        + 4.0 * ICON_TOGGLE
-        + 3.0 * TOGGLE_GAP
-        + gap
-        + stepper::width(ui, BRUSH_DIGITS)
+    BRUSH_BUTTON.x + TOGGLE_GAP + stepper::width(ui, BRUSH_DIGITS)
 }
 
 /// How high the Brush and Writes groups are, in points: as the Writes toggles, which are the
@@ -151,40 +149,32 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
     spacing.icon_width + spacing.icon_spacing + text_width(ui, text)
 }
 
-/// The label `Brush`, the four shapes of a tip and its size: the tip of the tool the group is
-/// about (`Session::tip_tool`). With neither mouse button on the Pencil or the Eraser the group
-/// is greyed and shows the pencil's tip.
+/// The shape button and the size of a tip: the tip of the tool the group is about
+/// (`Session::tip_tool`). With neither mouse button on the Pencil or the Eraser the group is
+/// greyed and shows the pencil's tip. The button shows the shape and opens a menu of the four.
 fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
     let tool = session.tip_tool().unwrap_or(Tool::Pencil);
     let Some(tip) = session.tip(tool) else {
         return;
     };
-    let gap = ui.spacing().item_spacing.x;
-    ui.weak(ToolText::Brush.show());
     ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
-    let size = Vec2::splat(ICON_TOGGLE);
-    for (shape, icon, name) in [
-        (TipShape::Round, Icon::BrushRound, ToolText::BrushRound),
-        (TipShape::Square, Icon::BrushSquare, ToolText::BrushSquare),
-        (
-            TipShape::Horizontal,
-            Icon::BrushHorizontal,
-            ToolText::BrushHorizontal,
-        ),
-        (
-            TipShape::Vertical,
-            Icon::BrushVertical,
-            ToolText::BrushVertical,
-        ),
-    ] {
-        let name = name.show();
-        let on = tip.shape == shape;
-        if icon_toggle(ui, icon, &name, &name, on, size).clicked() {
-            session.set_tip(tool, BrushTip::new(shape, tip.size));
-        }
+    let current = shape_look(tip.shape);
+    let name = ToolText::BrushShape {
+        name: current.1.show().into_owned(),
     }
-    // The stepper follows at the usual gap, the toggles at the closer one.
-    ui.add_space(gap - TOGGLE_GAP);
+    .show();
+    let button = icon_toggle(ui, current.0, &name, &name, false, BRUSH_BUTTON);
+    Popup::from_toggle_button_response(&button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            for shape in TipShape::ALL {
+                let (icon, label) = shape_look(shape);
+                if shape_row(ui, icon, &label.show(), shape == tip.shape) {
+                    session.set_tip(tool, BrushTip::new(shape, tip.size));
+                    ui.close();
+                }
+            }
+        });
     let names = stepper::Names {
         smaller: ToolText::BrushSmaller.to_string(),
         larger: ToolText::BrushLarger.to_string(),
@@ -197,6 +187,45 @@ fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
     {
         session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
     }
+}
+
+/// The icon and the name of a tip shape.
+fn shape_look(shape: TipShape) -> (Icon, ToolText) {
+    match shape {
+        TipShape::Round => (Icon::BrushRound, ToolText::BrushRound),
+        TipShape::Square => (Icon::BrushSquare, ToolText::BrushSquare),
+        TipShape::Horizontal => (Icon::BrushHorizontal, ToolText::BrushHorizontal),
+        TipShape::Vertical => (Icon::BrushVertical, ToolText::BrushVertical),
+    }
+}
+
+/// A row of the shape menu: the icon and the name of a shape, lit when it is the current one.
+/// Returns whether it was clicked. The rows are as wide as the widest name, whatever the menu.
+fn shape_row(ui: &mut Ui, icon: Icon, name: &str, current: bool) -> bool {
+    let widest = TipShape::ALL
+        .map(|shape| text_width(ui, &shape_look(shape).1.show()))
+        .into_iter()
+        .fold(0.0, f32::max);
+    let size = vec2(ICON_TOGGLE + TOGGLE_GAP + widest + 12.0, ICON_TOGGLE);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, current, name));
+    if ui.is_rect_visible(rect) {
+        let lit = current || response.hovered();
+        if lit {
+            ui.painter().rect_filled(rect, 3.0, theme::CARD2);
+        }
+        let ink = if lit { theme::TEXT } else { theme::DIM };
+        let icon_rect = egui::Rect::from_min_size(rect.min, Vec2::splat(ICON_TOGGLE));
+        icons::paint(ui.painter(), icon_rect, icon, ink);
+        ui.painter().text(
+            egui::pos2(icon_rect.right() + TOGGLE_GAP, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            TextStyle::Body.resolve(ui.style()),
+            ink,
+        );
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// The label `Writes` and its three toggles: the channels the painting tools write.
@@ -411,7 +440,13 @@ mod tests {
         let label = |name: &str| harness.get_by_role_and_label(Role::Label, name).rect();
         let named = |name: &str| harness.get_by_label(name).rect();
         let taken = [
-            label(&ToolText::Brush.show()).left()..named(&ToolText::BrushLarger.show()).right(),
+            named(
+                &ToolText::BrushShape {
+                    name: ToolText::BrushRound.show().into_owned(),
+                }
+                .show(),
+            )
+            .left()..named(&ToolText::BrushLarger.show()).right(),
             label(&ToolText::Writes.show()).left()
                 ..named(&ToolText::WritesBackground.show()).right(),
             label(&ToolText::Fill.show()).left()..named(&ToolText::FillAllFrames.show()).right(),

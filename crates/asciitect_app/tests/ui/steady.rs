@@ -303,9 +303,9 @@ fn hovering_filled_and_mirror_moves_nothing() {
 #[test]
 fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
-    // A handle sits in the margin above and beside the image, which shows only while the canvas
-    // has room for it: the narrowest window, taller than the smallest one, whose canvas the
-    // four rows of the options line leave too low for any margin.
+    // A handle sits in the margin around the image, which shows only while the canvas has room
+    // for it: at 880 x 560 the three rows of the options line leave it 55 points, so the narrow
+    // window is taller here.
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], 700.0)] {
         let mut window = window_at(size);
         for name in ["Mirror left-right", "Mirror top-bottom"] {
@@ -1826,8 +1826,9 @@ fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
         let widgets = [
-            ToolText::BrushRound,
-            ToolText::BrushVertical,
+            ToolText::BrushShape {
+                name: ToolText::BrushRound.show().into_owned(),
+            },
             ToolText::BrushSmaller,
             ToolText::BrushSizeField,
             ToolText::BrushLarger,
@@ -1859,17 +1860,37 @@ fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
 fn choosing_a_shape_and_typing_a_size_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        for name in [
+        // Open the menu, then pick each shape in turn: nothing moves while the menu is open,
+        // nor when it closes.
+        let mut current = ToolText::BrushRound;
+        for next in [
             ToolText::BrushSquare,
             ToolText::BrushHorizontal,
             ToolText::BrushVertical,
             ToolText::BrushRound,
         ] {
+            let shape_button = ToolText::BrushShape {
+                name: current.show().into_owned(),
+            }
+            .show()
+            .into_owned();
             let found = change_moves(&mut window, |window| {
-                window.get_by_label(&name.show()).click();
+                window.get_by_label(&shape_button).click();
                 window.run();
             });
             assert_still(&found);
+            assert!(
+                window.query_by_label(&next.show()).is_some(),
+                "menu is open"
+            );
+            let found = change_moves(&mut window, |window| {
+                window
+                    .get_by_role_and_label(Role::Button, &next.show())
+                    .click();
+                window.run();
+            });
+            assert_still(&found);
+            current = next;
         }
         let field = ToolText::BrushSizeField.show();
         window

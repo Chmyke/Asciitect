@@ -61,7 +61,9 @@ pub enum ToolText {
     SaturationAndValue,
     Hue,
     // The brush group: the shape and the size of the pencil and the eraser.
-    Brush,
+    BrushShape {
+        name: String,
+    },
     BrushRound,
     BrushSquare,
     BrushHorizontal,

@@ -196,10 +196,10 @@ pub struct Names {
 }
 
 /// The size of a stepper's buttons, in points: as high as the toggles beside it.
-pub const BUTTON_SIZE: Vec2 = vec2(18.0, 22.0);
+pub const BUTTON_SIZE: Vec2 = vec2(14.0, 22.0);
 
 /// The gap between the parts of a stepper, in points.
-pub const GAP: f32 = 3.0;
+pub const GAP: f32 = 2.0;
 
 /// How wide a stepper of a number of `digits` digits is, in points.
 pub fn width(ui: &Ui, digits: usize) -> f32 {

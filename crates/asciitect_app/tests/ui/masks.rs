@@ -78,10 +78,8 @@ fn the_fill_choices_stay_and_are_greyed_until_fill_is_on_a_button() {
 }
 
 /// The widgets of the line of the tool options.
-fn options() -> [String; 10] {
+fn options() -> [String; 8] {
     [
-        ToolText::BrushRound.to_string(),
-        ToolText::BrushLarger.to_string(),
         ToolText::WritesGlyph.to_string(),
         ToolText::WritesBackground.to_string(),
         ToolText::FillTouching.to_string(),
@@ -98,7 +96,7 @@ fn group_label(window: &Window, name: &str) -> Rect {
     window.get_by_role_and_label(Role::Label, name).rect()
 }
 
-/// Brush, Writes, Fill, Filled and Mirror tell how the painting tools work: they sit above the drawing,
+/// Writes, Fill, Filled and Mirror tell how the painting tools work: they sit above the drawing,
 /// in the part of the window that shows it, whatever the width of the window. The line breaks
 /// between its groups when they do not fit side by side, and then neither line holds a
 /// separator there.
@@ -134,7 +132,14 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
         }
         // The first widget of each group, in the order of the line.
         let groups = [
-            group_label(&window, &ToolText::Brush.show()),
+            window
+                .get_by_label(
+                    &ToolText::BrushShape {
+                        name: ToolText::BrushRound.show().into_owned(),
+                    }
+                    .show(),
+                )
+                .rect(),
             group_label(&window, &ToolText::Writes.show()),
             group_label(&window, &ToolText::Fill.show()),
             window.get_by_label(&ToolText::Filled.show()).rect(),
@@ -175,11 +180,16 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
 /// How many separators were drawn between the top of the tool options and the canvas.
 fn separators_over_the_canvas(window: &Window) -> usize {
     let top = window
-        .get_by_label(&ToolText::BrushRound.show())
+        .get_by_label(
+            &ToolText::BrushShape {
+                name: ToolText::BrushRound.show().into_owned(),
+            }
+            .show(),
+        )
         .rect()
         .top();
-    let canvas = window.get_by_label("Canvas").rect().top();
     let plus = window.get_by_label(&ToolText::BrushLarger.show()).rect();
+    let canvas = window.get_by_label("Canvas").rect().top();
     vertical_lines(window)
         .into_iter()
         // A separator is as high as its row, a little more than the toggle at the top of it.
