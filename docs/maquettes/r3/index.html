@@ -1,0 +1,88 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.4 "Segoe UI",sans-serif;padding:18px;width:1500px}
+h1{font-size:16px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 14px;max-width:1400px}
+.row{display:flex;gap:30px;align-items:flex-start}
+.cap{color:#8b98a5;font-size:12px;width:660px;margin-top:8px}
+.cap b{color:#e6edf3}
+.win{position:relative;width:660px;height:420px;border:1px solid #283039;background:#0b0e13;overflow:hidden}
+.top{position:absolute;left:0;right:0;top:0;height:35px;background:#161b22;border-bottom:1px solid #283039}
+.status{position:absolute;left:0;right:0;bottom:0;height:23px;background:#161b22;border-top:1px solid #283039;color:#8b98a5;font-size:10px;padding:4px 8px;box-sizing:border-box}
+.tl{position:absolute;bottom:23px;height:158px;background:#11161d;border-top:1px solid #283039;color:#8b98a5;font-size:11px;padding:6px 10px;box-sizing:border-box}
+.tl .dots{margin-top:8px;letter-spacing:6px;color:#39424d}
+.col{position:absolute;left:0;width:36px;background:#161b22;border-right:1px solid #283039;overflow:hidden}
+.tb{width:24px;height:24px;margin:4.5px auto 0;border-radius:4px;background:#1c232c;display:flex;align-items:center;justify-content:center;font-size:11px;color:#e6edf3;position:relative}
+.tb.on{background:#58a6ff;color:#0d1117;font-weight:700}
+.tb .tri{position:absolute;right:1px;bottom:1px;width:0;height:0;border-left:5px solid transparent;border-bottom:5px solid #8b98a5}
+.tb.on .tri{border-bottom-color:#0d1117}
+.tb.new{outline:2px dashed #d29922;outline-offset:1px}
+.cut{position:absolute;left:0;width:36px;height:2px;background:#f85149}
+.canvas{position:absolute;background:#0d1117;border:1px solid #1f2630}
+.opts{position:absolute;color:#8b98a5;font-size:10px}
+.right{position:absolute;right:0;width:150px;background:#161b22;border-left:1px solid #283039}
+.fly{position:absolute;background:#1c232c;border:1px solid #58a6ff;border-radius:5px;padding:5px;font-size:11px;box-shadow:0 4px 14px #000a}
+.fly div{padding:3px 6px;border-radius:3px;display:flex;gap:8px;align-items:center;white-space:nowrap}
+.fly div.on{background:#1f3a5c}
+.fly i{font-style:normal;width:14px;text-align:center;color:#79c0ff}
+.fly .t{color:#8b98a5;font-size:10px;padding:2px 6px}
+.fly .styles span{border:1px solid #283039;border-radius:3px;padding:1px 5px;font-family:Consolas,monospace}
+.fly .styles span.on{border-color:#58a6ff;background:#1f3a5c}
+.fly .styles span.off{color:#39424d}
+.red{color:#f85149}
+.legend{margin-top:14px;color:#8b98a5;font-size:12px}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>R3 : où mettre les nouveaux outils (fenêtre minimale 880 x 560, dessinée à 75 %)</h1>
+<p class="sub">Mesuré dans le programme : aujourd'hui la colonne des outils s'arrête au-dessus de la timeline et n'a la place que de 7 boutons sur 10. R3 en ajoute (sélection libre, baguette, boîte, dégradé, grandes lettres).</p>
+<div class="row">
+ <div>
+  <div class="win" id="a"></div>
+  <p class="cap"><b>Aujourd'hui (défaut déjà présent).</b> La colonne (10 boutons, 380 pt) est coupée à la timeline : <span class="red">Select, Text et Reference sont invisibles</span> à 880 x 560. À 1280 x 800 tout tient, avec la place de 3 boutons de plus.</p>
+ </div>
+ <div>
+  <div class="win" id="b"></div>
+  <p class="cap"><b>Proposé.</b> La colonne descend jusqu'à la barre d'état (la timeline commence à sa droite, 48 pt plus étroite) : 482 pt, <b>12 boutons</b> à 880 x 560. Les nouveaux outils sont des <b>variantes</b> d'un outil existant, sauf le dégradé : un petit triangle sur le bouton ; <b>un clic sur l'outil déjà choisi</b> ouvre ses variantes ; le clic droit garde son rôle (outil du clic droit). Ici : Select ouvert.</p>
+ </div>
+</div>
+<div class="row" style="margin-top:22px">
+ <div class="win" id="c" style="width:420px;height:300px"></div>
+ <div class="win" id="d" style="width:420px;height:300px"></div>
+ <div class="win" id="e" style="width:420px;height:300px"></div>
+</div>
+<div class="row"><p class="cap" style="width:420px"><b>Rectangle → Boîte.</b> Traits simples, doubles, épais, arrondis, ASCII ; un style que la police n'a pas en entier est grisé avec sa raison. Les croisements se raccordent seuls.</p>
+<p class="cap" style="width:420px"><b>Texte → Grandes lettres.</b> Une liste courte de polices FIGlet libres, avec un aperçu du mot tapé.</p>
+<p class="cap" style="width:420px"><b>Dégradé (nouveau bouton).</b> Glisser de A à B ; les glyphes vont du plus clair au plus dense <b>de la police du dessin</b> (mesuré) ; linéaire ou rond, trame, nombre de paliers. Ses réglages précis seront cadrés avec son lot.</p></div>
+<p class="legend"><span>pointillé orange</span> = nouveau. Le détail de chaque outil (réglages, comportements) se cadre avec son propre lot.</p>
+<script>
+const S=0.75;
+function win(id,{full,open,cutTools}){
+ const w=document.getElementById(id);
+ w.innerHTML='<div class="top"></div><div class="status">Ready</div>';
+ const H=420, statusH=23, tlH=158, topH=35;
+ const tools=['B','E','L','U','O','G','I','M','T','P'].concat(full?['D']:[]);
+ const tri={'U':1,'M':1,'T':1};
+ const col=document.createElement('div');col.className='col';col.style.top=topH+'px';
+ col.style.height=(full? H-topH-statusH : H-topH-statusH-tlH)+'px';
+ tools.forEach(t=>{const b=document.createElement('div');b.className='tb'+(t===(open||'B')?' on':'')+(t==='D'?' new':'');b.textContent=t;if(full&&tri[t]){const s=document.createElement('span');s.className='tri';b.appendChild(s);}col.appendChild(b);});
+ w.appendChild(col);
+ const tl=document.createElement('div');tl.className='tl';tl.style.left=(full?37:0)+'px';tl.style.right='0';tl.innerHTML='Timeline<div class="dots">● ● ● ● ● ● ● ● ● ● ● ●</div>';w.appendChild(tl);
+ const rp=document.createElement('div');rp.className='right';rp.style.top=topH+'px';rp.style.bottom=(statusH+tlH)+'px';w.appendChild(rp);
+ const o=document.createElement('div');o.className='opts';o.style.left='44px';o.style.top=(topH+6)+'px';o.textContent='● 1 | Writes  Glyph Color Backgr.   ·   Fill  Filled  Mirror';w.appendChild(o);
+ const c=document.createElement('div');c.className='canvas';c.style.left='44px';c.style.right='158px';c.style.top=(topH+44)+'px';c.style.bottom=(statusH+tlH+6)+'px';w.appendChild(c);
+ if(cutTools){const k=document.createElement('div');k.className='cut';k.style.top=(H-statusH-tlH-1)+'px';w.appendChild(k);}
+}
+win('a',{full:false,cutTools:true});
+win('b',{full:true,open:'M'});
+const fb=document.createElement('div');fb.className='fly';fb.style.left='40px';fb.style.top=(35+7*28.5)+'px';
+fb.innerHTML='<div class="on"><i>▭</i>Rectangle selection</div><div><i>✎</i>Lasso</div><div><i>✦</i>Magic wand</div>';
+document.getElementById('b').appendChild(fb);
+function small(id,html,top){const w=document.getElementById(id);w.innerHTML='<div class="top"></div>';
+ const col=document.createElement('div');col.className='col';col.style.top='35px';col.style.height='265px';
+ ['B','E','L','U','O','G','I','M','T','P','D'].forEach(t=>{const b=document.createElement('div');b.className='tb'+(t===top?' on':'')+(t==='D'?' new':'');b.textContent=t;if('UMT'.includes(t)){const s=document.createElement('span');s.className='tri';b.appendChild(s);}col.appendChild(b);});
+ w.appendChild(col);const f=document.createElement('div');f.className='fly';f.style.left='40px';f.innerHTML=html;w.appendChild(f);return f;}
+small('c','<div><i>▭</i>Rectangle</div><div class="on"><i>╬</i>Box</div><div class="t">Style</div><div class="styles"><span class="on">┌─┐</span><span>╔═╗</span><span>┏━┓</span><span class="off" title="The font lacks ╭ ╮ ╰ ╯">╭─╮</span><span>+-+</span></div>','U').style.top='120px';
+small('d','<div><i>T</i>Text</div><div class="on"><i>A</i>Big letters</div><div class="t">Font</div><div>Standard</div><div class="on">Small</div><div>Banner</div><div class="t" style="font-family:Consolas,monospace;color:#e6edf3;white-space:pre"> _  _ _ \n| || | |\n| __ |_|\n|_||_(_)</div>','T').style.top='70px';
+small('e','<div class="on"><i>◐</i>Linear</div><div><i>◎</i>Radial</div><div class="t">Steps 8 · Dither Bayer</div><div class="t" style="font-family:Consolas,monospace;color:#e6edf3"> .:-=+*#%@</div>','D').style.top='90px';
+</script>
+</body></html>
