@@ -636,6 +636,71 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
+// The bench cannot read the selection itself (nothing in the program exists for it): it reads the blue
+// of its outline, drawn along the cell edges in the theme's blue, from the pixels of a capture.
+const BLUE_PIXELS = (data) => `(async () => {
+  const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const context = canvas.getContext('2d');
+  context.drawImage(bitmap, 0, 0);
+  const { data: px } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+  let n = 0;
+  for (let i = 0; i < px.length; i += 4) if (Math.abs(px[i] - 88) < 30 && Math.abs(px[i + 1] - 166) < 30 && px[i + 2] > 225) n++;
+  return n;
+})()`;
+/** How many pixels of the capture of `clip` are the blue of the selection outline. */
+async function bluePixels(b, clip) {
+  const png = await b.screenshot(null, { clip: { ...clip, scale: 1 } });
+  return b.eval(BLUE_PIXELS(png.toString('base64')));
+}
+
+// A lasso, then a second loop with Alt held takes a part off the selection; Edge must not take the
+// focus for its menu bar on Alt, so the key that follows still reaches the page.
+await scenario('a lasso with Alt removes a part, and the keys still reach the page', { inject: [KEY_RECORDER] }, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  const ALT = 1;
+  const loop = async (cx, cy, r, modifiers) => {
+    const at = (i) => ({ x: Math.round(cx + r * Math.cos((i / 16) * 2 * Math.PI)), y: Math.round(cy + r * Math.sin((i / 16) * 2 * Math.PI)) });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(0), button: 'none', modifiers });
+    await sleep(200);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at(0), button: 'left', buttons: 1, clickCount: 1, modifiers });
+    for (let i = 1; i <= 16; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at(i), button: 'left', buttons: 1, modifiers });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at(16), button: 'left', buttons: 0, clickCount: 1, modifiers });
+    await sleep(300);
+  };
+  // The box that holds the right part of the first loop, which the second loop will bite into.
+  const bite = { x: 450, y: 250, width: 90, height: 100 };
+  await letter(b, 'q');
+  await sleep(300);
+  await settled(b);
+  const none = await bluePixels(b, bite);
+  await loop(420, 300, 80, 0);
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
+  const first = await settled(b);
+  const outlined = await bluePixels(b, bite);
+  check('a lasso loop puts a blue outline on the drawing', outlined > none + 20, `${none} blue pixels before, ${outlined} after`);
+  // Alt goes down as a real key, then the mouse carries it, then it goes up.
+  const alt = { key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, nativeVirtualKeyCode: 18 };
+  await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...alt, modifiers: ALT });
+  await loop(500, 300, 45, ALT);
+  await b.send('Input.dispatchKeyEvent', { type: 'keyUp', ...alt, modifiers: 0 });
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
+  const second = await settled(b);
+  const bitten = await bluePixels(b, bite);
+  check('the loop with Alt changes the selection (the picture changes)', second !== first);
+  check('the loop with Alt cuts into the outline (more blue edge where the part was taken off)', bitten > outlined + 20, `${outlined} blue pixels before, ${bitten} after`);
+  await letter(b, 'b');
+  const tool = await settled(b);
+  const key = await lastKey(b);
+  check('the key B after Alt reached the page', key?.key === 'b', JSON.stringify(key));
+  check('the key B chose the pencil (the picture changes)', tool !== second);
+  const focus = await b.eval(`(() => { const a = document.activeElement; return a ? (a.id || a.tagName) : ''; })()`);
+  check('the canvas still has the focus after Alt', focus === 'asciitect_canvas', focus);
+  const tabs = await strays(b);
+  check('Alt opened no browser tab', tabs.length === 0, JSON.stringify(tabs));
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
 await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 
 main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();
