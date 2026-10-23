@@ -55,9 +55,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $out 'index.html'), $page, (New-Object Text.UTF8Encoding($false)))
     Copy-Item -LiteralPath (Join-Path $root 'LICENSE') $out
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY-NOTICES.txt') $out
-    # A debug build is about 29 MiB: this is the sign that the wrong one was built.
+    # A debug build is about 29 MiB: this is the sign that the wrong one was built. The limit is an
+    # alarm, not a budget: visitors download the compressed file (about 2 MiB).
     $size = $wasmBytes.Length
-    if ($size -gt 8MB) { throw "$wasmName is $([math]::Round($size / 1MB, 1)) MiB, over the 8 MiB limit: is it a debug build?" }
+    $limit = 12MB
+    if ($size -gt $limit) { throw "$wasmName is $size bytes ($([math]::Round($size / 1MB, 2)) MiB), over the 12 MiB limit ($limit bytes): is it a debug build?" }
     foreach ($file in $wasmName, $glueName, 'index.html') {
         & (Join-Path $root 'scripts/check-no-profile-path.ps1') -Path (Join-Path $out $file)
     }
@@ -66,3 +68,4 @@ try {
     throw
 }
 Write-Output "Web folder: packaging/out/web ($([math]::Round($size / 1MB, 2)) MiB program, fingerprint $fp)"
+Write-Output "Program: $size bytes, margin to the 12 MiB limit: $($limit - $size) bytes"
