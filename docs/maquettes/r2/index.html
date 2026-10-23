@@ -1,0 +1,125 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.4 "Segoe UI",sans-serif;padding:18px;width:1180px}
+h1{font-size:16px;margin:0 0 4px}
+h2{font-size:13px;margin:18px 0 6px;color:#e6edf3}
+.sub{color:#8b98a5;margin:0 0 12px}
+.bar{display:flex;align-items:center;gap:10px;background:#161b22;border:1px solid #283039;padding:6px 10px;border-radius:4px}
+.grp{display:flex;align-items:center;gap:3px}
+.sep{width:1px;height:24px;background:#283039;margin:0 4px}
+.w{color:#8b98a5;margin-right:5px}
+.t{min-width:30px;height:28px;padding:0 6px;box-sizing:border-box;border-radius:4px;background:#1c232c;border:1px solid #283039;display:flex;align-items:center;justify-content:center;color:#8b98a5;font-size:12px}
+.t.on{background:#1f3a5c;color:#e6edf3;border-color:#58a6ff}
+.i{width:30px;padding:0;font-size:17px}
+.num{width:34px;height:24px;border-radius:3px;background:#0d1117;border:1px solid #283039;display:flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.pm{width:20px;height:20px;border-radius:3px;background:#1c232c;display:flex;align-items:center;justify-content:center;color:#e6edf3}
+.new{outline:2px dashed #d29922;outline-offset:4px;border-radius:4px}
+.dim{opacity:.45}
+.row{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap}
+.card{background:#0d1117}
+.cap{color:#8b98a5;font-size:12px;width:270px;margin-top:6px}
+.cap b{color:#e6edf3}
+canvas{display:block;border:1px solid #283039;image-rendering:pixelated}
+.legend{margin-top:14px;color:#8b98a5;font-size:12px}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>R2 : taille et forme du pinceau</h1>
+<p class="sub">La ligne des réglages au-dessus du dessin, telle qu'aujourd'hui, avec le nouveau groupe « Brush » en tête (pointillé orange). Toujours là, grisé quand aucun des deux boutons de la souris n'a le crayon ou la gomme : rien ne bouge.</p>
+
+<div class="bar">
+ <div class="grp new">
+  <span class="w">Brush</span>
+  <div class="t i on" title="Round">●</div><div class="t i" title="Square">■</div><div class="t i" title="Horizontal line">▬</div><div class="t i" title="Vertical line">▮</div>
+  <span style="width:8px"></span>
+  <div class="pm">−</div><div class="num">7</div><div class="pm">+</div>
+ </div>
+ <div class="sep"></div>
+ <div class="grp"><span class="w">Writes</span><div class="t on">Glyph</div><div class="t on">Color</div><div class="t on">Backgr.</div></div>
+ <div class="sep"></div>
+ <div class="grp dim"><span class="w">Fill</span><span style="color:#8b98a5">◉ Touching&nbsp; ○ Everywhere&nbsp; ☐ All frames</span></div>
+ <div class="sep"></div>
+ <div class="grp dim"><div class="t i">▣</div></div>
+ <div class="sep"></div>
+ <div class="grp"><div class="t i">⇹</div><div class="t i">⇕</div></div>
+</div>
+<p class="cap" style="width:auto">Crayon choisi : le groupe montre <b>sa</b> forme et <b>sa</b> taille (1 à 20). Touches <b>[</b> et <b>]</b> : plus petit, plus grand. On peut aussi taper le nombre. Choisir la gomme montre <b>ses propres</b> réglages (ici, elle garderait par exemple rond 3) ; le clic droit, gomme par défaut, gomme avec ceux-là.</p>
+
+<h2>Au survol : l'empreinte entière se voit avant de cliquer (police 8×16, cases deux fois plus hautes que larges)</h2>
+<div class="row" id="row1"></div>
+
+<h2>Question visuelle : sur des cases hautes, faut-il corriger le rond et le carré ?</h2>
+<div class="row" id="row2"></div>
+
+<h2>Avec ce qui existe : symétrie et masques</h2>
+<div class="row" id="row3"></div>
+
+<p class="legend"><span>pointillé orange</span> = ajout de ce lot. Libellés en anglais à l'écran (traduits plus tard comme le reste) ; l'infobulle de chaque forme dit son nom.</p>
+
+<script>
+const CW=14, CH=28, COLS=19, ROWS=7;
+function fp(shape,n,mode){ // returns list of [dx,dy] relative to centre cell
+ const out=[]; const ratio=8/16; // cell_w / cell_h
+ const a=n/2, b = mode==="raw"? n/2 : n*ratio/2;
+ const R=Math.ceil(Math.max(a,b))+1;
+ for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++){
+  const ox = (n%2===0)? dx+0.5 : dx;
+  if(shape==="round"){
+    const rows = mode==="raw"? n : Math.max(1,Math.round(n*ratio));
+    const cy=(rows%2===0)?0.5:0, cx=(n%2===0)?0.5:0; let hit=0;
+    for(let sy=0;sy<4;sy++)for(let sx=0;sx<4;sx++){const px=dx+cx-0.5+(sx+0.5)/4, py=dy+cy-0.5+(sy+0.5)/4;
+      if((px*px)/(a*a)+(py*py)/(b*b)<=1) hit++;}
+    if(hit>=8) out.push([dx,dy]);
+  } else if(shape==="square"){
+    const rows = mode==="raw"? n : Math.max(1,Math.round(n*ratio));
+    const y0=-Math.floor((rows-1)/2), x0=-Math.floor((n-1)/2);
+    if(dx>=x0&&dx<x0+n&&dy>=y0&&dy<y0+rows) out.push([dx,dy]);
+  } else if(shape==="h"){ const x0=-Math.floor((n-1)/2); if(dy===0&&dx>=x0&&dx<x0+n) out.push([dx,dy]); }
+  else if(shape==="v"){ const y0=-Math.floor((n-1)/2); if(dx===0&&dy>=y0&&dy<y0+n) out.push([dx,dy]); }
+ }
+ return out;
+}
+function grid(cols,rows){const c=document.createElement("canvas");c.width=cols*CW;c.height=rows*CH;const g=c.getContext("2d");
+ g.fillStyle="#0b0e13";g.fillRect(0,0,c.width,c.height);g.strokeStyle="#161d26";g.lineWidth=1;
+ for(let x=0;x<=cols;x++){g.beginPath();g.moveTo(x*CW+.5,0);g.lineTo(x*CW+.5,c.height);g.stroke();}
+ for(let y=0;y<=rows;y++){g.beginPath();g.moveTo(0,y*CH+.5);g.lineTo(c.width,y*CH+.5);g.stroke();}
+ return [c,g];}
+function cell(g,x,y,ch,fg,bg){ if(bg){g.fillStyle=bg;g.fillRect(x*CW+1,y*CH+1,CW-1,CH-1);} if(ch){g.fillStyle=fg;g.font="bold 20px Consolas,monospace";g.textAlign="center";g.textBaseline="middle";g.fillText(ch,x*CW+CW/2+.5,y*CH+CH/2+1);} }
+function ghost(g,cells,cx,cy){ g.fillStyle="rgba(88,166,255,.28)"; for(const[dx,dy]of cells){g.fillRect((cx+dx)*CW+1,(cy+dy)*CH+1,CW-1,CH-1);}
+ g.strokeStyle="#58a6ff";g.lineWidth=2;const set=new Set(cells.map(([x,y])=>x+","+y));
+ for(const[dx,dy]of cells){const X=(cx+dx)*CW,Y=(cy+dy)*CH;
+  if(!set.has((dx)+","+(dy-1))){g.beginPath();g.moveTo(X,Y+1);g.lineTo(X+CW,Y+1);g.stroke();}
+  if(!set.has((dx)+","+(dy+1))){g.beginPath();g.moveTo(X,Y+CH);g.lineTo(X+CW,Y+CH);g.stroke();}
+  if(!set.has((dx-1)+","+(dy))){g.beginPath();g.moveTo(X+1,Y);g.lineTo(X+1,Y+CH);g.stroke();}
+  if(!set.has((dx+1)+","+(dy))){g.beginPath();g.moveTo(X+CW,Y);g.lineTo(X+CW,Y+CH);g.stroke();}}}
+function card(parent,c,html){const d=document.createElement("div");d.className="card";d.appendChild(c);const p=document.createElement("div");p.className="cap";p.innerHTML=html;d.appendChild(p);parent.appendChild(d);}
+
+// row1 : four shapes, hover
+const r1=document.getElementById("row1");
+[["round",7,"<b>Rond, 7</b> : 7 cases de large ; la hauteur suit l'écran, il paraît rond."],
+ ["square",7,"<b>Carré, 7</b> : paraît carré à l'écran (7 de large, 4 de haut)."],
+ ["h",7,"<b>Ligne horizontale, 7</b> : 7 cases sur une ligne."],
+ ["v",7,"<b>Ligne verticale, 7</b> : 7 cases sur une colonne."]].forEach(([s,n,t])=>{
+ const [c,g]=grid(15,ROWS+2); ghost(g,fp(s,n,"fix"),7,4); card(r1,c,t);});
+
+// row2 : correction choice
+const r2=document.getElementById("row2");
+{const [c,g]=grid(15,9); ghost(g,fp("round",7,"fix"),3,4); ghost(g,fp("square",7,"fix"),11,4); card(r2,c,"<b>A. Forme vue à l'écran.</b> Rond et carré corrigés selon le pas du dessin : ils paraissent rond et carré. En cases carrées, plus rien à corriger.");}
+{const [c,g]=grid(15,9); ghost(g,fp("round",5,"raw"),3,4); ghost(g,fp("square",5,"raw"),11,4); card(r2,c,"<b>B. Compté en cases.</b> 5 × 5 cases, sans correction : sur des cases hautes, le rond devient un œuf debout et le carré une colonne.");}
+{const [c,g]=grid(15,9); ghost(g,fp("round",7,"fix"),3,4); ghost(g,fp("square",5,"raw"),11,4); card(r2,c,"<b>C. Rond corrigé, carré en cases</b> (5 × 5). Le carré suit la grille, pas l'écran.");}
+
+// row3 : symmetry + masks
+const r3=document.getElementById("row3");
+{const [c,g]=grid(19,ROWS); const fpx=fp("round",3,"fix");
+ const path=[[2,2],[3,3],[4,3],[5,4]]; const st=new Set();
+ for(const[px,py]of path)for(const[dx,dy]of fpx){st.add((px+dx)+","+(py+dy));st.add((18-(px+dx))+","+(py+dy));}
+ for(const k of st){const[x,y]=k.split(",").map(Number);if(x>=0&&x<19&&y>=0&&y<ROWS)cell(g,x,y,"#","#3fb950");}
+ g.strokeStyle="#d29922";g.setLineDash([4,3]);g.beginPath();g.moveTo(9.5*CW,0);g.lineTo(9.5*CW,ROWS*CH);g.stroke();g.setLineDash([]);
+ ghost(g,fpx,5,4);ghost(g,fpx,13,4);
+ card(r3,c,"<b>Symétrie</b> : l'empreinte entière est reflétée ; l'aperçu au survol montre aussi la copie.");}
+{const [c,g]=grid(19,ROWS); const txt="ASCIITECT ART";
+ for(let y=1;y<6;y++)for(let x=1;x<18;x++)cell(g,x,y,"ASCIITECT ART PAINT"[(x+y)%19]||".","#e6edf3","#1f3a5c");
+ const fpx=fp("round",7,"fix");for(const[dx,dy]of fpx){const x=9+dx,y=3+dy;cell(g,x,y,null,null,"#1f3a5c");g.fillStyle="#0b0e13";g.fillRect(x*CW+1,y*CH+1,CW-1,CH-1);cell(g,x,y,"ASCIITECT ART PAINT"[(x+y)%19]||".","#f85149","#1f3a5c");}
+ ghost(g,fpx,9,3);
+ card(r3,c,"<b>Masques</b> : avec « Color » seul allumé, un rond de 7 recolore en rouge sans toucher aux caractères ni au fond.");}
+</script>
+</body></html>
