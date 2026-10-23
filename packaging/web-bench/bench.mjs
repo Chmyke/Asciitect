@@ -680,6 +680,14 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
   const first = await settled(b);
   const outlined = await bluePixels(b, bite);
   check('a lasso loop puts a blue outline on the drawing', outlined > none + 20, `${none} blue pixels before, ${outlined} after`);
+  // Two probes tell Alt from a plain loop. The left arc of the first loop (its edge is near x 340 to
+  // 350 there) keeps its blue unless the second loop replaces the selection. The part of the second
+  // loop outside the first (its right edge is near x 537 to 545 there) gets an outline if the loop
+  // adds or replaces, none if it takes a part off.
+  const leftArc = { x: 325, y: 260, width: 55, height: 80 };
+  const outside = { x: 505, y: 275, width: 50, height: 50 };
+  const arcBefore = await bluePixels(b, leftArc);
+  const outsideBefore = await bluePixels(b, outside);
   // Alt goes down as a real key, then the mouse carries it, then it goes up.
   const alt = { key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, nativeVirtualKeyCode: 18 };
   await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...alt, modifiers: ALT });
@@ -690,6 +698,12 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
   const bitten = await bluePixels(b, bite);
   check('the loop with Alt changes the selection (the picture changes)', second !== first);
   check('the loop with Alt cuts into the outline (more blue edge where the part was taken off)', bitten > outlined + 20, `${outlined} blue pixels before, ${bitten} after`);
+  const arcAfter = await bluePixels(b, leftArc);
+  const outsideAfter = await bluePixels(b, outside);
+  check('the loop with Alt keeps the left arc of the first loop (a plain loop would replace it)', arcBefore > 20 && arcAfter > 20,
+    `${arcBefore} blue pixels before, ${arcAfter} after`);
+  check('the loop with Alt outlines nothing outside the first loop (a plain loop would)', outsideAfter <= outsideBefore + 4,
+    `${outsideBefore} blue pixels before, ${outsideAfter} after`);
   await letter(b, 'b');
   const tool = await settled(b);
   const key = await lastKey(b);
