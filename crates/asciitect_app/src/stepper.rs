@@ -163,6 +163,14 @@ pub struct StepperState {
     wheel_rest: f32,
 }
 
+impl StepperState {
+    /// Gives up the number being typed: for a stepper that is no longer drawn, whose field cannot
+    /// say it lost focus.
+    pub fn forget_typing(&mut self) {
+        self.typing = None;
+    }
+}
+
 /// A button held down: where the number was at the press, and when that was.
 #[derive(Clone, Copy, Debug)]
 struct Hold {
@@ -237,7 +245,8 @@ pub struct Names {
     pub largest: String,
 }
 
-/// The size of a stepper's buttons, in points: as high as the toggles beside it.
+/// The size of a stepper's `-` and `+` buttons, in points: narrow, so that they sit close either
+/// side of the number field in the row of the brush menu.
 const BUTTON_SIZE: Vec2 = vec2(14.0, 22.0);
 
 /// The gap between the parts of a stepper, in points.

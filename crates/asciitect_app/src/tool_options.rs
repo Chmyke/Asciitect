@@ -222,6 +222,10 @@ fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
         });
     });
     menu.open = shown.is_some();
+    if !menu.open {
+        // A field that is not drawn cannot lose focus: what was typed in it goes with the menu.
+        menu.stepper.forget_typing();
+    }
 }
 
 /// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`

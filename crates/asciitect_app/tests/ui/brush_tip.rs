@@ -793,3 +793,76 @@ fn two_presses_in_one_batch_are_two_steps_in_any_order() {
         assert_eq!(pencil_size(&window), 3);
     }
 }
+
+#[test]
+fn a_size_typed_and_left_by_a_click_outside_is_committed_like_the_size_bar_and_not_kept_for_the_next_menu()
+ {
+    let mut window = window();
+    open_menu(&mut window);
+    window
+        .get_by_role_and_label(Role::SpinButton, &text(ToolText::BrushSizeField))
+        .focus();
+    window.run();
+    window.event(Event::Text("12".to_owned()));
+    window.run();
+    assert_eq!(size_field(&window), "12", "the digits are typed");
+    let outside = cell_center(&window, 8, 4);
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(outside),
+            button(outside, PointerButton::Primary, true),
+            button(outside, PointerButton::Primary, false),
+        ],
+    );
+    window.run_steps(3);
+    assert!(!menu_is_open(&window), "the click closed the menu");
+    let after_click = pencil_size(&window);
+    assert_eq!(
+        after_click, 12,
+        "leaving the field commits, as in the size bar"
+    );
+    open_menu(&mut window);
+    assert_eq!(
+        size_field(&window),
+        after_click.to_string(),
+        "the reopened menu shows the real size, not the stale text"
+    );
+}
+
+#[test]
+fn a_size_typed_when_the_menu_goes_without_a_click_is_not_shown_by_the_next_menu() {
+    let mut window = window();
+    open_menu(&mut window);
+    window
+        .get_by_role_and_label(Role::SpinButton, &text(ToolText::BrushSizeField))
+        .focus();
+    window.run();
+    window.event(Event::Text("12".to_owned()));
+    window.run();
+    // No tip tool on a button: the menu goes while the field holds the digits.
+    window.state_mut().perform(Action::Line);
+    assert!(
+        window
+            .state_mut()
+            .editor
+            .session
+            .set_right_tool(Tool::Picker)
+    );
+    window.run_steps(3);
+    assert!(!menu_is_open(&window));
+    assert!(
+        window
+            .state_mut()
+            .editor
+            .session
+            .set_right_tool(Tool::Eraser)
+    );
+    window.run();
+    open_menu(&mut window);
+    assert_eq!(
+        size_field(&window),
+        tip(&window, Tool::Eraser).size.to_string(),
+        "the reopened menu shows the real size"
+    );
+}
