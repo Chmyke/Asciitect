@@ -81,12 +81,12 @@ fn a_paste_is_only_a_preview_until_explicitly_confirmed() {
 fn cancelling_or_undoing_a_floating_paste_preserves_the_original_document() {
     let mut session = session();
     let before = session.doc().clone();
-    let selection = session.selection();
+    let selection = session.selection().cloned();
     session.paste(2, 1);
     session.move_selection(-1, 1);
     assert!(session.cancel_selection_gesture());
     assert_eq!(session.doc(), &before);
-    assert_eq!(session.selection(), selection);
+    assert_eq!(session.selection().cloned(), selection);
     assert_eq!(session.selection_preview_at(1, 2), None);
     session.paste(3, 2);
     session.undo();
@@ -268,7 +268,7 @@ fn preview_matches_commit_with_overlap_holes_clipping_and_opaque_layers() {
             } else {
                 session.pointer_down(1, 0);
                 session.pointer_drag(1 + dx, dy);
-                assert_eq!(session.selection_source_outline().unwrap().x, 1);
+                assert_eq!(session.selection_source_outline().unwrap().bounds().x, 1);
             }
             let mut expected = doc.flatten(0).unwrap();
             for y in 0..3 {
@@ -361,7 +361,7 @@ fn dragging_a_selection_on_a_locked_layer_neither_lifts_nor_moves_its_cells() {
     session.update_layer(layer);
     session.pointer_down(0, 0);
     session.pointer_up(1, 0);
-    let selected = session.selection();
+    let selected = session.selection().cloned();
     let before = session.doc().clone();
     let state = session.state_id();
     session.pointer_down(0, 0);
@@ -372,5 +372,5 @@ fn dragging_a_selection_on_a_locked_layer_neither_lifts_nor_moves_its_cells() {
     session.pointer_up(3, 2);
     assert_eq!(session.doc(), &before);
     assert_eq!(session.state_id(), state);
-    assert_eq!(session.selection(), selected);
+    assert_eq!(session.selection().cloned(), selected);
 }

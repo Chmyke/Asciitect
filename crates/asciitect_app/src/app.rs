@@ -437,8 +437,8 @@ impl App {
     }
 
     /// Where a paste floats: under the pointer, brought back into the image when it is in the
-    /// margin (the paste would float out of sight there); else where the selection is, else the
-    /// top-left corner.
+    /// margin (the paste would float out of sight there); else at the corner of the selection's
+    /// bounding box, else the top-left corner.
     fn paste_point(&self) -> (i32, i32) {
         let editor = &self.editor;
         let (cols, rows) = (
@@ -452,7 +452,7 @@ impl App {
                 editor
                     .session
                     .selection()
-                    .map(|rect| (rect.x as i32, rect.y as i32))
+                    .map(|region| (region.bounds().x, region.bounds().y))
             })
             .unwrap_or((0, 0))
     }

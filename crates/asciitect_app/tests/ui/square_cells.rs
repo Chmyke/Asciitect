@@ -432,10 +432,13 @@ fn the_selection_survives_square_cells() {
     session.pointer_down(2, 1);
     session.pointer_drag(5, 3);
     session.pointer_up(5, 3);
-    let selection = session.selection();
+    let selection = session.selection().cloned();
     assert!(selection.is_some());
     window.run();
     make_square(&mut window);
     assert_eq!(shape(&window), CellShape::Square);
-    assert_eq!(window.state().editor.session.selection(), selection);
+    assert_eq!(
+        window.state().editor.session.selection().cloned(),
+        selection
+    );
 }

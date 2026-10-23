@@ -127,7 +127,7 @@ impl Session {
         // So does a drag of the reference: it goes on from where the reference lay.
         self.end_reference_gesture();
         self.text_cursor = None;
-        self.selection = None;
+        self.set_selection(None);
         let (dx, dy) = anchor.offsets(old, (cols, rows));
         let reference = self.reference_moved_with_cells(dx, dy);
         let filled = |cels: &[Grid]| -> usize {
@@ -152,7 +152,7 @@ impl Session {
     /// After an undo or a redo: a selection and a text cursor do not survive a size change.
     pub(super) fn forget_if_resized(&mut self, previous: (u32, u32)) {
         if previous != (self.doc.cols(), self.doc.rows()) {
-            self.selection = None;
+            self.set_selection(None);
             self.text_cursor = None;
         }
     }

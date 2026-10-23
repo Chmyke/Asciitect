@@ -1,12 +1,12 @@
 //! ROLE: Grouped reversible edits and identities of the states they connect; a step can also
-//! bring back the selection rectangle.
+//! bring back the selection.
 //! OWNER: The editing session owns its history and retained operation buffers.
 //! INVARIANTS: A state id is never reused for a new edit; a gesture replays as one group.
 
 use std::collections::VecDeque;
 
 use crate::op::apply_owned;
-use crate::{CellRect, Dirty, Document, Op, OpError};
+use crate::{Dirty, Document, Op, OpError, Region};
 
 /// Most memory the steps to undo and redo may hold, in bytes. Past it the oldest steps are
 /// forgotten; the last one is always kept, whatever its size.
@@ -92,11 +92,12 @@ pub(crate) enum Spot {
     Duration { frame: usize },
 }
 
-/// The selection rectangle before and after a step, for undo and redo to bring back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The selection before and after a step, for undo and redo to bring back. A region shares its
+/// cells, so noting one copies none.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Selections {
-    pub before: Option<CellRect>,
-    pub after: Option<CellRect>,
+    pub before: Option<Region>,
+    pub after: Option<Region>,
 }
 
 impl Group {
@@ -282,19 +283,19 @@ impl History {
     }
 
     /// The selection `undo` would bring back, if the step it reverts noted one.
-    pub(crate) fn undo_selection(&self) -> Option<Option<CellRect>> {
+    pub(crate) fn undo_selection(&self) -> Option<Option<Region>> {
         self.undo
             .back()
-            .and_then(|group| group.selections)
-            .map(|selections| selections.before)
+            .and_then(|group| group.selections.as_ref())
+            .map(|selections| selections.before.clone())
     }
 
     /// The selection `redo` would bring back, if the step it reapplies noted one.
-    pub(crate) fn redo_selection(&self) -> Option<Option<CellRect>> {
+    pub(crate) fn redo_selection(&self) -> Option<Option<Region>> {
         self.redo
             .back()
-            .and_then(|group| group.selections)
-            .map(|selections| selections.after)
+            .and_then(|group| group.selections.as_ref())
+            .map(|selections| selections.after.clone())
     }
 
     /// Closes the open group, then reverts the last group; returns what to redraw, `Dirty::None`

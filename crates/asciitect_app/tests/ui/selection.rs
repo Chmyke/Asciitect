@@ -197,7 +197,7 @@ fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
         );
         send(&mut window, [Event::Paste("x".into())]);
         let outline = window.state().editor.session.selection_outline();
-        let outline = outline.expect("the paste floats");
+        let outline = outline.expect("the paste floats").bounds();
         assert_eq!((outline.x, outline.y), expected);
         window.key_press(Key::Escape);
         window.run();
@@ -221,7 +221,7 @@ fn the_paste_action_with_the_pointer_in_the_margin_pastes_inside_the_image() {
     window.state_mut().perform(Action::Paste);
     window.run();
     let outline = window.state().editor.session.selection_outline();
-    let outline = outline.expect("the paste floats");
+    let outline = outline.expect("the paste floats").bounds();
     assert_eq!((outline.x, outline.y), (0, 0));
 }
 

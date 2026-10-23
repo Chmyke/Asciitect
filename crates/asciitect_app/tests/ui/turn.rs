@@ -182,12 +182,12 @@ fn cancel_drops_a_floating_paste_and_lays_nothing() {
 fn shift_l_turns_left_and_keeps_the_tool() {
     let mut window = window_of(app_with(&[(0, 0, '/'), (1, 0, 'A')]));
     drag(&mut window, &[(0, 0), (1, 0)]);
-    let selected = window.state().editor.session.selection().unwrap();
+    let selected = window.state().editor.session.selection().unwrap().bounds();
     assert_eq!((selected.w, selected.h), (2, 1));
     window.key_press_modifiers(Modifiers::SHIFT, Key::L);
     window.run();
     assert_eq!(window.state().editor.session.tool, Tool::Select);
-    let turned = window.state().editor.session.selection().unwrap();
+    let turned = window.state().editor.session.selection().unwrap().bounds();
     assert_eq!((turned.w, turned.h), (1, 2));
 }
 
@@ -200,7 +200,7 @@ fn a_shift_key_turns_while_a_button_has_the_keyboard_focus() {
     window.run();
     window.key_press_modifiers(Modifiers::SHIFT, Key::L);
     window.run();
-    let turned = window.state().editor.session.selection().unwrap();
+    let turned = window.state().editor.session.selection().unwrap().bounds();
     assert_eq!((turned.w, turned.h), (1, 2));
 }
 

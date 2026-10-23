@@ -6,9 +6,19 @@ use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
     clip: Clip,
+    /// Where the corner of the clip's box lies on the canvas; its shape floats at
+    /// `clip.shape.at(at.0, at.1)`.
     at: (i32, i32),
-    pub(super) source: Option<CellRect>,
+    /// The selection the cells were lifted from, emptied when they are placed; none for a paste.
+    pub(super) source: Option<Region>,
     pending_font: Option<Font>,
+}
+
+impl Floating {
+    /// The cells the floating content covers on the canvas.
+    fn shape(&self) -> Region {
+        self.clip.shape.at(self.at.0, self.at.1)
+    }
 }
 
 /// What the status bar says about the last paste of a text, while it matters.
@@ -82,7 +92,13 @@ impl Clip {
             h: new_h,
             cells,
             font: self.font.clone(),
+            shape: self.shape.turned(turn),
         }
+    }
+
+    /// Whether the cell at `(col, row)` of the box belongs to the clip.
+    fn holds(&self, col: i32, row: i32) -> bool {
+        self.shape.contains((col, row))
     }
 
     /// Rebinds copied masks without changing any existing glyph in the destination font.
@@ -151,9 +167,9 @@ impl Session {
         self.floating.is_some()
     }
 
-    /// The original rectangle cleared by a move; pasted content has no source.
-    pub fn selection_source_outline(&self) -> Option<Outline> {
-        self.floating.as_ref()?.source.map(Outline::from)
+    /// The original selection cleared by a move; pasted content has no source.
+    pub fn selection_source_outline(&self) -> Option<Region> {
+        self.floating.as_ref()?.source.clone()
     }
 
     /// Composites one affected canvas cell without allocating or traversing the clip.
@@ -163,17 +179,18 @@ impl Session {
         let floating = self.floating.as_ref()?;
         let before = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
         let (dx, dy) = (x - floating.at.0, y - floating.at.1);
-        let target =
-            if dx >= 0 && dy >= 0 && dx < floating.clip.w as i32 && dy < floating.clip.h as i32 {
-                let index = dy as usize * floating.clip.w as usize + dx as usize;
-                Some(floating.clip.cells[index]).filter(|cell| !cell.is_empty())
-            } else {
-                None
-            };
+        // Only the cells of the shape are written; the rest of its box shows the drawing.
+        let target = if floating.clip.holds(dx, dy) {
+            let index = dy as usize * floating.clip.w as usize + dx as usize;
+            Some(floating.clip.cells[index]).filter(|cell| !cell.is_empty())
+        } else {
+            None
+        };
         let replacement = target.or_else(|| {
             floating
                 .source
-                .filter(|source| rect_contains(*source, (x, y)))
+                .as_ref()
+                .filter(|source| source.contains((x, y)))
                 .map(|_| Cell::EMPTY)
         })?;
         if replacement == before {
@@ -205,6 +222,9 @@ impl Session {
     /// ends a paste notice (`Nothing` always, `Lost` with its floating paste).
     pub fn cancel_selection_gesture(&mut self) -> bool {
         let floating = self.floating.take().is_some();
+        if floating {
+            self.selection_revision += 1;
+        }
         // A notice about a floating paste ends with it; one about a paste that drew nothing, with
         // the next gesture, of which this is one.
         if floating || self.paste_notice == Some(PasteNotice::Nothing) {
@@ -212,7 +232,7 @@ impl Session {
         }
         let selecting = self.drag().is_some_and(|drag| drag.tool == Tool::Select);
         if selecting && let Some(Gesture::Pointer(drag)) = self.end_gesture() {
-            self.selection = drag.selection_before;
+            self.set_selection(drag.selection_before);
         }
         floating || selecting
     }
@@ -228,6 +248,8 @@ impl Session {
         let Some(floating) = self.floating.take() else {
             return;
         };
+        // The outline is the selection again, even when a locked layer refuses the placement.
+        self.selection_revision += 1;
         if self.drag().is_some() {
             self.end_gesture();
         }
@@ -236,23 +258,16 @@ impl Session {
         }
         self.finish_glyph_stroke();
         self.finish_palette_edit();
-        let (x, y) = floating.at;
-        let after = self.clip_rect(
-            (x, y),
-            (
-                x + floating.clip.w as i32 - 1,
-                y + floating.clip.h as i32 - 1,
-            ),
-        );
+        let after = self.on_canvas(floating.shape());
         let selections = Selections {
-            before: self.selection,
-            after,
+            before: self.selection.clone(),
+            after: after.clone(),
         };
         self.one_step(|session| {
             session.history.set_selections(selections);
             session.place(&floating, changes);
         });
-        self.selection = after;
+        self.set_selection(after);
     }
 
     /// Writes the floating cells, and the glyphs of the clipboard they use.
@@ -281,30 +296,24 @@ impl Session {
             return;
         }
         if let Some(floating) = &mut self.floating {
-            let outline = Outline {
-                x: floating.at.0,
-                y: floating.at.1,
-                w: floating.clip.w,
-                h: floating.clip.h,
-            };
-            if point.0 < outline.x
-                || point.1 < outline.y
-                || point.0 >= outline.x + outline.w as i32
-                || point.1 >= outline.y + outline.h as i32
-            {
+            // A press outside the floating box, not only outside its shape, makes it jump there.
+            let (x, y) = (point.0 - floating.at.0, point.1 - floating.at.1);
+            if x < 0 || y < 0 || x >= floating.clip.w as i32 || y >= floating.clip.h as i32 {
                 floating.at = point;
             }
-        } else if let Some(rect) = self.selection {
+        } else if let Some(region) = self.selection.clone() {
             let Some(clip) = self.selected_clip() else {
                 return;
             };
+            let bounds = region.bounds();
             self.floating = Some(Floating {
                 clip,
-                at: (rect.x as i32, rect.y as i32),
-                source: Some(rect),
+                at: (bounds.x, bounds.y),
+                source: Some(region),
                 pending_font: None,
             });
             self.floating_revision += 1;
+            self.selection_revision += 1;
         }
     }
 
@@ -317,16 +326,28 @@ impl Session {
         }
     }
 
+    /// The cells of the selection's bounding box, those outside its shape left empty.
     fn selected_clip(&self) -> Option<Clip> {
-        let rect = self.selection?;
+        let region = self.selection.as_ref()?;
         let grid = self.doc.cel(self.layer, self.frame)?;
+        let bounds = region.bounds();
+        let cells = (0..bounds.h as i32)
+            .flat_map(|row| (0..bounds.w as i32).map(move |col| (col, row)))
+            .map(|(col, row)| {
+                let (x, y) = (bounds.x + col, bounds.y + row);
+                if region.contains((x, y)) {
+                    grid.get(x, y).unwrap_or(Cell::EMPTY)
+                } else {
+                    Cell::EMPTY
+                }
+            })
+            .collect();
         Some(Clip {
-            w: rect.w,
-            h: rect.h,
-            cells: rect_points(rect)
-                .map(|(x, y)| grid.get(x, y).unwrap_or(Cell::EMPTY))
-                .collect(),
+            w: bounds.w,
+            h: bounds.h,
+            cells,
             font: self.doc.font.clone(),
+            shape: region.at(0, 0),
         })
     }
 
@@ -336,18 +357,19 @@ impl Session {
             return changes;
         };
         let grid = self.doc.cel(self.layer, self.frame);
-        // The source rectangle is emptied whatever shape the clip has taken since it was lifted.
-        if let (Some(source), Some(grid)) = (floating.source, grid) {
-            for (x, y) in rect_points(source) {
+        // The source is emptied whatever shape the clip has taken since it was lifted.
+        if let (Some(source), Some(grid)) = (&floating.source, grid) {
+            for (x, y) in source.cells() {
                 if grid.get(x, y).is_some_and(|cell| !cell.is_empty()) {
                     changes.insert((x, y), Cell::EMPTY);
                 }
             }
         }
         for (index, &cell) in floating.clip.cells.iter().enumerate() {
-            if !cell.is_empty() {
-                let x = floating.at.0 + (index as u32 % floating.clip.w) as i32;
-                let y = floating.at.1 + (index as u32 / floating.clip.w) as i32;
+            let col = (index as u32 % floating.clip.w) as i32;
+            let row = (index as u32 / floating.clip.w) as i32;
+            if !cell.is_empty() && floating.clip.holds(col, row) {
+                let (x, y) = (floating.at.0 + col, floating.at.1 + row);
                 if x >= 0 && y >= 0 && x < self.doc.cols() as i32 && y < self.doc.rows() as i32 {
                     changes.insert((x, y), cell);
                 }
@@ -359,20 +381,51 @@ impl Session {
         changes
     }
 
-    /// The selected rectangle, if any.
-    pub fn selection(&self) -> Option<CellRect> {
-        self.selection
+    /// The selected cells, if any.
+    pub fn selection(&self) -> Option<&Region> {
+        self.selection.as_ref()
+    }
+
+    /// Counts the changes of the shape of `selection_outline`, so that a view keeping a drawing of
+    /// its borders knows when to draw them again; a move that only shifts the shape does not count.
+    pub fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
+
+    /// Makes `region`, cut to the canvas, the selection; a new shape for `selection_revision`.
+    pub(crate) fn set_selection(&mut self, region: Option<Region>) {
+        self.selection = region.and_then(|region| self.on_canvas(region));
+        self.selection_revision += 1;
+    }
+
+    /// Selects `region` as a lasso or a wand will, for the tests of a shape that is not a
+    /// rectangle.
+    #[cfg(any(test, feature = "testing"))]
+    #[doc(hidden)]
+    pub fn select_region(&mut self, region: Region) {
+        self.set_selection(Some(region));
+    }
+
+    /// The cells of `region` inside the canvas, `None` when none is; a region already inside is
+    /// kept as it is, without going through its cells.
+    fn on_canvas(&self, region: Region) -> Option<Region> {
+        let (cols, rows) = (i64::from(self.doc.cols()), i64::from(self.doc.rows()));
+        let bounds = region.bounds();
+        let inside = bounds.x >= 0
+            && bounds.y >= 0
+            && i64::from(bounds.x) + i64::from(bounds.w) <= cols
+            && i64::from(bounds.y) + i64::from(bounds.h) <= rows;
+        if inside {
+            Some(region)
+        } else {
+            region.clipped(self.doc.cols(), self.doc.rows())
+        }
     }
 
     /// Selects the whole canvas, cancelling any unfinished selection gesture.
     pub fn select_all(&mut self) {
         self.cancel_selection_gesture();
-        self.selection = Some(CellRect {
-            x: 0,
-            y: 0,
-            w: self.doc.cols(),
-            h: self.doc.rows(),
-        });
+        self.set_selection(Region::rect(0, 0, self.doc.cols(), self.doc.rows()));
     }
 
     /// Drops the selection; while pasted cells float or a selection is being dragged, only
@@ -381,40 +434,31 @@ impl Session {
         if self.cancel_selection_gesture() {
             return;
         }
-        self.selection = None;
+        self.set_selection(None);
     }
 
-    /// The selection as it should be drawn right now: the rectangle being dragged out,
-    /// the selection following the pointer while it moves, or the selection at rest.
-    pub fn selection_outline(&self) -> Option<Outline> {
+    /// The selection as it should be drawn right now: the floating cells where they are, the
+    /// rectangle being dragged out, the selection following the pointer while it moves, or the
+    /// selection at rest.
+    pub fn selection_outline(&self) -> Option<Region> {
         if let Some(floating) = &self.floating {
-            return Some(Outline {
-                x: floating.at.0,
-                y: floating.at.1,
-                w: floating.clip.w,
-                h: floating.clip.h,
-            });
+            return Some(floating.shape());
         }
         match self.drag() {
             Some(drag) if drag.tool == Tool::Select && drag.moving => {
-                let rect = self.selection?;
+                let region = self.selection.as_ref()?;
                 // On a locked layer the cells cannot move: the outline stays on them.
                 let (dx, dy) = if self.locked() {
                     (0, 0)
                 } else {
                     (drag.last.0 - drag.start.0, drag.last.1 - drag.start.1)
                 };
-                Some(Outline {
-                    x: rect.x as i32 + dx,
-                    y: rect.y as i32 + dy,
-                    w: rect.w,
-                    h: rect.h,
-                })
+                Some(region.translated(dx, dy))
             }
             Some(drag) if drag.tool == Tool::Select => {
-                self.clip_rect(drag.start, drag.last).map(Outline::from)
+                self.clip_rect(drag.start, drag.last).map(Region::from)
             }
-            _ => self.selection.map(Outline::from),
+            _ => self.selection.clone(),
         }
     }
 
@@ -438,9 +482,17 @@ impl Session {
         let rows: Vec<String> = clip
             .cells
             .chunks((clip.w as usize).max(1))
-            .map(|row| {
-                row.iter()
-                    .map(|&cell| crate::cell_char(&clip.font, cell).unwrap_or(crate::NO_CHARACTER))
+            .enumerate()
+            .map(|(row, cells)| {
+                cells
+                    .iter()
+                    .enumerate()
+                    .map(|(col, &cell)| {
+                        if !clip.holds(col as i32, row as i32) {
+                            return ' ';
+                        }
+                        crate::cell_char(&clip.font, cell).unwrap_or(crate::NO_CHARACTER)
+                    })
                     .collect()
             })
             .collect();
@@ -459,10 +511,10 @@ impl Session {
         if self.cancel_selection_gesture() {
             return;
         }
-        let Some(rect) = self.selection else {
+        let Some(region) = self.selection.clone() else {
             return;
         };
-        self.write(rect_points(rect).map(|(x, y)| (x, y, Cell::EMPTY)));
+        self.write(region.cells().map(|(x, y)| (x, y, Cell::EMPTY)));
     }
 
     /// Previews the clipboard with its top-left corner at `(x, y)` until confirmed.
@@ -512,11 +564,13 @@ impl Session {
         for ink in art.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
             ink.fg = self.brush.fg;
         }
+        // A text takes the shape of its whole rectangle.
         let clip = Clip {
             w: art.w,
             h: art.h,
             cells: art.cells,
             font: self.doc.font.clone(),
+            shape: Region::rect(0, 0, art.w, art.h).expect("a text with cells has a size"),
         };
         self.float_clip(clip, x, y, None);
         // Set after `float_clip`, which clears the notice when it drops the floating before.
@@ -561,6 +615,7 @@ impl Session {
             pending_font,
         });
         self.floating_revision += 1;
+        self.selection_revision += 1;
     }
 
     /// Counts the changes of the floating content (a new paste, a lift, a turn), so that a view
@@ -588,19 +643,21 @@ impl Session {
             floating.at = turned_origin(floating.at, floating.clip.w, floating.clip.h, turn);
             floating.clip = floating.clip.turned(turn);
             self.floating_revision += 1;
+            self.selection_revision += 1;
             return;
         }
-        let Some(rect) = self.selection else {
+        let Some(region) = self.selection.clone() else {
             return;
         };
         let Some(clip) = self.selected_clip() else {
             return;
         };
-        let at = turned_origin((rect.x as i32, rect.y as i32), rect.w, rect.h, turn);
+        let bounds = region.bounds();
+        let at = turned_origin((bounds.x, bounds.y), bounds.w, bounds.h, turn);
         self.floating = Some(Floating {
             clip: clip.turned(turn),
             at,
-            source: Some(rect),
+            source: Some(region),
             pending_font: None,
         });
         self.commit_floating();
@@ -615,10 +672,10 @@ impl Session {
             self.offset_floating(dx, dy);
             return;
         }
-        let Some(rect) = self.selection else {
+        let Some(bounds) = self.selection.as_ref().map(Region::bounds) else {
             return;
         };
-        self.begin_selection_move((rect.x as i32, rect.y as i32));
+        self.begin_selection_move((bounds.x, bounds.y));
         self.offset_floating(dx, dy);
         self.commit_floating();
     }
@@ -764,6 +821,7 @@ mod tests {
                 })
                 .collect(),
             font: source,
+            shape: Region::rect(0, 0, ids.len() as u32, 1).unwrap(),
         });
         s.paste(0, 0);
         let pasted: Vec<u32> = (0..ids.len() as i32)

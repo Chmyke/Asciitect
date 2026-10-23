@@ -84,7 +84,13 @@ fn a_text_from_an_editor_lands_without_an_invisible_margin() {
         &mut window,
         [Event::PointerMoved(target), Event::Paste(text.into())],
     );
-    let outline = window.state().editor.session.selection_outline().unwrap();
+    let outline = window
+        .state()
+        .editor
+        .session
+        .selection_outline()
+        .unwrap()
+        .bounds();
     assert_eq!(
         (outline.x, outline.y, outline.w, outline.h),
         (2, 1, 9, 2),
@@ -104,7 +110,13 @@ fn a_huge_text_is_cut_to_the_largest_canvas_and_the_status_bar_says_so() {
     let line = "x".repeat(2000);
     let text = vec![line; 2000].join("\n");
     send(&mut window, [Event::Paste(text)]);
-    let outline = window.state().editor.session.selection_outline().unwrap();
+    let outline = window
+        .state()
+        .editor
+        .session
+        .selection_outline()
+        .unwrap()
+        .bounds();
     assert_eq!((outline.w, outline.h), (1024, 1024));
     assert!(window.query_by_label("Cut to 1024 × 1024").is_some());
     press_key(&mut window, Key::Enter);

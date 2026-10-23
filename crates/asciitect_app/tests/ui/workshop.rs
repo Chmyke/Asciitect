@@ -183,7 +183,7 @@ fn opening_on_another_frame_with_a_floating_paste_leaves_the_session_as_it_was()
         (
             session.can_undo(),
             session.frame(),
-            session.selection(),
+            session.selection().cloned(),
             session.has_floating_selection(),
         )
     };

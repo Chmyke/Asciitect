@@ -2,7 +2,7 @@
 //! command is one undo step, or none for a paste still floating.
 
 use asciitect_core::{
-    Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, Session, Tool, Turn, Turn::*,
+    Cell, ColorId, Document, Font, GlyphId, Ink, Region, Session, Tool, Turn, Turn::*,
 };
 
 const SLASH: GlyphId = GlyphId(1);
@@ -59,8 +59,8 @@ fn select(s: &mut Session, x0: i32, y0: i32, x1: i32, y1: i32) {
     s.pointer_up(x1, y1);
 }
 
-fn rect(x: u32, y: u32, w: u32, h: u32) -> Option<CellRect> {
-    Some(CellRect { x, y, w, h })
+fn rect(x: u32, y: u32, w: u32, h: u32) -> Option<Region> {
+    Region::rect(x as i32, y as i32, w, h)
 }
 
 fn cell_at(s: &Session, x: i32, y: i32) -> Cell {
@@ -189,7 +189,7 @@ fn each_turn_puts_the_cells_and_their_glyphs_where_they_belong() {
         let expected: Vec<Cell> = expected.iter().map(|&(g, fg)| ink(g, fg)).collect();
         assert_eq!(cells_in(&s, x, y, w, h), expected, "{turn:?}");
         assert_eq!(
-            s.selection(),
+            s.selection().cloned(),
             rect(x as u32, y as u32, w as u32, h as u32),
             "{turn:?}"
         );
@@ -208,12 +208,15 @@ fn rotating_keeps_the_centre_with_division_towards_zero() {
     for ((x, y, w, h), (nx, ny, nw, nh)) in cases {
         let mut s = session(8, 8, &[]);
         select(&mut s, x, y, x + w - 1, y + h - 1);
-        assert_eq!(s.selection(), rect(x as u32, y as u32, w as u32, h as u32));
+        assert_eq!(
+            s.selection().cloned(),
+            rect(x as u32, y as u32, w as u32, h as u32)
+        );
 
         s.turn_selection(RotateRight);
 
         assert_eq!(
-            s.selection(),
+            s.selection().cloned(),
             rect(nx, ny, nw, nh),
             "{w} x {h} at ({x}, {y}) turned right"
         );
@@ -291,12 +294,12 @@ fn at_the_edge_the_block_is_cut_and_undo_brings_it_all_back() {
     s.turn_selection(RotateRight);
 
     assert_eq!(painted(&s), vec![(3, 0), (3, 1)]);
-    assert_eq!(s.selection(), rect(3, 0, 1, 2));
+    assert_eq!(s.selection().cloned(), rect(3, 0, 1, 2));
     let first = s.doc().clone();
 
     s.undo();
     assert_eq!(s.doc(), &before);
-    assert_eq!(s.selection(), rect(2, 1, 4, 1));
+    assert_eq!(s.selection().cloned(), rect(2, 1, 4, 1));
 
     s.turn_selection(RotateRight);
     assert_eq!(s.doc(), &first);
@@ -434,13 +437,15 @@ fn a_floating_paste_turned_a_quarter_keeps_its_centre() {
     s.copy();
     s.paste(3, 3);
     assert_eq!(
-        s.selection_outline().map(|o| (o.x, o.y, o.w, o.h)),
+        s.selection_outline()
+            .map(|o| o.bounds())
+            .map(|o| (o.x, o.y, o.w, o.h)),
         Some((3, 3, 3, 1))
     );
 
     s.turn_selection(RotateRight);
 
-    let outline = s.selection_outline().unwrap();
+    let outline = s.selection_outline().unwrap().bounds();
     assert_eq!((outline.x, outline.y, outline.w, outline.h), (4, 2, 1, 3));
 }
 
@@ -453,10 +458,10 @@ fn undo_after_a_turn_puts_the_selection_back() {
     select(&mut s, 1, 1, 3, 2);
 
     s.turn_selection(RotateRight);
-    assert_eq!(s.selection(), rect(1, 1, 2, 3));
+    assert_eq!(s.selection().cloned(), rect(1, 1, 2, 3));
 
     s.undo();
-    assert_eq!(s.selection(), rect(1, 1, 3, 2));
+    assert_eq!(s.selection().cloned(), rect(1, 1, 3, 2));
 }
 
 #[test]

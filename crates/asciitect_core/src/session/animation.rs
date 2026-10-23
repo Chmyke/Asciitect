@@ -14,7 +14,7 @@ impl Session {
         self.cancel_selection_gesture();
         self.cancel_pointer_gesture();
         self.end_text();
-        self.selection = None;
+        self.set_selection(None);
     }
 
     /// Inserts a frame with the current duration after the current one and makes it current;
@@ -280,7 +280,7 @@ impl Session {
         self.layer = self.layer.min(self.doc.layers().len() - 1);
         self.frame = self.frame.min(self.doc.frames().len() - 1);
         if old != (self.layer, self.frame) {
-            self.selection = None;
+            self.set_selection(None);
             self.text_cursor = None;
             self.mark(Dirty::All);
         }

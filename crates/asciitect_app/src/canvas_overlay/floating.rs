@@ -97,6 +97,7 @@ impl Floating {
         let Some(outline) = session
             .selection_outline()
             .filter(|_| session.has_floating_selection())
+            .map(|region| region.bounds())
         else {
             self.drawn = None;
             return;
@@ -104,7 +105,9 @@ impl Floating {
         let doc = session.doc();
         let (cols, rows) = (doc.cols(), doc.rows());
         let in_sight = image.intersect(painter.clip_rect());
-        let source = session.selection_source_outline();
+        let source = session
+            .selection_source_outline()
+            .map(|region| region.bounds());
         let visible = [Some(outline), source].map(|outline| {
             let outline = outline?;
             let place = view::cells_rect(

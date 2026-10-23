@@ -313,7 +313,7 @@ fn an_arrow_on_a_focused_button_moves_the_focus_not_the_selection() {
     click(&mut window, 2, 2);
     key(&mut window, Key::M);
     drag(&mut window, &[(2, 2), (3, 3)]);
-    let selection = |window: &Window| window.state().editor.session.selection().unwrap();
+    let selection = |window: &Window| window.state().editor.session.selection().unwrap().bounds();
     let before = selection(&window);
     key(&mut window, Key::ArrowRight);
     let nudged = selection(&window);

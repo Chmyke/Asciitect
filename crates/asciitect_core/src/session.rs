@@ -21,7 +21,7 @@ use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId,
-    History, Ink, Look, MAX_CELLS, Mask, Op, Outline, Reflection, Rgb, check_cells, ellipse_cells,
+    History, Ink, Look, MAX_CELLS, Mask, Op, Reflection, Region, Rgb, check_cells, ellipse_cells,
     flood_cells, footprint, line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
 };
 
@@ -147,18 +147,23 @@ struct Drag {
     last: (i32, i32),
     /// The drag started inside the selection and moves it.
     moving: bool,
-    selection_before: Option<CellRect>,
+    selection_before: Option<Region>,
     /// The cells of a pencil or eraser stroke their owning copy has written so far: the other
     /// copies leave them alone (see `mirrored_writes`).
     owned: BTreeSet<(i32, i32)>,
 }
 
+/// Cells lifted or copied: the `w` by `h` box of a selection, row by row, and its shape.
 #[derive(Clone)]
 struct Clip {
     w: u32,
     h: u32,
+    /// The cells of the box; those outside `shape` are empty.
     cells: Vec<Cell>,
     font: crate::Font,
+    /// The cells of the box that belong to the clip, relative to its corner: its bounding box is
+    /// `(0, 0, w, h)`. Only they are ever written.
+    shape: Region,
 }
 
 /// Where the next typed character goes. `home_x` is the column a new line returns to.
@@ -167,17 +172,6 @@ pub struct TextCursor {
     pub x: i32,
     pub y: i32,
     home_x: i32,
-}
-
-fn rect_points(rect: CellRect) -> impl Iterator<Item = (i32, i32)> {
-    (rect.y..rect.y + rect.h)
-        .flat_map(move |y| (rect.x..rect.x + rect.w).map(move |x| (x as i32, y as i32)))
-}
-
-fn rect_contains(rect: CellRect, point: (i32, i32)) -> bool {
-    let (x, y) = (i64::from(point.0), i64::from(point.1));
-    let (left, top) = (i64::from(rect.x), i64::from(rect.y));
-    x >= left && x < left + i64::from(rect.w) && y >= top && y < top + i64::from(rect.h)
 }
 
 /// A view of the drawing that reads, at its own pace, what changed since it last looked: the
@@ -300,7 +294,9 @@ pub struct Session {
     in_step: bool,
     layer: usize,
     frame: usize,
-    selection: Option<CellRect>,
+    selection: Option<Region>,
+    /// Grows each time the shape of `selection_outline` may have changed; a move does not count.
+    selection_revision: u64,
     clipboard: Option<Clip>,
     floating: Option<selection::Floating>,
     /// Counts the changes of the floating content, for views that keep a picture of it.
@@ -376,6 +372,7 @@ impl Session {
             layer: 0,
             frame: 0,
             selection: None,
+            selection_revision: 0,
             clipboard: None,
             floating: None,
             floating_revision: 0,
@@ -536,14 +533,15 @@ impl Session {
             && (self.floating.is_some()
                 || self
                     .selection
-                    .is_some_and(|rect| rect_contains(rect, point)));
+                    .as_ref()
+                    .is_some_and(|region| region.contains(point)));
         self.begin_gesture(Gesture::Pointer(Drag {
             button,
             tool,
             start: point,
             last: point,
             moving,
-            selection_before: self.selection,
+            selection_before: self.selection.clone(),
             owned: BTreeSet::new(),
         }));
         match tool {
@@ -558,7 +556,7 @@ impl Session {
                 if moving {
                     self.begin_selection_move(point);
                 } else {
-                    self.selection = None;
+                    self.set_selection(None);
                 }
             }
             Tool::Text => {
@@ -589,6 +587,8 @@ impl Session {
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
+            // The rectangle being dragged out changes shape.
+            Tool::Select if previous != point => self.selection_revision += 1,
             _ => {}
         }
     }
@@ -640,7 +640,8 @@ impl Session {
                         self.commit_floating();
                     }
                 } else {
-                    self.selection = self.clip_rect(drag.start, point);
+                    let rect = self.clip_rect(drag.start, point);
+                    self.set_selection(rect.map(Region::from));
                 }
             }
             _ => {}
@@ -1037,9 +1038,9 @@ impl Session {
 
     /// Brings back the selection a step noted, after `go_to` has shown its layer and frame;
     /// a step that noted none leaves the selection as it is.
-    fn restore_selection(&mut self, selection: Option<Option<CellRect>>) {
+    fn restore_selection(&mut self, selection: Option<Option<Region>>) {
         if let Some(selection) = selection {
-            self.selection = selection;
+            self.set_selection(selection);
         }
     }
 
@@ -1505,7 +1506,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Font, Palette, filled_ellipse_cells, filled_rect_cells};
+    use crate::{Font, Outline, Palette, filled_ellipse_cells, filled_rect_cells};
 
     fn document() -> Document {
         let mut font = Font::new(1, 1).unwrap();
@@ -1913,34 +1914,34 @@ mod tests {
         select(&mut s, (4, 3), (1, 1));
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 1,
                 y: 1,
                 w: 4,
                 h: 3
-            })
+            }))
         );
         select(&mut s, (5, 0), (20, 20));
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 5,
                 y: 0,
                 w: 1,
                 h: 4
-            })
+            }))
         );
         select(&mut s, (-5, -5), (-1, -1));
         assert_eq!(s.selection(), None);
         s.select_all();
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 0,
                 y: 0,
                 w: 6,
                 h: 4
-            })
+            }))
         );
         s.clear_selection();
         assert_eq!(s.selection(), None);
@@ -1982,12 +1983,12 @@ mod tests {
         assert_eq!(glyph_at(&s, 0, 0), Some(35), "the source is kept");
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 3,
                 y: 0,
                 w: 2,
                 h: 2
-            })
+            }))
         );
     }
 
@@ -2019,12 +2020,12 @@ mod tests {
         assert_eq!(glyph_at(&s, 5, 3), Some(35));
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 5,
                 y: 3,
                 w: 1,
                 h: 1
-            })
+            }))
         );
         s.paste(-1, 0);
         s.commit_floating();
@@ -2046,12 +2047,12 @@ mod tests {
         assert_eq!(glyph_at(&s, 2, 2), Some(65));
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 1,
                 y: 2,
                 w: 2,
                 h: 1
-            })
+            }))
         );
         s.undo();
         assert_eq!(glyph_at(&s, 0, 0), Some(35));
@@ -2081,12 +2082,12 @@ mod tests {
         assert_eq!(glyph_at(&s, 2, 1), Some(35));
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 2,
                 y: 1,
                 w: 2,
                 h: 2
-            })
+            }))
         );
     }
 
@@ -2133,12 +2134,12 @@ mod tests {
         s.move_selection(1, 0);
         assert_eq!(
             s.selection(),
-            Some(CellRect {
+            Some(&Region::from(CellRect {
                 x: 0,
                 y: 0,
                 w: 1,
                 h: 1
-            })
+            }))
         );
         s.delete_selection();
         s.cut();
@@ -2301,7 +2302,7 @@ mod tests {
     fn the_selection_outline_follows_the_gesture() {
         let mut s = session();
         s.tool = Tool::Select;
-        assert_eq!(s.selection_outline(), None);
+        assert_eq!(s.selection_outline().map(|region| region.bounds()), None);
         s.pointer_down(1, 1);
         s.pointer_drag(9, 2);
         let dragging = Outline {
@@ -2311,7 +2312,7 @@ mod tests {
             h: 2,
         };
         assert_eq!(
-            s.selection_outline(),
+            s.selection_outline().map(|region| region.bounds()),
             Some(dragging),
             "clipped while it is drawn"
         );
@@ -2322,7 +2323,10 @@ mod tests {
             w: 3,
             h: 2,
         };
-        assert_eq!(s.selection_outline(), Some(resting));
+        assert_eq!(
+            s.selection_outline().map(|region| region.bounds()),
+            Some(resting)
+        );
         s.pointer_down(2, 1);
         s.pointer_drag(0, 0);
         let moving = Outline {
@@ -2332,7 +2336,7 @@ mod tests {
             h: 2,
         };
         assert_eq!(
-            s.selection_outline(),
+            s.selection_outline().map(|region| region.bounds()),
             Some(moving),
             "may leave the canvas while it moves"
         );
@@ -2342,7 +2346,11 @@ mod tests {
             w: 3,
             h: 2,
         };
-        assert_eq!(s.selection(), Some(unmoved), "nothing moves before release");
+        assert_eq!(
+            s.selection(),
+            Some(&Region::from(unmoved)),
+            "nothing moves before release"
+        );
         s.pointer_up(0, 0);
         let dropped = Outline {
             x: 0,
@@ -2350,7 +2358,10 @@ mod tests {
             w: 2,
             h: 2,
         };
-        assert_eq!(s.selection_outline(), Some(dropped));
+        assert_eq!(
+            s.selection_outline().map(|region| region.bounds()),
+            Some(dropped)
+        );
     }
 
     #[test]

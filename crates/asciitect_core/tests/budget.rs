@@ -2,8 +2,8 @@
 //! would grow it past the budget is refused and changes nothing but the notice of the refusal.
 
 use asciitect_core::{
-    Anchor, Button, CellRect, DESKTOP_MAX_CELLS, DocError, Document, Font, GlyphId, MAX_CELLS,
-    Refused, Session, StateId, TextCursor, Tool, WEB_MAX_CELLS, cell_count, check_cells,
+    Anchor, Button, DESKTOP_MAX_CELLS, DocError, Document, Font, GlyphId, MAX_CELLS, Refused,
+    Region, Session, StateId, TextCursor, Tool, WEB_MAX_CELLS, cell_count, check_cells,
 };
 
 /// A 3 by 2 drawing, one layer and one frame (6 cells), with a glyph painted at (0, 0).
@@ -33,7 +33,7 @@ struct Seen {
     revision: u64,
     state: StateId,
     cel: (usize, usize),
-    selection: Option<CellRect>,
+    selection: Option<Region>,
     floating: bool,
     led_by: Option<Button>,
     text: Option<TextCursor>,
@@ -46,7 +46,7 @@ fn seen(session: &Session) -> Seen {
         revision: session.revision(),
         state: session.state_id(),
         cel: (session.layer(), session.frame()),
-        selection: session.selection(),
+        selection: session.selection().cloned(),
         floating: session.has_floating_selection(),
         led_by: session.gesture_button(),
         text: session.text_cursor(),

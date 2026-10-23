@@ -2,8 +2,8 @@
 //! another program becomes a drawing that floats, and what was lost is said while it floats.
 
 use asciitect_core::{
-    Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, Outline, PasteNotice, Rgb, Session,
-    Tool, Well,
+    Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, PasteNotice, Region, Rgb, Session, Tool,
+    Well,
 };
 
 const SLASH: GlyphId = GlyphId(3);
@@ -50,12 +50,12 @@ fn session_copying(doc: Document) -> Session {
     s.pointer_up(1, 0);
     assert_eq!(
         s.selection(),
-        Some(CellRect {
+        Some(&Region::from(CellRect {
             x: 0,
             y: 0,
             w: 2,
             h: 1
-        })
+        }))
     );
     s.copy();
     s
@@ -85,7 +85,7 @@ fn a_text_from_elsewhere_floats_where_asked_and_lands_in_one_step() {
     s.paste_system_text("/\\\r\n_\r\n", 2, 1);
     assert!(s.has_floating_selection());
     assert_eq!(s.tool, Tool::Select);
-    let outline = s.selection_outline().unwrap();
+    let outline = s.selection_outline().unwrap().bounds();
     assert_eq!((outline.x, outline.y, outline.w, outline.h), (2, 1, 2, 2));
     assert_eq!(s.doc(), &start, "a floating paste writes nothing yet");
     assert!(s.floating_revision() > revision);
@@ -257,7 +257,7 @@ fn the_nothing_notice_ends_with_the_next_gesture_whatever_it_is() {
 }
 
 /// What a view of the floating paste depends on: its outline, its revision and its notice.
-fn floating_state(s: &Session) -> (Option<Outline>, u64, Option<PasteNotice>) {
+fn floating_state(s: &Session) -> (Option<Region>, u64, Option<PasteNotice>) {
     (
         s.selection_outline(),
         s.floating_revision(),

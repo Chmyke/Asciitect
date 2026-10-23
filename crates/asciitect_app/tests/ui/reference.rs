@@ -758,7 +758,10 @@ fn an_empty_cell_of_a_preview_still_shows_the_reference() {
     assert!(session.has_floating_selection());
     // WHY: the bar of the floating selection opens over the canvas and moves the drawing down:
     // the cells are found where they are now.
-    let at = session.selection_outline().expect("a floating selection");
+    let at = session
+        .selection_outline()
+        .expect("a floating selection")
+        .bounds();
     assert_ne!((at.x, at.y), (3, 0), "the selection moved");
     assert_eq!(
         shown_at(&window, &screen, cell_center(&window, 3, 0)),

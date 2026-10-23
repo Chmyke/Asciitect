@@ -1,10 +1,10 @@
 //! A step that lays cells (a moved selection, a laid paste) keeps the rectangle from before and
 //! after it: undo brings back the first, redo the second.
 
-use asciitect_core::{Cell, CellRect, ColorId, Document, Font, GlyphId, Ink, Session, Tool};
+use asciitect_core::{Cell, ColorId, Document, Font, GlyphId, Ink, Region, Session, Tool};
 
-fn rect(x: u32, y: u32, w: u32, h: u32) -> Option<CellRect> {
-    Some(CellRect { x, y, w, h })
+fn rect(x: u32, y: u32, w: u32, h: u32) -> Option<Region> {
+    Region::rect(x as i32, y as i32, w, h)
 }
 
 /// A 6 x 4 canvas with `A` painted at (0, 0) and (1, 0), the Select tool, and (0, 0)-(1, 0)
@@ -26,7 +26,7 @@ fn session() -> Session {
     session.set_tool(Tool::Select);
     session.pointer_down(0, 0);
     session.pointer_up(1, 0);
-    assert_eq!(session.selection(), rect(0, 0, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(0, 0, 2, 1));
     session
 }
 
@@ -35,15 +35,15 @@ fn undoing_an_arrow_move_puts_the_selection_back() {
     let mut session = session();
     let before = session.doc().clone();
     session.move_selection(1, 1);
-    assert_eq!(session.selection(), rect(1, 1, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(1, 1, 2, 1));
     let moved = session.doc().clone();
 
     session.undo();
-    assert_eq!(session.selection(), rect(0, 0, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(0, 0, 2, 1));
     assert_eq!(session.doc(), &before);
 
     session.redo();
-    assert_eq!(session.selection(), rect(1, 1, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(1, 1, 2, 1));
     assert_eq!(session.doc(), &moved);
 }
 
@@ -54,15 +54,15 @@ fn undoing_a_mouse_move_puts_the_selection_back() {
     session.pointer_down(0, 0);
     session.pointer_drag(2, 2);
     session.pointer_up(2, 2);
-    assert_eq!(session.selection(), rect(2, 2, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(2, 2, 2, 1));
     let moved = session.doc().clone();
 
     session.undo();
-    assert_eq!(session.selection(), rect(0, 0, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(0, 0, 2, 1));
     assert_eq!(session.doc(), &before);
 
     session.redo();
-    assert_eq!(session.selection(), rect(2, 2, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(2, 2, 2, 1));
     assert_eq!(session.doc(), &moved);
 }
 
@@ -72,17 +72,17 @@ fn undoing_a_laid_paste_puts_back_the_selection_from_before_the_paste() {
     session.copy();
     session.pointer_down(4, 3);
     session.pointer_up(5, 3);
-    assert_eq!(session.selection(), rect(4, 3, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(4, 3, 2, 1));
 
     session.paste(2, 2);
     session.commit_floating();
-    assert_eq!(session.selection(), rect(2, 2, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(2, 2, 2, 1));
 
     session.undo();
-    assert_eq!(session.selection(), rect(4, 3, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(4, 3, 2, 1));
 
     session.redo();
-    assert_eq!(session.selection(), rect(2, 2, 2, 1));
+    assert_eq!(session.selection().cloned(), rect(2, 2, 2, 1));
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn undoing_a_pencil_stroke_leaves_the_selection_where_it_is() {
     session.set_tool(Tool::Select);
     session.pointer_down(3, 0);
     session.pointer_up(4, 1);
-    assert_eq!(session.selection(), rect(3, 0, 2, 2));
+    assert_eq!(session.selection().cloned(), rect(3, 0, 2, 2));
 
     session.undo();
     assert!(
@@ -117,5 +117,5 @@ fn undoing_a_pencil_stroke_leaves_the_selection_where_it_is() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(session.selection(), rect(3, 0, 2, 2));
+    assert_eq!(session.selection().cloned(), rect(3, 0, 2, 2));
 }

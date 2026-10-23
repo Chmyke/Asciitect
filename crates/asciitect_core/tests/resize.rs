@@ -242,14 +242,18 @@ fn reshape_with_the_same_size_changes_only_the_shape() {
     let mut session = drawing(16, 8, 8, 16);
     let original = session.doc().clone();
     session.select_all();
-    let selection = session.selection();
+    let selection = session.selection().cloned();
     assert!(selection.is_some());
     assert_eq!(
         session.reshape_canvas(16, 8, Anchor::CENTER, CellShape::Square),
         Ok(false)
     );
     assert_eq!(size_and_shape(&session), ((16, 8), CellShape::Square));
-    assert_eq!(session.selection(), selection, "the cells did not change");
+    assert_eq!(
+        session.selection().cloned(),
+        selection,
+        "the cells did not change"
+    );
     session.undo();
     assert_eq!(*session.doc(), original);
     assert!(!session.can_undo());
@@ -318,23 +322,23 @@ fn the_selection_survives_a_shape_change() {
     session.tool = Tool::Text;
     session.pointer_down(3, 2);
     session.pointer_up(3, 2);
-    let (selection, cursor) = (session.selection(), session.text_cursor());
+    let (selection, cursor) = (session.selection().cloned(), session.text_cursor());
     assert!(selection.is_some() && cursor.is_some());
     assert!(session.set_cell_shape(CellShape::Square));
     assert_eq!(
-        (session.selection(), session.text_cursor()),
-        (selection, cursor)
+        (session.selection().cloned(), session.text_cursor()),
+        (selection.clone(), cursor)
     );
     session.undo();
     assert_eq!(session.doc().cell_shape(), CellShape::Native);
     assert_eq!(
-        (session.selection(), session.text_cursor()),
-        (selection, cursor)
+        (session.selection().cloned(), session.text_cursor()),
+        (selection.clone(), cursor)
     );
     session.redo();
     assert_eq!(
-        (session.selection(), session.text_cursor()),
-        (selection, cursor)
+        (session.selection().cloned(), session.text_cursor()),
+        (selection.clone(), cursor)
     );
 }
 

@@ -486,7 +486,8 @@ fn paint(
             crate::fonts::dotted_outline(painter, rect.shrink(1.0));
         }
     }
-    if let Some(outline) = session.selection_outline() {
+    // The bounding box of the selection until its own borders are drawn.
+    if let Some(outline) = session.selection_outline().map(|region| region.bounds()) {
         let rect = cells(outline.x, outline.y, outline.w, outline.h);
         painter.rect_stroke(
             rect,
