@@ -101,7 +101,8 @@ const WINDOWS = {
  * GLYPHS_WIDTH in layout.rs, at the right edge), the height of the page's banner (30 px) and of the top
  * bar and the tab row above the button, the spacing and font of the theme. The Mirror toggle also
  * moves with the layout of the tool options row (its groups, their widths and where the row breaks; the
- * Brush button, first of the row, pushed every other group to the right), and the slash with the glyph list of the side panel (the glyphs before it and how many fit a row).
+ * Brush button, first of the row, pushed every other group to the right), and the slash with the glyph
+ * list of the side panel (the glyphs before it and how many fit a row).
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
@@ -1138,24 +1139,27 @@ export async function fileScenarios(kit) {
   // The brush: `]` grows the tip of the pencil by one, and a stroke with a larger tip paints a band of
   // several rows of cells where the tip of 1 paints one. The page is only read through its pictures: each
   // stroke is a horizontal line of the pointer, and the band is the number of pixel rows of its strip that
-  // differ from the strip before the stroke. The band of the tip of 3 (round, on the default font) must
-  // be at least twice that of the tip of 1, whatever the zoom puts a cell at.
+  // differ from the strip before the stroke, counted in cells (the default font is 8 x 8, shown at 1x).
+  // The tip of 3 is round: three rows of cells.
   await scenario('the brush: ] twice makes the pencil paint a wider band', {}, async (b) => {
     await waitState(b, 'running');
     await fixedWindow(b);
     await sleep(500);
-    const strip = async (y) => decode(await b.screenshot(null, { clip: { x: 320, y, width: 200, height: 100, scale: 1 } }));
+    const strip = async (y) => decode(await b.screenshot(null, { clip: { x: 320, y, width: 200, height: 90, scale: 1 } }));
+    /** The height of the changed part of the strip: from its first changed pixel row to its last. */
     const band = (before, after) => {
-      let rows = 0;
-      for (let y = 0; y < 100; y++) {
-        let changed = false;
-        for (let x = 0; x < 200 && !changed; x++) {
+      let first = -1, last = -1;
+      for (let y = 0; y < 90; y++) {
+        for (let x = 0; x < 200; x++) {
           const i = (y * 200 + x) * 3;
-          changed = Math.abs(before[i] - after[i]) > SAME_LEVEL || Math.abs(before[i + 1] - after[i + 1]) > SAME_LEVEL || Math.abs(before[i + 2] - after[i + 2]) > SAME_LEVEL;
+          if (Math.abs(before[i] - after[i]) > SAME_LEVEL || Math.abs(before[i + 1] - after[i + 1]) > SAME_LEVEL || Math.abs(before[i + 2] - after[i + 2]) > SAME_LEVEL) {
+            if (first < 0) first = y;
+            last = y;
+            break;
+          }
         }
-        if (changed) rows++;
       }
-      return rows;
+      return first < 0 ? 0 : last - first + 1;
     };
     /** A horizontal stroke of the pencil at `y`, then the pointer rests away from the canvas. */
     const line = async (y) => {
@@ -1167,17 +1171,20 @@ export async function fileScenarios(kit) {
       await park(b);
     };
     await park(b);
-    const blank1 = await strip(290), blank3 = await strip(400);
-    await line(330);
-    const rows1 = band(blank1, await strip(290));
+    const blank1 = await strip(280), blank3 = await strip(370);
+    await line(310);
+    const rows1 = band(blank1, await strip(280));
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
-    await line(450);
-    const rows3 = band(blank3, await strip(400));
-    check('the pencil of tip 1 paints a band (a row of cells)', rows1 > 0, `${rows1} pixel rows`);
-    check('after ] twice, the same stroke paints a band at least twice as high (more than one row of cells)', rows3 >= 2 * rows1 && rows1 > 0, `${rows1} pixel rows with the tip of 1, ${rows3} with the tip of 3`);
+    await line(410);
+    const rows3 = band(blank3, await strip(370));
+    // The default font is 8 x 8 and the canvas is shown at 1x, so a cell is 8 pixel rows and the glyph of
+    // the pencil inks 7 of them: a band of n cell rows is 8 * (n - 1) + 7 pixel rows high.
+    const cellRows = (rows) => (rows + 1) / 8;
+    check('the pencil of tip 1 paints one row of cells', cellRows(rows1) === 1, `${rows1} pixel rows`);
+    check('after ] twice (tip 3, round) the same stroke paints exactly three rows of cells', cellRows(rows3) === 3, `${rows3} pixel rows, ${cellRows(rows3)} cell rows`);
     check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
   });
 
