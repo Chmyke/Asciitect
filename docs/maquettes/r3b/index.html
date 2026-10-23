@@ -1,0 +1,116 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.4 "Segoe UI",sans-serif;padding:18px;width:1800px}
+h1{font-size:17px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 14px;max-width:1750px}
+.row{display:flex;gap:24px;align-items:flex-start}
+.cap{color:#8b98a5;font-size:13px;width:880px;margin:8px 0 0}
+.cap b{color:#e6edf3}
+.win{position:relative;width:880px;height:560px;border:1px solid #283039;background:#0b0e13;overflow:hidden;font-size:11px}
+.bar{position:absolute;background:#161b22;border:0 solid #283039;color:#8b98a5;box-sizing:border-box;padding:4px 8px}
+.tb{position:absolute;left:16px;width:32px;height:32px;border-radius:5px;background:#1c232c;display:flex;align-items:center;justify-content:center;font-size:15px;color:#e6edf3}
+.tb.on{background:#58a6ff;color:#0d1117}
+.tb .tri{position:absolute;right:2px;bottom:2px;width:0;height:0;border-left:6px solid transparent;border-bottom:6px solid #8b98a5}
+.tb.on .tri{border-bottom-color:#0d1117}
+.tb.new{outline:2px dashed #d29922;outline-offset:2px}
+.opt{position:absolute;height:30px;display:flex;align-items:center;gap:3px;color:#8b98a5}
+.tg{border:1px solid #283039;border-radius:4px;padding:5px 7px;background:#1c232c;color:#e6edf3}
+.tg.on{background:#1f3a5c;border-color:#58a6ff}
+.grey{opacity:.35}
+.hl{outline:2px dashed #d29922;outline-offset:2px;border-radius:4px}
+.cv{position:absolute;background:#0d1117;border:1px solid #1f2630;font:12px/16px Consolas,monospace;color:#c9d1d9;white-space:pre;overflow:hidden}
+.fly{position:absolute;background:#1c232c;border:1px solid #58a6ff;border-radius:6px;padding:5px;font-size:13px;box-shadow:0 4px 14px #000a;z-index:5}
+.fly div{padding:4px 8px;border-radius:4px;display:flex;gap:10px;align-items:center;white-space:nowrap}
+.fly div.on{background:#1f3a5c}
+.fly i{font-style:normal;width:16px;text-align:center;color:#79c0ff}
+.fly kbd{margin-left:auto;padding-left:16px;color:#8b98a5;font:12px Consolas,monospace}
+.tip{position:absolute;background:#e6edf3;color:#0d1117;border-radius:4px;padding:3px 7px;font-size:11px;white-space:nowrap;z-index:6}
+.dim{color:#8b98a5}
+.ins{position:relative;background:#0d1117;border:1px solid #283039}
+.ins pre{margin:0;font:18px/24px Consolas,monospace;color:#c9d1d9;position:absolute;left:0;top:0}
+.ins svg{position:absolute;left:0;top:0}
+.ttl{color:#e6edf3;font-weight:600;margin:0 0 6px}
+.legend{margin-top:14px;color:#8b98a5;font-size:12px}
+.legend span{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>R3b : la sélection libre (lasso, baguette magique), fenêtre minimale 880 x 560 à l'échelle 1</h1>
+<p class="sub">Cotes mesurées dans le programme le 2026-10-23 (<code>main</code> 7f150c2, fenêtre 880 x 560) : bouton Select de y 313 à 345 ; ligne des réglages en 2 rangées (Pinceau et Writes, puis Fill, Filled, Mirror), avec <b>22 pt libres</b> au bout de la 1re et <b>13 pt</b> au bout de la 2e ; dessin de 98 pt de haut. Un groupe de réglages en plus ne tient pas : 3e rangée, le dessin tomberait vers 55 pt (même constat qu'en R2).</p>
+<div class="row">
+ <div><div class="win" id="a"></div>
+ <p class="cap"><b>Le bouton à variantes.</b> Le bouton Select montre la variante choisie et un petit triangle. <b>Un clic sur Select déjà choisi</b> ouvre ce menu ; une touche choisit directement : <b>M</b> rectangle (comme aujourd'hui), <b>Q</b> lasso, <b>W</b> baguette (touches libres, comme dans Aseprite). Le clic droit ne change pas (Select ne peut pas être l'outil du clic droit). Le menu se ferme par un choix, Échap ou un clic dehors.</p></div>
+ <div><div class="win" id="b"></div>
+ <p class="cap"><b>La baguette choisie.</b> Proposé : elle prend <b>les cases que le remplissage peindrait</b>, avec les mêmes réglages déjà dans la ligne : <b>Writes</b> dit ce qui est comparé (glyphe, couleur, fond) et <b>Local / All</b> si les cases doivent se toucher. Ces groupes s'allument quand la baguette est choisie ; « Frames » reste grisé (une sélection vaut pour une image). Rien ne bouge, rien ne s'ajoute.</p></div>
+</div>
+<div class="row" style="margin-top:22px" id="insets"></div>
+<p class="legend"><span>pointillé orange</span> = ce qui change. Le contour bleu suit les bords des cases choisies (marches d'escalier), comme le cadre bleu d'aujourd'hui. Déplacer, copier, couper, effacer, retourner et pivoter marchent sur toute sélection, de n'importe quelle forme ; les cases hors de la forme ne bougent pas.</p>
+<script>
+const TOOLS=[['✎','Pencil'],['⌫','Eraser'],['╱','Line'],['▭','Rect'],['◯','Ellipse'],['▨','Fill'],['⊙','Picker'],['⬚','Select'],['T','Text'],['▣','Reference']];
+function win(id,sel,variantIcon){
+ const w=document.getElementById(id);
+ const add=(cls,css,html='')=>{const d=document.createElement('div');d.className=cls;Object.assign(d.style,css);d.innerHTML=html;w.appendChild(d);return d;};
+ add('bar',{left:'0',right:'0',top:'0',height:'40px',borderBottomWidth:'1px'},'File  Edit  View  ·  untitled - Asciitect');
+ add('bar',{left:'56px',right:'8px',top:'40px',height:'90px'},'<span class="dim">Glyphs · Colors (2 lines of the strip)</span>');
+ add('bar',{left:'56px',width:'161px',top:'135px',height:'184px',borderRightWidth:'1px'},'<span class="dim">Layers</span>');
+ add('bar',{left:'600px',right:'8px',top:'135px',height:'184px',borderLeftWidth:'1px'},'<span class="dim">Glyph / Palette</span>');
+ add('bar',{left:'56px',right:'8px',top:'319px',height:'210px',borderTopWidth:'1px'},'<span class="dim">Timeline</span><div style="margin-top:12px;letter-spacing:7px;color:#39424d">● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ● ●</div>');
+ add('bar',{left:'8px',right:'8px',top:'529px',height:'23px',borderTopWidth:'1px'},sel==='W'?'Magic wand: 23 cells selected':'Ready');
+ add('bar',{left:'8px',width:'48px',top:'40px',height:'489px',borderRightWidth:'1px',padding:'0'});
+ TOOLS.forEach(([ic,n],i)=>{const b=add('tb'+(n==='Select'?' on':''),{top:(47+38*i)+'px'},n==='Select'?variantIcon:ic);if(n==='Select'){const t=document.createElement('span');t.className='tri';b.appendChild(t);b.classList.add('new');}});
+ const r1=add('opt',{left:'225px',top:'138px'},'<span class="tg">● 1</span>&nbsp;&nbsp;Writes&nbsp;<span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg">Backgr.</span>');
+ const wand=sel==='W';
+ const r2=add('opt',{left:'225px',top:'175px'},'<span class="'+(wand?'hl':'grey')+'" style="display:flex;gap:6px;align-items:center;padding:0 3px">Fill&nbsp;<span>◉ Local</span><span>○ All</span><span class="grey">☐ Frames</span></span>&nbsp;&nbsp;<span class="tg grey">▦</span>&nbsp;&nbsp;<span class="tg">⇹</span><span class="tg">⇵</span>');
+ if(wand){r1.querySelector('.tg.on').parentElement; r1.innerHTML='<span class="tg grey">● 1</span>&nbsp;&nbsp;<span class="hl" style="display:flex;gap:3px;align-items:center;padding:0 3px">Writes&nbsp;<span class="tg on">Glyph</span><span class="tg on">Color</span><span class="tg">Backgr.</span></span>';}
+ const art=[
+'   .-.        *       .-.   ',
+'  (o o)   ~~~~~~~~   (o o)  ',
+'  | O \\   ~~~~~~~~   | O \\  ',
+'  \\   \\   ~~ ~~ ~~   \\   \\  ',
+'   `~~~\'  ~~~~~~~~    `~~~\' ',
+'##########################  '];
+ const cv=add('cv',{left:'225px',top:'221px',width:'367px',height:'98px'},art.join('\n'));
+ if(wand){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('width','367');s.setAttribute('height','98');s.style.position='absolute';s.style.left='0';s.style.top='0';
+  // cells of the "~" sea, touching: the wand picks them (8 x 16 cells, Consolas 12px is about 6.6 px wide)
+  const cw=6.6,ch=16;const rows=art.map(l=>l.split(''));const m=rows.map((r,y)=>r.map((c,x)=>c==='~'&&x>=9&&x<=18));
+  s.innerHTML=outline(m,cw,ch,'#58a6ff',2);cv.appendChild(s);}
+ return w;
+}
+function outline(m,cw,ch,color,width){let d='';const H=m.length;for(let y=0;y<H;y++){const W=m[y].length;for(let x=0;x<W;x++){if(!m[y][x])continue;const L=x*cw,T=y*ch,R=L+cw,B=T+ch;
+ if(!(m[y][x-1]))d+=`M${L} ${T}V${B}`;if(!(m[y][x+1]))d+=`M${R} ${T}V${B}`;if(!(y>0&&m[y-1][x]))d+=`M${L} ${T}H${R}`;if(!(y<H-1&&m[y+1][x]))d+=`M${L} ${B}H${R}`;}}
+ return `<path d="${d}" stroke="${color}" stroke-width="${width}" fill="none"/>`;}
+win('a','M','⬚');
+const fly=document.createElement('div');fly.className='fly';Object.assign(fly.style,{left:'54px',top:'300px'});
+fly.innerHTML='<div class="on"><i>⬚</i>Rectangle selection<kbd>M</kbd></div><div><i>ϟ</i>Lasso<kbd>Q</kbd></div><div><i>✦</i>Magic wand<kbd>W</kbd></div>';
+document.getElementById('a').appendChild(fly);
+const tip=document.createElement('div');tip.className='tip';Object.assign(tip.style,{left:'54px',top:'270px'});tip.textContent='Select · M   (click again: Lasso Q, Magic wand W)';document.getElementById('a').appendChild(tip);
+win('b','W','✦');
+// insets, drawn larger: the lasso being drawn, its result, and the add / remove keys
+const ART=[
+'                        ',
+'     /\\        ___      ',
+'    /  \\      (o o)     ',
+'   / __ \\      \\_/      ',
+'  /_|  |_\\    /| |\\     ',
+'    |__|       | |      ',
+'  ~~~~~~~~~~~~~~~~~~~~  ',
+'                        '];
+const CW=9.9,CH=24;
+function inset(title,cap,draw){const box=document.createElement('div');box.style.width='560px';
+ box.innerHTML=`<p class="ttl">${title}</p>`;const ins=document.createElement('div');ins.className='ins';ins.style.width=(24*CW)+'px';ins.style.height=(8*CH)+'px';ins.style.transform='scale(2)';ins.style.transformOrigin='0 0';ins.style.marginBottom=(8*CH)+'px';
+ const pre=document.createElement('pre');pre.style.font='18px/24px Consolas,monospace';pre.textContent=ART.join('\n');ins.appendChild(pre);
+ const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('width',24*CW);s.setAttribute('height',8*CH);s.innerHTML=draw;ins.appendChild(s);
+ const wrap=document.createElement('div');wrap.style.width=(48*CW)+'px';wrap.style.height=(16*CH)+'px';wrap.style.overflow='hidden';wrap.appendChild(ins);
+ box.appendChild(wrap);const c=document.createElement('p');c.className='cap';c.style.width='540px';c.innerHTML=cap;box.appendChild(c);document.getElementById('insets').appendChild(box);}
+function mask(f){const m=[];for(let y=0;y<8;y++){m.push([]);for(let x=0;x<24;x++)m[y].push(f(x,y));}return m;}
+// the freehand path around the house
+const pts=[[1.2,1.2],[5,0.6],[9.6,1.5],[10.4,4],[9.8,6.2],[6,6.6],[1.4,6.3],[0.8,3.5]];
+const path='M'+pts.map(p=>(p[0]*CW)+' '+(p[1]*CH)).join('L');
+function inside(x,y){let c=false;for(let i=0,j=pts.length-1;i<pts.length;j=i++){const [xi,yi]=pts[i],[xj,yj]=pts[j];if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))c=!c;}return c;}
+const lassoMask=mask((x,y)=>inside(x+0.5,y+0.5));
+inset('Lasso, pendant le geste','On trace à main levée ; le tracé (pointillé) se ferme tout seul au lâcher, par un trait droit vers le départ.',
+ `<path d="${path}" stroke="#58a6ff" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>`);
+inset('Lasso, au lâcher','Sont prises les cases dont <b>le centre</b> est dans le tracé. Le contour bleu suit les cases (escalier).',outline(lassoMask,CW,CH,'#58a6ff',2));
+const faceMask=mask((x,y)=>(x>=14&&x<=19&&y>=2&&y<=5));
+const both=mask((x,y)=>lassoMask[y][x]||faceMask[y][x]);
+inset('Ajouter, retirer (question 1)','Proposé : <b>Maj</b> pendant le geste <b>ajoute</b> à la sélection (ici le personnage ajouté à la maison), <b>Alt</b> <b>retire</b>. Vaut pour les trois variantes. Sans touche, la nouvelle sélection remplace l\'ancienne.',outline(both,CW,CH,'#58a6ff',2));
+</script>
+</body></html>
