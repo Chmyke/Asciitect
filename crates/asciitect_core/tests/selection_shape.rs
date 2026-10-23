@@ -91,6 +91,34 @@ fn moving_an_l_shape_moves_only_its_cells() {
 }
 
 #[test]
+fn an_empty_cell_of_the_shape_dropped_on_a_full_one_keeps_it() {
+    let mut s = session();
+    // The foot of the L is emptied first: the shape carries a hole of its own.
+    s.select_region(region(&[(2, 2)]));
+    s.delete_selection();
+    let shape = l_shape();
+    s.select_region(shape.clone());
+
+    // Dropped two cells right, the hole lands on (4, 2), a full cell outside the source.
+    s.move_selection(2, 0);
+
+    let moved = shape.translated(2, 0);
+    assert_grid(&s, |x, y| {
+        if (x, y) == (4, 2) {
+            // As for a rectangle, an empty cell of the clip lets the drawing under it show.
+            original(4, 2)
+        } else if moved.contains((x, y)) {
+            original(x - 2, y)
+        } else if shape.contains((x, y)) {
+            Cell::EMPTY
+        } else {
+            original(x, y)
+        }
+    });
+    assert_eq!(s.selection(), Some(&moved));
+}
+
+#[test]
 fn delete_empties_only_the_shape() {
     let mut s = session();
     let shape = l_shape();
