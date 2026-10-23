@@ -554,7 +554,7 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
  * Where the timeline is in the 1280 x 800 window of the bench, read on a capture of it: the number of
  * frame 1, and the entry "Duplicate frame" of the menu a right click on it opens.
  */
-const TIMELINE = { frame: { x: 294, y: 532 }, duplicate: { x: 351, y: 575 } };
+const TIMELINE = { frame: { x: 342, y: 532 }, duplicate: { x: 399, y: 575 } };
 
 await scenario("a right click on the timeline opens its menu, not the browser's", { inject: [MENU_RECORDER] }, async (b) => {
   await waitState(b, 'running');

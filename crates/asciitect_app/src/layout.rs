@@ -169,7 +169,7 @@ fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool)
     asked
 }
 
-/// Top bar, status bar, then tools, colors, canvas and glyphs from left to right. Returns
+/// Top bar, status bar, tools, timeline, then colors, canvas and glyphs from left to right. Returns
 /// what the person asked for in the panels during this frame.
 pub fn show(
     ui: &mut Ui,
@@ -199,6 +199,15 @@ pub fn show(
         let editing = colors::edit_status(&mut panels.colors, &editor.session);
         bars::status(ui, editor, editing.as_deref(), notice);
     });
+    // The tools go in before the timeline, so their column runs down to the status bar and the
+    // timeline starts at its right.
+    // text-ok: the id of a panel
+    egui::Panel::left("tools")
+        .exact_size(TOOLS_WIDTH)
+        .resizable(false)
+        .show(ui, |ui| {
+            asked = asked.or(tools::show(ui, editor));
+        });
     // text-ok: the id of a panel
     let timeline = egui::Panel::bottom("timeline")
         .default_size(panels.timeline_height.0)
@@ -209,13 +218,6 @@ pub fn show(
             panels.animation.show_timeline(ui, editor);
         });
     panels.timeline_height = TimelineHeight(timeline.response.rect.height());
-    // text-ok: the id of a panel
-    egui::Panel::left("tools")
-        .exact_size(TOOLS_WIDTH)
-        .resizable(false)
-        .show(ui, |ui| {
-            asked = asked.or(tools::show(ui, editor));
-        });
     // The column's scroll bar takes the place of the right margin, beside the blocks.
     let mut colors_frame = egui::Frame::side_top_panel(ui.style());
     colors_frame.inner_margin.right = 0;

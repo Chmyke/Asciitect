@@ -10,7 +10,7 @@ use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::ColorId;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Rect, vec2};
+use eframe::egui::{self, Key, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -89,6 +89,55 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     assert!(
         last_tool.bottom() <= MIN_WINDOW[1],
         "every tool fits the height"
+    );
+}
+
+/// Where a panel of the layout was last drawn, border and margin included.
+fn panel_rect(window: &Window, id: &str) -> Rect {
+    egui::containers::panel::PanelState::load(&window.ctx, egui::Id::new(id))
+        .unwrap_or_else(|| panic!("panel {id} left no state"))
+        .outer_rect
+}
+
+/// The tool column runs down to the status bar: at every size each tool is whole in the window,
+/// above the status bar and left of the timeline, and the smallest window has the room of two
+/// more buttons than there are tools (12 of 32 points, 6 apart).
+#[test]
+fn every_tool_button_is_whole_beside_the_timeline() {
+    for size in [
+        vec2(MIN_WINDOW[0], MIN_WINDOW[1]),
+        vec2(1024.0, 700.0),
+        vec2(1280.0, 800.0),
+    ] {
+        let window = window_at(size);
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+        let (status, timeline) = (
+            panel_rect(&window, "status_bar"),
+            panel_rect(&window, "timeline"),
+        );
+        for tool in TOOLS {
+            let rect = window
+                .get_by_role_and_label(Role::Button, &tool.label())
+                .rect();
+            assert!(screen.contains_rect(rect), "{tool:?} at {size:?}: {rect:?}");
+            assert!(
+                rect.bottom() <= status.top(),
+                "{tool:?} at {size:?} reaches the status bar: {rect:?}"
+            );
+            assert!(
+                !rect.intersects(timeline),
+                "{tool:?} at {size:?} touches the timeline: {rect:?}"
+            );
+        }
+    }
+    let window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    let first = window
+        .get_by_role_and_label(Role::Button, &TOOLS[0].label())
+        .rect();
+    let room = panel_rect(&window, "status_bar").top() - first.top();
+    assert!(
+        room >= 12.0 * 32.0 + 11.0 * 6.0,
+        "{room} points for the tool column"
     );
 }
 
