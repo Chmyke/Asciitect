@@ -100,8 +100,8 @@ const WINDOWS = {
  * the page at that size. What makes them move: the size of the window (the side panel is as wide as
  * GLYPHS_WIDTH in layout.rs, at the right edge), the height of the page's banner (30 px) and of the top
  * bar and the tab row above the button, the spacing and font of the theme. The Mirror toggle also
- * moves with the layout of the tool options row (its groups, their widths and where the row breaks),
- * and the slash with the glyph list of the side panel (the glyphs before it and how many fit a row).
+ * moves with the layout of the tool options row (its groups, their widths and where the row breaks; the
+ * Brush button, first of the row, pushed every other group to the right), and the slash with the glyph list of the side panel (the glyphs before it and how many fit a row).
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
@@ -120,7 +120,7 @@ const CONTRAST = 'Contrast slider of the workshop, at 85 %';
 const APPLY = 'Apply button of the workshop';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
-  [MIRROR_TOGGLE]: { x: 819, y: 133 },
+  [MIRROR_TOGGLE]: { x: 891, y: 133 },
   [SLASH_GLYPH]: { x: 1215, y: 273 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
@@ -1099,7 +1099,7 @@ export async function fileScenarios(kit) {
     // The toggle at half scale: the part of the picture that shows whether it is lit.
     const toggle = (pic) => {
       const rows = [];
-      for (let y = 58; y < 76; y++) rows.push(pic.subarray((y * 640 + 400) * 3, (y * 640 + 418) * 3));
+      for (let y = 58; y < 76; y++) rows.push(pic.subarray((y * 640 + 436) * 3, (y * 640 + 454) * 3));
       return Buffer.concat(rows);
     };
     await park(b);
@@ -1133,6 +1133,52 @@ export async function fileScenarios(kit) {
       check('the toggle is lit again: the axis came back with the file', again.equals(lit) && !again.equals(off));
     }
     silent(b);
+  });
+
+  // The brush: `]` grows the tip of the pencil by one, and a stroke with a larger tip paints a band of
+  // several rows of cells where the tip of 1 paints one. The page is only read through its pictures: each
+  // stroke is a horizontal line of the pointer, and the band is the number of pixel rows of its strip that
+  // differ from the strip before the stroke. The band of the tip of 3 (round, on the default font) must
+  // be at least twice that of the tip of 1, whatever the zoom puts a cell at.
+  await scenario('the brush: ] twice makes the pencil paint a wider band', {}, async (b) => {
+    await waitState(b, 'running');
+    await fixedWindow(b);
+    await sleep(500);
+    const strip = async (y) => decode(await b.screenshot(null, { clip: { x: 320, y, width: 200, height: 100, scale: 1 } }));
+    const band = (before, after) => {
+      let rows = 0;
+      for (let y = 0; y < 100; y++) {
+        let changed = false;
+        for (let x = 0; x < 200 && !changed; x++) {
+          const i = (y * 200 + x) * 3;
+          changed = Math.abs(before[i] - after[i]) > SAME_LEVEL || Math.abs(before[i + 1] - after[i + 1]) > SAME_LEVEL || Math.abs(before[i + 2] - after[i + 2]) > SAME_LEVEL;
+        }
+        if (changed) rows++;
+      }
+      return rows;
+    };
+    /** A horizontal stroke of the pencil at `y`, then the pointer rests away from the canvas. */
+    const line = async (y) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 340, y, button: 'none' });
+      await sleep(300);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 340, y, button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 10; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 340 + i * 15, y, button: 'left', buttons: 1 });
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 490, y, button: 'left', clickCount: 1 });
+      await park(b);
+    };
+    await park(b);
+    const blank1 = await strip(290), blank3 = await strip(400);
+    await line(330);
+    const rows1 = band(blank1, await strip(290));
+    await press(b, ']', 'BracketRight', 221, 0, ']');
+    await sleep(200);
+    await press(b, ']', 'BracketRight', 221, 0, ']');
+    await sleep(200);
+    await line(450);
+    const rows3 = band(blank3, await strip(400));
+    check('the pencil of tip 1 paints a band (a row of cells)', rows1 > 0, `${rows1} pixel rows`);
+    check('after ] twice, the same stroke paints a band at least twice as high (more than one row of cells)', rows3 >= 2 * rows1 && rows1 > 0, `${rows1} pixel rows with the tip of 1, ${rows3} with the tip of 3`);
+    check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
   });
 
   // What backup.mjs takes from here: the same observed page, the same tables of buttons, the same pictures.
