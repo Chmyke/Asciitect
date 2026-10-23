@@ -14,21 +14,23 @@ fn focused_widget_owns(key: Key) -> bool {
     )
 }
 
-/// The brush action a typed character stands for, when it is exactly `[` or `]` and those are
-/// still the keys of the actions.
-fn bracket_action(ctx: &egui::Context, text: &str) -> Option<Action> {
+/// The action a typed character stands for, while the action keeps its own key: `[` and `]`,
+/// which AltGr layouts (AZERTY) write with a modifier egui may not map to the bracket keys, and
+/// `+`, a key of its own on AZERTY and on the keypad while the zoom in key is `=`.
+fn typed_action(ctx: &egui::Context, text: &str) -> Option<Action> {
     let action = match text {
         "[" => Action::SmallerBrush,
         "]" => Action::LargerBrush,
+        "+" => Action::ZoomIn,
         _ => return None,
     };
     (Keyboard::of(ctx).binding(action) == action.default_binding()).then_some(action)
 }
 
-/// How many key presses of each brush action (by `Action as usize`) the batch holds. The typed
-/// character of a press comes before or after the press, so the two are matched by count and
-/// not by order: a press and its character make one step.
-fn brush_key_presses(
+/// How many key presses of each action a character stands for (by `Action as usize`) the batch
+/// holds. The typed character of a press comes before or after the press, so the two are
+/// matched by count and not by order: a press and its character make one step.
+fn typed_key_presses(
     ctx: &egui::Context,
     events: &[Event],
 ) -> std::collections::HashMap<usize, usize> {
@@ -42,7 +44,10 @@ fn brush_key_presses(
             ..
         } = event
             && let Some(action) = keyboard.resolve(*key, *modifiers)
-            && action.brush_step().is_some()
+            && matches!(
+                action,
+                Action::SmallerBrush | Action::LargerBrush | Action::ZoomIn
+            )
         {
             *presses.entry(action as usize).or_default() += 1;
         }
@@ -85,7 +90,7 @@ impl App {
         }
         let widget_has_focus = ctx.memory(|memory| memory.focused()).is_some();
         let events = ctx.input(|i| i.events.clone());
-        let keyed = brush_key_presses(ctx, &events);
+        let keyed = typed_key_presses(ctx, &events);
         let mut texts_seen: std::collections::HashMap<usize, usize> = Default::default();
         for event in events {
             let typing = self.editor.session.accepts_text();
@@ -108,9 +113,9 @@ impl App {
                     }
                 }
                 Event::Text(text) => {
-                    // AltGr layouts (AZERTY) write `[` and `]` with a modifier egui may not map
-                    // to the bracket keys: the typed character stands in for the key.
-                    if let Some(action) = bracket_action(ctx, &text) {
+                    // A typed `[`, `]` or `+` stands in for a key egui may not map (see
+                    // `typed_action`).
+                    if let Some(action) = typed_action(ctx, &text) {
                         let seen = texts_seen.entry(action as usize).or_default();
                         *seen += 1;
                         // A key press of the same batch has run (or will run) one step per

@@ -398,6 +398,49 @@ fn the_zoom_follows_its_buttons_and_keys() {
     assert_eq!(window.state().editor.view.zoom, fitted);
 }
 
+/// Found on the Windows check of 2026-10-23: on an AZERTY keyboard and on the keypad, `+` is a
+/// key of its own, which did not zoom in; `=`, the key of the action, still does, once.
+#[test]
+fn a_typed_plus_zooms_in_once_like_the_equals_key() {
+    let mut window = window();
+    let press = |key: Key, modifiers: Modifiers, text: &str| {
+        vec![
+            Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+            Event::Text(text.into()),
+        ]
+    };
+    let fitted = window.state().editor.view.zoom;
+    let mut zoomed = |window: &mut Window, events: Vec<Event>, why: &str| {
+        let before = window.state().editor.view.zoom;
+        window.input_mut().events.extend(events);
+        window.run();
+        assert_eq!(window.state().editor.view.zoom, before + 1.0, "{why}");
+    };
+    zoomed(
+        &mut window,
+        press(Key::Plus, Modifiers::NONE, "+"),
+        "keypad +",
+    );
+    zoomed(
+        &mut window,
+        press(Key::Equals, Modifiers::SHIFT, "+"),
+        "Shift and = on a US keyboard",
+    );
+    zoomed(&mut window, vec![Event::Text("+".into())], "+ alone");
+    zoomed(
+        &mut window,
+        press(Key::Equals, Modifiers::NONE, "="),
+        "= still",
+    );
+    assert_eq!(window.state().editor.view.zoom, fitted + 4.0);
+}
+
 #[test]
 fn fit_goes_below_one_for_a_wide_drawing_and_the_bar_names_the_fraction() {
     for (cols, expected, label) in [(150, 0.5, "½×"), (250, MIN_ZOOM, "¼×")] {
