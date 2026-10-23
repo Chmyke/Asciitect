@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::history::Selections;
+use crate::shape::lasso_region;
 use crate::{Font, FontError, Turn, read_text_art, turned_char};
 
 pub(super) struct Floating {
@@ -18,6 +19,19 @@ impl Floating {
     /// The cells the floating content covers on the canvas.
     fn shape(&self) -> Region {
         self.clip.shape.at(self.at.0, self.at.1)
+    }
+}
+
+/// What the selection becomes when `shape` meets the selection `before` as `combine` says;
+/// `None` when nothing is left.
+fn combined(before: Option<&Region>, shape: Option<Region>, combine: Combine) -> Option<Region> {
+    match (combine, before, shape) {
+        (Combine::Replace, _, shape) => shape,
+        (Combine::Add, Some(before), Some(shape)) => Some(before.union(&shape)),
+        (Combine::Add, before, shape) => shape.or_else(|| before.cloned()),
+        (Combine::Remove, Some(before), Some(shape)) => before.minus(&shape),
+        (Combine::Remove, before, None) => before.cloned(),
+        (Combine::Remove, None, Some(_)) => None,
     }
 }
 
@@ -216,6 +230,107 @@ impl Session {
         self.end_text();
         self.erase_refused = None;
         self.tool = tool;
+    }
+
+    /// The variant of the Select tool.
+    pub fn select_shape(&self) -> SelectShape {
+        self.select_shape
+    }
+
+    /// Makes `shape` the variant of the Select tool. A Select gesture under way is cancelled, as
+    /// by a change of tool; a paste floating at rest stays. Not an edit, not saved.
+    pub fn set_select_shape(&mut self, shape: SelectShape) {
+        if shape == self.select_shape {
+            return;
+        }
+        if self.drag().is_some_and(|drag| drag.tool == Tool::Select) {
+            self.cancel_selection_gesture();
+        }
+        self.select_shape = shape;
+    }
+
+    /// How the next Select gesture meets the selection: the interface sets it at every frame
+    /// from Shift and Alt, and a gesture keeps the value it was pressed with.
+    pub fn set_combine(&mut self, combine: Combine) {
+        self.combine = combine;
+    }
+
+    /// The cells the lasso being dragged has gone through, in order, for its preview; `None`
+    /// without a lasso under way.
+    pub fn lasso_path(&self) -> Option<&[(i32, i32)]> {
+        self.drag()
+            .filter(|drag| drag.tool == Tool::Select && !drag.moving)
+            .filter(|drag| drag.select_shape == SelectShape::Lasso)
+            .map(|drag| drag.path.as_slice())
+    }
+
+    /// Starts the shape of the Select gesture just pressed at `point`: the wand takes its cells
+    /// now; the others clear the selection when they replace it, and leave it until the release
+    /// when they add or remove.
+    pub(super) fn begin_selection_shape(&mut self, point: (i32, i32)) {
+        let Some(drag) = self.drag() else {
+            return;
+        };
+        let (shape, combine) = (drag.select_shape, drag.combine);
+        match shape {
+            SelectShape::Wand => {
+                let taken = self.wand_region(point);
+                let after = combined(self.selection.as_ref(), taken, combine);
+                self.set_selection(after);
+            }
+            _ if combine == Combine::Replace => self.set_selection(None),
+            SelectShape::Rect => self.reshape_selection_rect(),
+            SelectShape::Lasso => {}
+        }
+    }
+
+    /// The rectangle of the Select gesture has reached a new cell: a new outline, and, when it
+    /// adds or removes, the selection it would leave, worked out once here.
+    pub(super) fn reshape_selection_rect(&mut self) {
+        self.selection_revision += 1;
+        let Some(drag) = self.drag() else {
+            return;
+        };
+        if drag.combine == Combine::Replace {
+            return;
+        }
+        let rect = self.clip_rect(drag.start, drag.last).map(Region::from);
+        let after = combined(drag.selection_before.as_ref(), rect, drag.combine);
+        if let Some(Gesture::Pointer(drag)) = &mut self.gesture {
+            drag.combined = after;
+        }
+    }
+
+    /// Ends the shape of a Select gesture released at `point`: the rectangle or the lasso meets
+    /// the selection from before the press; the wand has acted already.
+    pub(super) fn finish_selection_shape(&mut self, drag: Drag, point: (i32, i32)) {
+        let shape = match drag.select_shape {
+            SelectShape::Rect => self.clip_rect(drag.start, point).map(Region::from),
+            SelectShape::Lasso => {
+                let mut path = drag.path;
+                path.extend(line_cells(drag.last, point).into_iter().skip(1));
+                lasso_region(&path, self.doc.cols(), self.doc.rows())
+            }
+            SelectShape::Wand => return,
+        };
+        self.set_selection(combined(
+            drag.selection_before.as_ref(),
+            shape,
+            drag.combine,
+        ));
+    }
+
+    /// The cells the fill would paint from `point` on the current layer and frame, under the
+    /// mask and the Local / All setting; `None` outside the canvas.
+    fn wand_region(&self, point: (i32, i32)) -> Option<Region> {
+        let grid = self.doc.cel(self.layer, self.frame)?;
+        let model = grid.get(point.0, point.1)?;
+        let cells = if self.fill.everywhere {
+            matching_cells(grid, model, self.mask)
+        } else {
+            flood_cells(grid, point, self.mask)
+        };
+        Region::from_cells(cells)
     }
 
     /// Cancels only the unfinished selection gesture, preserving its original selection; it also
@@ -438,8 +553,9 @@ impl Session {
     }
 
     /// The selection as it should be drawn right now: the floating cells where they are, the
-    /// rectangle being dragged out, the selection following the pointer while it moves, or the
-    /// selection at rest.
+    /// rectangle being dragged out (combined with the selection when it adds or removes), the
+    /// selection following the pointer while it moves, or the selection at rest, which is also
+    /// what a lasso path is drawn over.
     pub fn selection_outline(&self) -> Option<Region> {
         if let Some(floating) = &self.floating {
             return Some(floating.shape());
@@ -455,8 +571,11 @@ impl Session {
                 };
                 Some(region.translated(dx, dy))
             }
-            Some(drag) if drag.tool == Tool::Select => {
-                self.clip_rect(drag.start, drag.last).map(Region::from)
+            Some(drag) if drag.tool == Tool::Select && drag.select_shape == SelectShape::Rect => {
+                match drag.combine {
+                    Combine::Replace => self.clip_rect(drag.start, drag.last).map(Region::from),
+                    Combine::Add | Combine::Remove => drag.combined.clone(),
+                }
             }
             _ => self.selection.clone(),
         }

@@ -101,7 +101,7 @@ impl Region {
     }
 
     /// The region of the cells of the box `(x, y, w, h)` for which `taken` holds.
-    fn from_predicate(
+    pub(crate) fn from_predicate(
         x: i32,
         y: i32,
         w: u32,
@@ -260,8 +260,113 @@ impl Region {
         )
     }
 
-    /// The cells of this region and of `other`.
+    /// The right and bottom ends of the box, exclusive.
+    fn far_ends(&self) -> (i64, i64) {
+        (
+            i64::from(self.x) + i64::from(self.w),
+            i64::from(self.y) + i64::from(self.h),
+        )
+    }
+
+    /// Whether this region is a rectangle whose box holds the whole box of `other`.
+    fn covers(&self, other: &Region) -> bool {
+        let (right, bottom) = self.far_ends();
+        let (other_right, other_bottom) = other.far_ends();
+        self.is_rect()
+            && self.x <= other.x
+            && self.y <= other.y
+            && other_right <= right
+            && other_bottom <= bottom
+    }
+
+    /// Whether the boxes of the two regions share no cell.
+    fn apart(&self, other: &Region) -> bool {
+        let (right, bottom) = self.far_ends();
+        let (other_right, other_bottom) = other.far_ends();
+        right <= i64::from(other.x)
+            || other_right <= i64::from(self.x)
+            || bottom <= i64::from(other.y)
+            || other_bottom <= i64::from(self.y)
+    }
+
+    /// The union of two rectangles when it is a rectangle itself (one holds the other, or they
+    /// share their columns or their rows and overlap or touch), found without going through the
+    /// cells; `None` when it is not, or when either region is not a rectangle.
+    fn rect_union(&self, other: &Region) -> Option<Region> {
+        if self.covers(other) {
+            return Some(self.clone());
+        }
+        if other.covers(self) {
+            return Some(other.clone());
+        }
+        if !self.is_rect() || !other.is_rect() {
+            return None;
+        }
+        let (right, bottom) = self.far_ends();
+        let (other_right, other_bottom) = other.far_ends();
+        let same_columns = self.x == other.x && self.w == other.w;
+        let same_rows = self.y == other.y && self.h == other.h;
+        let rows_meet = i64::from(self.y) <= other_bottom && i64::from(other.y) <= bottom;
+        let columns_meet = i64::from(self.x) <= other_right && i64::from(other.x) <= right;
+        ((same_columns && rows_meet) || (same_rows && columns_meet)).then(|| {
+            let (x, y, w, h) = self.joint_box(other);
+            Region {
+                x,
+                y,
+                w,
+                h,
+                bits: None,
+            }
+        })
+    }
+
+    /// What is left of a rectangle once `other` is taken away, when the answer needs no walk
+    /// through the cells: all of it (the boxes are apart), nothing (`other` covers it), or a
+    /// band of it (`other` is a rectangle taking a whole side). `None` when it is none of those.
+    fn rect_minus(&self, other: &Region) -> Option<Option<Region>> {
+        if self.apart(other) {
+            return Some(Some(self.clone()));
+        }
+        if other.covers(self) {
+            return Some(None);
+        }
+        if !self.is_rect() || !other.is_rect() {
+            return None;
+        }
+        let (right, bottom) = self.far_ends();
+        let (other_right, other_bottom) = other.far_ends();
+        let (left, top) = (i64::from(self.x), i64::from(self.y));
+        let (other_left, other_top) = (i64::from(other.x), i64::from(other.y));
+        let band = |x0: i64, y0: i64, x1: i64, y1: i64| {
+            Region::rect(x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32)
+        };
+        if other_left <= left && right <= other_right {
+            // `other` crosses the whole width: what is left is above or below it.
+            if other_top <= top {
+                return Some(band(left, other_bottom, right, bottom));
+            }
+            if bottom <= other_bottom {
+                return Some(band(left, top, right, other_top));
+            }
+        }
+        if other_top <= top && bottom <= other_bottom {
+            // `other` crosses the whole height: what is left is beside it.
+            if other_left <= left {
+                return Some(band(other_right, top, right, bottom));
+            }
+            if right <= other_right {
+                return Some(band(left, top, other_left, bottom));
+            }
+        }
+        None
+    }
+
+    /// The cells of this region and of `other`. Two rectangles whose union is a rectangle are
+    /// joined without going through their cells.
     pub fn union(&self, other: &Region) -> Region {
+        if let Some(joined) = self.rect_union(other) {
+            return joined;
+        }
         let (x, y, w, h) = self.joint_box(other);
         Region::from_predicate(x, y, w, h, |cx, cy| {
             self.contains((cx, cy)) || other.contains((cx, cy))
@@ -269,8 +374,13 @@ impl Region {
         .expect("a union of two regions is not empty")
     }
 
-    /// The cells of this region that `other` does not hold; `None` when nothing is left.
+    /// The cells of this region that `other` does not hold; `None` when nothing is left. Boxes
+    /// apart, a rectangle covering this region, or a rectangle cutting a whole side off a
+    /// rectangle are settled without going through the cells.
     pub fn minus(&self, other: &Region) -> Option<Region> {
+        if let Some(left) = self.rect_minus(other) {
+            return left;
+        }
         Region::from_predicate(self.x, self.y, self.w, self.h, |cx, cy| {
             self.contains((cx, cy)) && !other.contains((cx, cy))
         })
@@ -508,6 +618,51 @@ mod tests {
         assert_eq!(ring.union(&centre), a);
         let shaved = a.minus(&rect(0, 0, 3, 1)).unwrap();
         assert_eq!(shaved, rect(0, 1, 3, 2));
+    }
+
+    /// `union` and `minus` cell by cell, without any shortcut.
+    fn slow_union(a: &Region, b: &Region) -> Region {
+        let (x, y, w, h) = a.joint_box(b);
+        Region::from_predicate(x, y, w, h, |cx, cy| {
+            a.contains((cx, cy)) || b.contains((cx, cy))
+        })
+        .unwrap()
+    }
+
+    fn slow_minus(a: &Region, b: &Region) -> Option<Region> {
+        Region::from_predicate(a.x, a.y, a.w, a.h, |cx, cy| {
+            a.contains((cx, cy)) && !b.contains((cx, cy))
+        })
+    }
+
+    #[test]
+    fn the_shortcuts_of_union_and_minus_agree_with_the_cells() {
+        let base = rect(2, 2, 4, 3);
+        let mut others = vec![ell().translated(1, 1), ell().translated(20, 20)];
+        for x in -1..8 {
+            for y in -1..7 {
+                for (w, h) in [(1, 1), (2, 3), (4, 3), (6, 1), (1, 5), (8, 7)] {
+                    others.push(rect(x, y, w, h));
+                }
+            }
+        }
+        for other in &others {
+            for (a, b) in [(&base, other), (other, &base)] {
+                assert_eq!(a.union(b), slow_union(a, b), "{a:?} with {b:?}");
+                assert_eq!(a.minus(b), slow_minus(a, b), "{a:?} without {b:?}");
+            }
+        }
+        // A rectangle side by side or within: no bits are walked, the answer is a rectangle.
+        assert_eq!(base.union(&rect(6, 2, 3, 3)), rect(2, 2, 7, 3));
+        assert_eq!(base.minus(&rect(0, 0, 9, 3)), Some(rect(2, 3, 4, 2)));
+        assert_eq!(base.minus(&rect(4, 0, 9, 9)), Some(rect(2, 2, 2, 3)));
+        let huge = rect(0, 0, 100_000, 100_000);
+        assert_eq!(huge.union(&base), huge);
+        assert_eq!(
+            huge.minus(&rect(0, 0, 100_000, 50_000)),
+            Some(rect(0, 50_000, 100_000, 50_000))
+        );
+        assert_eq!(base.minus(&huge), None);
     }
 
     #[test]

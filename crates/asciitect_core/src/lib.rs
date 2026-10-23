@@ -44,8 +44,8 @@ pub use reference::{
 };
 pub use region::{Edge, Outline, Region};
 pub use session::{
-    Brush, Button, FillMode, PasteNotice, Refused, Session, StateId, TextCursor, Tool,
-    ToolSettings, ViewId, Well,
+    Brush, Button, Combine, FillMode, PasteNotice, Refused, SelectShape, Session, StateId,
+    TextCursor, Tool, ToolSettings, ViewId, Well,
 };
 pub use shape::{
     ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, line_cells,

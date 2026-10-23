@@ -54,6 +54,35 @@ pub enum Tool {
     Reference,
 }
 
+/// The shape the Select tool makes: a variant of the tool, not a tool of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectShape {
+    /// The rectangle dragged out from press to release.
+    #[default]
+    Rect,
+    /// The cells the pointer goes through and those they surround.
+    Lasso,
+    /// The cells the fill would paint from the pressed one.
+    Wand,
+}
+
+impl SelectShape {
+    /// Every variant, in the order the interface offers them.
+    pub const ALL: [SelectShape; 3] = [Self::Rect, Self::Lasso, Self::Wand];
+}
+
+/// How a new shape of the Select tool meets the selection already there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Combine {
+    /// The shape becomes the selection.
+    #[default]
+    Replace,
+    /// The shape joins the selection (Shift held).
+    Add,
+    /// The shape is taken out of the selection (Alt held).
+    Remove,
+}
+
 /// A mouse button that can lead a pointer gesture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -148,6 +177,15 @@ struct Drag {
     /// The drag started inside the selection and moves it.
     moving: bool,
     selection_before: Option<Region>,
+    /// The variant of a Select gesture, read at the press.
+    select_shape: SelectShape,
+    /// How a Select gesture's shape meets the selection before, read at the press.
+    combine: Combine,
+    /// The cells a lasso has gone through so far, in order; empty for any other gesture.
+    path: Vec<(i32, i32)>,
+    /// What the selection becomes if a Select rectangle that adds or removes is released where
+    /// the pointer is: worked out when the pointer reaches a new cell, not each time it is drawn.
+    combined: Option<Region>,
     /// The cells of a pencil or eraser stroke their owning copy has written so far: the other
     /// copies leave them alone (see `mirrored_writes`).
     owned: BTreeSet<(i32, i32)>,
@@ -275,6 +313,10 @@ pub struct Session {
     pub filled: bool,
     /// Whether Rectangle and Ellipse make a square or a circle on screen (Shift held).
     square_shapes: bool,
+    /// The variant of the Select tool. Not part of the document, not saved.
+    select_shape: SelectShape,
+    /// How the next Select gesture meets the selection (Shift, Alt), set by the interface.
+    combine: Combine,
     /// The tip of the pencil. Not part of the document.
     pencil_tip: BrushTip,
     /// The tip of the eraser. Not part of the document.
@@ -360,6 +402,8 @@ impl Session {
             fill: FillMode::default(),
             filled: false,
             square_shapes: false,
+            select_shape: SelectShape::default(),
+            combine: Combine::default(),
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
             erase_refused: None,
@@ -529,12 +573,24 @@ impl Session {
         self.erase_refused = None;
         // A previous gesture of this button whose release was lost ends here.
         self.end_gesture();
+        // Shift and Alt only concern Select; they are read now, for the whole gesture.
+        let combine = if tool == Tool::Select {
+            self.combine
+        } else {
+            Combine::Replace
+        };
         let moving = tool == Tool::Select
+            && combine == Combine::Replace
             && (self.floating.is_some()
                 || self
                     .selection
                     .as_ref()
                     .is_some_and(|region| region.contains(point)));
+        if tool == Tool::Select && !moving && self.floating.is_some() {
+            // A new shape added or removed starts from the floating cells set down.
+            self.commit_floating();
+        }
+        let lasso = tool == Tool::Select && !moving && self.select_shape == SelectShape::Lasso;
         self.begin_gesture(Gesture::Pointer(Drag {
             button,
             tool,
@@ -542,6 +598,10 @@ impl Session {
             last: point,
             moving,
             selection_before: self.selection.clone(),
+            select_shape: self.select_shape,
+            combine,
+            path: if lasso { vec![point] } else { Vec::new() },
+            combined: None,
             owned: BTreeSet::new(),
         }));
         match tool {
@@ -556,7 +616,7 @@ impl Session {
                 if moving {
                     self.begin_selection_move(point);
                 } else {
-                    self.set_selection(None);
+                    self.begin_selection_shape(point);
                 }
             }
             Tool::Text => {
@@ -587,8 +647,14 @@ impl Session {
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
-            // The rectangle being dragged out changes shape.
-            Tool::Select if previous != point => self.selection_revision += 1,
+            Tool::Select if previous != point => match drag.select_shape {
+                SelectShape::Rect => self.reshape_selection_rect(),
+                // The first cell of the new stretch is the last one of the path.
+                SelectShape::Lasso => drag
+                    .path
+                    .extend(line_cells(previous, point).into_iter().skip(1)),
+                SelectShape::Wand => {}
+            },
             _ => {}
         }
     }
@@ -640,8 +706,7 @@ impl Session {
                         self.commit_floating();
                     }
                 } else {
-                    let rect = self.clip_rect(drag.start, point);
-                    self.set_selection(rect.map(Region::from));
+                    self.finish_selection_shape(drag, point);
                 }
             }
             _ => {}

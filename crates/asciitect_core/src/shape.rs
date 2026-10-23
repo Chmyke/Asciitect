@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::{Cell, Grid, Mask};
+use crate::{Cell, Grid, Mask, Region};
 
 /// Cells of a straight line, both ends included, ordered from `from` to `to` (Bresenham).
 pub fn line_cells(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
@@ -293,6 +293,95 @@ pub fn matching_cells(grid: &Grid, model: Cell, mask: Mask) -> Vec<(i32, i32)> {
         }
     }
     found
+}
+
+/// The cells a lasso takes inside the canvas `0..cols` by `0..rows`: the cells of `path` (the
+/// cells the pointer went through, in order), those of the straight line closing it back to its
+/// start, and the cells whose centre the closed polygon of the path's centres surrounds by the
+/// nonzero rule, so that a loop crossing itself takes all it goes round. `None` when none of
+/// them is inside the canvas. The cost is linear in the path and in the box of the result.
+pub(crate) fn lasso_region(path: &[(i32, i32)], cols: u32, rows: u32) -> Option<Region> {
+    let (&first, &last) = (path.first()?, path.last()?);
+    let closing = line_cells(last, first);
+    // The polygon's corners are the cell coordinates themselves: shifting every centre by half a
+    // cell changes no inside.
+    let border = || path.iter().chain(closing.iter()).copied();
+    let (mut left, mut top) = (i64::MAX, i64::MAX);
+    let (mut right, mut bottom) = (i64::MIN, i64::MIN);
+    for (x, y) in border() {
+        left = left.min(i64::from(x));
+        right = right.max(i64::from(x));
+        top = top.min(i64::from(y));
+        bottom = bottom.max(i64::from(y));
+    }
+    let (left, top) = (left.max(0), top.max(0));
+    let (right, bottom) = (
+        right.min(i64::from(cols) - 1),
+        bottom.min(i64::from(rows) - 1),
+    );
+    if right < left || bottom < top {
+        return None;
+    }
+    let height = (bottom - top + 1) as usize;
+    // Per row of the box, the spans of taken columns, both ends included.
+    let mut spans: Vec<Vec<(i64, i64)>> = vec![Vec::new(); height];
+    for (x, y) in border() {
+        let (x, y) = (i64::from(x), i64::from(y));
+        if (left..=right).contains(&x) && (top..=bottom).contains(&y) {
+            spans[(y - top) as usize].push((x, x));
+        }
+    }
+    // Where each side of the polygon crosses each row, with +1 going down and -1 going up: a
+    // side covers the rows from its upper end, included, to its lower end, excluded.
+    let mut crossings: Vec<Vec<(i64, i32)>> = vec![Vec::new(); height];
+    let corners = path.iter().chain(std::iter::once(&first));
+    for (&a, &b) in path.iter().zip(corners.skip(1)) {
+        if a.1 == b.1 {
+            continue;
+        }
+        let (high, low, turn) = if a.1 < b.1 { (a, b, 1) } else { (b, a, -1) };
+        let (x0, y0) = (i64::from(high.0), i64::from(high.1));
+        let (x1, y1) = (i64::from(low.0), i64::from(low.1));
+        for y in y0.max(top)..y1.min(bottom + 1) {
+            // The first column at or right of where the side meets the row (an exact ceiling).
+            let (numerator, denominator) = ((y - y0) * (x1 - x0), y1 - y0);
+            let column = x0 - (-numerator).div_euclid(denominator);
+            crossings[(y - top) as usize].push((column, turn));
+        }
+    }
+    for (row, mut found) in crossings.into_iter().enumerate() {
+        found.sort_unstable();
+        let mut winding = 0;
+        for (index, &(column, turn)) in found.iter().enumerate() {
+            winding += turn;
+            // Past the last crossing the winding is back to zero.
+            let Some(&(next, _)) = found.get(index + 1) else {
+                break;
+            };
+            let (from, to) = (column.max(left), (next - 1).min(right));
+            if winding != 0 && from <= to {
+                spans[row].push((from, to));
+            }
+        }
+    }
+    for row in &mut spans {
+        row.sort_unstable();
+        let mut merged: Vec<(i64, i64)> = Vec::with_capacity(row.len());
+        for &(from, to) in row.iter() {
+            match merged.last_mut() {
+                Some(previous) if from <= previous.1 + 1 => previous.1 = previous.1.max(to),
+                _ => merged.push((from, to)),
+            }
+        }
+        *row = merged;
+    }
+    let (w, h) = ((right - left + 1) as u32, height as u32);
+    Region::from_predicate(left as i32, top as i32, w, h, |x, y| {
+        let row = &spans[(i64::from(y) - top) as usize];
+        let x = i64::from(x);
+        let at = row.partition_point(|&(from, _)| from <= x);
+        at > 0 && x <= row[at - 1].1
+    })
 }
 
 #[cfg(test)]
