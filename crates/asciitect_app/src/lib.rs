@@ -38,6 +38,7 @@ pub mod shortcuts;
 pub mod size_bar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup;
+pub mod stepper;
 #[cfg(test)]
 mod test_fonts;
 pub mod theme;

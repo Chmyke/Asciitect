@@ -60,6 +60,18 @@ pub enum ToolText {
     // The color picker.
     SaturationAndValue,
     Hue,
+    // The brush group: the shape and the size of the pencil and the eraser.
+    Brush,
+    BrushRound,
+    BrushSquare,
+    BrushHorizontal,
+    BrushVertical,
+    BrushSmaller,
+    BrushLarger,
+    BrushSizeField,
+    BrushSmallest,
+    BrushLargest,
+    TipBrushGreyed,
     // The options of the painting tools.
     Writes,
     Color,

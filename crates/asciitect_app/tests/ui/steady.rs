@@ -303,7 +303,10 @@ fn hovering_filled_and_mirror_moves_nothing() {
 #[test]
 fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
-    for size in both_sizes() {
+    // A handle sits in the margin above and beside the image, which shows only while the canvas
+    // has room for it: the narrowest window, taller than the smallest one, whose canvas the
+    // four rows of the options line leave too low for any margin.
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], 700.0)] {
         let mut window = window_at(size);
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
@@ -1776,5 +1779,165 @@ fn picking_the_first_glyph_moves_no_tab() {
         );
         assert_eq!(tabs(&window), before_pick, "no tab moved");
         assert_eq!(before.len(), before_pick.len());
+    }
+}
+
+/// The usual window, the smallest one and a large one.
+fn three_sizes() -> [eframe::egui::Vec2; 3] {
+    [
+        USUAL_SIZE,
+        vec2(MIN_WINDOW[0], MIN_WINDOW[1]),
+        vec2(1920.0, 1080.0),
+    ]
+}
+
+#[test]
+fn choosing_the_tool_the_brush_group_follows_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        // Pencil, Line (greyed group), Eraser, Picker (greyed), Pencil again, and the right
+        // button taking the eraser while the left is a Line.
+        for tool in [Action::Line, Action::Eraser, Action::Picker, Action::Pencil] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(tool);
+                window.run();
+            });
+            assert_still(&found);
+        }
+        window.state_mut().perform(Action::Line);
+        window.run();
+        for right in [Tool::Picker, Tool::Eraser] {
+            let found = change_moves(&mut window, |window| {
+                assert!(window.state_mut().editor.session.set_right_tool(right));
+                window.run();
+            });
+            // The badge marks the right-click tool: it goes with it, on purpose.
+            let found: Vec<_> = found
+                .into_iter()
+                .filter(|found| !found.contains("\"Right-click tool\""))
+                .collect();
+            assert_still(&found);
+        }
+    }
+}
+
+#[test]
+fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        let widgets = [
+            ToolText::BrushRound,
+            ToolText::BrushVertical,
+            ToolText::BrushSmaller,
+            ToolText::BrushSizeField,
+            ToolText::BrushLarger,
+        ];
+        for greyed in [false, true] {
+            if greyed {
+                window.state_mut().perform(Action::Line);
+                assert!(
+                    window
+                        .state_mut()
+                        .editor
+                        .session
+                        .set_right_tool(Tool::Picker)
+                );
+                window.run();
+            }
+            for name in &widgets {
+                let center = window.get_by_label(&name.show()).rect().center();
+                let found = change_moves(&mut window, |window| {
+                    send(window, [Event::PointerMoved(center)]);
+                });
+                assert_still(&found);
+            }
+        }
+    }
+}
+
+#[test]
+fn choosing_a_shape_and_typing_a_size_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        for name in [
+            ToolText::BrushSquare,
+            ToolText::BrushHorizontal,
+            ToolText::BrushVertical,
+            ToolText::BrushRound,
+        ] {
+            let found = change_moves(&mut window, |window| {
+                window.get_by_label(&name.show()).click();
+                window.run();
+            });
+            assert_still(&found);
+        }
+        let field = ToolText::BrushSizeField.show();
+        window
+            .get_by_role_and_label(Role::SpinButton, &field)
+            .focus();
+        window.run();
+        let found = change_moves(&mut window, |window| {
+            window.event(Event::Text("20".into()));
+            window.run();
+            window.key_press(Key::Enter);
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(
+            window
+                .state()
+                .editor
+                .session
+                .tip(Tool::Pencil)
+                .unwrap()
+                .size,
+            20,
+            "the number was taken"
+        );
+    }
+}
+
+#[test]
+fn stepping_the_brush_size_to_both_ends_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        let found = change_moves(&mut window, |window| {
+            let at = window
+                .get_by_label(&ToolText::BrushLarger.show())
+                .rect()
+                .center();
+            window.event(Event::PointerMoved(at));
+            window.event(button(at, PointerButton::Primary, true));
+            for _ in 0..180 {
+                window.step();
+            }
+            window.event(button(at, PointerButton::Primary, false));
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(
+            window
+                .state()
+                .editor
+                .session
+                .tip(Tool::Pencil)
+                .unwrap()
+                .size,
+            20
+        );
+        let found = change_moves(&mut window, |window| {
+            let at = window
+                .get_by_label(&ToolText::BrushSmaller.show())
+                .rect()
+                .center();
+            window.event(Event::PointerMoved(at));
+            window.event(button(at, PointerButton::Primary, true));
+            for _ in 0..240 {
+                window.step();
+            }
+            window.event(button(at, PointerButton::Primary, false));
+            window.run();
+        });
+        assert_still(&found);
     }
 }

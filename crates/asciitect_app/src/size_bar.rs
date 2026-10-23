@@ -5,13 +5,12 @@
 use std::time::Duration;
 
 use asciitect_core::{Align, Anchor, CellGeometry, MAX_CANVAS, MAX_CELL_SIZE, StateId};
-use eframe::egui::{
-    self, Key, Response, Sense, Stroke, TextEdit, TextStyle, Ui, WidgetInfo, WidgetType, vec2,
-};
+use eframe::egui::{self, Ui, vec2};
 
 use crate::editor::{Editor, ResizePreview};
 use crate::resize::{self, ResizePanel};
-use crate::theme;
+use crate::stepper;
+pub use crate::stepper::steps_after;
 use crate::widgets;
 use asciitect_text::{Phrase, ToolText};
 
@@ -21,12 +20,6 @@ const KEPT: Anchor = Anchor {
     h: Align::Start,
     v: Align::Start,
 };
-
-/// How long a step button must be held before it repeats, in seconds.
-const FIRST_REPEAT: f64 = 0.4;
-
-/// Then how long between two repeats, in seconds: ten a second.
-const REPEAT_EVERY: f64 = 0.1;
 
 /// Size of a step button, in points: two of them stand over one another beside a number.
 const STEP_SIZE: egui::Vec2 = vec2(16.0, 13.0);
@@ -148,17 +141,6 @@ impl Room {
     }
 }
 
-/// How many times a step button has acted once it has been held `held` seconds: once at the
-/// press, then once after 400 ms, then ten more a second.
-pub fn steps_after(held: f64) -> u32 {
-    let ms = (held * 1000.0).round() as i64 - (FIRST_REPEAT * 1000.0) as i64;
-    if ms < 0 {
-        1
-    } else {
-        2 + (ms / (REPEAT_EVERY * 1000.0) as i64) as u32
-    }
-}
-
 /// A step button held down: the size it asks for is shown as a preview and applied, as one
 /// undo step, when it is let go.
 #[derive(Clone, Copy, Debug)]
@@ -201,108 +183,27 @@ impl SizeBar {
 /// One step button, drawn as a plus or a minus. Returns whether it is pressed right now, and
 /// whether it was clicked. A button that cannot act is greyed and says why.
 fn step_button(ui: &mut Ui, step: Step, why_not: Option<ToolText>, held: bool) -> (bool, bool) {
-    let enabled = why_not.is_none();
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(STEP_SIZE, sense);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, step.name().show()));
-    // One rule, whatever the time: pressed from the press until the button is let go or the
-    // pointer leaves it. (egui stops telling that a press is down on a widget after a long
-    // press, so the state is read off the pointer.) A focused button is pressed likewise from
-    // the key going down until it goes up: a key that repeats is no new press.
-    let (pointer_started, pointer_down, key_started, key_down) = ui.input(|i| {
-        let keys = [Key::Enter, Key::Space];
-        (
-            i.pointer.primary_pressed(),
-            i.pointer.primary_down(),
-            i.events.iter().any(|event| {
-                matches!(event, egui::Event::Key { key, pressed: true, repeat: false, .. } if keys.contains(key))
-            }),
-            keys.iter().any(|key| i.key_down(*key)),
-        )
-    });
-    let by_pointer = response.contains_pointer() && pointer_down && (held || pointer_started);
-    let by_key = response.has_focus() && key_down && (held || key_started);
-    let pressed = enabled && (by_pointer || by_key);
-    if ui.is_rect_visible(rect) {
-        let lit = enabled && (response.hovered() || pressed);
-        let painter = ui.painter();
-        painter.rect_filled(rect, 3.0, if lit { theme::CARD2 } else { theme::CARD });
-        let color = if !enabled {
-            theme::DIM.linear_multiply(0.4)
-        } else if lit {
-            theme::BLUE
-        } else {
-            theme::TEXT
-        };
-        let stroke = Stroke::new(1.5, color);
-        let center = rect.center();
-        painter.line_segment([center - vec2(3.5, 0.0), center + vec2(3.5, 0.0)], stroke);
-        if step.grow {
-            painter.line_segment([center - vec2(0.0, 3.5), center + vec2(0.0, 3.5)], stroke);
-        }
-    }
-    let tip = match why_not {
-        Some(reason) => reason.to_string(),
-        None => format!("{} · {}", step.name().show(), ToolText::HoldToRepeat.show()),
-    };
-    let response = response.on_hover_text(tip);
-    // A click that is not the end of a press this button saw begin: a quick tap, or the keyboard.
-    let tapped = enabled && response.clicked() && (pointer_started || key_started);
-    (pressed, tapped)
+    stepper::step_button(
+        ui,
+        STEP_SIZE,
+        &step.name().show(),
+        step.grow,
+        why_not.map(|reason| reason.to_string()),
+        held,
+    )
 }
 
 /// The field of a number, `shown` when it is not being typed. Returns the size asked for once
 /// Enter was pressed or the field was left; Escape gives the typing up.
 fn number_field(ui: &mut Ui, bar: &mut SizeBar, axis: Axis, shown: u32) -> Option<u32> {
-    // Room for the most digits a size has, whatever is typed in it.
-    let width = widgets::widest(ui, &["0".repeat(DIGITS)], TextStyle::Body).x + 2.0;
-    let slot = axis as usize;
-    let mut text = bar.typing[slot]
-        .clone()
-        .unwrap_or_else(|| shown.to_string());
-    let output = TextEdit::singleline(&mut text)
-        .desired_width(width)
-        .margin(vec2(2.0, 2.0))
-        .horizontal_align(egui::Align::Center)
-        .char_limit(DIGITS)
-        .show(ui);
-    let response: Response = output.response.response;
-    let name = axis.name();
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        // A number, as the drag values this bar replaces were.
-        node.set_role(egui::accesskit::Role::SpinButton);
-        node.set_label(name);
-    });
-    if response.gained_focus() {
-        // Typing replaces the number.
-        let all = egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(text.chars().count()),
-        );
-        if let Some(mut state) = TextEdit::load_state(ui.ctx(), response.id) {
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), response.id);
-        }
-        bar.typing[slot] = Some(text.clone());
-    }
-    if response.changed() {
-        text.retain(|c| c.is_ascii_digit());
-        bar.typing[slot] = Some(text);
-        return None;
-    }
-    if !response.lost_focus() {
-        return None;
-    }
-    let typed = bar.typing[slot].take();
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
-        return None;
-    }
-    let value: u32 = typed?.parse().ok()?;
-    (value >= 1).then_some(value.min(MAX_CANVAS))
+    stepper::number_field(
+        ui,
+        &mut bar.typing[axis as usize],
+        axis.name(),
+        DIGITS,
+        shown,
+        &(1..=MAX_CANVAS),
+    )
 }
 
 /// The size bar: step buttons and numbers, then the cell shape button and the size in pixels.
@@ -462,17 +363,6 @@ mod tests {
         frames: 3,
         budget: 6 * 100,
     };
-
-    #[test]
-    fn a_held_button_acts_at_the_press_then_after_400_ms_then_ten_a_second() {
-        assert_eq!(steps_after(0.0), 1);
-        assert_eq!(steps_after(0.399), 1);
-        assert_eq!(steps_after(0.4), 2);
-        assert_eq!(steps_after(0.499), 2);
-        assert_eq!(steps_after(0.5), 3);
-        assert_eq!(steps_after(1.4), 12);
-        assert_eq!(steps_after(2.4), 22);
-    }
 
     #[test]
     fn the_budget_bounds_each_side_by_the_other() {

@@ -61,10 +61,14 @@ pub enum Icon {
     Lock,
     Unlock,
     CellShape,
+    BrushRound,
+    BrushSquare,
+    BrushHorizontal,
+    BrushVertical,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 56] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -117,6 +121,10 @@ impl Icon {
         Self::Lock,
         Self::Unlock,
         Self::CellShape,
+        Self::BrushRound,
+        Self::BrushSquare,
+        Self::BrushHorizontal,
+        Self::BrushVertical,
     ];
 }
 
@@ -403,6 +411,30 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline.push(outline[0]);
             painter.add(egui::Shape::line(outline, stroke));
             painter.add(egui::Shape::convex_polygon(triangle(1.0), color, stroke));
+        }
+        Icon::BrushRound => {
+            painter.circle_filled(at(0.0, 0.0), 6.0, color);
+        }
+        Icon::BrushSquare => {
+            painter.rect_filled(
+                Rect::from_center_size(at(0.0, 0.0), vec2(11.0, 11.0)),
+                1.0,
+                color,
+            );
+        }
+        Icon::BrushHorizontal => {
+            painter.rect_filled(
+                Rect::from_center_size(at(0.0, 0.0), vec2(16.0, 5.0)),
+                1.0,
+                color,
+            );
+        }
+        Icon::BrushVertical => {
+            painter.rect_filled(
+                Rect::from_center_size(at(0.0, 0.0), vec2(5.0, 16.0)),
+                1.0,
+                color,
+            );
         }
         Icon::Filled => {
             // A filled rectangle with a filled ellipse overlapping its corner.

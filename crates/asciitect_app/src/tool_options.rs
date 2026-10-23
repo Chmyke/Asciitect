@@ -1,9 +1,10 @@
-//! The options of the painting tools, on a line of their own above the canvas: what the tools
-//! write, how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror
+//! The options of the painting tools, on a line of their own above the canvas: the brush of the
+//! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror
 //! axes of the drawing. All are always there, Fill and Filled greyed while their tools are on
-//! neither mouse button, so choosing a tool never moves anything.
+//! neither mouse button, and Brush while neither is the Pencil or the Eraser, so choosing a tool
+//! never moves anything.
 
-use asciitect_core::{Channel, Session, Tool};
+use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, Session, TipShape, Tool};
 use eframe::egui::{
     self, Align, Align2, CursorIcon, Layout, Response, Sense, Stroke, StrokeKind, TextStyle, Ui,
     Vec2, WidgetInfo, WidgetType, vec2,
@@ -11,26 +12,42 @@ use eframe::egui::{
 use std::borrow::Cow;
 
 use crate::icons::{self, Icon};
+use crate::stepper::{self, StepperState};
 use crate::{layout, theme, widgets};
 use asciitect_text::{Phrase, ToolText};
 
 /// Gap between two of the Writes toggles, in points.
 const TOGGLE_GAP: f32 = 3.0;
 
-/// The Writes toggles, the Fill choices, the Filled toggle and the Mirror toggles. Each group
+/// The Brush group, the Writes toggles, the Fill choices, the Filled toggle and the Mirror toggles. Each group
 /// keeps together: when two do not fit side by side the line breaks between them, with no
 /// separator at the end of a line or at the start of the next, as in the strip above (see
 /// `layout::group_breaks`).
-pub fn show(ui: &mut Ui, session: &mut Session) {
+pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut StepperState) {
     ui.horizontal_wrapped(|ui| {
         let gap = ui.spacing().item_spacing.x;
-        let [fill_new_line, filled_new_line, mirror_new_line] = layout::group_breaks(
+        let [
+            writes_new_line,
+            fill_new_line,
+            filled_new_line,
+            mirror_new_line,
+        ] = layout::group_breaks(
             ui.available_width(),
             gap,
-            writes_width(ui),
-            [fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH],
+            brush_width(ui),
+            [writes_width(ui), fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH],
         );
-        ui.horizontal(|ui| writes(ui, session));
+        ui.add_enabled_ui(session.tip_tool().is_some(), |ui| {
+            fixed_row(ui, vec2(brush_width(ui), toggle_height(ui)), |ui| {
+                brush_block(ui, session, brush)
+            });
+        })
+        .response
+        .on_disabled_hover_text(ToolText::TipBrushGreyed.show());
+        layout::begin_group(ui, writes_new_line);
+        fixed_row(ui, vec2(writes_width(ui), toggle_height(ui)), |ui| {
+            writes(ui, session)
+        });
         layout::begin_group(ui, fill_new_line);
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
         ui.add_enabled_ui(fills, |ui| {
@@ -72,6 +89,26 @@ const MIRROR_WIDTH: f32 = 2.0 * ICON_TOGGLE + TOGGLE_GAP;
 /// line fits the smallest window.
 const ICON_TOGGLE: f32 = 30.0;
 
+/// The most digits of a brush size: `MAX_SIZE` has two.
+const BRUSH_DIGITS: usize = 2;
+
+/// How wide the Brush group is, in points: its label, its four shapes and its stepper.
+fn brush_width(ui: &Ui) -> f32 {
+    let gap = ui.spacing().item_spacing.x;
+    text_width(ui, &ToolText::Brush.show())
+        + gap
+        + 4.0 * ICON_TOGGLE
+        + 3.0 * TOGGLE_GAP
+        + gap
+        + stepper::width(ui, BRUSH_DIGITS)
+}
+
+/// How high the Brush and Writes groups are, in points: as the Writes toggles, which are the
+/// tallest widgets of the line, so that each group is centred on the same row.
+fn toggle_height(ui: &Ui) -> f32 {
+    widgets::button_size(ui, &writes_words()).y
+}
+
 /// How wide the Writes group is, in points: its label and its three toggles.
 fn writes_width(ui: &Ui) -> f32 {
     let toggle = widgets::button_size(ui, &writes_words()).x;
@@ -112,6 +149,54 @@ fn text_width(ui: &Ui, text: &str) -> f32 {
 fn choice_width(ui: &Ui, text: &str) -> f32 {
     let spacing = ui.spacing();
     spacing.icon_width + spacing.icon_spacing + text_width(ui, text)
+}
+
+/// The label `Brush`, the four shapes of a tip and its size: the tip of the tool the group is
+/// about (`Session::tip_tool`). With neither mouse button on the Pencil or the Eraser the group
+/// is greyed and shows the pencil's tip.
+fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
+    let tool = session.tip_tool().unwrap_or(Tool::Pencil);
+    let Some(tip) = session.tip(tool) else {
+        return;
+    };
+    let gap = ui.spacing().item_spacing.x;
+    ui.weak(ToolText::Brush.show());
+    ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
+    let size = Vec2::splat(ICON_TOGGLE);
+    for (shape, icon, name) in [
+        (TipShape::Round, Icon::BrushRound, ToolText::BrushRound),
+        (TipShape::Square, Icon::BrushSquare, ToolText::BrushSquare),
+        (
+            TipShape::Horizontal,
+            Icon::BrushHorizontal,
+            ToolText::BrushHorizontal,
+        ),
+        (
+            TipShape::Vertical,
+            Icon::BrushVertical,
+            ToolText::BrushVertical,
+        ),
+    ] {
+        let name = name.show();
+        let on = tip.shape == shape;
+        if icon_toggle(ui, icon, &name, &name, on, size).clicked() {
+            session.set_tip(tool, BrushTip::new(shape, tip.size));
+        }
+    }
+    // The stepper follows at the usual gap, the toggles at the closer one.
+    ui.add_space(gap - TOGGLE_GAP);
+    let names = stepper::Names {
+        smaller: ToolText::BrushSmaller.to_string(),
+        larger: ToolText::BrushLarger.to_string(),
+        field: ToolText::BrushSizeField.to_string(),
+        smallest: ToolText::BrushSmallest.to_string(),
+        largest: ToolText::BrushLargest.to_string(),
+    };
+    let range = u32::from(MIN_SIZE)..=u32::from(MAX_SIZE);
+    if let Some(asked) = stepper::show(ui, state, u32::from(tip.size), &range, BRUSH_DIGITS, &names)
+    {
+        session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
+    }
 }
 
 /// The label `Writes` and its three toggles: the channels the painting tools write.
@@ -307,19 +392,26 @@ mod tests {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(1000.0, 100.0))
             .build_ui_state(
-                |ui, (session, widths): &mut (Session, [f32; 4])| {
-                    *widths = [writes_width(ui), fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH];
-                    show(ui, session);
+                |ui, (session, brush, widths): &mut (Session, StepperState, [f32; 5])| {
+                    *widths = [
+                        brush_width(ui),
+                        writes_width(ui),
+                        fill_width(ui),
+                        FILLED_WIDTH,
+                        MIRROR_WIDTH,
+                    ];
+                    show(ui, session, brush);
                 },
-                (session, [0.0; 4]),
+                (session, StepperState::default(), [0.0; 5]),
             );
         // The program's own look: sizes depend on it.
         theme::apply(&harness.ctx);
         harness.run();
-        let [writes, fill, filled, mirror] = harness.state().1;
+        let [brush, writes, fill, filled, mirror] = harness.state().2;
         let label = |name: &str| harness.get_by_role_and_label(Role::Label, name).rect();
         let named = |name: &str| harness.get_by_label(name).rect();
         let taken = [
+            label(&ToolText::Brush.show()).left()..named(&ToolText::BrushLarger.show()).right(),
             label(&ToolText::Writes.show()).left()
                 ..named(&ToolText::WritesBackground.show()).right(),
             label(&ToolText::Fill.show()).left()..named(&ToolText::FillAllFrames.show()).right(),
@@ -327,7 +419,7 @@ mod tests {
             named(&ToolText::MirrorLeftRight.show()).left()
                 ..named(&ToolText::MirrorTopBottom.show()).right(),
         ];
-        for (worked_out, taken) in [writes, fill, filled, mirror].into_iter().zip(taken) {
+        for (worked_out, taken) in [brush, writes, fill, filled, mirror].into_iter().zip(taken) {
             let actual = taken.end - taken.start;
             assert!(
                 (worked_out - actual).abs() < 0.01,

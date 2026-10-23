@@ -62,6 +62,7 @@ pub struct Panels {
     pub glyph_tabs: glyphs::GlyphTabs,
     pub glyph_window: GlyphWindow,
     pub resize: ResizePanel,
+    pub brush: crate::stepper::StepperState,
     pub reference: crate::reference_panel::ReferencePanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
@@ -275,7 +276,7 @@ pub fn show(
                 ui.set_width(ui.available_width());
                 let playing = panels.animation.playback.is_playing();
                 asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
-                crate::tool_options::show(ui, &mut editor.session);
+                crate::tool_options::show(ui, &mut editor.session, &mut panels.brush);
             });
         panels.surface.onion = (panels.animation.onion && !panels.animation.playback.is_playing())
             .then_some(panels.animation.onion_span);

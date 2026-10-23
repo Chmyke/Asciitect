@@ -7,6 +7,7 @@ mod common;
 mod acceptance;
 mod animation;
 mod atelier;
+mod brush_tip;
 mod canvas;
 mod colors;
 mod commands;
