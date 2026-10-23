@@ -54,7 +54,7 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         T::SwatchTip { hex } => format!("#{hex} · click: paint the active color · right-click: background · double-click: edit").into(),
         T::SaturationAndValue => "Saturation and value".into(),
         T::Hue => "Hue".into(),
-        T::BrushShape { name } => format!("Brush shape: {name}").into(),
+        T::BrushShape { name, size } => format!("Brush: {name}, size {size}").into(),
         T::BrushRound => "Round".into(),
         T::BrushSquare => "Square".into(),
         T::BrushHorizontal => "Horizontal line".into(),

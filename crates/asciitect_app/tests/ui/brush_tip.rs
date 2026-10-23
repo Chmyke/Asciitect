@@ -1,5 +1,6 @@
-//! The Brush group of the tool options: the shape and the size of the pencil tip and of the
-//! eraser tip, on the buttons the group follows, and the footprint the hover shows.
+//! The Brush group of the tool options: one button that shows the shape and the size of the
+//! pencil tip and of the eraser tip, the menu it opens (the four shapes and the stepper of the
+//! size), the wheel over it, and the footprint the hover shows.
 
 use crate::common::*;
 use asciitect_app::shortcuts::Action;
@@ -7,7 +8,9 @@ use asciitect_app::stepper::steps_after;
 use asciitect_core::{BrushTip, TipShape, Tool};
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Color32, Event, Key, PointerButton, Rect, Shape};
+use eframe::egui::{
+    Color32, Event, Key, MouseWheelUnit, PointerButton, Rect, Shape, TouchPhase, Vec2, pos2, vec2,
+};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 fn text(key: impl std::borrow::Borrow<ToolText>) -> String {
@@ -18,26 +21,45 @@ fn tip(window: &Window, tool: Tool) -> BrushTip {
     window.state().editor.session.tip(tool).unwrap()
 }
 
-/// The name of the shape button while the tip has `shape`.
-fn shape_button(shape: ToolText) -> String {
-    text(ToolText::BrushShape { name: text(shape) })
+/// The name of the Brush button while the tip has `shape` and `size`.
+fn shape_button(shape: ToolText, size: u8) -> String {
+    text(ToolText::BrushShape {
+        name: text(shape),
+        size,
+    })
 }
 
-/// Whether the shape button says the tip has `shape`.
-fn shows_shape(window: &Window, shape: ToolText) -> bool {
-    window.query_by_label(&shape_button(shape)).is_some()
+/// Whether the Brush button says the tip has `shape` and `size`.
+fn shows(window: &Window, shape: ToolText, size: u8) -> bool {
+    window.query_by_label(&shape_button(shape, size)).is_some()
 }
 
-/// Opens the shape menu from the button that shows `current` and picks `shape` in it.
-fn choose_shape(window: &mut Window, current: ToolText, shape: ToolText) {
-    window.get_by_label(&shape_button(current)).click();
-    window.run();
+/// Whether the shape menu is open: its Vertical row is there.
+fn menu_is_open(window: &Window) -> bool {
+    window
+        .query_by_role_and_label(Role::Button, &text(ToolText::BrushVertical))
+        .is_some()
+}
+
+/// Opens the shape menu if it is closed.
+fn open_menu(window: &mut Window) {
+    if !menu_is_open(window) {
+        brush_button(window).click();
+        window.run();
+    }
+    assert!(menu_is_open(window), "the menu opens");
+}
+
+/// Picks `shape` in the menu, opening it first if need be.
+fn choose_shape(window: &mut Window, shape: ToolText) {
+    open_menu(window);
     window
         .get_by_role_and_label(Role::Button, &text(shape))
         .click();
     window.run();
 }
 
+/// The size field of the open menu.
 fn size_field(window: &Window) -> String {
     window
         .get_by_role_and_label(Role::SpinButton, &text(ToolText::BrushSizeField))
@@ -74,8 +96,9 @@ fn tooltip_shows(window: &mut Window, at: eframe::egui::Pos2, words: ToolText) -
     })
 }
 
-/// Types `typed` in the size field, then presses `end`.
+/// Types `typed` in the size field of the menu, then presses `end`.
 fn type_size(window: &mut Window, typed: &str, end: Key) {
+    open_menu(window);
     window
         .get_by_role_and_label(Role::SpinButton, &text(ToolText::BrushSizeField))
         .focus();
@@ -86,51 +109,51 @@ fn type_size(window: &mut Window, typed: &str, end: Key) {
     window.run();
 }
 
-#[test]
-fn the_group_has_its_shape_button_and_its_stepper() {
-    let window = window();
-    assert!(shows_shape(&window, ToolText::BrushRound));
-    window.get_by_role_and_label(Role::Button, &text(ToolText::BrushSmaller));
-    window.get_by_role_and_label(Role::Button, &text(ToolText::BrushLarger));
-    assert_eq!(size_field(&window), "1");
-    // The four shapes are in the menu only.
-    assert!(
-        window
-            .query_by_label(&text(ToolText::BrushSquare))
-            .is_none()
-    );
+/// A wheel event of `lines` notches (up is positive).
+fn wheel(lines: f32) -> Event {
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, lines),
+        phase: TouchPhase::Move,
+        modifiers: Default::default(),
+    }
 }
 
 #[test]
-fn the_menu_lists_the_four_shapes_and_closes_on_a_choice_escape_or_a_click_outside() {
+fn the_group_is_one_button_that_shows_the_shape_and_the_size() {
+    let window = window();
+    assert!(shows(&window, ToolText::BrushRound, 1));
+    // The shapes and the stepper are in the menu only.
+    for hidden in [
+        ToolText::BrushSquare,
+        ToolText::BrushSmaller,
+        ToolText::BrushLarger,
+    ] {
+        assert!(window.query_by_label(&text(hidden)).is_none());
+    }
+    assert!(!menu_is_open(&window));
+}
+
+#[test]
+fn the_menu_lists_the_four_shapes_and_the_stepper_and_closes_on_escape_or_a_click_outside() {
     let mut window = window();
-    let menu_open = |window: &Window| {
-        window
-            .query_by_label(&text(ToolText::BrushVertical))
-            .is_some()
-    };
-    window
-        .get_by_label(&shape_button(ToolText::BrushRound))
-        .click();
-    window.run();
+    open_menu(&mut window);
     for key in [
         ToolText::BrushRound,
         ToolText::BrushSquare,
         ToolText::BrushHorizontal,
         ToolText::BrushVertical,
+        ToolText::BrushSmaller,
+        ToolText::BrushLarger,
     ] {
         window.get_by_role_and_label(Role::Button, &text(&key));
     }
+    assert_eq!(size_field(&window), "1");
     window.key_press(Key::Escape);
     window.run();
-    assert!(!menu_open(&window), "Escape closes the menu");
-    assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Round);
+    assert!(!menu_is_open(&window), "Escape closes the menu");
 
-    window
-        .get_by_label(&shape_button(ToolText::BrushRound))
-        .click();
-    window.run();
-    assert!(menu_open(&window));
+    open_menu(&mut window);
     let outside = cell_center(&window, 8, 4);
     send(
         &mut window,
@@ -140,30 +163,47 @@ fn the_menu_lists_the_four_shapes_and_closes_on_a_choice_escape_or_a_click_outsi
             button(outside, PointerButton::Primary, false),
         ],
     );
-    assert!(!menu_open(&window), "a click outside closes the menu");
-    assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Round);
+    assert!(!menu_is_open(&window), "a click outside closes the menu");
 
-    choose_shape(&mut window, ToolText::BrushRound, ToolText::BrushVertical);
-    assert!(!menu_open(&window), "a choice closes the menu");
+    // A click on the button itself closes it too.
+    open_menu(&mut window);
+    brush_button(&window).click();
+    window.run();
+    assert!(!menu_is_open(&window), "the button toggles the menu");
+}
+
+#[test]
+fn a_choice_keeps_the_menu_open_so_the_size_can_be_set_too() {
+    let mut window = window();
+    choose_shape(&mut window, ToolText::BrushVertical);
+    assert!(menu_is_open(&window), "a choice leaves the menu open");
     assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Vertical);
-    assert!(shows_shape(&window, ToolText::BrushVertical));
+    assert!(shows(&window, ToolText::BrushVertical, 1));
+    window
+        .get_by_role_and_label(Role::Button, &text(ToolText::BrushLarger))
+        .click();
+    window.run();
+    assert_eq!(
+        tip(&window, Tool::Pencil),
+        BrushTip::new(TipShape::Vertical, 2)
+    );
+    assert!(shows(&window, ToolText::BrushVertical, 2));
 }
 
 #[test]
 fn choosing_a_shape_sets_the_pencil_and_the_eraser_keeps_its_own() {
     let mut window = window();
-    choose_shape(&mut window, ToolText::BrushRound, ToolText::BrushSquare);
+    choose_shape(&mut window, ToolText::BrushSquare);
     assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Square);
     assert_eq!(tip(&window, Tool::Eraser).shape, TipShape::Round);
-    assert!(shows_shape(&window, ToolText::BrushSquare));
+    assert!(shows(&window, ToolText::BrushSquare, 1));
 
     // The eraser shows its own tip, which is the one the group then sets.
     set_tip(&mut window, Tool::Pencil, TipShape::Square, 5);
     window.state_mut().perform(Action::Eraser);
     window.run();
-    assert!(shows_shape(&window, ToolText::BrushRound));
-    assert_eq!(size_field(&window), "1");
-    choose_shape(&mut window, ToolText::BrushRound, ToolText::BrushVertical);
+    assert!(shows(&window, ToolText::BrushRound, 1));
+    choose_shape(&mut window, ToolText::BrushVertical);
     assert_eq!(tip(&window, Tool::Eraser).shape, TipShape::Vertical);
     assert_eq!(
         tip(&window, Tool::Pencil),
@@ -171,8 +211,7 @@ fn choosing_a_shape_sets_the_pencil_and_the_eraser_keeps_its_own() {
     );
     window.state_mut().perform(Action::Pencil);
     window.run();
-    assert_eq!(size_field(&window), "5");
-    assert!(shows_shape(&window, ToolText::BrushSquare));
+    assert!(shows(&window, ToolText::BrushSquare, 5));
 }
 
 #[test]
@@ -190,20 +229,15 @@ fn the_group_follows_the_eraser_on_the_right_button_when_the_left_is_not_a_tip_t
     window.run();
     assert!(!is_greyed(
         &window,
-        &shape_button(ToolText::BrushHorizontal)
+        &shape_button(ToolText::BrushHorizontal, 3)
     ));
-    assert_eq!(size_field(&window), "3");
-    choose_shape(
-        &mut window,
-        ToolText::BrushHorizontal,
-        ToolText::BrushSquare,
-    );
+    choose_shape(&mut window, ToolText::BrushSquare);
     assert_eq!(tip(&window, Tool::Eraser).shape, TipShape::Square);
     assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Round);
 }
 
 #[test]
-fn with_no_tip_tool_on_a_button_the_group_is_greyed_and_says_why() {
+fn with_no_tip_tool_on_a_button_the_group_is_greyed_says_why_and_ignores_click_and_wheel() {
     let mut window = window();
     set_tip(&mut window, Tool::Pencil, TipShape::Square, 4);
     window.state_mut().perform(Action::Line);
@@ -215,28 +249,23 @@ fn with_no_tip_tool_on_a_button_the_group_is_greyed_and_says_why() {
             .set_right_tool(Tool::Picker)
     );
     window.run();
-    for name in [
-        shape_button(ToolText::BrushSquare),
-        text(ToolText::BrushSmaller),
-        text(ToolText::BrushLarger),
-        text(ToolText::BrushSizeField),
-    ] {
-        assert!(is_greyed(&window, &name), "{name}");
-    }
     // The pencil tip stays shown.
-    assert_eq!(size_field(&window), "4");
-    // Clicking the greyed button opens nothing.
-    window
-        .get_by_label(&shape_button(ToolText::BrushSquare))
-        .click();
+    let name = shape_button(ToolText::BrushSquare, 4);
+    assert!(is_greyed(&window, &name));
+    window.get_by_label(&name).click();
     window.run();
-    assert!(window.query_by_label(&text(ToolText::BrushRound)).is_none());
-    assert_eq!(tip(&window, Tool::Pencil).shape, TipShape::Square);
-    // In the gap between the button and the stepper, which belongs to the group alone.
-    let button = window
-        .get_by_label(&shape_button(ToolText::BrushSquare))
-        .rect();
-    let at = eframe::egui::pos2(button.right() + 1.5, button.center().y);
+    assert!(
+        !menu_is_open(&window),
+        "clicking the greyed button opens nothing"
+    );
+    let at = window.get_by_label(&name).rect().center();
+    send(&mut window, [Event::PointerMoved(at), wheel(1.0)]);
+    window.run();
+    assert_eq!(
+        tip(&window, Tool::Pencil),
+        BrushTip::new(TipShape::Square, 4),
+        "the wheel does nothing"
+    );
     assert!(
         tooltip_shows(&mut window, at, ToolText::TipBrushGreyed),
         "the greyed group says why"
@@ -246,6 +275,7 @@ fn with_no_tip_tool_on_a_button_the_group_is_greyed_and_says_why() {
 #[test]
 fn the_buttons_grey_at_the_ends_of_the_range_and_say_why() {
     let mut window = window();
+    open_menu(&mut window);
     assert!(is_greyed(&window, &text(ToolText::BrushSmaller)));
     assert!(!is_greyed(&window, &text(ToolText::BrushLarger)));
     let at = window
@@ -266,6 +296,7 @@ fn the_buttons_grey_at_the_ends_of_the_range_and_say_why() {
 #[test]
 fn a_tap_steps_once_and_a_held_button_repeats_after_400_ms_then_ten_a_second() {
     let mut window = window();
+    open_menu(&mut window);
     live_button(&window, &text(ToolText::BrushLarger)).click();
     window.run();
     assert_eq!(tip(&window, Tool::Pencil).size, 2);
@@ -321,6 +352,7 @@ fn a_tap_steps_once_and_a_held_button_repeats_after_400_ms_then_ten_a_second() {
 fn a_held_button_stops_at_the_limit() {
     let mut window = window();
     set_tip(&mut window, Tool::Pencil, TipShape::Round, 18);
+    open_menu(&mut window);
     let at = window
         .get_by_label(&text(ToolText::BrushLarger))
         .rect()
@@ -347,9 +379,8 @@ fn a_typed_size_is_taken_at_enter_kept_within_the_range_and_given_up_at_escape()
     assert_eq!(size_field(&window), "20");
     type_size(&mut window, "5", Key::Escape);
     assert_eq!(tip(&window, Tool::Pencil).size, 20);
-    assert_eq!(
-        size_field(&window),
-        "20",
+    assert!(
+        shows(&window, ToolText::BrushRound, 20),
         "Escape gives the old number back"
     );
     type_size(&mut window, "0", Key::Enter);
@@ -359,6 +390,75 @@ fn a_typed_size_is_taken_at_enter_kept_within_the_range_and_given_up_at_escape()
         tip(&window, Tool::Eraser),
         BrushTip::new(TipShape::Round, 1)
     );
+}
+
+#[test]
+fn the_wheel_over_the_closed_button_steps_the_size_by_one_a_notch_within_the_range() {
+    let mut window = window();
+    let at = brush_button(&window).rect().center();
+    send(&mut window, [Event::PointerMoved(at)]);
+    let size = |window: &Window| tip(window, Tool::Pencil).size;
+    send(&mut window, [wheel(1.0)]);
+    assert_eq!(size(&window), 2, "wheel up adds one");
+    send(&mut window, [wheel(1.0), wheel(1.0)]);
+    assert_eq!(size(&window), 4, "a step a notch");
+    send(&mut window, [wheel(-1.0)]);
+    assert_eq!(size(&window), 3, "wheel down takes one");
+    send(&mut window, [wheel(-30.0)]);
+    assert_eq!(size(&window), 1, "kept at the smallest size");
+    send(&mut window, [wheel(40.0)]);
+    assert_eq!(size(&window), 20, "kept at the largest size");
+    assert!(shows(&window, ToolText::BrushRound, 20));
+    // The pointer elsewhere: the wheel is not for the button.
+    send(
+        &mut window,
+        [Event::PointerMoved(pos2(2.0, 2.0)), wheel(-1.0)],
+    );
+    assert_eq!(size(&window), 20);
+    // The eraser has its own tip.
+    window.state_mut().perform(Action::Eraser);
+    window.run();
+    let at = brush_button(&window).rect().center();
+    send(&mut window, [Event::PointerMoved(at), wheel(1.0)]);
+    assert_eq!(tip(&window, Tool::Eraser).size, 2);
+    assert_eq!(size(&window), 20);
+}
+
+#[test]
+fn the_wheel_over_the_button_scrolls_nothing_else() {
+    let mut window = window();
+    let at = brush_button(&window).rect().center();
+    send(&mut window, [Event::PointerMoved(at), wheel(1.0)]);
+    assert_eq!(
+        window.ctx.input(|i| i.smooth_scroll_delta),
+        Vec2::ZERO,
+        "the wheel was taken"
+    );
+}
+
+#[test]
+fn the_wheel_does_nothing_while_the_menu_is_open() {
+    let mut window = window();
+    open_menu(&mut window);
+    let at = brush_button(&window).rect().center();
+    send(&mut window, [Event::PointerMoved(at), wheel(1.0)]);
+    assert_eq!(tip(&window, Tool::Pencil).size, 1);
+}
+
+#[test]
+fn the_button_keeps_its_width_from_size_1_to_20() {
+    let mut window = window();
+    let width = |window: &Window| brush_button(window).rect().width();
+    let first = width(&window);
+    assert!(first <= 55.0, "{first}");
+    for size in 1..=20 {
+        set_tip(&mut window, Tool::Pencil, TipShape::Round, size);
+        assert!((width(&window) - first).abs() < 0.01, "size {size}");
+    }
+    for shape in TipShape::ALL {
+        set_tip(&mut window, Tool::Pencil, shape, 20);
+        assert!((width(&window) - first).abs() < 0.01, "{shape:?}");
+    }
 }
 
 /// The cell-sized rectangles the last frame filled on the drawing.

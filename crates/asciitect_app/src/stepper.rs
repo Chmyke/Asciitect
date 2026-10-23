@@ -159,6 +159,8 @@ pub fn number_field(
 pub struct StepperState {
     typing: Option<String>,
     hold: Option<Hold>,
+    /// The wheel travel not yet worth a step (see `canvas::wheel_steps`).
+    wheel_rest: f32,
 }
 
 /// A button held down: where the number was at the press, and when that was.
@@ -182,6 +184,27 @@ impl StepperState {
     pub fn is_held(&self) -> bool {
         self.hold.is_some()
     }
+}
+
+/// The number `value` after the wheel turned over `hovered` this frame, within `range`: one
+/// step a notch, up for wheel up. The wheel is taken, so nothing else scrolls with it. Returns
+/// the number when it changed.
+pub fn wheel(
+    ui: &Ui,
+    state: &mut StepperState,
+    hovered: bool,
+    value: u32,
+    range: &RangeInclusive<u32>,
+) -> Option<u32> {
+    if !hovered {
+        state.wheel_rest = 0.0;
+        return None;
+    }
+    let steps = ui.input(|i| crate::canvas::wheel_steps(&i.events, &mut state.wheel_rest));
+    ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+    let target =
+        (i64::from(value) + steps).clamp(i64::from(*range.start()), i64::from(*range.end())) as u32;
+    (target != value).then_some(target)
 }
 
 /// What a stepper says: the names of its parts and its reasons for refusing.

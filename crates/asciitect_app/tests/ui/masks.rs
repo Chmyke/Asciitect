@@ -132,14 +132,7 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
         }
         // The first widget of each group, in the order of the line.
         let groups = [
-            window
-                .get_by_label(
-                    &ToolText::BrushShape {
-                        name: ToolText::BrushRound.show().into_owned(),
-                    }
-                    .show(),
-                )
-                .rect(),
+            brush_button(&window).rect(),
             group_label(&window, &ToolText::Writes.show()),
             group_label(&window, &ToolText::Fill.show()),
             window.get_by_label(&ToolText::Filled.show()).rect(),
@@ -179,23 +172,12 @@ fn writes_and_fill_hold_above_the_canvas_at_every_window_width() {
 
 /// How many separators were drawn between the top of the tool options and the canvas.
 fn separators_over_the_canvas(window: &Window) -> usize {
-    let top = window
-        .get_by_label(
-            &ToolText::BrushShape {
-                name: ToolText::BrushRound.show().into_owned(),
-            }
-            .show(),
-        )
-        .rect()
-        .top();
-    let plus = window.get_by_label(&ToolText::BrushLarger.show()).rect();
+    let top = brush_button(window).rect().top();
     let canvas = window.get_by_label("Canvas").rect().top();
     vertical_lines(window)
         .into_iter()
         // A separator is as high as its row, a little more than the toggle at the top of it.
         .filter(|&(_, from, to)| from >= top - 4.0 && to <= canvas + 1.0)
-        // Not the upright stroke of the plus of the brush size.
-        .filter(|&(x, _, _)| !plus.x_range().contains(x))
         .count()
 }
 

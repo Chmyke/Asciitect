@@ -89,16 +89,19 @@ const MIRROR_WIDTH: f32 = 2.0 * ICON_TOGGLE + TOGGLE_GAP;
 /// line fits the smallest window.
 const ICON_TOGGLE: f32 = 30.0;
 
-/// The size of the shape button of the Brush group, in points: narrower than the other icon
-/// toggles, so that the whole line takes one row at 1280 points.
-const BRUSH_BUTTON: Vec2 = vec2(26.0, ICON_TOGGLE);
-
 /// The most digits of a brush size: `MAX_SIZE` has two.
 const BRUSH_DIGITS: usize = 2;
 
-/// How wide the Brush group is, in points: the shape button and the stepper.
+/// The room the shape icon takes on the Brush button, in points.
+const BRUSH_ICON: f32 = 18.0;
+
+/// The margin of the Brush button, and the gap between its icon and its number, in points.
+const BRUSH_PAD: f32 = 3.0;
+
+/// How wide the Brush group is, in points: its one button, the icon and room for the most
+/// digits, so its width never follows the size.
 fn brush_width(ui: &Ui) -> f32 {
-    BRUSH_BUTTON.x + TOGGLE_GAP + stepper::width(ui, BRUSH_DIGITS)
+    3.0 * BRUSH_PAD + BRUSH_ICON + text_width(ui, &"0".repeat(BRUSH_DIGITS))
 }
 
 /// How high the Brush and Writes groups are, in points: as the Writes toggles, which are the
@@ -149,44 +152,86 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
     spacing.icon_width + spacing.icon_spacing + text_width(ui, text)
 }
 
-/// The shape button and the size of a tip: the tip of the tool the group is about
-/// (`Session::tip_tool`). With neither mouse button on the Pencil or the Eraser the group is
-/// greyed and shows the pencil's tip. The button shows the shape and opens a menu of the four.
+/// The Brush button, which shows the shape and the size of a tip, and the menu it opens: the
+/// four shapes and the stepper of the size. The tip is the one of the tool the group is about
+/// (`Session::tip_tool`); with neither mouse button on the Pencil or the Eraser the group is
+/// greyed and shows the pencil's tip. The wheel over the closed button changes the size.
 fn brush_block(ui: &mut Ui, session: &mut Session, state: &mut StepperState) {
     let tool = session.tip_tool().unwrap_or(Tool::Pencil);
     let Some(tip) = session.tip(tool) else {
         return;
     };
-    ui.spacing_mut().item_spacing.x = TOGGLE_GAP;
+    let range = u32::from(MIN_SIZE)..=u32::from(MAX_SIZE);
     let current = shape_look(tip.shape);
     let name = ToolText::BrushShape {
         name: current.1.show().into_owned(),
+        size: tip.size,
     }
     .show();
-    let button = icon_toggle(ui, current.0, &name, &name, false, BRUSH_BUTTON);
-    Popup::from_toggle_button_response(&button)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            for shape in TipShape::ALL {
-                let (icon, label) = shape_look(shape);
-                if shape_row(ui, icon, &label.show(), shape == tip.shape) {
-                    session.set_tip(tool, BrushTip::new(shape, tip.size));
-                    ui.close();
-                }
-            }
-        });
-    let names = stepper::Names {
-        smaller: ToolText::BrushSmaller.to_string(),
-        larger: ToolText::BrushLarger.to_string(),
-        field: ToolText::BrushSizeField.to_string(),
-        smallest: ToolText::BrushSmallest.to_string(),
-        largest: ToolText::BrushLargest.to_string(),
-    };
-    let range = u32::from(MIN_SIZE)..=u32::from(MAX_SIZE);
-    if let Some(asked) = stepper::show(ui, state, u32::from(tip.size), &range, BRUSH_DIGITS, &names)
-    {
+    let button = brush_button(ui, current.0, tip.size, &name);
+    let popup = Popup::from_toggle_button_response(&button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
+    if let Some(asked) = stepper::wheel(ui, state, wheel, u32::from(tip.size), &range) {
         session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
     }
+    popup.show(|ui| {
+        for shape in TipShape::ALL {
+            let (icon, label) = shape_look(shape);
+            if shape_row(ui, icon, &label.show(), shape == tip.shape) {
+                session.set_tip(tool, BrushTip::new(shape, tip.size));
+            }
+        }
+        let names = stepper::Names {
+            smaller: ToolText::BrushSmaller.to_string(),
+            larger: ToolText::BrushLarger.to_string(),
+            field: ToolText::BrushSizeField.to_string(),
+            smallest: ToolText::BrushSmallest.to_string(),
+            largest: ToolText::BrushLargest.to_string(),
+        };
+        let tip = session.tip(tool).unwrap_or(tip);
+        ui.horizontal(|ui| {
+            if let Some(asked) =
+                stepper::show(ui, state, u32::from(tip.size), &range, BRUSH_DIGITS, &names)
+            {
+                session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
+            }
+        });
+    });
+}
+
+/// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`
+/// is its accessible name and its tooltip.
+fn brush_button(ui: &mut Ui, icon: Icon, size: u8, name: &str) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(brush_width(ui), toggle_height(ui)), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
+    if ui.is_rect_visible(rect) {
+        let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+        let (fill, edge, ink) = if open {
+            (theme::CARD2, theme::BLUE, theme::TEXT)
+        } else {
+            (theme::CARD, theme::LINE, theme::DIM)
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, fill);
+        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+        let slot = egui::Rect::from_min_size(
+            rect.min + vec2(BRUSH_PAD, 0.0),
+            vec2(BRUSH_ICON, rect.height()),
+        );
+        icons::paint(painter, slot, icon, ink);
+        painter.text(
+            egui::pos2(slot.right() + BRUSH_PAD, rect.center().y),
+            Align2::LEFT_CENTER,
+            size.to_string(),
+            TextStyle::Body.resolve(ui.style()),
+            ink,
+        );
+    }
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(name)
 }
 
 /// The icon and the name of a tip shape.
@@ -440,13 +485,16 @@ mod tests {
         let label = |name: &str| harness.get_by_role_and_label(Role::Label, name).rect();
         let named = |name: &str| harness.get_by_label(name).rect();
         let taken = [
-            named(
-                &ToolText::BrushShape {
-                    name: ToolText::BrushRound.show().into_owned(),
-                }
-                .show(),
-            )
-            .left()..named(&ToolText::BrushLarger.show()).right(),
+            {
+                let button = named(
+                    &ToolText::BrushShape {
+                        name: ToolText::BrushRound.show().into_owned(),
+                        size: 1,
+                    }
+                    .show(),
+                );
+                button.left()..button.right()
+            },
             label(&ToolText::Writes.show()).left()
                 ..named(&ToolText::WritesBackground.show()).right(),
             label(&ToolText::Fill.show()).left()..named(&ToolText::FillAllFrames.show()).right(),

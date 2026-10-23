@@ -303,10 +303,7 @@ fn hovering_filled_and_mirror_moves_nothing() {
 #[test]
 fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
-    // A handle sits in the margin around the image, which shows only while the canvas has room
-    // for it: at 880 x 560 the three rows of the options line leave it 55 points, so the narrow
-    // window is taller here.
-    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], 700.0)] {
+    for size in both_sizes() {
         let mut window = window_at(size);
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
@@ -1821,18 +1818,16 @@ fn choosing_the_tool_the_brush_group_follows_moves_nothing() {
     }
 }
 
+/// Opens the Brush menu with its button.
+fn open_brush_menu(window: &mut Window) {
+    brush_button(window).click();
+    window.run();
+}
+
 #[test]
 fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        let widgets = [
-            ToolText::BrushShape {
-                name: ToolText::BrushRound.show().into_owned(),
-            },
-            ToolText::BrushSmaller,
-            ToolText::BrushSizeField,
-            ToolText::BrushLarger,
-        ];
         for greyed in [false, true] {
             if greyed {
                 window.state_mut().perform(Action::Line);
@@ -1845,44 +1840,72 @@ fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
                 );
                 window.run();
             }
-            for name in &widgets {
-                let center = window.get_by_label(&name.show()).rect().center();
-                let found = change_moves(&mut window, |window| {
-                    send(window, [Event::PointerMoved(center)]);
-                });
-                assert_still(&found);
-            }
+            let center = brush_button(&window).rect().center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+                window.run_steps(60);
+            });
+            assert_still(&found);
         }
     }
 }
 
 #[test]
-fn choosing_a_shape_and_typing_a_size_moves_nothing() {
+fn opening_hovering_and_closing_the_brush_menu_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        // Open the menu, then pick each shape in turn: nothing moves while the menu is open,
-        // nor when it closes.
-        let mut current = ToolText::BrushRound;
+        let found = change_moves(&mut window, open_brush_menu);
+        assert_still(&found);
+        // Hover each part of the open menu: the rows and the stepper.
+        for part in [
+            ToolText::BrushRound,
+            ToolText::BrushSquare,
+            ToolText::BrushHorizontal,
+            ToolText::BrushVertical,
+            ToolText::BrushSmaller,
+            ToolText::BrushSizeField,
+            ToolText::BrushLarger,
+        ] {
+            let center = window.get_by_label(&part.show()).rect().center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+            });
+            assert_still(&found);
+        }
+        // Escape, then again by a click outside.
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+        open_brush_menu(&mut window);
+        let outside = cell_center(&window, 8, 4);
+        let found = change_moves(&mut window, |window| {
+            send(
+                window,
+                [
+                    Event::PointerMoved(outside),
+                    button(outside, PointerButton::Primary, true),
+                    button(outside, PointerButton::Primary, false),
+                ],
+            );
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn choosing_a_shape_typing_a_size_and_stepping_it_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        open_brush_menu(&mut window);
+        // Pick each shape in turn, the menu staying open.
         for next in [
             ToolText::BrushSquare,
             ToolText::BrushHorizontal,
             ToolText::BrushVertical,
             ToolText::BrushRound,
         ] {
-            let shape_button = ToolText::BrushShape {
-                name: current.show().into_owned(),
-            }
-            .show()
-            .into_owned();
-            let found = change_moves(&mut window, |window| {
-                window.get_by_label(&shape_button).click();
-                window.run();
-            });
-            assert_still(&found);
-            assert!(
-                window.query_by_label(&next.show()).is_some(),
-                "menu is open"
-            );
             let found = change_moves(&mut window, |window| {
                 window
                     .get_by_role_and_label(Role::Button, &next.show())
@@ -1890,7 +1913,6 @@ fn choosing_a_shape_and_typing_a_size_moves_nothing() {
                 window.run();
             });
             assert_still(&found);
-            current = next;
         }
         let field = ToolText::BrushSizeField.show();
         window
@@ -1915,50 +1937,65 @@ fn choosing_a_shape_and_typing_a_size_moves_nothing() {
             20,
             "the number was taken"
         );
+        // Hold the smaller button down to 1 and the larger back to 20.
+        for (part, end) in [(ToolText::BrushSmaller, 1), (ToolText::BrushLarger, 20)] {
+            let found = change_moves(&mut window, |window| {
+                let at = window.get_by_label(&part.show()).rect().center();
+                window.event(Event::PointerMoved(at));
+                window.event(button(at, PointerButton::Primary, true));
+                for _ in 0..240 {
+                    window.step();
+                }
+                window.event(button(at, PointerButton::Primary, false));
+                window.run();
+            });
+            assert_still(&found);
+            assert_eq!(
+                window
+                    .state()
+                    .editor
+                    .session
+                    .tip(Tool::Pencil)
+                    .unwrap()
+                    .size,
+                end
+            );
+        }
     }
 }
 
 #[test]
-fn stepping_the_brush_size_to_both_ends_moves_nothing() {
+fn the_wheel_over_the_brush_button_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        let found = change_moves(&mut window, |window| {
-            let at = window
-                .get_by_label(&ToolText::BrushLarger.show())
-                .rect()
-                .center();
-            window.event(Event::PointerMoved(at));
-            window.event(button(at, PointerButton::Primary, true));
-            for _ in 0..180 {
-                window.step();
+        let at = brush_button(&window).rect().center();
+        send(&mut window, [Event::PointerMoved(at)]);
+        let found = change_moves_at(&mut window, at, |window| {
+            for lines in [1.0, 1.0, 1.0, -1.0, 30.0, -40.0] {
+                send(
+                    window,
+                    [Event::MouseWheel {
+                        unit: eframe::egui::MouseWheelUnit::Line,
+                        delta: vec2(0.0, lines),
+                        phase: eframe::egui::TouchPhase::Move,
+                        modifiers: Default::default(),
+                    }],
+                );
             }
-            window.event(button(at, PointerButton::Primary, false));
-            window.run();
-        });
-        assert_still(&found);
-        assert_eq!(
-            window
-                .state()
-                .editor
-                .session
-                .tip(Tool::Pencil)
-                .unwrap()
-                .size,
-            20
-        );
-        let found = change_moves(&mut window, |window| {
-            let at = window
-                .get_by_label(&ToolText::BrushSmaller.show())
-                .rect()
-                .center();
-            window.event(Event::PointerMoved(at));
-            window.event(button(at, PointerButton::Primary, true));
-            for _ in 0..240 {
-                window.step();
-            }
-            window.event(button(at, PointerButton::Primary, false));
-            window.run();
         });
         assert_still(&found);
     }
+}
+
+/// Like `change_moves`, with the pointer resting at `at` before and after instead of away.
+fn change_moves_at(
+    window: &mut Window,
+    at: eframe::egui::Pos2,
+    change: impl FnOnce(&mut Window),
+) -> Vec<String> {
+    send(window, [Event::PointerMoved(at)]);
+    let before = places(window);
+    change(window);
+    send(window, [Event::PointerMoved(at)]);
+    moves(&before, &places(window))
 }

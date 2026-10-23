@@ -344,7 +344,7 @@ fn a_thousand_frames_build_only_the_visible_columns() {
 fn timeline_is_usable_at_the_minimum_window_size() {
     let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
-    assert!(canvas.height() >= 53.0, "{canvas:?}");
+    assert!(canvas.height() >= 95.0, "{canvas:?}");
     let middle = w.get_by_label("Play").rect().center().y;
     for label in BAR {
         let rect = w.get_by_label(label).rect();

@@ -13,7 +13,7 @@ use asciitect_app::{frame, view};
 use asciitect_core::Font;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
@@ -67,6 +67,18 @@ pub fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
         collect(&clipped.shape, &mut found);
     }
     found
+}
+
+/// The Brush button of the tool options, whatever shape and size it says.
+pub fn brush_button(window: &Window) -> Node<'_> {
+    window
+        .query_all(By::new().role(Role::Button))
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Brush: "))
+        })
+        .expect("the Brush button")
 }
 
 /// The window at its usual size, showing a blank 16 x 8 document.

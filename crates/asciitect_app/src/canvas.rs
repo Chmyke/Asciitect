@@ -280,7 +280,7 @@ const POINTS_PER_STEP: f32 = 50.0;
 /// `POINTS_PER_STEP`, `rest` keeping what is left.
 /// Events without vertical travel, like a sideways swipe, ask for nothing; so do travels that
 /// are not finite, which would otherwise leave `rest` broken for good.
-fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
+pub(crate) fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
     let mut steps: i64 = 0;
     for event in events {
         let Event::MouseWheel { unit, delta, .. } = event else {

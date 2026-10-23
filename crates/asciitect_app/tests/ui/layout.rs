@@ -52,14 +52,7 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
                 .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
                 .rect();
             // The Brush group comes first on the line.
-            let options = window
-                .get_by_label(
-                    &ToolText::BrushShape {
-                        name: ToolText::BrushRound.show().into_owned(),
-                    }
-                    .show(),
-                )
-                .rect();
+            let options = brush_button(&window).rect();
             // Where the line of the options breaks, the last groups make another one.
             let last_options = window
                 .get_by_label(&ToolText::MirrorTopBottom.show())
@@ -86,11 +79,10 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
-    // The strip takes two lines here and the tool options three (Brush, Writes, then Fill, Filled
-    // and Mirror: the Brush group does not fit beside Writes at this width): 55 points are left
-    // for the drawing, and the bound keeps 2 of them as a margin on purpose. Another line above
-    // the canvas, or a taller one, would eat into it.
-    assert!(canvas.height() >= 53.0, "{}", canvas.height());
+    // The strip takes two lines here and the tool options two more (Brush and Writes, then Fill,
+    // Filled and Mirror): 97 points are left for the drawing, and the bound keeps 2 of them as a
+    // margin on purpose. Another line above the canvas, or a taller one, would eat into it.
+    assert!(canvas.height() >= 95.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, &TOOLS[TOOLS.len() - 1].label())
         .rect();
@@ -237,10 +229,9 @@ fn option_rows(window: &Window) -> usize {
         .count()
 }
 
-/// The line of the tool options is one row at 1280 x 800 and, at the smallest window, one for
-/// Brush, one for Writes and one for Fill, Filled and Mirror (of the last two Writes widgets'
-/// heights, two distinct rows are counted); the canvas keeps the height it
-/// had before at 1280 x 800 (the 30-point icon toggles cost 12 points of it at 880 x 560).
+/// The line of the tool options is one row at 1280 x 800 and two at the smallest window, where
+/// Brush and Writes have the first and Fill, Filled and Mirror the second; the canvas keeps the
+/// height it had before the Brush group.
 #[test]
 fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
     let wide = window_at(vec2(1280.0, 800.0));
@@ -255,6 +246,11 @@ fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
         .rect()
         .center()
         .y;
+    let brush = brush_button(&small).rect().center().y;
+    assert!(
+        (brush - writes).abs() < 1.0,
+        "Brush shares the first row with Writes"
+    );
     for name in [
         &ToolText::FillTouching.show(),
         &ToolText::Filled.show(),
@@ -267,5 +263,5 @@ fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
         );
     }
     let height = small.get_by_label("Canvas").rect().height();
-    assert!(height >= 53.0, "canvas {height} high at 880 x 560");
+    assert!(height >= 95.0, "canvas {height} high at 880 x 560");
 }

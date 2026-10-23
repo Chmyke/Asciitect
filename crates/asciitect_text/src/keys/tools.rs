@@ -63,6 +63,7 @@ pub enum ToolText {
     // The brush group: the shape and the size of the pencil and the eraser.
     BrushShape {
         name: String,
+        size: u8,
     },
     BrushRound,
     BrushSquare,
