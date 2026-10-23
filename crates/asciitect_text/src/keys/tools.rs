@@ -18,6 +18,10 @@ pub enum ToolText {
     GesturePanHow,
     GestureMoveSelection,
     GestureMoveSelectionHow,
+    GestureAddToSelection,
+    GestureAddToSelectionHow,
+    GestureRemoveFromSelection,
+    GestureRemoveFromSelectionHow,
     GestureCancel,
     GestureCancelHow,
     GestureNewLine,
@@ -96,6 +100,7 @@ pub enum ToolText {
     TipColor,
     TipBackground,
     TipFillGreyed,
+    TipFramesWand,
     TipFilled,
     TipFilledGreyed,
     // The tool buttons and the right-click tool.

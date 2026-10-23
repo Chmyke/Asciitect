@@ -1,12 +1,15 @@
 //! The Select button and its three variants, Rectangle selection, Lasso and Magic wand: a
 //! click on the button already chosen opens its menu, a row of the menu picks a variant, and
-//! the keys M, Q and W pick one directly.
+//! the keys M, Q and W pick one directly. Shift adds to the selection and Alt removes from it;
+//! the outline follows the cells of any shape, the lasso shows its path while it is dragged, and
+//! the wand lights the Writes and Fill options it reads.
 
 use crate::common::*;
 use asciitect_app::shortcuts::Action;
-use asciitect_core::{SelectShape, Tool};
+use asciitect_core::{Region, SelectShape, Tool};
+use asciitect_text::ToolText;
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Rect, pos2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Node;
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
@@ -261,4 +264,318 @@ fn the_shortcuts_window_lists_the_three_variants_and_finds_them() {
             .query_by_role_and_label(Role::Label, "Lasso")
             .is_none()
     );
+}
+
+/// A left drag through `path` with `held` down from before the press; with `let_go`, the keys
+/// are released right after the press, before the pointer moves.
+fn drag_holding(window: &mut Window, held: Modifiers, let_go: bool, path: &[(i32, i32)]) {
+    let points: Vec<_> = path
+        .iter()
+        .map(|&(x, y)| cell_center(window, x, y))
+        .collect();
+    let (first, last) = (points[0], points[points.len() - 1]);
+    let mut events = vec![
+        Event::ModifiersChanged(held),
+        Event::PointerMoved(first),
+        Event::PointerButton {
+            pos: first,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: held,
+        },
+    ];
+    if let_go {
+        events.push(Event::ModifiersChanged(Modifiers::NONE));
+    }
+    events.extend(points[1..].iter().map(|&pos| Event::PointerMoved(pos)));
+    events.push(button(last, PointerButton::Primary, false));
+    events.push(Event::ModifiersChanged(Modifiers::NONE));
+    send(window, events);
+}
+
+/// The selected cells, row by row.
+fn selected(window: &Window) -> Vec<(i32, i32)> {
+    window
+        .state()
+        .editor
+        .session
+        .selection()
+        .map(|region| region.cells().collect())
+        .unwrap_or_default()
+}
+
+/// The cells of the rectangle from `(x, y)`, `w` by `h`, row by row.
+fn rect_cells(x: i32, y: i32, w: i32, h: i32) -> Vec<(i32, i32)> {
+    (y..y + h)
+        .flat_map(|row| (x..x + w).map(move |col| (col, row)))
+        .collect()
+}
+
+#[test]
+fn shift_adds_alt_removes_and_both_remove() {
+    let mut window = window();
+    press(&mut window, Key::M);
+    drag(&mut window, &[(1, 1), (2, 2)]);
+    drag_holding(&mut window, Modifiers::SHIFT, false, &[(4, 1), (5, 2)]);
+    let mut both = rect_cells(1, 1, 2, 2);
+    both.extend(rect_cells(4, 1, 2, 2));
+    both.sort_by_key(|&(x, y)| (y, x));
+    assert_eq!(selected(&window), both, "Shift adds");
+    drag_holding(&mut window, Modifiers::ALT, false, &[(1, 1), (1, 2)]);
+    assert_eq!(
+        selected(&window),
+        vec![(2, 1), (4, 1), (5, 1), (2, 2), (4, 2), (5, 2)],
+        "Alt removes"
+    );
+    let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
+    drag_holding(&mut window, shift_alt, false, &[(4, 1), (5, 2)]);
+    assert_eq!(selected(&window), vec![(2, 1), (2, 2)], "both remove");
+    drag(&mut window, &[(6, 4), (7, 4)]);
+    assert_eq!(selected(&window), vec![(6, 4), (7, 4)], "none replaces");
+}
+
+#[test]
+fn shift_counts_at_the_press_and_letting_it_go_changes_nothing() {
+    let mut window = window();
+    press(&mut window, Key::M);
+    drag(&mut window, &[(1, 1), (1, 1)]);
+    drag_holding(&mut window, Modifiers::SHIFT, true, &[(3, 1), (4, 1)]);
+    assert_eq!(selected(&window), vec![(1, 1), (3, 1), (4, 1)]);
+    // Pressed in the selection without a key, the same gesture moves it.
+    drag_holding(&mut window, Modifiers::NONE, false, &[(3, 1), (3, 2)]);
+    assert_eq!(selected(&window), vec![(1, 2), (3, 2), (4, 2)]);
+}
+
+/// The window drawn off screen.
+fn picture(window: &mut Window) -> image::RgbaImage {
+    window.render().expect("the window renders off screen")
+}
+
+/// Whether the pixel at `at`, a point of the window, is the blue of a selection.
+fn blue_at(window: &Window, picture: &image::RgbaImage, at: Pos2) -> bool {
+    let ppp = window.ctx.pixels_per_point();
+    let pixel = picture.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
+    let blue = asciitect_app::theme::BLUE;
+    [blue.r(), blue.g(), blue.b()]
+        .iter()
+        .zip(pixel.0)
+        .all(|(want, got)| want.abs_diff(got) <= 12)
+}
+
+/// Whether some pixel of `rect`, an area of the window, is the blue of a selection.
+fn blue_in(window: &Window, picture: &image::RgbaImage, rect: Rect) -> bool {
+    let ppp = window.ctx.pixels_per_point();
+    let (x0, y0) = ((rect.left() * ppp) as u32, (rect.top() * ppp) as u32);
+    let (x1, y1) = ((rect.right() * ppp) as u32, (rect.bottom() * ppp) as u32);
+    (y0..y1).any(|y| {
+        (x0..x1).any(|x| {
+            let at = pos2((x as f32 + 0.5) / ppp, (y as f32 + 0.5) / ppp);
+            blue_at(window, picture, at)
+        })
+    })
+}
+
+#[test]
+fn a_lasso_dragged_in_the_window_is_drawn_then_selects_what_it_rings() {
+    let mut window = window();
+    press(&mut window, Key::Q);
+    let ring = [(1, 1), (5, 1), (5, 4), (1, 4)];
+    let points: Vec<_> = ring
+        .iter()
+        .map(|&(x, y)| cell_center(&window, x, y))
+        .collect();
+    let mut events = vec![
+        Event::PointerMoved(points[0]),
+        button(points[0], PointerButton::Primary, true),
+    ];
+    events.extend(points[1..].iter().map(|&pos| Event::PointerMoved(pos)));
+    send(&mut window, events);
+    let path: Vec<(i32, i32)> = window
+        .state()
+        .editor
+        .session
+        .lasso_path()
+        .expect("a lasso under way")
+        .to_vec();
+    assert!(path.contains(&(5, 1)) && path.contains(&(1, 4)));
+    let shown = picture(&mut window);
+    for &(x, y) in &path {
+        let cell = cell_rect(&window, x, y);
+        assert!(blue_in(&window, &shown, cell), "({x}, {y}) is drawn");
+    }
+    // Inside the ring, away from the path, nothing is drawn yet.
+    assert!(!blue_in(
+        &window,
+        &shown,
+        cell_rect(&window, 3, 2).shrink(2.0)
+    ));
+    send(
+        &mut window,
+        [button(points[3], PointerButton::Primary, false)],
+    );
+    assert!(window.state().editor.session.lasso_path().is_none());
+    assert_eq!(selected(&window), rect_cells(1, 1, 5, 4));
+}
+
+/// The cells of an L: a column of two and a cell right of its foot.
+fn l_shape() -> Region {
+    Region::from_cells([(2, 2), (2, 3), (3, 3)]).unwrap()
+}
+
+#[test]
+fn the_outline_of_an_l_steps_along_its_cells() {
+    let mut window = window();
+    window.state_mut().editor.session.select_region(l_shape());
+    window.run();
+    let shown = picture(&mut window);
+    let cell = |x, y| cell_rect(&window, x, y);
+    let above = |rect: Rect| pos2(rect.center().x, rect.top() - 0.5);
+    let right_of = |rect: Rect| pos2(rect.right() + 0.5, rect.center().y);
+    let blue = |at: Pos2| blue_at(&window, &shown, at);
+    assert!(blue(above(cell(2, 2))), "over the column");
+    assert!(blue(right_of(cell(2, 2))), "the step down");
+    assert!(blue(above(cell(3, 3))), "over the foot");
+    assert!(blue(right_of(cell(3, 3))), "right of the foot");
+    let (top, foot) = (cell(2, 2), cell(3, 3));
+    assert!(blue(top.left_top() - vec2(0.5, 0.5)), "the outer corner");
+    assert!(
+        blue(pos2(foot.left() + 0.5, foot.top() - 0.5)),
+        "the inner corner"
+    );
+    // Where the bounding box would run, beside the shape, nothing.
+    assert!(!blue(above(cell(3, 2))), "not over the empty corner");
+    assert!(!blue(right_of(cell(3, 2))), "not right of the empty corner");
+    assert!(!blue_in(&window, &shown, cell(3, 2).shrink(1.0)));
+    assert!(!blue_in(&window, &shown, cell(2, 3).shrink(1.0)));
+}
+
+#[test]
+fn a_rectangle_is_outlined_all_around_one_point_outside() {
+    let mut window = window();
+    press(&mut window, Key::M);
+    drag(&mut window, &[(2, 2), (4, 3)]);
+    let shown = picture(&mut window);
+    let (first, last) = (cell_rect(&window, 2, 2), cell_rect(&window, 4, 3));
+    let outline = first.union(last);
+    let blue = |at: Pos2| blue_at(&window, &shown, at);
+    for at in [
+        outline.left_top() - vec2(0.5, 0.5),
+        outline.right_top() + vec2(0.5, -0.5),
+        outline.right_bottom() + vec2(0.5, 0.5),
+        outline.left_bottom() + vec2(-0.5, 0.5),
+        pos2(outline.center().x, outline.top() - 0.5),
+        pos2(outline.center().x, outline.bottom() + 0.5),
+        pos2(outline.left() - 0.5, outline.center().y),
+        pos2(outline.right() + 0.5, outline.center().y),
+    ] {
+        assert!(blue(at), "{at:?} on the outline");
+    }
+    assert!(
+        !blue_in(&window, &shown, outline.shrink(1.0)),
+        "nothing inside"
+    );
+    assert!(!blue(outline.left_top() - vec2(1.5, 1.5)), "one point wide");
+}
+
+/// Whether the widget named `name` is greyed.
+fn greyed(window: &Window, name: &str) -> bool {
+    window.get_by_label(name).accesskit_node().is_disabled()
+}
+
+/// The texts the window shows once the pointer has rested on `at`.
+fn shown_on_rest(window: &mut Window, at: Pos2) -> Vec<String> {
+    send(window, [Event::PointerMoved(at)]);
+    window.run_steps(60);
+    window
+        .query_all(By::new())
+        .filter_map(|node| {
+            let node = node.accesskit_node();
+            node.value()
+                .or_else(|| node.label())
+                .map(|text| text.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn the_wand_lights_writes_and_fill_but_not_frames() {
+    let fill = [
+        ToolText::FillTouching.to_string(),
+        ToolText::FillEverywhere.to_string(),
+    ];
+    let writes = [
+        ToolText::WritesGlyph.to_string(),
+        ToolText::WritesColor.to_string(),
+        ToolText::WritesBackground.to_string(),
+    ];
+    let frames = ToolText::FillAllFrames.to_string();
+    let mut window = window();
+    press(&mut window, Key::W);
+    for name in fill.iter().chain(&writes) {
+        assert!(!greyed(&window, name), "{name} is lit for the wand");
+    }
+    // Frames waits for All; with All, the wand still takes one frame.
+    window.get_by_label(&fill[1]).click();
+    window.run();
+    assert!(window.state().editor.session.fill.everywhere);
+    assert!(greyed(&window, &frames), "Frames stays greyed");
+    let at = window.get_by_label(&frames).rect().center();
+    let texts = shown_on_rest(&mut window, at);
+    let tip = ToolText::TipFramesWand.to_string();
+    assert!(texts.contains(&tip), "{tip:?} in {texts:?}");
+    send(&mut window, [Event::PointerGone]);
+    // Fill on the right button wants Frames.
+    assert!(window.state_mut().editor.session.set_right_tool(Tool::Fill));
+    window.run();
+    assert!(!greyed(&window, &frames));
+    assert!(
+        window
+            .state_mut()
+            .editor
+            .session
+            .set_right_tool(Tool::Eraser)
+    );
+    window.run();
+    press(&mut window, Key::M);
+    for name in &fill {
+        assert!(
+            greyed(&window, name),
+            "{name} greyed again for the rectangle"
+        );
+    }
+    press(&mut window, Key::Q);
+    assert!(greyed(&window, &fill[0]), "and for the lasso");
+}
+
+#[test]
+fn the_greyed_fill_names_the_wand() {
+    let tip = ToolText::TipFillGreyed.to_string();
+    assert!(tip.contains("Magic wand"), "{tip}");
+}
+
+#[test]
+fn the_help_finds_shift_and_alt() {
+    for (query, found, how, not) in [
+        (
+            "shift",
+            "Add to the selection",
+            "Shift + drag with Select",
+            "Remove from the selection",
+        ),
+        (
+            "alt",
+            "Remove from the selection",
+            "Alt + drag with Select",
+            "Add to the selection",
+        ),
+    ] {
+        let mut window = window();
+        window.state_mut().perform(Action::Help);
+        window.run();
+        window.event(Event::Text(query.to_owned()));
+        window.run();
+        window.get_by_role_and_label(Role::Label, found);
+        window.get_by_role_and_label(Role::Label, how);
+        assert!(window.query_by_role_and_label(Role::Label, not).is_none());
+    }
 }

@@ -1,0 +1,467 @@
+//! ROLE: Draw the borders of the selection, whatever its shape, and the path of a lasso being
+//! dragged.
+//! INVARIANTS: The borders are worked out again only when the session counts a change of the
+//! shape (`selection_revision`) or shows another shape, never for a move that keeps it; a frame
+//! paints only the bands in sight, and allocates nothing in proportion to the drawing. A
+//! rectangle is drawn as it always was, by egui's 1 pt blue stroke just outside its cells; the
+//! bands of any other shape cover the pixels that stroke would, at whole pixels per point.
+
+use asciitect_core::{Edge, Region, Session};
+use eframe::egui::{Painter, Rect, Stroke, StrokeKind, epaint::RectShape, pos2, vec2};
+
+use crate::{theme, view};
+
+/// One stretch of the outline: a band 1 pt thick along a border of the shape, on the side of
+/// the cells that are not in it. Coordinates are corners relative to the origin of the shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Band {
+    /// Along a corner row, or else along a corner column.
+    horizontal: bool,
+    /// The corner row (or column) of the border.
+    at: u32,
+    /// The columns (or rows) `from..to` it runs along.
+    from: u32,
+    to: u32,
+    /// Whether the band lies above (or left of) the border, the shape being below (or right).
+    before: bool,
+    /// Whether it reaches 1 pt past its first and its last end, to close an outer corner. Only
+    /// horizontal bands do: the vertical ones end at the corner rows.
+    reach: (bool, bool),
+}
+
+/// The bands that outline `shape`, from its merged edges: each edge is cut where the side of
+/// the shape changes (two cells touching by a corner), and a horizontal band reaches past an
+/// end only where both cells beyond it are outside, an outer corner. The cost is linear in the
+/// length of the borders.
+fn bands(shape: &Region) -> Vec<Band> {
+    let taken = |(x, y): (i64, i64)| {
+        i32::try_from(x)
+            .ok()
+            .zip(i32::try_from(y).ok())
+            .is_some_and(|cell| shape.contains(cell))
+    };
+    let origin = shape.bounds();
+    let (ox, oy) = (i64::from(origin.x), i64::from(origin.y));
+    let mut found = Vec::new();
+    for edge in shape.edges() {
+        let (horizontal, at, from, to) = match edge {
+            Edge::Horizontal { y, x0, x1 } => (true, y, x0, x1),
+            Edge::Vertical { x, y0, y1 } => (false, x, y0, y1),
+        };
+        // The cell before the border (above or left) and the one after, at `along`.
+        let cells = |along: i64| {
+            let at = i64::from(at);
+            if horizontal {
+                ((ox + along, oy + at - 1), (ox + along, oy + at))
+            } else {
+                ((ox + at - 1, oy + along), (ox + at, oy + along))
+            }
+        };
+        let outside_before = |along: u32| !taken(cells(i64::from(along)).0);
+        let beyond_free = |along: i64| {
+            let (before, after) = cells(along);
+            !taken(before) && !taken(after)
+        };
+        let mut start = from;
+        while start < to {
+            let before = outside_before(start);
+            let mut end = start + 1;
+            while end < to && outside_before(end) == before {
+                end += 1;
+            }
+            let reach = if horizontal {
+                (
+                    beyond_free(i64::from(start) - 1),
+                    beyond_free(i64::from(end)),
+                )
+            } else {
+                (false, false)
+            };
+            found.push(Band {
+                horizontal,
+                at,
+                from: start,
+                to: end,
+                before,
+                reach,
+            });
+            start = end;
+        }
+    }
+    found
+}
+
+/// The place on the screen of the band `band` of a shape whose origin is the cell `origin`, on
+/// a canvas of `cols` by `rows` cells drawn in `image`, on a screen of `ppp` pixels per point.
+/// As egui does for a stroke outside a rectangle, the borders of the cells are put on whole
+/// pixels and the band is 1 pt beyond them, whole pixels or not.
+fn band_rect(
+    image: Rect,
+    (cols, rows): (u32, u32),
+    origin: (i32, i32),
+    band: &Band,
+    ppp: f32,
+) -> Rect {
+    let cell = vec2(image.width() / cols as f32, image.height() / rows as f32);
+    // As `GuiRounding::round_to_pixels`, which egui puts the inside of such a stroke on.
+    let corner =
+        |start: f32, index: i64, step: f32| ((start + index as f32 * step) * ppp).round() / ppp;
+    let corner_x = |x: u32| corner(image.min.x, i64::from(origin.0) + i64::from(x), cell.x);
+    let corner_y = |y: u32| corner(image.min.y, i64::from(origin.1) + i64::from(y), cell.y);
+    let side = |line: f32| {
+        if band.before {
+            (line - 1.0, line)
+        } else {
+            (line, line + 1.0)
+        }
+    };
+    let reach = |on: bool| if on { 1.0 } else { 0.0 };
+    if band.horizontal {
+        let (top, bottom) = side(corner_y(band.at));
+        Rect::from_min_max(
+            pos2(corner_x(band.from) - reach(band.reach.0), top),
+            pos2(corner_x(band.to) + reach(band.reach.1), bottom),
+        )
+    } else {
+        let (left, right) = side(corner_x(band.at));
+        Rect::from_min_max(
+            pos2(left, corner_y(band.from)),
+            pos2(right, corner_y(band.to)),
+        )
+    }
+}
+
+/// Paints the bands of a shape whose origin is the cell `origin`, those in sight only.
+fn paint_bands(
+    painter: &Painter,
+    image: Rect,
+    size: (u32, u32),
+    origin: (i32, i32),
+    bands: &[Band],
+) {
+    let sight = painter.clip_rect();
+    let ppp = painter.pixels_per_point();
+    for band in bands {
+        let rect = band_rect(image, size, origin, band, ppp);
+        if rect.intersects(sight) {
+            // Already on the pixels it should be: rounding it again would move its outer side.
+            painter.add(RectShape::filled(rect, 0.0, theme::BLUE).with_round_to_pixels(false));
+        }
+    }
+}
+
+/// The bands worked out for one shape.
+struct Drawn {
+    /// The session's count of changes of the shape when they were worked out.
+    revision: u64,
+    /// The shape they outline, at the origin: compared too, so that the count of another
+    /// session (a drawing opened since) cannot pass for this one. Its cells are shared with the
+    /// selection, so keeping it copies nothing.
+    shape: Region,
+    bands: Vec<Band>,
+}
+
+/// The outline of the selection, kept between frames: worked out again when the session says
+/// the shape changed, and only moved when it did not.
+#[derive(Default)]
+pub struct SelectionOutline {
+    drawn: Option<Drawn>,
+}
+
+impl SelectionOutline {
+    /// Paints the borders of `session.selection_outline()` on the canvas drawn in `image`.
+    pub fn paint(&mut self, painter: &Painter, image: Rect, session: &Session) {
+        let Some(region) = session.selection_outline() else {
+            return;
+        };
+        let bounds = region.bounds();
+        let (cols, rows) = (session.doc().cols(), session.doc().rows());
+        if region.is_rect() {
+            // egui's own stroke, as ever: the bands match it on whole pixels, but at a screen
+            // density such as 125 % its blurred outer edge is a shade darker.
+            let rect = view::cells_rect(image, cols, rows, bounds.x, bounds.y, bounds.w, bounds.h);
+            let stroke = Stroke::new(1.0, theme::BLUE);
+            painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
+            return;
+        }
+        let shape = region.at(0, 0);
+        let revision = session.selection_revision();
+        let fresh = self
+            .drawn
+            .as_ref()
+            .is_some_and(|drawn| drawn.revision == revision && drawn.shape == shape);
+        if !fresh {
+            self.drawn = Some(Drawn {
+                revision,
+                bands: bands(&shape),
+                shape,
+            });
+        }
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        paint_bands(
+            painter,
+            image,
+            (cols, rows),
+            (bounds.x, bounds.y),
+            &drawn.bands,
+        );
+    }
+
+    /// The count of changes of the shape the bands were worked out at, for the tests.
+    #[cfg(test)]
+    fn revision(&self) -> Option<u64> {
+        self.drawn.as_ref().map(|drawn| drawn.revision)
+    }
+}
+
+/// The cells a lasso being dragged has gone through, each outlined in blue dots, those in sight
+/// only. The path is the pointer's: a few cells, read again each frame.
+pub fn lasso_path(painter: &Painter, image: Rect, session: &Session) {
+    let Some(path) = session.lasso_path() else {
+        return;
+    };
+    let (cols, rows) = (session.doc().cols(), session.doc().rows());
+    let sight = painter.clip_rect();
+    for &(x, y) in path {
+        let rect = view::cells_rect(image, cols, rows, x, y, 1, 1);
+        if rect.intersects(sight) {
+            // Inside the cell, as the marks of the glyphs a font lacks.
+            crate::fonts::dotted_outline(painter, rect.shrink(1.0), theme::BLUE);
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use asciitect_core::{Document, Tool};
+    use eframe::egui;
+    use egui_kittest::Harness;
+
+    fn band(horizontal: bool, at: u32, (from, to): (u32, u32), before: bool) -> Band {
+        Band {
+            horizontal,
+            at,
+            from,
+            to,
+            before,
+            reach: (false, false),
+        }
+    }
+
+    #[test]
+    fn a_rectangle_gives_four_bands_reaching_round_its_corners() {
+        let found = bands(&Region::rect(3, 2, 4, 2).unwrap());
+        let reaching = |band: Band| Band {
+            reach: (true, true),
+            ..band
+        };
+        assert_eq!(
+            found,
+            vec![
+                reaching(band(true, 0, (0, 4), true)),
+                reaching(band(true, 2, (0, 4), false)),
+                band(false, 0, (0, 2), true),
+                band(false, 4, (0, 2), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_l_reaches_round_its_outer_corners_only() {
+        // A column of two and a foot right of its lower cell.
+        let shape = Region::from_cells([(0, 0), (0, 1), (1, 1)]).unwrap();
+        let found = bands(&shape);
+        let top = Band {
+            reach: (true, true),
+            ..band(true, 0, (0, 1), true)
+        };
+        // Over the foot: an inner corner on the left, an outer one on the right.
+        let step = Band {
+            reach: (false, true),
+            ..band(true, 1, (1, 2), true)
+        };
+        let bottom = Band {
+            reach: (true, true),
+            ..band(true, 2, (0, 2), false)
+        };
+        assert_eq!(found[..3], [top, step, bottom]);
+        assert_eq!(
+            found[3..],
+            [
+                band(false, 0, (0, 2), true),
+                band(false, 1, (0, 1), false),
+                band(false, 2, (1, 2), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_cells_touching_by_a_corner_are_outlined_each_on_its_own_side() {
+        let shape = Region::from_cells([(0, 0), (1, 1)]).unwrap();
+        let found = bands(&shape);
+        // The middle row is one merged edge, cut where the side changes, with no reach into
+        // the other cell.
+        let middle: Vec<_> = found
+            .iter()
+            .filter(|band| band.horizontal && band.at == 1)
+            .copied()
+            .collect();
+        assert_eq!(
+            middle,
+            vec![
+                Band {
+                    reach: (true, false),
+                    ..band(true, 1, (0, 1), false)
+                },
+                Band {
+                    reach: (false, true),
+                    ..band(true, 1, (1, 2), true)
+                },
+            ]
+        );
+    }
+
+    /// The pixels of a window of `size` points at `ppp` pixels per point where `paint` drew on
+    /// the background of the canvas.
+    fn rendered(ppp: f32, paint: impl Fn(&Painter) + 'static) -> image::RgbaImage {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(120.0, 90.0))
+            .with_pixels_per_point(ppp)
+            .build_ui(move |ui| {
+                let painter = ui.painter();
+                painter.rect_filled(ui.max_rect().expand(20.0), 0.0, theme::BG);
+                paint(painter);
+            });
+        harness.run();
+        harness.render().expect("the window renders off screen")
+    }
+
+    #[test]
+    fn the_bands_of_a_rectangle_cover_the_pixels_of_the_stroke_outside_its_cells() {
+        // Cells that fall on whole pixels, and cells that do not, on whole pixels per point.
+        // At 125 % the blurred outer edge of egui's stroke is a shade darker than the bands':
+        // a rectangle keeps the stroke, so only other shapes show that shade.
+        for (ppp, image) in [
+            (1.0, Rect::from_min_size(pos2(10.0, 8.0), vec2(80.0, 64.0))),
+            (1.0, Rect::from_min_size(pos2(10.3, 7.6), vec2(77.7, 61.3))),
+            (2.0, Rect::from_min_size(pos2(9.7, 8.2), vec2(71.9, 58.7))),
+        ] {
+            let (cols, rows) = (10, 8);
+            let (x, y, w, h) = (2, 1, 5, 4);
+            let before = rendered(ppp, move |painter| {
+                let rect = view::cells_rect(image, cols, rows, x, y, w, h);
+                let stroke = Stroke::new(1.0, theme::BLUE);
+                painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
+            });
+            let now = rendered(ppp, move |painter| {
+                let shape = Region::rect(0, 0, w, h).unwrap();
+                paint_bands(painter, image, (cols, rows), (x, y), &bands(&shape));
+            });
+            let differ = before
+                .enumerate_pixels()
+                .zip(now.pixels())
+                .filter(|((_, _, a), b)| a != b)
+                .count();
+            assert_eq!(differ, 0, "{ppp} {image:?}");
+            let blue = theme::BLUE;
+            assert!(
+                before
+                    .pixels()
+                    .any(|p| p.0[..3] == [blue.r(), blue.g(), blue.b()])
+            );
+        }
+    }
+
+    fn session() -> Session {
+        let mut session = Session::new(Document::new(8, 6, asciitect_io::default_font()).unwrap());
+        session.tool = Tool::Select;
+        session
+    }
+
+    /// How many blue rectangles a frame drew: the bands.
+    fn blue_rects(output: &egui::FullOutput) -> usize {
+        output
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == theme::BLUE)
+            })
+            .count()
+    }
+
+    /// Paints `outline` for `session` in a frame of its own, as the canvas would, and counts
+    /// the bands it drew.
+    fn paint(outline: &mut SelectionOutline, session: &Session) -> usize {
+        let ctx = egui::Context::default();
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 48.0));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            outline.paint(ui.painter(), image, session);
+        });
+        let found = blue_rects(&output);
+        output.textures_delta.clear();
+        found
+    }
+
+    #[test]
+    fn the_bands_are_worked_out_again_for_a_new_shape_only() {
+        let mut outline = SelectionOutline::default();
+        let mut session = session();
+        session.select_region(Region::from_cells([(1, 1), (1, 2), (2, 2)]).unwrap());
+        assert_eq!(paint(&mut outline, &session), 6);
+        assert_eq!(outline.revision(), Some(session.selection_revision()));
+        let bands_of = |outline: &SelectionOutline| outline.drawn.as_ref().unwrap().bands.as_ptr();
+        let l_bands = bands_of(&outline);
+        // Another shape is worked out again.
+        session.select_region(Region::from_cells([(0, 0), (1, 0), (0, 1)]).unwrap());
+        assert_eq!(paint(&mut outline, &session), 6);
+        assert_eq!(outline.revision(), Some(session.selection_revision()));
+        assert_ne!(bands_of(&outline), l_bands);
+        // A paste of it floats with the same shape; moving it only moves the same bands.
+        session.tool = Tool::Pencil;
+        for (x, y) in [(0, 0), (1, 0), (0, 1)] {
+            session.pointer_down(x, y);
+            session.pointer_up(x, y);
+        }
+        session.tool = Tool::Select;
+        session.copy();
+        session.paste(3, 2);
+        assert!(session.has_floating_selection());
+        assert_eq!(paint(&mut outline, &session), 6);
+        let (pasted, kept) = (outline.revision(), bands_of(&outline));
+        session.move_selection(1, 1);
+        assert_eq!(paint(&mut outline, &session), 6);
+        assert_eq!(outline.revision(), pasted);
+        assert_eq!(bands_of(&outline), kept);
+    }
+
+    #[test]
+    fn another_session_at_the_same_count_is_not_taken_for_the_last() {
+        let mut outline = SelectionOutline::default();
+        let mut one = session();
+        one.select_region(Region::from_cells([(1, 1), (1, 2), (2, 2)]).unwrap());
+        paint(&mut outline, &one);
+        let mut other = session();
+        other.select_region(Region::from_cells([(0, 0), (1, 1)]).unwrap());
+        assert_eq!(one.selection_revision(), other.selection_revision());
+        assert_eq!(paint(&mut outline, &other), 8);
+    }
+
+    #[test]
+    fn only_the_bands_in_sight_are_painted() {
+        let ctx = egui::Context::default();
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+        let shape = Region::from_cells([(0, 0), (99, 0)]).unwrap();
+        let found = bands(&shape);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter_at(Rect::from_min_size(pos2(0.0, 0.0), vec2(40.0, 40.0)));
+            paint_bands(&painter, image, (100, 75), (0, 0), &found);
+        });
+        output.textures_delta.clear();
+        // The first cell's four, not the far one's.
+        assert_eq!(found.len(), 8);
+        assert_eq!(blue_rects(&output), 4);
+    }
+}

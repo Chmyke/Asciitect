@@ -1,5 +1,5 @@
-//! View-only helpers: transparent ground, cell grid, the actual brush gesture and the floating
-//! selection.
+//! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
+//! selection, the outline of the selection and the path of the lasso.
 
 use asciitect_core::{CellGeometry, GlyphId, Reflection, Rgb, Session, Tool};
 use eframe::egui::{
@@ -13,8 +13,10 @@ use crate::reference::Ground;
 use crate::{theme, view};
 
 mod floating;
+mod outline;
 
 pub use floating::Floating;
+pub use outline::{SelectionOutline, lasso_path};
 
 /// Side of a tile of the transparency checkerboard, in points.
 const TILE: f32 = 8.0;

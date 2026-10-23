@@ -747,11 +747,12 @@ fn sample(ui: &mut Ui, font: Option<&Font>, sheet: &mut GlyphSheet) {
 /// The place of a character the font lacks: a dotted outline in the grey of secondary text, so
 /// that it is not mistaken for a space.
 fn dotted_cell(ui: &Ui, rect: Rect) {
-    dotted_outline(ui.painter(), rect.shrink(2.0));
+    dotted_outline(ui.painter(), rect.shrink(2.0), crate::theme::DIM);
 }
 
-/// The dotted outline that marks a character a font lacks, in the panel as on the drawing.
-pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect) {
+/// A dotted outline in `color`: in the grey of secondary text, it marks a character a font
+/// lacks, in the panel as on the drawing; in blue, the path of a lasso.
+pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
     let outline = [
         rect.left_top(),
         rect.right_top(),
@@ -759,7 +760,7 @@ pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect) {
         rect.left_bottom(),
         rect.left_top(),
     ];
-    let dashes = egui::Shape::dashed_line(&outline, (1.0, crate::theme::DIM), 2.0, 2.0);
+    let dashes = egui::Shape::dashed_line(&outline, (1.0, color), 2.0, 2.0);
     painter.extend(dashes);
 }
 

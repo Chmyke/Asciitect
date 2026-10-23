@@ -1,10 +1,11 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
 //! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and
 //! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
-//! Filled greyed while their tools are on neither mouse button, and Brush while neither is the
-//! Pencil or the Eraser, so choosing a tool never moves anything.
+//! Filled greyed while their tools are on neither mouse button (the Magic wand, which takes the
+//! cells Fill would paint, lights Fill too), and Brush while neither is the Pencil or the Eraser,
+//! so choosing a tool never moves anything.
 
-use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, Session, TipShape, Tool};
+use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, SelectShape, Session, TipShape, Tool};
 use eframe::egui::{
     self, Align, Align2, CursorIcon, Layout, Popup, PopupCloseBehavior, Response, Sense, Stroke,
     StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, vec2,
@@ -64,9 +65,11 @@ pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
         });
         layout::begin_group(ui, fill_new_line);
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
-        ui.add_enabled_ui(fills, |ui| {
+        // The right-click tool is never Select: only the left one can be the wand.
+        let wand = session.tool == Tool::Select && session.select_shape() == SelectShape::Wand;
+        ui.add_enabled_ui(fills || wand, |ui| {
             fixed_row(ui, vec2(fill_width(ui), ICON_TOGGLE), |ui| {
-                fill_block(ui, session)
+                fill_block(ui, session, fills)
             });
         })
         .response
@@ -415,8 +418,9 @@ fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, size: V
 }
 
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
-/// with the second, the other frames of the layer too.
-fn fill_block(ui: &mut Ui, session: &mut Session) {
+/// with the second, the other frames of the layer too. The wand reads the first two only: with
+/// Fill on neither button (`fills` false), Frames stays greyed and says why.
+fn fill_block(ui: &mut Ui, session: &mut Session, fills: bool) {
     ui.weak(ToolText::Fill.show());
     let fill = &mut session.fill;
     // The short words are shown; the accessible names keep the whole ones.
@@ -447,19 +451,24 @@ fn fill_block(ui: &mut Ui, session: &mut Session) {
             ToolText::FillEverywhere.show(),
         )
     });
+    let frames_on = everywhere && fills;
     let frames = ui.add_enabled(
-        everywhere,
+        frames_on,
         egui::Checkbox::new(&mut fill.all_frames, ToolText::FillAllFramesShort.show()),
     );
     let all_frames = fill.all_frames;
     frames.widget_info(|| {
         WidgetInfo::selected(
             WidgetType::Checkbox,
-            everywhere,
+            frames_on,
             all_frames,
             ToolText::FillAllFrames.show(),
         )
     });
+    // Lit for the wand alone: the group's own tooltip speaks when it is greyed whole.
+    if !fills && ui.is_enabled() {
+        frames.on_disabled_hover_text(ToolText::TipFramesWand.show());
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

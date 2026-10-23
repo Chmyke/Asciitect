@@ -1,10 +1,10 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Dirty, ViewId};
+use asciitect_core::{Button, Combine, Dirty, ViewId};
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, Key, MouseWheelUnit, PointerButton, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions, TextureWrapMode, Ui,
-    Vec2, WidgetInfo, WidgetType, pos2,
+    self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
+    Response, Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions,
+    TextureWrapMode, Ui, Vec2, WidgetInfo, WidgetType, pos2,
 };
 
 use crate::editor::Editor;
@@ -70,6 +70,8 @@ pub struct Surface {
     pub transparency: bool,
     preview_sheet: crate::glyphs::GlyphSheet,
     floating: crate::canvas_overlay::Floating,
+    /// The borders of the selection, worked out once for each shape.
+    outline: crate::canvas_overlay::SelectionOutline,
     /// The picture laid under the cells.
     reference: crate::reference::ReferenceTexture,
 }
@@ -312,12 +314,20 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 
 /// What the help window tells of the canvas: what happens, then how. Keep it in step with
 /// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
-pub const GESTURES: [(ToolText, ToolText); 6] = [
+pub const GESTURES: [(ToolText, ToolText); 8] = [
     (ToolText::GestureZoom, ToolText::GestureZoomHow),
     (ToolText::GesturePan, ToolText::GesturePanHow),
     (
         ToolText::GestureMoveSelection,
         ToolText::GestureMoveSelectionHow,
+    ),
+    (
+        ToolText::GestureAddToSelection,
+        ToolText::GestureAddToSelectionHow,
+    ),
+    (
+        ToolText::GestureRemoveFromSelection,
+        ToolText::GestureRemoveFromSelectionHow,
     ),
     (ToolText::GestureCancel, ToolText::GestureCancelHow),
     (ToolText::GestureNewLine, ToolText::GestureNewLineHow),
@@ -373,16 +383,29 @@ fn egui_button(button: Button) -> PointerButton {
     }
 }
 
+/// How a Select gesture meets the selection when `modifiers` are held: Alt removes, with or
+/// without Shift; Shift alone adds; nothing replaces.
+fn combine(modifiers: Modifiers) -> Combine {
+    if modifiers.alt {
+        Combine::Remove
+    } else if modifiers.shift {
+        Combine::Add
+    } else {
+        Combine::Replace
+    }
+}
+
 /// Left- and right-button presses on the canvas start `pointer_down_by` gestures; the button
 /// that leads one drags and ends it, followed through the pointer itself rather than egui's
 /// widget drag, which any release ends. A release the canvas did not see (while it panned, or
 /// was not editable) ends the gesture where the pointer is; when the button is pressed again in
 /// the frame that finds it, the old gesture is cancelled instead, never stretched to the press.
 fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
-    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read.
-    editor
-        .session
-        .set_square_shapes(ui.input(|i| i.modifiers.shift));
+    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read; with Alt,
+    // it says how a Select gesture meets the selection, which the session reads at the press.
+    let modifiers = ui.input(|i| i.modifiers);
+    editor.session.set_square_shapes(modifiers.shift);
+    editor.session.set_combine(combine(modifiers));
     let pos: Option<Pos2> = response
         .interact_pointer_pos()
         .or_else(|| ui.input(|i| i.pointer.latest_pos()));
@@ -483,19 +506,10 @@ fn paint(
     for (x, y) in crate::canvas_overlay::lacking_cells(session) {
         let rect = cells(x, y, 1, 1);
         if rect.intersects(area) {
-            crate::fonts::dotted_outline(painter, rect.shrink(1.0));
+            crate::fonts::dotted_outline(painter, rect.shrink(1.0), theme::DIM);
         }
     }
-    // The bounding box of the selection until its own borders are drawn.
-    if let Some(outline) = session.selection_outline().map(|region| region.bounds()) {
-        let rect = cells(outline.x, outline.y, outline.w, outline.h);
-        painter.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, theme::BLUE),
-            StrokeKind::Outside,
-        );
-    }
+    surface.outline.paint(painter, image, session);
     if let Some(cursor) = session.text_cursor().filter(|_| session.accepts_text()) {
         let rect = cells(cursor.x, cursor.y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
@@ -523,6 +537,8 @@ fn paint(
         let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
     }
+    // Over the selection it adds to or removes from, and over the cell under the pointer.
+    crate::canvas_overlay::lasso_path(painter, image, session);
 }
 
 #[cfg(test)]
@@ -1089,6 +1105,16 @@ mod tests {
         assert!(!clear(0), "the first cell is drawn");
         assert!(clear(1), "the middle cell is left to the canvas");
         assert!(!clear(2), "the third cell is drawn");
+    }
+
+    #[test]
+    fn shift_adds_alt_removes_and_alt_wins_over_shift() {
+        assert_eq!(combine(Modifiers::NONE), Combine::Replace);
+        assert_eq!(combine(Modifiers::SHIFT), Combine::Add);
+        assert_eq!(combine(Modifiers::ALT), Combine::Remove);
+        assert_eq!(combine(Modifiers::SHIFT | Modifiers::ALT), Combine::Remove);
+        // Ctrl says nothing of the selection.
+        assert_eq!(combine(Modifiers::COMMAND), Combine::Replace);
     }
 
     fn wheel(unit: MouseWheelUnit, y: f32) -> Event {

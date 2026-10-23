@@ -235,6 +235,29 @@ fn choosing_another_tool_moves_nothing() {
     }
 }
 
+/// The wand lights the Fill options and greys them again when it goes: nothing moves, in the
+/// usual window or the smallest.
+#[test]
+fn choosing_the_wand_and_the_other_variants_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        for variant in [
+            Action::Wand,
+            Action::Lasso,
+            Action::Wand,
+            Action::Select,
+            Action::Wand,
+            Action::Pencil,
+        ] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(variant);
+                window.run();
+            });
+            assert_still(&found);
+        }
+    }
+}
+
 #[test]
 fn making_fill_the_right_click_tool_moves_nothing() {
     let mut window = window();
