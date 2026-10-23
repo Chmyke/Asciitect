@@ -25,28 +25,29 @@ fn bracket_action(ctx: &egui::Context, text: &str) -> Option<Action> {
     (Keyboard::of(ctx).binding(action) == action.default_binding()).then_some(action)
 }
 
-/// Where the last brush key press is kept: the action and the pass it was seen in.
-fn keyed_brush_slot() -> egui::Id {
-    egui::Id::new("asciitect-keyed-brush")
-}
-
-/// Notes that a key press just ran the brush `action`, so that the text event the same press
-/// brings is not taken for a second press.
-fn note_keyed_brush(ctx: &egui::Context, action: Action) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|data| data.insert_temp(keyed_brush_slot(), Some((action, pass))));
-}
-
-/// Whether `action` was run by a key press in this pass or the one before, which the typed
-/// character is then the echo of; the note is used up. The text event follows its key in the same
-/// pass, or in the next one when the platform splits them.
-fn take_keyed_brush(ctx: &egui::Context, action: Action) -> bool {
-    let pass = ctx.cumulative_pass_nr();
-    let noted = ctx.data_mut(|data| {
-        data.get_temp_mut_or_default::<Option<(Action, u64)>>(keyed_brush_slot())
-            .take()
-    });
-    noted.is_some_and(|(noted, at)| noted == action && pass.saturating_sub(at) <= 1)
+/// How many key presses of each brush action (by `Action as usize`) the batch holds. The typed
+/// character of a press comes before or after the press, so the two are matched by count and
+/// not by order: a press and its character make one step.
+fn brush_key_presses(
+    ctx: &egui::Context,
+    events: &[Event],
+) -> std::collections::HashMap<usize, usize> {
+    let keyboard = Keyboard::of(ctx);
+    let mut presses = std::collections::HashMap::new();
+    for event in events {
+        if let Event::Key {
+            key,
+            pressed: true,
+            modifiers,
+            ..
+        } = event
+            && let Some(action) = keyboard.resolve(*key, *modifiers)
+            && action.brush_step().is_some()
+        {
+            *presses.entry(action as usize).or_default() += 1;
+        }
+    }
+    presses
 }
 
 impl App {
@@ -82,6 +83,8 @@ impl App {
         }
         let widget_has_focus = ctx.memory(|memory| memory.focused()).is_some();
         let events = ctx.input(|i| i.events.clone());
+        let keyed = brush_key_presses(ctx, &events);
+        let mut texts_seen: std::collections::HashMap<usize, usize> = Default::default();
         for event in events {
             let typing = self.editor.session.accepts_text();
             match event {
@@ -105,10 +108,15 @@ impl App {
                 Event::Text(text) => {
                     // AltGr layouts (AZERTY) write `[` and `]` with a modifier egui may not map
                     // to the bracket keys: the typed character stands in for the key.
-                    if let Some(action) = bracket_action(ctx, &text)
-                        && !take_keyed_brush(ctx, action)
-                    {
-                        self.perform(action);
+                    if let Some(action) = bracket_action(ctx, &text) {
+                        let seen = texts_seen.entry(action as usize).or_default();
+                        *seen += 1;
+                        // A key press of the same batch has run (or will run) one step per
+                        // press; the typed characters beyond those presses are the ones that
+                        // act, whichever of the two the platform sends first.
+                        if *seen > keyed.get(&(action as usize)).copied().unwrap_or(0) {
+                            self.perform(action);
+                        }
                     }
                 }
                 Event::Key {
@@ -166,9 +174,6 @@ impl App {
                         && !matches!(action, Action::Cut | Action::Copy | Action::Paste)
                         && !(action == Action::Deselect && self.escape_is_taken())
                     {
-                        if action.brush_step().is_some() {
-                            note_keyed_brush(ctx, action);
-                        }
                         self.perform(action);
                     }
                 }

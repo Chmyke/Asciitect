@@ -591,6 +591,13 @@ fn press(key: Key, modifiers: Modifiers, typed: Option<&str>) -> Vec<Event> {
     events
 }
 
+/// Delivers `events` in one frame, as a browser or a window system hands over what one key press
+/// made.
+fn batch(window: &mut Window, events: impl IntoIterator<Item = Event>) {
+    window.input_mut().events.extend(events);
+    window.run();
+}
+
 fn pencil_size(window: &Window) -> u8 {
     tip(window, Tool::Pencil).size
 }
@@ -598,17 +605,17 @@ fn pencil_size(window: &Window) -> u8 {
 #[test]
 fn the_bracket_keys_shrink_and_grow_the_tip_by_one_within_the_range() {
     let mut window = window();
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
     assert_eq!(pencil_size(&window), 2);
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
     assert_eq!(pencil_size(&window), 3);
-    send(
+    batch(
         &mut window,
         press(Key::OpenBracket, Modifiers::NONE, Some("[")),
     );
@@ -618,14 +625,14 @@ fn the_bracket_keys_shrink_and_grow_the_tip_by_one_within_the_range() {
         "the button says so"
     );
     for _ in 0..3 {
-        send(
+        batch(
             &mut window,
             press(Key::OpenBracket, Modifiers::NONE, Some("[")),
         );
     }
     assert_eq!(pencil_size(&window), 1, "kept at the smallest size");
     set_tip(&mut window, Tool::Pencil, TipShape::Square, 20);
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
@@ -641,10 +648,10 @@ fn a_key_press_and_its_text_act_once_and_two_presses_act_twice() {
     let mut window = window();
     let mut both = press(Key::CloseBracket, Modifiers::NONE, Some("]"));
     both.extend(press(Key::CloseBracket, Modifiers::NONE, Some("]")));
-    send(&mut window, both);
+    batch(&mut window, both);
     assert_eq!(pencil_size(&window), 3, "two presses, one step each");
     // A key press alone (a page without the text event) acts too.
-    send(&mut window, press(Key::CloseBracket, Modifiers::NONE, None));
+    batch(&mut window, press(Key::CloseBracket, Modifiers::NONE, None));
     assert_eq!(pencil_size(&window), 4);
 }
 
@@ -652,12 +659,12 @@ fn a_key_press_and_its_text_act_once_and_two_presses_act_twice() {
 fn a_bracket_typed_without_a_known_key_acts_like_the_key() {
     let mut window = window();
     // An AZERTY keyboard: the character comes with no bracket key, or with AltGr on a digit.
-    send(&mut window, [Event::Text("]".into())]);
+    batch(&mut window, [Event::Text("]".into())]);
     assert_eq!(pencil_size(&window), 2);
     let altgr = Modifiers::CTRL | Modifiers::ALT;
-    send(&mut window, press(Key::Num5, altgr, Some("[")));
+    batch(&mut window, press(Key::Num5, altgr, Some("[")));
     assert_eq!(pencil_size(&window), 1, "AltGr+5 writes `[` once");
-    send(
+    batch(
         &mut window,
         [Event::Text("a".into()), Event::Text("[]".into())],
     );
@@ -669,7 +676,7 @@ fn the_keys_follow_the_tool_the_group_follows() {
     let mut window = window();
     window.state_mut().perform(Action::Eraser);
     window.run();
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
@@ -679,7 +686,7 @@ fn the_keys_follow_the_tool_the_group_follows() {
     window.state_mut().perform(Action::Line);
     window.run();
     assert_eq!(window.state().editor.session.tip_tool(), Some(Tool::Eraser));
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
@@ -687,7 +694,7 @@ fn the_keys_follow_the_tool_the_group_follows() {
     assert!(window.state_mut().editor.session.set_right_tool(Tool::Fill));
     window.run();
     assert_eq!(window.state().editor.session.tip_tool(), None);
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
@@ -701,11 +708,11 @@ fn typing_a_text_writes_the_bracket_and_sets_nothing() {
     window.key_press(Key::T);
     window.run();
     click(&mut window, 1, 1);
-    send(
+    batch(
         &mut window,
         press(Key::OpenBracket, Modifiers::NONE, Some("[")),
     );
-    send(
+    batch(
         &mut window,
         press(Key::CloseBracket, Modifiers::NONE, Some("]")),
     );
@@ -751,4 +758,38 @@ fn the_shortcuts_window_lists_both_actions_and_the_search_for_brush_finds_them()
             .is_none(),
         "the search filtered the rows"
     );
+}
+
+#[test]
+fn the_text_before_the_key_or_after_it_is_one_step_as_either_alone() {
+    let key = || press(Key::CloseBracket, Modifiers::NONE, None);
+    let text = || vec![Event::Text("]".into())];
+    // The browser build sends the text first, the desktop the key first.
+    let orders: [(&str, Vec<Event>, u8); 4] = [
+        ("text then key", [text(), key()].concat(), 2),
+        ("key then text", [key(), text()].concat(), 2),
+        ("text only", text(), 2),
+        ("key only", key(), 2),
+    ];
+    for (name, events, size) in orders {
+        let mut window = window();
+        batch(&mut window, events);
+        assert_eq!(pencil_size(&window), size, "{name}");
+    }
+}
+
+#[test]
+fn two_presses_in_one_batch_are_two_steps_in_any_order() {
+    let key = || press(Key::CloseBracket, Modifiers::NONE, None);
+    let text = || vec![Event::Text("]".into())];
+    let orders = [
+        [text(), key(), text(), key()].concat(),
+        [key(), text(), key(), text()].concat(),
+        [key(), key(), text(), text()].concat(),
+    ];
+    for events in orders {
+        let mut window = window();
+        batch(&mut window, events);
+        assert_eq!(pencil_size(&window), 3);
+    }
 }
