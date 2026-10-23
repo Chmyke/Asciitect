@@ -80,6 +80,54 @@ fn wait_for_the_write(window: &mut Window) {
     }
 }
 
+/// The size the window was asked to take this frame, if any.
+fn resized_to(window: &Window) -> Option<eframe::egui::Vec2> {
+    window.output().viewport_output[&ViewportId::ROOT]
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            eframe::egui::ViewportCommand::InnerSize(size) => Some(*size),
+            _ => None,
+        })
+}
+
+/// What the system reports about the window and its screen: a 30-point title bar above.
+fn report_on_screen(window: &mut Window, inner: eframe::egui::Vec2, monitor: eframe::egui::Vec2) {
+    let top_left = pos2(555.0, 25.0);
+    let inner_rect = Rect::from_min_size(top_left + vec2(0.0, 30.0), inner);
+    let outer_rect = Rect::from_min_size(top_left, inner + vec2(0.0, 30.0));
+    report_window(window, inner_rect, outer_rect, false);
+    window
+        .input_mut()
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .monitor_size = Some(monitor);
+}
+
+/// Seen on 2026-10-23: the window had grown to 32,728 points high on a 1080-point screen, and
+/// every dialog, centred on it, opened far below the screen with no way to reach it.
+#[test]
+fn a_window_taller_than_its_screen_is_brought_back_within_it() {
+    let mut window = window_of(App::new());
+    report_on_screen(&mut window, vec2(864.0, 32728.0), vec2(1920.0, 1080.0));
+    window.step();
+    let size = resized_to(&window).expect("the window is resized");
+    assert!(size.y + 30.0 <= 1080.0, "{size:?}");
+    assert_eq!(size.x, 864.0);
+    // Asked once: a system that keeps the size is not asked again at every frame.
+    window.step();
+    assert_eq!(resized_to(&window), None);
+}
+
+#[test]
+fn a_window_that_fits_its_screen_keeps_its_size() {
+    let mut window = window_of(App::new());
+    report_on_screen(&mut window, vec2(1240.0, 820.0), vec2(1920.0, 1080.0));
+    window.run();
+    assert_eq!(resized_to(&window), None);
+}
+
 #[test]
 fn the_window_starts_with_the_remembered_settings() {
     let mut app = App::new().with_preferences(remembered(), None);

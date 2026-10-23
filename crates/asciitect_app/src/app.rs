@@ -56,6 +56,10 @@ pub struct App {
     /// The window may close: the changes were saved or discarded.
     quit: bool,
     window_title: String,
+    /// The inner size of the window when it was last asked to fit its screen: asked once, so a
+    /// system that refuses is not asked again at every frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    oversize: Option<egui::Vec2>,
     /// The settings last applied or written, compared each frame to notice a change, and the
     /// wait before they are written.
     keeper: Keeper,
@@ -94,6 +98,8 @@ impl Default for App {
             panels: Panels::default(),
             quit: false,
             window_title: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            oversize: None,
             keeper: Keeper::new(Preferences::default(), None),
             export_settings: ExportSettings::default(),
             browser: None,
@@ -301,6 +307,24 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.window_title = title;
+        }
+        // A page has no window of its own to resize.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((inner, size)) = ctx.input(|i| {
+            let viewport = i.viewport();
+            if viewport.minimized == Some(true) || viewport.maximized == Some(true) {
+                return None;
+            }
+            let inner = viewport.inner_rect?;
+            let frame = viewport
+                .outer_rect
+                .map_or(egui::Vec2::ZERO, |outer| outer.size() - inner.size());
+            let size = crate::layout::fit_on_screen(inner.size(), frame, viewport.monitor_size?)?;
+            Some((inner.size(), size))
+        }) && self.oversize != Some(inner)
+        {
+            self.oversize = Some(inner);
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         }
         if self.quit {
             ctx.send_viewport_cmd(ViewportCommand::Close);

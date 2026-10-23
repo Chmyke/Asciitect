@@ -31,6 +31,20 @@ pub const MIN_CANVAS_WIDTH: f32 = 320.0;
 /// The smallest window: the side panels and a usable canvas.
 pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
 
+/// The inner size that brings a window larger than its screen back within it, or `None` when
+/// it fits. `frame` is what the system adds around the inner size (the title bar). A dialog is
+/// centred on the window: on a window taller than the screen, it would open out of reach.
+pub fn fit_on_screen(
+    inner: egui::Vec2,
+    frame: egui::Vec2,
+    monitor: egui::Vec2,
+) -> Option<egui::Vec2> {
+    let limit = (monitor - frame).max(egui::Vec2::from(MIN_WINDOW));
+    // Half a point of slack: a size converted back and forth between points and pixels.
+    let over = inner.x > limit.x + 0.5 || inner.y > limit.y + 0.5;
+    over.then(|| inner.min(limit))
+}
+
 /// Height the timeline starts with, in points.
 pub const DEFAULT_TIMELINE_HEIGHT: f32 = 210.0;
 
