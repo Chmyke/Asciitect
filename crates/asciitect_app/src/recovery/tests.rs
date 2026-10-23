@@ -427,6 +427,24 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn a_launch_removes_the_old_lock_of_a_session_dead_before_any_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let dead = dir.path().join("session-dead.lock");
+    std::fs::write(&dead, "").unwrap();
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(&dead)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - day)
+        .unwrap();
+    let autosave = Autosave::new(dir.path().to_owned());
+    assert!(!dead.exists(), "{:?}", names(dir.path()));
+    assert_eq!(names(dir.path()).len(), 1, "only this launch's lock");
+    drop(autosave);
+}
+
+#[test]
 fn a_launch_that_leaves_no_backup_leaves_no_lock() {
     let dir = tempfile::tempdir().unwrap();
     let autosave = Autosave::named(dir.path().to_owned(), "session-done".to_owned());

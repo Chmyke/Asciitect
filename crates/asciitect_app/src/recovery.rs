@@ -83,8 +83,10 @@ fn backup_file(dir: &Path, name: &str) -> PathBuf {
 }
 
 impl Autosave {
-    /// Backups named after this launch: its start time and process.
+    /// Backups named after this launch: its start time and process. The locks that sessions
+    /// dead before any backup left behind go first.
     pub fn new(dir: PathBuf) -> Self {
+        Recovery::new(&dir).forget_dead_locks();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_nanos());

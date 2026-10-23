@@ -266,6 +266,38 @@ impl Recovery {
         }
     }
 
+    /// Removes the locks of sessions that died before writing a backup: no backup beside them,
+    /// nobody holding them, and older than `ORPHAN_AGE`, so that a launch still between
+    /// creating its lock and taking it is left alone. A failure only leaves an empty file.
+    pub fn forget_dead_locks(&self) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let now = SystemTime::now();
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_none_or(|extension| extension != "lock") {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > ORPHAN_AGE);
+            if !old {
+                continue;
+            }
+            // `forget` keeps a lock whose backup exists; the claim proves nobody runs it.
+            if let Ok(_claim) = self.claim(name) {
+                let _ = self.forget(name);
+            }
+        }
+    }
+
     /// Backups left by a previous run, sorted by name.
     pub fn list(&self) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(&self.dir) else {
@@ -585,6 +617,52 @@ mod tests {
         assert!(entries(dir.path()).is_empty());
         drop(claim);
         assert!(recovery.forget("../escape").is_err());
+    }
+
+    /// Makes `name` in `dir` look written `ago` before now.
+    fn age(dir: &Path, name: &str, ago: Duration) {
+        let file = fs::File::options()
+            .write(true)
+            .open(dir.join(name))
+            .unwrap();
+        file.set_modified(SystemTime::now() - ago).unwrap();
+    }
+
+    #[test]
+    fn a_dead_lock_without_backup_goes_once_it_is_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = Recovery::new(dir.path());
+        let old = ORPHAN_AGE + Duration::from_secs(60);
+        // A session that died before writing a backup.
+        drop(recovery.claim("dead").unwrap());
+        age(dir.path(), "dead.lock", old);
+        // One that died after writing one: its backup is offered at the next launch.
+        drop(recovery.claim("kept").unwrap());
+        recovery.store("kept", "x").unwrap();
+        age(dir.path(), "kept.lock", old);
+        // One still running, for long, without a backup yet.
+        let running = recovery.claim("running").unwrap();
+        age(dir.path(), "running.lock", old);
+        // One that died a moment ago: it may be a launch still starting.
+        drop(recovery.claim("recent").unwrap());
+        fs::write(dir.path().join("notes.lock.txt"), "x").unwrap();
+        recovery.forget_dead_locks();
+        assert_eq!(
+            entries(dir.path()),
+            vec![
+                "kept.asciitect",
+                "kept.lock",
+                "notes.lock.txt",
+                "recent.lock",
+                "running.lock"
+            ]
+        );
+        drop(running);
+        assert!(
+            Recovery::new(dir.path().join("missing")).list().is_empty(),
+            "a missing folder is no error"
+        );
+        Recovery::new(dir.path().join("missing")).forget_dead_locks();
     }
 
     #[test]
