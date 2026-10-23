@@ -188,3 +188,22 @@
 ## État
 
 - 2026-10-23 : plan écrit.
+- 2026-10-23 : lot R3b fait sur la branche `reprises-ascii-motion` (commits `8b935d5` à `9f590ac`, depuis `3d7bc09`). Six tâches relues une à une (une correction : la baguette construisait une liste de toutes les cases), relecture d'ensemble, une vague de correction re-relue. `verify.ps1` : ALL CHECKS PASSED (2 490 tests, banc Edge compris). Banc Edge : 372 vérifications, toutes vertes. Wasm 8 234 247 octets, marge 4 348 665 octets sous 12 Mio.
+- Mesures (release) : contour d'une forme libre de 7 000 x 7 000 calculé en 124 ms (seuil 1 s) ; baguette sur la plus grande image (1 024 x 1 024, `MAX_CANVAS`) en 5,5 ms (Local) et 2,5 ms (All). Une image fait au plus 1 024 x 1 024 cases ; les 50 millions de la spec valent pour tout le dessin (calques et images) : la sélection d'une image reste donc petite. Pire cas du dessin du contour (baguette « All » sur un damier de 1 024 x 1 024, environ 2 millions de bords) : 440 ms par image avant garde-fou, 0,12 ms après ; au-delà de 10 000 bords visibles, le contour devient le cadre de la forme (illisible case à case à cette densité). Ce damier garde environ 40 Mo de bords en mémoire et 23 à 45 ms de calcul à chaque changement de forme (pas à chaque image).
+- Décisions prises en route (choix · raison · comment annuler) :
+  - Changer de variante garde une copie collée qui flotte (seul un geste de sélection en cours est annulé) · perdre un collage sans prévenir serait pire · une ligne dans `set_select_shape`.
+  - Avec Maj ou Alt, un appui pendant qu'une copie flotte la pose d'abord, puis commence la nouvelle forme ; Échap ne la relève pas · comme un clic ailleurs aujourd'hui · une condition dans `pointer_down_by`.
+  - La baguette, appuyée dans la sélection sans touche, la déplace (spec : « quelle que soit la variante ») · Photoshop ferait une nouvelle sélection · une condition.
+  - Lasso : règle « non nul » sur le polygone des centres des cases du tracé, plus les cases du tracé et du trait de fermeture.
+  - Le triangle des boutons à variantes est en bas à gauche (le badge du clic droit est en bas à droite, utile pour Rectangle en R3c) ; la maquette le montrait en bas à droite.
+  - Un rectangle garde exactement l'ancien trait d'egui ; une forme libre est peinte en bandes (mêmes pixels à 100 % et 200 %, un ton plus clair à 125 %) · aucun changement visible pour le rectangle · retirer une branche dans `SelectionOutline::paint`.
+  - Textes visibles à confirmer : l'action M s'appelle « Rectangle selection » (aide et bouton) ; infobulle « Click again: Lasso · Q, Magic wand · W » ; ligne d'aide « Remove from the selection » ; infobulle de Fill grisé « ...or the Magic wand, to change how far they reach ».
+  - Pas de nombre de cases choisies dans la barre d'état (montré par la maquette, écarté par la spec).
+- Reports (mineurs, non traités) : `union`, `minus`, `clipped` parcourent tout le rectangle englobant (au plus 1 million de cases) ; `selection_revision` monte parfois sans changement de forme (un recalcul de plus) ; `Clip` garde `w` et `h` à côté de sa forme sans vérification ; la phrase « Click again » prend exactement deux noms (à revoir en R3c) ; une aide de test en double (`menu_row`) ; la règle des sommets du trait de fermeture du lasso n'a pas de test ; un tracé Maj ou Alt sur une très grande forme libre recombine à chaque case du pointeur (non mesuré).
+- À regarder à l'œil sur le PC (fenêtre 880x560, puis plus grande, puis dans Edge) :
+  - Les icônes du lasso et de la baguette, et le petit triangle du bouton Select : lisibles, bien placés.
+  - Un second clic sur Select ouvre le menu à droite du bouton ; Échap le ferme sans désélectionner ; Q, W, M.
+  - Un lasso à main levée, une boucle qui se croise ; la baguette en Local puis All, avec Writes sur glyphe seul.
+  - Maj ajoute, Alt retire ; sur le bureau Windows, un appui seul sur Alt pendant le dessin n'ouvre pas le menu système de la fenêtre.
+  - Déplacer, copier-coller, retourner et pivoter une forme en L : les cases hors forme ne bougent pas.
+  - Le contour en escalier à plusieurs zooms, et en Edge à 125 %.
