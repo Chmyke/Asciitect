@@ -587,6 +587,38 @@ fn a_large_project_opens_a_slice_a_frame_and_can_be_cancelled() {
     assert!(!window.state().editor.is_modified());
 }
 
+/// Found on the Windows check of 2026-10-23: the window stayed on "Opening project 100 %" until
+/// the mouse moved, and a click on its Cancel button, gone already, drew on the canvas.
+#[test]
+fn the_frame_that_ends_a_work_asks_for_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = large_project(dir.path());
+    let mut window = window();
+    // As on the desktop: the worker thread ends the work between two frames, with no input.
+    window.state_mut().pilot = asciitect_app::work::Pilot::Background;
+    answer_with(
+        &mut window,
+        Answers {
+            open: Some(path),
+            ..Answers::default()
+        },
+    );
+    window.key_press_modifiers(Modifiers::COMMAND, Key::O);
+    window.step();
+    for _ in 0..500 {
+        if window.state().dialog.is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        window.step();
+    }
+    assert!(window.state().dialog.is_none(), "the project never opened");
+    assert!(
+        window.ctx.has_requested_repaint(),
+        "the progress window just closed: the next frame must show it gone"
+    );
+}
+
 #[test]
 fn closing_while_a_large_project_opens_waits_for_it_then_closes() {
     let dir = tempfile::tempdir().unwrap();

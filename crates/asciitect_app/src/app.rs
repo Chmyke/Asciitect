@@ -243,6 +243,9 @@ impl App {
                 }
                 self.dialog = None;
                 self.answer(answer);
+                // This frame still shows the dialog. A click answers with input, which brings
+                // the next frame; a work that ended on its own thread does not.
+                ui.ctx().request_repaint();
                 if self.dialog.is_none() {
                     self.dialog = self.queued.take();
                     // A close asked during work: with nothing left to lose, it needs no question.
