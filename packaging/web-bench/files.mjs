@@ -61,9 +61,7 @@ export const OUTLINE_FONT = join(REPO, 'crates', 'asciitect_io', 'assets', 'Abel
 
 const start = (n) => ({ start: n });
 const end = (n) => ({ end: n });
-/** The number of fonts builtin_fonts() lists (crates/asciitect_io/src/builtin.rs): change it with that list. The Open font button comes right after them and the row of the drawing's own font. */
-const BUILT_IN_FONTS = 10;
-/** Whether a chooser's `accept` list offers every font the one Open font button takes. */
+/** Whether a chooser's `accept` list offers every font the one Import button takes. */
 const allFonts = (accept = '') => ['.asciifont', '.ttf', '.otf'].every((ext) => accept.split(',').includes(ext));
 /** Whether a chooser's `accept` list offers PNG, JPEG and GIF files, the three kinds of image the program reads. */
 const allImages = (accept = '') => ['.png', '.jpg', '.jpeg', '.gif'].every((ext) => accept.split(',').includes(ext));
@@ -84,13 +82,16 @@ const WINDOWS = {
   recover: { Recover: start(0), 'Discard backups': start(1), Later: end(0) },
   // Its second step, which asks before the copies are deleted. Stops: Discard backups, Back.
   confirm: { 'Discard backups': start(0), Back: end(0) },
-  // Stops: the row of the drawing's own font, the built-in fonts, Open font (greyed, hence skipped,
-  // while a font is read or converted), (the settings of an import), Export, Apply font, Cancel.
-  // Export is counted from the start: it is pressed only in a window that shows no import settings.
+  // Stops: the rows of the list (the drawing's own font, the built-in fonts, those of Yours), (the
+  // settings of an import), the checkbox of the lacking characters (when some are lacking), Import
+  // (greyed, hence skipped, while a font is read or converted), Apply (greyed while the settings
+  // convert), Cancel. All counted from the end: what comes before Import changes with the font.
+  // Apply is enabled whenever Import is pressed here (the panel opens with the drawing's font as
+  // its preview). Export is not a button any more: it is an entry of the menu of a row (see
+  // FONT_ROW and FONT_EXPORT).
   fonts: {
-    'Open font': start(BUILT_IN_FONTS + 1),
-    'Export .asciifont': start(BUILT_IN_FONTS + 2),
-    'Apply font': end(1),
+    Import: end(2),
+    Apply: end(1),
     Cancel: end(0),
   },
 };
@@ -106,6 +107,11 @@ const WINDOWS = {
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
+// The font panel takes the right column: the row "Document font" of its list (first row, under the
+// part title "This drawing"), and the entry Export .asciifont… of the menu a right click on it opens
+// (the first entry in a page: Keep in my fonts is only offered on the desktop).
+const FONT_ROW = 'Document font row of the font panel';
+const FONT_EXPORT = 'Export .asciifont entry of the menu of that row';
 const MIRROR_TOGGLE = 'Mirror left-right toggle of the tool options';
 const SLASH_GLYPH = 'the slash in the glyph list of the side panel';
 // The Reference image button of the top bar, and the Import image button of the panel it opens. The
@@ -121,6 +127,8 @@ const CONTRAST = 'Contrast slider of the workshop, at 85 %';
 const APPLY = 'Apply button of the workshop';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
+  [FONT_ROW]: { x: 1100, y: 136 },
+  [FONT_EXPORT]: { x: 1150, y: 153 },
   [MIRROR_TOGGLE]: { x: 891, y: 133 },
   [SLASH_GLYPH]: { x: 1215, y: 273 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
@@ -266,6 +274,9 @@ export async function fileScenarios(kit) {
    * buttons (Undo) and the panels, whatever the drawing is.
    */
   const CANVAS = { x0: 107, y0: 56, x1: 499, y1: 281 };
+  /** The part of a picture under the list of the font panel, at the right: where the settings of an import are. */
+  const SETTINGS = { x0: 500, x1: 640, y0: 284, y1: 316 };
+  const settingsOf = (pic) => Buffer.concat(Array.from({ length: SETTINGS.y1 - SETTINGS.y0 }, (_, row) => pic.subarray(((SETTINGS.y0 + row) * 640 + SETTINGS.x0) * 3, ((SETTINGS.y0 + row) * 640 + SETTINGS.x1) * 3)));
   const canvasOf = (pic) => Buffer.concat(Array.from({ length: CANVAS.y1 - CANVAS.y0 }, (_, row) => pic.subarray(((CANVAS.y0 + row) * 640 + CANVAS.x0) * 3, ((CANVAS.y0 + row) * 640 + CANVAS.x1) * 3)));
   /** How many pixels of `a` differ from those of `b` by more than SAME_LEVEL: `near` only says whether they are few. */
   const differing = (a, b) => {
@@ -401,6 +412,16 @@ export async function fileScenarios(kit) {
       /** The focus is on a stop the program put it on (the name field of the save window). */
       startsOn(place) { where = place; },
     };
+  }
+
+  /** Right-clicks a named position (the page holds back the browser's menu); returns once the picture rests. */
+  async function rightClick(b, name) {
+    const { x, y } = CLICKS[name];
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await sleep(300);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'right', clickCount: 1 });
+    await sleep(600);
   }
 
   /** Clicks a named position; returns the pictures seen while the pointer rested on it, before the click. */
@@ -840,23 +861,25 @@ export async function fileScenarios(kit) {
     check('Escape closes it, and the pointer is still on the button (the hovered picture is back)', within(await still(b), hovered), 'the pointer rests on the Fonts button');
     await openFonts(b, plain, 'second time');
     const focus = focusIn(page, WINDOWS.fonts);
-    const chose = await page.choose(OUTLINE_FONT, () => focus.press('Open font', { focusLost: true }));
-    check('Open font opens the file chooser, for bitmap and outline fonts alike', chose && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
+    const chose = await page.choose(OUTLINE_FONT, () => focus.press('Import', { focusLost: true }));
+    check('Import opens the file chooser, for bitmap and outline fonts alike', chose && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
     const converted = await still(b, 1000, 60000);
     check('the font is converted (the picture comes to rest on a new window)', apart(converted, panel));
-    await focus.press('Apply font');
+    await focus.press('Apply');
     const applied = await still(b);
     await escape(b); // closes a window that is still open; changes nothing otherwise
-    check('Apply font closed the font window (Escape has nothing left to close)', within(await still(b), applied) && apart(applied, converted));
-    await openFonts(b, applied, 'after Apply font');
-    const again = focusIn(page, WINDOWS.fonts);
-    await again.press('Export .asciifont');
+    check('Apply closed the font window (Escape has nothing left to close)', within(await still(b), applied) && apart(applied, converted));
+    await openFonts(b, applied, 'after Apply');
+    const before = await still(b);
+    await rightClick(b, FONT_ROW);
+    check('a right click on the Document font row opens its menu (the picture changes)', apart(await still(b), before), `clicked at ${JSON.stringify(CLICKS[FONT_ROW])}: has the layout moved? read CLICKS again`);
+    await click(b, FONT_EXPORT);
     const file = await page.download('animation.asciifont');
     check('Export .asciifont downloads animation.asciifont', !!file, JSON.stringify(page.downloads));
     if (file) {
       const ref = page.path('reference.asciifont');
       ran('asciitect-cli import-font ran', run('import-font', OUTLINE_FONT, ref));
-      sameGlyphs('the font has the characters and pixels of asciitect-cli import-font at the same settings (so Apply font applied it)', file, ref);
+      sameGlyphs('the font has the characters and pixels of asciitect-cli import-font at the same settings (so Apply applied it)', file, ref);
     }
     silent(b);
   });
@@ -985,30 +1008,34 @@ export async function fileScenarios(kit) {
     await openFonts(b, plain, 'for the import');
     const focus = focusIn(page, WINDOWS.fonts);
     const before = await still(b);
-    // A refusal leaves the keyboard focus on the Open font button (a conversion that follows takes it away).
+    // A refusal leaves the keyboard focus on the Import button (a conversion that follows takes it away).
     padded(LIMIT + 1);
-    check('Open font opens the chooser, outline fonts included', await page.choose(file, () => focus.press('Open font')) && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
+    check('Import opens the chooser, outline fonts included', await page.choose(file, () => focus.press('Import')) && allFonts(page.chooser.at(-1).accept), JSON.stringify(page.chooser.at(-1)));
     const refused = await still(b);
     check('a font of 16 MiB and one byte is refused (the picture changes)', apart(refused, before));
     check('the page refused it before reading it (no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is the page's own, made before the file is read: the words are those of a file far
     // above any limit (the importer, which would read it, words its refusal differently).
     writeFileSync(file, Buffer.alloc(65 * 1024 * 1024));
-    check('the chooser opens again', await page.choose(file, () => focus.press('Open font')), String(page.chooser.length));
+    check('the chooser opens again', await page.choose(file, () => focus.press('Import')), String(page.chooser.length));
     const refusedFar = await still(b);
     check('a font of 65 MiB gets the same words as one of 16 MiB and one byte (so the limit is 16 MiB, not 64)', within(refused, refusedFar) && within(refusedFar, refused));
     check('the page refused it before reading it too (still no read of font.ttf)', JSON.stringify(await readOfFont()) === '[]', JSON.stringify(await readOfFont()));
     // The refusal is not a broken import: the same font, whole, is converted.
     copyFileSync(OUTLINE_FONT, file);
-    check('the chooser opens a third time', await page.choose(file, () => focus.press('Open font', { focusLost: true })), String(page.chooser.length));
+    check('the chooser opens a third time', await page.choose(file, () => focus.press('Import', { focusLost: true })), String(page.chooser.length));
     const converted = await still(b, 1000, 60000);
     check('the font itself is converted (the picture comes to rest on a new window)', apart(converted, refused) && apart(converted, before));
     check('the page read exactly that font (the counter sees reads)', JSON.stringify(await readOfFont()) === JSON.stringify([`arrayBuffer:${font.length}`]), JSON.stringify(await readOfFont()));
     // And at the limit exactly it is still taken.
     padded(LIMIT);
-    check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Open font', { focusLost: true })), String(page.chooser.length));
+    check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Import', { focusLost: true })), String(page.chooser.length));
     const atLimit = await still(b, 1000, 60000);
-    check('the same font padded to exactly 16 MiB is converted just the same', within(atLimit, converted) && within(converted, atLimit), 'same window, same name, same preview');
+    // The first import stays in "Yours": the list has one more row ("font 2"), so the whole window
+    // differs. What must be the same is what the conversion made: the settings under the list (the
+    // file, the cell, the size, the ink) and the drawing with the new font.
+    const same = (of) => atLimit.some((p) => converted.some((q) => near(of(p), of(q))));
+    check('the same font padded to exactly 16 MiB is converted just the same (same settings, same drawing; a second row in Yours)', same(settingsOf) && same(canvasOf) && apart(atLimit, converted), 'the settings under the list and the canvas are those of the first import');
     check('the page read it whole, since it is not above the limit', (await readOfFont()).includes(`arrayBuffer:${LIMIT}`), JSON.stringify(await readOfFont()));
     rmSync(file, { force: true });
     silent(b);
