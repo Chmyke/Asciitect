@@ -36,7 +36,8 @@ impl Library {
         &self.dir
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    /// The file of the font kept as `name`.
+    pub fn file(&self, name: &str) -> PathBuf {
         self.dir.join(format!("{name}.asciifont")) // text-ok: a file name
     }
 

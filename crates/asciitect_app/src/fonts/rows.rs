@@ -1,7 +1,7 @@
 //! A row of the font list: the font's name written with the font itself, and what it holds.
 
 use asciitect_core::Font;
-use asciitect_text::{FontsText, Phrase};
+use asciitect_text::FontsText;
 use eframe::egui::{
     self, Align2, CursorIcon, FontId, Rect, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
     WidgetType, emath::GuiRounding, pos2, vec2,
@@ -125,9 +125,26 @@ pub(super) fn library_row(
     let height = name_height + 2.0 * ROW_PADDING;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-    // The name is drawn, not written: this is what a screen reader and a test read.
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, name));
+    // What the right of the row says: the work going on, or what the font holds.
+    let aside = if busy {
+        Some(FontsText::Converting.to_string())
+    } else {
+        font.map(|font| {
+            FontsText::LibraryRowSummary {
+                width: font.cell_w(),
+                height: font.cell_h(),
+                glyphs: font.glyphs().len(),
+            }
+            .to_string()
+        })
+    };
+    // The name and what follows it are drawn, not written: this is what a screen reader and a
+    // test read.
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, name);
+        info.current_text_value = aside.clone();
+        info
+    });
     let mut cut = false;
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
@@ -159,8 +176,8 @@ pub(super) fn library_row(
         let right = rect.right() - 2.0 * ROW_PADDING;
         let mut name_right = right;
         if busy {
-            let text = FontsText::Converting.show();
-            let galley = painter.layout_no_wrap(text.into_owned(), small, crate::theme::DIM);
+            let text = aside.clone().unwrap_or_default();
+            let galley = painter.layout_no_wrap(text, small, crate::theme::DIM);
             let text_left = right - galley.size().x;
             painter.galley(
                 pos2(text_left, rect.center().y - galley.size().y / 2.0),
@@ -174,13 +191,7 @@ pub(super) fn library_row(
             );
             egui::Spinner::new().size(side).paint_at(ui, spinner);
             name_right = spinner.left() - 2.0 * ROW_PADDING;
-        } else if let Some(font) = font {
-            let summary = FontsText::LibraryRowSummary {
-                width: font.cell_w(),
-                height: font.cell_h(),
-                glyphs: font.glyphs().len(),
-            }
-            .to_string();
+        } else if let Some(summary) = &aside {
             let at = painter.text(
                 pos2(right, rect.center().y),
                 Align2::RIGHT_CENTER,

@@ -39,12 +39,7 @@ pub enum FontsText {
     TypeSizePixels {
         value: f32,
     },
-    // Until the settings apply by themselves (the next step of the panel redesign).
-    UpdatePreview,
-    UpdatePreviewHint,
     ImportNote,
-    ConvertingFont,
-    ReadingFont,
     CouldNotStartReading {
         error: String,
     },

@@ -862,50 +862,145 @@ fn abel() -> std::sync::Arc<[u8]> {
     std::sync::Arc::from(std::fs::read(path).unwrap())
 }
 
-/// The font panel of a window, converting Abel at `budget` work units a frame.
-fn converting_abel(budget: u64) -> Window {
-    let mut window = window_with_font_folder(no_font_folder_yet());
+/// The font panel of a window that keeps its fonts in a folder of its own (given back with it),
+/// converting Abel at `budget` work units a frame.
+fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
+    let library = tempfile::tempdir().unwrap();
+    let mut window = window_with_font_folder(library.path());
     window.get_by_role_and_label(Role::Button, "Fonts…").click();
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
     fonts.set_pilot(Pilot::InFrame { budget });
-    fonts.import(abel());
-    window
+    fonts.import("Abel.ttf", abel());
+    (window, library)
+}
+
+/// What `change` moved in the font panel in any of the frames that follow it, then once `settle`
+/// has brought the window to rest, as `change_moves_in_every_frame` lists it. The drawing beside
+/// the panel changes with the font shown, which is the point of it.
+fn panel_moves_in_every_frame(
+    window: &mut Window,
+    change: impl FnOnce(&mut Window),
+    settle: impl FnOnce(&mut Window),
+) -> Vec<String> {
+    send(window, [Event::PointerGone]);
+    let before = places(window);
+    change(window);
+    let mut found = Vec::new();
+    for frame in 1..=FRAMES_LOOKED_AT {
+        window.step();
+        found.extend(
+            panel_moves(window, &before)
+                .into_iter()
+                .map(|moved| format!("frame {frame}: {moved}")),
+        );
+    }
+    settle(window);
+    send(window, [Event::PointerGone]);
+    found.extend(
+        panel_moves(window, &before)
+            .into_iter()
+            .map(|moved| format!("at rest: {moved}")),
+    );
+    found
+}
+
+/// What moved in the font panel since `before`.
+fn panel_moves(window: &Window, before: &BTreeMap<NodeId, (String, Rect)>) -> Vec<String> {
+    let panel_right = window
+        .state()
+        .editor
+        .overlay_right
+        .expect("the panel lies over the canvas");
+    moves_by(before, &places(window), |_, was, now| {
+        was.max.x <= panel_right && apart(was, now)
+    })
+}
+
+/// Rests until changed settings of a font have waited their half a second and are converted.
+fn rest_after_settings(window: &mut Window) {
+    window.run_steps(40);
+    window.run();
 }
 
 #[test]
 fn a_changed_cell_size_moves_nothing_in_the_font_panel() {
-    let mut window = converting_abel(u64::MAX);
+    let (mut window, _library) = converting_abel(u64::MAX);
     window.run();
     assert!(!font_apply_greyed(&window), "converted");
     window.get_by_value("8 px").focus();
     window.run();
-    let found = change_moves_in_every_frame(
+    let found = panel_moves_in_every_frame(
         &mut window,
         |window| {
             window.key_press_modifiers(Modifiers::COMMAND, Key::A);
             window.event(Event::Text("9".into()));
             window.key_press(Key::Enter);
         },
-        rest,
+        rest_after_settings,
     );
-    window.get_by_label("Update the preview to apply these settings.");
+    assert_eq!(
+        window.state().editor.session.doc().font.cell_w(),
+        9,
+        "converted again"
+    );
     assert_still(&found);
 }
 
+/// The row of the font to come appears at the top of "Yours", then the font lands and its
+/// settings appear under the list; converted again, its row turns busy for a while. None of it
+/// moves the rest of the panel.
 #[test]
 fn converting_a_font_moves_nothing_in_the_font_panel() {
-    let mut window = converting_abel(u64::MAX);
+    let library = tempfile::tempdir().unwrap();
+    let mut window = window_with_font_folder(library.path());
+    window.get_by_role_and_label(Role::Button, "Fonts…").click();
     window.run();
     window.state_mut().panels.fonts.set_pilot(Pilot::InFrame {
         budget: FRAME_BUDGET,
     });
-    let found = change_moves_in_every_frame(
+    let mut found = panel_moves_in_every_frame(
         &mut window,
-        |window| window.get_by_label("Update preview").click(),
+        |window| window.state_mut().panels.fonts.import("Abel.ttf", abel()),
         rest,
     );
-    assert!(window.query_by_label("Converting font…").is_none());
+    window.get_by_label("From Abel.ttf");
+    assert!(window.query_by_value("Converting…").is_none());
+    assert!(!font_apply_greyed(&window), "converted");
+    // A taller cell: converted again after the wait, slowly enough to be seen converting.
+    window.get_by_value("16 px").focus();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(Pilot::InFrame { budget: 1 });
+    send(&mut window, [Event::PointerGone]);
+    let before = places(&window);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.event(Event::Text("17".into()));
+    window.key_press(Key::Enter);
+    window.run_steps(40);
+    assert!(window.query_by_value("Converting…").is_some());
+    found.extend(
+        panel_moves(&window, &before)
+            .into_iter()
+            .map(|moved| format!("converting again: {moved}")),
+    );
+    for _ in 0..5000 {
+        if window.query_by_value("Converting…").is_none() {
+            break;
+        }
+        window.step();
+    }
+    window.run();
+    send(&mut window, [Event::PointerGone]);
+    found.extend(
+        panel_moves(&window, &before)
+            .into_iter()
+            .map(|moved| format!("converted again: {moved}")),
+    );
+    assert!(window.query_by_value("Converting…").is_none());
     assert!(!font_apply_greyed(&window), "converted again");
     assert_still(&found);
 }
@@ -997,7 +1092,7 @@ fn a_label_sits_level_with_the_value_it_names() {
     let mut window = crate::common::window();
     open_export(&mut window);
     level("Export", &window, "Scale", spin(&window, "Scale"));
-    let mut window = converting_abel(u64::MAX);
+    let (mut window, _library) = converting_abel(u64::MAX);
     window.run();
     let cell = window.get_by_value("8 px").rect();
     level("Fonts", &window, "Cell", cell);

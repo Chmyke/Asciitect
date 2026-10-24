@@ -240,7 +240,7 @@ fn converting(budget: u64) -> Window {
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
     fonts.set_pilot(Pilot::InFrame { budget });
-    fonts.import(abel());
+    fonts.import("Abel.ttf", abel());
     window
 }
 
@@ -256,18 +256,15 @@ fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_
             .panels
             .fonts
             .set_pilot(Pilot::InFrame { budget });
-        window.state_mut().panels.fonts.import(abel());
+        window.state_mut().panels.fonts.import("Abel.ttf", abel());
         window.step();
         assert_eq!(
-            window.query_by_label("Converting font…").is_some(),
+            window.query_by_value("Converting…").is_some(),
             seen_working,
             "{budget}"
         );
         window.run_steps(frames);
-        assert!(
-            window.query_by_label("Converting font…").is_none(),
-            "{budget}"
-        );
+        assert!(window.query_by_value("Converting…").is_none(), "{budget}");
         assert!(shows_abel(&window), "{budget}");
         assert!(
             !font_apply_greyed(&window),
@@ -288,7 +285,7 @@ fn in_frames_the_frame_count_of_a_conversion_only_depends_on_the_budget_and_neve
             .panels
             .fonts
             .set_pilot(Pilot::InFrame { budget });
-        window.state_mut().panels.fonts.import(abel());
+        window.state_mut().panels.fonts.import("Abel.ttf", abel());
         let mut frames = 1;
         window.step();
         while font_apply_greyed(&window) {
@@ -314,16 +311,16 @@ fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
         .panels
         .fonts
         .set_pilot(Pilot::InFrame { budget: 1 });
-    window.state_mut().panels.fonts.import(abel());
+    window.state_mut().panels.fonts.import("Abel.ttf", abel());
     window.run_steps(3);
-    assert!(window.query_by_label("Converting font…").is_some());
+    assert!(window.query_by_value("Converting…").is_some());
     live_button(&window, "Cancel").click();
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
     assert!(!font_panel_open(&window));
     window.get_by_label("Fonts…").click();
     window.run();
-    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_value("Converting…").is_none());
     assert_shows_the_document_font(&window, &own);
 }
 
@@ -332,9 +329,9 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
     let mut window = window();
     window.get_by_label("Fonts…").click();
     window.run();
-    window.state_mut().panels.fonts.import(abel());
+    window.state_mut().panels.fonts.import("Abel.ttf", abel());
     settle_after(&mut window, "the conversion", |window| {
-        window.query_by_label("Converting font…").is_none()
+        window.query_by_value("Converting…").is_none()
     });
     assert!(shows_abel(&window));
     assert!(
@@ -394,7 +391,7 @@ fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
     let own = window.state().editor.session.doc().font.clone();
     window.get_by_label("Fonts…").click();
     window.run();
-    window.state_mut().panels.fonts.import(abel());
+    window.state_mut().panels.fonts.import("Abel.ttf", abel());
     window.step();
     // Escape, not a click on Cancel: the worker may end in any frame, and the font it brings
     // moves Cancel away from where a click was aimed.
@@ -406,7 +403,7 @@ fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
     window.run_steps(3);
     window.get_by_label("Fonts…").click();
     window.run();
-    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_value("Converting…").is_none());
     assert_shows_the_document_font(&window, &own);
 }
 
@@ -428,7 +425,7 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     // The same, with a built-in font chosen in the middle.
     let mut window = converting(1);
     window.run_steps(3);
-    assert!(window.query_by_label("Converting font…").is_some());
+    assert!(window.query_by_value("Converting…").is_some());
     // A built-in font of other cells than Abel's.
     let builtin = &asciitect_io::builtin_fonts()[0];
     assert_ne!((builtin.font.cell_w(), builtin.font.cell_h()), (8, 16));
@@ -437,7 +434,7 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
         .click();
     // Far more frames than the conversion needed, had it been kept.
     window.run_steps(needed + 20);
-    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_value("Converting…").is_none());
     let font = &window.state().editor.session.doc().font;
     assert_eq!(
         (font.cell_w(), font.cell_h()),
@@ -533,9 +530,9 @@ fn a_font_file_that_cannot_be_read_is_named_in_the_panel() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn changed_conversion_settings_apply_once_the_preview_is_updated() {
+fn changed_conversion_settings_apply_by_themselves_half_a_second_later() {
     let mut window = font_panel(FontPicker::default());
-    window.state_mut().panels.fonts.import(abel());
+    window.state_mut().panels.fonts.import("Abel.ttf", abel());
     window.run();
     assert!(shows_abel(&window));
     window.get_by_value("8 px").focus();
@@ -544,24 +541,275 @@ fn changed_conversion_settings_apply_once_the_preview_is_updated() {
     send(&mut window, [Event::Text("9".into())]);
     window.key_press(Key::Enter);
     window.run();
-    window.get_by_label("Update the preview to apply these settings.");
     assert!(
         font_apply_greyed(&window),
         "the preview is of the old settings"
     );
-    window.get_by_label("Update preview").click();
+    assert!(shows_abel(&window));
+    // Half a second at the frames of a screen, and a little more.
+    window.run_steps(40);
     window.run();
     let nine = asciitect_io::ImportOptions {
         cell_w: 9,
         ..asciitect_io::ImportOptions::default()
     };
     assert!(shows_abel_with(&window, nine));
-    assert!(
-        window
-            .query_by_label("Update the preview to apply these settings.")
-            .is_none()
-    );
     assert!(!font_apply_greyed(&window));
+}
+
+/// The test font of the import tests, copied in `dir` as "Abel.ttf".
+#[cfg(not(target_arch = "wasm32"))]
+fn abel_file(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("Abel.ttf");
+    std::fs::write(&path, abel()).unwrap();
+    path
+}
+
+/// The font panel open on a window that keeps its fonts in `library` and whose file dialogs
+/// answer with `picker`; conversions finish within a frame.
+#[cfg(not(target_arch = "wasm32"))]
+fn font_panel_on_folder(library: &std::path::Path, picker: FontPicker) -> Window {
+    let mut window = window_with_font_folder(library);
+    window.state_mut().picker = Box::new(picker);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    window
+}
+
+/// Whether the row called `name` is the one shown on the drawing.
+fn row_shown(window: &Window, name: &str) -> bool {
+    window
+        .get_by_role_and_label(Role::Button, name)
+        .accesskit_node()
+        .toggled()
+        == Some(eframe::egui::accesskit::Toggled::True)
+}
+
+/// The names of the files of `dir`, sorted; none for a folder not made.
+#[cfg(not(target_arch = "wasm32"))]
+fn files_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn font_in(path: &std::path::Path) -> asciitect_core::Font {
+    asciitect_io::read_font_file(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_imported_outline_font_lands_in_yours_named_after_its_file() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    let mut window = font_panel_on_folder(
+        &library,
+        FontPicker {
+            open: Some(abel_file(data.path())),
+            ..FontPicker::default()
+        },
+    );
+    window.get_by_label("Import…").click();
+    window.run();
+    assert!(row_shown(&window, "Abel"), "its row is the one shown");
+    assert!(shows_abel(&window));
+    assert_eq!(files_in(&library), ["Abel.asciifont"]);
+    assert_eq!(
+        font_in(&library.join("Abel.asciifont")),
+        asciitect_io::import_ttf(&abel(), asciitect_io::ImportOptions::default()).unwrap()
+    );
+    window.get_by_label("From Abel.ttf");
+    window.get_by_value("8 px");
+    assert!(window.query_all_by_label("Ink").next().is_some());
+    assert!(!font_apply_greyed(&window));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_imported_asciifont_lands_in_yours_too() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    let mut font = asciitect_core::Font::new(2, 2).unwrap();
+    font.insert(
+        asciitect_core::GlyphId(900),
+        Some('#'),
+        vec![true, false, false, true],
+    )
+    .unwrap();
+    let source = data.path().join("Tiny dots.asciifont");
+    std::fs::write(&source, asciitect_io::write_font_file(&font)).unwrap();
+    let mut window = font_panel_on_folder(
+        &library,
+        FontPicker {
+            open: Some(source),
+            ..FontPicker::default()
+        },
+    );
+    window.get_by_label("Import…").click();
+    window.run();
+    assert!(row_shown(&window, "Tiny dots"));
+    assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
+    assert_eq!(files_in(&library), ["Tiny dots.asciifont"]);
+    assert_eq!(font_in(&library.join("Tiny dots.asciifont")), font);
+    assert!(
+        window.query_by_label_contains("From ").is_none(),
+        "a bitmap font has no settings"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn while_it_converts_its_row_waits_at_the_top_of_yours_and_apply_is_greyed() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    std::fs::create_dir_all(&library).unwrap();
+    // A name that sorts before Abel's: the row waits above it all the same.
+    let mut aardvark = asciitect_core::Font::new(2, 2).unwrap();
+    aardvark
+        .insert(asciitect_core::GlyphId(900), Some('#'), vec![true; 4])
+        .unwrap();
+    std::fs::write(
+        library.join("Aardvark.asciifont"),
+        asciitect_io::write_font_file(&aardvark),
+    )
+    .unwrap();
+    let mut window = font_panel_on_folder(&library, FontPicker::default());
+    let own = window.state().editor.session.doc().font.clone();
+    let fonts = &mut window.state_mut().panels.fonts;
+    fonts.set_pilot(Pilot::InFrame { budget: 1 });
+    fonts.import("Abel.ttf", abel());
+    window.run_steps(3);
+    let top = |window: &Window, name: &str| window.get_by_label(name).rect().top();
+    let row = window.get_by_role_and_label(Role::Button, "Abel");
+    assert_eq!(row.accesskit_node().value(), Some("Converting…".to_owned()));
+    assert!(row_shown(&window, "Abel"));
+    assert!(top(&window, "Yours") < top(&window, "Abel"));
+    assert!(top(&window, "Abel") < top(&window, "Aardvark"));
+    assert!(font_apply_greyed(&window));
+    assert_eq!(
+        window.state().editor.session.doc().font,
+        own,
+        "the drawing keeps the font it had"
+    );
+    assert_eq!(files_in(&library), ["Aardvark.asciifont"]);
+    for _ in 0..5000 {
+        if !font_apply_greyed(&window) {
+            break;
+        }
+        window.step();
+    }
+    window.run();
+    assert!(!font_apply_greyed(&window));
+    assert!(
+        top(&window, "Aardvark") < top(&window, "Abel"),
+        "sorted once kept"
+    );
+    assert_eq!(files_in(&library), ["Aardvark.asciifont", "Abel.asciifont"]);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn cancel_during_an_import_writes_nothing_and_leaves_the_window_idle() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    let mut window = font_panel_on_folder(&library, FontPicker::default());
+    let own = window.state().editor.session.doc().font.clone();
+    let fonts = &mut window.state_mut().panels.fonts;
+    fonts.set_pilot(Pilot::InFrame { budget: 1 });
+    fonts.import("Abel.ttf", abel());
+    window.run_steps(3);
+    assert!(window.query_by_value("Converting…").is_some());
+    live_button(&window, "Cancel").click();
+    // `run` fails if the window still asks for frames after 60 of them.
+    window.run();
+    assert!(!font_panel_open(&window));
+    window.run_steps(100);
+    assert!(files_in(&library).is_empty(), "{:?}", files_in(&library));
+    window.get_by_label("Fonts…").click();
+    window.run();
+    assert!(window.query_by_label("Abel").is_none());
+    assert_shows_the_document_font(&window, &own);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_folder_that_cannot_be_written_keeps_the_font_shown_and_says_why() {
+    let data = tempfile::tempdir().unwrap();
+    // A file where the folder of fonts should be.
+    let library = data.path().join("fonts");
+    std::fs::write(&library, "not a folder").unwrap();
+    let mut window = font_panel_on_folder(
+        &library,
+        FontPicker {
+            open: Some(abel_file(data.path())),
+            ..FontPicker::default()
+        },
+    );
+    window.get_by_label("Import…").click();
+    window.run();
+    assert!(row_shown(&window, "Abel"));
+    assert!(shows_abel(&window));
+    window.get_by_label_contains(&format!("{}: ", library.display()));
+    assert_eq!(std::fs::read_to_string(&library).unwrap(), "not a folder");
+    font_apply(&window).click();
+    window.run();
+    assert!(!font_panel_open(&window));
+    assert!(shows_abel(&window), "applied");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn apply_keeps_the_imported_font_in_one_undo_step_and_cancel_keeps_it_in_yours() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    let mut window = font_panel_on_folder(
+        &library,
+        FontPicker {
+            open: Some(abel_file(data.path())),
+            ..FontPicker::default()
+        },
+    );
+    let original = window.state().editor.session.doc().clone();
+    window.get_by_label("Import…").click();
+    window.run();
+    font_apply(&window).click();
+    window.run();
+    assert!(!font_panel_open(&window));
+    assert!(shows_abel(&window));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    window.run();
+    assert_eq!(window.state().editor.session.doc(), &original);
+    // Imported again and cancelled: the drawing has its font back, the font stays kept.
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window
+        .state_mut()
+        .panels
+        .fonts
+        .set_pilot(Pilot::InFrame { budget: u64::MAX });
+    window.get_by_label("Import…").click();
+    window.run();
+    assert!(row_shown(&window, "Abel 2"));
+    live_button(&window, "Cancel").click();
+    window.run();
+    assert_eq!(window.state().editor.session.doc(), &original);
+    assert_eq!(files_in(&library), ["Abel 2.asciifont", "Abel.asciifont"]);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    window.get_by_role_and_label(Role::Button, "Abel");
+    window.get_by_role_and_label(Role::Button, "Abel 2");
 }
 
 #[cfg(not(target_arch = "wasm32"))]

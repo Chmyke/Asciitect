@@ -1,13 +1,9 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
-// Keeping, renaming, deleting and importing fonts are used in the next steps of the panel
-// redesign; the panel only lists the folder for now.
+// Renaming and deleting kept fonts are used in the next steps of the panel redesign.
 #[allow(dead_code)]
 mod library;
 mod rows;
-
-// The live import settings are read through it in the next steps of the panel redesign.
-#[allow(dead_code)]
 mod settle;
 
 use std::path::PathBuf;
@@ -33,6 +29,7 @@ use crate::{
     work::{Pilot, Poll, Runner},
 };
 use rows::library_row;
+use settle::Settle;
 
 pub enum Request {
     /// A font file of any kind: a bitmap font is read as it is, an outline font is converted.
@@ -41,21 +38,24 @@ pub enum Request {
 }
 
 /// A row of the list, in the order the arrow keys walk them: the drawing's own font, then each
-/// built-in font, then each font of "Yours".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// built-in font, then the font on its way into "Yours", then each font of "Yours".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Row {
+    #[default]
     Drawing,
     Builtin(usize),
+    /// The font being read or converted, at the top of "Yours" until it is ready.
+    Incoming,
     Kept(usize),
 }
 
-/// A font of "Yours", as it was read when the panel opened.
+/// A font of "Yours", as it was read when the panel opened or kept since.
 struct Kept {
     name: String,
     /// The font, or why its file could not be read: such a row is listed and cannot be shown.
     font: Result<Font, String>,
-    /// Its file in the folder of fonts; `None` for a font kept in memory (in a page, or in a
-    /// window given no folder).
+    /// Its file in the folder of fonts; `None` for a font kept in memory (in a page, in a
+    /// window given no folder, or when the folder could not be written).
     path: Option<PathBuf>,
     /// Its name is written with its own glyphs, and a sheet holds one font only.
     sheet: GlyphSheet,
@@ -71,13 +71,42 @@ impl Kept {
     }
 }
 
+/// A font file on its way into "Yours": its provisional row, while it is read or converted.
+struct Incoming {
+    /// The name its row shows, and the one it is kept under if it is free.
+    name: String,
+    /// The file it came from, "Consolas.ttf".
+    file: String,
+    /// An outline font, with the settings of its conversion: it stays tweakable once kept.
+    outline: Option<(Arc<[u8]>, ImportOptions)>,
+    /// The row shown before it came: shown again if the file turns out not to be a font.
+    was: Row,
+}
+
+/// The font converted last from an outline font while the panel is open: the only one whose
+/// settings can still change. Its row shows them; leaving the row keeps the font as it was saved.
+struct Tweakable {
+    /// Its index in `kept`.
+    row: usize,
+    /// The file it came from, "Consolas.ttf".
+    file: String,
+    bytes: Arc<[u8]>,
+    /// The settings of the font saved.
+    done: ImportOptions,
+}
+
+/// A conversion under way, with the settings it converts with.
+struct Conversion {
+    runner: Runner<FontImportJob>,
+    options: ImportOptions,
+}
+
 #[derive(Default)]
 pub struct FontPanel {
     pub is_open: bool,
     preview: Option<Font>,
-    /// The row shown on the drawing, framed in the list. `None` while the font shown has no row:
-    /// an imported font, until imports are listed in "Yours".
-    shown: Option<Row>,
+    /// The row shown on the drawing, framed in the list.
+    shown: Row,
     /// The font last shown on the drawing: the preview is tried on it once it changes.
     on_drawing: Option<Font>,
     /// The row chosen with the arrow keys is scrolled into view in the next frame.
@@ -88,23 +117,25 @@ pub struct FontPanel {
     names: Vec<GlyphSheet>,
     /// The sheet of the drawing's own font, which writes the name of its row.
     own_sheet: GlyphSheet,
-    /// The fonts of "Yours", read from the folder when the panel opens.
+    /// The fonts of "Yours", sorted by name: read from the folder when the panel opens, and
+    /// each font imported since.
     kept: Vec<Kept>,
     /// The view and the cell of the drawing when the panel opened: Cancel puts the view back, and
     /// so does Apply when the cells keep their size.
     opened_on: Option<(View, (u32, u32))>,
+    /// The settings in the fields of the tweakable font, as the person leaves them.
     options: ImportOptions,
+    /// The settings changed last, converted once they stay unchanged for a while.
+    settle: Settle<ImportOptions>,
     message: Option<String>,
-    rendered_options: Option<ImportOptions>,
-    pending_options: Option<ImportOptions>,
+    incoming: Option<Incoming>,
+    tweakable: Option<Tweakable>,
     /// The folder where the person's fonts are kept, given by whoever builds the window: with
     /// none, the panel reads no folder.
     #[cfg(not(target_arch = "wasm32"))]
     library_dir: Option<PathBuf>,
-    /// The outline font being converted, as it arrived.
-    bytes: Option<Arc<[u8]>>,
     /// The conversion in progress: dropped when the panel closes or another font is picked.
-    job: Option<Runner<FontImportJob>>,
+    job: Option<Conversion>,
     /// The `.asciifont` being read, dropped as the conversion is.
     reading: Option<Runner<FontFileJob>>,
     pilot: Pilot,
@@ -135,8 +166,7 @@ const COMPACT_SPACING: Vec2 = vec2(6.0, 4.0);
 const COMPACT_PADDING: Vec2 = vec2(6.0, 2.0);
 
 /// The rows of the place kept for the import settings, whether they show or not: the export of
-/// the drawing's font, the work going on (or the button that updates the preview), the cell and
-/// the size, the ink.
+/// the drawing's font, the file the font came from, the cell and the size, the ink.
 const SETTINGS_ROWS: usize = 4;
 
 /// The list is never lower than this, in points, however low the window.
@@ -155,13 +185,12 @@ impl FontPanel {
         self.is_open = true;
         self.on_drawing = Some(font.clone());
         self.preview = Some(font);
-        self.shown = Some(Row::Drawing);
+        self.shown = Row::Drawing;
         self.scroll_to_choice = false;
         self.builtins = builtin_fonts();
         self.message = None;
-        self.bytes = None;
-        self.job = None;
-        self.reading = None;
+        self.give_up();
+        self.tweakable = None;
         self.read_kept();
     }
 
@@ -179,12 +208,17 @@ impl FontPanel {
     }
 
     /// The panel of a new document: nothing previewed, in the same place as this one (a page, or
-    /// a window with its folder of fonts).
-    pub fn for_new_document(&self) -> Self {
+    /// a window with its folder of fonts). A page keeps the fonts imported while it is open.
+    pub fn for_new_document(&mut self) -> Self {
         Self {
             browser: self.browser,
             #[cfg(not(target_arch = "wasm32"))]
             library_dir: self.library_dir.clone(),
+            kept: if self.browser {
+                std::mem::take(&mut self.kept)
+            } else {
+                Vec::new()
+            },
             ..Self::default()
         }
     }
@@ -194,13 +228,20 @@ impl FontPanel {
         self.pilot = pilot;
     }
 
-    /// Starts converting an outline font that arrived as `bytes`. The panel must be open: a
-    /// closed panel does not look at its conversion, and the next `open` discards it.
-    pub fn import(&mut self, bytes: Arc<[u8]>) {
-        self.bytes = Some(bytes);
-        self.preview = None;
-        self.shown = None;
-        self.start_import();
+    /// Starts converting an outline font that arrived as `bytes` from the file called `file`,
+    /// with the settings every import starts with. Its row waits at the top of "Yours" until it
+    /// is kept there. The panel must be open: a closed panel does not look at its conversion,
+    /// and the next `open` discards it.
+    pub fn import(&mut self, file: &str, bytes: Arc<[u8]>) {
+        let options = ImportOptions::default();
+        self.incoming(file);
+        if let Some(incoming) = &mut self.incoming {
+            incoming.outline = Some((bytes.clone(), options));
+        }
+        if let Err(message) = self.convert(bytes, options) {
+            self.drop_incoming();
+            self.error(message);
+        }
     }
 
     pub fn show(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<Request> {
@@ -212,7 +253,10 @@ impl FontPanel {
             editor.session.begin_font_trial();
             self.on_drawing = None;
         }
+        // egui's clock, which a test harness advances by its own steps.
+        let now = ctx.input(|input| input.time);
         self.poll(ctx);
+        self.convert_settled(now);
         self.names
             .resize_with(self.builtins.len(), GlyphSheet::default);
         self.walk_with_keys(ctx, editor);
@@ -252,17 +296,14 @@ impl FontPanel {
                 .floor()
                 .max(MIN_LIST_HEIGHT);
             self.list(ui, editor, list);
-            self.settings(ui, &mut request);
+            self.settings(ui, &mut request, now);
             self.lacking_controls(ui, editor);
-            // The hint of the settings shows where an error would, when there is none.
-            let hint = self.message.is_none() && !self.busy() && self.settings_changed();
-            match &self.message {
-                Some(message) => message_zone(ui, Some((message.as_str(), crate::theme::TEXT))),
-                None => {
-                    let hint_text = FontsText::UpdatePreviewHint.to_string();
-                    message_zone(ui, hint.then_some((hint_text.as_str(), crate::theme::DIM)));
-                }
-            }
+            message_zone(
+                ui,
+                self.message
+                    .as_deref()
+                    .map(|message| (message, crate::theme::TEXT)),
+            );
             let buttons = vec2(ui.available_width(), button_height(ui));
             widgets::fixed_row(ui, buttons, |ui| {
                 if ui
@@ -284,7 +325,9 @@ impl FontPanel {
                     - cancel_size.x
                     - ui.spacing().item_spacing.x;
                 ui.add_space(room.max(0.0));
-                let ready = self.preview.is_some() && !self.busy() && !self.settings_changed();
+                // Changed settings are about to give another font: what shows is not what
+                // Apply would keep.
+                let ready = self.preview.is_some() && !self.busy() && !self.settle.waiting();
                 if ui
                     .add_enabled_ui(ready, |ui| {
                         ui.add_sized(apply_size, egui::Button::new(apply))
@@ -318,6 +361,10 @@ impl FontPanel {
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         if !applied && !close && !escape {
             self.show_on_drawing(editor);
+            // The settings changed last are converted without a further input.
+            if let Some(left) = self.settle.left(now) {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            }
         }
         if applied || close || escape {
             // Whatever closes the panel without keeping a font gives the drawing its own back.
@@ -334,8 +381,9 @@ impl FontPanel {
             }
             self.is_open = false;
             self.on_drawing = None;
-            self.job = None;
-            self.reading = None;
+            // Nothing lands once the panel is closed: what was converting is written nowhere.
+            self.give_up();
+            self.tweakable = None;
         }
         request
     }
@@ -392,6 +440,7 @@ impl FontPanel {
     fn walkable(&self) -> impl Iterator<Item = Row> + '_ {
         std::iter::once(Row::Drawing)
             .chain((0..self.builtins.len()).map(Row::Builtin))
+            .chain(self.incoming.as_ref().map(|_| Row::Incoming))
             .chain(
                 self.kept
                     .iter()
@@ -402,7 +451,7 @@ impl FontPanel {
     }
 
     /// Down and up arrows pick the next and the previous row, through the three parts of the
-    /// list, unless a field takes the keys. From a font that has no row, both go to the first.
+    /// list, unless a field takes the keys.
     fn walk_with_keys(&mut self, ctx: &egui::Context, editor: &Editor) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -417,23 +466,23 @@ impl FontPanel {
             return;
         }
         let rows: Vec<Row> = self.walkable().collect();
-        let at = self
-            .shown
-            .and_then(|shown| rows.iter().position(|&row| row == shown));
-        let index = match at {
-            Some(index) => (index + down).saturating_sub(up).min(rows.len() - 1),
-            None => 0,
-        };
+        let at = rows.iter().position(|&row| row == self.shown).unwrap_or(0);
+        let index = (at + down).saturating_sub(up).min(rows.len() - 1);
         self.choose(rows[index], editor);
         self.scroll_to_choice = true;
     }
 
     /// Previews the font of `row`. A font of "Yours" that could not be read is not shown: the
-    /// message says why.
+    /// message says why. Leaving a row gives up what was being read or converted for it.
     fn choose(&mut self, row: Row, editor: &Editor) {
+        if row == self.shown {
+            return;
+        }
         let font = match row {
             Row::Drawing => editor.session.drawing_font().clone(),
             Row::Builtin(index) => self.builtins[index].font.clone(),
+            // Only ever the row shown, which was left above.
+            Row::Incoming => return,
             Row::Kept(index) => match &self.kept[index].font {
                 Ok(font) => font.clone(),
                 Err(error) => {
@@ -442,12 +491,32 @@ impl FontPanel {
                 }
             },
         };
+        self.give_up();
+        // Coming back to the tweakable font shows the settings of the font saved.
+        if let Some(tweakable) = &self.tweakable {
+            self.options = tweakable.done;
+        }
         self.preview = Some(font);
-        self.shown = Some(row);
+        self.shown = row;
         self.message = None;
-        self.bytes = None;
+    }
+
+    /// Drops what was being read or converted, the settings waiting to be converted, and the row
+    /// of a font that has not arrived: nothing of it is written.
+    fn give_up(&mut self) {
         self.job = None;
         self.reading = None;
+        self.settle.clear();
+        self.drop_incoming();
+    }
+
+    /// The row of the font on its way goes, and the row shown before it is shown again.
+    fn drop_incoming(&mut self) {
+        if let Some(incoming) = self.incoming.take()
+            && self.shown == Row::Incoming
+        {
+            self.shown = incoming.was;
+        }
     }
 
     /// The list of `height` points, its frame included, which scrolls by itself: the drawing's own
@@ -475,7 +544,7 @@ impl FontPanel {
         let shown = self.shown;
         let mut chosen = None;
         let mut pick = |row: Row, response: egui::Response| {
-            if shown == Some(row) && scroll {
+            if shown == row && scroll {
                 response.scroll_to_me(None);
             }
             if response.clicked() {
@@ -493,7 +562,7 @@ impl FontPanel {
             &name,
             Some(own),
             writes_it.then_some(&mut self.own_sheet),
-            shown == Some(Row::Drawing),
+            shown == Row::Drawing,
             false,
         );
         pick(Row::Drawing, response);
@@ -505,15 +574,26 @@ impl FontPanel {
                 entry.name,
                 Some(&entry.font),
                 Some(sheet),
-                shown == Some(row),
+                shown == row,
                 false,
             );
             pick(row, response);
         }
         part_title(ui, FontsText::Yours);
-        if self.kept.is_empty() {
+        if self.kept.is_empty() && self.incoming.is_none() {
             ui.weak(FontsText::NoneYetImport.to_string());
         }
+        if let Some(incoming) = &self.incoming {
+            let response =
+                library_row(ui, &incoming.name, None, None, shown == Row::Incoming, true);
+            pick(Row::Incoming, response);
+        }
+        // The tweakable font converting its new settings.
+        let converting = self
+            .tweakable
+            .as_ref()
+            .filter(|_| self.job.is_some() && self.incoming.is_none())
+            .map(|tweakable| tweakable.row);
         for (index, kept) in self.kept.iter_mut().enumerate() {
             let row = Row::Kept(index);
             let mut response = library_row(
@@ -521,8 +601,8 @@ impl FontPanel {
                 &kept.name,
                 kept.font.as_ref().ok(),
                 Some(&mut kept.sheet),
-                shown == Some(row),
-                false,
+                shown == row,
+                converting == Some(index),
             );
             if let Err(error) = &kept.font {
                 response = response.on_hover_text(error);
@@ -534,13 +614,15 @@ impl FontPanel {
         }
     }
 
-    /// Reads "Yours" from the folder of fonts, if the window was given one and is not a page.
+    /// Reads "Yours" from the folder of fonts, if the window was given one and is not a page. A
+    /// page keeps the fonts imported while it is open.
     fn read_kept(&mut self) {
+        if self.browser {
+            return;
+        }
         self.kept.clear();
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.browser
-            && let Some(dir) = self.library_dir.clone()
-        {
+        if let Some(dir) = self.library_dir.clone() {
             match library::Library::new(dir).list() {
                 Ok(fonts) => self.kept.extend(fonts.into_iter().map(|kept| Kept {
                     name: kept.name,
@@ -557,30 +639,166 @@ impl FontPanel {
         self.job.is_some() || self.reading.is_some()
     }
 
-    fn settings_changed(&self) -> bool {
-        self.bytes.is_some() && self.rendered_options != Some(self.options)
+    /// The row of a font file called `file`, shown at the top of "Yours" while the font is read or
+    /// converted. What was going on is given up, and the tweakable font is the one to come.
+    fn incoming(&mut self, file: &str) {
+        let was = match self.shown {
+            Row::Incoming => self.incoming.as_ref().map_or(Row::Drawing, |it| it.was),
+            row => row,
+        };
+        self.give_up();
+        if let Some(tweakable) = self.tweakable.take() {
+            self.options = tweakable.done;
+        }
+        self.incoming = Some(Incoming {
+            name: library::clean_name(&file_stem(file)),
+            file: file.to_owned(),
+            outline: None,
+            was,
+        });
+        self.shown = Row::Incoming;
+        self.message = None;
     }
 
-    fn start_import(&mut self) {
-        let Some(bytes) = self.bytes.clone() else {
+    /// The font on its way is ready: kept in "Yours" under the name of its row, or the first
+    /// free version of it, and shown. On the desktop with a folder it is written there; in a
+    /// page, without a folder, or when the folder cannot be written, it is kept in memory, and
+    /// the message says why it could not be written.
+    fn landed(&mut self, font: Font) {
+        let Some(incoming) = self.incoming.take() else {
             return;
         };
-        self.message = None;
-        self.preview = None;
-        self.pending_options = Some(self.options);
+        let (name, path) = self.keep_new(&incoming, &font);
+        self.kept.push(Kept {
+            name,
+            font: Ok(font.clone()),
+            path,
+            sheet: GlyphSheet::default(),
+        });
+        let row = self.kept.len() - 1;
+        self.shown = Row::Kept(row);
+        if let Some((bytes, done)) = incoming.outline {
+            self.options = done;
+            self.tweakable = Some(Tweakable {
+                row,
+                file: incoming.file,
+                bytes,
+                done,
+            });
+        }
+        self.sort_kept();
+        self.preview = Some(font);
+    }
+
+    /// Where a font that arrived is kept, and the name it is kept under.
+    fn keep_new(&mut self, incoming: &Incoming, font: &Font) -> (String, Option<PathBuf>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.browser
+            && let Some(dir) = self.library_dir.clone()
+        {
+            let library = library::Library::new(dir);
+            match library.import(&file_stem(&incoming.file), font) {
+                Ok(name) => {
+                    let path = library.file(&name);
+                    return (name, Some(path));
+                }
+                Err(error) => self.error(format!("{}: {error}", library.dir().display())),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = font;
+        (self.free_name(&incoming.name), None)
+    }
+
+    /// `wanted`, or the first of `wanted 2`, `wanted 3`... that no font of "Yours" has: the rule
+    /// of the folder of fonts, for the fonts kept in memory.
+    fn free_name(&self, wanted: &str) -> String {
+        let taken = |name: &str| self.kept.iter().any(|kept| kept.name == name);
+        if !taken(wanted) {
+            return wanted.to_owned();
+        }
+        (2..)
+            .map(|index| format!("{wanted} {index}"))
+            .find(|name| !taken(name))
+            .unwrap_or_default()
+    }
+
+    /// Sorts "Yours" by name, as the folder lists it, the rows that point into it following.
+    fn sort_kept(&mut self) {
+        let mut order: Vec<usize> = (0..self.kept.len()).collect();
+        order.sort_by(|&a, &b| self.kept[a].name.cmp(&self.kept[b].name));
+        let new_index = |old: usize| order.iter().position(|&index| index == old).unwrap_or(old);
+        if let Row::Kept(index) = self.shown {
+            self.shown = Row::Kept(new_index(index));
+        }
+        if let Some(tweakable) = &mut self.tweakable {
+            tweakable.row = new_index(tweakable.row);
+        }
+        let mut slots: Vec<Option<Kept>> = std::mem::take(&mut self.kept)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.kept = order
+            .iter()
+            .filter_map(|&index| slots[index].take())
+            .collect();
+    }
+
+    /// Starts converting `bytes` with `options`, in place of any conversion under way.
+    fn convert(&mut self, bytes: Arc<[u8]>, options: ImportOptions) -> Result<(), String> {
         self.job = None;
-        self.reading = None;
-        match FontImportJob::new(bytes, self.options) {
-            Ok(job) => match Runner::start(job, self.pilot) {
-                Ok(runner) => self.job = Some(runner),
-                Err(error) => self.error(
-                    FontsText::CouldNotStartConversion {
-                        error: error.to_string(),
-                    }
-                    .to_string(),
-                ),
-            },
-            Err(error) => self.error(error.to_string()),
+        let job = FontImportJob::new(bytes, options).map_err(|error| error.to_string())?;
+        let runner = Runner::start(job, self.pilot).map_err(|error| {
+            FontsText::CouldNotStartConversion {
+                error: error.to_string(),
+            }
+            .to_string()
+        })?;
+        self.job = Some(Conversion { runner, options });
+        self.message = None;
+        Ok(())
+    }
+
+    /// Converts the tweakable font again once its settings have stayed unchanged for a while,
+    /// unless it already has them or is being converted with them.
+    fn convert_settled(&mut self, now: f64) {
+        let Some(options) = self.settle.due(now) else {
+            return;
+        };
+        let Some(tweakable) = &self.tweakable else {
+            return;
+        };
+        if self.job.as_ref().is_some_and(|job| job.options == options) {
+            return;
+        }
+        self.job = None;
+        if options == tweakable.done {
+            return;
+        }
+        if let Err(message) = self.convert(tweakable.bytes.clone(), options) {
+            self.error(message);
+        }
+    }
+
+    /// The tweakable font converted again with `options`: it replaces the font saved under its
+    /// name, in the folder or in memory, and the preview.
+    fn reconverted(&mut self, font: Font, options: ImportOptions) {
+        let Some(tweakable) = &mut self.tweakable else {
+            return;
+        };
+        tweakable.done = options;
+        let row = tweakable.row;
+        let kept = &mut self.kept[row];
+        #[cfg(not(target_arch = "wasm32"))]
+        if kept.path.is_some()
+            && let Some(dir) = self.library_dir.clone()
+            && let Err(error) = library::Library::new(dir).replace(&kept.name, &font)
+        {
+            self.message = Some(error);
+        }
+        kept.font = Ok(font.clone());
+        if self.shown == Row::Kept(row) {
+            self.preview = Some(font);
         }
     }
 
@@ -592,15 +810,16 @@ impl FontPanel {
                 Poll::Running => {}
                 Poll::Done(font) => {
                     self.reading = None;
-                    self.preview = Some(font);
-                    self.message = None;
+                    self.landed(font);
                 }
                 Poll::Failed(error) => {
                     self.reading = None;
+                    self.drop_incoming();
                     self.error(error.to_string());
                 }
                 Poll::Lost => {
                     self.reading = None;
+                    self.drop_incoming();
                     self.error(FontsText::FontFileUnreadable.to_string());
                 }
             }
@@ -608,31 +827,35 @@ impl FontPanel {
         let Some(job) = &mut self.job else {
             return;
         };
-        match job.poll(ctx) {
+        let options = job.options;
+        match job.runner.poll(ctx) {
             Poll::Running => {}
             Poll::Done(font) => {
                 self.job = None;
-                self.preview = Some(font);
-                self.rendered_options = self.pending_options.take();
-                self.message = None;
+                if self.incoming.is_some() {
+                    self.landed(font);
+                } else {
+                    self.reconverted(font, options);
+                }
             }
             Poll::Failed(error) => {
                 self.job = None;
-                self.preview = None;
+                self.drop_incoming();
                 self.error(error.to_string());
             }
             Poll::Lost => {
                 self.job = None;
-                self.preview = None;
+                self.drop_incoming();
                 self.error(FontsText::ConversionUnfinished.to_string());
             }
         }
     }
 
     /// The place kept for the settings of a conversion, the same height whatever it shows: the
-    /// export of the drawing's font, then the work going on or the button that applies changed
-    /// settings, then the settings themselves.
-    fn settings(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+    /// export of the drawing's font, then, on the row of the tweakable font, the file it came from
+    /// and its settings. A change of the settings waits to be converted until they stay unchanged
+    /// for a while.
+    fn settings(&mut self, ui: &mut Ui, request: &mut Option<Request>, now: f64) {
         let width = ui.available_width();
         widgets::fixed_region(ui, vec2(width, settings_height(ui)), |ui| {
             let line = vec2(width, compact_row_height(ui));
@@ -647,25 +870,32 @@ impl FontPanel {
                     *request = Some(Request::Export);
                 }
             });
+            let Some(tweakable) = &self.tweakable else {
+                return;
+            };
+            if self.shown != Row::Kept(tweakable.row) {
+                return;
+            }
+            let title = FontsText::FromFile {
+                file: tweakable.file.clone(),
+            }
+            .to_string();
+            let done = tweakable.done;
             widgets::fixed_row(ui, line, |ui| {
-                let working = if self.job.is_some() {
-                    Some(FontsText::ConvertingFont)
-                } else if self.reading.is_some() {
-                    Some(FontsText::ReadingFont)
-                } else {
-                    None
-                };
-                if let Some(working) = working {
-                    ui.spinner();
-                    ui.label(working.to_string());
-                } else if self.bytes.is_some()
-                    && ui.button(FontsText::UpdatePreview.to_string()).clicked()
-                {
-                    self.start_import();
-                }
+                ui.add(egui::Label::new(title).truncate())
+                    .on_hover_text(FontsText::ImportNote.to_string());
             });
-            if self.bytes.is_some() {
-                self.import_controls(ui, line);
+            self.import_controls(ui, line);
+            // The settings last asked for: those waiting, else those being converted, else those
+            // of the font saved.
+            let asked = self
+                .settle
+                .value()
+                .copied()
+                .or(self.job.as_ref().map(|job| job.options))
+                .unwrap_or(done);
+            if self.options != asked {
+                self.settle.changed(self.options, now);
             }
         });
     }
@@ -677,8 +907,7 @@ impl FontPanel {
                 value: asciitect_core::MAX_CELL_SIZE,
             }
             .to_string();
-            ui.label(FontsText::Cell.to_string())
-                .on_hover_text(FontsText::ImportNote.to_string());
+            ui.label(FontsText::Cell.to_string());
             widgets::steady_value(
                 ui,
                 egui::DragValue::new(&mut self.options.cell_w)
@@ -739,43 +968,48 @@ impl FontPanel {
         }
     }
 
-    /// Shows a font file called `name` that was read whole: the start of a conversion with the
-    /// panel's settings for an outline font (`is_outline_font`), the font itself otherwise. A
-    /// file that is not a font leaves the preview as it was. It does not look at whether the
-    /// panel is open: what comes from outside goes through `arrived`, which does.
+    /// Takes a font file called `name` that was read whole into "Yours": the start of a conversion
+    /// for an outline font (`is_outline_font`), the font itself otherwise. A file that is not a
+    /// font leaves the list and the preview as they were. It does not look at whether the panel
+    /// is open: what comes from outside goes through `arrived`, which does.
     pub fn accept(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
         if is_outline_font(name) {
-            self.import(Arc::from(bytes));
-        } else {
-            // Another font is picked: a reading still going on is given up.
-            self.reading = None;
-            let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-            // The first slice is read at once: a small font (most of them) shows now, and a file
-            // that is no font says so now. A large one goes on a slice at a time, as a
-            // conversion does, and shows once it is read.
-            let mut job = FontFileJob::new(Arc::from(text));
-            match job.step().map_err(|error| error.to_string())? {
-                Step::Done { output, .. } => {
-                    self.reading = None;
-                    self.preview = Some(output);
+            self.import(name, Arc::from(bytes));
+            return Ok(());
+        }
+        // Another font is picked: a reading still going on is given up.
+        self.give_up();
+        let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+        // The first slice is read at once: a small font (most of them) lands now, and a file
+        // that is no font says so now. A large one goes on a slice at a time, as a conversion
+        // does, and lands once it is read.
+        let mut job = FontFileJob::new(Arc::from(text));
+        let step = job.step().map_err(|error| error.to_string())?;
+        self.incoming(name);
+        match step {
+            Step::Done { output, .. } => self.landed(output),
+            Step::Pending { .. } => match Runner::start(job, self.pilot) {
+                Ok(runner) => self.reading = Some(runner),
+                Err(error) => {
+                    self.drop_incoming();
+                    return Err(FontsText::CouldNotStartReading {
+                        error: error.to_string(),
+                    }
+                    .to_string());
                 }
-                Step::Pending { .. } => {
-                    let runner = Runner::start(job, self.pilot).map_err(|error| {
-                        FontsText::CouldNotStartReading {
-                            error: error.to_string(),
-                        }
-                        .to_string()
-                    })?;
-                    self.reading = Some(runner);
-                }
-            }
-            self.shown = None;
-            self.bytes = None;
-            self.job = None;
-            self.message = None;
+            },
         }
         Ok(())
     }
+}
+
+/// The name of the file called `file` without its extension.
+fn file_stem(file: &str) -> String {
+    std::path::Path::new(file)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// A small grey title over a part of the list.
@@ -994,15 +1228,32 @@ mod tests {
         panic!("the conversion did not finish in {limit} frames");
     }
 
+    /// Whether `panel` shows, in the row of "Yours" called `name`, Abel as the importer converts
+    /// it with `options`, and keeps those settings for it.
+    fn lands_abel(panel: &FontPanel, name: &str, options: ImportOptions) {
+        let expected = asciitect_io::import_ttf(&abel(), options).unwrap();
+        let Row::Kept(row) = panel.shown else {
+            panic!("{:?} is not a row of Yours", panel.shown);
+        };
+        assert_eq!(panel.kept[row].name, name);
+        assert_eq!(panel.kept[row].font.as_ref().ok(), Some(&expected));
+        assert_eq!(panel.preview.as_ref(), Some(&expected));
+        let tweakable = panel
+            .tweakable
+            .as_ref()
+            .expect("an outline font stays tweakable");
+        assert_eq!((tweakable.row, tweakable.done), (row, options));
+        assert!(panel.incoming.is_none());
+    }
+
     #[test]
-    fn an_import_finishes_in_the_background_and_changed_settings_need_a_new_preview() {
+    fn an_import_finishes_in_the_background_and_lands_in_yours() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../asciitect_io/assets/Abel-Regular.ttf");
         let mut panel = FontPanel::default();
         panel.load(&path).unwrap();
         assert!(panel.busy());
-        assert!(panel.preview.is_none());
-        panel.options.cell_w = 9;
+        assert_eq!(panel.shown, Row::Incoming);
         let started = std::time::Instant::now();
         let ctx = egui::Context::default();
         // Far above any machine; only a failure waits that long.
@@ -1011,16 +1262,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(!panel.busy(), "the bounded fixture must finish importing");
-        let font = panel.preview.as_ref().expect("valid fixture imports");
-        assert_eq!(font.cell_w(), 8);
-        assert!(font.by_char('A').is_some());
-        assert!(panel.settings_changed(), "Apply must not use old settings");
-        panel.options.cell_w = 8;
-        assert!(!panel.settings_changed());
+        lands_abel(&panel, "Abel-Regular", ImportOptions::default());
     }
 
     #[test]
-    fn in_frames_an_import_advances_between_displays_and_changed_settings_need_a_new_preview() {
+    fn in_frames_an_import_advances_between_displays_and_lands_in_yours() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../asciitect_io/assets/Abel-Regular.ttf");
         let mut panel = FontPanel::default();
@@ -1029,15 +1275,9 @@ mod tests {
         });
         panel.load(&path).unwrap();
         assert!(panel.busy());
-        assert!(panel.preview.is_none());
-        panel.options.cell_w = 9;
-        frames_until_idle(&mut panel, 1000);
-        let font = panel.preview.as_ref().expect("valid fixture imports");
-        assert_eq!(font.cell_w(), 8);
-        assert!(font.by_char('A').is_some());
-        assert!(panel.settings_changed(), "Apply must not use old settings");
-        panel.options.cell_w = 8;
-        assert!(!panel.settings_changed());
+        assert_eq!(panel.shown, Row::Incoming);
+        assert!(frames_until_idle(&mut panel, 1000) > 1);
+        lands_abel(&panel, "Abel-Regular", ImportOptions::default());
     }
 
     #[test]
@@ -1048,11 +1288,10 @@ mod tests {
         for budget in [1, crate::work::FRAME_BUDGET, u64::MAX] {
             let mut panel = FontPanel::default();
             panel.set_pilot(Pilot::InFrame { budget });
-            panel.import(abel());
+            panel.import("Abel.ttf", abel());
             frames.push(frames_until_idle(&mut panel, 1000));
             assert_eq!(panel.preview.as_ref(), Some(&direct), "budget {budget}");
-            assert_eq!(panel.rendered_options, Some(options));
-            assert!(!panel.settings_changed());
+            lands_abel(&panel, "Abel", options);
         }
         assert!(frames[0] > frames[1] && frames[1] > frames[2], "{frames:?}");
         assert_eq!(
@@ -1094,7 +1333,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
-        panel.import(abel());
+        panel.import("Abel.ttf", abel());
         for _ in 0..3 {
             panel.poll(&ctx);
         }
@@ -1109,7 +1348,8 @@ mod tests {
         }
         assert!(!panel.busy());
         assert_eq!(panel.preview.as_ref(), Some(&opened));
-        assert_eq!(panel.shown, Some(Row::Drawing));
+        assert_eq!(panel.shown, Row::Drawing);
+        assert!(panel.kept.is_empty() && panel.incoming.is_none());
     }
 
     #[test]
@@ -1119,7 +1359,7 @@ mod tests {
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
         panel.open(&mut editor);
-        panel.import(abel());
+        panel.import("Abel.ttf", abel());
         for _ in 0..4 {
             frame(&ctx, &mut panel, &mut editor, Vec::new());
         }
@@ -1134,31 +1374,40 @@ mod tests {
             panel.poll(&ctx);
         }
         assert!(!panel.busy());
-        assert!(panel.preview.is_none(), "no preview landed after closing");
-        assert_eq!(panel.rendered_options, None);
+        assert!(panel.kept.is_empty(), "no font landed after closing");
+        assert!(panel.incoming.is_none() && panel.tweakable.is_none());
     }
 
     #[test]
     fn a_font_the_importer_refuses_is_reported_and_starts_nothing() {
+        let font = asciitect_io::default_font();
         let mut panel = FontPanel {
-            preview: Some(asciitect_io::default_font()),
+            preview: Some(font.clone()),
+            shown: Row::Builtin(1),
             ..Default::default()
         };
-        panel.import(Arc::from(&b"not a font"[..]));
+        panel.import("junk.ttf", Arc::from(&b"not a font"[..]));
         assert!(!panel.busy());
-        assert!(panel.preview.is_none());
+        assert_eq!(panel.preview, Some(font), "the font shown stays");
+        assert_eq!(panel.shown, Row::Builtin(1));
+        assert!(panel.incoming.is_none() && panel.kept.is_empty());
         assert_eq!(
             panel.message.as_deref(),
             Some("This file is not a valid supported outline font.")
         );
+        // Settings the importer refuses, settled for the tweakable font, are reported too.
         let mut panel = FontPanel {
-            options: ImportOptions {
-                threshold: 0,
-                ..FontPanel::default().options
-            },
+            pilot: Pilot::InFrame { budget: u64::MAX },
             ..Default::default()
         };
-        panel.import(abel());
+        panel.import("Abel.ttf", abel());
+        frames_until_idle(&mut panel, 1000);
+        let refused = ImportOptions {
+            threshold: 0,
+            ..ImportOptions::default()
+        };
+        panel.settle.changed(refused, 0.0);
+        panel.convert_settled(1.0);
         assert!(!panel.busy() && panel.message.is_some());
     }
 
@@ -1232,7 +1481,7 @@ mod tests {
         let fresh = panel.for_new_document();
         assert_eq!(fresh.library_dir, Some(library));
         assert!(!fresh.is_open && fresh.preview.is_none());
-        assert_eq!(fresh.shown, None);
+        assert_eq!(fresh.shown, Row::Drawing);
         let mut page = FontPanel::default();
         page.set_browser(true);
         assert!(page.for_new_document().browser);
@@ -1240,23 +1489,17 @@ mod tests {
     }
 
     #[test]
-    fn an_outline_font_that_arrives_is_converted_with_the_settings_of_the_panel() {
+    fn an_outline_font_that_arrives_is_converted_with_the_settings_every_import_starts_with() {
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+        // What the fields said for an earlier font does not carry over.
         panel.options.cell_w = 9;
         panel.options.threshold = 100;
         panel.accept("Abel.ttf", abel().to_vec()).unwrap();
         assert!(panel.busy());
         frames_until_idle(&mut panel, 1000);
-        let expected = asciitect_io::import_ttf(&abel(), panel.options).unwrap();
-        assert_eq!(panel.preview.as_ref(), Some(&expected));
-        assert_eq!(panel.shown, None, "an import has no row yet");
-        assert!(!panel.settings_changed());
-        let by_default = asciitect_io::import_ttf(&abel(), FontPanel::default().options).unwrap();
-        assert_ne!(
-            expected, by_default,
-            "the test settings are not the defaults"
-        );
+        lands_abel(&panel, "Abel", ImportOptions::default());
+        assert_eq!(panel.options, ImportOptions::default());
     }
 
     #[test]
@@ -1359,7 +1602,7 @@ mod tests {
         );
         assert!(panel.reading.is_none(), "the earlier reading is given up");
         panel.accept("large.asciifont", large).unwrap();
-        panel.import(abel());
+        panel.import("Abel.ttf", abel());
         assert!(panel.reading.is_none(), "a conversion replaces it");
     }
 
@@ -1461,11 +1704,11 @@ mod tests {
         let last = builtin_fonts().len() - 1;
         click(&mut harness, builtin_fonts()[last].name);
         press(&mut harness, egui::Key::ArrowDown);
-        assert_eq!(harness.state().0.shown, Some(Row::Kept(0)));
+        assert_eq!(harness.state().0.shown, Row::Kept(0));
         assert_eq!(harness.state().0.preview.as_ref(), Some(&ant));
         assert_eq!(shown_cell(&harness), (3, 5), "shown on the drawing");
         press(&mut harness, egui::Key::ArrowUp);
-        assert_eq!(harness.state().0.shown, Some(Row::Builtin(last)));
+        assert_eq!(harness.state().0.shown, Row::Builtin(last));
         let font = &builtin_fonts()[last].font;
         assert_eq!(shown_cell(&harness), (font.cell_w(), font.cell_h()));
     }
@@ -1522,7 +1765,7 @@ mod tests {
         let before = harness.state().1.session.doc().font.clone();
         click(&mut harness, "Broken");
         assert_eq!(harness.state().1.session.doc().font, before);
-        assert_eq!(harness.state().0.shown, Some(Row::Drawing));
+        assert_eq!(harness.state().0.shown, Row::Drawing);
         let message = harness.state().0.message.clone().unwrap_or_default();
         assert!(message.contains("Broken.asciifont: "), "{message}");
         // The arrows pass it by.
@@ -1530,7 +1773,7 @@ mod tests {
         press(&mut harness, egui::Key::ArrowDown);
         assert_eq!(
             harness.state().0.shown,
-            Some(Row::Builtin(builtin_fonts().len() - 1))
+            Row::Builtin(builtin_fonts().len() - 1)
         );
     }
 
@@ -1547,10 +1790,10 @@ mod tests {
         {
             let (panel, _) = harness.state_mut();
             panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
-            panel.import(abel());
+            panel.import("Abel.ttf", abel());
         }
         harness.run();
-        harness.get_by_role_and_label(Role::Button, "Update preview");
+        harness.get_by_label("From Abel.ttf");
         for (button, before) in ["Import…", "Apply", "Cancel"].into_iter().zip(idle) {
             let rect = harness.get_by_role_and_label(Role::Button, button).rect();
             assert!(screen.contains_rect(rect), "{button} at {rect:?}");
@@ -1567,10 +1810,14 @@ mod tests {
             .state_mut()
             .0
             .set_pilot(Pilot::InFrame { budget: u64::MAX });
-        harness.state_mut().0.import(abel());
+        harness.state_mut().0.import("Abel.ttf", abel());
         harness.run();
-        // "Update preview" goes in the next step, when the settings apply by themselves.
+        harness.get_by_label("From Abel.ttf");
         for gone in [
+            "Update preview",
+            "Update the preview to apply these settings.",
+            "Converting font…",
+            "Reading font…",
             "Built-in library",
             "Your fonts",
             "Open font…",
@@ -1813,8 +2060,8 @@ mod tests {
         harness.run();
         let original = harness.state().1.session.doc().font.clone();
         let label = |harness: &PanelHarness| match harness.state().0.shown {
-            Some(Row::Drawing) => "Document font",
-            Some(Row::Builtin(index)) => builtin_fonts()[index].name,
+            Row::Drawing => "Document font",
+            Row::Builtin(index) => builtin_fonts()[index].name,
             other => panic!("{other:?}"),
         };
         press(&mut harness, egui::Key::ArrowDown);
@@ -1992,9 +2239,10 @@ mod tests {
         }
         assert_eq!(
             harness.state().0.shown,
-            None,
-            "a font read from a file has no row yet"
+            Row::Kept(0),
+            "a font read from a file is kept in Yours"
         );
+        assert_eq!(harness.state().0.kept[0].name, "big");
         assert_eq!(shown_cell(&harness), (12, 24));
     }
 
@@ -2050,5 +2298,165 @@ mod tests {
             })
             .count();
         assert_eq!(letters, "Document font".chars().count());
+    }
+
+    /// The open panel at the pace of a screen (a frame every sixtieth of a second), its folder of
+    /// fonts `dir`, with Abel imported from "Abel.ttf" and kept there.
+    fn abel_kept_in(dir: &std::path::Path) -> PanelHarness {
+        let mut editor = Editor::blank(8, 4).unwrap();
+        let mut panel = FontPanel::default();
+        panel.set_library(dir.to_owned());
+        panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+        panel.open(&mut editor);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(vec2(1240.0, 820.0))
+            .with_step_dt(1.0 / 60.0)
+            .build_ui_state(
+                |ui, (panel, editor): &mut (FontPanel, Editor)| {
+                    panel.show(ui.ctx(), editor);
+                },
+                (panel, editor),
+            );
+        crate::theme::apply(&harness.ctx);
+        harness.state_mut().0.import("Abel.ttf", abel());
+        harness.run();
+        lands_abel(&harness.state().0, "Abel", ImportOptions::default());
+        harness
+    }
+
+    /// The time of the last frame, in egui's clock.
+    fn time_of(harness: &PanelHarness) -> f64 {
+        harness.ctx.input(|input| input.time)
+    }
+
+    fn apply_greyed(harness: &PanelHarness) -> bool {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Apply")
+            .accesskit_node()
+            .is_disabled()
+    }
+
+    /// The font kept in the file at `path`.
+    fn font_in(path: &std::path::Path) -> Font {
+        asciitect_io::read_font_file(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_changed_size_converts_again_half_a_second_after_the_last_change() {
+        let data = tempfile::tempdir().unwrap();
+        let mut harness = abel_kept_in(data.path());
+        let file = data.path().join("Abel.asciifont");
+        let mut started = Vec::new();
+        let mut converting = false;
+        let mut look = |harness: &PanelHarness, started: &mut Vec<f64>| {
+            let now = harness.state().0.job.is_some();
+            if now && !converting {
+                started.push(time_of(harness));
+            }
+            converting = now;
+        };
+        let mut last_change = 0.0;
+        for size in [15.0, 16.0, 17.0] {
+            harness.state_mut().0.options.pixel_height = size;
+            harness.step();
+            last_change = time_of(&harness);
+            look(&harness, &mut started);
+            assert!(apply_greyed(&harness), "Apply waits for the new settings");
+            // A fifth of a second until the next change.
+            for _ in 0..12 {
+                harness.step();
+                look(&harness, &mut started);
+            }
+        }
+        assert!(
+            started.is_empty(),
+            "nothing converts while it changes: {started:?}"
+        );
+        for _ in 0..60 {
+            harness.step();
+            look(&harness, &mut started);
+        }
+        assert_eq!(started.len(), 1, "one conversion: {started:?}");
+        let after = started[0] - last_change;
+        assert!(
+            (0.5 - 1e-6..0.5 + 1.5 / 60.0).contains(&after),
+            "converted {after} s after the last change"
+        );
+        let options = ImportOptions {
+            pixel_height: 17.0,
+            ..ImportOptions::default()
+        };
+        lands_abel(&harness.state().0, "Abel", options);
+        assert_eq!(
+            font_in(&file),
+            asciitect_io::import_ttf(&abel(), options).unwrap()
+        );
+        assert!(!apply_greyed(&harness));
+        harness.run();
+        assert_eq!(
+            std::fs::read_dir(data.path()).unwrap().count(),
+            1,
+            "the same file, rewritten"
+        );
+    }
+
+    #[test]
+    fn leaving_the_row_drops_the_waiting_settings_and_coming_back_shows_those_of_the_file() {
+        use egui_kittest::kittest::Queryable;
+        let data = tempfile::tempdir().unwrap();
+        let mut harness = abel_kept_in(data.path());
+        let file = data.path().join("Abel.asciifont");
+        // A finished conversion with cells 9 wide: the file has them.
+        harness.state_mut().0.options.cell_w = 9;
+        harness.run_steps(40);
+        let nine = ImportOptions {
+            cell_w: 9,
+            ..ImportOptions::default()
+        };
+        lands_abel(&harness.state().0, "Abel", nine);
+        let saved = font_in(&file);
+        // Cells 10 wide, left before they are converted.
+        harness.state_mut().0.options.cell_w = 10;
+        harness.step();
+        assert!(harness.state().0.settle.waiting());
+        click(&mut harness, "Font8x8");
+        assert!(!harness.state().0.settle.waiting(), "the wait is dropped");
+        assert!(harness.query_by_label("From Abel.ttf").is_none());
+        harness.run_steps(40);
+        assert!(harness.state().0.job.is_none(), "nothing converts");
+        assert_eq!(font_in(&file), saved);
+        click(&mut harness, "Abel");
+        harness.get_by_label("From Abel.ttf");
+        harness.get_by_value("9 px");
+        assert!(harness.query_by_value("10 px").is_none());
+        assert_eq!(harness.state().0.options, nine);
+        harness.run_steps(40);
+        assert!(
+            harness.state().0.job.is_none(),
+            "coming back converts nothing"
+        );
+        assert_eq!(font_in(&file), saved);
+    }
+
+    #[test]
+    fn fonts_kept_in_memory_take_the_next_free_name() {
+        let mut panel = FontPanel {
+            pilot: Pilot::InFrame { budget: u64::MAX },
+            ..Default::default()
+        };
+        let mut tiny = Font::new(2, 2).unwrap();
+        tiny.push(Some('#'), vec![true, false, false, true])
+            .unwrap();
+        let bytes = asciitect_io::write_font_file(&tiny).into_bytes();
+        for _ in 0..3 {
+            panel.accept("Dots.asciifont", bytes.clone()).unwrap();
+        }
+        panel.accept("Ant.asciifont", bytes).unwrap();
+        let names: Vec<&str> = panel.kept.iter().map(|kept| kept.name.as_str()).collect();
+        assert_eq!(names, ["Ant", "Dots", "Dots 2", "Dots 3"]);
+        assert!(panel.kept.iter().all(|kept| kept.path.is_none()));
+        assert_eq!(panel.shown, Row::Kept(0), "the last one, sorted first");
+        assert!(panel.tweakable.is_none(), "a bitmap font has no settings");
     }
 }

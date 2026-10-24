@@ -34,11 +34,7 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::Pixels { value } => format!("{value} px").into(),
         F::PixelsSuffix => " px".into(),
         F::TypeSizePixels { value } => format!("{value:.2} px").into(),
-        F::UpdatePreview => "Update preview".into(),
-        F::UpdatePreviewHint => "Update the preview to apply these settings.".into(),
         F::ImportNote => "All supported printable characters are imported. Pixels outside the cell are clipped.".into(),
-        F::ConvertingFont => "Converting font…".into(),
-        F::ReadingFont => "Reading font…".into(),
         F::CouldNotStartReading { error } => {
             format!("Could not start reading the font: {error}").into()
         }

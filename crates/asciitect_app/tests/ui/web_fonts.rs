@@ -162,13 +162,13 @@ fn open_font_converts_the_outline_font_that_arrives_and_applies_it() {
     // Converted between frames; the font is the importer's, byte for byte, with the panel's
     // settings.
     for _ in 0..2000 {
-        if window.query_by_label("Converting font…").is_none() {
+        if window.query_by_value("Converting…").is_none() {
             break;
         }
         window.step();
     }
     window.run();
-    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(window.query_by_value("Converting…").is_none());
     let expected = import_ttf(&abel(), ImportOptions::default()).unwrap();
     assert!(shows(&window, &expected));
     assert!(!font_apply_greyed(&window));
@@ -300,7 +300,7 @@ fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
     browser.deliver_file("large.asciifont", write_font_file(&font));
     window.step();
     window.step();
-    window.get_by_label("Reading font…");
+    window.get_by_value("Converting…");
     // One font at a time: the button waits for the reading to end.
     assert!(
         window
@@ -311,6 +311,41 @@ fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
     for _ in 0..100 {
         window.step();
     }
-    assert!(window.query_by_label("Reading font…").is_none());
+    assert!(window.query_by_value("Converting…").is_none());
     assert!(shows(&window, &font));
+}
+
+#[test]
+fn an_imported_font_is_listed_in_yours_for_the_page_and_nothing_is_kept() {
+    let (mut window, browser) = with_panel();
+    let shown = |window: &Window, name: &str| {
+        window
+            .get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+            == Some(eframe::egui::accesskit::Toggled::True)
+    };
+    for _ in 0..2 {
+        press(&mut window, "Import…");
+        browser.deliver_file("Tiny dots.asciifont", write_font_file(&tiny()));
+        window.run();
+    }
+    assert!(
+        shown(&window, "Tiny dots 2"),
+        "the second takes the next free name"
+    );
+    assert!(window.query_by_label(NONE_YET).is_none());
+    assert!(shows(&window, &tiny()));
+    // Listed while the page is open, the panel closed and opened again.
+    press(&mut window, "Cancel");
+    window.get_by_label("Fonts…").click();
+    window.run();
+    for name in ["Tiny dots", "Tiny dots 2"] {
+        window.get_by_role_and_label(Role::Button, name);
+    }
+    assert!(shown(&window, "Document font"));
+    assert!(
+        browser.downloads.borrow().is_empty(),
+        "nothing leaves the page"
+    );
 }

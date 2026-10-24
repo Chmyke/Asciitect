@@ -40,6 +40,11 @@ impl<T> Settle<T> {
         }
     }
 
+    /// The value waiting to settle, if any.
+    pub fn value(&self) -> Option<&T> {
+        self.pending.as_ref().map(|(value, _)| value)
+    }
+
     /// Whether a value is waiting to settle.
     pub fn waiting(&self) -> bool {
         self.pending.is_some()
@@ -82,6 +87,17 @@ mod tests {
         assert!(!settle.waiting());
         assert_eq!(settle.left(10.0), None);
         assert_eq!(settle.due(10.0), None);
+    }
+
+    #[test]
+    fn the_waiting_value_can_be_looked_at_without_taking_it() {
+        let mut settle = Settle::default();
+        assert_eq!(settle.value(), None);
+        settle.changed(4, 0.0);
+
+        assert_eq!(settle.value(), Some(&4));
+        assert_eq!(settle.due(1.0), Some(4));
+        assert_eq!(settle.value(), None);
     }
 
     #[test]
