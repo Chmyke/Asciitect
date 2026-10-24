@@ -25,7 +25,7 @@ fn a_glyph_the_applied_font_lacks_takes_the_fill() {
     assert_eq!(char_at(&window, 1, 1), Some('╭'));
     press(&mut window, "Fonts…");
     press(&mut window, "VGA 8×16");
-    press(&mut window, "Apply font");
+    font_apply(&window).click();
     window.run();
     let hash = window
         .state()

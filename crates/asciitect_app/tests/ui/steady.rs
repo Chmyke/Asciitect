@@ -869,7 +869,7 @@ fn converting_abel(budget: u64) -> Window {
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
     fonts.set_pilot(Pilot::InFrame { budget });
-    fonts.import("Abel".into(), abel());
+    fonts.import(abel());
     window
 }
 
@@ -877,7 +877,7 @@ fn converting_abel(budget: u64) -> Window {
 fn a_changed_cell_size_moves_nothing_in_the_font_panel() {
     let mut window = converting_abel(u64::MAX);
     window.run();
-    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    assert!(!font_apply_greyed(&window), "converted");
     window.get_by_value("8 px").focus();
     window.run();
     let found = change_moves_in_every_frame(
@@ -905,7 +905,8 @@ fn converting_a_font_moves_nothing_in_the_font_panel() {
         |window| window.get_by_label("Update preview").click(),
         rest,
     );
-    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    assert!(window.query_by_label("Converting font…").is_none());
+    assert!(!font_apply_greyed(&window), "converted again");
     assert_still(&found);
 }
 
@@ -1000,10 +1001,6 @@ fn a_label_sits_level_with_the_value_it_names() {
     window.run();
     let cell = window.get_by_value("8 px").rect();
     level("Fonts", &window, "Cell", cell);
-    let name = window
-        .get_by(|node| node.role() == Role::TextInput && node.value().as_deref() == Some("My font"))
-        .rect();
-    level("Fonts, saving", &window, "Name", name);
     let browser = FakeBrowser::new();
     let mut window = window_in_browser(&browser);
     window.key_press_modifiers(Modifiers::COMMAND, Key::S);

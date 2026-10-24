@@ -1,14 +1,16 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
-// The kept fonts are used by the panel in the next steps of its redesign.
+// Keeping, renaming, deleting and importing fonts are used in the next steps of the panel
+// redesign; the panel only lists the folder for now.
 #[allow(dead_code)]
 mod library;
+mod rows;
 
 // The live import settings are read through it in the next steps of the panel redesign.
 #[allow(dead_code)]
 mod settle;
 
-use std::borrow::Cow;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use asciitect_core::Font;
@@ -17,8 +19,7 @@ use asciitect_io::{
 };
 use asciitect_text::{CommonText, FontsText, Phrase};
 use eframe::egui::{
-    self, Align2, CursorIcon, Rect, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType,
-    emath::GuiRounding, pos2, vec2,
+    self, Align2, Rect, RichText, TextStyle, TextWrapMode, Ui, Vec2, WidgetText, vec2,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,11 +27,12 @@ use crate::browser::FileKind;
 use crate::{
     browser::is_outline_font,
     editor::Editor,
-    glyphs::{self, GlyphSheet},
+    glyphs::GlyphSheet,
     view::View,
     widgets,
     work::{Pilot, Poll, Runner},
 };
+use rows::library_row;
 
 pub enum Request {
     /// A font file of any kind: a bitmap font is read as it is, an outline font is converted.
@@ -38,87 +40,105 @@ pub enum Request {
     Export,
 }
 
+/// A row of the list, in the order the arrow keys walk them: the drawing's own font, then each
+/// built-in font, then each font of "Yours".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Drawing,
+    Builtin(usize),
+    Kept(usize),
+}
+
+/// A font of "Yours", as it was read when the panel opened.
+struct Kept {
+    name: String,
+    /// The font, or why its file could not be read: such a row is listed and cannot be shown.
+    font: Result<Font, String>,
+    /// Its file in the folder of fonts; `None` for a font kept in memory (in a page, or in a
+    /// window given no folder).
+    path: Option<PathBuf>,
+    /// Its name is written with its own glyphs, and a sheet holds one font only.
+    sheet: GlyphSheet,
+}
+
+impl Kept {
+    /// What to say when the font is chosen and could not be read: the file, then why.
+    fn unreadable(&self, error: &str) -> String {
+        match &self.path {
+            Some(path) => format!("{}: {error}", path.display()),
+            None => error.to_owned(),
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct FontPanel {
     pub is_open: bool,
     preview: Option<Font>,
-    label: String,
+    /// The row shown on the drawing, framed in the list. `None` while the font shown has no row:
+    /// an imported font, until imports are listed in "Yours".
+    shown: Option<Row>,
     /// The font last shown on the drawing: the preview is tried on it once it changes.
     on_drawing: Option<Font>,
     /// The row chosen with the arrow keys is scrolled into view in the next frame.
     scroll_to_choice: bool,
     builtins: &'static [BuiltinFont],
-    /// One sheet per font of the library: each name is written with its own font, and a sheet
-    /// holds one font only.
+    /// One sheet per built-in font: each name is written with its own font, and a sheet holds
+    /// one font only.
     names: Vec<GlyphSheet>,
-    sheet: GlyphSheet,
+    /// The fonts of "Yours", read from the folder when the panel opens.
+    kept: Vec<Kept>,
     /// The view and the cell of the drawing when the panel opened: Cancel puts the view back, and
     /// so does Apply when the cells keep their size.
     opened_on: Option<(View, (u32, u32))>,
     options: ImportOptions,
     message: Option<String>,
-    #[cfg(not(target_arch = "wasm32"))]
-    name: String,
     rendered_options: Option<ImportOptions>,
     pending_options: Option<ImportOptions>,
-    #[cfg(not(target_arch = "wasm32"))]
-    library: Vec<(String, std::path::PathBuf)>,
     /// The folder where the person's fonts are kept, given by whoever builds the window: with
-    /// none, the panel reads no folder and offers no way to keep a font there.
+    /// none, the panel reads no folder.
     #[cfg(not(target_arch = "wasm32"))]
-    library_dir: Option<std::path::PathBuf>,
+    library_dir: Option<PathBuf>,
     /// The outline font being converted, as it arrived.
     bytes: Option<Arc<[u8]>>,
     /// The conversion in progress: dropped when the panel closes or another font is picked.
     job: Option<Runner<FontImportJob>>,
-    /// The `.asciifont` being read, dropped as the conversion is, and the name its preview will
-    /// have.
-    reading: Option<(Runner<FontFileJob>, String)>,
+    /// The `.asciifont` being read, dropped as the conversion is.
+    reading: Option<Runner<FontFileJob>>,
     pilot: Pilot,
     /// Lives in a page: font files come through the browser, and there is no library of fonts
     /// kept on the computer.
     browser: bool,
 }
 
-// On the desktop the name of the font to keep starts as "My font", so the impl cannot be derived;
-// in a page, where that field does not exist, it could be.
-#[cfg_attr(target_arch = "wasm32", allow(clippy::derivable_impls))]
-impl Default for FontPanel {
-    fn default() -> Self {
-        Self {
-            is_open: false,
-            preview: None,
-            label: String::new(),
-            on_drawing: None,
-            scroll_to_choice: false,
-            builtins: &[],
-            names: Vec::new(),
-            sheet: GlyphSheet::default(),
-            opened_on: None,
-            options: ImportOptions::default(),
-            message: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            name: FontsText::DefaultFontName.to_string(),
-            rendered_options: None,
-            pending_options: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            library: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            library_dir: None,
-            bytes: None,
-            job: None,
-            reading: None,
-            pilot: Pilot::default(),
-            browser: false,
-        }
-    }
-}
-
-/// The width of what the panel holds, and its margin and border, in points. The panel lies on the
-/// left edge of the window: its right edge is known before it is first drawn.
-pub(crate) const PANEL_WIDTH: f32 = 460.0;
+/// The width of what the panel holds, and its margin and border, in points. The content already
+/// fits the right column of the window, which the panel is to cover; it lies on the left edge of
+/// the window for now, so its right edge is known before it is first drawn.
+pub(crate) const PANEL_WIDTH: f32 =
+    crate::layout::GLYPHS_WIDTH - 2.0 * (PANEL_MARGIN + PANEL_BORDER);
 pub(crate) const PANEL_MARGIN: f32 = 8.0;
 pub(crate) const PANEL_BORDER: f32 = 1.0;
 pub(crate) const PANEL_RIGHT: f32 = PANEL_WIDTH + 2.0 * (PANEL_MARGIN + PANEL_BORDER);
+
+/// Between the parts of the panel, in points: tighter than elsewhere, so that the list keeps as
+/// many rows as it can in the smallest window.
+const PANEL_SPACING: f32 = 6.0;
+
+/// Between the rows of the list, in points.
+const ROW_SPACING: f32 = 2.0;
+
+/// The spacing and the padding of the import settings, in points: a value to drag is as tall as
+/// a line of text, so that the settings take little of the height the list needs.
+const COMPACT_SPACING: Vec2 = vec2(6.0, 4.0);
+const COMPACT_PADDING: Vec2 = vec2(6.0, 2.0);
+
+/// The rows of the place kept for the import settings, whether they show or not: the export of
+/// the drawing's font, the work going on (or the button that updates the preview), the cell and
+/// the size, the ink.
+const SETTINGS_ROWS: usize = 4;
+
+/// The list is never lower than this, in points, however low the window.
+const MIN_LIST_HEIGHT: f32 = 120.0;
 
 impl FontPanel {
     /// Opens the panel on the drawing's own font; every font previewed from now on is tried on
@@ -133,17 +153,14 @@ impl FontPanel {
         self.is_open = true;
         self.on_drawing = Some(font.clone());
         self.preview = Some(font);
-        self.label = FontsText::DocumentFont.to_string();
+        self.shown = Some(Row::Drawing);
         self.scroll_to_choice = false;
         self.builtins = builtin_fonts();
         self.message = None;
         self.bytes = None;
         self.job = None;
         self.reading = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.browser {
-            self.refresh_library();
-        }
+        self.read_kept();
     }
 
     /// Makes the panel that of a page: font files come through the browser, and the fonts kept
@@ -155,12 +172,12 @@ impl FontPanel {
     /// Keeps the person's fonts in `dir`. The folder need not exist: it is made when the first
     /// font is kept.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn set_library(&mut self, dir: std::path::PathBuf) {
+    pub fn set_library(&mut self, dir: PathBuf) {
         self.library_dir = Some(dir);
     }
 
-    /// The panel of a new document: nothing previewed or typed, in the same place as this one (a
-    /// page, or a window with its folder of fonts).
+    /// The panel of a new document: nothing previewed, in the same place as this one (a page, or
+    /// a window with its folder of fonts).
     pub fn for_new_document(&self) -> Self {
         Self {
             browser: self.browser,
@@ -175,13 +192,12 @@ impl FontPanel {
         self.pilot = pilot;
     }
 
-    /// Starts converting an outline font that arrived as `bytes`; `label` names its preview.
-    /// The panel must be open: a closed panel does not look at its conversion, and the next
-    /// `open` discards it.
-    pub fn import(&mut self, label: String, bytes: Arc<[u8]>) {
+    /// Starts converting an outline font that arrived as `bytes`. The panel must be open: a
+    /// closed panel does not look at its conversion, and the next `open` discards it.
+    pub fn import(&mut self, bytes: Arc<[u8]>) {
         self.bytes = Some(bytes);
         self.preview = None;
-        self.label = label;
+        self.shown = None;
         self.start_import();
     }
 
@@ -200,7 +216,7 @@ impl FontPanel {
         self.walk_with_keys(ctx, editor);
         let mut request = None;
         let mut close = false;
-        let mut kept = false;
+        let mut applied = false;
         // On the left edge, over the tools, without darkening the drawing beside it. It still
         // holds the keys and the pointer: nothing is drawn while a font is tried.
         let id = egui::Id::new("fonts");
@@ -220,45 +236,61 @@ impl FontPanel {
             .frame(frame);
         let response = modal.show(ctx, |ui| {
             ui.set_width(PANEL_WIDTH);
-            ui.set_min_height(ctx.content_rect().height() - 2.0 * (PANEL_MARGIN + PANEL_BORDER));
+            ui.spacing_mut().item_spacing.y = PANEL_SPACING;
+            // The panel is as tall as the window from the first frame, whatever it holds: each
+            // part below the list has a height of its own, and the list takes the rest, so
+            // nothing moves when a part changes.
+            let height = ctx.content_rect().height() - 2.0 * (PANEL_MARGIN + PANEL_BORDER);
+            ui.set_min_height(height);
+            let bottom = ui.cursor().top() + height;
             ui.heading(FontsText::Fonts.to_string());
-            // The list keeps all the height the window gives, whatever it holds: the panel
-            // keeps its size, so nothing in it moves when a part of it comes or goes. It has
-            // that height from the first frame, not from what the dialog had the frame before.
-            let height = (ctx.content_rect().height() - AROUND_THE_LIST).max(220.0);
-            widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        self.library_list(ui, editor);
-                        self.file_controls(ui, &mut request);
-                        self.import_controls(ui);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if !self.browser {
-                            self.save_controls(ui, editor, &mut request);
-                        }
-                        if self.browser {
-                            self.export_controls(ui, &mut request);
-                        }
-                        ui.separator();
-                        ui.strong(&self.label);
-                        self.preview_controls(ui);
-                        ui.weak(FontsText::MatchingNote.to_string());
-                        self.lacking_controls(ui, editor);
-                    });
-            });
-            ui.separator();
-            // Out of the list, so that it is always in view.
-            widgets::message_lines(ui, MESSAGE_LINES, self.message.as_deref());
-            ui.horizontal(|ui| {
+            // Whole points: what follows the list starts on a whole pixel, where egui puts its
+            // widgets, so that none of them outgrows the place it is given.
+            let list = (bottom - ui.cursor().top() - below_the_list(ui))
+                .floor()
+                .max(MIN_LIST_HEIGHT);
+            self.list(ui, editor, list);
+            self.settings(ui, &mut request);
+            self.lacking_controls(ui, editor);
+            // The hint of the settings shows where an error would, when there is none.
+            let hint = (self.message.is_none() && !self.busy() && self.settings_changed())
+                .then(|| RichText::new(FontsText::UpdatePreviewHint.to_string()).weak());
+            match &self.message {
+                Some(message) => widgets::message_lines(ui, MESSAGE_LINES, Some(message.as_str())),
+                None => widgets::message_lines(ui, MESSAGE_LINES, hint),
+            }
+            let buttons = vec2(ui.available_width(), button_height(ui));
+            widgets::fixed_row(ui, buttons, |ui| {
+                if ui
+                    .add_enabled(
+                        !self.busy(),
+                        egui::Button::new(FontsText::Import.to_string()),
+                    )
+                    .clicked()
+                {
+                    request = Some(Request::Open);
+                }
+                let apply = CommonText::Apply.to_string();
+                let cancel = CommonText::Cancel.to_string();
+                let apply_size = widgets::button_size(ui, &[&apply]);
+                let cancel_size = widgets::button_size(ui, &[&cancel]);
+                // Apply and Cancel at the right, in the order Tab reaches them.
+                let room = ui.available_width()
+                    - apply_size.x
+                    - cancel_size.x
+                    - ui.spacing().item_spacing.x;
+                ui.add_space(room.max(0.0));
                 let ready = self.preview.is_some() && !self.busy() && !self.settings_changed();
                 if ui
-                    .add_enabled(ready, egui::Button::new(FontsText::ApplyFont.to_string()))
+                    .add_enabled_ui(ready, |ui| {
+                        ui.add_sized(apply_size, egui::Button::new(apply))
+                            .on_hover_text(FontsText::MatchingNote.to_string())
+                    })
+                    .inner
                     .clicked()
                 {
                     match editor.session.finish_font_trial() {
-                        Ok(()) => kept = true,
+                        Ok(()) => applied = true,
                         Err(error) => {
                             // The drawing has its own font back: the trial starts again.
                             editor.session.begin_font_trial();
@@ -267,7 +299,10 @@ impl FontPanel {
                         }
                     }
                 }
-                if ui.button(CommonText::Cancel.to_string()).clicked() {
+                if ui
+                    .add_sized(cancel_size, egui::Button::new(cancel))
+                    .clicked()
+                {
                     close = true;
                 }
             });
@@ -277,12 +312,12 @@ impl FontPanel {
         let escape = response.is_top_modal
             && !response.any_popup_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if !kept && !close && !escape {
+        if !applied && !close && !escape {
             self.show_on_drawing(editor);
         }
-        if kept || close || escape {
+        if applied || close || escape {
             // Whatever closes the panel without keeping a font gives the drawing its own back.
-            if !kept {
+            if !applied {
                 editor.session.cancel_font_trial();
             }
             editor.overlay_right = None;
@@ -321,38 +356,49 @@ impl FontPanel {
     }
 
     /// What the font shown lacks of the drawing, dotted on it, and the choice to take the
-    /// closest characters instead. Both lines are always there: nothing below them moves.
+    /// closest characters instead. Both keep the height of their longest text: nothing below
+    /// them moves.
     fn lacking_controls(&mut self, ui: &mut Ui, editor: &mut Editor) {
         let lacking = editor.session.lacking_glyphs();
         let (characters, cells) = lacking.map_or((0, 0), |lacking| {
             (lacking.len(), lacking.values().sum::<usize>())
         });
-        if characters == 0 {
-            ui.label(FontsText::AllCharactersPresent.to_string());
-        } else {
-            ui.label(FontsText::LacksCharacters { characters, cells }.to_string());
-        }
+        let width = ui.available_width();
+        widgets::fixed_region(ui, vec2(width, lacking_text_height(ui)), |ui| {
+            if characters == 0 {
+                ui.label(FontsText::AllCharactersPresent.to_string());
+            } else {
+                ui.label(FontsText::LacksCharacters { characters, cells }.to_string());
+            }
+        });
         let mut replace = editor.session.replaces_lacking();
-        if ui
-            .add_enabled(
+        let changed = widgets::fixed_region(ui, vec2(width, replace_height(ui)), |ui| {
+            ui.add_enabled(
                 characters > 0,
                 egui::Checkbox::new(&mut replace, FontsText::ReplaceLacking.to_string()),
             )
             .changed()
-            && let Err(error) = editor.session.set_replace_lacking(replace)
-        {
+        });
+        if changed && let Err(error) = editor.session.set_replace_lacking(replace) {
             self.error(error.to_string());
         }
     }
 
-    /// The rows of the list, in order: the drawing's own font, then the library.
-    fn row_names(&self) -> impl Iterator<Item = Cow<'static, str>> {
-        std::iter::once(FontsText::DocumentFont.show())
-            .chain(self.builtins.iter().map(|entry| Cow::Borrowed(entry.name)))
+    /// The rows the arrow keys walk, in order: those that can be shown.
+    fn walkable(&self) -> impl Iterator<Item = Row> + '_ {
+        std::iter::once(Row::Drawing)
+            .chain((0..self.builtins.len()).map(Row::Builtin))
+            .chain(
+                self.kept
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, kept)| kept.font.is_ok())
+                    .map(|(index, _)| Row::Kept(index)),
+            )
     }
 
-    /// Down and up arrows pick the next and the previous row, unless a field takes the keys.
-    /// From a font that is not in the list, both go to the first row.
+    /// Down and up arrows pick the next and the previous row, through the three parts of the
+    /// list, unless a field takes the keys. From a font that has no row, both go to the first.
     fn walk_with_keys(&mut self, ctx: &egui::Context, editor: &Editor) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -366,67 +412,136 @@ impl FontPanel {
         if down == up {
             return;
         }
-        let last = self.builtins.len();
-        let index = match self.row_names().position(|name| name == self.label) {
-            Some(index) => (index + down).saturating_sub(up).min(last),
+        let rows: Vec<Row> = self.walkable().collect();
+        let at = self
+            .shown
+            .and_then(|shown| rows.iter().position(|&row| row == shown));
+        let index = match at {
+            Some(index) => (index + down).saturating_sub(up).min(rows.len() - 1),
             None => 0,
         };
-        self.choose(index, editor);
+        self.choose(rows[index], editor);
         self.scroll_to_choice = true;
     }
 
-    /// Previews the row at `index` of `row_names`.
-    fn choose(&mut self, index: usize, editor: &Editor) {
-        let (font, label) = match index.checked_sub(1) {
-            None => (
-                editor.session.drawing_font().clone(),
-                FontsText::DocumentFont.show(),
-            ),
-            Some(index) => (
-                self.builtins[index].font.clone(),
-                Cow::Borrowed(self.builtins[index].name),
-            ),
+    /// Previews the font of `row`. A font of "Yours" that could not be read is not shown: the
+    /// message says why.
+    fn choose(&mut self, row: Row, editor: &Editor) {
+        let font = match row {
+            Row::Drawing => editor.session.drawing_font().clone(),
+            Row::Builtin(index) => self.builtins[index].font.clone(),
+            Row::Kept(index) => match &self.kept[index].font {
+                Ok(font) => font.clone(),
+                Err(error) => {
+                    self.message = Some(self.kept[index].unreadable(error));
+                    return;
+                }
+            },
         };
         self.preview = Some(font);
-        self.label = label.into_owned();
+        self.shown = Some(row);
         self.message = None;
         self.bytes = None;
         self.job = None;
         self.reading = None;
     }
 
-    /// The drawing's own font, then the fonts of the library, a row each; clicking one shows it.
-    fn library_list(&mut self, ui: &mut Ui, editor: &Editor) {
-        ui.label(FontsText::BuiltInLibrary.to_string());
-        let mut chosen = None;
-        let scroll = std::mem::take(&mut self.scroll_to_choice);
-        egui::Frame::group(ui.style())
-            .fill(ui.visuals().extreme_bg_color)
-            .show(ui, |ui| {
+    /// The list of `height` points, its frame included, which scrolls by itself: the drawing's own
+    /// font, the built-in fonts and the person's, each part under a small grey title.
+    fn list(&mut self, ui: &mut Ui, editor: &Editor, height: f32) {
+        let frame = egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color);
+        let inner = height - frame.total_margin().sum().y;
+        widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
+            frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let own = editor.session.drawing_font();
-                let rows = std::iter::once((FontsText::DocumentFont.show(), own, None)).chain(
-                    self.builtins
-                        .iter()
-                        .zip(&mut self.names)
-                        .map(|(entry, sheet)| {
-                            (Cow::Borrowed(entry.name), &entry.font, Some(sheet))
-                        }),
-                );
-                for (index, (name, font, sheet)) in rows.enumerate() {
-                    let selected = self.label == name;
-                    let response = library_row(ui, &name, font, sheet, selected);
-                    if selected && scroll {
-                        response.scroll_to_me(None);
-                    }
-                    if response.clicked() {
-                        chosen = Some(index);
-                    }
-                }
+                ui.set_height(inner);
+                let area = egui::ScrollArea::vertical()
+                    .id_salt("font_list")
+                    .max_height(inner)
+                    .auto_shrink([false, false]);
+                crate::theme::scroll_in_lane(ui, area, |ui| self.rows(ui, editor));
             });
-        if let Some(index) = chosen {
-            self.choose(index, editor);
+        });
+    }
+
+    /// The rows of the list; clicking one shows it.
+    fn rows(&mut self, ui: &mut Ui, editor: &Editor) {
+        ui.spacing_mut().item_spacing.y = ROW_SPACING;
+        let scroll = std::mem::take(&mut self.scroll_to_choice);
+        let shown = self.shown;
+        let mut chosen = None;
+        let mut pick = |row: Row, response: egui::Response| {
+            if shown == Some(row) && scroll {
+                response.scroll_to_me(None);
+            }
+            if response.clicked() {
+                chosen = Some(row);
+            }
+        };
+        part_title(ui, FontsText::ThisDrawing);
+        let own = editor.session.drawing_font();
+        let response = library_row(
+            ui,
+            &FontsText::DocumentFont.show(),
+            Some(own),
+            None,
+            shown == Some(Row::Drawing),
+            false,
+        );
+        pick(Row::Drawing, response);
+        part_title(ui, FontsText::BuiltIn);
+        for (index, (entry, sheet)) in self.builtins.iter().zip(&mut self.names).enumerate() {
+            let row = Row::Builtin(index);
+            let response = library_row(
+                ui,
+                entry.name,
+                Some(&entry.font),
+                Some(sheet),
+                shown == Some(row),
+                false,
+            );
+            pick(row, response);
+        }
+        part_title(ui, FontsText::Yours);
+        if self.kept.is_empty() {
+            ui.weak(FontsText::NoneYetImport.to_string());
+        }
+        for (index, kept) in self.kept.iter_mut().enumerate() {
+            let row = Row::Kept(index);
+            let mut response = library_row(
+                ui,
+                &kept.name,
+                kept.font.as_ref().ok(),
+                Some(&mut kept.sheet),
+                shown == Some(row),
+                false,
+            );
+            if let Err(error) = &kept.font {
+                response = response.on_hover_text(error);
+            }
+            pick(row, response);
+        }
+        if let Some(row) = chosen {
+            self.choose(row, editor);
+        }
+    }
+
+    /// Reads "Yours" from the folder of fonts, if the window was given one and is not a page.
+    fn read_kept(&mut self) {
+        self.kept.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.browser
+            && let Some(dir) = self.library_dir.clone()
+        {
+            match library::Library::new(dir).list() {
+                Ok(fonts) => self.kept.extend(fonts.into_iter().map(|kept| Kept {
+                    name: kept.name,
+                    font: kept.font,
+                    path: Some(kept.path),
+                    sheet: GlyphSheet::default(),
+                })),
+                Err(error) => self.error(error),
+            }
         }
     }
 
@@ -464,11 +579,10 @@ impl FontPanel {
     /// Looks at the conversion or the reading, if one is running, and lets it advance if it runs
     /// in the frames.
     fn poll(&mut self, ctx: &egui::Context) {
-        if let Some((reading, label)) = &mut self.reading {
+        if let Some(reading) = &mut self.reading {
             match reading.poll(ctx) {
                 Poll::Running => {}
                 Poll::Done(font) => {
-                    self.label = std::mem::take(label);
                     self.reading = None;
                     self.preview = Some(font);
                     self.message = None;
@@ -507,98 +621,90 @@ impl FontPanel {
         }
     }
 
-    /// The settings of a conversion, and the way to apply them.
-    fn import_controls(&mut self, ui: &mut Ui) {
-        if self.bytes.is_some() {
-            widgets::row(ui, |ui| {
-                let widest_cell = FontsText::Pixels {
-                    value: asciitect_core::MAX_CELL_SIZE,
+    /// The place kept for the settings of a conversion, the same height whatever it shows: the
+    /// export of the drawing's font, then the work going on or the button that applies changed
+    /// settings, then the settings themselves.
+    fn settings(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
+        let width = ui.available_width();
+        widgets::fixed_region(ui, vec2(width, settings_height(ui)), |ui| {
+            let line = vec2(width, compact_row_height(ui));
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing = COMPACT_SPACING;
+            spacing.button_padding = COMPACT_PADDING;
+            // A slider is as tall as `interact_size` and its value a little taller: both the
+            // height of a row, or the row grows by the difference.
+            spacing.interact_size.y = line.y;
+            widgets::fixed_row(ui, line, |ui| {
+                if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
+                    *request = Some(Request::Export);
                 }
-                .to_string();
-                ui.label(FontsText::Cell.to_string());
-                widgets::steady_value(
-                    ui,
-                    egui::DragValue::new(&mut self.options.cell_w)
-                        .range(1..=asciitect_core::MAX_CELL_SIZE)
-                        .suffix(FontsText::PixelsSuffix.to_string()),
-                    &widest_cell,
-                );
-                ui.label("×");
-                widgets::steady_value(
-                    ui,
-                    egui::DragValue::new(&mut self.options.cell_h)
-                        .range(1..=asciitect_core::MAX_CELL_SIZE)
-                        .suffix(FontsText::PixelsSuffix.to_string()),
-                    &widest_cell,
-                );
-                ui.label(FontsText::TypeSize.to_string());
-                // A typed size may show two decimals.
-                widgets::steady_value(
-                    ui,
-                    egui::DragValue::new(&mut self.options.pixel_height)
-                        .range(1.0..=asciitect_io::MAX_PIXEL_HEIGHT)
-                        .suffix(FontsText::PixelsSuffix.to_string()),
-                    &FontsText::TypeSizePixels {
-                        value: asciitect_io::MAX_PIXEL_HEIGHT,
-                    }
-                    .to_string(),
-                );
             });
-            ui.add(
-                egui::Slider::new(&mut self.options.threshold, 1..=255)
-                    .text(FontsText::InkThreshold.to_string()),
-            );
-            if ui
-                .add_enabled(
-                    !self.busy(),
-                    egui::Button::new(FontsText::UpdatePreview.to_string()),
-                )
-                .clicked()
-            {
-                self.start_import();
-            }
-            let changed = !self.busy() && self.settings_changed();
-            let hint = FontsText::UpdatePreviewHint.to_string();
-            widgets::message_slot(
-                ui,
-                &[&hint],
-                changed.then(|| egui::RichText::new(hint.clone()).weak()),
-            );
-            ui.weak(FontsText::ImportNote.to_string());
-        }
-    }
-
-    /// The font previewed, or the work that makes it: the line that says which, then the
-    /// sample, drawn or left empty. Both take the same place whatever they show, so a
-    /// conversion that starts or ends moves nothing under them.
-    fn preview_controls(&mut self, ui: &mut Ui) {
-        let working = if self.job.is_some() {
-            Some(FontsText::ConvertingFont)
-        } else if self.reading.is_some() {
-            Some(FontsText::ReadingFont)
-        } else {
-            None
-        };
-        let font = self.preview.as_ref().filter(|_| working.is_none());
-        let line = vec2(ui.available_width(), ui.spacing().interact_size.y);
-        widgets::fixed_region(ui, line, |ui| {
-            ui.horizontal(|ui| {
+            widgets::fixed_row(ui, line, |ui| {
+                let working = if self.job.is_some() {
+                    Some(FontsText::ConvertingFont)
+                } else if self.reading.is_some() {
+                    Some(FontsText::ReadingFont)
+                } else {
+                    None
+                };
                 if let Some(working) = working {
                     ui.spinner();
                     ui.label(working.to_string());
-                } else if let Some(font) = font {
-                    ui.weak(
-                        FontsText::PreviewSummary {
-                            glyphs: font.glyphs().len(),
-                            width: font.cell_w(),
-                            height: font.cell_h(),
-                        }
-                        .to_string(),
-                    );
+                } else if self.bytes.is_some()
+                    && ui.button(FontsText::UpdatePreview.to_string()).clicked()
+                {
+                    self.start_import();
                 }
             });
+            if self.bytes.is_some() {
+                self.import_controls(ui, line);
+            }
         });
-        sample(ui, font, &mut self.sheet);
+    }
+
+    /// The settings of a conversion, a row of `line` each.
+    fn import_controls(&mut self, ui: &mut Ui, line: Vec2) {
+        widgets::fixed_row(ui, line, |ui| {
+            let widest_cell = FontsText::Pixels {
+                value: asciitect_core::MAX_CELL_SIZE,
+            }
+            .to_string();
+            ui.label(FontsText::Cell.to_string())
+                .on_hover_text(FontsText::ImportNote.to_string());
+            widgets::steady_value(
+                ui,
+                egui::DragValue::new(&mut self.options.cell_w)
+                    .range(1..=asciitect_core::MAX_CELL_SIZE)
+                    .suffix(FontsText::PixelsSuffix.to_string()),
+                &widest_cell,
+            );
+            ui.label("×"); // text-ok: a sign, spelled alike in every language
+            widgets::steady_value(
+                ui,
+                egui::DragValue::new(&mut self.options.cell_h)
+                    .range(1..=asciitect_core::MAX_CELL_SIZE)
+                    .suffix(FontsText::PixelsSuffix.to_string()),
+                &widest_cell,
+            );
+            ui.label(FontsText::Size.to_string());
+            // A typed size may show two decimals.
+            widgets::steady_value(
+                ui,
+                egui::DragValue::new(&mut self.options.pixel_height)
+                    .range(1.0..=asciitect_io::MAX_PIXEL_HEIGHT)
+                    .suffix(FontsText::PixelsSuffix.to_string()),
+                &FontsText::TypeSizePixels {
+                    value: asciitect_io::MAX_PIXEL_HEIGHT,
+                }
+                .to_string(),
+            );
+        });
+        widgets::fixed_row(ui, line, |ui| {
+            ui.add(
+                egui::Slider::new(&mut self.options.threshold, 1..=255)
+                    .text(FontsText::Ink.to_string()),
+            );
+        });
     }
 
     pub fn error(&mut self, message: String) {
@@ -626,18 +732,12 @@ impl FontPanel {
     }
 
     /// Shows a font file called `name` that was read whole: the start of a conversion with the
-    /// panel's settings for an outline font (`is_outline_font`), the font itself otherwise. The
-    /// preview is named after the file, without its extension. A file that is not a font leaves
-    /// the preview as it was. It does not look at whether the panel is open: what comes from
-    /// outside goes through `arrived`, which does.
+    /// panel's settings for an outline font (`is_outline_font`), the font itself otherwise. A
+    /// file that is not a font leaves the preview as it was. It does not look at whether the
+    /// panel is open: what comes from outside goes through `arrived`, which does.
     pub fn accept(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let label = std::path::Path::new(name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
         if is_outline_font(name) {
-            self.import(label, Arc::from(bytes));
+            self.import(Arc::from(bytes));
         } else {
             // Another font is picked: a reading still going on is given up.
             self.reading = None;
@@ -650,7 +750,6 @@ impl FontPanel {
                 Step::Done { output, .. } => {
                     self.reading = None;
                     self.preview = Some(output);
-                    self.label = label;
                 }
                 Step::Pending { .. } => {
                     let runner = Runner::start(job, self.pilot).map_err(|error| {
@@ -659,107 +758,101 @@ impl FontPanel {
                         }
                         .to_string()
                     })?;
-                    self.reading = Some((runner, label));
+                    self.reading = Some(runner);
                 }
             }
+            self.shown = None;
             self.bytes = None;
             self.job = None;
             self.message = None;
         }
         Ok(())
     }
-
-    /// The button that opens a font file of any kind, and the fonts kept on this computer when
-    /// there are any. One font at a time: the button waits for a reading or a conversion to end.
-    fn file_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        self.library_controls(ui);
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    !self.busy(),
-                    egui::Button::new(FontsText::OpenFont.to_string()),
-                )
-                .clicked()
-            {
-                *request = Some(Request::Open);
-            }
-            ui.weak(".asciifont, .ttf, .otf"); // text-ok: file extensions, spelled alike in every language
-        });
-    }
-
-    /// The only way out of a page for the document's font: a download.
-    fn export_controls(&mut self, ui: &mut Ui, request: &mut Option<Request>) {
-        if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
-            *request = Some(Request::Export);
-        }
-    }
 }
 
-/// The height the font panel leaves around its scrolling list, in points: its title, its
-/// message, its buttons and its frame, and a few points to spare. The panel is as tall as the
-/// window, so what it holds must not be taller.
-const AROUND_THE_LIST: f32 = 160.0;
+/// A small grey title over a part of the list.
+fn part_title(ui: &mut Ui, title: FontsText) {
+    ui.label(RichText::new(title.to_string()).small().weak());
+}
 
 /// The lines kept for the message of the font panel, an error most of the time.
 const MESSAGE_LINES: usize = 2;
+
+/// The height of a button of one line: its text and its padding, at least `interact_size.y`.
+fn button_height(ui: &Ui) -> f32 {
+    // Rounded up: a button lays its text out on whole pixels, a little taller than the style.
+    (ui.text_style_height(&TextStyle::Button) + 2.0 * ui.spacing().button_padding.y)
+        .ceil()
+        .max(ui.spacing().interact_size.y)
+}
+
+/// The height of a row of the import settings, laid out with `COMPACT_PADDING`.
+fn compact_row_height(ui: &Ui) -> f32 {
+    (ui.text_style_height(&TextStyle::Button) + 2.0 * COMPACT_PADDING.y)
+        .ceil()
+        .max(ui.spacing().interact_size.y)
+}
+
+/// The height kept for the import settings.
+fn settings_height(ui: &Ui) -> f32 {
+    SETTINGS_ROWS as f32 * compact_row_height(ui) + (SETTINGS_ROWS - 1) as f32 * COMPACT_SPACING.y
+}
+
+/// The height of the tallest of `texts`, wrapped at `width`.
+fn tallest(ui: &Ui, texts: &[String], width: f32) -> f32 {
+    texts
+        .iter()
+        .map(|text| {
+            WidgetText::from(text.as_str())
+                .into_galley(ui, Some(TextWrapMode::Wrap), width, TextStyle::Body)
+                .size()
+                .y
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The height kept for what the font shown lacks: its longest text, wrapped in the panel.
+fn lacking_text_height(ui: &Ui) -> f32 {
+    tallest(
+        ui,
+        &[
+            FontsText::AllCharactersPresent.to_string(),
+            FontsText::LacksCharacters {
+                characters: 99_999,
+                cells: 9_999_999,
+            }
+            .to_string(),
+        ],
+        PANEL_WIDTH,
+    )
+}
+
+/// The height kept for the choice to replace what lacks: its text wrapped beside its box.
+fn replace_height(ui: &Ui) -> f32 {
+    let spacing = ui.spacing();
+    let beside = PANEL_WIDTH - spacing.icon_width - spacing.icon_spacing;
+    tallest(ui, &[FontsText::ReplaceLacking.to_string()], beside).max(spacing.interact_size.y)
+}
+
+/// The height of all the panel keeps under its list, the spacing between its parts included.
+fn below_the_list(ui: &Ui) -> f32 {
+    let parts = [
+        settings_height(ui),
+        lacking_text_height(ui),
+        replace_height(ui),
+        MESSAGE_LINES as f32 * ui.text_style_height(&TextStyle::Body),
+        button_height(ui),
+    ];
+    parts.iter().sum::<f32>() + parts.len() as f32 * ui.spacing().item_spacing.y
+}
 
 /// The size of a font's cell, in its pixels.
 fn cell_of(font: &Font) -> (u32, u32) {
     (font.cell_w(), font.cell_h())
 }
 
-/// What the preview writes: letters, digits and signs, then what a font for drawing may lack:
-/// frames of every kind, blocks, shades, quarters, a few accents.
-const SAMPLE: [&str; 4] = [
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", // text-ok: a specimen of characters, not a sentence
-    "abcdefghijklmnopqrstuvwxyz", // text-ok
-    "0123456789 !?@#$%&+-=()[]",
-    "┌─┐╔═╗╭━╮░▒▓█▀▄▌▐▖▗▘▝ éàçü", // text-ok
-];
-
-/// The place of one character of the preview, in points.
-const SAMPLE_CELL: egui::Vec2 = vec2(16.0, 32.0);
-
-/// The characters of `SAMPLE`, in order, that `font` has no glyph for.
-fn absent(font: &Font) -> Vec<char> {
-    SAMPLE
-        .iter()
-        .flat_map(|line| line.chars())
-        .filter(|&ch| font.by_char(ch).is_none())
-        .collect()
-}
-
-/// The sample lines in `font`, with a dotted place for each character it lacks; their place
-/// alone without one.
-fn sample(ui: &mut Ui, font: Option<&Font>, sheet: &mut GlyphSheet) {
-    let missing = font.map(absent).unwrap_or_default();
-    for line in SAMPLE {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 1.0;
-            for ch in line.chars() {
-                let (rect, _) = ui.allocate_exact_size(SAMPLE_CELL, egui::Sense::hover());
-                let Some(font) = font else {
-                    continue;
-                };
-                if missing.contains(&ch) {
-                    dotted_cell(ui, rect);
-                } else if let Some(id) = font.by_char(ch) {
-                    glyphs::paint_glyph(ui, sheet, font, id, rect, crate::theme::TEXT);
-                }
-            }
-        });
-    }
-}
-
-/// The place of a character the font lacks: a dotted outline in the grey of secondary text, so
-/// that it is not mistaken for a space.
-fn dotted_cell(ui: &Ui, rect: Rect) {
-    dotted_outline(ui.painter(), rect.shrink(2.0), crate::theme::DIM);
-}
-
 /// A dotted outline in `color`: in the grey of secondary text, it marks a character a font
-/// lacks, in the panel as on the drawing; in blue, the path of a lasso.
+/// lacks on the drawing; in blue, the path of a lasso.
 pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
     let outline = [
         rect.left_top(),
@@ -772,199 +865,8 @@ pub(crate) fn dotted_outline(painter: &egui::Painter, rect: Rect, color: egui::C
     painter.extend(dashes);
 }
 
-/// The height, in points, a font's name is written at: each pixel of the font is drawn with the
-/// largest whole number of screen pixels that keeps its cells within it, so that the pixels stay
-/// square and sharp. A cell taller than this is written with one screen pixel per font pixel.
-const NAME_HEIGHT: u32 = 20;
-/// Between the edge of a row and what it holds, in points.
-const ROW_PADDING: f32 = 4.0;
-
-/// The size, in points, of one letter of a font's name on a screen of `pixels_per_point`. It is
-/// counted in screen pixels, as `glyphs::drawn_size` draws, so the letter fills its box and the
-/// step to the next one is its width: at 125 % or 150 % the letters still touch.
-fn name_cell(font: &Font, pixels_per_point: f32) -> Vec2 {
-    let scale = (NAME_HEIGHT as f32 * pixels_per_point / font.cell_h() as f32)
-        .floor()
-        .max(1.0);
-    vec2(font.cell_w() as f32, font.cell_h() as f32) * scale / pixels_per_point
-}
-
-/// The box of each letter of `name`, left to right from `left`, centered on `center_y`. The first
-/// box starts on a whole screen pixel and the others follow by whole pixels.
-fn name_boxes(
-    font: &Font,
-    name: &str,
-    left: f32,
-    center_y: f32,
-    pixels_per_point: f32,
-) -> Vec<Rect> {
-    let cell = name_cell(font, pixels_per_point);
-    let start = pos2(left, center_y - cell.y / 2.0).round_to_pixels(pixels_per_point);
-    (0..name.chars().count())
-        .map(|index| {
-            let origin = pos2(start.x + cell.x * index as f32, start.y);
-            Rect::from_min_size(origin, cell)
-        })
-        .collect()
-}
-
-/// A row of the list: the name on the left, written with the font's own glyphs when there is a
-/// `sheet` to draw them and in the interface's letters otherwise, what the font holds in grey on
-/// the right, highlighted when it is the one shown.
-fn library_row(
-    ui: &mut Ui,
-    name: &str,
-    font: &Font,
-    sheet: Option<&mut GlyphSheet>,
-    selected: bool,
-) -> egui::Response {
-    let pixels_per_point = ui.ctx().pixels_per_point();
-    let height = name_cell(font, pixels_per_point).y.max(NAME_HEIGHT as f32) + 2.0 * ROW_PADDING;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
-    // The name is drawn, not written: this is what a screen reader and a test read.
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, name));
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.visuals();
-        let radius = visuals.widgets.inactive.corner_radius;
-        if selected {
-            ui.painter().rect(
-                rect,
-                radius,
-                visuals.selection.bg_fill,
-                visuals.selection.stroke,
-                StrokeKind::Inside,
-            );
-        } else if response.hovered() || response.has_focus() {
-            ui.painter()
-                .rect_filled(rect, radius, visuals.widgets.hovered.weak_bg_fill);
-        }
-        // The keyboard focus has an outline of its own: on the row shown, the highlight alone
-        // would not change when Tab reaches it.
-        if response.has_focus() {
-            ui.painter().rect_stroke(
-                rect.shrink(1.0),
-                radius,
-                egui::Stroke::new(1.0, crate::theme::TEXT),
-                StrokeKind::Inside,
-            );
-        }
-        let left = rect.left() + 2.0 * ROW_PADDING;
-        if let Some(sheet) = sheet {
-            let boxes = name_boxes(font, name, left, rect.center().y, pixels_per_point);
-            for (ch, at) in name.chars().zip(boxes) {
-                if let Some(id) = font.by_char(ch) {
-                    glyphs::paint_glyph(ui, sheet, font, id, at, crate::theme::TEXT);
-                }
-            }
-        } else {
-            ui.painter().text(
-                pos2(left, rect.center().y),
-                Align2::LEFT_CENTER,
-                name,
-                TextStyle::Body.resolve(ui.style()),
-                crate::theme::TEXT,
-            );
-        }
-        ui.painter().text(
-            pos2(rect.right() - 2.0 * ROW_PADDING, rect.center().y),
-            Align2::RIGHT_CENTER,
-            FontsText::LibraryRowSummary {
-                width: font.cell_w(),
-                height: font.cell_h(),
-                glyphs: font.glyphs().len(),
-            }
-            .to_string(),
-            TextStyle::Body.resolve(ui.style()),
-            crate::theme::DIM,
-        );
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 impl FontPanel {
-    /// The fonts kept on this computer, wherever fonts can be kept. The list keeps its height
-    /// while it is empty or short: the first font kept moves nothing.
-    fn library_controls(&mut self, ui: &mut Ui) {
-        if !self.browser && self.library_dir.is_some() {
-            ui.label(FontsText::YourFonts.to_string());
-            let mut chosen = None;
-            let height = 90.0;
-            widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("font_library")
-                    .max_height(height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        if self.library.is_empty() {
-                            ui.weak(FontsText::NoneYet.to_string());
-                        }
-                        for (name, path) in &self.library {
-                            if ui.selectable_label(self.label == *name, name).clicked() {
-                                chosen = Some(path.clone());
-                            }
-                        }
-                    });
-            });
-            if let Some(path) = chosen
-                && let Err(error) = self.load(&path)
-            {
-                self.error(error);
-            }
-        }
-    }
-
-    /// The ways to keep the document's font, always open: opening them would push down all
-    /// that follows. The library is one of them only where the window was given a folder for it.
-    fn save_controls(&mut self, ui: &mut Ui, editor: &mut Editor, request: &mut Option<Request>) {
-        ui.label(FontsText::SaveDocumentFont.to_string());
-        let has_library = self.library_dir.is_some();
-        if has_library {
-            ui.horizontal(|ui| {
-                ui.label(CommonText::Name.to_string());
-                ui.text_edit_singleline(&mut self.name);
-            });
-        }
-        ui.horizontal(|ui| {
-            if has_library && ui.button(FontsText::AddToLibrary.to_string()).clicked() {
-                self.add_to_library(editor);
-            }
-            if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
-                *request = Some(Request::Export);
-            }
-        });
-    }
-
-    /// Keeps the document's font in the library under the name typed, and lists it.
-    fn add_to_library(&mut self, editor: &mut Editor) {
-        let Some(dir) = &self.library_dir else {
-            return;
-        };
-        editor.session.finish_glyph_stroke();
-        match library::Library::new(dir.clone()).keep(&self.name, editor.session.drawing_font()) {
-            Ok(_) => {
-                self.refresh_library();
-                self.message = None;
-            }
-            Err(error) => self.error(error),
-        }
-    }
-
-    fn refresh_library(&mut self) {
-        self.library.clear();
-        let Some(dir) = self.library_dir.clone() else {
-            return;
-        };
-        match library::Library::new(dir).list() {
-            Ok(kept) => self
-                .library
-                .extend(kept.into_iter().map(|font| (font.name, font.path))),
-            Err(error) => self.error(error),
-        }
-    }
-
     /// Previews the font file at `path`, as `accept` does with what the browser hands over.
     pub fn load(&mut self, path: &std::path::Path) -> Result<(), String> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -996,7 +898,7 @@ pub(crate) fn read_up_to(path: &std::path::Path, limit: u64) -> Result<Option<Ve
 /// Where this computer keeps the fonts of its person, for the program to give to its window
 /// (`App::with_font_library`); `None` where the system names no folder for the program's files.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn default_library_dir() -> Option<std::path::PathBuf> {
+pub fn default_library_dir() -> Option<PathBuf> {
     crate::recovery::data_dir(|key| std::env::var(key).ok()).map(|dir| dir.join("fonts")) // text-ok: a folder name
 }
 
@@ -1109,7 +1011,7 @@ mod tests {
         for budget in [1, crate::work::FRAME_BUDGET, u64::MAX] {
             let mut panel = FontPanel::default();
             panel.set_pilot(Pilot::InFrame { budget });
-            panel.import("Abel".into(), abel());
+            panel.import(abel());
             frames.push(frames_until_idle(&mut panel, 1000));
             assert_eq!(panel.preview.as_ref(), Some(&direct), "budget {budget}");
             assert_eq!(panel.rendered_options, Some(options));
@@ -1155,7 +1057,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
-        panel.import("Abel".into(), abel());
+        panel.import(abel());
         for _ in 0..3 {
             panel.poll(&ctx);
         }
@@ -1170,7 +1072,7 @@ mod tests {
         }
         assert!(!panel.busy());
         assert_eq!(panel.preview.as_ref(), Some(&opened));
-        assert_eq!(panel.label, "Document font");
+        assert_eq!(panel.shown, Some(Row::Drawing));
     }
 
     #[test]
@@ -1180,7 +1082,7 @@ mod tests {
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
         panel.open(&mut editor);
-        panel.import("Abel".into(), abel());
+        panel.import(abel());
         for _ in 0..4 {
             frame(&ctx, &mut panel, &mut editor, Vec::new());
         }
@@ -1205,7 +1107,7 @@ mod tests {
             preview: Some(asciitect_io::default_font()),
             ..Default::default()
         };
-        panel.import("junk".into(), Arc::from(&b"not a font"[..]));
+        panel.import(Arc::from(&b"not a font"[..]));
         assert!(!panel.busy());
         assert!(panel.preview.is_none());
         assert_eq!(
@@ -1219,26 +1121,24 @@ mod tests {
             },
             ..Default::default()
         };
-        panel.import("Abel".into(), abel());
+        panel.import(abel());
         assert!(!panel.busy() && panel.message.is_some());
     }
 
-    /// Whether the panel shows the list of fonts kept on the computer, with one font listed.
-    fn shows_your_fonts(browser: bool) -> bool {
+    /// Whether the panel lists a font kept in the folder it was given.
+    fn shows_a_kept_font(browser: bool) -> bool {
         use egui_kittest::kittest::Queryable;
-        let mut panel = FontPanel {
-            is_open: true,
-            preview: Some(asciitect_io::default_font()),
-            library_dir: Some(std::path::PathBuf::from("fonts")),
-            ..Default::default()
-        };
+        let data = tempfile::tempdir().unwrap();
+        library::Library::new(data.path().to_owned())
+            .keep("Mine", &Font::new(2, 2).unwrap())
+            .unwrap();
+        let mut editor = Editor::blank(8, 4).unwrap();
+        let mut panel = FontPanel::default();
+        panel.set_library(data.path().to_owned());
         panel.set_browser(browser);
-        panel
-            .library
-            .push(("Mine".into(), std::path::PathBuf::from("Mine.asciifont")));
-        let editor = Editor::blank(8, 4).unwrap();
+        panel.open(&mut editor);
         let mut harness = egui_kittest::Harness::builder()
-            .with_size(vec2(800.0, 700.0))
+            .with_size(vec2(800.0, 900.0))
             .build_ui_state(
                 |ui, (panel, editor): &mut (FontPanel, Editor)| {
                     panel.show(ui.ctx(), editor);
@@ -1246,13 +1146,14 @@ mod tests {
                 (panel, editor),
             );
         harness.run();
-        harness.query_by_label("Your fonts").is_some()
+        harness.get_by_label("Yours");
+        harness.query_by_label("Mine").is_some()
     }
 
     #[test]
     fn a_page_offers_no_list_of_fonts_kept_on_the_computer_even_when_one_is_known() {
-        assert!(shows_your_fonts(false), "the desktop panel lists them");
-        assert!(!shows_your_fonts(true), "the page's panel does not");
+        assert!(shows_a_kept_font(false), "the desktop panel lists them");
+        assert!(!shows_a_kept_font(true), "the page's panel does not");
     }
 
     #[test]
@@ -1268,15 +1169,15 @@ mod tests {
         given.open(&mut editor);
         assert_eq!(
             given
-                .library
+                .kept
                 .iter()
-                .map(|(name, _)| name.as_str())
+                .map(|kept| kept.name.as_str())
                 .collect::<Vec<_>>(),
             ["Mine"]
         );
         let mut alone = FontPanel::default();
         alone.open(&mut editor);
-        assert!(alone.library.is_empty());
+        assert!(alone.kept.is_empty());
         assert!(alone.message.is_none());
     }
 
@@ -1290,11 +1191,11 @@ mod tests {
         panel.set_library(library.clone());
         panel.set_browser(false);
         panel.open(&mut Editor::blank(8, 4).unwrap());
-        panel.name = "Typed".into();
+        panel.choose(Row::Builtin(2), &Editor::blank(8, 4).unwrap());
         let fresh = panel.for_new_document();
         assert_eq!(fresh.library_dir, Some(library));
         assert!(!fresh.is_open && fresh.preview.is_none());
-        assert_eq!(fresh.name, FontPanel::default().name);
+        assert_eq!(fresh.shown, None);
         let mut page = FontPanel::default();
         page.set_browser(true);
         assert!(page.for_new_document().browser);
@@ -1312,7 +1213,7 @@ mod tests {
         frames_until_idle(&mut panel, 1000);
         let expected = asciitect_io::import_ttf(&abel(), panel.options).unwrap();
         assert_eq!(panel.preview.as_ref(), Some(&expected));
-        assert_eq!(panel.label, "Abel");
+        assert_eq!(panel.shown, None, "an import has no row yet");
         assert!(!panel.settings_changed());
         let by_default = asciitect_io::import_ttf(&abel(), FontPanel::default().options).unwrap();
         assert_ne!(
@@ -1329,7 +1230,6 @@ mod tests {
         };
         panel.accept("Abel.OTF", abel().to_vec()).unwrap();
         assert!(panel.job.is_some(), "an outline font is converted");
-        assert_eq!(panel.label, "Abel");
         frames_until_idle(&mut panel, 1000);
         let mut tiny = Font::new(2, 2).unwrap();
         tiny.push(Some('#'), vec![true, false, false, true])
@@ -1337,7 +1237,6 @@ mod tests {
         let bytes = asciitect_io::write_font_file(&tiny).into_bytes();
         panel.accept("tiny.asciifont", bytes).unwrap();
         assert!(panel.job.is_none(), "a bitmap font is read as it is");
-        assert_eq!(panel.label, "tiny");
         assert_eq!(panel.preview, Some(tiny.clone()));
         // The name decides, not the content: an outline font named as a bitmap font is read as
         // one, and refused.
@@ -1379,7 +1278,7 @@ mod tests {
         assert!(!panel.busy(), "no conversion was started");
         assert_eq!(panel.preview, Some(font.clone()));
         assert_eq!(panel.message.as_deref(), Some("earlier"));
-        assert_eq!(panel.label, FontPanel::default().label);
+        assert_eq!(panel.shown, FontPanel::default().shown);
         // The same calls on an open panel are taken.
         panel.is_open = true;
         panel.arrival_failed("huge.ttf: Font file exceeds the 16 MiB limit.".into());
@@ -1396,7 +1295,6 @@ mod tests {
         assert!(panel.message.is_some());
         panel.arrived("Abel.ttf", abel().to_vec());
         assert!(panel.busy());
-        assert_eq!(panel.label, "Abel");
     }
 
     #[test]
@@ -1424,7 +1322,7 @@ mod tests {
         );
         assert!(panel.reading.is_none(), "the earlier reading is given up");
         panel.accept("large.asciifont", large).unwrap();
-        panel.import("Abel".into(), abel());
+        panel.import(abel());
         assert!(panel.reading.is_none(), "a conversion replaces it");
     }
 
@@ -1442,7 +1340,7 @@ mod tests {
         let mut editor = Editor::blank(8, 4).unwrap();
         let mut panel = FontPanel::default();
         panel.open(&mut editor);
-        panel.library.clear();
+        panel.kept.clear();
         let harness = egui_kittest::Harness::builder()
             .with_size(size)
             .build_ui_state(
@@ -1455,194 +1353,198 @@ mod tests {
         harness
     }
 
-    #[test]
-    fn the_preview_finds_exactly_the_rounded_heavy_and_quarter_characters_missing_from_a_pc_font() {
-        for pc in ["CGA Thin 8×8", "EGA 8×14", "VGA 8×16", "VGA 9×16"] {
-            assert_eq!(
-                absent(library_font(pc)),
-                ['╭', '━', '╮', '▖', '▗', '▘', '▝'],
-                "{pc}"
+    /// The open panel in a window of `size`, its folder of fonts `dir` read as it opens.
+    fn open_panel_on_folder(dir: &std::path::Path, size: egui::Vec2) -> PanelHarness {
+        let mut editor = Editor::blank(8, 4).unwrap();
+        let mut panel = FontPanel::default();
+        panel.set_library(dir.to_owned());
+        panel.open(&mut editor);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_ui_state(
+                |ui, (panel, editor): &mut (FontPanel, Editor)| {
+                    panel.show(ui.ctx(), editor);
+                },
+                (panel, editor),
             );
+        crate::theme::apply(&harness.ctx);
+        harness.run();
+        harness
+    }
+
+    /// A font of `glyphs` glyphs in cells of `width` by `height`, each a character of its own.
+    fn font_of(width: u32, height: u32, glyphs: u32) -> Font {
+        let mut font = Font::new(width, height).unwrap();
+        for n in 0..glyphs {
+            let bits = vec![n % 2 == 0; (width * height) as usize];
+            font.push(char::from_u32(0x4E00 + n), bits).unwrap();
         }
-        for full in [
-            "Font8x8",
-            "Fixed 5×8",
-            "Unscii 8",
-            "Cozette",
-            "Unscii 16",
-            "Spleen 12×24",
-        ] {
-            assert!(absent(library_font(full)).is_empty(), "{full}");
-        }
+        font
+    }
+
+    /// The top of the node called `label`, of whatever role.
+    fn top_of(harness: &PanelHarness, label: &str) -> f32 {
+        use egui_kittest::kittest::Queryable;
+        harness.get_by_label(label).rect().top()
     }
 
     #[test]
-    fn what_a_font_lacks_is_drawn_as_dotted_cells_and_a_font_that_lacks_nothing_has_none() {
-        /// The dashes `sample` draws in the grey of a missing character.
-        fn dashes(font: &Font) -> usize {
-            let ctx = egui::Context::default();
-            let mut sheet = GlyphSheet::default();
-            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                sample(ui, Some(font), &mut sheet)
-            });
-            let count = output
-                .shapes
-                .iter()
-                .filter(|clipped| {
-                    matches!(&clipped.shape, egui::Shape::LineSegment { stroke, .. }
-                        if stroke.color == crate::theme::DIM)
-                })
-                .count();
-            output.drop_without_applying_deltas();
-            count
-        }
-        assert_eq!(dashes(library_font("Unscii 16")), 0);
-        let pc = library_font("VGA 8×16");
-        let missing = absent(pc).len();
-        // Each missing character is an outline of its own, with at least a dash on each side.
+    fn the_list_has_three_parts_in_order() {
+        let data = tempfile::tempdir().unwrap();
+        let library = library::Library::new(data.path().to_owned());
+        library.keep("Zebra", &font_of(2, 2, 3)).unwrap();
+        library.keep("Ant", &font_of(3, 3, 3)).unwrap();
+        let harness = open_panel_on_folder(data.path(), vec2(800.0, 1600.0));
+        let mut labels = vec!["This drawing", "Document font", "Built-in"];
+        labels.extend(builtin_fonts().iter().map(|entry| entry.name));
+        labels.extend(["Yours", "Ant", "Zebra"]);
+        let tops: Vec<f32> = labels.iter().map(|label| top_of(&harness, label)).collect();
         assert!(
-            dashes(pc) >= 4 * missing,
-            "{} dashes for {missing} missing",
-            dashes(pc)
+            tops.windows(2).all(|pair| pair[0] < pair[1]),
+            "one under the other, in this order: {labels:?} {tops:?}"
         );
     }
 
     #[test]
-    fn every_built_in_font_can_write_its_own_name() {
-        for entry in builtin_fonts() {
-            let missing: Vec<char> = entry
-                .name
-                .chars()
-                .filter(|&ch| entry.font.by_char(ch).is_none())
-                .collect();
-            assert!(missing.is_empty(), "{} lacks {missing:?}", entry.name);
+    fn an_empty_folder_says_how_to_fill_it() {
+        let data = tempfile::tempdir().unwrap();
+        let harness = open_panel_on_folder(&data.path().join("fonts"), vec2(800.0, 1600.0));
+        let none = top_of(&harness, "None yet. Import a font to keep it here.");
+        assert!(none > top_of(&harness, "Yours"));
+    }
+
+    #[test]
+    fn the_arrows_walk_through_the_three_parts() {
+        let data = tempfile::tempdir().unwrap();
+        let library = library::Library::new(data.path().to_owned());
+        let ant = font_of(3, 5, 4);
+        library.keep("Ant", &ant).unwrap();
+        library.keep("Bee", &font_of(2, 2, 4)).unwrap();
+        let mut harness = open_panel_on_folder(data.path(), vec2(1240.0, 820.0));
+        let last = builtin_fonts().len() - 1;
+        click(&mut harness, builtin_fonts()[last].name);
+        press(&mut harness, egui::Key::ArrowDown);
+        assert_eq!(harness.state().0.shown, Some(Row::Kept(0)));
+        assert_eq!(harness.state().0.preview.as_ref(), Some(&ant));
+        assert_eq!(shown_cell(&harness), (3, 5), "shown on the drawing");
+        press(&mut harness, egui::Key::ArrowUp);
+        assert_eq!(harness.state().0.shown, Some(Row::Builtin(last)));
+        let font = &builtin_fonts()[last].font;
+        assert_eq!(shown_cell(&harness), (font.cell_w(), font.cell_h()));
+    }
+
+    /// The texts the last frame painted, with their color: the summaries of the rows are painted,
+    /// not widgets.
+    fn painted_texts(harness: &PanelHarness) -> Vec<(String, egui::Color32)> {
+        fn collect(shape: &egui::Shape, found: &mut Vec<(String, egui::Color32)>) {
+            match shape {
+                egui::Shape::Text(text) => {
+                    let color = text
+                        .galley
+                        .job
+                        .sections
+                        .first()
+                        .map_or(text.fallback_color, |section| section.format.color);
+                    found.push((text.galley.text().to_owned(), color));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, found)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for clipped in &harness.output().shapes {
+            collect(&clipped.shape, &mut found);
+        }
+        found
+    }
+
+    #[test]
+    fn a_kept_row_shows_its_cell_and_glyphs() {
+        let data = tempfile::tempdir().unwrap();
+        library::Library::new(data.path().to_owned())
+            .keep("Many", &font_of(8, 16, 2511))
+            .unwrap();
+        let harness = open_panel_on_folder(data.path(), vec2(800.0, 1600.0));
+        let texts = painted_texts(&harness);
+        assert!(
+            texts.iter().any(|(text, _)| text == "8×16 · 2,511"),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_kept_font_is_listed_greyed_and_cannot_be_shown() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("Broken.asciifont"), "not a font").unwrap();
+        let mut harness = open_panel_on_folder(data.path(), vec2(800.0, 1600.0));
+        let texts = painted_texts(&harness);
+        assert!(
+            texts.contains(&("Broken".to_owned(), crate::theme::DIM)),
+            "{texts:?}"
+        );
+        let before = harness.state().1.session.doc().font.clone();
+        click(&mut harness, "Broken");
+        assert_eq!(harness.state().1.session.doc().font, before);
+        assert_eq!(harness.state().0.shown, Some(Row::Drawing));
+        let message = harness.state().0.message.clone().unwrap_or_default();
+        assert!(message.contains("Broken.asciifont: "), "{message}");
+        // The arrows pass it by.
+        click(&mut harness, builtin_fonts().last().unwrap().name);
+        press(&mut harness, egui::Key::ArrowDown);
+        assert_eq!(
+            harness.state().0.shown,
+            Some(Row::Builtin(builtin_fonts().len() - 1))
+        );
+    }
+
+    #[test]
+    fn import_apply_and_cancel_are_whole_without_scrolling_at_880_by_560() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(880.0, 560.0));
+        let mut harness = open_panel(screen.size());
+        harness.run();
+        let idle = ["Import…", "Apply", "Cancel"]
+            .map(|button| harness.get_by_role_and_label(Role::Button, button).rect());
+        // With the settings of a conversion showing too.
+        {
+            let (panel, _) = harness.state_mut();
+            panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+            panel.import(abel());
+        }
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Update preview");
+        for (button, before) in ["Import…", "Apply", "Cancel"].into_iter().zip(idle) {
+            let rect = harness.get_by_role_and_label(Role::Button, button).rect();
+            assert!(screen.contains_rect(rect), "{button} at {rect:?}");
+            assert_eq!(rect, before, "{button} moved");
         }
     }
 
-    /// The display scales of Windows (100 %, 125 %, 150 %, 175 %, 200 %, 300 %).
-    const SCALES: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
-
     #[test]
-    fn the_boxes_of_a_name_touch_and_are_the_size_the_glyphs_are_drawn_at_any_display_scale() {
-        for entry in builtin_fonts() {
-            let font = &entry.font;
-            for ppp in SCALES {
-                let boxes = name_boxes(font, entry.name, 10.3, 40.7, ppp);
-                let context = format!("{} at {ppp}", entry.name);
-                assert_eq!(boxes.len(), entry.name.chars().count(), "{context}");
-                let on_a_pixel = |points: f32| (points * ppp - (points * ppp).round()).abs() < 1e-3;
-                assert!(
-                    on_a_pixel(boxes[0].min.x) && on_a_pixel(boxes[0].min.y),
-                    "{context}"
-                );
-                for pair in boxes.windows(2) {
-                    assert!(
-                        (pair[1].min.x - pair[0].max.x).abs() < 1e-3,
-                        "{context}: {pair:?}"
-                    );
-                    assert_eq!(pair[0].min.y, pair[1].min.y, "{context}");
-                }
-                for at in &boxes {
-                    // The size `paint_glyph` gives a glyph in this box is the box: no gap, no overlap.
-                    let drawn = glyphs::drawn_size(font, at.size(), ppp);
-                    assert!((drawn - at.size()).abs().max_elem() < 1e-3, "{context}");
-                    // And it is a whole number of screen pixels per pixel of the font.
-                    let scale = at.height() * ppp / font.cell_h() as f32;
-                    assert!(
-                        scale.round() >= 1.0 && (scale - scale.round()).abs() < 1e-3,
-                        "{context}: {scale}"
-                    );
-                }
-            }
+    fn no_part_of_the_old_panel_is_left() {
+        use egui_kittest::kittest::Queryable;
+        let data = tempfile::tempdir().unwrap();
+        let mut harness = open_panel_on_folder(data.path(), vec2(1240.0, 820.0));
+        harness
+            .state_mut()
+            .0
+            .set_pilot(Pilot::InFrame { budget: u64::MAX });
+        harness.state_mut().0.import(abel());
+        harness.run();
+        // "Update preview" goes in the next step, when the settings apply by themselves.
+        for gone in [
+            "Built-in library",
+            "Your fonts",
+            "Open font…",
+            "Save document font",
+            "Add to library",
+            "Apply font",
+            ".asciifont, .ttf, .otf",
+            "Name",
+        ] {
+            assert!(harness.query_by_label(gone).is_none(), "{gone}");
         }
-    }
-
-    /// What a row really paints, not only what it plans: the letters at 125 % and 150 %.
-    #[test]
-    fn a_row_paints_the_letters_of_its_name_side_by_side_on_a_scaled_screen() {
-        for name in ["Unscii 8", "VGA 8×16", "Cozette", "Spleen 12×24"] {
-            let entry = builtin_fonts()
-                .iter()
-                .find(|entry| entry.name == name)
-                .unwrap();
-            for ppp in [1.25, 1.5] {
-                let ctx = egui::Context::default();
-                let mut input = egui::RawInput::default();
-                input.viewports.insert(
-                    input.viewport_id,
-                    egui::ViewportInfo {
-                        native_pixels_per_point: Some(ppp),
-                        ..Default::default()
-                    },
-                );
-                let mut sheet = GlyphSheet::default();
-                let output = ctx.run_ui(input, |ui| {
-                    assert_eq!(ui.ctx().pixels_per_point(), ppp);
-                    library_row(ui, entry.name, &entry.font, Some(&mut sheet), false);
-                });
-                let mut letters: Vec<Rect> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|clipped| match &clipped.shape {
-                        egui::Shape::Mesh(mesh)
-                            if mesh.texture_id != egui::TextureId::default() =>
-                        {
-                            Some(mesh.calc_bounds())
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                output.drop_without_applying_deltas();
-                letters.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
-                let context = format!("{name} at {ppp}");
-                assert_eq!(letters.len(), name.chars().count(), "{context}");
-                let cell = name_cell(&entry.font, ppp);
-                for letter in &letters {
-                    assert!((letter.size() - cell).abs().max_elem() < 1e-3, "{context}");
-                }
-                for pair in letters.windows(2) {
-                    assert!(
-                        (pair[1].min.x - pair[0].max.x).abs() < 1e-3,
-                        "{context}: {pair:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// The keyboard reaches the rows with Tab: the one it is on must show it, the row shown on
-    /// the drawing included, or Tab would seem to do nothing.
-    #[test]
-    fn the_row_with_the_keyboard_focus_is_outlined_even_when_it_is_the_one_shown() {
-        let entry = &builtin_fonts()[0];
-        let outlines = |selected: bool, focused: bool| {
-            let ctx = egui::Context::default();
-            let mut sheet = GlyphSheet::default();
-            let mut count = 0;
-            // The first frame gives the row the focus, the second paints it.
-            for frame in 0..2 {
-                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    let response =
-                        library_row(ui, entry.name, &entry.font, Some(&mut sheet), selected);
-                    if focused && frame == 0 {
-                        response.request_focus();
-                    }
-                });
-                count = output
-                    .shapes
-                    .iter()
-                    .filter(|clipped| {
-                        matches!(&clipped.shape, egui::Shape::Rect(rect)
-                            if rect.stroke.color == crate::theme::TEXT)
-                    })
-                    .count();
-                output.drop_without_applying_deltas();
-            }
-            count
-        };
-        assert_eq!(outlines(true, false), 0);
-        assert_eq!(outlines(true, true), 1, "the row shown, with the focus");
-        assert_eq!(outlines(false, true), 1, "another row, with the focus");
     }
 
     #[test]
@@ -1650,7 +1552,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut harness = open_panel(vec2(800.0, 900.0));
         harness.run();
-        harness.get_by_label("Built-in library");
+        harness.get_by_label("Built-in");
         let tops: Vec<f32> = builtin_fonts()
             .iter()
             .map(|entry| {
@@ -1677,7 +1579,7 @@ mod tests {
             let mut harness = open_panel(size);
             harness.run();
             let places = |harness: &egui_kittest::Harness<'static, (FontPanel, Editor)>| {
-                ["Font8x8", "Spleen 12×24", "Apply font", "Cancel"]
+                ["Font8x8", "Unscii 8", "Import…", "Apply", "Cancel"]
                     .map(|name| harness.get_by_role_and_label(Role::Button, name).rect())
             };
             let idle = places(&harness);
@@ -1704,30 +1606,10 @@ mod tests {
             .get_by_role_and_label(Role::Button, "VGA 8×16")
             .click();
         harness.run();
-        harness.get_by_label(&format!("{} glyphs · 8 × 16 pixels", vga.glyphs().len()));
         assert_eq!(row(&harness, "VGA 8×16"), Some(Toggled::True));
         assert_eq!(row(&harness, "Font8x8"), Some(Toggled::False));
         assert_eq!(harness.state().0.preview.as_ref(), Some(vga));
-        assert_eq!(harness.state().0.label, "VGA 8×16");
-    }
-
-    #[test]
-    fn apply_stays_reachable_in_the_smallest_window() {
-        use egui::accesskit::Role;
-        use egui_kittest::kittest::Queryable;
-        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(820.0, 560.0));
-        let mut harness = open_panel(screen.size());
-        {
-            let (panel, _) = harness.state_mut();
-            panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
-            panel.import("Abel".into(), abel());
-        }
-        harness.run();
-        harness.get_by_role_and_label(Role::Button, "Update preview");
-        for button in ["Apply font", "Cancel"] {
-            let rect = harness.get_by_role_and_label(Role::Button, button).rect();
-            assert!(screen.contains_rect(rect), "{button} at {rect:?}");
-        }
+        assert_eq!(shown_cell(&harness), (8, 16));
     }
 
     type PanelHarness = egui_kittest::Harness<'static, (FontPanel, Editor)>;
@@ -1779,7 +1661,7 @@ mod tests {
         editor.session.pointer_up(0, 0);
         let mut panel = FontPanel::default();
         panel.open(&mut editor);
-        panel.library.clear();
+        panel.kept.clear();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(1240.0, 820.0))
             .build_ui_state(
@@ -1817,7 +1699,7 @@ mod tests {
     fn the_closest_character_replaces_a_lacking_one_only_when_asked() {
         let mut harness = panel_on_a_corner();
         click(&mut harness, "VGA 8×16");
-        click(&mut harness, "Apply font");
+        click(&mut harness, "Apply");
         assert_eq!(first_char(&harness), Some('╭'), "kept as it was");
         let mut harness = panel_on_a_corner();
         click(&mut harness, "VGA 8×16");
@@ -1833,7 +1715,7 @@ mod tests {
             harness.run();
         }
         assert!(harness.state().1.session.replaces_lacking());
-        click(&mut harness, "Apply font");
+        click(&mut harness, "Apply");
         let replaced = first_char(&harness).unwrap();
         assert_ne!(replaced, '╭');
         assert!(library_font("VGA 8×16").by_char(replaced).is_some());
@@ -1846,7 +1728,7 @@ mod tests {
         let original = harness.state().1.session.doc().clone();
         click(&mut harness, "Fixed 5×8");
         click(&mut harness, "Spleen 12×24");
-        click(&mut harness, "Apply font");
+        click(&mut harness, "Apply");
         assert!(!harness.state().0.is_open);
         assert!(!harness.state().1.session.font_trial());
         assert_eq!(shown_cell(&harness), (12, 24));
@@ -1893,7 +1775,11 @@ mod tests {
         let mut harness = open_panel(vec2(1240.0, 820.0));
         harness.run();
         let original = harness.state().1.session.doc().font.clone();
-        let label = |harness: &PanelHarness| harness.state().0.label.clone();
+        let label = |harness: &PanelHarness| match harness.state().0.shown {
+            Some(Row::Drawing) => "Document font",
+            Some(Row::Builtin(index)) => builtin_fonts()[index].name,
+            other => panic!("{other:?}"),
+        };
         press(&mut harness, egui::Key::ArrowDown);
         assert_eq!(label(&harness), "Font8x8");
         press(&mut harness, egui::Key::ArrowDown);
@@ -1944,7 +1830,7 @@ mod tests {
         editor.fit_pending = false;
         let mut panel = FontPanel::default();
         panel.open(&mut editor);
-        panel.library.clear();
+        panel.kept.clear();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(1240.0, 820.0))
             .build_ui_state(
@@ -1983,14 +1869,14 @@ mod tests {
     fn apply_puts_the_view_back_when_the_cells_keep_their_size_and_fits_the_drawing_otherwise() {
         let mut harness = open_panel_on_a_view(MOVED);
         click(&mut harness, "Unscii 8");
-        click(&mut harness, "Apply font");
+        click(&mut harness, "Apply");
         let editor = &harness.state().1;
         assert_eq!(editor.view, MOVED, "8 × 8 to 8 × 8");
         assert!(!editor.fit_pending);
         assert_eq!(editor.overlay_right, None);
         let mut harness = open_panel_on_a_view(MOVED);
         click(&mut harness, "VGA 8×16");
-        click(&mut harness, "Apply font");
+        click(&mut harness, "Apply");
         let editor = &harness.state().1;
         assert!(
             editor.fit_pending,
@@ -2067,7 +1953,11 @@ mod tests {
         for _ in 0..50 {
             harness.run();
         }
-        assert_eq!(harness.state().0.label, "big");
+        assert_eq!(
+            harness.state().0.shown,
+            None,
+            "a font read from a file has no row yet"
+        );
         assert_eq!(shown_cell(&harness), (12, 24));
     }
 }

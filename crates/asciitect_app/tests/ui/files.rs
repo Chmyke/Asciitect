@@ -1580,14 +1580,14 @@ fn a_font_chosen_later_is_opened_in_the_panel() {
     let beside = open_beside(&mut window);
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Open font…").click();
+    window.get_by_label("Import…").click();
     window.run();
     assert!(waiting(&window));
     assert_eq!(beside.asked(), [Ask::OpenFont]);
     beside.answer(Some(source));
     window.run();
     assert!(window.state().dialog.is_none());
-    window.get_by_label("Apply font").click();
+    font_apply(&window).click();
     window.run();
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
 }
@@ -1599,8 +1599,6 @@ fn a_font_name_chosen_later_receives_the_document_font() {
     let mut window = window();
     let beside = open_beside(&mut window);
     window.get_by_label("Fonts…").click();
-    window.run();
-    window.get_by_label("Save document font").click();
     window.run();
     window.get_by_label("Export .asciifont…").click();
     window.run();

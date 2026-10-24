@@ -43,22 +43,23 @@ fn sizes_in_pixels_write_their_number_as_the_screen_did() {
 #[test]
 fn summaries_name_their_values_in_order() {
     assert_eq!(
-        FontsText::PreviewSummary {
-            glyphs: 95,
-            width: 8,
-            height: 16
-        }
-        .to_string(),
-        "95 glyphs · 8 × 16 pixels"
-    );
-    assert_eq!(
         FontsText::LibraryRowSummary {
             width: 8,
             height: 16,
             glyphs: 95
         }
         .to_string(),
-        "8 × 16 · 95 glyphs"
+        "8×16 · 95"
+    );
+    // The glyphs of a large font are grouped by thousands.
+    assert_eq!(
+        FontsText::LibraryRowSummary {
+            width: 8,
+            height: 16,
+            glyphs: 2511
+        }
+        .to_string(),
+        "8×16 · 2,511"
     );
     assert_eq!(
         FontsText::GlyphsHeading {
@@ -78,5 +79,23 @@ fn a_glyph_code_is_four_hexadecimal_digits_at_least() {
     assert_eq!(
         FontsText::GlyphCode { ch: '\u{1F600}' }.to_string(),
         "\u{1F600} · U+1F600"
+    );
+}
+
+#[test]
+fn the_texts_of_the_font_list_name_their_values() {
+    assert_eq!(
+        FontsText::FromFile {
+            file: "Consolas.ttf".into()
+        }
+        .to_string(),
+        "From Consolas.ttf"
+    );
+    assert_eq!(
+        FontsText::ConfirmDelete {
+            name: "Consolas".into()
+        }
+        .to_string(),
+        "Delete the font Consolas from your fonts? Drawings that use it keep their copy."
     );
 }

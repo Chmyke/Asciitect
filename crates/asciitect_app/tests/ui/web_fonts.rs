@@ -47,25 +47,39 @@ fn press(window: &mut Window, label: &str) {
     window.run();
 }
 
-fn apply_is_greyed(window: &Window) -> bool {
-    window
-        .get_by_role_and_label(Role::Button, "Apply font")
-        .accesskit_node()
-        .is_disabled()
+/// The text under "Yours" while it holds no font.
+const NONE_YET: &str = "None yet. Import a font to keep it here.";
+
+/// Whether the drawing is shown with `font`: its cells, and each of its characters pixel for
+/// pixel.
+fn shows(window: &Window, font: &Font) -> bool {
+    let shown = &window.state().editor.session.doc().font;
+    (shown.cell_w(), shown.cell_h()) == (font.cell_w(), font.cell_h())
+        && font.glyphs().iter().all(|glyph| {
+            glyph.ch().is_none_or(|ch| {
+                shown
+                    .by_char(ch)
+                    .and_then(|id| shown.get(id))
+                    .is_some_and(|mine| mine.bits() == glyph.bits())
+            })
+        })
 }
 
 #[test]
 fn the_panel_in_a_page_has_one_button_to_open_any_font_one_to_export_and_no_library() {
     let (window, _browser) = with_panel();
-    window.get_by_label("Built-in library");
-    window.get_by_label("Open font…");
-    window.get_by_label(".asciifont, .ttf, .otf");
-    // The export button is right there, not behind the library's "Save document font".
+    window.get_by_label("Built-in");
+    window.get_by_label("Import…");
+    // The export button is right there, not behind a part that keeps fonts.
     window.get_by_label("Export .asciifont…");
+    // "Yours" is there, and lists nothing kept on the computer.
+    window.get_by_label("Yours");
+    window.get_by_label(NONE_YET);
     for gone in [
         "Your fonts",
         "Save document font",
         "Add to library",
+        "Open font…",
         "Open .asciifont…",
         "Import TTF / OTF…",
     ] {
@@ -86,20 +100,19 @@ fn the_panel_in_a_page_lists_the_same_built_in_fonts_as_the_desktop() {
 #[test]
 fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     assert_eq!(*browser.requests.borrow(), [FileKind::Font]);
     let before = window.state().editor.session.doc().clone();
     browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
     window.run();
-    window.get_by_label("tiny");
-    window.get_by_label("1 glyphs · 2 × 2 pixels");
+    assert!(shows(&window, &tiny()));
     assert_eq!(
         window.state().editor.session.committed_snapshot(),
         before,
         "shown on the drawing, nothing kept"
     );
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
-    press(&mut window, "Apply font");
+    press(&mut window, "Apply");
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     assert_eq!(char_at(&window, 0, 0), None);
     assert!(
@@ -117,7 +130,7 @@ fn open_font_asks_the_browser_and_previews_the_bitmap_font_that_arrives() {
 #[test]
 fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     browser.deliver_file("junk.asciifont", &b"not a font"[..]);
     window.run();
     let desktop = read_font_file("not a font").unwrap_err().to_string();
@@ -130,7 +143,7 @@ fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() 
         Some(eframe::egui::accesskit::Toggled::True)
     );
     assert!(
-        !apply_is_greyed(&window),
+        !font_apply_greyed(&window),
         "the document font is still previewed"
     );
     assert!(
@@ -142,7 +155,7 @@ fn a_file_that_is_not_a_font_keeps_the_preview_and_says_what_the_desktop_says() 
 #[test]
 fn open_font_converts_the_outline_font_that_arrives_and_applies_it() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     assert_eq!(*browser.requests.borrow(), [FileKind::Font]);
     browser.deliver_file("Abel-Regular.ttf", abel());
     window.run();
@@ -156,10 +169,10 @@ fn open_font_converts_the_outline_font_that_arrives_and_applies_it() {
     }
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
-    window.get_by_label("Abel-Regular");
     let expected = import_ttf(&abel(), ImportOptions::default()).unwrap();
-    assert!(!apply_is_greyed(&window));
-    press(&mut window, "Apply font");
+    assert!(shows(&window, &expected));
+    assert!(!font_apply_greyed(&window));
+    press(&mut window, "Apply");
     // The characters the importer made are now the document's, pixel for pixel.
     let font = &window.state().editor.session.doc().font;
     assert_eq!((font.cell_w(), font.cell_h()), (8, 16));
@@ -215,11 +228,11 @@ fn export_asciifont_while_a_font_is_tried_downloads_the_drawings_own_font() {
 #[test]
 fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_stays() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     browser.deliver_file("tiny.asciifont", write_font_file(&tiny()));
     window.run();
-    window.get_by_label("1 glyphs · 2 × 2 pixels");
-    press(&mut window, "Open font…");
+    assert!(shows(&window, &tiny()));
+    press(&mut window, "Import…");
     // The desktop refuses an outline font at the importer's 16 MiB, with its own words.
     browser.deliver(Arrival::TooLarge {
         name: "huge.ttf".into(),
@@ -227,10 +240,9 @@ fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_s
     });
     window.run();
     window.get_by_label("huge.ttf: Font file exceeds the 16 MiB limit.");
-    window.get_by_label("tiny");
-    window.get_by_label("1 glyphs · 2 × 2 pixels");
+    assert!(shows(&window, &tiny()), "the font shown stays");
     assert!(
-        !apply_is_greyed(&window),
+        !font_apply_greyed(&window),
         "the font shown can still be applied"
     );
     assert!(window.state().dialog.is_none());
@@ -239,14 +251,14 @@ fn an_outline_font_too_big_for_the_importer_is_refused_by_name_and_the_preview_s
 #[test]
 fn a_bitmap_font_too_big_or_unreadable_is_reported_in_the_panel_by_name() {
     let (mut window, browser) = with_panel();
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     browser.deliver(Arrival::TooLarge {
         name: "big.asciifont".into(),
         size: MAX_FILE_BYTES + 1,
     });
     window.run();
     window.get_by_label("big.asciifont: Font file exceeds the 64 MiB limit.");
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     browser.deliver(Arrival::Unreadable {
         name: "gone.asciifont".into(),
         reason: "the file could not be read".into(),
@@ -268,7 +280,7 @@ fn a_new_drawing_keeps_the_page_panel_without_a_library() {
     window.get_by_label("Fonts…").click();
     window.run();
     window.get_by_label("Export .asciifont…");
-    assert!(window.query_by_label("Save document font").is_none());
+    window.get_by_label(NONE_YET);
 }
 
 #[test]
@@ -284,7 +296,7 @@ fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
         let bits = (0..256).map(|bit| (bit * 7 + n) % 5 == 0).collect();
         font.push(char::from_u32(0x4E00 + n), bits).unwrap();
     }
-    press(&mut window, "Open font…");
+    press(&mut window, "Import…");
     browser.deliver_file("large.asciifont", write_font_file(&font));
     window.step();
     window.step();
@@ -292,13 +304,13 @@ fn a_large_asciifont_is_read_a_slice_a_frame_and_then_previewed() {
     // One font at a time: the button waits for the reading to end.
     assert!(
         window
-            .get_by_role_and_label(Role::Button, "Open font…")
+            .get_by_role_and_label(Role::Button, "Import…")
             .accesskit_node()
             .is_disabled()
     );
     for _ in 0..100 {
         window.step();
     }
-    window.get_by_label("large");
-    window.get_by_label("6000 glyphs · 16 × 16 pixels");
+    assert!(window.query_by_label("Reading font…").is_none());
+    assert!(shows(&window, &font));
 }

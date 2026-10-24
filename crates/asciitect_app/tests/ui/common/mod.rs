@@ -304,6 +304,28 @@ pub fn live_button<'a>(window: &'a Window, label: &'a str) -> Node<'a> {
     }
 }
 
+/// The Apply button of the font panel, greyed or not: the one on the row of its Import… button.
+/// The strip over the canvas has an Apply of its own.
+pub fn font_apply(window: &Window) -> Node<'_> {
+    let import = window.get_by_role_and_label(Role::Button, "Import…").rect();
+    window
+        .query_all_by_role_and_label(Role::Button, "Apply")
+        .find(|node| (node.rect().center().y - import.center().y).abs() < 1.0)
+        .expect("the font panel's Apply")
+}
+
+/// Whether the font panel's Apply is greyed.
+pub fn font_apply_greyed(window: &Window) -> bool {
+    font_apply(window).accesskit_node().is_disabled()
+}
+
+/// Whether the font panel is open: its Import… button is there.
+pub fn font_panel_open(window: &Window) -> bool {
+    window
+        .query_by_role_and_label(Role::Button, "Import…")
+        .is_some()
+}
+
 /// The character of the glyph drawn in a cell of the first layer and frame.
 pub fn char_at(window: &Window, x: i32, y: i32) -> Option<char> {
     let doc = window.state().editor.session.doc();

@@ -1,12 +1,16 @@
 //! ROLE: Where the workshop lies: a window over the whole screen, clear in the middle, with two
-//! opaque columns docked to its left and right edges, as wide as the font panel.
+//! opaque columns docked to its left and right edges, framed as the font panel is.
 //! INVARIANTS: The columns depend on the size of the screen alone, never on what they hold, so
 //! nothing a column shows moves the other or the drawing between them. The middle always keeps
 //! `MIN_MIDDLE` points: on a narrow screen the columns give up width, equally.
 
 use eframe::egui::{self, Align2, Id, Rect, Sense, Ui, UiBuilder, Vec2};
 
-use crate::fonts::{PANEL_BORDER, PANEL_MARGIN, PANEL_RIGHT};
+use crate::fonts::{PANEL_BORDER, PANEL_MARGIN};
+
+/// The width of a column, frame included, in points, where the screen has room for it: the width
+/// the font panel had when the workshop was laid out beside it (460 points inside its frame).
+const COLUMN_WIDTH: f32 = 478.0;
 
 /// The least width the middle keeps between the columns, in points.
 const MIN_MIDDLE: f32 = 160.0;
@@ -29,7 +33,7 @@ pub struct Columns {
 impl Columns {
     /// The columns of a screen of `screen`.
     pub fn of(screen: Rect) -> Self {
-        let width = PANEL_RIGHT
+        let width = COLUMN_WIDTH
             .min((screen.width() - MIN_MIDDLE) / 2.0)
             .max(MIN_COLUMN);
         let left = Rect::from_min_max(screen.min, egui::pos2(screen.min.x + width, screen.max.y));
@@ -120,11 +124,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_columns_are_as_wide_as_the_font_panel_and_the_middle_lies_between() {
+    fn the_columns_keep_their_width_on_a_wide_screen_and_the_middle_lies_between() {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0));
         let columns = Columns::of(screen);
-        assert_eq!(columns.left.width(), PANEL_RIGHT);
-        assert_eq!(columns.right.width(), PANEL_RIGHT);
+        assert_eq!(columns.left.width(), 478.0);
+        assert_eq!(columns.right.width(), 478.0);
         assert_eq!(columns.left.left(), 0.0);
         assert_eq!(columns.right.right(), 1600.0);
         assert_eq!(columns.middle.left(), columns.left.right());

@@ -266,7 +266,12 @@ mod tests {
         let first = std::fs::read_to_string(dir.path().join("My font.asciifont")).unwrap();
         assert_eq!(asciitect_io::read_font_file(&first).unwrap(), font);
         assert!(dir.path().join("My font 2.asciifont").exists());
-        assert!(library.keep("../outside", &font).is_err());
+        // A name that is not a plain name is refused, and nothing lands beside the folder.
+        assert_eq!(
+            library.keep("../outside", &font),
+            Err(FontsText::BadFontName.to_string())
+        );
+        assert!(!dir.path().join("../outside.asciifont").exists());
     }
 
     #[test]

@@ -65,7 +65,7 @@ fn font_dialog_blocks_canvas_shortcuts() {
     );
     window.key_press(Key::Escape);
     window.run();
-    assert!(window.query_by_label("Apply font").is_none());
+    assert!(!font_panel_open(&window));
 }
 
 #[test]
@@ -177,7 +177,7 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     });
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Open font…").click();
+    window.get_by_label("Import…").click();
     window.run();
     assert_eq!(
         window.state().editor.session.committed_snapshot(),
@@ -185,14 +185,12 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
         "opening shows the font on the drawing and keeps nothing"
     );
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
-    window.get_by_label("Apply font").click();
+    font_apply(&window).click();
     window.run();
     assert_eq!(window.state().editor.session.doc().cels(), before.cels());
     assert_eq!(window.state().editor.session.doc().font.cell_w(), 2);
     assert_eq!(char_at(&window, 2, 2), Some('#'));
     window.get_by_label("Fonts…").click();
-    window.run();
-    window.get_by_label("Save document font").click();
     window.run();
     window.get_by_label("Export .asciifont…").click();
     window.run();
@@ -210,31 +208,29 @@ fn abel() -> std::sync::Arc<[u8]> {
 
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 
-/// The line under the font's name: how many glyphs, in cells of what size.
-fn describe(font: &asciitect_core::Font) -> String {
-    format!(
-        "{} glyphs · {} × {} pixels",
-        font.glyphs().len(),
-        font.cell_w(),
-        font.cell_h()
-    )
+/// Whether the drawing is shown with Abel as the importer converts it with `options`: its cells,
+/// and its `A` pixel for pixel.
+fn shows_abel_with(window: &Window, options: asciitect_io::ImportOptions) -> bool {
+    let abel = asciitect_io::import_ttf(&abel(), options).unwrap();
+    let font = &window.state().editor.session.doc().font;
+    let a = |font: &asciitect_core::Font| {
+        font.by_char('A')
+            .and_then(|id| font.get(id))
+            .map(|glyph| glyph.bits().to_vec())
+    };
+    (font.cell_w(), font.cell_h()) == (abel.cell_w(), abel.cell_h()) && a(font) == a(&abel)
+}
+
+/// Whether the drawing is shown with Abel as the importer converts it by default.
+fn shows_abel(window: &Window) -> bool {
+    shows_abel_with(window, asciitect_io::ImportOptions::default())
 }
 
 /// The font panel shows the font of the document, and it can be applied: not the converted one.
-fn assert_shows_the_document_font(window: &Window) {
-    let font = window.state().editor.session.doc().font.clone();
-    assert!(window.query_by_label(&describe(&font)).is_some());
-    assert!(
-        window
-            .query_by_label("248 glyphs · 8 × 16 pixels")
-            .is_none()
-    );
-    assert!(
-        !window
-            .get_by_label("Apply font")
-            .accesskit_node()
-            .is_disabled()
-    );
+fn assert_shows_the_document_font(window: &Window, own: &asciitect_core::Font) {
+    assert_eq!(&window.state().editor.session.doc().font, own);
+    assert!(!shows_abel(window));
+    assert!(!font_apply_greyed(window));
 }
 
 /// The font panel open on a window working `budget` units a frame, converting Abel.
@@ -244,7 +240,7 @@ fn converting(budget: u64) -> Window {
     window.run();
     let fonts = &mut window.state_mut().panels.fonts;
     fonts.set_pilot(Pilot::InFrame { budget });
-    fonts.import("Abel".into(), abel());
+    fonts.import(abel());
     window
 }
 
@@ -260,11 +256,7 @@ fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_
             .panels
             .fonts
             .set_pilot(Pilot::InFrame { budget });
-        window
-            .state_mut()
-            .panels
-            .fonts
-            .import("Abel".into(), abel());
+        window.state_mut().panels.fonts.import(abel());
         window.step();
         assert_eq!(
             window.query_by_label("Converting font…").is_some(),
@@ -276,17 +268,9 @@ fn in_frames_a_conversion_shows_its_font_after_a_number_of_frames_that_only_the_
             window.query_by_label("Converting font…").is_none(),
             "{budget}"
         );
+        assert!(shows_abel(&window), "{budget}");
         assert!(
-            window
-                .query_by_label("248 glyphs · 8 × 16 pixels")
-                .is_some(),
-            "{budget}"
-        );
-        assert!(
-            !window
-                .get_by_label("Apply font")
-                .accesskit_node()
-                .is_disabled(),
+            !font_apply_greyed(&window),
             "{budget}: the converted font can be applied"
         );
     }
@@ -304,27 +288,15 @@ fn in_frames_the_frame_count_of_a_conversion_only_depends_on_the_budget_and_neve
             .panels
             .fonts
             .set_pilot(Pilot::InFrame { budget });
-        window
-            .state_mut()
-            .panels
-            .fonts
-            .import("Abel".into(), abel());
+        window.state_mut().panels.fonts.import(abel());
         let mut frames = 1;
         window.step();
-        while window
-            .query_by_label("Apply font")
-            .is_none_or(|apply| apply.accesskit_node().is_disabled())
-        {
+        while font_apply_greyed(&window) {
             frames += 1;
             assert!(frames < 2000, "the conversion did not finish");
             window.step();
         }
-        runs.push((
-            frames,
-            window
-                .query_by_label("248 glyphs · 8 × 16 pixels")
-                .is_some(),
-        ));
+        runs.push((frames, shows_abel(&window)));
     }
     assert!(runs.iter().all(|run| run.1), "{runs:?}");
     assert_eq!(runs[1].0, runs[2].0, "the same budget, the same frames");
@@ -334,6 +306,7 @@ fn in_frames_the_frame_count_of_a_conversion_only_depends_on_the_budget_and_neve
 #[test]
 fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
     let mut window = window();
+    let own = window.state().editor.session.doc().font.clone();
     window.get_by_label("Fonts…").click();
     window.run();
     window
@@ -341,21 +314,17 @@ fn in_frames_closing_the_font_panel_in_the_middle_of_a_conversion_stops_it() {
         .panels
         .fonts
         .set_pilot(Pilot::InFrame { budget: 1 });
-    window
-        .state_mut()
-        .panels
-        .fonts
-        .import("Abel".into(), abel());
+    window.state_mut().panels.fonts.import(abel());
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
     live_button(&window, "Cancel").click();
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
-    assert!(window.query_by_label("Apply font").is_none());
+    assert!(!font_panel_open(&window));
     window.get_by_label("Fonts…").click();
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
-    assert_shows_the_document_font(&window);
+    assert_shows_the_document_font(&window, &own);
 }
 
 #[test]
@@ -363,24 +332,13 @@ fn a_conversion_in_a_worker_shows_its_font_when_it_is_done() {
     let mut window = window();
     window.get_by_label("Fonts…").click();
     window.run();
-    window
-        .state_mut()
-        .panels
-        .fonts
-        .import("Abel".into(), abel());
+    window.state_mut().panels.fonts.import(abel());
     settle_after(&mut window, "the conversion", |window| {
         window.query_by_label("Converting font…").is_none()
     });
+    assert!(shows_abel(&window));
     assert!(
-        window
-            .query_by_label("248 glyphs · 8 × 16 pixels")
-            .is_some()
-    );
-    assert!(
-        !window
-            .get_by_label("Apply font")
-            .accesskit_node()
-            .is_disabled(),
+        !font_apply_greyed(&window),
         "the converted font can be applied"
     );
 }
@@ -394,14 +352,9 @@ fn a_built_in_font_chosen_in_the_list_gives_the_drawing_its_cells() {
         .get_by_role_and_label(Role::Button, "Spleen 12×24")
         .click();
     window.run();
-    window
-        .get_by_role_and_label(Role::Button, "Apply font")
-        .click();
+    font_apply(&window).click();
     window.run();
-    assert!(
-        window.query_by_label("Apply font").is_none(),
-        "the panel closed"
-    );
+    assert!(!font_panel_open(&window), "the panel closed");
     let font = &window.state().editor.session.doc().font;
     assert_eq!((font.cell_w(), font.cell_h()), (12, 24));
 }
@@ -438,26 +391,23 @@ fn the_whole_drawing_is_shown_beside_the_font_panel() {
 #[test]
 fn closing_the_font_panel_while_a_worker_converts_leaves_the_window_idle() {
     let mut window = window();
+    let own = window.state().editor.session.doc().font.clone();
     window.get_by_label("Fonts…").click();
     window.run();
-    window
-        .state_mut()
-        .panels
-        .fonts
-        .import("Abel".into(), abel());
+    window.state_mut().panels.fonts.import(abel());
     window.step();
     // Escape, not a click on Cancel: the worker may end in any frame, and the font it brings
     // moves Cancel away from where a click was aimed.
     window.key_press(Key::Escape);
     // `run` fails if the window still asks for frames after 60 of them.
     window.run();
-    assert!(window.query_by_label("Apply font").is_none());
+    assert!(!font_panel_open(&window));
     std::thread::sleep(std::time::Duration::from_millis(100));
     window.run_steps(3);
     window.get_by_label("Fonts…").click();
     window.run();
     assert!(window.query_by_label("Converting font…").is_none());
-    assert_shows_the_document_font(&window);
+    assert_shows_the_document_font(&window, &own);
 }
 
 #[test]
@@ -466,10 +416,7 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     let mut alone = converting(1);
     alone.step();
     let mut needed = 1;
-    while alone
-        .query_by_label("Apply font")
-        .is_none_or(|apply| apply.accesskit_node().is_disabled())
-    {
+    while font_apply_greyed(&alone) {
         assert!(needed < 2000, "the conversion did not finish");
         alone.step();
         needed += 1;
@@ -482,29 +429,23 @@ fn in_frames_choosing_a_built_in_font_in_the_middle_of_a_conversion_drops_the_co
     let mut window = converting(1);
     window.run_steps(3);
     assert!(window.query_by_label("Converting font…").is_some());
+    // A built-in font of other cells than Abel's.
     let builtin = &asciitect_io::builtin_fonts()[0];
-    assert_ne!(describe(&builtin.font), "248 glyphs · 8 × 16 pixels");
+    assert_ne!((builtin.font.cell_w(), builtin.font.cell_h()), (8, 16));
     window
         .get_by_role_and_label(Role::Button, builtin.name)
         .click();
     // Far more frames than the conversion needed, had it been kept.
     window.run_steps(needed + 20);
     assert!(window.query_by_label("Converting font…").is_none());
-    assert!(
-        window.query_by_label(&describe(&builtin.font)).is_some(),
+    let font = &window.state().editor.session.doc().font;
+    assert_eq!(
+        (font.cell_w(), font.cell_h()),
+        (builtin.font.cell_w(), builtin.font.cell_h()),
         "the built-in font is still the one shown"
     );
-    assert!(
-        window
-            .query_by_label("248 glyphs · 8 × 16 pixels")
-            .is_none()
-    );
-    assert!(
-        !window
-            .get_by_label("Apply font")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(!shows_abel(&window));
+    assert!(!font_apply_greyed(&window));
 }
 
 /// Answers the font panel's file dialogs: `None` is a cancelled dialog.
@@ -553,8 +494,6 @@ fn font_panel(picker: FontPicker) -> Window {
 /// Asks the font panel to export the document's font.
 #[cfg(not(target_arch = "wasm32"))]
 fn export_font(window: &mut Window) {
-    window.get_by_label("Save document font").click();
-    window.run();
     window.get_by_label("Export .asciifont…").click();
     window.run();
 }
@@ -568,10 +507,9 @@ fn an_outline_font_chosen_on_the_disk_is_converted_in_the_panel() {
         open: Some(path),
         ..FontPicker::default()
     });
-    window.get_by_label("Open font…").click();
+    window.get_by_label("Import…").click();
     window.run();
-    window.get_by_label("Abel-Regular");
-    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    assert!(shows_abel(&window));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -582,12 +520,13 @@ fn a_font_file_that_cannot_be_read_is_named_in_the_panel() {
         open: Some(dir.path().join("gone.asciifont")),
         ..FontPicker::default()
     });
-    let document = describe(&window.state().editor.session.doc().font);
-    window.get_by_label("Open font…").click();
+    let document = window.state().editor.session.doc().font.clone();
+    window.get_by_label("Import…").click();
     window.run();
     window.get_by_label_contains("gone.asciifont: ");
-    assert!(
-        window.query_by_label(&document).is_some(),
+    assert_eq!(
+        window.state().editor.session.doc().font,
+        document,
         "the preview stays"
     );
 }
@@ -596,13 +535,9 @@ fn a_font_file_that_cannot_be_read_is_named_in_the_panel() {
 #[test]
 fn changed_conversion_settings_apply_once_the_preview_is_updated() {
     let mut window = font_panel(FontPicker::default());
-    window
-        .state_mut()
-        .panels
-        .fonts
-        .import("Abel".into(), abel());
+    window.state_mut().panels.fonts.import(abel());
     window.run();
-    window.get_by_label("248 glyphs · 8 × 16 pixels");
+    assert!(shows_abel(&window));
     window.get_by_value("8 px").focus();
     window.run();
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
@@ -611,26 +546,22 @@ fn changed_conversion_settings_apply_once_the_preview_is_updated() {
     window.run();
     window.get_by_label("Update the preview to apply these settings.");
     assert!(
-        window
-            .get_by_label("Apply font")
-            .accesskit_node()
-            .is_disabled(),
+        font_apply_greyed(&window),
         "the preview is of the old settings"
     );
     window.get_by_label("Update preview").click();
     window.run();
-    window.get_by_label("248 glyphs · 9 × 16 pixels");
+    let nine = asciitect_io::ImportOptions {
+        cell_w: 9,
+        ..asciitect_io::ImportOptions::default()
+    };
+    assert!(shows_abel_with(&window, nine));
     assert!(
         window
             .query_by_label("Update the preview to apply these settings.")
             .is_none()
     );
-    assert!(
-        !window
-            .get_by_label("Apply font")
-            .accesskit_node()
-            .is_disabled()
-    );
+    assert!(!font_apply_greyed(&window));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -733,7 +664,7 @@ fn a_cancelled_font_export_writes_nothing_and_says_nothing() {
             .query_by_label("Refusing to overwrite a project with a font.")
             .is_none()
     );
-    window.get_by_label("Apply font");
+    font_apply(&window);
 }
 
 #[test]

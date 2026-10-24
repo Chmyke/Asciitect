@@ -14,7 +14,6 @@ pub enum FontsText {
     DocumentFont,
     Fonts,
     MatchingNote,
-    ApplyFont,
     /// What the font shown lacks of the drawing, in characters and in cells.
     LacksCharacters {
         characters: usize,
@@ -22,7 +21,6 @@ pub enum FontsText {
     },
     AllCharactersPresent,
     ReplaceLacking,
-    BuiltInLibrary,
     CouldNotStartConversion {
         error: String,
     },
@@ -35,36 +33,52 @@ pub enum FontsText {
     },
     /// The suffix of a drag value counting pixels.
     PixelsSuffix,
-    TypeSize,
     /// A type size in pixels, with two decimals.
     TypeSizePixels {
         value: f32,
     },
-    InkThreshold,
+    // Until the settings apply by themselves (the next step of the panel redesign).
     UpdatePreview,
     UpdatePreviewHint,
     ImportNote,
     ConvertingFont,
     ReadingFont,
-    PreviewSummary {
-        glyphs: usize,
-        width: u32,
-        height: u32,
-    },
     CouldNotStartReading {
         error: String,
     },
-    OpenFont,
     ExportAsciifont,
+    /// The cell and the number of glyphs of a font, on the right of its row.
     LibraryRowSummary {
         width: u32,
         height: u32,
         glyphs: usize,
     },
-    YourFonts,
-    NoneYet,
-    SaveDocumentFont,
-    AddToLibrary,
+    /// The small grey titles of the three parts of the list.
+    ThisDrawing,
+    BuiltIn,
+    Yours,
+    /// Under "Yours" while it holds no font.
+    NoneYetImport,
+    /// The button that opens a font file of any kind.
+    Import,
+    /// In the row of a font being read or converted, in place of its cell and glyphs.
+    Converting,
+    /// The title of the settings of a font converted from `file`.
+    FromFile {
+        file: String,
+    },
+    /// The type size of a conversion.
+    Size,
+    /// The ink threshold of a conversion.
+    Ink,
+    Rename,
+    Delete,
+    KeepInMyFonts,
+    /// In a page, where no font is kept: drops a font from the list.
+    RemoveFromList,
+    ConfirmDelete {
+        name: String,
+    },
     CouldNotReadLibrary {
         error: String,
     },

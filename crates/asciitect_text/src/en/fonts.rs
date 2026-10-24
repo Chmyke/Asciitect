@@ -16,7 +16,6 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::DocumentFont => "Document font".into(),
         F::Fonts => "Fonts".into(),
         F::MatchingNote => "Matching characters change throughout the drawing.\nUnmatched glyphs are kept and fitted to the new cell size.".into(),
-        F::ApplyFont => "Apply font".into(),
         F::LacksCharacters { characters, cells } => format!(
             "This font lacks {} of the drawing ({}).",
             counted(*characters, "character"),
@@ -25,7 +24,6 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         .into(),
         F::AllCharactersPresent => "Every character of the drawing is in this font.".into(),
         F::ReplaceLacking => "Replace them with the closest characters".into(),
-        F::BuiltInLibrary => "Built-in library".into(),
         F::CouldNotStartConversion { error } => {
             format!("Could not start font conversion: {error}").into()
         }
@@ -34,33 +32,38 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::Cell => "Cell".into(),
         F::Pixels { value } => format!("{value} px").into(),
         F::PixelsSuffix => " px".into(),
-        F::TypeSize => "Type size".into(),
         F::TypeSizePixels { value } => format!("{value:.2} px").into(),
-        F::InkThreshold => "Ink threshold".into(),
         F::UpdatePreview => "Update preview".into(),
         F::UpdatePreviewHint => "Update the preview to apply these settings.".into(),
         F::ImportNote => "All supported printable characters are imported. Pixels outside the cell are clipped.".into(),
         F::ConvertingFont => "Converting font…".into(),
         F::ReadingFont => "Reading font…".into(),
-        F::PreviewSummary {
-            glyphs,
-            width,
-            height,
-        } => format!("{glyphs} glyphs · {width} × {height} pixels").into(),
         F::CouldNotStartReading { error } => {
             format!("Could not start reading the font: {error}").into()
         }
-        F::OpenFont => "Open font…".into(),
         F::ExportAsciifont => "Export .asciifont…".into(),
         F::LibraryRowSummary {
             width,
             height,
             glyphs,
-        } => format!("{width} × {height} · {glyphs} glyphs").into(),
-        F::YourFonts => "Your fonts".into(),
-        F::NoneYet => "None yet.".into(),
-        F::SaveDocumentFont => "Save document font".into(),
-        F::AddToLibrary => "Add to library".into(),
+        } => format!("{width}×{height} · {}", super::errors::grouped(*glyphs as u64)).into(),
+        F::ThisDrawing => "This drawing".into(),
+        F::BuiltIn => "Built-in".into(),
+        F::Yours => "Yours".into(),
+        F::NoneYetImport => "None yet. Import a font to keep it here.".into(),
+        F::Import => "Import…".into(),
+        F::Converting => "Converting…".into(),
+        F::FromFile { file } => format!("From {file}").into(),
+        F::Size => "Size".into(),
+        F::Ink => "Ink".into(),
+        F::Rename => "Rename".into(),
+        F::Delete => "Delete".into(),
+        F::KeepInMyFonts => "Keep in my fonts".into(),
+        F::RemoveFromList => "Remove from list".into(),
+        F::ConfirmDelete { name } => format!(
+            "Delete the font {name} from your fonts? Drawings that use it keep their copy."
+        )
+        .into(),
         F::CouldNotReadLibrary { error } => {
             format!("Could not read the font library: {error}").into()
         }
