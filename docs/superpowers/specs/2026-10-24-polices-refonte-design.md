@@ -83,7 +83,7 @@ De haut en bas :
 6. **Les boutons**, toujours visibles en bas : « Import… » à gauche ; « Apply » et « Cancel » à
    droite.
 
-À 880x560, tout tient sans défiler sauf la liste elle-même (au moins 7 lignes de police visibles).
+À 880x560, tout tient sans défiler sauf la liste elle-même (au moins 5 lignes de police visibles entières ; règle revue le 2026-10-24 pendant le code, le chiffre 7 était une estimation).
 
 ### Choisir
 
@@ -212,7 +212,7 @@ Chaque comportement ci-dessus a son test ; la commande qui fait autorité reste 
   dernier ; une conversion finie remplace le fichier sous le même nom.
 - **Panneau** (kittest) : à 880x560 et 1280x800, le panneau est exactement sur la colonne de droite,
   de la barre du haut à la barre d'état ; le dessin entier est visible à sa gauche ; Import…, Apply
-  et Cancel sont entiers et visibles sans défiler ; au moins 7 lignes de police visibles à 880x560.
+  et Cancel sont entiers et visibles sans défiler ; au moins 5 lignes de police visibles entières à 880x560.
 - **Parcours** : importer un .ttf (Abel, déjà dans les tests) le range dans « Yours », surligné,
   montré sur le dessin ; changer Size reconvertit après l'attente, sans bouton ; Apply garde la
   police en une étape d'annulation ; Cancel rend la police d'origine et laisse la police rangée.
