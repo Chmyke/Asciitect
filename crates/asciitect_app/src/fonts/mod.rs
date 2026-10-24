@@ -1,5 +1,9 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
+// The kept fonts are used by the panel in the next steps of its redesign.
+#[allow(dead_code)]
+mod library;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -935,8 +939,8 @@ impl FontPanel {
             return;
         };
         editor.session.finish_glyph_stroke();
-        match save_library_font(dir, &self.name, editor.session.drawing_font()) {
-            Ok(()) => {
+        match library::Library::new(dir.clone()).keep(&self.name, editor.session.drawing_font()) {
+            Ok(_) => {
                 self.refresh_library();
                 self.message = None;
             }
@@ -949,39 +953,12 @@ impl FontPanel {
         let Some(dir) = self.library_dir.clone() else {
             return;
         };
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-            Err(error) => {
-                self.error(format!("{}: {error}", dir.display()));
-                return;
-            }
-        };
-        for entry in entries {
-            match entry {
-                Ok(entry) => {
-                    let path = entry.path();
-                    if path.extension().is_some_and(|ext| {
-                        ext.eq_ignore_ascii_case(crate::exchange::FONT_EXTENSION)
-                    }) && path.is_file()
-                    {
-                        let name = path
-                            .file_stem()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned();
-                        self.library.push((name, path));
-                    }
-                }
-                Err(error) => self.error(
-                    FontsText::CouldNotReadLibrary {
-                        error: error.to_string(),
-                    }
-                    .to_string(),
-                ),
-            }
+        match library::Library::new(dir).list() {
+            Ok(kept) => self
+                .library
+                .extend(kept.into_iter().map(|font| (font.name, font.path))),
+            Err(error) => self.error(error),
         }
-        self.library.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
     /// Previews the font file at `path`, as `accept` does with what the browser hands over.
@@ -1019,51 +996,6 @@ pub fn default_library_dir() -> Option<std::path::PathBuf> {
     crate::recovery::data_dir(|key| std::env::var(key).ok()).map(|dir| dir.join("fonts")) // text-ok: a folder name
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn save_library_font(dir: &std::path::Path, name: &str, font: &Font) -> Result<(), String> {
-    let name = name.trim();
-    if name.is_empty()
-        || name.len() > 100
-        || !name
-            .chars()
-            .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_'))
-    {
-        return Err(FontsText::BadFontName.to_string());
-    }
-    // The font file is named after the font, and a file can travel to Windows.
-    if crate::exchange::reserved_on_windows(name) {
-        return Err(asciitect_text::FileText::NameReservedByWindows.to_string());
-    }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let text = asciitect_io::write_font_file(font);
-    // Keep earlier variants. Reserving the name also handles simultaneous windows.
-    for index in 1..=10000 {
-        let filename = if index == 1 {
-            format!("{name}.asciifont") // text-ok: a file name
-        } else {
-            format!("{name} {index}.asciifont") // text-ok: a file name
-        };
-        let path = dir.join(filename);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => {
-                drop(file);
-                if let Err(error) = asciitect_io::save_atomic(&path, &text) {
-                    let _ = std::fs::remove_file(&path);
-                    return Err(error.to_string());
-                }
-                return Ok(());
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    Err(FontsText::ChooseDifferentName.to_string())
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
@@ -1080,50 +1012,6 @@ mod tests {
                 threshold: 128,
             }
         );
-    }
-
-    #[test]
-    fn library_versions_never_overwrite_an_earlier_font() {
-        let dir = tempfile::tempdir().unwrap();
-        let font = asciitect_io::default_font();
-        save_library_font(dir.path(), "My font", &font).unwrap();
-        save_library_font(dir.path(), "My font", &Font::new(1, 1).unwrap()).unwrap();
-        let first = std::fs::read_to_string(dir.path().join("My font.asciifont")).unwrap();
-        assert_eq!(asciitect_io::read_font_file(&first).unwrap(), font);
-        assert!(dir.path().join("My font 2.asciifont").exists());
-        assert!(save_library_font(dir.path(), "../outside", &font).is_err());
-    }
-
-    #[test]
-    fn a_name_whose_every_version_is_taken_asks_for_another_name() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("Full.asciifont"), "").unwrap();
-        for index in 2..=10000 {
-            std::fs::write(dir.path().join(format!("Full {index}.asciifont")), "").unwrap();
-        }
-        let font = asciitect_io::default_font();
-        assert_eq!(
-            save_library_font(dir.path(), "Full", &font),
-            Err("Choose a different name for this font.".into())
-        );
-        assert!(save_library_font(dir.path(), "Other", &font).is_ok());
-    }
-
-    #[test]
-    fn a_reserved_font_name_is_refused_and_nothing_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let font = asciitect_io::default_font();
-        // Windows cannot create a file under these names; `COM¹` passes the letters-and-numbers
-        // rule, since `¹` is a digit for `char::is_alphanumeric`.
-        for reserved in ["CON", "nul", " Aux ", "LPT3", "COM¹"] {
-            assert_eq!(
-                save_library_font(dir.path(), reserved, &font),
-                Err(asciitect_text::FileText::NameReservedByWindows.to_string()),
-                "{reserved:?}"
-            );
-        }
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        assert!(save_library_font(dir.path(), "Console", &font).is_ok());
     }
 
     #[test]
@@ -1367,7 +1255,9 @@ mod tests {
     fn a_panel_lists_the_fonts_of_the_folder_it_was_given_and_of_no_other() {
         let data = tempfile::tempdir().unwrap();
         let font = Font::new(2, 2).unwrap();
-        save_library_font(data.path(), "Mine", &font).unwrap();
+        library::Library::new(data.path().to_owned())
+            .keep("Mine", &font)
+            .unwrap();
         let mut editor = Editor::blank(8, 4).unwrap();
         let mut given = FontPanel::default();
         given.set_library(data.path().to_owned());
