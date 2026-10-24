@@ -93,6 +93,13 @@ struct Tweakable {
     bytes: Arc<[u8]>,
     /// The settings of the font saved.
     done: ImportOptions,
+    /// The settings converted last, or being converted: those of the font saved, unless a
+    /// conversion failed since. Changed fields are compared with them, so settings that fail are
+    /// tried once, not again every time they settle.
+    asked: ImportOptions,
+    /// Why the font could not be written to the folder of fonts: it stays unsaved, and the
+    /// message says so again whenever another message gives way.
+    unsaved: Option<String>,
 }
 
 /// A conversion under way, with the settings it converts with.
@@ -493,12 +500,21 @@ impl FontPanel {
         };
         self.give_up();
         // Coming back to the tweakable font shows the settings of the font saved.
-        if let Some(tweakable) = &self.tweakable {
+        if let Some(tweakable) = &mut self.tweakable {
             self.options = tweakable.done;
+            tweakable.asked = tweakable.done;
         }
         self.preview = Some(font);
         self.shown = row;
-        self.message = None;
+        self.message = self.unsaved_note();
+    }
+
+    /// Why the tweakable font is not in the folder, while its row is the one shown.
+    fn unsaved_note(&self) -> Option<String> {
+        self.tweakable
+            .as_ref()
+            .filter(|tweakable| self.shown == Row::Kept(tweakable.row))
+            .and_then(|tweakable| tweakable.unsaved.clone())
     }
 
     /// Drops what was being read or converted, the settings waiting to be converted, and the row
@@ -658,6 +674,7 @@ impl FontPanel {
         });
         self.shown = Row::Incoming;
         self.message = None;
+        self.scroll_to_choice = true;
     }
 
     /// The font on its way is ready: kept in "Yours" under the name of its row, or the first
@@ -668,7 +685,10 @@ impl FontPanel {
         let Some(incoming) = self.incoming.take() else {
             return;
         };
-        let (name, path) = self.keep_new(&incoming, &font);
+        let (name, path, unsaved) = self.keep_new(&incoming, &font);
+        if let Some(why) = &unsaved {
+            self.error(why.clone());
+        }
         self.kept.push(Kept {
             name,
             font: Ok(font.clone()),
@@ -684,14 +704,22 @@ impl FontPanel {
                 file: incoming.file,
                 bytes,
                 done,
+                asked: done,
+                unsaved,
             });
         }
         self.sort_kept();
         self.preview = Some(font);
+        self.scroll_to_choice = true;
     }
 
-    /// Where a font that arrived is kept, and the name it is kept under.
-    fn keep_new(&mut self, incoming: &Incoming, font: &Font) -> (String, Option<PathBuf>) {
+    /// The name a font that arrived is kept under, its file, and why it could not be written to
+    /// the folder of fonts (it is then kept in memory).
+    fn keep_new(
+        &self,
+        incoming: &Incoming,
+        font: &Font,
+    ) -> (String, Option<PathBuf>, Option<String>) {
         #[cfg(not(target_arch = "wasm32"))]
         if !self.browser
             && let Some(dir) = self.library_dir.clone()
@@ -700,14 +728,17 @@ impl FontPanel {
             match library.import(&file_stem(&incoming.file), font) {
                 Ok(name) => {
                     let path = library.file(&name);
-                    return (name, Some(path));
+                    return (name, Some(path), None);
                 }
-                Err(error) => self.error(format!("{}: {error}", library.dir().display())),
+                Err(error) => {
+                    let why = format!("{}: {error}", library.dir().display());
+                    return (self.free_name(&incoming.name), None, Some(why));
+                }
             }
         }
         #[cfg(target_arch = "wasm32")]
         let _ = font;
-        (self.free_name(&incoming.name), None)
+        (self.free_name(&incoming.name), None, None)
     }
 
     /// `wanted`, or the first of `wanted 2`, `wanted 3`... that no font of "Yours" has: the rule
@@ -755,7 +786,7 @@ impl FontPanel {
             .to_string()
         })?;
         self.job = Some(Conversion { runner, options });
-        self.message = None;
+        self.message = self.unsaved_note();
         Ok(())
     }
 
@@ -765,17 +796,19 @@ impl FontPanel {
         let Some(options) = self.settle.due(now) else {
             return;
         };
-        let Some(tweakable) = &self.tweakable else {
+        let Some(tweakable) = &mut self.tweakable else {
             return;
         };
         if self.job.as_ref().is_some_and(|job| job.options == options) {
             return;
         }
         self.job = None;
+        tweakable.asked = options;
         if options == tweakable.done {
             return;
         }
-        if let Err(message) = self.convert(tweakable.bytes.clone(), options) {
+        let bytes = tweakable.bytes.clone();
+        if let Err(message) = self.convert(bytes, options) {
             self.error(message);
         }
     }
@@ -792,9 +825,9 @@ impl FontPanel {
         #[cfg(not(target_arch = "wasm32"))]
         if kept.path.is_some()
             && let Some(dir) = self.library_dir.clone()
-            && let Err(error) = library::Library::new(dir).replace(&kept.name, &font)
+            && let Err(error) = library::Library::new(dir.clone()).replace(&kept.name, &font)
         {
-            self.message = Some(error);
+            self.message = Some(format!("{}: {error}", dir.display()));
         }
         kept.font = Ok(font.clone());
         if self.shown == Row::Kept(row) {
@@ -880,20 +913,15 @@ impl FontPanel {
                 file: tweakable.file.clone(),
             }
             .to_string();
-            let done = tweakable.done;
+            let asked = tweakable.asked;
             widgets::fixed_row(ui, line, |ui| {
                 ui.add(egui::Label::new(title).truncate())
                     .on_hover_text(FontsText::ImportNote.to_string());
             });
             self.import_controls(ui, line);
-            // The settings last asked for: those waiting, else those being converted, else those
-            // of the font saved.
-            let asked = self
-                .settle
-                .value()
-                .copied()
-                .or(self.job.as_ref().map(|job| job.options))
-                .unwrap_or(done);
+            // The settings last asked for: those waiting, else those converted last or being
+            // converted, failed or not.
+            let asked = self.settle.value().copied().unwrap_or(asked);
             if self.options != asked {
                 self.settle.changed(self.options, now);
             }
@@ -2458,5 +2486,77 @@ mod tests {
         assert!(panel.kept.iter().all(|kept| kept.path.is_none()));
         assert_eq!(panel.shown, Row::Kept(0), "the last one, sorted first");
         assert!(panel.tweakable.is_none(), "a bitmap font has no settings");
+    }
+
+    #[test]
+    fn refused_settings_are_tried_once_and_apply_comes_back_on_the_last_good_font() {
+        let data = tempfile::tempdir().unwrap();
+        let mut harness = abel_kept_in(data.path());
+        let good = harness.state().0.preview.clone();
+        // A source the importer refuses whatever the settings: the fields cannot give settings
+        // it refuses (they hold their values within its bounds), and a conversion can still fail.
+        {
+            let panel = &mut harness.state_mut().0;
+            panel.tweakable.as_mut().unwrap().bytes = Arc::from(&b"not a font"[..]);
+            panel.options.cell_w = 9;
+        }
+        let mut attempts = 0;
+        // Five seconds at the frames of a screen.
+        for _ in 0..300 {
+            harness.step();
+            if harness.state_mut().0.message.take().is_some() {
+                attempts += 1;
+            }
+        }
+        assert_eq!(attempts, 1, "tried once");
+        let panel = &harness.state().0;
+        assert!(!panel.settle.waiting() && !panel.busy());
+        assert_eq!(panel.preview, good, "the last good font stays shown");
+        assert!(!apply_greyed(&harness));
+    }
+
+    #[test]
+    fn an_import_scrolls_the_list_to_its_row_while_it_converts_and_once_kept() {
+        use egui_kittest::kittest::Queryable;
+        let data = tempfile::tempdir().unwrap();
+        let library = library::Library::new(data.path().to_owned());
+        // Enough fonts sorted before Abel for its kept row to lie far below where it waited.
+        for index in 1..=12 {
+            library
+                .keep(&format!("Aa {index:02}"), &font_of(2, 2, 3))
+                .unwrap();
+        }
+        let mut harness = open_panel_on_folder(data.path(), vec2(880.0, 560.0));
+        let visible = |harness: &PanelHarness, name: &str| {
+            let top = harness.get_by_label("Fonts").rect().bottom();
+            let bottom = harness.get_by_label("Export .asciifont…").rect().top();
+            let row = harness.get_by_label(name).rect();
+            row.top() >= top && row.bottom() <= bottom
+        };
+        assert!(!visible(&harness, "Aa 01"), "Yours starts below the fold");
+        // Slowly enough to be seen waiting.
+        harness
+            .state_mut()
+            .0
+            .set_pilot(Pilot::InFrame { budget: 1 });
+        harness.state_mut().0.import("Abel.ttf", abel());
+        harness.run_steps(6);
+        assert_eq!(harness.state().0.shown, Row::Incoming);
+        assert!(visible(&harness, "Abel"), "the row waiting is in view");
+        // Given up, then imported again, at once: the row kept lies twelve rows lower.
+        {
+            let (panel, editor) = harness.state_mut();
+            panel.choose(Row::Drawing, editor);
+        }
+        harness.step();
+        assert!(!harness.state().0.busy());
+        harness
+            .state_mut()
+            .0
+            .set_pilot(Pilot::InFrame { budget: u64::MAX });
+        harness.state_mut().0.import("Abel.ttf", abel());
+        harness.run();
+        assert_eq!(harness.state().0.shown, Row::Kept(12));
+        assert!(visible(&harness, "Abel"), "the row kept is in view");
     }
 }

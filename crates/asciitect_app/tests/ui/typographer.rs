@@ -761,12 +761,27 @@ fn a_folder_that_cannot_be_written_keeps_the_font_shown_and_says_why() {
     window.run();
     assert!(row_shown(&window, "Abel"));
     assert!(shows_abel(&window));
-    window.get_by_label_contains(&format!("{}: ", library.display()));
+    let why = format!("{}: ", library.display());
+    window.get_by_label_contains(&why);
     assert_eq!(std::fs::read_to_string(&library).unwrap(), "not a folder");
+    // Tweaked, it stays unsaved, and the message still says why.
+    window.get_by_value("8 px").focus();
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut window, [Event::Text("9".into())]);
+    window.key_press(Key::Enter);
+    window.run_steps(40);
+    window.run();
+    let nine = asciitect_io::ImportOptions {
+        cell_w: 9,
+        ..asciitect_io::ImportOptions::default()
+    };
+    assert!(shows_abel_with(&window, nine));
+    window.get_by_label_contains(&why);
     font_apply(&window).click();
     window.run();
     assert!(!font_panel_open(&window));
-    assert!(shows_abel(&window), "applied");
+    assert!(shows_abel_with(&window, nine), "applied");
 }
 
 #[cfg(not(target_arch = "wasm32"))]
