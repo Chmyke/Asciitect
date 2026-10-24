@@ -4,6 +4,10 @@
 #[allow(dead_code)]
 mod library;
 
+// The live import settings are read through it in the next steps of the panel redesign.
+#[allow(dead_code)]
+mod settle;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
