@@ -205,7 +205,7 @@ pub fn clean_name(stem: &str) -> String {
         return FontsText::DefaultFontName.to_string();
     }
     if crate::exchange::reserved_on_windows(&name) {
-        name.push_str(" font");
+        name.push_str(&FontsText::ReservedNameSuffix.to_string());
     }
     name
 }

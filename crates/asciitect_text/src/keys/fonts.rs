@@ -10,6 +10,8 @@ pub enum FontsText {
     // Font panel.
     /// The name the font to keep starts with.
     DefaultFontName,
+    /// What follows a font name made from a file name that Windows reserves ("CON font").
+    ReservedNameSuffix,
     /// The first row of the library: the font the drawing has.
     DocumentFont,
     Fonts,

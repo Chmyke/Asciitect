@@ -13,6 +13,7 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
     use FontsText as F;
     match t {
         F::DefaultFontName => "My font".into(),
+        F::ReservedNameSuffix => " font".into(),
         F::DocumentFont => "Document font".into(),
         F::Fonts => "Fonts".into(),
         F::MatchingNote => "Matching characters change throughout the drawing.\nUnmatched glyphs are kept and fitted to the new cell size.".into(),

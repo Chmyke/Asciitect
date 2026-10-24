@@ -131,13 +131,6 @@ pub fn message_slot(
     slot(ui, height, message);
 }
 
-/// The same for a message whose words are not known in advance, an error: `lines` lines of
-/// text are kept for it.
-pub fn message_lines(ui: &mut Ui, lines: usize, message: Option<impl Into<WidgetText>>) {
-    let height = lines as f32 * ui.text_style_height(&TextStyle::Body);
-    slot(ui, height, message);
-}
-
 /// `message`, if any, in a place at least `height` tall, as wide as `ui` has room for.
 fn slot(ui: &mut Ui, height: f32, message: Option<impl Into<WidgetText>>) {
     fixed_region(ui, vec2(ui.available_width(), height), |ui| {

@@ -23,22 +23,40 @@ const ELLIPSIS: &str = "…"; // text-ok: a sign, spelled alike in every languag
 /// counted in screen pixels, as `glyphs::drawn_size` draws, so the letter fills its box and the
 /// step to the next one is its width: at 125 % or 150 % the letters still touch.
 pub(super) fn name_cell(font: &Font, pixels_per_point: f32) -> Vec2 {
-    let scale = (NAME_HEIGHT as f32 * pixels_per_point / font.cell_h() as f32)
+    cell_at(font, name_scale(font, pixels_per_point), pixels_per_point)
+}
+
+/// The screen pixels per pixel of the font a name is written with when it has room.
+fn name_scale(font: &Font, pixels_per_point: f32) -> f32 {
+    (NAME_HEIGHT as f32 * pixels_per_point / font.cell_h() as f32)
         .floor()
-        .max(1.0);
+        .max(1.0)
+}
+
+/// The size, in points, of a letter of `font` drawn with `scale` screen pixels per pixel.
+fn cell_at(font: &Font, scale: f32, pixels_per_point: f32) -> Vec2 {
     vec2(font.cell_w() as f32, font.cell_h() as f32) * scale / pixels_per_point
 }
 
-/// The box of each letter of `name`, left to right from `left`, centered on `center_y`. The first
-/// box starts on a whole screen pixel and the others follow by whole pixels.
+/// The size of a letter that writes `count` letters within `room` points: that of `name_cell`, or
+/// fewer whole screen pixels per pixel of the font when the name is too wide, down to one. Below
+/// that, the name is cut.
+fn fitted_cell(font: &Font, pixels_per_point: f32, count: usize, room: f32) -> Vec2 {
+    let one = cell_at(font, 1.0, pixels_per_point);
+    let fits = (room / (count.max(1) as f32 * one.x)).floor();
+    let scale = name_scale(font, pixels_per_point).min(fits).max(1.0);
+    cell_at(font, scale, pixels_per_point)
+}
+
+/// The box of each letter of `name`, each of `cell`, left to right from `left`, centered on
+/// `center_y`. The first box starts on a whole screen pixel and the others follow by whole pixels.
 pub(super) fn name_boxes(
-    font: &Font,
+    cell: Vec2,
     name: &str,
     left: f32,
     center_y: f32,
     pixels_per_point: f32,
 ) -> Vec<Rect> {
-    let cell = name_cell(font, pixels_per_point);
     let start = pos2(left, center_y - cell.y / 2.0).round_to_pixels(pixels_per_point);
     (0..name.chars().count())
         .map(|index| {
@@ -176,8 +194,9 @@ pub(super) fn library_row(
         let room = (name_right - left).max(0.0);
         match (font, sheet) {
             (Some(font), Some(sheet)) => {
-                let boxes = name_boxes(font, name, left, rect.center().y, pixels_per_point);
-                let step = name_cell(font, pixels_per_point).x;
+                let cell = fitted_cell(font, pixels_per_point, name.chars().count(), room);
+                let boxes = name_boxes(cell, name, left, rect.center().y, pixels_per_point);
+                let step = cell.x;
                 let ellipsis = text_width(ui, ELLIPSIS, &body);
                 let (shown, was_cut) = letters_that_fit(boxes.len(), step, room, ellipsis);
                 cut = was_cut;
@@ -253,7 +272,7 @@ mod tests {
         for entry in builtin_fonts() {
             let font = &entry.font;
             for ppp in SCALES {
-                let boxes = name_boxes(font, entry.name, 10.3, 40.7, ppp);
+                let boxes = name_boxes(name_cell(font, ppp), entry.name, 10.3, 40.7, ppp);
                 let context = format!("{} at {ppp}", entry.name);
                 assert_eq!(boxes.len(), entry.name.chars().count(), "{context}");
                 let on_a_pixel = |points: f32| (points * ppp - (points * ppp).round()).abs() < 1e-3;
@@ -455,6 +474,35 @@ mod tests {
         // A name that fits has no tooltip.
         let harness = hovered_row("AA", Some(huge_font()), width);
         assert_eq!(harness.query_all_by_label("AA").count(), 1);
+    }
+
+    #[test]
+    fn a_name_too_wide_is_written_smaller_by_whole_pixels_before_it_is_cut() {
+        let font = &builtin_fonts()
+            .iter()
+            .find(|entry| entry.name == "Font8x8")
+            .unwrap()
+            .font;
+        for ppp in SCALES {
+            let full = name_cell(font, ppp);
+            assert_eq!(
+                fitted_cell(font, ppp, 3, 1000.0),
+                full,
+                "room enough at {ppp}"
+            );
+            let narrower = fitted_cell(font, ppp, 13, 13.0 * full.x - 1.0);
+            assert!(narrower.x < full.x, "{ppp}");
+            let scale = narrower.y * ppp / font.cell_h() as f32;
+            assert!(
+                (scale - scale.round()).abs() < 1e-3 && scale >= 1.0,
+                "{ppp}: {scale}"
+            );
+            let one = fitted_cell(font, ppp, 13, 1.0);
+            assert!(
+                (one.y * ppp - font.cell_h() as f32).abs() < 1e-3,
+                "never below a pixel"
+            );
+        }
     }
 
     #[test]

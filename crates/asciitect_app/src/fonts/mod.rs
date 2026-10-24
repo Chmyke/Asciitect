@@ -86,6 +86,8 @@ pub struct FontPanel {
     /// One sheet per built-in font: each name is written with its own font, and a sheet holds
     /// one font only.
     names: Vec<GlyphSheet>,
+    /// The sheet of the drawing's own font, which writes the name of its row.
+    own_sheet: GlyphSheet,
     /// The fonts of "Yours", read from the folder when the panel opens.
     kept: Vec<Kept>,
     /// The view and the cell of the drawing when the panel opened: Cancel puts the view back, and
@@ -253,11 +255,13 @@ impl FontPanel {
             self.settings(ui, &mut request);
             self.lacking_controls(ui, editor);
             // The hint of the settings shows where an error would, when there is none.
-            let hint = (self.message.is_none() && !self.busy() && self.settings_changed())
-                .then(|| RichText::new(FontsText::UpdatePreviewHint.to_string()).weak());
+            let hint = self.message.is_none() && !self.busy() && self.settings_changed();
             match &self.message {
-                Some(message) => widgets::message_lines(ui, MESSAGE_LINES, Some(message.as_str())),
-                None => widgets::message_lines(ui, MESSAGE_LINES, hint),
+                Some(message) => message_zone(ui, Some((message.as_str(), crate::theme::TEXT))),
+                None => {
+                    let hint_text = FontsText::UpdatePreviewHint.to_string();
+                    message_zone(ui, hint.then_some((hint_text.as_str(), crate::theme::DIM)));
+                }
             }
             let buttons = vec2(ui.available_width(), button_height(ui));
             widgets::fixed_row(ui, buttons, |ui| {
@@ -480,11 +484,15 @@ impl FontPanel {
         };
         part_title(ui, FontsText::ThisDrawing);
         let own = editor.session.drawing_font();
+        let name = FontsText::DocumentFont.show();
+        // Written with the drawing's own font, like every row; in the interface's letters when
+        // that font cannot write it whole (a font of a few drawing glyphs).
+        let writes_it = name.chars().all(|ch| own.by_char(ch).is_some());
         let response = library_row(
             ui,
-            &FontsText::DocumentFont.show(),
+            &name,
             Some(own),
-            None,
+            writes_it.then_some(&mut self.own_sheet),
             shown == Some(Row::Drawing),
             false,
         );
@@ -777,6 +785,35 @@ fn part_title(ui: &mut Ui, title: FontsText) {
 
 /// The lines kept for the message of the font panel, an error most of the time.
 const MESSAGE_LINES: usize = 2;
+
+/// The message of the panel in `color`, in a place of `MESSAGE_LINES` lines that it never
+/// outgrows: a longer message (a path, most of the time) ends with an ellipsis on its last line
+/// and is given whole in a tooltip, and a screen reader reads it whole.
+fn message_zone(ui: &mut Ui, message: Option<(&str, egui::Color32)>) {
+    let width = ui.available_width();
+    let height = MESSAGE_LINES as f32 * ui.text_style_height(&TextStyle::Body);
+    widgets::fixed_region(ui, vec2(width, height), |ui| {
+        let Some((text, color)) = message else {
+            return;
+        };
+        let mut job = egui::text::LayoutJob::single_section(
+            text.to_owned(),
+            egui::TextFormat::simple(TextStyle::Body.resolve(ui.style()), color),
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: width,
+            max_rows: MESSAGE_LINES,
+            break_anywhere: false,
+            overflow_character: Some('…'), // text-ok: a sign, spelled alike in every language
+        };
+        let galley = ui.painter().layout_job(job);
+        let elided = galley.elided;
+        let response = ui.add(egui::Label::new(galley));
+        if elided {
+            response.on_hover_text(text);
+        }
+    });
+}
 
 /// The height of a button of one line: its text and its padding, at least `interact_size.y`.
 fn button_height(ui: &Ui) -> f32 {
@@ -1959,5 +1996,59 @@ mod tests {
             "a font read from a file has no row yet"
         );
         assert_eq!(shown_cell(&harness), (12, 24));
+    }
+
+    #[test]
+    fn a_message_with_a_long_path_moves_none_of_the_buttons_at_880_by_560() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let data = tempfile::tempdir().unwrap();
+        let mut dir = data.path().to_owned();
+        for _ in 0..6 {
+            dir.push("a folder with a rather long name to make the path wrap"); // text-ok: a path
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Broken.asciifont"), "not a font").unwrap();
+        let mut harness = open_panel_on_folder(&dir, vec2(880.0, 560.0));
+        let buttons = |harness: &PanelHarness| {
+            ["Import…", "Apply", "Cancel"]
+                .map(|button| harness.get_by_role_and_label(Role::Button, button).rect())
+        };
+        let before = buttons(&harness);
+        harness.get_by_label("Broken").scroll_to_me();
+        harness.run();
+        click(&mut harness, "Broken");
+        let message = harness.state().0.message.clone().unwrap();
+        assert!(message.len() > 200, "{message}");
+        // Read whole, though it shows on two lines.
+        harness.get_by_label(&message);
+        for (now, was) in buttons(&harness).iter().zip(before) {
+            assert!(
+                (now.min - was.min).length() <= 0.5 && (now.max - was.max).length() <= 0.5,
+                "{was:?} moved to {now:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_document_font_row_is_written_with_the_drawings_own_font() {
+        use egui_kittest::kittest::Queryable;
+        let harness = open_panel(vec2(800.0, 900.0));
+        let mut harness = harness;
+        harness.run();
+        let row = harness.get_by_label("Document font").rect();
+        let letters = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) => {
+                    mesh.texture_id != egui::TextureId::default()
+                        && row.contains_rect(mesh.calc_bounds())
+                }
+                _ => false,
+            })
+            .count();
+        assert_eq!(letters, "Document font".chars().count());
     }
 }
