@@ -118,7 +118,7 @@ impl Library {
     pub fn replace(&self, name: &str, font: &Font) -> Result<(), String> {
         let path = self.file(&checked_name(name)?);
         if !path.is_file() {
-            return Err(format!("{}: not found", path.display())); // text-ok: a file error
+            return Err(FontsText::FontNotInLibrary.to_string());
         }
         asciitect_io::save_atomic(&path, &asciitect_io::write_font_file(font))
             .map_err(|e| e.to_string())
@@ -132,8 +132,9 @@ impl Library {
             return Ok(to);
         }
         let to_path = self.file(&to);
-        // On a case-insensitive disk `a` and `A` are one file, and renaming it is allowed.
-        if to_path.exists() && !from.eq_ignore_ascii_case(&to) {
+        // On a case-insensitive disk `a` and `A` are one file, and renaming it is allowed; on
+        // another, they are two fonts and the second must not be overwritten.
+        if to_path.exists() && !same_file(&self.file(&from), &to_path) {
             return Err(FontsText::ChooseDifferentName.to_string());
         }
         std::fs::rename(self.file(&from), &to_path).map_err(|e| e.to_string())?;
@@ -143,6 +144,12 @@ impl Library {
     pub fn delete(&self, name: &str) -> Result<(), String> {
         std::fs::remove_file(self.file(&checked_name(name)?)).map_err(|e| e.to_string())
     }
+}
+
+/// Whether both paths lead to one file, whatever the way each one is spelled.
+#[cfg(not(target_arch = "wasm32"))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -357,6 +364,40 @@ mod tests {
         assert_eq!(library.rename("A", "A").unwrap(), "A");
         assert_eq!(library.rename("A", " Z ").unwrap(), "Z");
         assert_eq!(files(&dir), ["B.asciifont", "Z.asciifont"]);
+    }
+
+    #[test]
+    fn two_paths_are_one_file_only_when_they_lead_to_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (
+            dir.path().join("a.asciifont"),
+            dir.path().join("b.asciifont"),
+        );
+        std::fs::write(&a, "1").unwrap();
+        std::fs::write(&b, "2").unwrap();
+        assert!(same_file(&a, &a));
+        assert!(same_file(&a, &dir.path().join(".").join("a.asciifont")));
+        assert!(!same_file(&a, &b));
+        assert!(!same_file(&a, &dir.path().join("missing.asciifont")));
+    }
+
+    #[test]
+    fn a_case_only_rename_works_where_the_disk_ignores_case_and_never_overwrites_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = library(&dir);
+        library.keep("a", &font(1, 1)).unwrap();
+        let insensitive = dir.path().join("A.asciifont").exists();
+        if insensitive {
+            assert_eq!(library.rename("a", "A").unwrap(), "A");
+            assert_eq!(files(&dir), ["A.asciifont"]);
+        } else {
+            library.keep("A", &font(2, 2)).unwrap();
+            assert_eq!(
+                library.rename("a", "A"),
+                Err(FontsText::ChooseDifferentName.to_string())
+            );
+            assert_eq!(files(&dir), ["A.asciifont", "a.asciifont"]);
+        }
     }
 
     #[test]

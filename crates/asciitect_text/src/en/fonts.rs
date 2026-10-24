@@ -68,6 +68,7 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
             "Use a short font name with letters, numbers, spaces, dashes or underscores.".into()
         }
         F::ChooseDifferentName => "Choose a different name for this font.".into(),
+        F::FontNotInLibrary => "This font is no longer in the library.".into(),
         F::NoGlyph => "No glyph".into(),
         F::NoGlyphHint => "No glyph: paint backgrounds only".into(),
         F::GlyphName { label } => format!("Glyph {label}").into(),

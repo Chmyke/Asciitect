@@ -70,6 +70,8 @@ pub enum FontsText {
     },
     BadFontName,
     ChooseDifferentName,
+    /// The font a person asked to rewrite is no longer in the folder.
+    FontNotInLibrary,
     // Glyph sheet.
     /// The name of the button that clears the brush glyph.
     NoGlyph,
