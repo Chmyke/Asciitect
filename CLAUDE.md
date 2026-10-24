@@ -111,6 +111,15 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    AZERTY (avec 5d) ; police d'interface couvrant chaque langue, chemins accentués, canevas
    gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
    aide F1 complète, journal des versions public (avec 5c).
+10. Décidé le 2026-10-22 (hors vérification Windows : à garder si la section part au point 5),
+   décisions de Mickaël (questions à choix) après la découverte d'Ascii-Motion (Cameron Foxly,
+   web, modèle After Effects : images clés, shaders, export en code ; ni GIF, ni police
+   importée, ni retouche de glyphes, ni bureau). Positionnement de la v1 : « l'Aseprite du
+   texte, où la police est la matière » (image par image, glyphes retouchés en direct, GIF
+   exact, bureau sans compte). Démo phare : retoucher un glyphe pendant qu'une animation
+   tourne. La conversion vidéo (8c) **reste dans la v1**. Communication : **ne pas nommer
+   Ascii-Motion** (ni post, ni site) ; ne jamais annoncer ce qui n'est pas livré (Mac, Linux
+   non publié, vidéo avant son lot).
 
 10. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5) :
    **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.

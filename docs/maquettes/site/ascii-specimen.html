@@ -1,0 +1,181 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Direction B : Le specimen</title>
+<style>
+:root{--paper:#f2ede2;--ink:#1d1b17;--mid:#7a7364;--rule:#cfc6b2;--blue:#2a5fc4;--red:#c9412d}
+*{box-sizing:border-box}
+body{margin:0;width:1440px;background:var(--paper);color:var(--ink);font:18px/30px Georgia,"Times New Roman",serif}
+canvas{image-rendering:pixelated;display:block}
+p{margin:0}
+.tag{background:#000;color:#f9c22b;font:600 13px Consolas,monospace;letter-spacing:1.5px;padding:14px 96px}
+.tag b{color:#fff}
+.frieze{height:32px;margin:0}
+.wrap{width:1248px;margin:0 auto}
+.nav{display:flex;align-items:center;height:96px;gap:40px}
+.nav .links{display:flex;gap:36px;margin-left:auto;font-style:italic;color:var(--mid)}
+.nav .links b{font-style:normal;color:var(--blue);font-family:Consolas,monospace;font-size:14px;margin-right:6px}
+.hero{padding-top:48px}
+.codes{display:flex;margin-top:12px;font:12px Consolas,monospace;letter-spacing:1px;color:var(--mid)}
+.lead{display:grid;grid-template-columns:1fr 464px;gap:64px;margin-top:56px;align-items:end}
+.lead p{font-size:20px;line-height:32px;margin-top:20px;max-width:600px}
+.right{text-align:right}
+.small{font-style:italic;color:var(--mid);font-size:15px;margin-top:12px}
+.proof{margin-top:72px;padding:48px 48px 32px;position:relative}
+.proof img{width:1152px;height:720px;display:block}
+.proof figcaption{font-style:italic;color:var(--mid);font-size:15px;margin-top:20px;display:flex;justify-content:space-between}
+.qual{height:48px;margin-top:32px}
+.sec{padding-top:144px}
+.toc{height:32px}
+.head{display:grid;grid-template-columns:1fr 340px;gap:64px;align-items:end;margin-top:40px}
+.head p{color:var(--mid);font-size:19px;line-height:31px}
+.pair{display:grid;grid-template-columns:1fr 160px 1fr;align-items:center;margin-top:64px}
+.pair figure{margin:0;text-align:center}
+.pair figure canvas{margin:0 auto}
+.pair figcaption{font-style:italic;color:var(--mid);font-size:15px;margin-top:16px}
+.mini{display:grid;grid-template-columns:1fr 1fr;gap:160px;margin-top:40px}
+.mini canvas{margin:0 auto}
+.plates{display:grid;grid-template-columns:repeat(3,1fr);gap:48px;margin-top:56px}
+.plates figure{margin:0}
+.plates .pl{padding:24px 0;display:grid;place-items:center}
+.plates figcaption{font-style:italic;color:var(--mid);font-size:15px;margin-top:4px}
+.plates figcaption b{font-style:normal;color:var(--ink);font-weight:normal;font-variant:small-caps;letter-spacing:1px;margin-right:8px}
+.flip{display:flex;justify-content:space-between;margin-top:56px}
+.flip div{text-align:center}
+.flip canvas{margin:0 auto}
+.flip span{display:block;font-style:italic;color:var(--mid);font-size:14px;margin-top:8px}
+.notes{display:grid;grid-template-columns:repeat(3,1fr);gap:48px;margin-top:48px}
+.notes p{font-size:16px;line-height:26px;color:var(--mid)}
+.notes p b{display:block;color:var(--ink);font-weight:normal;font-variant:small-caps;letter-spacing:1px}
+.set{margin-top:56px}
+.legend{display:grid;grid-template-columns:repeat(4,1fr);gap:24px 40px;margin-top:40px}
+.legend p{font-size:15px;line-height:24px;color:var(--mid)}
+.legend p b{color:var(--blue);font:15px Consolas,monospace;margin-right:8px}
+.legend p i{color:var(--ink);font-style:normal}
+.colophon{margin-top:144px;padding:72px 0 64px;text-align:center}
+.colophon canvas{margin:0 auto}
+.colophon .row{display:flex;justify-content:center;gap:32px;align-items:center;margin-top:40px}
+.foot{display:flex;justify-content:space-between;font-style:italic;color:var(--mid);font-size:14px;padding:32px 0}
+</style></head><body>
+<div class="tag"><b>DIRECTION B &middot; LE SPECIMEN</b> &middot; la page est le specimen de la police d'Asciitect, imprim&eacute; sur papier : clair, typographique, &agrave; l'oppos&eacute; du terminal</div>
+<div class="frieze" data-paint="frieze"></div>
+<div class="wrap">
+<header class="nav"><canvas data-draw="brand" data-s="3"></canvas>
+  <nav class="links"><span><b>01</b>Live glyphs</span><span><b>02</b>Gallery</span><span><b>03</b>Animation</span><span><b>04</b>Character set</span></nav>
+  <canvas data-draw="btnSmall" data-s="2"></canvas></header>
+
+<section class="hero">
+  <canvas data-draw="title" data-s="2"></canvas>
+  <div class="codes" data-codes="ASCIITECT"></div>
+  <div class="lead">
+    <div><span data-t="Draw with characters." data-s="3" data-fg="#1d1b17"></span><span data-t="Then redraw the characters." data-s="3" data-fg="#2a5fc4" style="margin-top:8px"></span>
+    <p>A free ASCII art and animation editor: layers, frames, a timeline, any color you want, and a font you can edit while you draw.</p></div>
+    <div class="right"><canvas data-draw="btnBig" data-s="2" style="margin-left:auto"></canvas><p class="small">or open it in your browser</p></div>
+  </div>
+  <figure class="proof" data-paint="proof"><img src="tournage-f30.png" width="1152" height="720" alt=""><figcaption><span>Fig. 1 &mdash; Pick a tool, choose a glyph, change the color, draw. The editor itself, recorded as it runs.</span><span>loops</span></figcaption></figure>
+  <div class="qual" data-paint="qual"></div>
+</section>
+
+<section class="sec">
+  <div class="toc" data-paint="toc" data-n="01" data-l="LIVE GLYPHS" data-p="p. 2"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Change one glyph." data-s="5" data-fg="#1d1b17"></span><span data-t="Every cell follows." data-s="5" data-fg="#7a7364" style="margin-top:8px"></span></h2>
+  <p>In most ASCII editors the font is a given. Here it is part of the drawing: open a character, flip a few pixels, and everything that uses it updates as you click.</p></div>
+  <div class="pair">
+    <figure><canvas data-draw="glyph" data-font="stock" data-s="3"></canvas><figcaption>The number sign, as it ships. U+0023.</figcaption></figure>
+    <canvas data-draw="proofArrow" data-s="2" style="margin:0 auto"></canvas>
+    <figure><canvas data-draw="glyph" data-font="brick" data-s="3"></canvas><figcaption>Seven pixels flipped. Now it is a brick.</figcaption></figure>
+  </div>
+  <div class="mini"><canvas data-art="dungeon" data-w="40" data-h="18" data-s="1"></canvas><canvas data-art="dungeon" data-w="40" data-h="18" data-s="1" data-font="brick"></canvas></div>
+</section>
+
+<section class="sec">
+  <div class="toc" data-paint="toc" data-n="02" data-l="GALLERY" data-p="p. 3"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Made in Asciitect." data-s="5" data-fg="#1d1b17"></span><span data-t="Frame by frame." data-s="5" data-fg="#7a7364" style="margin-top:8px"></span></h2><p>Every piece opens in the editor, with its layers, its palette and its font.</p></div>
+  <div class="plates">
+    <figure><div class="pl" data-paint="plate"><canvas data-art="camp" data-w="46" data-h="28" data-s="1"></canvas></div><figcaption><b>Plate I.</b> Campfire, eight frames.</figcaption></figure>
+    <figure><div class="pl" data-paint="plate"><canvas data-art="dungeon" data-w="46" data-h="28" data-s="1" data-font="brick"></canvas></div><figcaption><b>Plate II.</b> Crypt, with the brick glyph.</figcaption></figure>
+    <figure><div class="pl" data-paint="plate"><canvas data-art="skyline" data-w="46" data-h="28" data-s="1"></canvas></div><figcaption><b>Plate III.</b> Rooftops, twelve frames.</figcaption></figure>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="toc" data-paint="toc" data-n="03" data-l="ANIMATION" data-p="p. 4"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Layers and frames." data-s="5" data-fg="#1d1b17"></span><span data-t="Like a sprite editor." data-s="5" data-fg="#2a5fc4" style="margin-top:8px"></span></h2><p>Build a pose, duplicate it, nudge it. The preview plays the real pixels while you work.</p></div>
+  <div class="flip">
+    <div><canvas data-art="slime" data-f="0" data-s="2"></canvas><span>i &middot; 120 ms</span></div>
+    <div><canvas data-art="slime" data-f="1" data-s="2"></canvas><span>ii &middot; 120 ms</span></div>
+    <div><canvas data-art="slime" data-f="2" data-s="2"></canvas><span>iii &middot; 120 ms</span></div>
+    <div><canvas data-art="slime" data-f="3" data-s="2"></canvas><span>iv &middot; 120 ms</span></div>
+  </div>
+  <div class="notes"><p><b>Layers that stack by cell</b>The glyph on top replaces the one below. Hide, lock, reorder.</p><p><b>A duration per frame</b>Hold a pose longer without duplicating it.</p><p><b>Onion skin</b>See what changed from the neighboring frames while you draw.</p></div>
+</section>
+
+<section class="sec">
+  <div class="toc" data-paint="toc" data-n="04" data-l="CHARACTER SET" data-p="p. 5"></div>
+  <div class="head" style="grid-template-columns:1fr"><h2 style="margin:0"><span data-t="Ninety-five glyphs." data-s="5" data-fg="#1d1b17"></span><span data-t="Eight of them explain it all." data-s="5" data-fg="#7a7364" style="margin-top:8px"></span></h2><p></p></div>
+  <canvas class="set" data-draw="charset" data-s="4"></canvas>
+  <div class="legend">
+    <p><b>D</b><i>Draw.</i> Pencil, line, rectangle, fill, select, type.</p>
+    <p><b>#</b><i>Live glyphs.</i> Every cell using a glyph follows its edits.</p>
+    <p><b>F</b><i>Frames.</i> A duration per frame, loop, onion skin.</p>
+    <p><b>L</b><i>Layers.</i> Stacked by cell. Hide, lock, reorder.</p>
+    <p><b>%</b><i>Free color.</i> Any color, one palette per drawing.</p>
+    <p><b>T</b><i>Your fonts.</i> Built-in library, or import a TTF.</p>
+    <p><b>G</b><i>Lossless GIF.</i> Exact size before you save. PNG too.</p>
+    <p><b>{</b><i>Plain files.</i> One text file, font included.</p>
+  </div>
+</section>
+
+<section class="colophon" data-paint="colophon">
+  <span data-t="Free. No account." data-s="6" data-fg="#1d1b17" style="margin:0 auto"></span><span data-t="Start drawing." data-s="6" data-fg="#2a5fc4" style="margin:12px auto 0"></span>
+  <div class="row"><canvas data-draw="btnBig" data-s="2"></canvas></div>
+  <p class="small" style="margin-top:20px">Version 0.1.0 &middot; 6 MB &middot; Windows, or in your browser</p>
+  <p class="small" style="margin-top:28px;font-size:13px">Colophon. Every ornament on this page is set in Asciitect&rsquo;s own 8 &times; 8 font, the one the editor ships with.</p>
+</section>
+<footer class="foot"><span>Asciitect &middot; Privacy &middot; Feedback</span><span>mickaelmancini.com</span></footer>
+</div>
+<div class="frieze" data-paint="frieze" data-rev="1"></div>
+<script src="font.js"></script><script src="kit.js"></script><script src="ascii-kit.js"></script>
+<script>
+const INK = '#1d1b17', MID = '#7a7364', RULE = '#cfc6b2', BLUE = '#2a5fc4', RED = '#c9412d', PAPER = '#f2ede2';
+const BRICK = Object.assign({}, A.F, { 35: [0xFF, 0x88, 0x88, 0xFF, 0x22, 0x22, 0xFF, 0x00] });
+const ALL = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('');
+function button(label, w) { const g = A.grid(w, 3, null); g.box(0, 0, w, 3, { fg: PAPER, bg: INK, fill: ' ', tl: '.', tr: '.', bl: "'", br: "'" }); g.text(2, 1, label, PAPER, INK); g.right(w - 3, 1, '->', '#8fb4ff', INK); return g; }
+const P = {
+  frieze(g, w, h, el) { const s = el.dataset.rev ? ALL.split('').reverse().join('') : ALL; for (let x = 0; x < w; x++) g.put(x, 0, s[(x + 1) % 95], x % 8 ? RULE : MID); },
+  brand() { const g = A.grid(9, 1, null); g.text(0, 0, 'Asciitect', INK); return g; },
+  btnSmall() { return button('Download', 14); },
+  btnBig() { return button('Download for Windows', 28); },
+  title() {
+    const s = 'ASCIITECT', g = A.grid(72, 8, null);
+    g.big(0, 0, s, { ch: 'self', mono: true, gap: 0, fg: (px, py, i) => i === 5 ? '#8fb4ff' : '#8a826f', bg: (px, py, i) => i === 5 ? BLUE : INK });
+    return g;
+  },
+  proof(g, w, h) {
+    g.hline(0, 0, w, '.', MID); g.hline(0, h - 1, w, '.', MID);
+    [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].forEach(([x, y]) => g.put(x, y, '+', INK));
+    g.vline(0, 1, h - 2, ':', RULE); g.vline(w - 1, 1, h - 2, ':', RULE);
+    g.text(w - 22, 1, 'actual size: 1 cell', RED); g.text(w - 22, 2, '= 16 x 16 px  <--', RED);
+  },
+  qual(g, w) { const items = ['Windows', 'Runs in a browser', 'Plain text files', 'Free, no account']; let x = 0; items.forEach((t, i) => { g.text(x, 1, t, INK); x += t.length; if (i < items.length - 1) { g.text(x + 2, 1, '*', BLUE); x += 5; } }); },
+  toc(g, w, h, el) { const d = el.dataset; g.text(0, 0, d.n, BLUE); g.text(4, 0, d.l, INK); g.right(w - 1, 0, d.p, MID); g.hline(5 + d.l.length, 0, w - 7 - d.l.length - d.p.length, '.', MID); g.hline(0, 1, w, '_', RULE); },
+  glyph(d) {
+    const font = d.font === 'brick' ? BRICK : A.F, rows = font[35], stock = A.F[35], g = A.grid(19, 18, null);
+    for (let r = 0; r < 8; r++) for (let b = 0; b < 8; b++) {
+      const on = rows[r] & (128 >> b), was = stock[r] & (128 >> b), changed = d.font === 'brick' && !!on !== !!was;
+      g.put(1 + 2 * b, 1 + 2 * r, on ? '#' : '.', changed ? RED : on ? INK : RULE); g.put(2 + 2 * b, 1 + 2 * r, on ? '#' : ' ', changed ? RED : INK);
+      g.put(1 + 2 * b, 2 + 2 * r, on ? '#' : ' ', changed ? RED : INK); g.put(2 + 2 * b, 2 + 2 * r, on ? '#' : ' ', changed ? RED : INK);
+    }
+    g.box(0, 0, 18, 18, { fg: RULE, h: '.', v: ':', tl: '.', tr: '.', bl: ':', br: ':' });
+    return g;
+  },
+  proofArrow() { const g = A.grid(8, 3, null); g.text(0, 1, '------>', RED); g.text(1, 0, 'edit', RED); return g; },
+  plate(g, w, h) { g.hline(0, 0, w, '-', INK); g.hline(0, h - 1, w, '-', RULE); },
+  charset() {
+    const g = A.grid(38, 10, null), hot = 'D#FL%TG{';
+    for (let i = 0; i < 95; i++) { const c = ALL[i], x = (i % 19) * 2, y = Math.floor(i / 19) * 2; const h = hot.includes(c); g.put(x, y, c === ' ' ? '_' : c, h ? PAPER : c === ' ' ? RULE : INK, h ? BLUE : null); }
+    return g;
+  },
+  colophon(g, w, h) { for (let x = 0; x < w; x++) { g.put(x, 0, '=-'[x % 2], INK); g.put(x, h - 1, '=-'[x % 2], INK); } },
+  free() { const g = A.grid(A.bigWidth('No account.'), 18, null); g.big(0, 0, 'Free.', { ch: 'self', fg: INK }); g.big(0, 10, 'No account.', { ch: 'self', fg: BLUE }); return g; },
+};
+document.querySelectorAll('[data-codes]').forEach(e => { e.innerHTML = e.dataset.codes.split('').map(c => '<span style="width:128px">U+00' + c.charCodeAt(0).toString(16).toUpperCase() + '</span>').join(''); });
+window.addEventListener('load', () => { K.init(); A.init(P); });
+</script></body></html>

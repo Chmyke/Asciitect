@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Direction C : Les bandeaux</title>
+<style>
+:root{--bg:#2e222f;--deep:#1f1620;--text:#f6ece4;--mid:#c2a8b4;--yel:#f9c22b;--pink:#ed8099;--teal:#30e1b9;--sky:#8fd3ff}
+*{box-sizing:border-box}
+body{margin:0;width:1440px;background:var(--bg);color:var(--text);font:17px/28px "Segoe UI",system-ui,sans-serif}
+canvas{image-rendering:pixelated;display:block}
+p{margin:0}
+.tag{background:#000;color:#f9c22b;font:600 13px Consolas,monospace;letter-spacing:1.5px;padding:14px 96px}
+.tag b{color:#fff}
+.wrap{width:1248px;margin:0 auto}
+.nav{display:flex;align-items:center;height:96px;gap:40px}
+.nav .links{display:flex;gap:16px;margin-left:auto}
+.hero{padding:40px 0 0;text-align:center}
+.hero canvas{margin:0 auto}
+.hero p{color:var(--mid);max-width:640px;margin:24px auto 0;font-size:18px;line-height:30px}
+.ctas{display:flex;justify-content:center;gap:32px;align-items:center;margin-top:40px}
+.win{margin-top:72px;padding:48px 32px 48px 32px;height:832px;text-align:left}
+.win img{width:1152px;height:720px;display:block;margin:0 0 0 16px}
+.chips{height:64px;margin-top:24px}
+.band{display:block;margin-top:120px}
+.sec{padding-top:80px}
+.label{height:48px}
+.head{display:grid;grid-template-columns:1fr 400px;gap:64px;align-items:end;margin-top:32px}
+.head p{color:var(--mid)}
+.cmp{display:grid;grid-template-columns:1fr 128px 1fr;align-items:center;margin-top:56px}
+.cmp figure{margin:0}
+.cmp .fr{padding:32px;display:grid;place-items:center}
+.cmp figcaption{color:var(--mid);font-size:15px;margin-top:12px}
+.cmp figcaption b{color:var(--text)}
+.gal{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:56px}
+.gal .fr{padding:48px 16px 32px;display:grid;place-items:center}
+.anim{margin-top:56px;padding:48px 48px 32px}
+.frames{display:flex;justify-content:space-between}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:32px;margin-top:56px}
+.tile{padding:32px 32px 32px;height:288px}
+.tile h3{margin:176px 0 4px;font-size:19px}
+.tile p{color:var(--mid);font-size:14px;line-height:22px}
+.dl{position:relative;margin-top:120px}
+.dl .over{position:absolute;left:0;right:0;top:112px;text-align:center}
+.dl .over canvas{margin:0 auto}
+.foot{display:flex;justify-content:space-between;color:var(--mid);font-size:14px;padding:24px 96px 40px;background:#1f1620}
+</style></head><body>
+<div class="tag"><b>DIRECTION C &middot; LES BANDEAUX</b> &middot; de l'ANSI en couleurs : chaque s&eacute;paration est un paysage en cases color&eacute;es, comme un dessin fait dans Asciitect</div>
+<canvas data-draw="sky" data-s="2"></canvas>
+<div class="wrap">
+<header class="nav"><canvas data-draw="brand" data-s="2"></canvas>
+  <nav class="links"><canvas data-draw="link" data-l="01 GLYPHS" data-c="#f9c22b" data-s="2"></canvas><canvas data-draw="link" data-l="02 GALLERY" data-c="#ed8099" data-s="2"></canvas><canvas data-draw="link" data-l="03 FRAMES" data-c="#30e1b9" data-s="2"></canvas></nav>
+  <canvas data-draw="btn" data-l="Download" data-s="2"></canvas></header>
+
+<section class="hero">
+  <canvas data-draw="title" data-s="2"></canvas>
+  <span data-t="Draw with characters.~~Then redraw the characters." data-s="3" data-fg="#f6ece4" style="margin:40px auto 0"></span>
+  <p>A free ASCII art and animation editor: layers, frames, a timeline, any color you want, and a font you can edit while you draw.</p>
+  <div class="ctas"><canvas data-draw="btn" data-l="Download for Windows" data-s="2"></canvas><canvas data-draw="btn2" data-l="Open in your browser" data-s="2"></canvas></div>
+  <div class="win" data-paint="win"><img src="tournage-f30.png" width="1152" height="720" alt=""></div>
+  <div class="chips" data-paint="chips"></div>
+</section>
+</div>
+
+<canvas class="band" data-draw="bricks" data-s="2"></canvas>
+<div class="wrap">
+<section class="sec">
+  <div class="label" data-paint="label" data-l=" 01  LIVE GLYPHS " data-c="#f9c22b"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Change one glyph." data-s="4" data-fg="#f6ece4"></span><span data-t="Every cell follows." data-s="4" data-fg="#f9c22b" style="margin-top:8px"></span></h2><p>In most ASCII editors the font is a given. Here it is part of the drawing: open a character, flip a few pixels, and everything that uses it updates as you click.</p></div>
+  <div class="cmp">
+    <figure><div class="fr" data-paint="frame" data-c="#625565" data-l=" BEFORE "><canvas data-art="dungeon" data-w="34" data-h="17" data-s="2"></canvas></div><figcaption><b>Before.</b> The walls use the stock number sign.</figcaption></figure>
+    <canvas data-draw="ramp" data-s="2" style="margin:0 auto"></canvas>
+    <figure><div class="fr" data-paint="frame" data-c="#f9c22b" data-l=" AFTER "><canvas data-art="dungeon" data-w="34" data-h="17" data-s="2" data-font="brick"></canvas></div><figcaption><b>After.</b> One glyph reshaped into bricks. No cell redrawn by hand.</figcaption></figure>
+  </div>
+</section>
+</div>
+
+<canvas class="band" data-art="skyline" data-w="90" data-h="14" data-s="2"></canvas>
+<div class="wrap">
+<section class="sec">
+  <div class="label" data-paint="label" data-l=" 02  GALLERY " data-c="#ed8099"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Made in Asciitect." data-s="4" data-fg="#f6ece4"></span><span data-t="Frame by frame." data-s="4" data-fg="#ed8099" style="margin-top:8px"></span></h2><p>Every piece opens in the editor, with its layers, its palette and its font.</p></div>
+  <div class="gal">
+    <div class="fr" data-paint="frame" data-c="#e6904e" data-l=" CAMPFIRE  8 FR "><canvas data-art="camp" data-w="46" data-h="28" data-s="1"></canvas></div>
+    <div class="fr" data-paint="frame" data-c="#ed8099" data-l=" CRYPT  > PLAYING "><canvas data-art="dungeon" data-w="46" data-h="28" data-s="1" data-font="brick"></canvas></div>
+    <div class="fr" data-paint="frame" data-c="#4d9be6" data-l=" ROOFTOPS  12 FR "><canvas data-art="skyline" data-w="46" data-h="28" data-s="1"></canvas></div>
+  </div>
+</section>
+</div>
+
+<canvas class="band" data-draw="waves" data-s="2"></canvas>
+<div class="wrap">
+<section class="sec">
+  <div class="label" data-paint="label" data-l=" 03  LAYERS AND FRAMES " data-c="#30e1b9"></div>
+  <div class="head"><h2 style="margin:0"><span data-t="Layers and frames." data-s="4" data-fg="#f6ece4"></span><span data-t="Like a sprite editor." data-s="4" data-fg="#30e1b9" style="margin-top:8px"></span></h2><p>Build a pose, duplicate it, nudge it. The preview plays the real pixels while you work.</p></div>
+  <div class="anim" data-paint="frame" data-c="#30e1b9" data-l=" PLAYBACK  4 FRAMES  120 MS  LOOP ">
+    <div class="frames"><canvas data-art="slime" data-f="0" data-s="2"></canvas><canvas data-art="slime" data-f="1" data-s="2"></canvas><canvas data-art="slime" data-f="2" data-s="2"></canvas><canvas data-art="slime" data-f="3" data-s="2"></canvas></div>
+    <canvas data-draw="strip" data-s="2" style="margin-top:24px"></canvas>
+  </div>
+  <div class="tiles">
+    <div class="tile" data-paint="tile" data-g="D" data-c="#f9c22b"><h3>Draw</h3><p>Pencil, line, rectangle, fill, select, type.</p></div>
+    <div class="tile" data-paint="tile" data-g="#" data-c="#ed8099"><h3>Live glyphs</h3><p>Edit a character and every cell using it updates.</p></div>
+    <div class="tile" data-paint="tile" data-g="%" data-c="#30e1b9"><h3>Free color</h3><p>Any color, one palette per drawing.</p></div>
+    <div class="tile" data-paint="tile" data-g="G" data-c="#8fd3ff"><h3>Lossless GIF</h3><p>Exact file size before you save. PNG too.</p></div>
+  </div>
+</section>
+</div>
+
+<div class="dl"><canvas data-art="camp" data-w="90" data-h="30" data-s="2"></canvas>
+  <div class="over"><canvas data-draw="free" data-s="3"></canvas><span data-t="No account. Start drawing." data-s="3" data-fg="#fbff86" data-bg="#2e222f" data-px="1" style="margin:16px auto 0"></span><div class="ctas"><canvas data-draw="btn" data-l="Download for Windows" data-s="2"></canvas></div></div></div>
+<footer class="foot"><span>ASCIITECT 0.1.0 &middot; 6 MB &middot; Privacy &middot; Feedback</span><span>mickaelmancini.com</span></footer>
+<script src="font.js"></script><script src="kit.js"></script><script src="ascii-kit.js"></script>
+<script>
+const BG = '#2e222f', DEEP = '#1f1620', TX = '#f6ece4', MID = '#c2a8b4', SH = '#160f17';
+const SUN = ['#fbff86', '#f9c22b', '#fbb954', '#f79617', '#fb6b1d', '#e83b3b', '#c32454', '#831c5d'];
+function rng(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+function shadowed(w, h, fill, fg, label) { const g = A.grid(w + 1, h + 1, null); g.fill(1, 1, w, h, ':', '#45293f', SH); g.fill(0, 0, w, h, ' ', fg, fill); if (label) g.text(Math.floor((w - label.length) / 2), Math.floor(h / 2), label, fg, fill); return g; }
+const P = {
+  sky() { const w = 90, h = 6, g = A.grid(w, h, null), r = rng(3), rows = ['#1f1620', '#2e222f', '#323353', '#45293f', '#6b3e75', '#2e222f'];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { g.put(x, y, ' ', null, rows[y]); if (r() < .08) g.put(x, y, '.+*'[r() * 3 | 0], r() < .5 ? '#fdcbb0' : '#8fd3ff'); if (y === 4 && (x + y) % 2) g.put(x, y, '-', '#905ea9'); }
+    return g; },
+  brand() { const g = A.grid(13, 2, null); g.fill(0, 0, 2, 2, ' ', null, '#f9c22b'); g.put(0, 0, 'A', BG, '#f9c22b'); g.put(1, 1, ' ', null, '#fb6b1d'); g.put(0, 1, ' ', null, '#fb6b1d'); g.text(3, 0, 'ASCIITECT', TX); g.text(3, 1, 'v0.1', MID); return g; },
+  link(d) { const g = A.grid(d.l.length + 2, 1, null); g.put(0, 0, ' ', null, d.c); g.text(2, 0, d.l, TX); return g; },
+  btn(d) { const l = ' ' + d.l + '  -> '; return shadowed(l.length, 3, '#f9c22b', BG, l); },
+  btn2(d) { const l = ' ' + d.l + ' '; const g = shadowed(l.length, 3, '#45293f', TX, l); return g; },
+  title() {
+    const s = 'ASCIITECT', w = A.bigWidth(s) + 2, g = A.grid(w, 10, null);
+    g.big(0, 0, s, { ch: (px, py, i, e) => py === 0 ? '=' : (e ? ' ' : (px + py) % 3 ? ' ' : '.'), fg: (px, py) => py === 0 ? '#fbff86' : SUN[Math.max(0, py - 1)], bg: (px, py) => SUN[py], shadow: { dx: 1, dy: 1, ch: '/', fg: '#45293f', bg: SH } });
+    return g;
+  },
+  win(g, w, h) {
+    const x = 0, y = 0, ww = w - 1, hh = h - 1;
+    g.fill(x + 1, y + 1, ww, hh, ':', '#45293f', SH);
+    g.fill(x, y, ww, hh, ' ', null, DEEP);
+    g.fill(x, y, ww, 2, ' ', null, '#4d65b4'); g.text(x + 2, y + 0, ' campfire.asciitect ', TX, '#323353'); g.right(x + ww - 2, y, '[_] [x]', TX, '#4d65b4');
+    for (let i = 24; i < ww - 10; i++) g.put(x + i, y, '=', '#8fd3ff', '#4d65b4');
+    g.fill(x, y + hh - 2, ww, 2, ' ', null, '#323353'); g.text(x + 2, y + hh - 2, 'PICK A TOOL  >  CHOOSE A GLYPH  >  CHANGE THE COLOR  >  DRAW', '#fbff86', '#323353'); g.right(x + ww - 3, y + hh - 2, '> GIF LOOPS', '#30e1b9', '#323353');
+  },
+  chips(g, w) { const items = [['WINDOWS', '#4d9be6'], ['IN YOUR BROWSER', '#30e1b9'], ['PLAIN TEXT FILES', '#ed8099'], ['FREE  NO ACCOUNT', '#f9c22b']]; const cw = Math.floor(w / 4); items.forEach(([t, c], i) => { const x = i * cw; g.fill(x, 1, 2, 2, ' ', null, c); g.text(x + 3, 1, t, TX); g.text(x + 3, 2, '.'.repeat(t.length), c); }); },
+  bricks() { const w = 90, h = 8, g = A.grid(w, h, null);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const off = (y % 2) * 3, edge = (x + off) % 6 === 0; const c = y < 2 ? '#3e3546' : ['#9e4539', '#7a3045', '#9e4539', '#cd683d', '#9e4539', '#7a3045'][y % 6]; g.put(x, y, edge ? '|' : '_', '#45293f', c); }
+    for (let x = 0; x < w; x++) { g.put(x, 0, '"', '#239063', '#1f1620'); g.put(x, 1, x % 3 ? 'A' : '^', '#1ebc73', '#165a4c'); }
+    return g; },
+  waves() { const w = 90, h = 10, g = A.grid(w, h, null), rows = ['#2e222f', '#323353', '#0b5e65', '#0b8a8f', '#0eaf9b', '#0b8a8f', '#0b5e65', '#323353', '#2e222f', '#2e222f'];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { g.put(x, y, ' ', null, rows[y]); const crest = Math.round(4 + 2 * Math.sin(x * .25) + Math.sin(x * .61)); if (y === crest) g.put(x, y, '~', '#8ff8e2'); else if (y > crest && (x * 7 + y * 3) % 11 === 0) g.put(x, y, '-', '#30e1b9'); }
+    return g; },
+  label(g, w, h, el) { const l = el.dataset.l, c = el.dataset.c; g.fill(1, 1, l.length, 2, ':', '#45293f', SH); g.fill(0, 0, l.length, 2, ' ', null, c); g.text(0, 0, l, BG, c); g.hline(l.length + 2, 0, w - l.length - 2, '-', '#625565'); },
+  frame(g, w, h, el) { const c = el.dataset.c; g.fill(1, 1, w - 1, h - 1, ':', '#45293f', SH); g.fill(0, 0, w - 1, h - 1, ' ', null, DEEP); g.fill(0, 0, w - 1, 1, ' ', null, c); if (el.dataset.l) g.text(1, 0, el.dataset.l, c === '#625565' ? TX : BG, c); },
+  ramp() { const g = A.grid(8, 3, null), r = ' .:-=+*#'; for (let i = 0; i < 8; i++) g.put(i, 1, r[i], SUN[7 - i], null); g.put(7, 1, '>', '#f9c22b'); return g; },
+  strip() { const w = 72, g = A.grid(w, 3, null); for (let x = 0; x < w; x++) { const f = Math.floor(x / 18), on = f === 2; g.put(x, 1, x % 18 === 0 ? '|' : ' ', TX, on ? '#30e1b9' : '#45293f'); } for (let f = 0; f < 4; f++) g.text(f * 18 + 2, 1, 'FRAME ' + (f + 1), f === 2 ? BG : MID, f === 2 ? '#30e1b9' : '#45293f'); return g; },
+  tile(g, w, h, el) { const c = el.dataset.c; g.fill(1, 1, w - 1, h - 1, ':', '#45293f', SH); g.fill(0, 0, w - 1, h - 1, ' ', null, DEEP); g.fill(0, 0, w - 1, 1, ' ', null, c);
+    g.big(2, 2, el.dataset.g, { ch: (px, py, i, e) => e ? ' ' : '.', bg: (px, py) => py < 4 ? c : '#45293f', fg: c, shadow: { dx: 1, dy: 1, ch: ' ', bg: SH } }); },
+  free() { const g = A.grid(A.bigWidth('FREE.') + 2, 10, null); g.big(0, 0, 'FREE.', { ch: (px, py) => py === 0 ? '=' : ' ', fg: '#fbff86', bg: (px, py) => SUN[py], shadow: { dx: 1, dy: 1, ch: '/', fg: '#45293f', bg: SH } }); return g; },
+};
+window.addEventListener('load', () => { K.init(); A.init(P); });
+</script></body></html>
