@@ -149,16 +149,24 @@ pub struct FontPanel {
     /// Lives in a page: font files come through the browser, and there is no library of fonts
     /// kept on the computer.
     browser: bool,
+    /// Where the panel lies, frame included: the right column of the window, from under the top
+    /// bar to over the status bar. Whoever lays out the window sets it in every frame.
+    place: Place,
 }
 
-/// The width of what the panel holds, and its margin and border, in points. The content already
-/// fits the right column of the window, which the panel is to cover; it lies on the left edge of
-/// the window for now, so its right edge is known before it is first drawn.
-pub(crate) const PANEL_WIDTH: f32 =
-    crate::layout::GLYPHS_WIDTH - 2.0 * (PANEL_MARGIN + PANEL_BORDER);
+/// A place on the screen, empty until it is set.
+#[derive(Clone, Copy)]
+struct Place(Rect);
+
+impl Default for Place {
+    fn default() -> Self {
+        Self(Rect::ZERO)
+    }
+}
+
+/// The margin and the border of the panel, in points; what it holds takes the rest of its place.
 pub(crate) const PANEL_MARGIN: f32 = 8.0;
 pub(crate) const PANEL_BORDER: f32 = 1.0;
-pub(crate) const PANEL_RIGHT: f32 = PANEL_WIDTH + 2.0 * (PANEL_MARGIN + PANEL_BORDER);
 
 /// Between the parts of the panel, in points: tighter than elsewhere, so that the list keeps as
 /// many rows as it can in the smallest window.
@@ -180,14 +188,14 @@ const SETTINGS_ROWS: usize = 4;
 const MIN_LIST_HEIGHT: f32 = 120.0;
 
 impl FontPanel {
-    /// Opens the panel on the drawing's own font; every font previewed from now on is tried on
-    /// the drawing until the panel closes.
+    /// Opens the panel on the drawing's own font, at its place; every font previewed from now on
+    /// is tried on the drawing until the panel closes.
     pub fn open(&mut self, editor: &mut Editor) {
         editor.session.begin_font_trial();
         let font = editor.session.drawing_font().clone();
-        // The whole drawing is shown beside the panel.
+        // The whole drawing is shown left of the panel.
         self.opened_on = Some((editor.view, cell_of(&font)));
-        editor.overlay_right = Some(PANEL_RIGHT);
+        editor.overlay_left = Some(self.place.0.left());
         editor.fit_pending = true;
         self.is_open = true;
         self.on_drawing = Some(font.clone());
@@ -199,6 +207,16 @@ impl FontPanel {
         self.give_up();
         self.tweakable = None;
         self.read_kept();
+    }
+
+    /// Lays the panel at `place`, frame included, from this frame on.
+    pub fn set_place(&mut self, place: Rect) {
+        self.place = Place(place);
+    }
+
+    /// Where the panel lies, frame included.
+    pub fn place(&self) -> Rect {
+        self.place.0
     }
 
     /// Makes the panel that of a page: font files come through the browser, and the fonts kept
@@ -270,9 +288,11 @@ impl FontPanel {
         let mut request = None;
         let mut close = false;
         let mut applied = false;
-        // On the left edge, over the tools, without darkening the drawing beside it. It still
+        // At its place, over the right column, without darkening the drawing left of it. It still
         // holds the keys and the pointer: nothing is drawn while a font is tried.
         let id = egui::Id::new("fonts");
+        let place = self.place.0;
+        let inner = place.size() - Vec2::splat(2.0 * (PANEL_MARGIN + PANEL_BORDER));
         let style = ctx.global_style();
         let visuals = &style.visuals;
         let frame = egui::Frame::new()
@@ -284,18 +304,20 @@ impl FontPanel {
             .shadow(visuals.popup_shadow)
             .inner_margin(PANEL_MARGIN);
         let modal = egui::Modal::new(id)
-            .area(egui::Modal::default_area(id).anchor(Align2::LEFT_TOP, Vec2::ZERO))
+            .area(
+                egui::Modal::default_area(id)
+                    .anchor(Align2::LEFT_TOP, place.min - ctx.content_rect().min),
+            )
             .backdrop_color(egui::Color32::TRANSPARENT)
             .frame(frame);
         let response = modal.show(ctx, |ui| {
-            ui.set_width(PANEL_WIDTH);
+            ui.set_width(inner.x);
             ui.spacing_mut().item_spacing.y = PANEL_SPACING;
-            // The panel is as tall as the window from the first frame, whatever it holds: each
-            // part below the list has a height of its own, and the list takes the rest, so
-            // nothing moves when a part changes.
-            let height = ctx.content_rect().height() - 2.0 * (PANEL_MARGIN + PANEL_BORDER);
-            ui.set_min_height(height);
-            let bottom = ui.cursor().top() + height;
+            // The panel fills its place from the first frame, whatever it holds: each part below
+            // the list has a height of its own, and the list takes the rest, so nothing moves
+            // when a part changes.
+            ui.set_min_height(inner.y);
+            let bottom = ui.cursor().top() + inner.y;
             ui.heading(FontsText::Fonts.to_string());
             // Whole points: what follows the list starts on a whole pixel, where egui puts its
             // widgets, so that none of them outgrows the place it is given.
@@ -361,7 +383,7 @@ impl FontPanel {
                 }
             });
         });
-        editor.overlay_right = Some(response.response.rect.right());
+        editor.overlay_left = Some(response.response.rect.left());
         // A click beside the panel closes nothing: the drawing shown there invites one.
         let escape = response.is_top_modal
             && !response.any_popup_open
@@ -378,7 +400,7 @@ impl FontPanel {
             if !applied {
                 editor.session.cancel_font_trial();
             }
-            editor.overlay_right = None;
+            editor.overlay_left = None;
             match self.opened_on.take() {
                 Some((view, cell)) if cell == cell_of(&editor.session.doc().font) => {
                     editor.view = view;
@@ -1110,7 +1132,8 @@ fn tallest(ui: &Ui, texts: &[String], width: f32) -> f32 {
         .fold(0.0, f32::max)
 }
 
-/// The height kept for what the font shown lacks: its longest text, wrapped in the panel.
+/// The height kept for what the font shown lacks: its longest text, wrapped in the panel, whose
+/// width `ui` has.
 fn lacking_text_height(ui: &Ui) -> f32 {
     tallest(
         ui,
@@ -1122,14 +1145,14 @@ fn lacking_text_height(ui: &Ui) -> f32 {
             }
             .to_string(),
         ],
-        PANEL_WIDTH,
+        ui.available_width(),
     )
 }
 
 /// The height kept for the choice to replace what lacks: its text wrapped beside its box.
 fn replace_height(ui: &Ui) -> f32 {
     let spacing = ui.spacing();
-    let beside = PANEL_WIDTH - spacing.icon_width - spacing.icon_spacing;
+    let beside = ui.available_width() - spacing.icon_width - spacing.icon_spacing;
     tallest(ui, &[FontsText::ReplaceLacking.to_string()], beside).max(spacing.interact_size.y)
 }
 
@@ -1386,6 +1409,8 @@ mod tests {
         let mut editor = Editor::blank(16, 8).unwrap();
         let mut panel = FontPanel::default();
         panel.set_pilot(Pilot::InFrame { budget: 1 });
+        // The size of a context that was given none.
+        panel.set_place(right_column(vec2(10_000.0, 10_000.0)));
         panel.open(&mut editor);
         panel.import("Abel.ttf", abel());
         for _ in 0..4 {
@@ -1450,6 +1475,7 @@ mod tests {
         let mut panel = FontPanel::default();
         panel.set_library(data.path().to_owned());
         panel.set_browser(browser);
+        panel.set_place(right_column(vec2(800.0, 900.0)));
         panel.open(&mut editor);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(800.0, 900.0))
@@ -1642,11 +1668,21 @@ mod tests {
             .font
     }
 
+    /// The right column of a window of `size`, where the window lays the panel; the tests show the
+    /// panel alone, with no bars.
+    fn right_column(size: egui::Vec2) -> Rect {
+        Rect::from_min_max(
+            egui::pos2(size.x - crate::layout::GLYPHS_WIDTH, 0.0),
+            size.to_pos2(),
+        )
+    }
+
     /// The open panel in a window of `size`, as the application dresses it. What a person keeps
     /// on this computer is left out: the tests do not depend on the machine they run on.
     fn open_panel(size: egui::Vec2) -> egui_kittest::Harness<'static, (FontPanel, Editor)> {
         let mut editor = Editor::blank(8, 4).unwrap();
         let mut panel = FontPanel::default();
+        panel.set_place(right_column(size));
         panel.open(&mut editor);
         panel.kept.clear();
         let harness = egui_kittest::Harness::builder()
@@ -1666,6 +1702,7 @@ mod tests {
         let mut editor = Editor::blank(8, 4).unwrap();
         let mut panel = FontPanel::default();
         panel.set_library(dir.to_owned());
+        panel.set_place(right_column(size));
         panel.open(&mut editor);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(size)
@@ -1972,6 +2009,7 @@ mod tests {
         editor.session.pointer_down(0, 0);
         editor.session.pointer_up(0, 0);
         let mut panel = FontPanel::default();
+        panel.set_place(right_column(vec2(1240.0, 820.0)));
         panel.open(&mut editor);
         panel.kept.clear();
         let mut harness = egui_kittest::Harness::builder()
@@ -2141,6 +2179,7 @@ mod tests {
         editor.view = view;
         editor.fit_pending = false;
         let mut panel = FontPanel::default();
+        panel.set_place(right_column(vec2(1240.0, 820.0)));
         panel.open(&mut editor);
         panel.kept.clear();
         let mut harness = egui_kittest::Harness::builder()
@@ -2162,19 +2201,20 @@ mod tests {
     };
 
     #[test]
-    fn opening_fits_the_drawing_beside_the_panel_and_cancel_puts_the_view_back() {
+    fn opening_fits_the_drawing_left_of_the_panel_and_cancel_puts_the_view_back() {
         let mut harness = open_panel_on_a_view(MOVED);
         assert!(
             harness.state().1.fit_pending,
-            "the whole drawing is shown beside the panel"
+            "the whole drawing is shown left of the panel"
         );
-        assert!(harness.state().1.overlay_right.is_some());
+        assert!(harness.state().1.overlay_left.is_some());
+        assert_eq!(harness.state().1.overlay_right, None);
         click(&mut harness, "Spleen 12×24");
         click(&mut harness, "Cancel");
         let editor = &harness.state().1;
         assert_eq!(editor.view, MOVED);
         assert!(!editor.fit_pending);
-        assert_eq!(editor.overlay_right, None);
+        assert_eq!(editor.overlay_left, None);
     }
 
     #[test]
@@ -2185,7 +2225,7 @@ mod tests {
         let editor = &harness.state().1;
         assert_eq!(editor.view, MOVED, "8 × 8 to 8 × 8");
         assert!(!editor.fit_pending);
-        assert_eq!(editor.overlay_right, None);
+        assert_eq!(editor.overlay_left, None);
         let mut harness = open_panel_on_a_view(MOVED);
         click(&mut harness, "VGA 8×16");
         click(&mut harness, "Apply");
@@ -2194,18 +2234,19 @@ mod tests {
             editor.fit_pending,
             "8 × 8 to 8 × 16: fitted to the whole canvas"
         );
-        assert_eq!(editor.overlay_right, None);
+        assert_eq!(editor.overlay_left, None);
     }
 
     #[test]
     fn the_panel_covers_the_canvas_exactly_as_far_as_it_said_when_it_opened() {
         let mut editor = Editor::blank(8, 4).unwrap();
-        FontPanel::default().open(&mut editor);
-        let announced = editor.overlay_right.unwrap();
-        let harness = open_panel(vec2(1240.0, 820.0));
-        let mut harness = harness;
+        let mut panel = FontPanel::default();
+        panel.set_place(right_column(vec2(1240.0, 820.0)));
+        panel.open(&mut editor);
+        let announced = editor.overlay_left.unwrap();
+        let mut harness = open_panel(vec2(1240.0, 820.0));
         harness.run();
-        let drawn = harness.state().1.overlay_right.unwrap();
+        let drawn = harness.state().1.overlay_left.unwrap();
         assert!(
             (drawn - announced).abs() < 0.5,
             "{announced} announced, {drawn} drawn"
@@ -2217,7 +2258,7 @@ mod tests {
         let mut harness = open_panel(vec2(1240.0, 820.0));
         harness.run();
         click(&mut harness, "Spleen 12×24");
-        let beside = egui::pos2(1000.0, 400.0);
+        let beside = egui::pos2(400.0, 400.0);
         harness.event(egui::Event::PointerMoved(beside));
         harness.event(egui::Event::PointerButton {
             pos: beside,
@@ -2335,6 +2376,7 @@ mod tests {
         let mut panel = FontPanel::default();
         panel.set_library(dir.to_owned());
         panel.set_pilot(Pilot::InFrame { budget: u64::MAX });
+        panel.set_place(right_column(vec2(1240.0, 820.0)));
         panel.open(&mut editor);
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(1240.0, 820.0))

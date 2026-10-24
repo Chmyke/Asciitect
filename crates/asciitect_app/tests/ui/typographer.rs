@@ -356,33 +356,78 @@ fn a_built_in_font_chosen_in_the_list_gives_the_drawing_its_cells() {
     assert_eq!((font.cell_w(), font.cell_h()), (12, 24));
 }
 
-/// The panel lies over the left of the window: the whole drawing is shown beside it, and stays
-/// beside it as the fonts tried change the size of its cells.
+/// The panel lies over the right column: the whole drawing is shown left of it, inside the canvas,
+/// and stays there as the fonts tried change the size of its cells.
 #[test]
-fn the_whole_drawing_is_shown_beside_the_font_panel() {
-    let mut window = window();
+fn the_whole_drawing_is_shown_left_of_the_font_panel() {
+    let mut window = window_at(vec2(880.0, 560.0));
     window.get_by_label("Fonts…").click();
     window.run();
     let (cols, rows) = {
         let doc = window.state().editor.session.doc();
         (doc.cols() as i32, doc.rows() as i32)
     };
+    let place = window.state().panels.fonts.place();
+    assert_eq!(window.state().editor.overlay_left, Some(place.left()));
+    assert_eq!(window.state().editor.overlay_right, None);
     for font in ["Font8x8", "Spleen 12×24", "Fixed 5×8"] {
         window.get_by_role_and_label(Role::Button, font).click();
         window.run();
-        let edge = window.state().editor.overlay_right.unwrap();
         let canvas = window.get_by_label("Canvas").rect();
-        let first = cell_rect(&window, 0, 0);
-        let last = cell_rect(&window, cols - 1, rows - 1);
+        let drawing = cell_rect(&window, 0, 0).union(cell_rect(&window, cols - 1, rows - 1));
         assert!(
-            first.left() >= edge,
-            "{font}: {first:?} under the panel ending at {edge}"
+            drawing.right() <= place.left(),
+            "{font}: {drawing:?} under the panel starting at {}",
+            place.left()
         );
         assert!(
-            last.right() <= canvas.right() && last.bottom() <= canvas.bottom(),
-            "{font}"
+            canvas.contains_rect(drawing),
+            "{font}: {drawing:?} out of {canvas:?}"
         );
     }
+}
+
+/// While the panel is open, the column under it shows nothing: a click where its buttons were
+/// reaches none of them. A button of the panel may lie there: its file dialog is cancelled.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn nothing_of_the_typographer_column_can_be_clicked_under_the_panel() {
+    let mut window = window();
+    window.state_mut().picker = Box::new(FontPicker::default());
+    let duplicate = window.get_by_label("Duplicate glyph").rect().center();
+    let animation = window.get_by_label("Animation").rect().center();
+    let glyphs = window.state().editor.session.drawing_font().glyphs().len();
+    window.get_by_label("Fonts…").click();
+    window.run();
+    for gone in [
+        "Duplicate glyph",
+        "Animation",
+        "Typographer",
+        "Fonts…",
+        "Glyph pixels",
+    ] {
+        assert!(
+            window.query_by_label(gone).is_none(),
+            "{gone} under the panel"
+        );
+    }
+    for pos in [duplicate, animation] {
+        assert!(window.state().panels.fonts.place().contains(pos));
+        send(
+            &mut window,
+            [
+                Event::PointerMoved(pos),
+                button(pos, eframe::egui::PointerButton::Primary, true),
+                button(pos, eframe::egui::PointerButton::Primary, false),
+            ],
+        );
+    }
+    assert!(font_panel_open(&window));
+    assert_eq!(
+        window.state().editor.session.drawing_font().glyphs().len(),
+        glyphs
+    );
+    assert!(!window.state().panels.animation.active_tab);
 }
 
 #[test]

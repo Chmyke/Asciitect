@@ -454,7 +454,9 @@ mod tests {
     #[test]
     fn a_long_name_is_cut_with_an_ellipsis_inside_the_row() {
         use egui_kittest::kittest::Queryable;
-        let width = super::super::PANEL_WIDTH;
+        // What the panel holds, in the glyph column it covers.
+        let width = crate::layout::GLYPHS_WIDTH
+            - 2.0 * (super::super::PANEL_MARGIN + super::super::PANEL_BORDER);
         let name: &'static str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; // text-ok: a name
         assert_eq!(name.chars().count(), 60);
         let ctx = egui::Context::default();

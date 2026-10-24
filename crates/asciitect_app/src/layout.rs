@@ -187,7 +187,7 @@ pub fn show(
         && !panels.workshop.is_open
         && !panels.animation.playback.is_playing();
     // text-ok: the id of a panel
-    egui::Panel::top("top_bar").show(ui, |ui| {
+    let top_bar = egui::Panel::top("top_bar").show(ui, |ui| {
         asked = asked.or(bars::top(
             ui,
             editor,
@@ -196,7 +196,7 @@ pub fn show(
         ));
     });
     // text-ok: the id of a panel
-    egui::Panel::bottom("status_bar").show(ui, |ui| {
+    let status_bar = egui::Panel::bottom("status_bar").show(ui, |ui| {
         let editing = colors::edit_status(&mut panels.colors, &editor.session);
         bars::status(ui, editor, editing.as_deref(), notice);
     });
@@ -230,11 +230,18 @@ pub fn show(
         .show(ui, |ui| {
             colors::show(ui, editor, &mut panels.colors, &mut panels.glyph_sheet);
         });
+    // Asked in the column, opened once the column has its place, which the panel takes.
+    let mut open_fonts = false;
     // text-ok: the id of a panel
-    egui::Panel::right("glyphs")
+    let glyphs_column = egui::Panel::right("glyphs")
         .exact_size(GLYPHS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
+            // The font panel lies over the column: the column keeps its width, so the drawing
+            // stays where it is, and shows nothing under the panel.
+            if panels.fonts.is_open {
+                return;
+            }
             ui.horizontal(|ui| {
                 if ui
                     .selectable_label(!panels.animation.active_tab, BarText::Typographer.show())
@@ -257,7 +264,7 @@ pub fn show(
             ui.horizontal(|ui| {
                 if ui.button(BarText::Fonts.show()).clicked() {
                     editor.session.finish_glyph_stroke();
-                    panels.fonts.open(editor);
+                    open_fonts = true;
                 }
             });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
@@ -271,6 +278,20 @@ pub fn show(
             ui.separator();
             panels.glyph_editor.show(ui, editor);
         });
+    // The right column, from under the top bar to over the status bar.
+    panels.fonts.set_place(egui::Rect::from_min_max(
+        egui::pos2(
+            glyphs_column.response.rect.left(),
+            top_bar.response.rect.bottom(),
+        ),
+        egui::pos2(
+            ui.ctx().content_rect().right(),
+            status_bar.response.rect.top(),
+        ),
+    ));
+    if open_fonts {
+        panels.fonts.open(editor);
+    }
     egui::CentralPanel::no_frame().show(ui, |ui| {
         egui::Frame::NONE
             .fill(crate::theme::CARD)

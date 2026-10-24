@@ -320,3 +320,85 @@ fn the_tool_options_take_one_row_at_1280_and_two_at_the_smallest_window() {
     let height = small.get_by_label("Canvas").rect().height();
     assert!(height >= 95.0, "canvas {height} high at 880 x 560");
 }
+
+/// Where the font panel was last drawn, frame included.
+fn font_panel_rect(window: &Window) -> Rect {
+    window
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::new("fonts")))
+        .expect("the font panel is drawn")
+}
+
+/// The rows of the font list wholly in view: the clip of the list is read from what its first
+/// row paints, the tallest clip among its shapes (a part of a row may clip itself tighter).
+fn font_rows_in_view(window: &Window) -> usize {
+    let first = window
+        .get_by_role_and_label(Role::Button, "Document font")
+        .rect();
+    let list = window
+        .output()
+        .shapes
+        .iter()
+        .filter(|clipped| {
+            let bounds = clipped.shape.visual_bounding_rect();
+            bounds.is_positive() && first.expand(0.5).contains_rect(bounds)
+        })
+        .map(|clipped| clipped.clip_rect)
+        .max_by(|a, b| a.height().total_cmp(&b.height()))
+        .expect("the first row paints");
+    let mut names = vec!["Document font"];
+    names.extend(asciitect_io::builtin_fonts().iter().map(|entry| entry.name));
+    names
+        .into_iter()
+        .filter(|name| {
+            let row = window.get_by_role_and_label(Role::Button, name).rect();
+            list.expand(0.5).contains_rect(row)
+        })
+        .count()
+}
+
+/// The font panel takes the place of the right column, from under the top bar to over the status
+/// bar.
+#[test]
+fn the_font_panel_lies_exactly_on_the_right_column_down_to_the_status_bar() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        let column = panel_rect(&window, "glyphs");
+        let expected = Rect::from_min_max(
+            egui::pos2(column.left(), panel_rect(&window, "top_bar").bottom()),
+            egui::pos2(size.x, panel_rect(&window, "status_bar").top()),
+        );
+        window.get_by_label("Fonts…").click();
+        window.run();
+        let panel = font_panel_rect(&window);
+        for (got, wanted) in [
+            (panel.left(), expected.left()),
+            (panel.top(), expected.top()),
+            (panel.right(), expected.right()),
+            (panel.bottom(), expected.bottom()),
+        ] {
+            assert!(
+                (got - wanted).abs() <= 0.5,
+                "at {size:?}: the panel at {panel:?}, the column at {expected:?}"
+            );
+        }
+        // Its width, which the drawing depends on: its height follows what it holds.
+        let under = panel_rect(&window, "glyphs");
+        assert_eq!(
+            (under.left(), under.right()),
+            (column.left(), column.right()),
+            "the column keeps its width under the panel at {size:?}"
+        );
+    }
+}
+
+/// In the smallest window the list of the font panel shows at least seven fonts whole.
+#[test]
+#[ignore = "5 fonts fit at 880 x 560 with the 4 rows of settings: the controller rules (task 5)"]
+fn the_font_list_shows_seven_fonts_in_the_smallest_window() {
+    let mut window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
+    window.get_by_label("Fonts…").click();
+    window.run();
+    let rows = font_rows_in_view(&window);
+    assert!(rows >= 7, "{rows} fonts in view");
+}

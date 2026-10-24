@@ -875,6 +875,43 @@ fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
     (window, library)
 }
 
+/// The font panel opens over the right column: nothing left of it moves, in the frame of the
+/// click or after, the tools, the colors and the canvas among them.
+#[test]
+fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
+        window.get_by_role_and_label(Role::Button, "Fonts…").click();
+        let mut found = Vec::new();
+        for frame in 1..=FRAMES_LOOKED_AT {
+            window.step();
+            let left = window.state().panels.fonts.place().left();
+            assert!(
+                left <= fonts.left(),
+                "the panel covers the column at {size:?}"
+            );
+            found.extend(
+                moves_by(&before, &places(&window), |_, was, now| {
+                    was.max.x <= left && apart(was, now)
+                })
+                .into_iter()
+                .map(|moved| format!("{size:?}, frame {frame}: {moved}")),
+            );
+        }
+        assert!(font_panel_open(&window));
+        for name in ["Canvas", "Pencil"] {
+            assert!(
+                before.values().any(|(seen, _)| seen.contains(name)),
+                "{name} is looked at"
+            );
+        }
+        assert_still(&found);
+    }
+}
+
 /// What `change` moved in the font panel in any of the frames that follow it, then once `settle`
 /// has brought the window to rest, as `change_moves_in_every_frame` lists it. The drawing beside
 /// the panel changes with the font shown, which is the point of it.
@@ -907,13 +944,13 @@ fn panel_moves_in_every_frame(
 
 /// What moved in the font panel since `before`.
 fn panel_moves(window: &Window, before: &BTreeMap<NodeId, (String, Rect)>) -> Vec<String> {
-    let panel_right = window
+    let panel_left = window
         .state()
         .editor
-        .overlay_right
-        .expect("the panel lies over the canvas");
+        .overlay_left
+        .expect("the panel lies over the right column");
     moves_by(before, &places(window), |_, was, now| {
-        was.max.x <= panel_right && apart(was, now)
+        was.min.x >= panel_left && apart(was, now)
     })
 }
 
@@ -1006,19 +1043,19 @@ fn converting_a_font_moves_nothing_in_the_font_panel() {
 }
 
 /// A font picked in the list shows on the drawing at once. The drawing changes, which is the point
-/// of it, and so do the views of the font that lie on its side of the window (the resize handles,
-/// the glyph editor); nothing on the side of the panel moves, the cells changing size or not.
+/// of it, and so do the views of the font that lie on its side of the window (the resize handles);
+/// nothing on the side of the panel moves, the cells changing size or not.
 #[test]
 fn trying_a_font_on_the_drawing_moves_nothing_in_the_font_panel() {
     let mut window = window_with_font_folder(no_font_folder_yet());
     window.get_by_role_and_label(Role::Button, "Fonts…").click();
     window.run();
-    let panel_right = window
+    let panel_left = window
         .state()
         .editor
-        .overlay_right
-        .expect("the panel lies over the canvas");
-    let in_the_panel = |_: &str, was: Rect, now: Rect| was.max.x <= panel_right && apart(was, now);
+        .overlay_left
+        .expect("the panel lies over the right column");
+    let in_the_panel = |_: &str, was: Rect, now: Rect| was.min.x >= panel_left && apart(was, now);
     let mut found = Vec::new();
     // The cell of the blank drawing is 8 x 8: the first font changes its width, the third keeps
     // the width of the second, and the last gives the drawing its own font back.
