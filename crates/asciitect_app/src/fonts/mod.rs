@@ -352,8 +352,16 @@ impl FontPanel {
             let list = (bottom - ui.cursor().top() - below_the_list(ui))
                 .floor()
                 .max(MIN_LIST_HEIGHT);
-            if let Some(action) = self.list(ui, editor, list) {
+            let (action, typed) = self.list(ui, editor, list);
+            if let Some(action) = action {
                 request = self.act(action, editor);
+            }
+            // After the menus: a rename kept sorts "Yours", and the indices they gave are of
+            // this frame's order.
+            match typed {
+                Some(Typed::Keep) => self.commit_rename(),
+                Some(Typed::Drop) => self.renaming = None,
+                None => {}
             }
             self.settings(ui, now);
             self.lacking_controls(ui, editor);
@@ -599,8 +607,13 @@ impl FontPanel {
 
     /// The list of `height` points, its frame included, which scrolls by itself: the drawing's own
     /// font, the built-in fonts and the person's, each part under a small grey title. Gives what
-    /// a menu of a row asked for.
-    fn list(&mut self, ui: &mut Ui, editor: &Editor, height: f32) -> Option<RowAction> {
+    /// a menu of a row asked for, and what the name field was left with.
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        editor: &Editor,
+        height: f32,
+    ) -> (Option<RowAction>, Option<Typed>) {
         let frame = egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color);
         let inner = height - frame.total_margin().sum().y;
         widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
@@ -619,8 +632,9 @@ impl FontPanel {
     }
 
     /// The rows of the list; clicking one shows it. A font of "Yours" being renamed is a field
-    /// in the place of its row. Gives what a menu of a row, or a double-click, asked for.
-    fn rows(&mut self, ui: &mut Ui, editor: &Editor) -> Option<RowAction> {
+    /// in the place of its row. Gives what a menu of a row, or a double-click, asked for, and what
+    /// the name field was left with: both are done once the list is drawn.
+    fn rows(&mut self, ui: &mut Ui, editor: &Editor) -> (Option<RowAction>, Option<Typed>) {
         ui.spacing_mut().item_spacing.y = ROW_SPACING;
         let scroll = std::mem::take(&mut self.scroll_to_choice);
         let shown = self.shown;
@@ -709,12 +723,7 @@ impl FontPanel {
         if let Some(row) = chosen {
             self.choose(row, editor);
         }
-        match typed {
-            Some(Typed::Keep) => self.commit_rename(),
-            Some(Typed::Drop) => self.renaming = None,
-            None => {}
-        }
-        action
+        (action, typed)
     }
 
     /// Whether the drawing's own font can be kept in "Yours": on the desktop, in a folder of fonts.
@@ -927,6 +936,12 @@ impl FontPanel {
         if let Row::Kept(index) = self.shown {
             self.shown = after(index).map_or(Row::Drawing, Row::Kept);
         }
+        // The row shown before an import still under way, shown again if the import fails.
+        if let Some(incoming) = &mut self.incoming
+            && let Row::Kept(index) = incoming.was
+        {
+            incoming.was = after(index).map_or(Row::Drawing, Row::Kept);
+        }
         self.tweakable = self.tweakable.take().and_then(|tweakable| {
             Some(Tweakable {
                 row: after(tweakable.row)?,
@@ -1073,6 +1088,11 @@ impl FontPanel {
         let new_index = |old: usize| order.iter().position(|&index| index == old).unwrap_or(old);
         if let Row::Kept(index) = self.shown {
             self.shown = Row::Kept(new_index(index));
+        }
+        if let Some(incoming) = &mut self.incoming
+            && let Row::Kept(index) = incoming.was
+        {
+            incoming.was = Row::Kept(new_index(index));
         }
         if let Some(tweakable) = &mut self.tweakable {
             tweakable.row = new_index(tweakable.row);
@@ -3074,5 +3094,38 @@ mod tests {
         panel.drop_kept(1, &editor);
         assert_eq!(panel.shown, Row::Drawing, "the font shown went");
         assert!(panel.renaming.is_none(), "and its field with it");
+    }
+
+    #[test]
+    fn dropping_the_row_an_import_came_from_shows_the_document_font_if_the_import_fails() {
+        let (mut panel, editor) = kept_in_memory();
+        panel.choose(Row::Kept(2), &editor);
+        panel.import("Abel.ttf", abel());
+        assert_eq!(panel.shown, Row::Incoming);
+        panel.drop_kept(2, &editor);
+        // The file turns out not to be a font.
+        panel.drop_incoming();
+        assert_eq!(panel.shown, Row::Drawing);
+        // The row before it, dropped: the row shown before the import follows.
+        let (mut panel, editor) = kept_in_memory();
+        panel.choose(Row::Kept(2), &editor);
+        panel.import("Abel.ttf", abel());
+        panel.drop_kept(0, &editor);
+        panel.drop_incoming();
+        assert_eq!(panel.shown, Row::Kept(1));
+        assert_eq!(names(&panel)[1], "Dots 2");
+    }
+
+    #[test]
+    fn a_rename_during_an_import_keeps_the_row_it_came_from() {
+        let (mut panel, editor) = kept_in_memory();
+        panel.choose(Row::Kept(2), &editor);
+        panel.import("Abel.ttf", abel());
+        panel.open_rename(2);
+        panel.renaming.as_mut().unwrap().text = "Aardvark".into();
+        panel.commit_rename();
+        assert_eq!(names(&panel), ["Aardvark", "Ant", "Dots"]);
+        panel.drop_incoming();
+        assert_eq!(panel.shown, Row::Kept(0), "Aardvark, sorted first");
     }
 }
