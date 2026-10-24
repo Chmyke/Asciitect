@@ -1,0 +1,83 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;background:#0d1117;color:#e6edf3;font:13px/1.4 "Segoe UI",sans-serif;padding:18px;width:1800px}
+h1{font-size:17px;margin:0 0 4px}
+.sub{color:#8b98a5;margin:0 0 14px;max-width:1780px}
+.row{display:flex;gap:24px;align-items:flex-start}
+.cap{color:#8b98a5;font-size:13px;width:880px;margin:8px 0 0}
+.cap b{color:#e6edf3}
+.win{position:relative;width:880px;height:560px;border:1px solid #283039;overflow:hidden;font-size:12px}
+.win>img{position:absolute;left:0;top:0}
+.bad{position:absolute;outline:2px dashed #f85149;outline-offset:1px;border-radius:3px}
+.note{position:absolute;background:#f85149;color:#0d1117;font-weight:600;border-radius:4px;padding:2px 7px;font-size:12px;white-space:nowrap;z-index:4}
+.good{position:absolute;outline:2px dashed #3fb950;outline-offset:1px;border-radius:3px}
+.gnote{position:absolute;background:#3fb950;color:#0d1117;font-weight:600;border-radius:4px;padding:2px 7px;font-size:12px;white-space:nowrap;z-index:4}
+.hl{outline:2px dashed #d29922;outline-offset:2px;border-radius:4px}
+.panel{position:absolute;left:593px;top:40px;width:287px;height:489px;box-sizing:border-box;background:#1b1f25;border-left:1px solid #39424d;padding:8px;color:#e6edf3}
+.panel h2{font-size:17px;font-weight:400;margin:0 0 6px}
+.list{background:#0b0e13;border:1px solid #2b323b;border-radius:4px;height:236px;overflow:hidden;position:relative;padding:4px}
+.sec{color:#8b98a5;font-size:11px;padding:2px 4px 1px}
+.fr{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 6px;border-radius:3px;border:1px solid transparent}
+.fr.on{border-color:#58a6ff;background:#13233a}
+.fr .nm{height:26px;width:180px;background-image:url(rendu-actuel-880.png);background-repeat:no-repeat}
+.fr .sz{color:#8b98a5;font-size:11px}
+.scroll{position:absolute;right:2px;top:110px;width:4px;height:100px;background:#39424d;border-radius:2px}
+.lbl{color:#8b98a5}
+.fld{display:inline-block;background:#0b0e13;border:1px solid #2b323b;border-radius:3px;padding:1px 6px;color:#e6edf3;font-size:12px}
+.btn{display:inline-block;background:#252b33;border:1px solid #39424d;border-radius:4px;padding:6px 10px;color:#e6edf3}
+.btn.dis{opacity:.4}
+.menu{position:absolute;background:#1c232c;border:1px solid #58a6ff;border-radius:6px;padding:4px;font-size:12px;box-shadow:0 4px 14px #000a;z-index:6}
+.menu div{padding:4px 10px;border-radius:3px;white-space:nowrap;display:flex;gap:18px;justify-content:space-between}
+.menu div:first-child{background:#1f3a5c}
+.menu kbd{color:#8b98a5;font:11px Consolas,monospace}
+.legend{margin-top:14px;color:#8b98a5;font-size:12px;max-width:1780px}
+.legend .r{outline:2px dashed #f85149;padding:0 4px;border-radius:3px}
+.legend .g{outline:2px dashed #3fb950;padding:0 4px;border-radius:3px}
+.legend .o{outline:2px dashed #d29922;padding:0 4px;border-radius:3px}
+</style></head><body>
+<h1>Refonte des polices : fenêtre minimale 880 x 560, à l'échelle 1</h1>
+<p class="sub">Les deux fonds sont de <b>vrais rendus</b> du programme (<code>main</code> 67f4ff6, test d'interface à 880 x 560, 2026-10-24). Cotes relevées : le panneau actuel fait <b>478 pt</b> de large sur toute la hauteur ; le dessin est entre x 225 et 592, y 221 et 319 ; la colonne Typographer commence à x 593.</p>
+<div class="row">
+ <div><div class="win" id="now"><img src="rendu-actuel-880.png" width="880" height="560"></div>
+ <p class="cap"><b>Aujourd'hui.</b> Le panneau couvre les outils, les couleurs et <b>les deux tiers du dessin</b> : il en reste une bande de 114 x 98 pt pour juger la police, alors que le but de l'aperçu en direct est de voir l'image entière. Sans faire défiler, on ne voit que les polices fournies : <b>« Open font… » est caché</b> sous « Apply font » (y 546), « Save document font » est 2 crans plus bas, le nom de la police et ses caractères manquants encore plus bas.</p></div>
+ <div><div class="win" id="new"><img src="rendu-ferme-880.png" width="880" height="560"></div>
+ <p class="cap"><b>Proposé.</b> Le panneau prend <b>la place de la colonne Typographer</b>, à droite, là où est le bouton Fonts…, sur toute la hauteur jusqu'à la barre d'état. Les outils, les couleurs et <b>tout le dessin restent visibles</b>. Une seule liste en trois parties (le dessin, fournies, les tiennes), chaque police écrite avec elle-même. Tout le reste tient sous la liste sans défiler.</p></div>
+</div>
+<p class="legend"><span class="r">pointillé rouge</span> = ce qui gêne aujourd'hui · <span class="g">pointillé vert</span> = ce que la proposition rend visible · <span class="o">pointillé orange</span> = ce qui change de comportement (questions). Le menu ouvert sur « My font » est celui du clic droit ; il est dessiné ici pour le montrer, il ne s'ouvre pas tout seul.</p>
+<script>
+const add=(w,cls,css,html='')=>{const d=document.createElement('div');d.className=cls;Object.assign(d.style,css);d.innerHTML=html;w.appendChild(d);return d;};
+// Today
+const now=document.getElementById('now');
+add(now,'bad',{left:'479px',top:'221px',width:'113px',height:'98px'});
+add(now,'note',{left:'482px',top:'196px'},'dessin visible : 114 x 98 pt');
+add(now,'bad',{left:'9px',top:'500px',width:'180px',height:'44px'});
+add(now,'note',{left:'196px',top:'470px'},'« Open font… » est ici, caché dessous (y 546)');
+add(now,'note',{left:'196px',top:'496px'},'« Save document font » : y 614, il faut défiler');
+add(now,'bad',{left:'9px',top:'420px',width:'460px',height:'34px'});
+add(now,'note',{left:'250px',top:'424px'},'« Your fonts » : coupé');
+// Proposed
+const w=document.getElementById('new');
+add(w,'good',{left:'225px',top:'221px',width:'367px',height:'98px'});
+add(w,'gnote',{left:'300px',top:'196px'},'tout le dessin reste visible');
+const rows=[ // y of each built-in name in the real render
+ ['Document font',72,'8×8','drawing'],['Font8x8',102,'8×8'],['Fixed 5x8',132,'5×8'],['Unscii 8',162,'8×8'],['CGA Thin 8x8',192,'8×8'],['Cozette',222,'6×13'],['EGA 8x14',252,'8×14'],['Unscii 16',282,'8×16'],['VGA 8x16',312,'8×16'],['VGA 9x16',342,'9×16'],['Spleen 12x24',372,'12×24']];
+const fr=(name,y,sz,on)=>`<div class="fr${on?' on':''}"><div class="nm" style="background-position:-20px -${y+1}px"></div><span class="sz">${sz}</span></div>`;
+let list='<div class="sec">This drawing</div>'+'<div class="fr"><span style="padding-left:4px">Document font</span><span class="sz">8×8 · 351</span></div>'
+ +'<div class="sec">Built-in</div>'+rows.slice(7).map(r=>fr(r[0],r[1],r[2])).join('')
+ +'<div class="sec hl" style="display:inline-block;margin:4px 0 0 2px">Yours</div>'
+ +'<div class="fr on"><span style="font:15px Consolas,monospace;padding-left:4px">Consolas</span><span class="sz">8×16 · 2 511</span></div>'
+ +'<div class="fr"><span style="font:15px Consolas,monospace;padding-left:4px">My font</span><span class="sz">8×8 · 351</span></div>';
+const p=add(w,'panel',{},`<h2>Fonts</h2>
+<div class="list">${list}<div class="scroll"></div></div>
+<div class="hl" style="margin-top:10px;padding:4px 2px">
+ <div class="lbl" style="margin-bottom:5px">From Consolas.ttf</div>
+ <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><span class="lbl">Cell</span><span class="fld">8 px</span>×<span class="fld">16 px</span><span class="lbl" style="margin-left:8px">Size</span><span class="fld">14 px</span></div>
+ <div style="display:flex;gap:8px;align-items:center"><span class="lbl">Ink</span><span style="flex:1;height:4px;background:#39424d;border-radius:2px;position:relative"><span style="position:absolute;left:48%;top:-5px;width:10px;height:14px;background:#58a6ff;border-radius:2px"></span></span><span class="fld">128</span></div>
+</div>
+<div style="margin-top:10px;font-size:12px">Lacks 2 characters of the drawing (6 cells).</div>
+<div style="font-size:12px;margin-top:3px"><span style="display:inline-block;width:11px;height:11px;border:1px solid #8b98a5;border-radius:2px;vertical-align:-1px"></span> Replace them with the closest</div>
+<div style="position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:6px"><span class="btn hl">Import…</span><span style="flex:1"></span><span class="btn">Apply</span><span class="btn">Cancel</span></div>`);
+// right-click menu on My font
+add(w,'menu',{left:'700px',top:'206px'},'<div>Rename<kbd>F2</kbd></div><div>Export .asciifont…</div><div>Delete</div>');
+</script>
+</body></html>
