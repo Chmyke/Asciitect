@@ -1600,8 +1600,8 @@ fn a_font_name_chosen_later_receives_the_document_font() {
     let beside = open_beside(&mut window);
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Export .asciifont…").click();
-    window.run();
+    font_row_menu(&mut window, "Document font");
+    menu_entry(&mut window, "Export .asciifont…");
     assert!(waiting(&window));
     assert_eq!(beside.asked(), [Ask::SaveFont("Untitled".into())]);
     beside.answer(Some(exported.clone()));
@@ -1609,4 +1609,30 @@ fn a_font_name_chosen_later_receives_the_document_font() {
     let restored =
         asciitect_io::read_font_file(&std::fs::read_to_string(exported).unwrap()).unwrap();
     assert_eq!(restored, window.state().editor.session.doc().font);
+}
+
+/// A font of "Yours" is proposed under its own name, and the font written is its own, even
+/// when the answer comes later.
+#[test]
+fn a_kept_font_exported_later_is_proposed_under_its_name_and_written_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("fonts");
+    std::fs::create_dir_all(&library).unwrap();
+    let source = font_file(dir.path());
+    let font = asciitect_io::read_font_file(&std::fs::read_to_string(&source).unwrap()).unwrap();
+    std::fs::copy(&source, library.join("Castle font.asciifont")).unwrap();
+    let exported = dir.path().join("exported.asciifont");
+    let mut window = window_with_font_folder(&library);
+    let beside = open_beside(&mut window);
+    window.get_by_label("Fonts…").click();
+    window.run();
+    font_row_menu(&mut window, "Castle font");
+    menu_entry(&mut window, "Export .asciifont…");
+    assert_eq!(beside.asked(), [Ask::SaveFont("Castle font".into())]);
+    beside.answer(Some(exported.clone()));
+    window.run();
+    let written =
+        asciitect_io::read_font_file(&std::fs::read_to_string(exported).unwrap()).unwrap();
+    assert_eq!(written, font);
+    assert_ne!(written, window.state().editor.session.doc().font);
 }

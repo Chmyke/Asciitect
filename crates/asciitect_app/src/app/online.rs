@@ -155,15 +155,14 @@ impl App {
     }
 
     /// What the font panel asked for, in a page: the browser's chooser for any font, a download
-    /// for the document's font.
+    /// for a font to export.
     pub(super) fn font_request_online(&mut self, request: Request) {
         match request {
             Request::Open => self.ask_for_file(FileKind::Font),
-            Request::Export => {
-                self.editor.session.finish_glyph_stroke();
-                let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
+            Request::Export { font, name } => {
+                let text = asciitect_io::write_font_file(&font);
                 if let Some(browser) = &self.browser {
-                    let name = file_name(&self.editor.name(), FONT_EXTENSION);
+                    let name = file_name(&name, FONT_EXTENSION);
                     if let Err(message) = browser.download(&name, text.as_bytes()) {
                         self.panels.fonts.error(message);
                     }

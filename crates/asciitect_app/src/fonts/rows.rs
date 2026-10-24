@@ -102,6 +102,16 @@ fn cut_text(ui: &Ui, name: &str, font: &FontId, room: f32) -> (String, bool) {
     (kept, true)
 }
 
+/// The height of the row of `font`, its padding included: what its name needs, at least
+/// `NAME_HEIGHT`. A field that renames the font takes the same height.
+pub(super) fn row_height(ui: &Ui, font: Option<&Font>) -> f32 {
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let name_height = font.map_or(NAME_HEIGHT as f32, |font| {
+        name_cell(font, pixels_per_point).y.max(NAME_HEIGHT as f32)
+    });
+    name_height + 2.0 * ROW_PADDING
+}
+
 /// A row of the list: the name on the left, written with the font's own glyphs when there is a
 /// `sheet` to draw them and in the interface's letters otherwise, what the font holds in small
 /// grey on the right, framed in blue when it is the one shown. A name too wide for the row is cut
@@ -119,10 +129,7 @@ pub(super) fn library_row(
     busy: bool,
 ) -> egui::Response {
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let name_height = font.map_or(NAME_HEIGHT as f32, |font| {
-        name_cell(font, pixels_per_point).y.max(NAME_HEIGHT as f32)
-    });
-    let height = name_height + 2.0 * ROW_PADDING;
+    let height = row_height(ui, font);
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
     // What the right of the row says: the work going on, or what the font holds.

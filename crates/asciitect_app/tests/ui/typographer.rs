@@ -192,8 +192,7 @@ fn reusable_font_load_apply_and_export_keep_the_drawing_intact() {
     assert_eq!(char_at(&window, 2, 2), Some('#'));
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Export .asciifont…").click();
-    window.run();
+    export_font(&mut window);
     let restored =
         asciitect_io::read_font_file(&std::fs::read_to_string(exported).unwrap()).unwrap();
     assert_eq!(restored, window.state().editor.session.doc().font);
@@ -367,7 +366,12 @@ fn the_whole_drawing_is_shown_left_of_the_font_panel() {
         let doc = window.state().editor.session.doc();
         (doc.cols() as i32, doc.rows() as i32)
     };
-    let place = window.state().panels.fonts.place();
+    let place = window
+        .state()
+        .panels
+        .fonts
+        .place()
+        .expect("the window lays the panel");
     assert_eq!(window.state().editor.overlay_left, Some(place.left()));
     assert_eq!(window.state().editor.overlay_right, None);
     for font in ["Font8x8", "Spleen 12×24", "Fixed 5×8"] {
@@ -412,7 +416,8 @@ fn nothing_of_the_typographer_column_can_be_clicked_under_the_panel() {
         );
     }
     for pos in [duplicate, animation] {
-        assert!(window.state().panels.fonts.place().contains(pos));
+        let place = window.state().panels.fonts.place();
+        assert!(place.is_some_and(|place| place.contains(pos)));
         send(
             &mut window,
             [
@@ -536,8 +541,62 @@ fn font_panel(picker: FontPicker) -> Window {
 /// Asks the font panel to export the document's font.
 #[cfg(not(target_arch = "wasm32"))]
 fn export_font(window: &mut Window) {
-    window.get_by_label("Export .asciifont…").click();
+    export_row(window, "Document font");
+}
+
+/// Asks the font panel to export the font of the row called `name`, from its menu.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_row(window: &mut Window, name: &str) {
+    font_row_menu(window, name);
+    menu_entry(window, "Export .asciifont…");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_from_a_kept_row_writes_that_font_not_the_drawings() {
+    let data = tempfile::tempdir().unwrap();
+    let library = data.path().join("fonts");
+    std::fs::create_dir_all(&library).unwrap();
+    let mut tiny = asciitect_core::Font::new(2, 2).unwrap();
+    tiny.insert(asciitect_core::GlyphId(900), Some('#'), vec![true; 4])
+        .unwrap();
+    std::fs::write(
+        library.join("Tiny.asciifont"),
+        asciitect_io::write_font_file(&tiny),
+    )
+    .unwrap();
+    let exported = data.path().join("out.asciifont");
+    let mut window = font_panel_on_folder(
+        &library,
+        FontPicker {
+            save: Some(exported.clone()),
+            ..FontPicker::default()
+        },
+    );
+    export_row(&mut window, "Tiny");
+    assert_eq!(font_in(&exported), tiny);
+    assert_ne!(font_in(&exported), window.state().editor.session.doc().font);
+    assert!(font_panel_open(&window));
+}
+
+/// A font only tried on the drawing has not been kept: "Document font" writes the drawing's own.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn export_from_document_font_writes_the_drawings_own_font_even_while_another_is_tried() {
+    let dir = tempfile::tempdir().unwrap();
+    let exported = dir.path().join("out.asciifont");
+    let mut window = font_panel(FontPicker {
+        save: Some(exported.clone()),
+        ..FontPicker::default()
+    });
+    let own = window.state().editor.session.doc().font.clone();
+    window
+        .get_by_role_and_label(Role::Button, "Spleen 12×24")
+        .click();
     window.run();
+    assert_eq!(window.state().editor.session.doc().font.cell_h(), 24);
+    export_font(&mut window);
+    assert_eq!(font_in(&exported), own);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

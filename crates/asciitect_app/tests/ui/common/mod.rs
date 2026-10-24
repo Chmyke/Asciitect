@@ -326,6 +326,50 @@ pub fn font_panel_open(window: &Window) -> bool {
         .is_some()
 }
 
+/// Opens the menu of the row of the font panel called `name`, scrolled into view first.
+pub fn font_row_menu(window: &mut Window, name: &str) {
+    window
+        .get_by_role_and_label(Role::Button, name)
+        .scroll_to_me();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, name)
+        .click_secondary();
+    window.run();
+}
+
+/// The entry of the menu open called `label`, maybe followed by its shortcut ("Rename F2"), if
+/// there is one.
+pub fn query_menu_entry<'a>(window: &'a Window, label: &str) -> Option<Node<'a>> {
+    let is_entry = |text: &str| {
+        text.strip_prefix(label).is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(' ') && !rest.chars().any(|ch| ch.is_lowercase())
+        })
+    };
+    let mut entries: Vec<Node<'a>> = window
+        .query_all(By::new().role(Role::Button))
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|text| is_entry(&text))
+        })
+        .collect();
+    assert!(
+        entries.len() <= 1,
+        "{} entries called {label}",
+        entries.len()
+    );
+    entries.pop()
+}
+
+/// Clicks the entry of the menu open called `label`.
+pub fn menu_entry(window: &mut Window, label: &str) {
+    query_menu_entry(window, label)
+        .unwrap_or_else(|| panic!("no menu entry {label}"))
+        .click();
+    window.run();
+}
+
 /// The character of the glyph drawn in a cell of the first layer and frame.
 pub fn char_at(window: &Window, x: i32, y: i32) -> Option<char> {
     let doc = window.state().editor.session.doc();

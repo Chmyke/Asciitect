@@ -888,7 +888,13 @@ fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas(
         let mut found = Vec::new();
         for frame in 1..=FRAMES_LOOKED_AT {
             window.step();
-            let left = window.state().panels.fonts.place().left();
+            let left = window
+                .state()
+                .panels
+                .fonts
+                .place()
+                .expect("the window lays the panel")
+                .left();
             assert!(
                 left <= fonts.left(),
                 "the panel covers the column at {size:?}"
@@ -902,7 +908,7 @@ fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas(
             );
         }
         assert!(font_panel_open(&window));
-        for name in ["Canvas", "Pencil"] {
+        for name in ["Canvas", "Pencil", &swatch_name(ColorId(1))] {
             assert!(
                 before.values().any(|(seen, _)| seen.contains(name)),
                 "{name} is looked at"
@@ -1039,6 +1045,54 @@ fn converting_a_font_moves_nothing_in_the_font_panel() {
     );
     assert!(window.query_by_value("Converting…").is_none());
     assert!(!font_apply_greyed(&window), "converted again");
+    assert_still(&found);
+}
+
+/// A font of "Yours" turned into a field to rename it, or asked about before it is deleted: the
+/// field takes the height of the row, and the question the place of the message and of the
+/// buttons. Nothing else in the panel moves.
+#[test]
+fn opening_a_rename_or_the_delete_question_moves_nothing_in_the_font_panel() {
+    let library = tempfile::tempdir().unwrap();
+    std::fs::write(
+        library.path().join("Ant.asciifont"),
+        asciitect_io::write_font_file(&asciitect_io::default_font()),
+    )
+    .unwrap();
+    let mut window = window_with_font_folder(library.path());
+    window.get_by_role_and_label(Role::Button, "Fonts…").click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, "Ant")
+        .scroll_to_me();
+    window.run();
+    window.get_by_role_and_label(Role::Button, "Ant").click();
+    window.run();
+    let cancel = live_button(&window, "Cancel").rect();
+    let mut found =
+        panel_moves_in_every_frame(&mut window, |window| window.key_press(Key::F2), rest);
+    assert!(
+        window
+            .query_all(By::new().role(Role::TextInput))
+            .any(|node| node.accesskit_node().value().as_deref() == Some("Ant")),
+        "renaming"
+    );
+    window.key_press(Key::Escape);
+    window.run();
+    found.extend(panel_moves_in_every_frame(
+        &mut window,
+        |window| {
+            font_row_menu(window, "Ant");
+            menu_entry(window, "Delete");
+        },
+        rest,
+    ));
+    window.get_by_label_contains("Delete the font Ant");
+    assert_eq!(
+        live_button(&window, "Cancel").rect(),
+        cancel,
+        "the question's Cancel where the panel's was"
+    );
     assert_still(&found);
 }
 

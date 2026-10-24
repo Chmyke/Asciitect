@@ -392,13 +392,12 @@ fn the_font_panel_lies_exactly_on_the_right_column_down_to_the_status_bar() {
     }
 }
 
-/// In the smallest window the list of the font panel shows at least seven fonts whole.
+/// In the smallest window the list of the font panel shows at least five fonts whole.
 #[test]
-#[ignore = "5 fonts fit at 880 x 560 with the 4 rows of settings: the controller rules (task 5)"]
-fn the_font_list_shows_seven_fonts_in_the_smallest_window() {
+fn the_font_list_shows_five_fonts_in_the_smallest_window() {
     let mut window = window_at(vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     window.get_by_label("Fonts…").click();
     window.run();
     let rows = font_rows_in_view(&window);
-    assert!(rows >= 7, "{rows} fonts in view");
+    assert!(rows >= 5, "{rows} fonts in view");
 }

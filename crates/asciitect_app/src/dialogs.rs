@@ -63,7 +63,11 @@ pub enum Purpose {
     ExportGif(std::sync::Arc<[u8]>),
     ExportText(std::sync::Arc<str>),
     OpenFont,
-    SaveFont,
+    /// Where to write `font`, proposed under `name`: the font of a row of the font panel.
+    SaveFont {
+        font: Box<asciitect_core::Font>,
+        name: String,
+    },
     /// An image to read: into the reference, or for the conversion workshop when `converts`.
     OpenImage {
         converts: bool,

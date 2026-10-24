@@ -1,7 +1,5 @@
 //! Font previews, reusable fonts and local outline-font conversion.
 
-// Renaming and deleting kept fonts are used in the next steps of the panel redesign.
-#[allow(dead_code)]
 mod library;
 mod rows;
 mod settle;
@@ -34,7 +32,40 @@ use settle::Settle;
 pub enum Request {
     /// A font file of any kind: a bitmap font is read as it is, an outline font is converted.
     Open,
-    Export,
+    /// Writes `font` to a file the person chooses, proposed under `name`.
+    Export { font: Font, name: String },
+}
+
+/// What a menu of the list, or a double-click on a row, asks of a font of "Yours" or of the
+/// drawing's own font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    /// Opens the field that renames the font of "Yours" at this index.
+    Rename(usize),
+    Export(Row),
+    /// Asks whether to delete the font of "Yours" at this index.
+    Delete(usize),
+    /// Drops the font of "Yours" at this index from the list of a page.
+    Remove(usize),
+    /// Keeps the drawing's own font in "Yours".
+    Keep,
+}
+
+/// The name of a font of "Yours" being typed in the place of its row.
+struct Renaming {
+    /// Its index in `kept`.
+    row: usize,
+    text: String,
+    /// The field has been given the keyboard: it asks for it in its first frame, and again once
+    /// a name was refused.
+    focused: bool,
+}
+
+/// The question asked before a font of "Yours" is deleted, in the place of the message and of
+/// the buttons.
+struct Deleting {
+    /// Its index in `kept`.
+    row: usize,
 }
 
 /// A row of the list, in the order the arrow keys walk them: the drawing's own font, then each
@@ -137,6 +168,8 @@ pub struct FontPanel {
     message: Option<String>,
     incoming: Option<Incoming>,
     tweakable: Option<Tweakable>,
+    renaming: Option<Renaming>,
+    deleting: Option<Deleting>,
     /// The folder where the person's fonts are kept, given by whoever builds the window: with
     /// none, the panel reads no folder.
     #[cfg(not(target_arch = "wasm32"))]
@@ -150,18 +183,9 @@ pub struct FontPanel {
     /// kept on the computer.
     browser: bool,
     /// Where the panel lies, frame included: the right column of the window, from under the top
-    /// bar to over the status bar. Whoever lays out the window sets it in every frame.
-    place: Place,
-}
-
-/// A place on the screen, empty until it is set.
-#[derive(Clone, Copy)]
-struct Place(Rect);
-
-impl Default for Place {
-    fn default() -> Self {
-        Self(Rect::ZERO)
-    }
+    /// bar to over the status bar. Whoever lays out the window sets it in every frame; until then
+    /// the panel is not drawn.
+    place: Option<Rect>,
 }
 
 /// The margin and the border of the panel, in points; what it holds takes the rest of its place.
@@ -180,9 +204,9 @@ const ROW_SPACING: f32 = 2.0;
 const COMPACT_SPACING: Vec2 = vec2(6.0, 4.0);
 const COMPACT_PADDING: Vec2 = vec2(6.0, 2.0);
 
-/// The rows of the place kept for the import settings, whether they show or not: the export of
-/// the drawing's font, the file the font came from, the cell and the size, the ink.
-const SETTINGS_ROWS: usize = 4;
+/// The rows of the place kept for the import settings, whether they show or not: the file the
+/// font came from, the cell and the size, the ink.
+const SETTINGS_ROWS: usize = 3;
 
 /// The list is never lower than this, in points, however low the window.
 const MIN_LIST_HEIGHT: f32 = 120.0;
@@ -195,7 +219,7 @@ impl FontPanel {
         let font = editor.session.drawing_font().clone();
         // The whole drawing is shown left of the panel.
         self.opened_on = Some((editor.view, cell_of(&font)));
-        editor.overlay_left = Some(self.place.0.left());
+        editor.overlay_left = self.place.map(|place| place.left());
         editor.fit_pending = true;
         self.is_open = true;
         self.on_drawing = Some(font.clone());
@@ -206,17 +230,19 @@ impl FontPanel {
         self.message = None;
         self.give_up();
         self.tweakable = None;
+        self.renaming = None;
+        self.deleting = None;
         self.read_kept();
     }
 
     /// Lays the panel at `place`, frame included, from this frame on.
     pub fn set_place(&mut self, place: Rect) {
-        self.place = Place(place);
+        self.place = Some(place);
     }
 
-    /// Where the panel lies, frame included.
-    pub fn place(&self) -> Rect {
-        self.place.0
+    /// Where the panel lies, frame included; `None` until the window lays it.
+    pub fn place(&self) -> Option<Rect> {
+        self.place
     }
 
     /// Makes the panel that of a page: font files come through the browser, and the fonts kept
@@ -270,9 +296,11 @@ impl FontPanel {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, editor: &mut Editor) -> Option<Request> {
-        if !self.is_open {
-            return None;
-        }
+        // Not laid yet, or in a place too small for its own frame: there is nothing to draw in.
+        let frame_size = Vec2::splat(2.0 * (PANEL_MARGIN + PANEL_BORDER));
+        let place = self
+            .place
+            .filter(|place| self.is_open && place.size().min_elem() > frame_size.min_elem())?;
         // A save settles the drawing, which gives it its own font back: the trial goes on.
         if !editor.session.font_trial() {
             editor.session.begin_font_trial();
@@ -285,14 +313,14 @@ impl FontPanel {
         self.names
             .resize_with(self.builtins.len(), GlyphSheet::default);
         self.walk_with_keys(ctx, editor);
+        self.rename_with_f2(ctx);
         let mut request = None;
         let mut close = false;
         let mut applied = false;
         // At its place, over the right column, without darkening the drawing left of it. It still
         // holds the keys and the pointer: nothing is drawn while a font is tried.
         let id = egui::Id::new("fonts");
-        let place = self.place.0;
-        let inner = place.size() - Vec2::splat(2.0 * (PANEL_MARGIN + PANEL_BORDER));
+        let inner = place.size() - frame_size;
         let style = ctx.global_style();
         let visuals = &style.visuals;
         let frame = egui::Frame::new()
@@ -324,9 +352,15 @@ impl FontPanel {
             let list = (bottom - ui.cursor().top() - below_the_list(ui))
                 .floor()
                 .max(MIN_LIST_HEIGHT);
-            self.list(ui, editor, list);
-            self.settings(ui, &mut request, now);
+            if let Some(action) = self.list(ui, editor, list) {
+                request = self.act(action, editor);
+            }
+            self.settings(ui, now);
             self.lacking_controls(ui, editor);
+            if self.deleting.is_some() {
+                self.delete_question(ui, editor);
+                return;
+            }
             message_zone(
                 ui,
                 self.message
@@ -385,9 +419,13 @@ impl FontPanel {
         });
         editor.overlay_left = Some(response.response.rect.left());
         // A click beside the panel closes nothing: the drawing shown there invites one.
-        let escape = response.is_top_modal
+        let mut escape = response.is_top_modal
             && !response.any_popup_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // Escape answers the question about a deletion, not the panel.
+        if escape && self.deleting.take().is_some() {
+            escape = false;
+        }
         if !applied && !close && !escape {
             self.show_on_drawing(editor);
             // The settings changed last are converted without a further input.
@@ -413,6 +451,8 @@ impl FontPanel {
             // Nothing lands once the panel is closed: what was converting is written nowhere.
             self.give_up();
             self.tweakable = None;
+            self.renaming = None;
+            self.deleting = None;
         }
         request
     }
@@ -558,25 +598,29 @@ impl FontPanel {
     }
 
     /// The list of `height` points, its frame included, which scrolls by itself: the drawing's own
-    /// font, the built-in fonts and the person's, each part under a small grey title.
-    fn list(&mut self, ui: &mut Ui, editor: &Editor, height: f32) {
+    /// font, the built-in fonts and the person's, each part under a small grey title. Gives what
+    /// a menu of a row asked for.
+    fn list(&mut self, ui: &mut Ui, editor: &Editor, height: f32) -> Option<RowAction> {
         let frame = egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color);
         let inner = height - frame.total_margin().sum().y;
         widgets::fixed_region(ui, vec2(ui.available_width(), height), |ui| {
-            frame.show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.set_height(inner);
-                let area = egui::ScrollArea::vertical()
-                    .id_salt("font_list")
-                    .max_height(inner)
-                    .auto_shrink([false, false]);
-                crate::theme::scroll_in_lane(ui, area, |ui| self.rows(ui, editor));
-            });
-        });
+            frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_height(inner);
+                    let area = egui::ScrollArea::vertical()
+                        .id_salt("font_list")
+                        .max_height(inner)
+                        .auto_shrink([false, false]);
+                    crate::theme::scroll_in_lane(ui, area, |ui| self.rows(ui, editor))
+                })
+                .inner
+        })
     }
 
-    /// The rows of the list; clicking one shows it.
-    fn rows(&mut self, ui: &mut Ui, editor: &Editor) {
+    /// The rows of the list; clicking one shows it. A font of "Yours" being renamed is a field
+    /// in the place of its row. Gives what a menu of a row, or a double-click, asked for.
+    fn rows(&mut self, ui: &mut Ui, editor: &Editor) -> Option<RowAction> {
         ui.spacing_mut().item_spacing.y = ROW_SPACING;
         let scroll = std::mem::take(&mut self.scroll_to_choice);
         let shown = self.shown;
@@ -603,6 +647,9 @@ impl FontPanel {
             shown == Row::Drawing,
             false,
         );
+        let mut action = None;
+        let can_keep = self.can_keep();
+        response.context_menu(|ui| action = drawing_menu(ui, can_keep));
         pick(Row::Drawing, response);
         part_title(ui, FontsText::BuiltIn);
         for (index, (entry, sheet)) in self.builtins.iter().zip(&mut self.names).enumerate() {
@@ -632,8 +679,15 @@ impl FontPanel {
             .as_ref()
             .filter(|_| self.job.is_some() && self.incoming.is_none())
             .map(|tweakable| tweakable.row);
+        let browser = self.browser;
+        let mut typed = None;
         for (index, kept) in self.kept.iter_mut().enumerate() {
             let row = Row::Kept(index);
+            if let Some(renaming) = self.renaming.as_mut().filter(|it| it.row == index) {
+                let height = rows::row_height(ui, kept.font.as_ref().ok());
+                typed = name_field(ui, renaming, height);
+                continue;
+            }
             let mut response = library_row(
                 ui,
                 &kept.name,
@@ -645,11 +699,247 @@ impl FontPanel {
             if let Err(error) = &kept.font {
                 response = response.on_hover_text(error);
             }
+            if response.double_clicked() {
+                action = Some(RowAction::Rename(index));
+            }
+            let readable = kept.font.is_ok();
+            response.context_menu(|ui| action = kept_menu(ui, index, readable, browser));
             pick(row, response);
         }
         if let Some(row) = chosen {
             self.choose(row, editor);
         }
+        match typed {
+            Some(Typed::Keep) => self.commit_rename(),
+            Some(Typed::Drop) => self.renaming = None,
+            None => {}
+        }
+        action
+    }
+
+    /// Whether the drawing's own font can be kept in "Yours": on the desktop, in a folder of fonts.
+    fn can_keep(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return !self.browser && self.library_dir.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// F2 renames the font of "Yours" shown, unless a field takes the keys.
+    fn rename_with_f2(&mut self, ctx: &egui::Context) {
+        if self.renaming.is_some() || ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if let Row::Kept(index) = self.shown
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F2))
+        {
+            self.open_rename(index);
+        }
+    }
+
+    /// Opens the field that renames the font of "Yours" at `row`, on its name.
+    fn open_rename(&mut self, row: usize) {
+        self.deleting = None;
+        self.renaming = Some(Renaming {
+            row,
+            text: self.kept[row].name.clone(),
+            focused: false,
+        });
+    }
+
+    /// Does what a menu of the list, or a double-click, asked for; an export is for the window.
+    fn act(&mut self, action: RowAction, editor: &mut Editor) -> Option<Request> {
+        match action {
+            RowAction::Rename(row) => self.open_rename(row),
+            RowAction::Export(Row::Drawing) => {
+                editor.session.finish_glyph_stroke();
+                return Some(Request::Export {
+                    font: editor.session.drawing_font().clone(),
+                    name: editor.name(),
+                });
+            }
+            RowAction::Export(Row::Kept(row)) => {
+                let kept = &self.kept[row];
+                if let Ok(font) = &kept.font {
+                    return Some(Request::Export {
+                        font: font.clone(),
+                        name: kept.name.clone(),
+                    });
+                }
+            }
+            // No menu offers to export the other rows.
+            RowAction::Export(Row::Builtin(_) | Row::Incoming) => {}
+            RowAction::Delete(row) => {
+                self.renaming = None;
+                self.deleting = Some(Deleting { row });
+            }
+            RowAction::Remove(row) => self.drop_kept(row, editor),
+            RowAction::Keep => self.keep_drawing_font(editor),
+        }
+        None
+    }
+
+    /// Keeps the drawing's own font in the folder of fonts as "My font", or the next free
+    /// version of it, shows its row and opens its name to be typed.
+    fn keep_drawing_font(&mut self, editor: &mut Editor) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = self.library_dir.clone() {
+            editor.session.finish_glyph_stroke();
+            let font = editor.session.drawing_font().clone();
+            let library = library::Library::new(dir);
+            match library.keep(&FontsText::DefaultFontName.to_string(), &font) {
+                Ok(name) => {
+                    self.kept.push(Kept {
+                        path: Some(library.file(&name)),
+                        name,
+                        font: Ok(font),
+                        sheet: GlyphSheet::default(),
+                    });
+                    let row = self.kept.len() - 1;
+                    self.choose(Row::Kept(row), editor);
+                    self.sort_kept();
+                    if let Row::Kept(row) = self.shown {
+                        self.open_rename(row);
+                    }
+                    self.scroll_to_choice = true;
+                }
+                Err(error) => self.error(format!("{}: {error}", library.dir().display())),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = editor;
+    }
+
+    /// Gives the font being renamed the name typed: its file is renamed, or, for a font kept in
+    /// memory, its name changes once no other font of "Yours" has it. A refused name leaves the
+    /// field open, with the keyboard, and the message says why.
+    fn commit_rename(&mut self) {
+        let Some(renaming) = &self.renaming else {
+            return;
+        };
+        let (row, text) = (renaming.row, renaming.text.clone());
+        match self.rename_kept(row, &text) {
+            Ok(()) => {
+                self.renaming = None;
+                self.message = self.unsaved_note();
+                self.sort_kept();
+            }
+            Err(why) => {
+                self.message = Some(why);
+                if let Some(renaming) = &mut self.renaming {
+                    renaming.focused = false;
+                }
+            }
+        }
+    }
+
+    /// Renames the font of "Yours" at `row` to `wanted`, in the folder or in memory.
+    fn rename_kept(&mut self, row: usize, wanted: &str) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.kept[row].path.is_some()
+            && let Some(dir) = self.library_dir.clone()
+        {
+            let library = library::Library::new(dir);
+            let name = library.rename(&self.kept[row].name, wanted)?;
+            let kept = &mut self.kept[row];
+            kept.path = Some(library.file(&name));
+            kept.name = name;
+            return Ok(());
+        }
+        let name = library::checked_name(wanted)?;
+        let taken = self
+            .kept
+            .iter()
+            .enumerate()
+            .any(|(index, kept)| index != row && kept.name == name);
+        if taken {
+            return Err(FontsText::ChooseDifferentName.to_string());
+        }
+        self.kept[row].name = name;
+        Ok(())
+    }
+
+    /// The question asked before a font of "Yours" is deleted, in the place of the message and of
+    /// the buttons, which keep their heights: nothing moves when it comes or goes.
+    fn delete_question(&mut self, ui: &mut Ui, editor: &Editor) {
+        let Some(row) = self.deleting.as_ref().map(|deleting| deleting.row) else {
+            return;
+        };
+        let question = FontsText::ConfirmDelete {
+            name: self.kept[row].name.clone(),
+        }
+        .to_string();
+        message_zone(ui, Some((&question, crate::theme::TEXT)));
+        let buttons = vec2(ui.available_width(), button_height(ui));
+        let (delete, cancel) = widgets::fixed_row(ui, buttons, |ui| {
+            let delete = FontsText::Delete.to_string();
+            let cancel = CommonText::Cancel.to_string();
+            let delete_size = widgets::button_size(ui, &[&delete]);
+            let cancel_size = widgets::button_size(ui, &[&cancel]);
+            // Where Apply and Cancel are, in the order Tab reaches them.
+            let room =
+                ui.available_width() - delete_size.x - cancel_size.x - ui.spacing().item_spacing.x;
+            ui.add_space(room.max(0.0));
+            (
+                ui.add_sized(delete_size, egui::Button::new(delete))
+                    .clicked(),
+                ui.add_sized(cancel_size, egui::Button::new(cancel))
+                    .clicked(),
+            )
+        });
+        if cancel {
+            self.deleting = None;
+        } else if delete {
+            self.deleting = None;
+            match self.delete_kept(row, editor) {
+                Ok(()) => self.message = self.unsaved_note(),
+                Err(why) => self.message = Some(why),
+            }
+        }
+    }
+
+    /// Erases the file of the font of "Yours" at `row`, if it has one still there, and drops its
+    /// row.
+    fn delete_kept(&mut self, row: usize, editor: &Editor) -> Result<(), String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = &self.kept[row].path
+            && path.exists()
+            && let Some(dir) = self.library_dir.clone()
+        {
+            library::Library::new(dir).delete(&self.kept[row].name)?;
+        }
+        self.drop_kept(row, editor);
+        Ok(())
+    }
+
+    /// Drops the row of the font of "Yours" at `row`; the rows that point into "Yours" follow. If
+    /// it was shown, the drawing's own font is shown in its place.
+    fn drop_kept(&mut self, row: usize, editor: &Editor) {
+        if self.shown == Row::Kept(row) {
+            self.choose(Row::Drawing, editor);
+        }
+        self.kept.remove(row);
+        let after = |index: usize| match index.cmp(&row) {
+            std::cmp::Ordering::Less => Some(index),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(index - 1),
+        };
+        if let Row::Kept(index) = self.shown {
+            self.shown = after(index).map_or(Row::Drawing, Row::Kept);
+        }
+        self.tweakable = self.tweakable.take().and_then(|tweakable| {
+            Some(Tweakable {
+                row: after(tweakable.row)?,
+                ..tweakable
+            })
+        });
+        self.renaming = self.renaming.take().and_then(|renaming| {
+            Some(Renaming {
+                row: after(renaming.row)?,
+                ..renaming
+            })
+        });
+        self.deleting = None;
     }
 
     /// Reads "Yours" from the folder of fonts, if the window was given one and is not a page. A
@@ -787,6 +1077,12 @@ impl FontPanel {
         if let Some(tweakable) = &mut self.tweakable {
             tweakable.row = new_index(tweakable.row);
         }
+        if let Some(renaming) = &mut self.renaming {
+            renaming.row = new_index(renaming.row);
+        }
+        if let Some(deleting) = &mut self.deleting {
+            deleting.row = new_index(deleting.row);
+        }
         let mut slots: Vec<Option<Kept>> = std::mem::take(&mut self.kept)
             .into_iter()
             .map(Some)
@@ -906,11 +1202,10 @@ impl FontPanel {
         }
     }
 
-    /// The place kept for the settings of a conversion, the same height whatever it shows: the
-    /// export of the drawing's font, then, on the row of the tweakable font, the file it came from
-    /// and its settings. A change of the settings waits to be converted until they stay unchanged
-    /// for a while.
-    fn settings(&mut self, ui: &mut Ui, request: &mut Option<Request>, now: f64) {
+    /// The place kept for the settings of a conversion, the same height whatever it shows: on
+    /// the row of the tweakable font, the file it came from and its settings. A change of the
+    /// settings waits to be converted until they stay unchanged for a while.
+    fn settings(&mut self, ui: &mut Ui, now: f64) {
         let width = ui.available_width();
         widgets::fixed_region(ui, vec2(width, settings_height(ui)), |ui| {
             let line = vec2(width, compact_row_height(ui));
@@ -920,11 +1215,6 @@ impl FontPanel {
             // A slider is as tall as `interact_size` and its value a little taller: both the
             // height of a row, or the row grows by the difference.
             spacing.interact_size.y = line.y;
-            widgets::fixed_row(ui, line, |ui| {
-                if ui.button(FontsText::ExportAsciifont.to_string()).clicked() {
-                    *request = Some(Request::Export);
-                }
-            });
             let Some(tweakable) = &self.tweakable else {
                 return;
             };
@@ -1062,6 +1352,101 @@ fn file_stem(file: &str) -> String {
         .into_owned()
 }
 
+/// What the field of a name was left with: the name typed to keep, or nothing.
+enum Typed {
+    Keep,
+    Drop,
+}
+
+/// The field a font's name is typed in, `height` points high like the row it replaces. Enter
+/// keeps the name typed; Escape or a click elsewhere drops it. Escape is taken: it does not close
+/// the panel.
+fn name_field(ui: &mut Ui, renaming: &mut Renaming, height: f32) -> Option<Typed> {
+    let size = vec2(ui.available_width(), height);
+    let response = widgets::fixed_row(ui, size, |ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut renaming.text)
+                .desired_width(size.x)
+                .margin(vec2(2.0 * rows::ROW_PADDING, rows::ROW_PADDING)),
+        )
+    });
+    if !renaming.focused {
+        response.request_focus();
+        response.scroll_to_me(None);
+        renaming.focused = true;
+        return None;
+    }
+    if !response.lost_focus() {
+        return None;
+    }
+    let escape = ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if !escape && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        Some(Typed::Keep)
+    } else {
+        Some(Typed::Drop)
+    }
+}
+
+/// An entry of a menu of the list, greyed when it cannot be used; whether it was clicked, the
+/// menu then closing.
+fn menu_entry(ui: &mut Ui, enabled: bool, button: egui::Button<'_>) -> bool {
+    let clicked = ui.add_enabled(enabled, button).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// The menu of the drawing's own font: keeping it in "Yours" where a folder of fonts can hold
+/// it, and exporting it.
+fn drawing_menu(ui: &mut Ui, can_keep: bool) -> Option<RowAction> {
+    let mut action = None;
+    if can_keep && menu_entry(ui, true, egui::Button::new(FontsText::KeepInMyFonts.show())) {
+        action = Some(RowAction::Keep);
+    }
+    if menu_entry(
+        ui,
+        true,
+        egui::Button::new(FontsText::ExportAsciifont.show()),
+    ) {
+        action = Some(RowAction::Export(Row::Drawing));
+    }
+    action
+}
+
+/// The menu of the font of "Yours" at `index`: on the desktop, renaming, exporting and deleting
+/// it; in a page, where nothing is kept, exporting it and dropping it from the list. A font that
+/// could not be read cannot be exported.
+fn kept_menu(ui: &mut Ui, index: usize, readable: bool, browser: bool) -> Option<RowAction> {
+    let mut action = None;
+    if !browser {
+        let f2 = ui.ctx().format_shortcut(&egui::KeyboardShortcut::new(
+            egui::Modifiers::NONE,
+            egui::Key::F2,
+        ));
+        let rename = egui::Button::new(FontsText::Rename.show()).shortcut_text(f2);
+        if menu_entry(ui, true, rename) {
+            action = Some(RowAction::Rename(index));
+        }
+    }
+    let export = egui::Button::new(FontsText::ExportAsciifont.show());
+    if menu_entry(ui, readable, export) {
+        action = Some(RowAction::Export(Row::Kept(index)));
+    }
+    if browser {
+        if menu_entry(
+            ui,
+            true,
+            egui::Button::new(FontsText::RemoveFromList.show()),
+        ) {
+            action = Some(RowAction::Remove(index));
+        }
+    } else if menu_entry(ui, true, egui::Button::new(FontsText::Delete.show())) {
+        action = Some(RowAction::Delete(index));
+    }
+    action
+}
+
 /// A small grey title over a part of the list.
 fn part_title(ui: &mut Ui, title: FontsText) {
     ui.label(RichText::new(title.to_string()).small().weak());
@@ -1071,32 +1456,36 @@ fn part_title(ui: &mut Ui, title: FontsText) {
 const MESSAGE_LINES: usize = 2;
 
 /// The message of the panel in `color`, in a place of `MESSAGE_LINES` lines that it never
-/// outgrows: a longer message (a path, most of the time) ends with an ellipsis on its last line
-/// and is given whole in a tooltip, and a screen reader reads it whole.
+/// outgrows, not even by a fraction of a pixel: a longer message (a path, most of the time) ends
+/// with an ellipsis on its last line and is given whole in a tooltip, and a screen reader reads
+/// it whole.
 fn message_zone(ui: &mut Ui, message: Option<(&str, egui::Color32)>) {
     let width = ui.available_width();
     let height = MESSAGE_LINES as f32 * ui.text_style_height(&TextStyle::Body);
-    widgets::fixed_region(ui, vec2(width, height), |ui| {
-        let Some((text, color)) = message else {
-            return;
-        };
-        let mut job = egui::text::LayoutJob::single_section(
-            text.to_owned(),
-            egui::TextFormat::simple(TextStyle::Body.resolve(ui.style()), color),
-        );
-        job.wrap = egui::text::TextWrapping {
-            max_width: width,
-            max_rows: MESSAGE_LINES,
-            break_anywhere: false,
-            overflow_character: Some('…'), // text-ok: a sign, spelled alike in every language
-        };
-        let galley = ui.painter().layout_job(job);
-        let elided = galley.elided;
-        let response = ui.add(egui::Label::new(galley));
-        if elided {
-            response.on_hover_text(text);
-        }
-    });
+    let Some((text, color)) = message else {
+        ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+        return;
+    };
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat::simple(TextStyle::Body.resolve(ui.style()), color),
+    );
+    job.wrap = egui::text::TextWrapping {
+        max_width: width,
+        max_rows: MESSAGE_LINES,
+        break_anywhere: false,
+        overflow_character: Some('…'), // text-ok: a sign, spelled alike in every language
+    };
+    let galley = ui.painter().layout_job(job);
+    let elided = galley.elided;
+    // Painted in a place of its own size, not laid out as a label, whose lines may round a
+    // little taller than the style says.
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    ui.painter_at(rect).galley(rect.min, galley, color);
+    if elided {
+        response.on_hover_text(text);
+    }
 }
 
 /// The height of a button of one line: its text and its padding, at least `interact_size.y`.
@@ -2569,11 +2958,23 @@ mod tests {
                 .unwrap();
         }
         let mut harness = open_panel_on_folder(data.path(), vec2(880.0, 560.0));
+        // Where the rows are painted: the clip of the first title of the list, which shows now.
+        let title = harness.get_by_label("This drawing").rect();
+        let list = harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|clipped| {
+                title
+                    .expand(0.5)
+                    .contains_rect(clipped.shape.visual_bounding_rect())
+            })
+            .map(|clipped| clipped.clip_rect)
+            .max_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the title paints");
         let visible = |harness: &PanelHarness, name: &str| {
-            let top = harness.get_by_label("Fonts").rect().bottom();
-            let bottom = harness.get_by_label("Export .asciifont…").rect().top();
-            let row = harness.get_by_label(name).rect();
-            row.top() >= top && row.bottom() <= bottom
+            list.expand(0.5)
+                .contains_rect(harness.get_by_label(name).rect())
         };
         assert!(!visible(&harness, "Aa 01"), "Yours starts below the fold");
         // Slowly enough to be seen waiting.
@@ -2600,5 +3001,78 @@ mod tests {
         harness.run();
         assert_eq!(harness.state().0.shown, Row::Kept(12));
         assert!(visible(&harness, "Abel"), "the row kept is in view");
+    }
+
+    #[test]
+    fn a_panel_the_window_has_not_laid_draws_nothing_and_a_tiny_place_holds_nothing() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::blank(8, 4).unwrap();
+        let mut panel = FontPanel::default();
+        panel.open(&mut editor);
+        assert_eq!(editor.overlay_left, None, "no place, nothing covered");
+        frame(&ctx, &mut panel, &mut editor, Vec::new());
+        assert!(panel.is_open, "it waits for its place");
+        // A place smaller than the frame of the panel: egui is never asked for a negative size.
+        panel.set_place(Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(4.0, 4.0)));
+        frame(&ctx, &mut panel, &mut editor, Vec::new());
+        assert!(panel.is_open);
+    }
+
+    /// Three fonts kept in memory, as a page keeps them: "Ant", "Dots" and "Dots 2".
+    fn kept_in_memory() -> (FontPanel, Editor) {
+        let mut panel = FontPanel {
+            pilot: Pilot::InFrame { budget: u64::MAX },
+            ..Default::default()
+        };
+        panel.set_browser(true);
+        let mut tiny = Font::new(2, 2).unwrap();
+        tiny.push(Some('#'), vec![true, false, false, true])
+            .unwrap();
+        let bytes = asciitect_io::write_font_file(&tiny).into_bytes();
+        for file in ["Dots.asciifont", "Dots.asciifont", "Ant.asciifont"] {
+            panel.accept(file, bytes.clone()).unwrap();
+        }
+        (panel, Editor::blank(8, 4).unwrap())
+    }
+
+    fn names(panel: &FontPanel) -> Vec<&str> {
+        panel.kept.iter().map(|kept| kept.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_font_kept_in_memory_is_renamed_by_the_rules_of_the_folder() {
+        let (mut panel, _) = kept_in_memory();
+        panel.open_rename(1);
+        for (refused, why) in [
+            ("Dots 2", FontsText::ChooseDifferentName.to_string()),
+            ("a/b", FontsText::BadFontName.to_string()),
+        ] {
+            panel.renaming.as_mut().unwrap().text = refused.into();
+            panel.commit_rename();
+            assert_eq!(panel.message.as_deref(), Some(why.as_str()), "{refused}");
+            assert!(panel.renaming.is_some(), "the field stays open");
+        }
+        panel.renaming.as_mut().unwrap().text = " Zed ".into();
+        panel.commit_rename();
+        assert!(panel.renaming.is_none());
+        assert_eq!(names(&panel), ["Ant", "Dots 2", "Zed"]);
+        // Its own name again is no clash.
+        panel.open_rename(2);
+        panel.commit_rename();
+        assert_eq!(names(&panel), ["Ant", "Dots 2", "Zed"]);
+    }
+
+    #[test]
+    fn dropping_a_row_keeps_the_rows_after_it_pointing_at_their_fonts() {
+        let (mut panel, editor) = kept_in_memory();
+        panel.choose(Row::Kept(2), &editor);
+        panel.open_rename(2);
+        panel.drop_kept(0, &editor);
+        assert_eq!(names(&panel), ["Dots", "Dots 2"]);
+        assert_eq!(panel.shown, Row::Kept(1), "Dots 2 is still shown");
+        assert_eq!(panel.renaming.as_ref().map(|it| it.row), Some(1));
+        panel.drop_kept(1, &editor);
+        assert_eq!(panel.shown, Row::Drawing, "the font shown went");
+        assert!(panel.renaming.is_none(), "and its field with it");
     }
 }

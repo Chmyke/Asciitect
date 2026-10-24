@@ -66,12 +66,10 @@ fn shows(window: &Window, font: &Font) -> bool {
 }
 
 #[test]
-fn the_panel_in_a_page_has_one_button_to_open_any_font_one_to_export_and_no_library() {
+fn the_panel_in_a_page_has_one_button_to_open_any_font_and_no_library() {
     let (window, _browser) = with_panel();
     window.get_by_label("Built-in");
     window.get_by_label("Import…");
-    // The export button is right there, not behind a part that keeps fonts.
-    window.get_by_label("Export .asciifont…");
     // "Yours" is there, and lists nothing kept on the computer.
     window.get_by_label("Yours");
     window.get_by_label(NONE_YET);
@@ -192,7 +190,7 @@ fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() 
     let mut window = window_of(app);
     window.get_by_label("Fonts…").click();
     window.run();
-    press(&mut window, "Export .asciifont…");
+    export_row(&mut window, "Document font");
     let font = window.state().editor.session.doc().font.clone();
     let downloads = browser.downloads.borrow();
     assert_eq!(downloads.len(), 1);
@@ -206,7 +204,7 @@ fn export_asciifont_downloads_the_document_font_under_the_name_of_the_drawing() 
 
 /// A font only tried on the drawing has not been kept: what leaves is the drawing's own.
 #[test]
-fn export_asciifont_while_a_font_is_tried_downloads_the_drawings_own_font() {
+fn export_from_document_font_downloads_the_drawings_own_font_even_while_another_is_tried() {
     let browser = FakeBrowser::new();
     let mut app = App::new().with_browser(browser.clone());
     app.editor = Editor::blank(16, 8).unwrap();
@@ -219,7 +217,7 @@ fn export_asciifont_while_a_font_is_tried_downloads_the_drawings_own_font() {
         .click();
     window.run();
     assert_eq!(window.state().editor.session.doc().font.cell_h(), 24);
-    press(&mut window, "Export .asciifont…");
+    export_row(&mut window, "Document font");
     let downloads = browser.downloads.borrow();
     assert_eq!(downloads.len(), 1);
     assert_eq!(downloads[0].1, write_font_file(&own).into_bytes());
@@ -279,8 +277,9 @@ fn a_new_drawing_keeps_the_page_panel_without_a_library() {
     press(&mut window, "Create");
     window.get_by_label("Fonts…").click();
     window.run();
-    window.get_by_label("Export .asciifont…");
     window.get_by_label(NONE_YET);
+    font_row_menu(&mut window, "Document font");
+    assert!(query_menu_entry(&window, "Export .asciifont…").is_some());
 }
 
 #[test]
@@ -348,4 +347,61 @@ fn an_imported_font_is_listed_in_yours_for_the_page_and_nothing_is_kept() {
         browser.downloads.borrow().is_empty(),
         "nothing leaves the page"
     );
+}
+
+/// Asks the font panel to export the font of the row called `name`, from its menu.
+fn export_row(window: &mut Window, name: &str) {
+    font_row_menu(window, name);
+    menu_entry(window, "Export .asciifont…");
+}
+
+/// A page with "Tiny dots" imported in its font panel, shown.
+fn with_tiny_dots() -> (Window, Rc<FakeBrowser>) {
+    let (mut window, browser) = with_panel();
+    press(&mut window, "Import…");
+    browser.deliver_file("Tiny dots.asciifont", write_font_file(&tiny()));
+    window.run();
+    (window, browser)
+}
+
+#[test]
+fn a_font_of_yours_in_a_page_is_exported_or_removed_and_the_document_font_only_exported() {
+    let (mut window, browser) = with_tiny_dots();
+    font_row_menu(&mut window, "Tiny dots");
+    for entry in ["Export .asciifont…", "Remove from list"] {
+        assert!(query_menu_entry(&window, entry).is_some(), "{entry}");
+    }
+    for entry in ["Rename", "Delete"] {
+        assert!(query_menu_entry(&window, entry).is_none(), "{entry}");
+    }
+    menu_entry(&mut window, "Export .asciifont…");
+    {
+        let downloads = browser.downloads.borrow();
+        assert_eq!(downloads.len(), 1);
+        assert_eq!(downloads[0].0, "Tiny dots.asciifont");
+        assert_eq!(downloads[0].1, write_font_file(&tiny()).into_bytes());
+    }
+    font_row_menu(&mut window, "Document font");
+    assert!(query_menu_entry(&window, "Export .asciifont…").is_some());
+    assert!(query_menu_entry(&window, "Keep in my fonts").is_none());
+}
+
+#[test]
+fn remove_from_list_drops_the_row_for_the_page() {
+    let (mut window, browser) = with_panel();
+    let own = window.state().editor.session.doc().font.clone();
+    press(&mut window, "Import…");
+    browser.deliver_file("Tiny dots.asciifont", write_font_file(&tiny()));
+    window.run();
+    assert!(shows(&window, &tiny()));
+    font_row_menu(&mut window, "Tiny dots");
+    menu_entry(&mut window, "Remove from list");
+    assert!(window.query_by_label("Tiny dots").is_none());
+    window.get_by_label(NONE_YET);
+    // It was shown: the drawing has its own font back.
+    assert_eq!(window.state().editor.session.doc().font, own);
+    press(&mut window, "Cancel");
+    window.get_by_label("Fonts…").click();
+    window.run();
+    assert!(window.query_by_label("Tiny dots").is_none(), "for the page");
 }

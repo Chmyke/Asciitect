@@ -24,7 +24,8 @@ fn ask_for(purpose: &Purpose, name: String) -> Ask {
         Purpose::ExportGif(_) => Ask::SaveGif(name),
         Purpose::ExportText(_) => Ask::SaveText(name),
         Purpose::OpenFont => Ask::OpenFont,
-        Purpose::SaveFont => Ask::SaveFont(name),
+        // The font's own name, not the drawing's.
+        Purpose::SaveFont { name, .. } => Ask::SaveFont(name.clone()),
         Purpose::OpenImage { .. } => Ask::OpenImage,
     }
 }
@@ -38,7 +39,7 @@ fn extension_of(purpose: &Purpose) -> Option<&'static str> {
         Purpose::ExportPng { .. } => Some(files::PNG_EXTENSION),
         Purpose::ExportGif(_) => Some(GIF_EXTENSION),
         Purpose::ExportText(_) => Some(files::TEXT_EXTENSION),
-        Purpose::SaveFont => Some(FONT_EXTENSION),
+        Purpose::SaveFont { .. } => Some(FONT_EXTENSION),
     }
 }
 
@@ -47,10 +48,10 @@ impl App {
         use crate::fonts::Request;
         match request {
             Request::Open => self.choose(Purpose::OpenFont),
-            Request::Export => {
-                self.editor.session.finish_glyph_stroke();
-                self.choose(Purpose::SaveFont);
-            }
+            Request::Export { font, name } => self.choose(Purpose::SaveFont {
+                font: Box::new(font),
+                name,
+            }),
         }
     }
 
@@ -131,20 +132,20 @@ impl App {
                     self.panels.fonts.error(error);
                 }
             }
-            Purpose::SaveFont => self.write_font(path),
+            Purpose::SaveFont { font, .. } => self.write_font(path, &font),
             Purpose::OpenImage { converts } => self.read_image(&path, converts),
         }
     }
 
-    /// Writes the document's font at `path`, unless that would write over a project.
-    fn write_font(&mut self, path: PathBuf) {
+    /// Writes `font` at `path`, unless that would write over a project.
+    fn write_font(&mut self, path: PathBuf, font: &asciitect_core::Font) {
         if self.editor.is_project_file(&path) {
             self.panels
                 .fonts
                 .error(FileText::RefusingOverwriteWithFont.to_string());
             return;
         }
-        let text = asciitect_io::write_font_file(self.editor.session.drawing_font());
+        let text = asciitect_io::write_font_file(font);
         if let Err(error) = asciitect_io::save_atomic(&path, &text) {
             self.panels
                 .fonts

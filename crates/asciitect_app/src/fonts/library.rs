@@ -142,6 +142,7 @@ impl Library {
         Ok(to)
     }
 
+    /// Erases the file of the font kept as `name`.
     pub fn delete(&self, name: &str) -> Result<(), String> {
         std::fs::remove_file(self.file(&checked_name(name)?)).map_err(|e| e.to_string())
     }
@@ -161,9 +162,9 @@ fn read_font(path: &Path, name: &str) -> Result<Font, String> {
 }
 
 /// `name` trimmed, if a file can carry it on every system: letters, digits, spaces, `-` and
-/// `_`, not a name Windows reserves, at most [`MAX_NAME_BYTES`] long.
-#[cfg(not(target_arch = "wasm32"))]
-fn checked_name(name: &str) -> Result<String, String> {
+/// `_`, not a name Windows reserves, at most [`MAX_NAME_BYTES`] long. A font kept in memory
+/// follows the same rule: it may be exported, and its name is that of the file.
+pub fn checked_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty()
         || name.len() > MAX_NAME_BYTES
