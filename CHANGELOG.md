@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.4 · 2026-10-28
+
+- **New** · A brand new Fonts panel: it opens on the right so your whole drawing stays in view, every font is written in itself, and an imported font is kept for you at once.
+- **New** · Tweak an imported font's cell, size and ink and watch your drawing follow on its own, no more Update button.
+- **New** · Right-click your fonts to rename, export or delete them, and keep a font whose glyphs you retouched.
+- **New** · Trying a font shows the characters it lacks right on your drawing, and offers the closest ones instead.
+- **New** · Select any shape: a Lasso on Q and a Magic wand on W join the rectangle; Shift adds, Alt removes.
+- **New** · Fat brushes: round or square tips of any size for the pencil and the eraser, with \[ and \] to shrink and grow them.
+- **New** · Glyphs are sorted into tabs (letters, lines, blocks, arrows…), with your recent ones first and a window right by the brush.
+- **New** · Solo a layer to see it alone on screen, without touching your export.
+- The shortcut help has a search box, the canvas size grows or shrinks one cell at a time, and dragging the fill paints every cell it crosses.
+- **Fixed** · The + key now zooms in on AZERTY keyboards and on the keypad too.
+- **Fixed** · A window taller than your screen is brought back within it at launch.
+
 ## 0.1.3 · 2026-10-22
 
 - **New** · Turn a picture into ASCII art: open it or paste it, tune the look right on your drawing, and it lands on a new layer you can retouch cell by cell.

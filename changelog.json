@@ -1,5 +1,65 @@
 [
   {
+    "version": "0.1.4",
+    "date": "2026-10-28",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A brand new Fonts panel: it opens on the right so your whole drawing stays in view, every font is written in itself, and an imported font is kept for you at once.",
+        "fr": "Un tout nouveau panneau des polices : il s'ouvre à droite pour garder tout le dessin sous les yeux, chaque police s'écrit avec elle-même, et une police importée est rangée pour vous d'office."
+      },
+      {
+        "tag": "new",
+        "en": "Tweak an imported font's cell, size and ink and watch your drawing follow on its own, no more Update button.",
+        "fr": "Réglez la case, la taille et l'encre d'une police importée et regardez le dessin suivre tout seul, sans bouton à cliquer."
+      },
+      {
+        "tag": "new",
+        "en": "Right-click your fonts to rename, export or delete them, and keep a font whose glyphs you retouched.",
+        "fr": "Un clic droit sur vos polices pour les renommer, les exporter ou les supprimer, et garder une police dont vous avez retouché les glyphes."
+      },
+      {
+        "tag": "new",
+        "en": "Trying a font shows the characters it lacks right on your drawing, and offers the closest ones instead.",
+        "fr": "Essayer une police montre sur le dessin les caractères qui lui manquent, et propose les plus proches à la place."
+      },
+      {
+        "tag": "new",
+        "en": "Select any shape: a Lasso on Q and a Magic wand on W join the rectangle; Shift adds, Alt removes.",
+        "fr": "Sélectionnez n'importe quelle forme : un lasso sur Q et une baguette magique sur W rejoignent le rectangle ; Maj ajoute, Alt retire."
+      },
+      {
+        "tag": "new",
+        "en": "Fat brushes: round or square tips of any size for the pencil and the eraser, with [ and ] to shrink and grow them.",
+        "fr": "Des pinceaux bien gras : pointes rondes ou carrées de toutes tailles pour le crayon et la gomme, avec [ et ] pour les rétrécir ou les grossir."
+      },
+      {
+        "tag": "new",
+        "en": "Glyphs are sorted into tabs (letters, lines, blocks, arrows…), with your recent ones first and a window right by the brush.",
+        "fr": "Les glyphes sont rangés par onglets (lettres, traits, blocs, flèches…), vos récents en premier, et une fenêtre juste à côté du pinceau."
+      },
+      {
+        "tag": "new",
+        "en": "Solo a layer to see it alone on screen, without touching your export.",
+        "fr": "Isolez un calque pour le voir seul à l'écran, sans rien changer à l'export."
+      },
+      {
+        "en": "The shortcut help has a search box, the canvas size grows or shrinks one cell at a time, and dragging the fill paints every cell it crosses.",
+        "fr": "L'aide des raccourcis a sa barre de recherche, la taille du canevas grandit ou rétrécit case par case, et glisser le remplissage peint chaque case traversée."
+      },
+      {
+        "tag": "fix",
+        "en": "The + key now zooms in on AZERTY keyboards and on the keypad too.",
+        "fr": "La touche + zoome enfin aussi sur un clavier AZERTY et sur le pavé numérique."
+      },
+      {
+        "tag": "fix",
+        "en": "A window taller than your screen is brought back within it at launch.",
+        "fr": "Une fenêtre plus haute que l'écran est ramenée dedans au lancement."
+      }
+    ]
+  },
+  {
     "version": "0.1.3",
     "date": "2026-10-22",
     "items": [
