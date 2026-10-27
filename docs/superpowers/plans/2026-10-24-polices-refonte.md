@@ -209,4 +209,34 @@
 
 ## État
 
-(à remplir à la fin)
+2026-10-28 : lot fait, relu tâche par tâche puis en entier, `verify.ps1` PASS sur la branche à
+jour de `main` (2 562 tests au passage précédent, 0 échec, banc Edge compris), wasm 8 298 421
+octets (marge 4 284 491 sous 12 Mio). Fusionné dans `main` en avance rapide, pas poussé.
+
+Ce qui change pour l'utilisateur : le panneau « Fonts… » s'ouvre à droite, à la place de la
+colonne Typographer, et le dessin reste entier à sa gauche ; une liste en trois parties (This
+drawing, Built-in, Yours), chaque police écrite avec elle-même ; « Import… », « Apply »,
+« Cancel » toujours visibles ; une police importée entre d'office dans « Yours » ; ses réglages
+(case, taille, encre) s'appliquent seuls une demi-seconde après le dernier changement ; clic droit
+pour renommer (ou F2, double-clic), exporter, supprimer (avec question), garder la police du
+dessin (« Keep in my fonts »).
+
+Décisions prises en cours de route (à revoir si besoin) :
+- Au moins **5** lignes de police entières à 880x560 (6 mesurées), au lieu de 7 estimées dans
+  la spec : la liste défile.
+- Un nom trop large est d'abord dessiné plus petit (moins de pixels d'écran par pixel de police),
+  puis coupé avec « … ».
+- Les flèches sautent une police illisible de « Yours ».
+- La liste défile jusqu'à une police qu'on importe.
+- En ligne : double-clic ou F2 renomment en mémoire ; « Remove from list » ne pose pas de
+  question.
+- Échap répond « non » à la question de suppression au lieu de fermer le panneau.
+- Le résumé d'une ligne s'écrit à l'anglaise : « 8×16 · 2,511 ».
+
+À regarder à l'œil sur le PC :
+- Le panneau à 880x560, puis fenêtre agrandie, puis à 125 et 150 % d'affichage.
+- Importer `test-asciitect\polices\consola.ttf`, changer Size et voir le dessin suivre sans
+  bouton ; Apply, puis Ctrl+Z.
+- Renommer (clic droit, F2, double-clic), supprimer, « Keep in my fonts » après avoir retouché un
+  glyphe.
+- La version en ligne dans Edge : Import…, Export depuis le clic droit.
