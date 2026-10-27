@@ -530,7 +530,8 @@ impl FontPanel {
     /// Down and up arrows pick the next and the previous row, through the three parts of the
     /// list, unless a field takes the keys.
     fn walk_with_keys(&mut self, ctx: &egui::Context, editor: &Editor) {
-        if ctx.egui_wants_keyboard_input() {
+        // A menu open takes the arrows for its own entries.
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
             return;
         }
         let (down, up) = ctx.input_mut(|input| {
@@ -845,11 +846,11 @@ impl FontPanel {
     /// Renames the font of "Yours" at `row` to `wanted`, in the folder or in memory.
     fn rename_kept(&mut self, row: usize, wanted: &str) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.kept[row].path.is_some()
+        if let Some(path) = self.kept[row].path.clone()
             && let Some(dir) = self.library_dir.clone()
         {
             let library = library::Library::new(dir);
-            let name = library.rename(&self.kept[row].name, wanted)?;
+            let name = library.rename(&path, wanted)?;
             let kept = &mut self.kept[row];
             kept.path = Some(library.file(&name));
             kept.name = name;
@@ -915,7 +916,7 @@ impl FontPanel {
             && path.exists()
             && let Some(dir) = self.library_dir.clone()
         {
-            library::Library::new(dir).delete(&self.kept[row].name)?;
+            library::Library::new(dir).delete(path)?;
         }
         self.drop_kept(row, editor);
         Ok(())
@@ -1161,11 +1162,14 @@ impl FontPanel {
         let row = tweakable.row;
         let kept = &mut self.kept[row];
         #[cfg(not(target_arch = "wasm32"))]
-        if kept.path.is_some()
+        if let Some(path) = &kept.path
             && let Some(dir) = self.library_dir.clone()
-            && let Err(error) = library::Library::new(dir.clone()).replace(&kept.name, &font)
+            && let Err(error) = library::Library::new(dir.clone()).replace(path, &font)
         {
-            self.message = Some(format!("{}: {error}", dir.display()));
+            let why = format!("{}: {error}", dir.display());
+            self.message = Some(why.clone());
+            // Kept on the row, so the explanation comes back when another message gives way.
+            tweakable.unsaved = Some(why);
         }
         kept.font = Ok(font.clone());
         if self.shown == Row::Kept(row) {
@@ -3127,5 +3131,78 @@ mod tests {
         assert_eq!(names(&panel), ["Aardvark", "Ant", "Dots"]);
         panel.drop_incoming();
         assert_eq!(panel.shown, Row::Kept(0), "Aardvark, sorted first");
+    }
+
+    #[test]
+    fn a_font_copied_by_hand_is_renamed_and_deleted_whatever_its_file_is_called() {
+        let data = tempfile::tempdir().unwrap();
+        let text = asciitect_io::write_font_file(&font_of(2, 2, 2));
+        for file in ["Consolas (1).asciifont", "a.b.asciifont"] {
+            std::fs::write(data.path().join(file), &text).unwrap();
+        }
+        let mut harness = open_panel_on_folder(data.path(), vec2(800.0, 1600.0));
+        let (panel, editor) = harness.state_mut();
+        let row = panel
+            .kept
+            .iter()
+            .position(|kept| kept.name == "a.b")
+            .unwrap();
+        panel.rename_kept(row, "Renamed").unwrap();
+        assert!(data.path().join("Renamed.asciifont").is_file());
+        assert!(!data.path().join("a.b.asciifont").exists());
+        let row = panel
+            .kept
+            .iter()
+            .position(|kept| kept.name == "Consolas (1)")
+            .unwrap();
+        panel.delete_kept(row, editor).unwrap();
+        assert!(!data.path().join("Consolas (1).asciifont").exists());
+        assert!(data.path().join("Renamed.asciifont").is_file());
+    }
+
+    #[test]
+    fn a_failed_reconversion_keeps_its_explanation_on_the_row() {
+        let data = tempfile::tempdir().unwrap();
+        library::Library::new(data.path().to_owned())
+            .keep("Ant", &font_of(2, 2, 2))
+            .unwrap();
+        let mut harness = open_panel_on_folder(data.path(), vec2(800.0, 1600.0));
+        let (panel, _) = harness.state_mut();
+        // The file went away behind the panel's back.
+        std::fs::remove_file(data.path().join("Ant.asciifont")).unwrap();
+        panel.tweakable = Some(Tweakable {
+            row: 0,
+            file: "Ant.ttf".into(),
+            bytes: Arc::from(Vec::new()),
+            done: ImportOptions::default(),
+            asked: ImportOptions::default(),
+            unsaved: None,
+        });
+        panel.reconverted(font_of(3, 3, 1), ImportOptions::default());
+        let why = panel.message.clone().expect("the message says why");
+        assert_eq!(panel.tweakable.as_ref().unwrap().unsaved, Some(why));
+    }
+
+    #[test]
+    fn the_arrows_leave_the_list_alone_while_a_menu_is_open() {
+        use egui_kittest::kittest::Queryable;
+        let data = tempfile::tempdir().unwrap();
+        let library = library::Library::new(data.path().to_owned());
+        library.keep("Ant", &font_of(3, 5, 4)).unwrap();
+        library.keep("Bee", &font_of(2, 2, 4)).unwrap();
+        let mut harness = open_panel_on_folder(data.path(), vec2(1240.0, 820.0));
+        click(&mut harness, "Ant");
+        assert_eq!(harness.state().0.shown, Row::Kept(0));
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Ant")
+            .click_secondary();
+        harness.run();
+        assert!(egui::Popup::is_any_open(&harness.ctx));
+        press(&mut harness, egui::Key::ArrowDown);
+        assert_eq!(
+            harness.state().0.shown,
+            Row::Kept(0),
+            "the menu took the key"
+        );
     }
 }

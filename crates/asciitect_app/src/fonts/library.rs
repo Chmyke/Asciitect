@@ -87,7 +87,13 @@ impl Library {
             let kept = if index == 1 {
                 name.clone()
             } else {
-                format!("{name} {index}")
+                // The version number must not push the name past the limit.
+                let suffix = format!(" {index}");
+                let mut end = name.len().min(MAX_NAME_BYTES - suffix.len());
+                while !name.is_char_boundary(end) {
+                    end -= 1;
+                }
+                format!("{}{suffix}", name[..end].trim_end())
             };
             let path = self.file(&kept);
             match std::fs::OpenOptions::new()
@@ -115,36 +121,36 @@ impl Library {
         self.keep(&clean_name(file_stem), font)
     }
 
-    /// Rewrites the font kept as `name`, which must exist.
-    pub fn replace(&self, name: &str, font: &Font) -> Result<(), String> {
-        let path = self.file(&checked_name(name)?);
+    /// Rewrites the file `path` of a kept font, which must exist. The path is the one the list
+    /// gave: a file copied by hand may carry a name this library would not choose.
+    pub fn replace(&self, path: &Path, font: &Font) -> Result<(), String> {
         if !path.is_file() {
             return Err(FontsText::FontNotInLibrary.to_string());
         }
-        asciitect_io::save_atomic(&path, &asciitect_io::write_font_file(font))
+        asciitect_io::save_atomic(path, &asciitect_io::write_font_file(font))
             .map_err(|e| e.to_string())
     }
 
-    /// Renames the font kept as `from`. A name another font has is refused. Gives the new name.
-    pub fn rename(&self, from: &str, to: &str) -> Result<String, String> {
+    /// Renames the font kept in the file `from` to `to`. A name another font has is refused.
+    /// Gives the new name. Only the new name follows the naming rules.
+    pub fn rename(&self, from: &Path, to: &str) -> Result<String, String> {
         let to = checked_name(to)?;
-        let from = checked_name(from)?;
-        if from == to {
+        let to_path = self.file(&to);
+        if to_path == from {
             return Ok(to);
         }
-        let to_path = self.file(&to);
         // On a case-insensitive disk `a` and `A` are one file, and renaming it is allowed; on
         // another, they are two fonts and the second must not be overwritten.
-        if to_path.exists() && !same_file(&self.file(&from), &to_path) {
+        if to_path.exists() && !same_file(from, &to_path) {
             return Err(FontsText::ChooseDifferentName.to_string());
         }
-        std::fs::rename(self.file(&from), &to_path).map_err(|e| e.to_string())?;
+        std::fs::rename(from, &to_path).map_err(|e| e.to_string())?;
         Ok(to)
     }
 
-    /// Erases the file of the font kept as `name`.
-    pub fn delete(&self, name: &str) -> Result<(), String> {
-        std::fs::remove_file(self.file(&checked_name(name)?)).map_err(|e| e.to_string())
+    /// Erases the file `path` of a kept font.
+    pub fn delete(&self, path: &Path) -> Result<(), String> {
+        std::fs::remove_file(path).map_err(|e| e.to_string())
     }
 }
 
@@ -182,7 +188,6 @@ pub fn checked_name(name: &str) -> Result<String, String> {
 }
 
 /// A valid name made from a file name: what a name cannot hold becomes a space.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn clean_name(stem: &str) -> String {
     let spaced: String = stem
         .chars()
@@ -357,19 +362,19 @@ mod tests {
         library.keep("A", &font(1, 1)).unwrap();
         library.keep("B", &font(2, 2)).unwrap();
         assert_eq!(
-            library.rename("A", "B/C"),
+            library.rename(&library.file("A"), "B/C"),
             Err(FontsText::BadFontName.to_string())
         );
         assert_eq!(
-            library.rename("A", "B"),
+            library.rename(&library.file("A"), "B"),
             Err(FontsText::ChooseDifferentName.to_string())
         );
         assert_eq!(files(&dir), ["A.asciifont", "B.asciifont"]);
         let listed = library.list().unwrap();
         assert_eq!(listed[0].font.as_ref().unwrap(), &font(1, 1));
         assert_eq!(listed[1].font.as_ref().unwrap(), &font(2, 2));
-        assert_eq!(library.rename("A", "A").unwrap(), "A");
-        assert_eq!(library.rename("A", " Z ").unwrap(), "Z");
+        assert_eq!(library.rename(&library.file("A"), "A").unwrap(), "A");
+        assert_eq!(library.rename(&library.file("A"), " Z ").unwrap(), "Z");
         assert_eq!(files(&dir), ["B.asciifont", "Z.asciifont"]);
     }
 
@@ -395,12 +400,12 @@ mod tests {
         library.keep("a", &font(1, 1)).unwrap();
         let insensitive = dir.path().join("A.asciifont").exists();
         if insensitive {
-            assert_eq!(library.rename("a", "A").unwrap(), "A");
+            assert_eq!(library.rename(&library.file("a"), "A").unwrap(), "A");
             assert_eq!(files(&dir), ["A.asciifont"]);
         } else {
             library.keep("A", &font(2, 2)).unwrap();
             assert_eq!(
-                library.rename("a", "A"),
+                library.rename(&library.file("a"), "A"),
                 Err(FontsText::ChooseDifferentName.to_string())
             );
             assert_eq!(files(&dir), ["A.asciifont", "a.asciifont"]);
@@ -413,9 +418,9 @@ mod tests {
         let library = library(&dir);
         library.keep("A", &font(1, 1)).unwrap();
         library.keep("B", &font(2, 2)).unwrap();
-        library.delete("A").unwrap();
+        library.delete(&library.file("A")).unwrap();
         assert_eq!(files(&dir), ["B.asciifont"]);
-        assert!(library.delete("../B").is_err());
+        assert!(library.delete(&library.file("Missing")).is_err());
         assert_eq!(files(&dir), ["B.asciifont"]);
     }
 
@@ -424,12 +429,63 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = library(&dir);
         library.keep("Consolas", &font(8, 16)).unwrap();
-        library.replace("Consolas", &font(5, 9)).unwrap();
+        library
+            .replace(&library.file("Consolas"), &font(5, 9))
+            .unwrap();
         let listed = library.list().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Consolas");
         assert_eq!(listed[0].font.as_ref().unwrap(), &font(5, 9));
-        assert!(library.replace("Missing", &font(1, 1)).is_err());
+        assert!(
+            library
+                .replace(&library.file("Missing"), &font(1, 1))
+                .is_err()
+        );
         assert_eq!(files(&dir), ["Consolas.asciifont"]);
+    }
+
+    #[test]
+    fn a_font_copied_by_hand_under_any_stem_is_deleted_and_renamed_by_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = library(&dir);
+        let text = asciitect_io::write_font_file(&font(1, 1));
+        let mut stems = vec!["a.b.asciifont", "Consolas (1).asciifont"];
+        stems.push("X.ASCIIFONT");
+        for file in &stems {
+            std::fs::write(dir.path().join(file), &text).unwrap();
+        }
+        let listed = library.list().unwrap();
+        assert_eq!(listed.len(), stems.len());
+        for kept in &listed {
+            let renamed = library.rename(&kept.path, "Fresh").unwrap();
+            assert_eq!(renamed, "Fresh");
+            library.delete(&library.file("Fresh")).unwrap();
+        }
+        assert!(files(&dir).is_empty());
+        for file in &stems {
+            std::fs::write(dir.path().join(file), &text).unwrap();
+        }
+        for kept in library.list().unwrap() {
+            library.replace(&kept.path, &font(2, 2)).unwrap();
+            library.delete(&kept.path).unwrap();
+        }
+        assert!(files(&dir).is_empty());
+    }
+
+    #[test]
+    fn a_hundred_byte_name_imported_twice_can_be_renamed_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = library(&dir);
+        let stem = "é".repeat(50);
+        assert_eq!(stem.len(), 100);
+        let first = library.import(&stem, &font(1, 1)).unwrap();
+        let second = library.import(&stem, &font(1, 1)).unwrap();
+        assert_ne!(first, second);
+        assert!(second.len() <= 100, "{}", second.len());
+        let path = library.file(&second);
+        let renamed = library.rename(&path, "Second").unwrap();
+        assert_eq!(renamed, "Second");
+        library.delete(&library.file("Second")).unwrap();
+        assert_eq!(files(&dir), [format!("{first}.asciifont")]);
     }
 }
