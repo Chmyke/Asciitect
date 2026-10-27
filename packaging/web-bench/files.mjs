@@ -112,6 +112,10 @@ const FONTS_BUTTON = 'Fonts button of the side panel';
 // (the first entry in a page: Keep in my fonts is only offered on the desktop).
 const FONT_ROW = 'Document font row of the font panel';
 const FONT_EXPORT = 'Export .asciifont entry of the menu of that row';
+// The second row of "Yours" (after two imports of font.ttf: "font 2") and its menu's first entry in a
+// page (Export .asciifont…; Rename and Delete are desktop entries).
+const YOURS_ROW = 'second row of Yours in the font panel';
+const YOURS_EXPORT = 'Export .asciifont entry of the menu of that row of Yours';
 const MIRROR_TOGGLE = 'Mirror left-right toggle of the tool options';
 const SLASH_GLYPH = 'the slash in the glyph list of the side panel';
 // The Reference image button of the top bar, and the Import image button of the panel it opens. The
@@ -129,6 +133,8 @@ const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [FONT_ROW]: { x: 1100, y: 136 },
   [FONT_EXPORT]: { x: 1150, y: 153 },
+  [YOURS_ROW]: { x: 1100, y: 524 },
+  [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 891, y: 133 },
   [SLASH_GLYPH]: { x: 1215, y: 273 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
@@ -274,9 +280,19 @@ export async function fileScenarios(kit) {
    * buttons (Undo) and the panels, whatever the drawing is.
    */
   const CANVAS = { x0: 107, y0: 56, x1: 499, y1: 281 };
-  /** The part of a picture under the list of the font panel, at the right: where the settings of an import are. */
+  /**
+   * Fixed regions of the font panel, read on a capture of the page at the bench's 1280 x 800 window
+   * (halved: the pictures are 640 pixels wide), after one import of Abel-Regular on the animation
+   * drawing. The panel is the right column; layout changes in the panel move them (read them again).
+   * SETTINGS: the file, the cell, the size and the ink of an import, under the list (blank before one).
+   * YOURS_ROW_2 and YOURS_ROW_3: the second and third rows' places under the title "Yours", nine rows
+   * of pixels each, inside the list (the first row, at full y 482 to 508, holds the first import).
+   */
   const SETTINGS = { x0: 500, x1: 640, y0: 284, y1: 316 };
-  const settingsOf = (pic) => Buffer.concat(Array.from({ length: SETTINGS.y1 - SETTINGS.y0 }, (_, row) => pic.subarray(((SETTINGS.y0 + row) * 640 + SETTINGS.x0) * 3, ((SETTINGS.y0 + row) * 640 + SETTINGS.x1) * 3)));
+  const YOURS_ROW_2 = { x0: 505, x1: 630, y0: 257, y1: 266 };
+  const YOURS_ROW_3 = { x0: 505, x1: 630, y0: 271, y1: 280 };
+  const regionOf = (r) => (pic) => Buffer.concat(Array.from({ length: r.y1 - r.y0 }, (_, row) => pic.subarray(((r.y0 + row) * 640 + r.x0) * 3, ((r.y0 + row) * 640 + r.x1) * 3)));
+  const settingsOf = regionOf(SETTINGS);
   const canvasOf = (pic) => Buffer.concat(Array.from({ length: CANVAS.y1 - CANVAS.y0 }, (_, row) => pic.subarray(((CANVAS.y0 + row) * 640 + CANVAS.x0) * 3, ((CANVAS.y0 + row) * 640 + CANVAS.x1) * 3)));
   /** How many pixels of `a` differ from those of `b` by more than SAME_LEVEL: `near` only says whether they are few. */
   const differing = (a, b) => {
@@ -1031,11 +1047,33 @@ export async function fileScenarios(kit) {
     padded(LIMIT);
     check('the chooser opens a fourth time', await page.choose(file, () => focus.press('Import', { focusLost: true })), String(page.chooser.length));
     const atLimit = await still(b, 1000, 60000);
-    // The first import stays in "Yours": the list has one more row ("font 2"), so the whole window
-    // differs. What must be the same is what the conversion made: the settings under the list (the
-    // file, the cell, the size, the ink) and the drawing with the new font.
-    const same = (of) => atLimit.some((p) => converted.some((q) => near(of(p), of(q))));
-    check('the same font padded to exactly 16 MiB is converted just the same (same settings, same drawing; a second row in Yours)', same(settingsOf) && same(canvasOf) && apart(atLimit, converted), 'the settings under the list and the canvas are those of the first import');
+    // The first import stays in "Yours": the list gains a row ("font 2"), so the whole window differs.
+    // The resting pictures are compared region by region, each way (every picture of one is one of the
+    // other): the settings under the list are those of the first import and are not blank (they differ
+    // from the pictures before the import and after the refusal), the second row of Yours was empty and
+    // now holds a row, and the third is still empty, so exactly one row came.
+    const both = (of, x, y) => within(x.map(of), y.map(of)) && within(y.map(of), x.map(of));
+    const differs = (of, x, y) => apart(x.map(of), y.map(of));
+    const row2 = regionOf(YOURS_ROW_2), row3 = regionOf(YOURS_ROW_3);
+    check('the settings of the 16 MiB import are those of the first import', both(settingsOf, atLimit, converted), 'the settings region differs between the two conversions');
+    check('and they are shown (not blank: they differ from the pictures before the import and after the refusal)', differs(settingsOf, atLimit, before) && differs(settingsOf, atLimit, refused) && differs(settingsOf, converted, before), 'the settings region is blank');
+    const emptyRows = converted.every((p) => near(row2(p), row3(p)));
+    check('Yours held one row before (its second and third places show the same, empty list)', emptyRows, 'the rows of Yours');
+    check('Yours gained exactly one row (its second place is filled now, its third is still empty)', emptyRows && differs(row2, atLimit, converted) && both(row3, atLimit, converted), 'the rows of Yours');
+    // The menu of a row of Yours exports it too: the file is the font as asciitect-cli converts it.
+    const menuOpened = await still(b);
+    await rightClick(b, YOURS_ROW);
+    check('a right click on a row of Yours opens its menu (the picture changes)', apart(await still(b), menuOpened), `clicked at ${JSON.stringify(CLICKS[YOURS_ROW])}: has the layout moved? read CLICKS again`);
+    page.downloads.length = 0;
+    await click(b, YOURS_EXPORT);
+    for (let i = 0; i < 50 && page.downloads.length === 0; i++) await sleep(100);
+    const exported = page.downloads[0] && page.path(page.downloads[0]);
+    check('Export .asciifont of a row of Yours downloads an .asciifont', !!exported && exported.endsWith('.asciifont'), JSON.stringify(page.downloads));
+    if (exported) {
+      const ref = page.path('reference.asciifont');
+      ran('asciitect-cli import-font ran', run('import-font', OUTLINE_FONT, ref));
+      sameGlyphs('the font of the row has the characters and pixels of asciitect-cli import-font at the same settings', exported, ref);
+    }
     check('the page read it whole, since it is not above the limit', (await readOfFont()).includes(`arrayBuffer:${LIMIT}`), JSON.stringify(await readOfFont()));
     rmSync(file, { force: true });
     silent(b);
