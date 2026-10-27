@@ -1,0 +1,177 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Direction A : Le plan</title>
+<style>
+:root{--bg:#0f3157;--grid:#24507f;--chalk:#d6e7f7;--dim:#86a9cc;--hi:#f9c22b;--well:#0b2442;font-family:"Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;width:1440px;background:var(--bg);color:var(--chalk);font-size:16px;line-height:24px}
+canvas{image-rendering:pixelated;display:block}
+p{margin:0}
+.tag{background:#000;color:#f9c22b;font:600 13px Consolas,monospace;letter-spacing:1.5px;padding:14px 96px}
+.tag b{color:#fff}
+.page{position:relative;padding:48px 96px 64px}
+.nav{display:flex;align-items:center;height:64px;gap:32px;padding:0 16px}
+.nav .links{display:flex;gap:32px;margin-left:auto;font-size:14px;color:var(--dim)}
+.nav .links b{color:var(--chalk);font-weight:600;margin-right:6px}
+.hero{padding:64px 16px 0}
+.dim{color:var(--dim)}
+.lead{display:flex;justify-content:space-between;align-items:flex-start;margin-top:40px;gap:48px}
+.lead p{max-width:520px;margin-top:16px;color:var(--dim)}
+.btn{display:inline-block;padding:0}
+.fig{margin-top:64px;padding:48px 112px 32px;height:752px}
+.fig img{width:1024px;height:640px;display:block}
+.legend{display:flex;gap:40px;padding:16px 112px 0;font-size:14px;color:var(--dim)}
+.legend b{color:var(--hi);font-family:Consolas,monospace;margin-right:8px}
+.block{margin-top:48px;height:112px}
+.sec{padding-top:144px}
+.marker{height:48px}
+.sec h2{margin:32px 0 0;display:flex;flex-direction:column;gap:8px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:32px;margin-top:48px}
+.well{padding:32px;display:grid;place-items:center}
+.cap{font-size:14px;color:var(--dim);margin-top:16px}
+.cap b{color:var(--chalk)}
+.intro{display:grid;grid-template-columns:1fr 400px;gap:64px;align-items:end}
+.intro p{color:var(--dim);font-size:17px;line-height:28px}
+.detail{display:grid;grid-template-columns:auto 1fr;gap:48px;align-items:center;margin-top:48px}
+.plates{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:48px}
+.plate{padding:48px 16px 48px;display:grid;place-items:center}
+.anim{margin-top:48px;padding:32px 48px 32px}
+.frames{display:flex;justify-content:space-between}
+.frames div{padding:16px}
+.parts{margin-top:48px;height:464px}
+.dl{margin-top:48px;height:288px;position:relative}
+.dl .inner{position:absolute;left:48px;top:64px}
+.dl .cta{position:absolute;right:48px;top:96px}
+.foot{height:96px;margin-top:96px}
+</style></head><body>
+<div class="tag"><b>DIRECTION A &middot; LE PLAN</b> &middot; Asciitect = ASCII + architecte : la page est un plan cot&eacute;, trac&eacute; en caract&egrave;res</div>
+<div class="page" data-paint="sheet">
+
+<header class="nav"><canvas data-draw="brand" data-s="2"></canvas>
+  <nav class="links"><span><b>01</b>Live glyphs</span><span><b>02</b>Gallery</span><span><b>03</b>Animation</span><span><b>04</b>Parts</span></nav>
+  <canvas data-draw="btnSmall" data-s="2"></canvas></header>
+
+<section class="hero">
+  <canvas data-draw="title" data-s="2"></canvas>
+  <div class="lead">
+    <div><span data-t="Draw with characters." data-s="3" data-fg="#d6e7f7"></span><span data-t="Then redraw the characters." data-s="3" data-fg="#f9c22b" style="margin-top:8px"></span>
+      <p>A free ASCII art and animation editor: layers, frames, a timeline, any color you want, and a font you can edit while you draw.</p></div>
+    <div style="text-align:right"><canvas data-draw="btnBig" data-s="2"></canvas><p class="dim" style="margin-top:12px;font-size:14px">or open it in your browser --&gt;</p></div>
+  </div>
+  <div class="fig" data-paint="fig"><img src="tournage-f30.png" width="1024" height="640" alt=""></div>
+  <div class="legend"><span><b>1</b>Tools</span><span><b>2</b>Palette</span><span><b>3</b>The font, 95 glyphs</span><span><b>4</b>Glyph editor</span><span><b>5</b>Timeline</span><span style="margin-left:auto">FIG. 1 &middot; the editor, recorded as it runs</span></div>
+  <div class="block" data-paint="specs"></div>
+</section>
+
+<section class="sec">
+  <div class="marker" data-paint="marker" data-n="01" data-l="LIVE GLYPHS"></div>
+  <div class="intro"><h2><span data-t="Change one glyph." data-s="4" data-fg="#d6e7f7"></span><span data-t="Every cell follows." data-s="4" data-fg="#86a9cc"></span></h2>
+  <p>In most ASCII editors the font is a given. Here it is part of the drawing: open a character, flip a few pixels, and everything that uses it updates as you click.</p></div>
+  <div class="cols">
+    <div><div class="well" data-paint="well" data-l="BEFORE"><canvas data-art="dungeon" data-w="34" data-h="17" data-s="2"></canvas></div><p class="cap"><b>Before.</b> The walls use the stock number sign.</p></div>
+    <div><div class="well" data-paint="well" data-l="AFTER"><canvas data-art="dungeon" data-w="34" data-h="17" data-s="2" data-font="brick"></canvas></div><p class="cap"><b>After.</b> One glyph reshaped into bricks. No cell redrawn by hand.</p></div>
+  </div>
+  <div class="detail"><canvas data-draw="detail" data-s="3"></canvas><p class="dim" style="max-width:420px">DETAIL A &middot; SCALE 8:1. The number sign as the editor stores it: eight rows of eight pixels. Click a square to flip it, and the drawing above redraws.</p></div>
+</section>
+
+<section class="sec">
+  <div class="marker" data-paint="marker" data-n="02" data-l="GALLERY"></div>
+  <h2><span data-t="Made in Asciitect." data-s="4" data-fg="#d6e7f7"></span><span data-t="Frame by frame." data-s="4" data-fg="#86a9cc"></span></h2>
+  <div class="plates">
+    <div class="plate" data-paint="plate" data-l="PL. 1  CAMPFIRE" data-d="46 x 28 CELLS"><canvas data-art="camp" data-w="46" data-h="28" data-s="1"></canvas></div>
+    <div class="plate" data-paint="plate" data-l="PL. 2  CRYPT" data-d="8 FRAMES"><canvas data-art="dungeon" data-w="46" data-h="28" data-s="1" data-font="brick"></canvas></div>
+    <div class="plate" data-paint="plate" data-l="PL. 3  ROOFTOPS" data-d="12 FRAMES"><canvas data-art="skyline" data-w="46" data-h="28" data-s="1"></canvas></div>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="marker" data-paint="marker" data-n="03" data-l="ANIMATION"></div>
+  <h2><span data-t="Layers and frames." data-s="4" data-fg="#d6e7f7"></span><span data-t="Like a sprite editor." data-s="4" data-fg="#f9c22b"></span></h2>
+  <div class="anim" data-paint="anim">
+    <div class="frames"><div><canvas data-art="slime" data-f="0" data-s="2"></canvas></div><div><canvas data-art="slime" data-f="1" data-s="2"></canvas></div><div><canvas data-art="slime" data-f="2" data-s="2"></canvas></div><div><canvas data-art="slime" data-f="3" data-s="2"></canvas></div></div>
+    <canvas data-draw="timeline" data-s="2" style="margin-top:24px"></canvas>
+  </div>
+</section>
+
+<section class="sec">
+  <div class="marker" data-paint="marker" data-n="04" data-l="PARTS LIST"></div>
+  <h2><span data-t="Eight parts." data-s="4" data-fg="#d6e7f7"></span><span data-t="That is the whole machine." data-s="4" data-fg="#86a9cc"></span></h2>
+  <div class="parts" data-paint="parts"></div>
+</section>
+
+<section class="sec">
+  <div class="dl" data-paint="dl"><div class="inner"><span data-t="Free. No account." data-s="4" data-fg="#d6e7f7"></span><span data-t="Start drawing." data-s="4" data-fg="#f9c22b" style="margin-top:8px"></span></div><div class="cta"><canvas data-draw="btnBig" data-s="2"></canvas></div></div>
+</section>
+<div class="foot" data-paint="foot"></div>
+</div>
+<script src="font.js"></script><script src="kit.js"></script><script src="ascii-kit.js"></script>
+<script>
+const CH = '#d6e7f7', DIM = '#86a9cc', GRID = '#24507f', HI = '#f9c22b', BG = '#0f3157', WELL = '#0b2442';
+function button(label, w) { const g = A.grid(w, 3, null); g.box(0, 0, w, 3, { fg: BG, bg: CH, fill: ' ' }); g.text(2, 1, label, BG, CH); g.right(w - 3, 1, '-->', BG, CH); return g; }
+function dimH(g, x, y, n, label, fg) { g.put(x, y, '|', fg); g.put(x + n - 1, y, '|', fg); g.put(x + 1, y, '<', fg); g.put(x + n - 2, y, '>', fg); g.hline(x + 2, y, n - 4, '-', fg); const s = ' ' + label + ' '; g.text(x + Math.floor((n - s.length) / 2), y, s, fg); }
+function dimV(g, x, y, n, label, fg) { g.put(x, y, '-', fg); g.put(x, y + n - 1, '-', fg); g.put(x, y + 1, '^', fg); g.put(x, y + n - 2, 'v', fg); g.vline(x, y + 2, n - 4, '|', fg); const t = Math.floor(n / 2) - 1; label.split(' ').forEach((w, i) => g.text(x + 2, y + t + i, w, fg)); }
+function corners(g, x, y, w, h, fg) { [[x, y, 1, 1], [x + w - 1, y, -1, 1], [x, y + h - 1, 1, -1], [x + w - 1, y + h - 1, -1, -1]].forEach(([cx, cy, dx, dy]) => { g.put(cx, cy, '+', fg); g.put(cx + dx, cy, '-', fg); g.put(cx + 2 * dx, cy, '-', fg); g.put(cx, cy + dy, '|', fg); }); }
+const P = {
+  sheet(g, w, h) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x % 4 === 0 && y % 4 === 0) g.put(x, y, '+', GRID);
+    g.box(2, 1, w - 4, h - 2, { fg: DIM, h: '=', v: '|' }); g.box(3, 2, w - 6, h - 4, { fg: GRID });
+    for (let x = 4; x < w - 4; x++) { const n = x - 4; g.put(x, 0, n % 10 === 0 ? '|' : n % 5 === 0 ? ':' : '.', DIM); if (n % 10 === 0 && n) g.text(x + 1, 0, String(n), DIM); }
+    const zones = 'ABCDEFGHIJKLMNOPQRSTUV'; for (let y = 3, i = 0; y < h - 3; y += 24, i++) { g.put(0, y + 12, zones[i], DIM); g.put(w - 1, y + 12, zones[i], DIM); g.put(0, y, '-', DIM); g.put(w - 1, y, '-', DIM); }
+  },
+  brand() { const g = A.grid(14, 2, null); g.box(0, 0, 3, 2, { fg: CH, tl: '.', tr: '.', bl: "'", br: "'" }); g.put(1, 0, 'A', HI); g.text(4, 0, 'ASCIITECT', CH); g.text(4, 1, 'REV 0.1', DIM); return g; },
+  btnSmall() { return button('Download', 16); },
+  btnBig() { return button('Download for Windows', 30); },
+  title() {
+    const s = 'ASCIITECT', bw = A.bigWidth(s), g = A.grid(bw + 12, 13, null);
+    dimH(g, 0, 0, bw, bw + ' CELLS', DIM);
+    g.big(0, 3, s, { outline: true, inner: '.', fg: (px, py, i, e) => e ? CH : GRID });
+    dimV(g, bw + 4, 3, 8, '8 CELLS', DIM);
+    g.text(0, 12, 'TITLE BLOCK, DRAWN WITH THE SAME 8 x 8 FONT AS THE EDITOR', DIM);
+    return g;
+  },
+  fig(g, w, h) {
+    const x = 7, y = 3, iw = 64, ih = 40;
+    dimH(g, x, 1, iw, '64 x 40 CELLS  /  1024 x 640 PX', DIM);
+    corners(g, x - 1, y - 1, iw + 2, ih + 2, CH);
+    const call = (n, side, row) => { if (side === 'L') { g.text(1, row, '(' + n + ')', HI); g.hline(4, row, x - 5, '-', HI); g.put(x - 1, row, '>', HI); } else { g.put(x + iw, row, '<', HI); g.hline(x + iw + 1, row, 3, '-', HI); g.text(x + iw + 4, row, '(' + n + ')', HI); } };
+    call(1, 'L', y + 3); call(2, 'L', y + 7); call(5, 'L', y + 29); call(3, 'R', y + 14); call(4, 'R', y + 23);
+  },
+  specs(g, w, h) {
+    const cols = [['PLATFORM', 'Windows'], ['ALSO RUNS', 'In a browser'], ['FILES', 'Plain text'], ['PRICE', 'Free'], ['ACCOUNT', 'None']];
+    const cw = Math.floor((w - 1) / cols.length); g.box(0, 0, cw * cols.length + 1, 7, { fg: CH });
+    cols.forEach(([k, v], i) => { const x = i * cw; if (i) { g.vline(x, 1, 5, '|', CH); g.put(x, 0, '+', CH); g.put(x, 6, '+', CH); } g.text(x + 2, 2, k, DIM); g.text(x + 2, 4, v, CH); });
+  },
+  marker(g, w, h, el) { const n = el.dataset.n, l = el.dataset.l; g.text(0, 0, ' .--. ', CH); g.text(0, 1, '( ' + n + ' )', HI); g.put(0, 1, '(', CH); g.put(5, 1, ')', CH); g.text(0, 2, " '--' ", CH); g.text(8, 1, l, CH); g.hline(9 + l.length, 1, w - 10 - l.length - 14, '-', DIM); g.right(w - 1, 1, 'SEE DETAIL ' + n, DIM); },
+  well(g, w, h, el) { g.fill(1, 1, w - 2, h - 2, ' ', null, WELL); corners(g, 0, 0, w, h, CH); g.text(4, 0, ' ' + el.dataset.l + ' ', HI); },
+  plate(g, w, h, el) { g.fill(1, 2, w - 2, h - 4, ' ', null, WELL); g.text(1, 0, el.dataset.l, CH); corners(g, 0, 1, w, h - 2, DIM); dimH(g, 1, h - 1, w - 2, el.dataset.d, DIM); },
+  detail() {
+    const rows = A.F[35], g = A.grid(16, 12, null);
+    for (let i = 0; i < 8; i++) g.put(2 + i, 0, String(i), DIM);
+    for (let r = 0; r < 8; r++) { g.put(0, 2 + r, String(r), DIM); for (let b = 0; b < 8; b++) { const on = rows[r] & (128 >> b); g.put(2 + b, 2 + r, on ? '#' : '.', on ? CH : DIM, on ? '#24507f' : null); } }
+    g.box(1, 1, 10, 10, { fg: DIM }); g.text(12, 5, '<--', HI); g.text(12, 6, ' A', HI);
+    return g;
+  },
+  anim(g, w, h) { corners(g, 0, 0, w, h, CH); g.text(3, 0, ' PLAYBACK  4 FRAMES  120 MS EACH  LOOP ', HI); },
+  timeline() {
+    const w = 72, g = A.grid(w, 7, null), lay = ['Eyes', 'Body', 'Floor'];
+    g.text(0, 0, 'LAYER', DIM); for (let f = 0; f < 4; f++) g.text(12 + f * 15, 0, 'FRAME ' + (f + 1), f === 2 ? HI : DIM);
+    g.hline(0, 1, w, '-', GRID); for (let f = 0; f <= 4; f++) g.put(10 + f * 15, 1, '+', GRID);
+    lay.forEach((l, j) => { g.text(0, 2 + j, l, CH); for (let f = 0; f < 4; f++) { g.put(10 + f * 15, 2 + j, '|', GRID); g.text(16 + f * 15, 2 + j, j === 2 && f ? '.' : 'o', f === 2 ? HI : CH); } g.put(70, 2 + j, '|', GRID); });
+    g.hline(0, 5, w, '-', GRID); g.text(0, 6, 'ONION SKIN  +/- 1 FRAME', DIM); g.right(w - 1, 6, 'DURATION PER FRAME', DIM);
+    return g;
+  },
+  parts(g, w, h) {
+    const rows = [['D', 'Draw', 'Pencil, line, rectangle, fill, select, type.'], ['#', 'Live glyphs', 'Edit a character, every cell using it updates.'], ['F', 'Frames', 'A timeline, a duration per frame, onion skin.'], ['L', 'Layers', 'Stacked by cell. Hide, lock, rename, reorder.'], ['%', 'Free color', 'Any color, one palette per drawing.'], ['T', 'Your fonts', 'Built-in library, or import a TTF as pixels.'], ['G', 'Lossless GIF', 'Exact file size before you save. PNG too.'], ['{', 'Plain files', 'A project is one text file, font included.']];
+    const W = w - 1; g.box(0, 0, W, rows.length * 3 + 4, { fg: CH });
+    const cx = [0, 8, 28, W - 1]; g.text(2, 1, 'REF', DIM); g.text(10, 1, 'PART', DIM); g.text(30, 1, 'WHAT IT DOES', DIM);
+    g.hline(1, 2, W - 2, '=', CH);
+    rows.forEach((r, i) => { const y = 3 + i * 3; g.put(3, y + 1, r[0], HI); g.text(10, y + 1, r[1], CH); g.text(30, y + 1, r[2], DIM); if (i < rows.length - 1) g.hline(1, y + 3, W - 2, '-', GRID); });
+    [8, 28].forEach(x => { g.vline(x, 1, rows.length * 3 + 2, '|', CH); g.put(x, 0, '+', CH); g.put(x, rows.length * 3 + 3, '+', CH); });
+  },
+  dl(g, w, h) {
+    g.box(0, 0, w - 1, h, { fg: CH, h: '=', v: '|' }); g.box(1, 1, w - 3, h - 2, { fg: GRID });
+    const x = w - 34, fields = [['PROJECT', 'ASCIITECT'], ['VERSION', '0.1.0'], ['SIZE', '6 MB'], ['DRAWN BY', 'MICKAEL MANCINI']];
+    fields.forEach(([k, v], i) => { g.text(x, 9 + i * 2, k, DIM); g.text(x + 11, 9 + i * 2, v, CH); });
+  },
+  foot(g, w) { g.hline(0, 0, w, '-', DIM); g.text(0, 2, 'SHEET 05 / 05  .  SCALE 1:1  .  PRIVACY  .  FEEDBACK', DIM); g.right(w - 1, 2, 'MICKAELMANCINI.COM', CH); },
+};
+window.addEventListener('load', () => { K.init(); const page = document.querySelector('.page'); page.removeAttribute('data-paint'); A.init(P); A.mount(page, P.sheet, 2); });
+</script></body></html>

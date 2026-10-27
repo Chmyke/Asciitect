@@ -1,0 +1,111 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Direction D : L'atelier</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--line:#283039;--text:#e6edf3;--muted:#8b98a5;--accent:#58a6ff;--paper:#1c232c}
+*{box-sizing:border-box}
+body{margin:0;width:1440px;background:var(--bg);color:var(--text);font:16px/26px "Segoe UI",system-ui,sans-serif}
+canvas{image-rendering:pixelated;display:block}
+p{margin:0}
+.tag{background:#000;color:#f9c22b;font:600 13px Consolas,monospace;letter-spacing:1.5px;padding:14px 96px}
+.tag b{color:#fff}
+.desk{position:relative;padding:32px 96px 32px}
+.win{position:relative;padding:48px 48px 32px}
+.hero{display:grid;grid-template-columns:1fr;gap:0}
+.w-title{margin-left:0;width:1200px;height:432px}
+.w-title .t{padding-top:16px}
+.w-title .row{display:flex;justify-content:space-between;align-items:flex-end;margin-top:32px}
+.w-title p{color:var(--muted);max-width:480px;margin-top:16px}
+.w-edit{margin:-64px 0 0 160px;width:1088px;height:880px;padding:64px 32px 32px}
+.w-edit img{width:1024px;height:640px;display:block}
+.w-edit .cap{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;margin-top:40px}
+.sec{margin-top:112px}
+.w-sec{padding:64px 64px 48px}
+.head{display:grid;grid-template-columns:1fr 380px;gap:64px;align-items:end}
+.head p{color:var(--muted);font-size:17px;line-height:28px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:48px}
+.pair figure{margin:0}
+.pane{padding:40px 24px 24px;display:grid;place-items:center}
+.pair figcaption{color:var(--muted);font-size:14px;margin-top:12px}
+.pair figcaption b{color:var(--text);font-weight:600}
+.gal{display:grid;grid-template-columns:repeat(3,1fr);gap:32px;margin-top:48px}
+.frames{display:flex;justify-content:space-between;margin-top:48px}
+.split{display:grid;grid-template-columns:1fr 448px;gap:64px;align-items:start}
+.menu{height:432px}
+.dialog{width:960px;margin:112px auto 0;height:336px;position:relative}
+.dialog .in{position:absolute;left:0;right:0;top:64px;text-align:center}
+.dialog .in canvas{margin:0 auto}
+.dialog .in p{color:var(--muted);margin-top:16px}
+</style></head><body>
+<div class="tag"><b>DIRECTION D &middot; L'ATELIER</b> &middot; la page est un bureau en mode texte : fen&ecirc;tres, menus et barre d'&eacute;tat en caract&egrave;res, dans la palette actuelle du logiciel</div>
+<canvas data-draw="menubar" data-s="2"></canvas>
+<div class="desk" data-paint="desk">
+
+<div class="hero">
+  <div class="win w-title" data-paint="win" data-l="WELCOME.TXT" data-n="1"><div class="t"><canvas data-draw="title" data-s="2"></canvas></div>
+    <div class="row"><div><span data-t="Draw with characters.~~Then redraw the characters." data-s="3" data-fg="#e6edf3" data-hi="1"></span><p>A free ASCII art and animation editor: layers, frames, a timeline, any color you want, and a font you can edit while you draw.</p></div>
+    <canvas data-draw="buttons" data-s="2"></canvas></div></div>
+  <div class="win w-edit" data-paint="win" data-l="CAMPFIRE.ASCIITECT" data-n="2" data-active="1"><img src="tournage-f30.png" width="1024" height="640" alt=""><div class="cap"><span>Pick a tool, choose a glyph, change the color, draw. The editor itself, recorded as it runs.</span><span>LOOP</span></div></div>
+</div>
+
+<div class="sec"><div class="win w-sec" data-paint="win" data-l="01  LIVE GLYPHS" data-n="3">
+  <div class="head"><h2 style="margin:0"><span data-t="Change one glyph." data-s="4" data-fg="#e6edf3"></span><span data-t="Every cell follows." data-s="4" data-fg="#8b98a5" style="margin-top:8px"></span></h2><p>In most ASCII editors the font is a given. Here it is part of the drawing: open a character, flip a few pixels, and everything that uses it updates as you click.</p></div>
+  <div class="pair">
+    <figure><div class="pane" data-paint="pane" data-l="BEFORE"><canvas data-art="dungeon" data-w="32" data-h="16" data-s="2"></canvas></div><figcaption><b>Before.</b> The walls use the stock number sign.</figcaption></figure>
+    <figure><div class="pane" data-paint="pane" data-l="AFTER  # EDITED" data-on="1"><canvas data-art="dungeon" data-w="32" data-h="16" data-s="2" data-font="brick"></canvas></div><figcaption><b>After.</b> One glyph reshaped into bricks. No cell redrawn by hand.</figcaption></figure>
+  </div>
+</div></div>
+
+<div class="sec"><div class="win w-sec" data-paint="win" data-l="02  GALLERY" data-n="4">
+  <div class="head"><h2 style="margin:0"><span data-t="Made in Asciitect." data-s="4" data-fg="#e6edf3"></span><span data-t="Frame by frame." data-s="4" data-fg="#8b98a5" style="margin-top:8px"></span></h2><p>Every piece opens in the editor, with its layers, its palette and its font.</p></div>
+  <div class="gal">
+    <div class="pane" data-paint="pane" data-l="CAMPFIRE   8 FR"><canvas data-art="camp" data-w="44" data-h="26" data-s="1"></canvas></div>
+    <div class="pane" data-paint="pane" data-l="CRYPT   PLAYING" data-on="1"><canvas data-art="dungeon" data-w="44" data-h="26" data-s="1" data-font="brick"></canvas></div>
+    <div class="pane" data-paint="pane" data-l="ROOFTOPS  12 FR"><canvas data-art="skyline" data-w="44" data-h="26" data-s="1"></canvas></div>
+  </div>
+</div></div>
+
+<div class="sec"><div class="win w-sec" data-paint="win" data-l="03  LAYERS AND FRAMES" data-n="5">
+  <div class="split">
+    <div><h2 style="margin:0"><span data-t="Layers and frames." data-s="3" data-fg="#e6edf3"></span><span data-t="Like a sprite editor." data-s="3" data-fg="#58a6ff" style="margin-top:8px"></span></h2>
+      <div class="frames"><canvas data-art="slime" data-f="0" data-s="2"></canvas><canvas data-art="slime" data-f="2" data-s="2"></canvas></div></div>
+    <div class="menu" data-paint="menu"></div>
+  </div>
+</div></div>
+
+<div class="dialog" data-paint="dialog"><div class="in"><span data-t="Free. No account." data-s="4" data-fg="#e6edf3" style="margin:0 auto"></span><p>Version 0.1.0 &middot; 6 MB &middot; Windows, or in your browser</p><canvas data-draw="buttons2" data-s="2" style="margin-top:32px"></canvas></div></div>
+</div>
+<canvas data-draw="status" data-s="2"></canvas>
+<script src="font.js"></script><script src="kit.js"></script><script src="ascii-kit.js"></script>
+<script>
+const BG = '#0d1117', PANEL = '#161b22', LINE = '#283039', TX = '#e6edf3', MU = '#8b98a5', AC = '#58a6ff', SEL = '#14263b', SH = '#05070a';
+function btn(g, x, y, label, primary) { const l = '< ' + label + ' >'; g.text(x, y, l, primary ? BG : TX, primary ? AC : LINE); g.put(x + 2, y, label[0], primary ? BG : AC, primary ? AC : LINE); g.hline(x + 1, y + 1, l.length, ':', SH, null); g.put(x + l.length, y, ':', SH); return l.length; }
+const P = {
+  menubar() { const w = 90, g = A.grid(w, 2, null); g.fill(0, 0, w, 1, ' ', null, PANEL); g.hline(0, 1, w, '-', LINE);
+    g.text(1, 0, ' A ', BG, AC); let x = 6; ['Glyphs', 'Gallery', 'Frames', 'Download', 'Help'].forEach(m => { g.text(x, 0, m, TX, PANEL); g.put(x, 0, m[0], AC, PANEL); x += m.length + 4; });
+    g.right(w - 2, 0, 'ASCIITECT 0.1   64 x 36', MU, PANEL); return g; },
+  desk(g, w, h) { for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x + 2 * y) % 6 === 0) g.put(x, y, '.', '#1f2833'); },
+  win(g, w, h, el) {
+    const on = el.dataset.active, fc = on ? AC : '#3d4651', l = ' ' + el.dataset.l + ' ';
+    g.fill(2, 1, w - 2, h - 1, ':', '#0a0d12', SH);
+    g.fill(0, 0, w - 2, h - 1, ' ', null, PANEL);
+    g.box(0, 0, w - 2, h - 1, { fg: fc, bg: PANEL, h: '=', v: '|', tl: '+', tr: '+', bl: '+', br: '+', bottom: '-' });
+    g.text(2, 0, '[#]', fc, PANEL); g.text(Math.floor((w - 2 - l.length) / 2), 0, l, on ? BG : TX, on ? AC : PANEL); g.right(w - 5, 0, el.dataset.n + ' [^]', fc, PANEL);
+    g.vline(w - 3, 2, h - 5, ':', LINE, PANEL); g.put(w - 3, 1, '^', fc, PANEL); g.put(w - 3, h - 3, 'v', fc, PANEL); g.vline(w - 3, 3, 3, '#', fc, PANEL);
+    g.right(w - 3, h - 2, '-+', fc, PANEL);
+  },
+  title() { const s = 'ASCIITECT', w = A.bigWidth(s, { gap: 1 }) + 1, g = A.grid(w, 9, null);
+    g.big(0, 0, s, { ch: ' ', bg: AC, shadow: { dx: 1, dy: 1, ch: ' ', bg: SEL } });
+    g.big(0, 0, s, { ch: (px, py, i, e) => (px + py) % 2 ? ' ' : ' ', bg: (px, py) => py < 2 ? '#8fc5ff' : AC }); return g; },
+  buttons() { const g = A.grid(26, 5, null); btn(g, 0, 0, 'Download for Windows', true); btn(g, 0, 3, 'Open in browser', false); return g; },
+  buttons2() { const g = A.grid(52, 2, null); const n = btn(g, 0, 0, 'Download for Windows', true); btn(g, n + 4, 0, 'Open in browser', false); return g; },
+  pane(g, w, h, el) { const on = el.dataset.on, c = on ? AC : '#3d4651'; g.fill(0, 0, w, h, ' ', null, '#090c10'); g.box(0, 0, w, h, { fg: c, bg: '#090c10' }); g.text(2, 0, ' ' + el.dataset.l + ' ', on ? BG : TX, on ? AC : '#090c10'); },
+  menu(g, w, h) {
+    const items = [['D', 'Draw', 'Pencil, line, fill'], ['#', 'Live glyphs', 'One edit, all cells'], ['F', 'Frames', 'Timeline, onion'], ['L', 'Layers', 'Stack, hide, lock'], ['%', 'Free color', 'Any color you like'], ['T', 'Your fonts', 'Library or a TTF'], ['G', 'Lossless GIF', 'Exact size, PNG too'], ['{', 'Plain files', 'One text file']];
+    g.fill(2, 1, w - 2, h - 1, ':', '#0a0d12', SH); g.box(0, 0, w - 2, h - 1, { fg: '#3d4651', bg: PANEL, fill: ' ' });
+    g.text(2, 0, ' FEATURES ', BG, AC);
+    items.forEach((it, i) => { const y = 1 + i * 3, sel = i === 1, bg = sel ? SEL : PANEL; if (sel) g.fill(1, y, w - 4, 3, ' ', null, SEL); g.put(3, y + 1, it[0], sel ? BG : AC, sel ? AC : PANEL); g.text(6, y + 1, it[1], TX, bg); g.text(6, y + 2, it[2], MU, bg); });
+  },
+  dialog(g, w, h) { g.fill(2, 1, w - 2, h - 1, ':', '#0a0d12', SH); g.box(0, 0, w - 2, h - 1, { fg: AC, bg: PANEL, fill: ' ', h: '=', v: '|' }); g.box(1, 1, w - 4, h - 3, { fg: SEL, bg: PANEL }); const l = ' DOWNLOAD ASCIITECT '; g.text(Math.floor((w - 2 - l.length) / 2), 0, l, BG, AC); },
+  status() { const w = 90, g = A.grid(w, 2, null); g.hline(0, 0, w, '-', LINE); g.fill(0, 1, w, 1, ' ', null, PANEL); let x = 1; [['F1', 'Help'], ['F2', 'Glyphs'], ['F3', 'Gallery'], ['F10', 'Download']].forEach(([k, v]) => { g.text(x, 1, k, BG, AC); g.text(x + k.length + 1, 1, v, TX, PANEL); x += k.length + v.length + 4; }); g.right(w - 2, 1, 'PRIVACY  FEEDBACK  MICKAELMANCINI.COM', MU, PANEL); return g; },
+};
+window.addEventListener('load', () => { K.init(); A.init(P); const d = document.querySelector('.desk'); });
+</script></body></html>
