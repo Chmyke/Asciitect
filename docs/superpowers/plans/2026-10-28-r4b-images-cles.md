@@ -118,11 +118,11 @@ l'ancien) ; les éditions d'images emportent les `Motion` décalés comme elles 
   image 0 vaut 0, image 30 vaut 100, image 15 en Linear vaut 50).
   `a_track_without_keys_is_its_value` ; `hold_keeps_the_value_until_the_next_key` (image 19 vaut 0) ;
   `shift_frames_drops_and_moves_keys` ; `neutral_motion_is_default`.
-- [ ] **Étape 2 :** `cargo test -p asciitect_core motion` : échec de compilation.
+- [x] **Étape 2 :** `cargo test -p asciitect_core motion` : échec de compilation.
 - [ ] **Étape 3 : implémenter.** `Bezier::y_at` résout `x(t) = x` par Newton (8 pas) avec repli en
   dichotomie, puis rend `y(t)` ; la courbe d'une clé régit le segment qui la suit. `Layer` reste
   `Eq` (tout est entier).
-- [ ] **Étape 4 :** `cargo test -p asciitect_core` : PASS, y compris les tests existants.
+- [x] **Étape 4 :** `cargo test -p asciitect_core` : PASS, y compris les tests existants.
 - [ ] **Étape 5 : commit** `feat(core): tracks, keys and preset curves`.
 
 ### Tâche 2 : la pose, `evaluate` et le rendu
@@ -171,11 +171,11 @@ Le quart : `round(degrees / 90)` modulo 4 ; 1 = `Turn::RotateRight`, 2 = deux fo
   sur 200 × 100) ; `square_cells_change_the_render_not_the_pose` (même document, `SetCellShape`
   carré : `pose` identique, `flatten` recalculé sur la nouvelle géométrie) ;
   `hidden_layers_are_not_composed`.
-- [ ] **Étape 2 :** `cargo test -p asciitect_core compose` : échec.
+- [x] **Étape 2 :** `cargo test -p asciitect_core compose` : échec.
 - [ ] **Étape 3 : implémenter.** `flatten_rect_only` garde sa boucle actuelle quand toutes les
   poses de la composition sont l'identité ; sinon chaque case d'un calque posé est lue par
   `placed_cell`. Les appelants hors de `asciitect_core` ne changent pas.
-- [ ] **Étape 4 :** `cargo test --workspace` : PASS (golden compris, aucun fichier changé).
+- [x] **Étape 4 :** `cargo test --workspace` : PASS (golden compris, aucun fichier changé).
 - [ ] **Étape 5 : commit** `feat(core): evaluate a frame into posed layers, cell by cell`.
 
 ### Tâche 3 : éditer les pistes, avec leur inverse
@@ -209,9 +209,9 @@ Le quart : `round(degrees / 90)` modulo 4 ; 1 = `Turn::RotateRight`, 2 = deux fo
   (Point 1) ; `inserting_a_frame_shifts_keys_like_tags` ; `moving_frames_moves_their_keys` ;
   `a_drag_of_the_scale_field_is_one_step` ; `a_locked_layer_refuses_every_motion_edit` ;
   `undo_goes_back_to_the_key` (`Spot::Key`) ; `painting_a_moved_layer_marks_the_moved_cells`.
-- [ ] **Étape 2 :** `cargo test -p asciitect_core motion` : échec.
+- [x] **Étape 2 :** `cargo test -p asciitect_core motion` : échec.
 - [ ] **Étape 3 : implémenter** les opérations ci-dessus sur un seul `TimelineEdit::Motion`.
-- [ ] **Étape 4 :** `cargo test -p asciitect_core` : PASS.
+- [x] **Étape 4 :** `cargo test -p asciitect_core` : PASS.
 - [ ] **Étape 5 : commit** `feat(core): key, curve and value edits with their inverse`.
 
 ### Tâche 4 : format 5 pour les pistes, fichier de référence
@@ -241,10 +241,10 @@ entier sinon ; `<courbe>` : `linear`, `ease-in`, `ease-out`, `ease-in-out`, `hol
   bornes, `key` dans un fichier format 4, `key` avant toute ligne `layer`) ; le GIF de référence :
   un bloc de 12 images étiré, clé de position (0, 0) en 0 et (6, 0) en 11 en ease-in-out, rotation
   0 puis 90 en Linear, comparé octet pour octet.
-- [ ] **Étape 2 :** `cargo test -p asciitect_io` : échec.
+- [x] **Étape 2 :** `cargo test -p asciitect_io` : échec.
 - [ ] **Étape 3 : implémenter**, puis produire le GIF de référence une fois et le regarder
   (`ASCIITECT_BLESS=1`) ; étendre le fuzz au format 5 avec pistes.
-- [ ] **Étape 4 :** `cargo test --workspace` : PASS.
+- [x] **Étape 4 :** `cargo test --workspace` : PASS.
 - [ ] **Étape 5 : commit** `feat(io): format 5 holds tracks and keys`.
 
 ### Tâche 5 : peindre sur un calque posé
@@ -263,7 +263,7 @@ entier sinon ; `<courbe>` : `linear`, `ease-in`, `ease-out`, `ease-in-out`, `hol
   `pencil_on_a_scaled_layer_shows_where_it_paints` (échelle 2 : un clic sur (11, 11) écrit la
   case source sous elle) ; `fill_picker_and_wand_read_the_source` ; `a_click_outside_the_source_does_nothing` ;
   `shape_select_and_text_refuse_a_turned_layer` ; `shape_tools_work_on_a_translated_layer`.
-- [ ] **Étape 2 :** échec. **Étape 3 :** implémenter. **Étape 4 :** `cargo test --workspace` : PASS.
+- [x] **Étape 2 :** échec. **Étape 3 :** implémenter. **Étape 4 :** `cargo test --workspace` : PASS.
 - [ ] **Étape 5 : commit** `feat(core): tools paint a posed layer through its inverse`.
 
 ### Tâche 6 : l'outil Move layer
@@ -345,12 +345,12 @@ propriété du calque courant, écart 9).
   `node scripts/changelog.mjs write`
 - Modifier : ce plan (section « État »), `2026-10-22-feuille-de-route-reprises.md` (ligne d'état)
 
-- [ ] **Étape 1 :** test de banc qui échoue (`motion.asciitect` absent), puis l'ajouter.
-- [ ] **Étape 2 :** entrée 0.1.6 en anglais et en français, ton détendu, sans tiret long :
+- [x] **Étape 1 :** test de banc qui échoue (`motion.asciitect` absent), puis l'ajouter.
+- [x] **Étape 2 :** entrée 0.1.6 en anglais et en français, ton détendu, sans tiret long :
   calques qui glissent, grossissent et tournent entre deux images clés ; on peint dessus même tournés.
-- [ ] **Étape 3 :** `.\verify.ps1` : PASS (format, clippy, tests, wasm sous 12 Mio avec sa marge,
+- [x] **Étape 3 :** `.\verify.ps1` : PASS (format, clippy, tests, wasm sous 12 Mio avec sa marge,
   banc Edge). Noter le nombre de tests, la taille du wasm et le temps de rendu d'une image à 1 600 %.
-- [ ] **Étape 4 :** écrire l'« État » : écarts, décisions prises pendant l'exécution (choix · raison
+- [x] **Étape 4 :** écrire l'« État » : écarts, décisions prises pendant l'exécution (choix · raison
   · comment annuler), liste « à regarder à l'œil » (losanges et triangle à 880×560, un tir de
   rotation fluide, l'aperçu d'un calque à 1 600 %, le GIF de référence).
 - [ ] **Étape 5 : commit** `release: 0.1.6, layers that move between keys`, puis fusion dans `main`
@@ -358,4 +358,94 @@ propriété du calque courant, écart 9).
 
 ## État
 
-Plan écrit le 2026-10-28, pas commencé.
+**2026-10-28 : R4b codé, sur la branche `r4b-images-cles`, pas encore fusionné dans `main`** (la
+fusion suit la relecture de toute la branche). `verify.ps1` : PASS (formatage, clippy, 2 732 tests,
+wasm, banc Edge, dont le nouveau scénario du dessin animé). Wasm : 8 496 687 octets, marge de
+4 086 225 octets sous 12 Mio. Version 0.1.6 au journal. Fichier de référence `motion.asciitect`
+copié dans `packaging/web-bench/` (contrôlé par `bench_fixtures.rs` : copie exacte du fichier d'or
+et ce que le programme écrit) ; la page l'ouvre, le réenregistre octet pour octet et exporte un GIF
+identique à celui d'`asciitect-cli` et au GIF d'or `tests/golden/motion.gif` (5 906 octets).
+
+**Temps de rendu** : une image d'un canevas de 200 x 100 à 1 600 % (avec 17 degrés de rotation, les
+20 000 cases pleines) se compose en 0,38 ms en moyenne, 0,45 ms au pire sur 20 essais, en release
+(mesuré par le test ignoré `motion_timing.rs` : `cargo test --release -p asciitect_io --test
+motion_timing -- --ignored --nocapture`). Le seuil du plan est 50 ms. Banc des 1 000 images x 10
+calques : les trois tests (`a_thousand_frames_build_only_the_visible_columns`, le bloc par calque
+et les pistes dépliées sur chaque calque) passent en mode debug dans la suite de l'interface (829
+tests, 55 s en tout) ; le banc n'imprime pas de durée propre, je n'ai donc pas de chiffre de
+comparaison avec `main` (le chemin « rien d'animé » garde l'identité rapide, couvert par les tests
+de composition).
+
+### Écarts à la spec (plan), tels qu'appliqués
+
+1. Pas de `LayerId` (il naît avec R4c). Appliqué.
+2. Échelle uniforme, pour cent entiers de 1 à 1 600. Appliqué.
+3. Rotation en degrés entiers, de -36 000 à 36 000, sens des aiguilles d'une montre. Appliqué.
+4. Ancre comptée depuis le centre du canevas, en cases. Appliqué.
+5. Outils à aperçu refusés sur un calque tourné ou mis à l'échelle (voir la décision 5 ci-dessous
+   pour la baguette). Appliqué.
+6. Panneau « Layer » : section repliée de l'onglet Animation, sous l'aperçu. Appliqué.
+7. Raccourci de Move layer : V, onzième outil. Appliqué.
+8. Un losange tiré s'arrête contre un autre de la même piste. Appliqué.
+9. Copy / Paste key colle sur la même propriété, à l'image courante, de n'importe quel calque.
+   Appliqué.
+
+### Décisions prises pendant l'exécution
+
+1. **Les signatures de `Motion::get` et `Motion::set` sont typées par propriété**, avec une
+   énumération `Value` à la frontière de la session. Raison : le plan ne fixait que `Property`,
+   `Value` et `value_at`. Annuler : renommer, coût limité à la tâche 3.
+2. **`Layer.motion` est un `Box<Motion>`** (et `TimelineEdit::Motion` porte aussi un
+   `Box<Motion>`). Raison : garde `size_of::<Op>()` sous sa garde sans mettre `TimelineEdit` en
+   boîte à une trentaine d'endroits. Annuler : retirer la boîte, au prix d'un `Op` plus gros.
+3. **Les `tags` d'une image / d'un `MoveFrame` deviennent `Box<[Tag]>`, et les mouvements
+   `Option<Box<Vec<Motion>>>`.** Raison : `Op` reste à 72 octets sous sa garde ; l'API publique de
+   `TimelineEdit` n'est utilisée que par les tests du noyau et un test de la ligne de commande.
+   Annuler : revenir aux types d'avant.
+4. **Une ligne `value` est aussi écrite sous les clés quand la valeur de base de la piste n'est pas
+   celle par défaut.** Raison : `read(write(doc)) == doc` doit tenir ; le lecteur accepte la
+   grammaire plus étroite du plan. Annuler : normaliser la valeur de base morte dans le noyau et
+   retirer la ligne.
+5. **Sur une pose qui n'est pas une translation, toute forme de sélection est refusée, baguette
+   comprise** (pas seulement le rectangle et le lasso), et le collage au clavier est refusé avec
+   `Refused::PosedLayer`. Raison : l'aperçu de la baguette est un contour dessiné en cases d'écran,
+   donc la raison de l'écart 5 s'y applique ; la spec (« on voit où l'on peint ») prime sur la liste
+   du plan. Annuler : la baguette revient quand les contours se dessineront à travers la pose.
+6. **Les outils de pinceau (crayon, gomme, remplissage, pipette) traitent une case d'écran hors du
+   canevas comme `None` sur un calque posé**, comme sur un calque sans pose. Raison : même
+   comportement qu'avant, rien de visible en plus. Annuler : sans objet.
+7. **L'en-tête du panneau Layer est en bas de sa section, les lignes s'ouvrent vers le haut et
+   l'aperçu rétrécit par le bas.** Raison : garder « rien ne bouge » (l'en-tête et le haut de
+   l'aperçu restent fixes). Annuler : mettre l'en-tête au-dessus des lignes et accepter un saut.
+8. **Plancher de l'aperçu à 48 pt (et non 120) à 880 x 560 quand la section Layer est ouverte.**
+   Raison : la colonne mesure environ 220 pt et la section est repliée par défaut ; l'aperçu
+   défile. Annuler : deux propriétés par ligne dans le panneau (à regarder à l'œil, voir la liste).
+
+Points laissés à trier par la relecture finale (notés, pas corrigés) : l'ensemble des calques
+dépliés est indexé par numéro de calque (un calque déplacé replie ou déplie un voisin, à régler
+avec `LayerId` en R4c) ; un losange tiré suit le pointeur hors de la zone des cases ; les cases
+de piste ignorent l'atténuation « caché / solo » ; le panneau clone le `Motion` à chaque
+repeinte quand il est ouvert et n'enregistre pas son état ouvert ; la puce de dépliage n'a pas de
+nom pour les lecteurs d'écran ; `NAMES_WIDTH` a un commentaire périmé.
+
+### À regarder à l'œil sur le PC
+
+- Les losanges et le triangle de dépliage dans la timeline à 880 x 560 : rien ne bouge au survol,
+  déplier ne déplace ni les lignes au-dessus ni l'en-tête des images.
+- La section Layer ouverte à 880 x 560 : l'aperçu garde environ 48 pt et défile ; les champs X, Y,
+  échelle et rotation restent lisibles et leurs noms sont annoncés.
+- Des noms de calques longs à 880 x 560 : le triangle prend 14 pt, vérifier que le nom n'est pas
+  coupé de façon gênante.
+- Tirer une rotation (champ et outil Move layer) : le geste est fluide, tourne et grossit plus fin
+  qu'une case, et ne fait qu'une étape d'annulation.
+- L'aperçu d'un calque à 1 600 % : il reste net, sans saccade, et ce qui sort du canevas est coupé.
+- Peindre sur un calque tourné (crayon, gomme, remplissage, pipette) : la case touchée est celle
+  sous le pointeur ; Line, Rect, Ellipse, Select et Text refusent avec une phrase claire.
+- Un calque verrouillé : champs, outil Move layer, losanges et collage de clé refusent.
+- Supprimer l'image qui porte la seule clé d'une piste, puis annuler : la clé revient.
+- Passer en cases carrées ou changer de police sur un calque tourné de 90 degrés : la pose ne
+  change pas, le rendu suit.
+- Le GIF de référence : ouvrir `crates/asciitect_io/tests/golden/motion.gif` et regarder le bloc
+  glisser de six cases en accélérant puis freinant, en tournant d'un quart de tour.
+- La version web (Edge) : ouvrir `packaging/web-bench/motion.asciitect`, lire l'animation, l'exporter
+  en GIF.

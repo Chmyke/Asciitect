@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.1.6",
+    "date": "2026-10-28",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A layer can now slide, grow and spin between two keyframes, so you draw it once and let it travel instead of redrawing it frame after frame.",
+        "fr": "Un calque peut maintenant glisser, grossir et tourner entre deux images clés : on le dessine une fois et on le laisse voyager, au lieu de le redessiner image après image."
+      },
+      {
+        "tag": "new",
+        "en": "A new Layer panel under the preview holds the numbers, and a Move layer tool (V) lets you drag, scale and turn a layer right on the drawing.",
+        "fr": "Un nouveau panneau Layer sous l'aperçu range les chiffres, et l'outil Move layer (V) permet de tirer, grossir et tourner un calque directement sur le dessin."
+      },
+      {
+        "tag": "new",
+        "en": "Unfold a layer in the timeline to see its keyframes as little diamonds, then drag them, copy them or pick how the motion eases in and out.",
+        "fr": "Dépliez un calque dans la timeline pour voir ses images clés en petits losanges, puis tirez-les, copiez-les ou choisissez comment le mouvement démarre et freine."
+      },
+      {
+        "tag": "new",
+        "en": "You can keep painting on a layer even while it is turned: your pencil lands where you point, not where the layer used to be.",
+        "fr": "On peut continuer de peindre sur un calque même tourné : le crayon se pose là où vous pointez, pas là où le calque se trouvait avant."
+      }
+    ]
+  },
+  {
     "version": "0.1.5",
     "date": "2026-10-28",
     "items": [

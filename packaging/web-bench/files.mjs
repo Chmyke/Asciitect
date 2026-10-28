@@ -54,6 +54,10 @@ export const ANIMATION = join(REPO, 'packaging', 'web-bench', 'animation.asciite
 // A drawing with square cells (format 2) and an 8 x 16 font. The test bench_fixtures.rs in
 // asciitect_io checks that it is exactly what the program writes.
 export const SQUARE = join(REPO, 'packaging', 'web-bench', 'square.asciitect');
+// A block that slides and turns between keys (format 5), a copy of crates/asciitect_io/tests/golden/motion.asciitect.
+// The test bench_fixtures.rs in asciitect_io checks that it is exactly what the program writes.
+export const GOLDEN_MOTION_GIF = join(REPO, 'crates', 'asciitect_io', 'tests', 'golden', 'motion.gif');
+export const MOTION = join(REPO, 'packaging', 'web-bench', 'motion.asciitect');
 // A picture of 64 x 32 pixels in two colours (an 8 x 8 checker): small enough to be imported without
 // being reduced, and as plain as a picture gets, so that what it does to the page can only be it.
 export const REFERENCE = join(REPO, 'packaging', 'web-bench', 'reference.png');
@@ -858,6 +862,35 @@ export async function fileScenarios(kit) {
       const ref = page.path('reference.gif');
       ran('asciitect-cli export-gif ran', run('export-gif', ANIMATION, ref, '--scale', '4', '--loop', 'on'));
       identical('the GIF is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    silent(b);
+  });
+
+  await fileScenario('a drawing with moving layers is saved again byte for byte, its GIF export is that of asciitect-cli and of the golden GIF', {}, async (page) => {
+    const { b } = page;
+    const { title } = await opened(page, MOTION, 'motion');
+    check('motion is shown under its name, without a star', title === 'motion - Asciitect', title);
+    await ctrl(b, 's');
+    await enter(b);
+    identical('motion saved again is the same file, byte for byte', await page.download('motion.asciitect'), MOTION);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const png = await still(b);
+    const focus = focusIn(page, WINDOWS.export);
+    await focus.press('GIF tab');
+    // The GIF is prepared in steps while the page keeps drawing; its preview then loops.
+    const prepared = await still(b, 1000, 60000);
+    check('the GIF tab shows its own window (the picture changes)', apart(prepared, png));
+    await focus.press('Export', { animated: true });
+    const gif = await page.download('motion.gif');
+    check('Export downloads motion.gif', !!gif, JSON.stringify(page.downloads));
+    if (gif) {
+      const ref = page.path('reference.gif');
+      ran('asciitect-cli export-gif ran', run('export-gif', MOTION, ref, '--scale', '4', '--loop', 'on'));
+      identical('the GIF is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+      identical('the GIF is the golden GIF of the Rust tests', gif, GOLDEN_MOTION_GIF);
     }
     check('Export closed the window (the page is as before)', within(await still(b), plain));
     silent(b);

@@ -21,3 +21,24 @@ fn square_fixture_is_a_square_drawing_written_as_the_program_writes_it() {
         "the fixture is not what the program writes: fix the file, not the test"
     );
 }
+
+/// The moving drawing the Edge bench opens (`packaging/web-bench/motion.asciitect`): a copy of the
+/// golden file, which the golden test already holds to what the program writes.
+#[test]
+fn motion_fixture_is_the_golden_motion_file_and_what_the_program_writes() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let fixture =
+        std::fs::read_to_string(format!("{dir}/../../packaging/web-bench/motion.asciitect"))
+            .expect("the motion fixture can be read");
+    let golden = std::fs::read_to_string(format!("{dir}/tests/golden/motion.asciitect"))
+        .expect("the golden motion file can be read");
+    assert!(
+        fixture == golden,
+        "the fixture is not a copy of the golden file"
+    );
+    let doc = read_project(&fixture).expect("the motion fixture is a valid project");
+    assert!(
+        write_project(&doc) == fixture,
+        "the fixture is not what the program writes: fix the file, not the test"
+    );
+}
