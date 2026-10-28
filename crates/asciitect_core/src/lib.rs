@@ -30,8 +30,8 @@ pub use cell_shape::{CellGeometry, CellShape};
 pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use document::{
-    DocError, Document, DocumentParts, Frame, FrameCel, Layer, LayerRuns, NewLayer, Run, Span, Tag,
-    TimelineEdit, layer_name,
+    Composition, DocError, Document, DocumentParts, Frame, FrameCel, Layer, LayerRuns, NewLayer,
+    Placed, Pose, Run, Span, Tag, TimelineEdit, layer_name,
 };
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use glyph_category::{GlyphCategory, categories, category};

@@ -3,7 +3,8 @@
 use super::*;
 use crate::history::Selections;
 use crate::shape::{flood_region, lasso_region, matching_region};
-use crate::{Font, FontError, Turn, read_text_art, turned_char};
+use crate::turn::turned_glyph;
+use crate::{Font, FontError, Turn, read_text_art};
 
 pub(super) struct Floating {
     clip: Clip,
@@ -52,18 +53,6 @@ fn plain_lines(text: &str) -> String {
         .replace('\r', "\n")
         .trim_end_matches('\n')
         .to_owned()
-}
-
-/// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
-/// character, provided `id` has a character and is the glyph `by_char` gives for it; else `id`.
-pub(crate) fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
-    let Some(ch) = font.get(id).and_then(|glyph| glyph.ch()) else {
-        return id;
-    };
-    if font.by_char(ch) != Some(id) {
-        return id;
-    }
-    font.by_char(turned_char(ch, turn)).unwrap_or(id)
 }
 
 /// Where the top-left corner of a `w` by `h` block at `at` goes when it is turned: a flip keeps

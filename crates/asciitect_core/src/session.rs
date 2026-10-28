@@ -1364,7 +1364,7 @@ impl Session {
     fn reflected_glyph(&self, glyph: Option<GlyphId>, reflection: Reflection) -> Option<GlyphId> {
         glyph.map(|id| {
             reflection.turns().iter().fold(id, |id, &turn| {
-                selection::turned_glyph(&self.doc.font, id, turn)
+                crate::turn::turned_glyph(&self.doc.font, id, turn)
             })
         })
     }

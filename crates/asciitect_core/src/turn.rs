@@ -2,6 +2,8 @@
 //! INVARIANTS: No letter or digit is ever a source or an image; a character without an image
 //! stays itself; every flip undoes itself and a quarter turn is undone by the other one.
 
+use crate::{Font, GlyphId};
+
 /// How a selection is turned: flipped, or turned a quarter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Turn {
@@ -37,6 +39,18 @@ impl Turn {
     pub fn swaps_sides(self) -> bool {
         matches!(self, Turn::RotateRight | Turn::RotateLeft)
     }
+}
+
+/// The glyph that stands for glyph `id` once turned: the one `font` holds for the turned
+/// character, provided `id` has a character and is the glyph `by_char` gives for it; else `id`.
+pub(crate) fn turned_glyph(font: &Font, id: GlyphId, turn: Turn) -> GlyphId {
+    let Some(ch) = font.get(id).and_then(|glyph| glyph.ch()) else {
+        return id;
+    };
+    if font.by_char(ch) != Some(id) {
+        return id;
+    }
+    font.by_char(turned_char(ch, turn)).unwrap_or(id)
 }
 
 /// The character that stands for `ch` once turned; `ch` itself when it has none.

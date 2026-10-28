@@ -1,8 +1,10 @@
 use std::fmt;
 
 mod cels;
+mod compose;
 mod timeline;
 pub use cels::Span;
+pub use compose::{Composition, Placed, Pose};
 pub use timeline::{FrameCel, LayerRuns, Run, TimelineEdit};
 
 use cels::CelStore;
@@ -612,8 +614,8 @@ impl Document {
         self.compose_cell(frame, x, y, None)
     }
 
-    /// `flatten_cell`, with `replace` standing for what the layer it names holds at that cell:
-    /// how a preview shows cells that are not written yet.
+    /// `flatten_cell`, with `replace` standing for what the layer it names shows at that cell,
+    /// once posed: how a preview shows cells that are not written yet.
     pub(crate) fn compose_cell(
         &self,
         frame: usize,
@@ -629,15 +631,11 @@ impl Document {
         {
             return None;
         }
-        stack(
-            (0..self.layers.len())
-                .rev()
-                .filter(|&layer| self.layers[layer].visible)
-                .map(|layer| match replace {
-                    Some((replaced, cell)) if replaced == layer => Some(cell),
-                    _ => self.cel(layer, frame)?.get(x, y),
-                }),
-        )
+        let geo = self.geometry();
+        stack(self.placed(frame).map(|placed| match replace {
+            Some((replaced, cell)) if replaced == placed.layer => Some(cell),
+            _ => self.posed_cell(self.cel(placed.layer, frame)?, &placed.pose, &geo, x, y),
+        }))
     }
 
     /// `flatten` for one rectangle of the canvas. `None` when the frame does not
@@ -646,9 +644,10 @@ impl Document {
         self.flatten_rect_only(frame, rect, None)
     }
 
-    /// `flatten_rect` with the layer `only` alone when it is `Some`, shown whatever its eye says:
-    /// how the screen shows a layer in solo. It reads that layer's cel and nothing else, and
-    /// copies no part of the drawing. `None` also when the layer does not exist.
+    /// `flatten_rect` with the layer `only` alone when it is `Some`, shown whatever its eye says
+    /// and posed as everywhere else: how the screen shows a layer in solo. It reads that layer's
+    /// cel and nothing else, and copies no part of the drawing. `None` also when the layer does
+    /// not exist.
     pub fn flatten_rect_only(
         &self,
         frame: usize,
@@ -665,23 +664,41 @@ impl Document {
         if frame >= self.frames.len() || !inside {
             return None;
         }
-        // The visible layers' cells, top layer first; read row by row rather than through
-        // `flatten_cell`, which looks each layer up again for every cell.
-        let visible: Vec<&[Cell]> = (0..self.layers.len())
-            .rev()
-            .filter(|&layer| only.map_or(self.layers[layer].visible, |only| only == layer))
-            .map(|layer| {
-                self.cel(layer, frame)
+        let placed: Vec<Placed> = match only {
+            Some(layer) => vec![Placed {
+                layer,
+                pose: self.pose(layer, frame),
+            }],
+            None => self.placed(frame).collect(),
+        };
+        // The cels of those layers, top layer first.
+        let grids: Vec<&Grid> = placed
+            .iter()
+            .map(|placed| {
+                self.cel(placed.layer, frame)
                     .filter(|grid| (grid.cols(), grid.rows()) == (self.cols, self.rows))
-                    .map(Grid::cells)
             })
             .collect::<Option<_>>()?;
-        let cols = self.cols as usize;
         let mut cells = Vec::with_capacity(rect.w as usize * rect.h as usize);
-        for y in rect.y as usize..(rect.y + rect.h) as usize {
-            let row = y * cols + rect.x as usize..y * cols + (rect.x + rect.w) as usize;
-            for index in row {
-                cells.push(stack(visible.iter().map(|layer| Some(layer[index])))?);
+        if placed.iter().all(|placed| placed.pose.is_identity()) {
+            // Read row by row rather than through `flatten_cell`, which looks each layer up
+            // again for every cell.
+            let visible: Vec<&[Cell]> = grids.iter().map(|grid| grid.cells()).collect();
+            let cols = self.cols as usize;
+            for y in rect.y as usize..(rect.y + rect.h) as usize {
+                let row = y * cols + rect.x as usize..y * cols + (rect.x + rect.w) as usize;
+                for index in row {
+                    cells.push(stack(visible.iter().map(|layer| Some(layer[index])))?);
+                }
+            }
+        } else {
+            let geo = self.geometry();
+            for y in rect.y as i32..(rect.y + rect.h) as i32 {
+                for x in rect.x as i32..(rect.x + rect.w) as i32 {
+                    cells.push(stack(placed.iter().zip(&grids).map(|(placed, grid)| {
+                        self.posed_cell(grid, &placed.pose, &geo, x, y)
+                    }))?);
+                }
             }
         }
         Some(Grid::from_cells(rect.w, rect.h, cells))
