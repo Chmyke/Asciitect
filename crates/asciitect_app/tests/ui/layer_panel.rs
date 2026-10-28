@@ -23,23 +23,24 @@ pub fn motion(window: &Window) -> Motion {
     (*window.state().editor.session.doc().layers()[0].motion).clone()
 }
 
-/// The name the fields of `row` go by.
+/// The name a single field of `row` goes by.
 fn row_name(row: LayerProperty) -> String {
     LayerText::Property(row).show().to_string()
 }
 
-/// The spin button number `index` (left to right) of the row called `row`.
-fn spin<'a>(window: &'a Window, name: &'a str, index: usize) -> egui_kittest::Node<'a> {
-    let mut found: Vec<_> = window
-        .query_all_by_role_and_label(Role::SpinButton, name)
-        .collect();
-    found.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
-    found.remove(index)
+/// The name of the X (or Y) field of a row that has two.
+fn axis_name(row: LayerProperty, y: bool) -> String {
+    LayerText::AxisField { property: row, y }.show().to_string()
 }
 
-/// Types `text` in the field `index` of `row`, then presses Enter.
-fn type_in(window: &mut Window, row: LayerProperty, index: usize, text: &str) {
-    spin(window, &row_name(row), index).focus();
+/// The spin button called `name`, the only one so.
+fn spin<'a>(window: &'a Window, name: &'a str) -> egui_kittest::Node<'a> {
+    window.get_by_role_and_label(Role::SpinButton, name)
+}
+
+/// Types `text` in the field called `name`, then presses Enter.
+fn type_in(window: &mut Window, name: &str, text: &str) {
+    spin(window, name).focus();
     window.run();
     window.key_press_modifiers(Modifiers::COMMAND, Key::A);
     window.run();
@@ -51,15 +52,19 @@ fn type_in(window: &mut Window, row: LayerProperty, index: usize, text: &str) {
 
 /// The diamond of `row`, whichever way it reads.
 fn diamond_label(window: &Window, row: LayerProperty) -> String {
-    let animate = LayerText::Animate(row).show();
-    if window
-        .query_by_role_and_label(Role::Button, &animate)
-        .is_some()
-    {
-        animate.to_string()
-    } else {
-        LayerText::Freeze(row).show().to_string()
-    }
+    [
+        LayerText::Animate(row),
+        LayerText::Freeze(row),
+        LayerText::FreezeKeyed(row),
+    ]
+    .into_iter()
+    .map(|key| key.show().to_string())
+    .find(|label| {
+        window
+            .query_by_role_and_label(Role::Button, label)
+            .is_some()
+    })
+    .expect("a diamond for the row")
 }
 
 fn click_diamond(window: &mut Window, row: LayerProperty) {
@@ -76,18 +81,21 @@ fn undo(window: &mut Window) {
 #[test]
 fn typing_a_value_moves_the_layer() {
     let mut window = open_panel();
-    type_in(&mut window, LayerProperty::Position, 0, "3");
-    assert_eq!(motion(&window).position.value, (3, 0));
-    type_in(&mut window, LayerProperty::Rotation, 0, "90");
+    type_in(&mut window, &axis_name(LayerProperty::Position, false), "3");
+    type_in(&mut window, &axis_name(LayerProperty::Position, true), "-2");
+    assert_eq!(motion(&window).position.value, (3, -2));
+    type_in(&mut window, &axis_name(LayerProperty::Anchor, true), "5");
+    assert_eq!(motion(&window).anchor.value, (0, 5));
+    type_in(&mut window, &row_name(LayerProperty::Rotation), "90");
     assert_eq!(motion(&window).rotation.value, 90);
-    type_in(&mut window, LayerProperty::Scale, 0, "5000");
+    type_in(&mut window, &row_name(LayerProperty::Scale), "5000");
     assert_eq!(motion(&window).scale.value, 1600, "bounded");
 }
 
 #[test]
 fn the_diamond_animates_then_freezes() {
     let mut window = open_panel();
-    type_in(&mut window, LayerProperty::Rotation, 0, "45");
+    type_in(&mut window, &row_name(LayerProperty::Rotation), "45");
     click_diamond(&mut window, LayerProperty::Rotation);
     assert!(motion(&window).rotation.animated());
     assert!(motion(&window).key(Property::Rotation, 0).is_some());
@@ -96,7 +104,7 @@ fn the_diamond_animates_then_freezes() {
         window
             .query_by_role_and_label(
                 Role::Button,
-                &LayerText::Freeze(LayerProperty::Rotation).show()
+                &LayerText::FreezeKeyed(LayerProperty::Rotation).show()
             )
             .is_some()
     );
@@ -108,7 +116,7 @@ fn the_diamond_animates_then_freezes() {
 #[test]
 fn a_field_drag_is_one_undo_step() {
     let mut window = open_panel();
-    let center = spin(&window, &row_name(LayerProperty::Rotation), 0)
+    let center = spin(&window, &row_name(LayerProperty::Rotation))
         .rect()
         .center();
     send(
@@ -153,7 +161,7 @@ fn values_follow_the_current_frame() {
     }
     window.run();
     let shown = |window: &Window| {
-        spin(window, &row_name(LayerProperty::Rotation), 0)
+        spin(window, &row_name(LayerProperty::Rotation))
             .accesskit_node()
             .value()
             .unwrap_or_default()
@@ -177,7 +185,7 @@ fn values_follow_the_current_frame() {
 fn locked_layer_greys_the_fields() {
     let mut window = open_panel();
     let greyed = |window: &Window| {
-        spin(window, &row_name(LayerProperty::Rotation), 0)
+        spin(window, &row_name(LayerProperty::Rotation))
             .accesskit_node()
             .is_disabled()
     };
@@ -192,5 +200,17 @@ fn locked_layer_greys_the_fields() {
             .accesskit_node()
             .is_disabled()
     );
+    assert!(motion(&window).is_neutral());
+}
+
+#[test]
+fn leaving_a_field_without_changing_it_adds_no_undo_step() {
+    let mut window = open_panel();
+    let name = row_name(LayerProperty::Rotation);
+    spin(&window, &name).focus();
+    window.run();
+    window.key_press(Key::Tab);
+    window.run();
+    assert!(!window.state().editor.session.can_undo());
     assert!(motion(&window).is_neutral());
 }

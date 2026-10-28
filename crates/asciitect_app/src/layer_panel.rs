@@ -53,10 +53,16 @@ impl LayerPanel {
             rows(ui, &mut editor.session);
         }
         ui.horizontal(|ui| {
-            if ui
-                .selectable_label(self.open, LayerText::Section.show())
-                .clicked()
-            {
+            let (chevron, chevron_response) =
+                ui.allocate_exact_size(vec2(DIAMOND * 0.6, DIAMOND), Sense::click());
+            let label = ui.selectable_label(self.open, LayerText::Section.show());
+            paint_chevron(
+                ui,
+                chevron,
+                self.open,
+                label.hovered() || chevron_response.hovered(),
+            );
+            if label.clicked() || chevron_response.clicked() {
                 self.open = !self.open;
                 // The rows come or go with the next frame.
                 ui.ctx().request_repaint();
@@ -70,6 +76,28 @@ impl LayerPanel {
             }
         });
     }
+}
+
+/// A small triangle: pointing right when the section is closed, down when it is open.
+fn paint_chevron(ui: &Ui, rect: egui::Rect, open: bool, lit: bool) {
+    let c = rect.center();
+    let r = 3.5;
+    let points = if open {
+        vec![
+            pos2(c.x - r, c.y - r / 2.0),
+            pos2(c.x + r, c.y - r / 2.0),
+            pos2(c.x, c.y + r / 2.0 + 1.0),
+        ]
+    } else {
+        vec![
+            pos2(c.x - r / 2.0, c.y - r),
+            pos2(c.x - r / 2.0, c.y + r),
+            pos2(c.x + r / 2.0 + 1.0, c.y),
+        ]
+    };
+    let color = if lit { theme::BLUE } else { theme::DIM };
+    ui.painter()
+        .add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 /// A row per property, greyed on a locked layer.
@@ -94,7 +122,7 @@ fn rows(ui: &mut Ui, session: &mut Session) {
                     )
                     .inner;
                 diamond(ui, session, &motion, row, property, frame);
-                fields(ui, session, &motion, property, frame, label.id);
+                fields(ui, session, &motion, row, property, frame, label.id);
             });
         }
     });
@@ -112,10 +140,10 @@ fn diamond(
 ) {
     let animated = motion.is_animated(property);
     let keyed = motion.key(property, frame).is_some();
-    let text = if animated {
-        LayerText::Freeze(row)
-    } else {
-        LayerText::Animate(row)
+    let text = match (animated, keyed) {
+        (false, _) => LayerText::Animate(row),
+        (true, false) => LayerText::Freeze(row),
+        (true, true) => LayerText::FreezeKeyed(row),
     }
     .show()
     .to_string();
@@ -138,6 +166,14 @@ fn diamond(
         pos2(c.x, c.y + r),
         pos2(c.x - r, c.y),
     ];
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            2.0,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Outside,
+        );
+    }
     let fill = if keyed { color } else { Color32::TRANSPARENT };
     ui.painter()
         .add(Shape::convex_polygon(points, fill, Stroke::new(1.5, color)));
@@ -152,6 +188,7 @@ fn fields(
     ui: &mut Ui,
     session: &mut Session,
     motion: &Motion,
+    row: LayerProperty,
     property: Property,
     frame: usize,
     name: egui::Id,
@@ -159,8 +196,30 @@ fn fields(
     match motion.shown(property, frame) {
         Value::Point((x, y)) => {
             let (mut nx, mut ny) = (x, y);
-            let rx = field(ui, &mut nx, CELLS, Some(LayerText::AxisX), "", name);
-            let ry = field(ui, &mut ny, CELLS, Some(LayerText::AxisY), "", name);
+            let rx = field(
+                ui,
+                &mut nx,
+                CELLS,
+                Some(LayerText::AxisX),
+                "",
+                Some(LayerText::AxisField {
+                    property: row,
+                    y: false,
+                }),
+                name,
+            );
+            let ry = field(
+                ui,
+                &mut ny,
+                CELLS,
+                Some(LayerText::AxisY),
+                "",
+                Some(LayerText::AxisField {
+                    property: row,
+                    y: true,
+                }),
+                name,
+            );
             follow(session, &[rx, ry], property, Value::Point((nx, ny)));
         }
         Value::Number(n) => {
@@ -169,19 +228,20 @@ fn fields(
                 Property::Scale => (SCALE, LayerText::PercentSuffix.show().to_string()),
                 _ => (ROTATION, LayerText::DegreesSuffix.show().to_string()),
             };
-            let response = field(ui, &mut value, range, None, &suffix, name);
+            let response = field(ui, &mut value, range, None, &suffix, None, name);
             follow(session, &[response], property, Value::Number(value));
         }
     }
 }
 
-/// One value field named after its row, with an optional axis as prefix and a suffix.
+/// One value field with an optional axis as prefix and a suffix, named `own_name` or else after its row.
 fn field(
     ui: &mut Ui,
     value: &mut i32,
     range: RangeInclusive<i32>,
     axis: Option<LayerText>,
     suffix: &str,
+    own_name: Option<LayerText>,
     name: egui::Id,
 ) -> Response {
     let mut drag = DragValue::new(value).range(range).suffix(suffix.to_owned());
@@ -189,8 +249,18 @@ fn field(
         drag = drag.prefix(format!("{} ", axis.show()));
     }
     // WHY: a fixed width, so that a longer number never pushes the next field.
-    ui.add_sized(vec2(FIELD_WIDTH, DIAMOND), drag)
-        .labelled_by(name)
+    let response = ui.add_sized(vec2(FIELD_WIDTH, DIAMOND), drag);
+    match own_name {
+        // A row with two fields names each of them, axis included; one field takes its row's name.
+        Some(own) => {
+            let label = own.show().to_string();
+            ui.ctx().accesskit_node_builder(response.id, |node| {
+                node.set_label(label);
+            });
+            response
+        }
+        None => response.labelled_by(name),
+    }
 }
 
 /// Writes the value the `fields` show to the session: a drag or a typed number opens one undo

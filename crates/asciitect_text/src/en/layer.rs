@@ -19,7 +19,18 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
     Cow::Borrowed(match t {
         L::Current { name } => return Cow::Owned(name.clone()),
         L::Animate(p) => return Cow::Owned(format!("Animate {}", property(*p))),
-        L::Freeze(p) => return Cow::Owned(format!("Stop animating {}", property(*p))),
+        L::Freeze(p) => {
+            return Cow::Owned(format!("Stop animating {} (animated)", property(*p)));
+        }
+        L::FreezeKeyed(p) => {
+            return Cow::Owned(format!(
+                "Stop animating {} (key at this frame)",
+                property(*p)
+            ));
+        }
+        L::AxisField { property: p, y } => {
+            return Cow::Owned(format!("{} {}", property(*p), if *y { "Y" } else { "X" }));
+        }
         L::Property(p) => property(*p),
         L::Section => "Layer",
         L::AxisX => "X",

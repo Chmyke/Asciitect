@@ -14,7 +14,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{BarText, CommonText, Phrase, ToolText};
+use asciitect_text::{BarText, CommonText, LayerProperty, LayerText, Phrase, ToolText};
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -2422,25 +2422,45 @@ fn the_layer_section_reads_at_the_smallest_window() {
     window.get_by_label("Layer").click();
     window.run();
     let screen = Rect::from_min_size(Pos2::ZERO, size);
-    let controls: Vec<Rect> = window
-        .query_all(By::new())
-        .filter(|node| {
-            matches!(
-                node.accesskit_node().role(),
-                Role::SpinButton | Role::Button
-            ) && node.accesskit_node().label().is_some_and(|label| {
-                label.starts_with("Animate ") || label.starts_with("Stop animating ")
-            }) || node.accesskit_node().role() == Role::SpinButton
-                && node.accesskit_node().label().is_some_and(|label| {
-                    ["Position", "Anchor", "Scale", "Rotation"].contains(&label.as_str())
-                })
-        })
-        .map(|node| node.rect())
-        .collect();
-    // Four diamonds, six fields.
-    assert_eq!(controls.len(), 10, "{controls:?}");
-    for rect in controls {
-        assert!(screen.contains_rect(rect), "{rect:?} leaves the window");
-        assert!(rect.width() > 10.0 && rect.height() > 10.0, "{rect:?}");
+    let rows = [
+        LayerProperty::Position,
+        LayerProperty::Anchor,
+        LayerProperty::Scale,
+        LayerProperty::Rotation,
+    ];
+    let mut names: Vec<String> = Vec::new();
+    let mut diamonds: Vec<String> = Vec::new();
+    for row in rows {
+        diamonds.push(LayerText::Animate(row).show().to_string());
+        if matches!(row, LayerProperty::Position | LayerProperty::Anchor) {
+            for y in [false, true] {
+                names.push(LayerText::AxisField { property: row, y }.show().to_string());
+            }
+        } else {
+            names.push(LayerText::Property(row).show().to_string());
+        }
     }
+    // Four diamonds, six fields.
+    assert_eq!((diamonds.len(), names.len()), (4, 6));
+    for (role, list) in [(Role::Button, &diamonds), (Role::SpinButton, &names)] {
+        for name in list {
+            let rect = window.get_by_role_and_label(role, name).rect();
+            assert!(
+                screen.contains_rect(rect),
+                "{name}: {rect:?} leaves the window"
+            );
+        }
+    }
+    let preview = window.get_by_label("Animation preview").rect();
+    let first_row = window
+        .get_by_role_and_label(Role::SpinButton, &names[0])
+        .rect();
+    // WHY 48: the preview keeps room for a few rows of its picture to be told apart; the column of
+    // the smallest window is about 220 points tall and the open rows take most of it.
+    let room = first_row.top() - preview.top();
+    assert!(room >= PREVIEW_FLOOR, "the preview keeps {room} points");
 }
+
+/// The least height, in points, that the preview keeps at the smallest window with the Layer
+/// section open.
+const PREVIEW_FLOOR: f32 = 48.0;

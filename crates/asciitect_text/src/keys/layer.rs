@@ -32,6 +32,10 @@ pub enum LayerText {
     Property(LayerProperty),
     Animate(LayerProperty),
     Freeze(LayerProperty),
+    // The same diamond when the property has a key at the current frame.
+    FreezeKeyed(LayerProperty),
+    // The name of one field of a row that has two: its row, then its axis.
+    AxisField { property: LayerProperty, y: bool },
     // The fields: which axis, and what a value is counted in.
     AxisX,
     AxisY,
