@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.1.5",
+    "date": "2026-10-28",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A drawing can now hold several frames: stretch it in the timeline by its edge and touch it up once, every frame follows.",
+        "fr": "Un dessin peut maintenant durer plusieurs images : étirez-le par son bord dans la timeline et retouchez-le une seule fois, toutes les images suivent."
+      },
+      {
+        "tag": "new",
+        "en": "Move a drawing along the timeline, Alt-drag to copy it, and right-click to split it, make one frame unique, delete it or extend it.",
+        "fr": "Déplacez un dessin le long de la timeline, Alt et glisser pour le copier, et un clic droit pour le couper, rendre une image unique, le supprimer ou le prolonger."
+      },
+      {
+        "tag": "new",
+        "en": "A new Merge identical frames entry in the layer menu joins neighbours that look the same, so a long hold becomes one tidy bar.",
+        "fr": "Une nouvelle entrée Merge identical frames dans le menu du calque réunit les voisines identiques : une longue pause devient une seule barre bien rangée."
+      }
+    ]
+  },
+  {
     "version": "0.1.4",
     "date": "2026-10-28",
     "items": [

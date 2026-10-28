@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 · 2026-10-28
+
+- **New** · A drawing can now hold several frames: stretch it in the timeline by its edge and touch it up once, every frame follows.
+- **New** · Move a drawing along the timeline, Alt-drag to copy it, and right-click to split it, make one frame unique, delete it or extend it.
+- **New** · A new Merge identical frames entry in the layer menu joins neighbours that look the same, so a long hold becomes one tidy bar.
+
 ## 0.1.4 · 2026-10-28
 
 - **New** · A brand new Fonts panel: it opens on the right so your whole drawing stays in view, every font is written in itself, and an imported font is kept for you at once.

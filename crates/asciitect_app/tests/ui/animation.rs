@@ -343,6 +343,50 @@ fn a_thousand_frames_build_only_the_visible_columns() {
 }
 
 #[test]
+fn a_thousand_frame_block_on_every_layer_builds_only_the_visible_columns() {
+    let mut doc = asciitect_app::editor::Editor::blank(24, 14)
+        .unwrap()
+        .session
+        .into_document();
+    for _ in 1..1000 {
+        doc.add_frame(100);
+    }
+    for l in 1..10 {
+        doc.add_layer(&format!("Layer {}", l + 1));
+    }
+    let mut app = App::new();
+    app.editor = asciitect_app::editor::Editor::new(doc);
+    for layer in 0..10 {
+        let span = asciitect_core::Span {
+            start: 0,
+            len: 1000,
+        };
+        assert!(app.editor.session.resize_block(layer, 0, span));
+        assert_eq!(app.editor.session.block(layer, 999), Some(span));
+    }
+    let mut w = window_of(app);
+    let headers = |w: &Window| {
+        w.query_all(By::new())
+            .filter(|node| {
+                node.accesskit_node().label().is_some_and(|label| {
+                    label
+                        .strip_prefix("Frame ")
+                        .is_some_and(|n| n.parse::<usize>().is_ok())
+                })
+            })
+            .count()
+    };
+    assert!(headers(&w) < 60, "{} headers built", headers(&w));
+    press(&mut w, "Last frame");
+    assert!(
+        w.query_by_label("Frame 1000").is_some(),
+        "the last frame is brought into view"
+    );
+    assert!(w.query_by_label("Frame 1").is_none());
+    assert!(headers(&w) < 60);
+}
+
+#[test]
 fn timeline_is_usable_at_the_minimum_window_size() {
     let w = window_sized(App::new(), vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = w.get_by_label("Canvas").rect();
