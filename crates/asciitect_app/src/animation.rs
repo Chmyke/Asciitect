@@ -87,6 +87,11 @@ impl AnimationPanel {
         }
     }
 
+    /// Unfolds the tracks of `layer` under its row in the timeline.
+    pub fn unfold(&mut self, layer: usize) {
+        self.grid.unfold(layer);
+    }
+
     pub fn show_preview(&mut self, ui: &mut Ui, editor: &mut Editor) {
         self.preview.show(ui, editor);
     }

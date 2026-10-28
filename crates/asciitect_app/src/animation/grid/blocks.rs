@@ -257,7 +257,7 @@ pub(super) fn drop(
             scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
             let start = frame.saturating_sub(grab).min(place.frames - block.len);
             let copy = ctx.input(|i| i.modifiers.alt);
-            let row = place.layers - 1 - layer;
+            let row = place.row_of(layer);
             let landing = Rect::from_min_max(
                 place.cel(row, start).min,
                 place.cel(row, start + block.len - 1).max,
@@ -295,7 +295,7 @@ pub(super) fn close_pull(ui: &Ui, editor: &mut Editor, panel: &mut AnimationPane
 }
 
 /// The frame whose column is under `x`, kept within the frames.
-fn column_under(place: &Placement, x: f32) -> usize {
+pub(super) fn column_under(place: &Placement, x: f32) -> usize {
     let column = ((x - place.origin.x - NAMES_WIDTH) / place.column).floor();
     column.clamp(0.0, place.frames.saturating_sub(1) as f32) as usize
 }

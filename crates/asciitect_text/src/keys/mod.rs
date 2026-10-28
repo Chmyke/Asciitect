@@ -21,6 +21,6 @@ pub use file::FileText;
 pub use fonts::FontsText;
 pub use layer::{LayerProperty, LayerText};
 pub use shortcuts::ShortcutText;
-pub use timeline::TimelineText;
+pub use timeline::{KeyCurve, TimelineText};
 pub use tools::ToolText;
 pub use workshop::WorkshopText;

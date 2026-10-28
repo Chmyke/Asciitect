@@ -9,8 +9,8 @@ use std::ops::RangeInclusive;
 
 use asciitect_core::{CELLS, Motion, Property, ROTATION, SCALE, Session, Value};
 use eframe::egui::{
-    self, Align, Color32, DragValue, Label, Layout, Response, RichText, Sense, Shape, Stroke, Ui,
-    WidgetInfo, WidgetType, pos2, vec2,
+    self, Align, Color32, DragValue, Label, Layout, Painter, Response, RichText, Sense, Shape,
+    Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::editor::Editor;
@@ -24,7 +24,7 @@ const NAME_WIDTH: f32 = 62.0;
 const FIELD_WIDTH: f32 = 60.0;
 
 /// How tall and wide the diamond button is, in points.
-const DIAMOND: f32 = 18.0;
+pub(crate) const DIAMOND: f32 = 18.0;
 
 /// The rows of the section, top to bottom.
 const ROWS: [(LayerProperty, Property); 4] = [
@@ -80,6 +80,13 @@ impl LayerPanel {
 
 /// A small triangle: pointing right when the section is closed, down when it is open.
 fn paint_chevron(ui: &Ui, rect: egui::Rect, open: bool, lit: bool) {
+    let color = if lit { theme::BLUE } else { theme::DIM };
+    paint_fold(ui.painter(), rect, open, color);
+}
+
+/// The triangle that folds or unfolds something, centred in `rect`: pointing right when it is
+/// folded, down when it is open. The timeline draws the one of a layer's tracks with it.
+pub(crate) fn paint_fold(painter: &Painter, rect: egui::Rect, open: bool, color: Color32) {
     let c = rect.center();
     let r = 3.5;
     let points = if open {
@@ -95,9 +102,7 @@ fn paint_chevron(ui: &Ui, rect: egui::Rect, open: bool, lit: bool) {
             pos2(c.x + r / 2.0 + 1.0, c.y),
         ]
     };
-    let color = if lit { theme::BLUE } else { theme::DIM };
-    ui.painter()
-        .add(Shape::convex_polygon(points, color, Stroke::NONE));
+    painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 /// A row per property, greyed on a locked layer.
@@ -158,14 +163,6 @@ fn diamond(
     } else {
         theme::DIM
     };
-    let c = rect.center();
-    let r = DIAMOND * 0.38;
-    let points = vec![
-        pos2(c.x, c.y - r),
-        pos2(c.x + r, c.y),
-        pos2(c.x, c.y + r),
-        pos2(c.x - r, c.y),
-    ];
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,
@@ -174,13 +171,26 @@ fn diamond(
             egui::StrokeKind::Outside,
         );
     }
-    let fill = if keyed { color } else { Color32::TRANSPARENT };
-    ui.painter()
-        .add(Shape::convex_polygon(points, fill, Stroke::new(1.5, color)));
+    paint_diamond(ui.painter(), rect, keyed, color);
     if response.clicked() {
         // A locked layer is greyed, so this is not reached; the session refuses it anyway.
         let _ = session.set_animated(property, !animated);
     }
+}
+
+/// A key's diamond in `rect`, a square `DIAMOND` wide: outlined in `color`, and filled with it
+/// when `filled`. The timeline draws its keys with it.
+pub(crate) fn paint_diamond(painter: &Painter, rect: egui::Rect, filled: bool, color: Color32) {
+    let c = rect.center();
+    let r = DIAMOND * 0.38;
+    let points = vec![
+        pos2(c.x, c.y - r),
+        pos2(c.x + r, c.y),
+        pos2(c.x, c.y + r),
+        pos2(c.x - r, c.y),
+    ];
+    let fill = if filled { color } else { Color32::TRANSPARENT };
+    painter.add(Shape::convex_polygon(points, fill, Stroke::new(1.5, color)));
 }
 
 /// The fields of `property`: two for a point, one for a number.

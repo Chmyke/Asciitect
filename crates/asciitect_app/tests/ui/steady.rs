@@ -2464,3 +2464,50 @@ fn the_layer_section_reads_at_the_smallest_window() {
 /// The least height, in points, that the preview keeps at the smallest window with the Layer
 /// section open.
 const PREVIEW_FLOOR: f32 = 48.0;
+
+#[test]
+fn unfolding_the_tracks_of_a_layer_moves_neither_the_frame_numbers_nor_the_rows_above() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        for _ in 0..2 {
+            window.state_mut().editor.session.insert_layer().unwrap();
+        }
+        window.run();
+        // The rows of the layer below go down, as asked; nothing else may move.
+        let below = |name: &str| name.contains("Layer 1");
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        window.get_by_label("Layer 2 tracks").click();
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        let found = moves_by(&before, &places(&window), |name, was, now| {
+            if below(name) {
+                sideways(was, now)
+            } else {
+                apart(was, now)
+            }
+        });
+        assert_still(&found);
+        assert!(window.query_by_label("Layer 2, Position").is_some());
+    }
+}
+
+#[test]
+fn hovering_a_diamond_or_a_track_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = two_frames(size);
+        let session = &mut window.state_mut().editor.session;
+        session
+            .set_animated(asciitect_core::Property::Position, true)
+            .unwrap();
+        window.run();
+        window.get_by_label("Layer 1 tracks").click();
+        window.run();
+        assert!(
+            window
+                .query_by_label("Layer 1, Position key, frame 1")
+                .is_some()
+        );
+        assert_still(&hover_moves(&mut window));
+    }
+}

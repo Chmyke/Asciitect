@@ -1,9 +1,11 @@
 //! The grid of the timeline: the layers down the left, the frames along the top, a cel where
 //! they cross, marked when it holds a drawing; a drawing held over several frames shows as a
-//! bar, whose edges pull and whose middle drags. It builds only what is in view, so a long
-//! animation costs no more to show than a short one; the names and the frame numbers stay in
-//! place while the cels scroll under them.
+//! bar, whose edges pull and whose middle drags. A layer's triangle unfolds the tracks of its
+//! pose under its row, a diamond per key. It builds only what is in view, so a long animation
+//! costs no more to show than a short one; the names and the frame numbers stay in place while
+//! the cels scroll under them.
 use eframe::egui::text::TextWrapping;
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
@@ -17,10 +19,11 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
-use asciitect_core::Span;
+use asciitect_core::{Property, Span};
 use asciitect_text::{Phrase, TimelineText};
 
 mod blocks;
+mod keys;
 
 /// Width of the column of layers, in points: the room of the names, 240, and that of the three
 /// switches, the eye, the padlock and the solo, each `TOGGLE_SIZE` wide with 2 between.
@@ -34,6 +37,13 @@ const ROW_HEIGHT: f32 = 30.0;
 
 /// Side of the eye and the padlock of a layer.
 const TOGGLE_SIZE: f32 = 24.0;
+
+/// Width of the triangle that unfolds the tracks of a layer, after its three switches.
+const FOLD_WIDTH: f32 = 16.0;
+
+/// Where a layer's name starts in its row, from the left of the column: after its three
+/// switches, 2 apart, and its triangle.
+const NAME_LEFT: f32 = 6.0 + 3.0 * (TOGGLE_SIZE + 2.0) + FOLD_WIDTH + 4.0;
 
 /// The longest frame number a column shows whole, and the longest duration, in milliseconds:
 /// a longer one is cut rather than widening the column.
@@ -84,6 +94,40 @@ pub struct GridState {
     /// Where the grid was scrolled to when last shown, and the size of its view.
     offset: Vec2,
     view: Vec2,
+    /// The layers whose tracks are unfolded under their row: a way of looking, not saved.
+    unfolded: BTreeSet<usize>,
+    /// Whether the drag of a diamond has opened a run of motion changes, which the release
+    /// closes.
+    key_edit: bool,
+    /// The key Copy key took, for Paste key.
+    copied: Option<keys::CopiedKey>,
+}
+
+impl GridState {
+    /// Unfolds the tracks of `layer` under its row.
+    pub(super) fn unfold(&mut self, layer: usize) {
+        self.unfolded.insert(layer);
+    }
+}
+
+/// What a row of the grid shows: a layer, or a track of a layer's pose under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Layer(usize),
+    Track(usize, Property),
+}
+
+/// The rows of the grid, the top one first: the layers from the top one down, each followed by
+/// its four tracks when they are unfolded.
+fn lines(layers: usize, unfolded: &BTreeSet<usize>) -> Vec<Line> {
+    let mut lines = Vec::with_capacity(layers + unfolded.len() * Property::ALL.len());
+    for layer in (0..layers).rev() {
+        lines.push(Line::Layer(layer));
+        if unfolded.contains(&layer) {
+            lines.extend(Property::ALL.map(|property| Line::Track(layer, property)));
+        }
+    }
+    lines
 }
 
 /// A layer's name being typed, in place of its name.
@@ -107,6 +151,7 @@ struct Placement {
     column: f32,
     frames: usize,
     layers: usize,
+    lines: Vec<Line>,
 }
 
 impl Placement {
@@ -119,13 +164,37 @@ impl Placement {
         first.min(self.frames)..last.min(self.frames)
     }
 
-    /// The rows in view, the top one first; row `r` shows layer `layers - 1 - r`.
+    /// The rows in view, the top one first; row `r` shows `lines[r]`.
     fn rows(&self) -> std::ops::Range<usize> {
         let first = (self.viewport.min.y / ROW_HEIGHT).floor().max(0.0) as usize;
         let last = ((self.viewport.max.y - HEADER_HEIGHT) / ROW_HEIGHT)
             .ceil()
             .max(0.0) as usize;
-        first.min(self.layers)..last.min(self.layers)
+        let rows = self.lines.len();
+        first.min(rows)..last.min(rows)
+    }
+
+    /// The row of `layer` itself, above its tracks.
+    fn row_of(&self, layer: usize) -> usize {
+        row_of(&self.lines, layer)
+    }
+
+    /// The gap between layers nearest `y`, counted from the top one, 0 above it, and the
+    /// height of that gap on screen: a layer dropped there lands between whole layers, never
+    /// between a layer and its tracks.
+    fn layer_gap(&self, y: f32) -> (usize, f32) {
+        let top = |gap: usize| {
+            let row = if gap < self.layers {
+                self.row_of(self.layers - 1 - gap)
+            } else {
+                self.lines.len()
+            };
+            self.origin.y + HEADER_HEIGHT + row as f32 * ROW_HEIGHT
+        };
+        (0..=self.layers)
+            .map(|gap| (gap, top(gap)))
+            .min_by(|(_, a), (_, b)| (a - y).abs().total_cmp(&(b - y).abs()))
+            .unwrap_or((0, top(0)))
     }
 
     fn cel(&self, row: usize, frame: usize) -> Rect {
@@ -173,11 +242,26 @@ impl Placement {
     }
 }
 
+/// The row of `layer` itself among `lines`.
+fn row_of(lines: &[Line], layer: usize) -> usize {
+    lines
+        .iter()
+        .position(|line| *line == Line::Layer(layer))
+        .unwrap_or(0)
+}
+
 /// Shows the grid in the rest of `ui`.
 pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
+    // An undo or a redo of a key edit unfolds its track and brings it into view.
+    let reveal = editor.session.take_track_to_show();
+    if let Some((layer, _)) = reveal {
+        panel.grid.unfold(layer);
+    }
     let session = &editor.session;
     let frames = session.doc().frames().len();
     let layers = session.doc().layers().len();
+    panel.grid.unfolded.retain(|&layer| layer < layers);
+    let lines = lines(layers, &panel.grid.unfolded);
     if panel
         .grid
         .rename
@@ -189,13 +273,22 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     let column = column_width(ui);
     let size = vec2(
         NAMES_WIDTH + frames as f32 * column,
-        HEADER_HEIGHT + layers as f32 * ROW_HEIGHT,
+        HEADER_HEIGHT + lines.len() as f32 * ROW_HEIGHT,
     );
     let mut area = egui::ScrollArea::both()
         .id_salt("timeline-cels")
         .auto_shrink([false, false]);
     if let Some(x) = scroll_to_show(&panel.grid, session.frame(), column) {
         area = area.horizontal_scroll_offset(x);
+    }
+    let shown = reveal.and_then(|(layer, property)| {
+        let row = lines
+            .iter()
+            .position(|l| *l == Line::Track(layer, property))?;
+        scroll_to_row(&panel.grid, row)
+    });
+    if let Some(y) = shown {
+        area = area.vertical_scroll_offset(y);
     }
     let plain = ui.style().clone();
     let output = ui
@@ -210,6 +303,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
                     column,
                     frames,
                     layers,
+                    lines: lines.clone(),
                 };
                 cels(ui, editor, panel, &place);
                 names(ui, editor, panel, &place);
@@ -220,6 +314,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
         })
         .inner;
     blocks::close_pull(ui, editor, panel);
+    keys::close_drag(ui, editor, panel);
     panel.grid.offset = output.state.offset;
     panel.grid.view = output.inner_rect.size();
     panel.grid.seen_frame = Some(editor.session.frame());
@@ -236,6 +331,23 @@ fn scroll_to_show(grid: &GridState, current: usize, column: f32) -> Option<f32> 
         Some(left - NAMES_WIDTH)
     } else if left + column > grid.offset.x + grid.view.x {
         Some(left + column - grid.view.x)
+    } else {
+        None
+    }
+}
+
+/// The vertical scroll that shows `row`, when it is out of view; `None` leaves the scroll as
+/// it is.
+fn scroll_to_row(grid: &GridState, row: usize) -> Option<f32> {
+    if grid.view.y <= HEADER_HEIGHT + ROW_HEIGHT {
+        return None;
+    }
+    let top = row as f32 * ROW_HEIGHT;
+    let room = grid.view.y - HEADER_HEIGHT;
+    if top < grid.offset.y {
+        Some(top)
+    } else if top + ROW_HEIGHT > grid.offset.y + room {
+        Some(top + ROW_HEIGHT - room)
     } else {
         None
     }
@@ -268,7 +380,21 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
     let picked = picked(editor, &panel.selection);
     let columns = place.columns();
     for row in place.rows() {
-        let layer = place.layers - 1 - row;
+        let layer = match place.lines[row] {
+            Line::Layer(layer) => layer,
+            Line::Track(layer, property) => {
+                keys::track(
+                    ui,
+                    editor,
+                    panel,
+                    place,
+                    row,
+                    (layer, property),
+                    columns.clone(),
+                );
+                continue;
+            }
+        };
         // WHY: the bars span several cels, so every cel of the row is filled before them and
         // marked after them; each block is looked up once, not once per cel.
         let spans = blocks::blocks_in(&editor.session, layer, columns.clone());
@@ -428,14 +554,20 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         .grid
         .rename
         .as_ref()
-        .is_some_and(|rename| !place.rows().contains(&(place.layers - 1 - rename.layer)))
+        .is_some_and(|rename| !place.rows().contains(&place.row_of(rename.layer)))
     {
         panel.playback.stop();
         commit_rename(editor, panel);
     }
     for row in place.rows() {
-        let layer = place.layers - 1 - row;
         let rect = place.name(row);
+        let layer = match place.lines[row] {
+            Line::Layer(layer) => layer,
+            Line::Track(layer, property) => {
+                keys::track_name(ui, editor, panel, rect, layer, property);
+                continue;
+            }
+        };
         cover(ui, rect, Id::new(("timeline-row-cover", row)));
         let session = &editor.session;
         let current = session.layer() == layer;
@@ -518,6 +650,41 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             .show(),
             alone,
         );
+        let open = panel.grid.unfolded.contains(&layer);
+        let fold = Rect::from_min_size(
+            egui::pos2(
+                rect.left() + 6.0 + 3.0 * (TOGGLE_SIZE + 2.0),
+                rect.center().y - TOGGLE_SIZE / 2.0,
+            ),
+            vec2(FOLD_WIDTH, TOGGLE_SIZE),
+        );
+        let fold = layer_toggle(
+            ui,
+            fold,
+            (
+                Face::Fold(open),
+                if properties.motion.animated() {
+                    theme::TEXT
+                } else {
+                    theme::DIM
+                },
+            ),
+            &TimelineText::LayerTracks { number }.show(),
+            &if open {
+                TimelineText::HideTracks
+            } else {
+                TimelineText::ShowTracks
+            }
+            .show(),
+            open,
+        );
+        if fold.clicked() {
+            // A way of looking at the layer: nothing in the drawing changes.
+            if !panel.grid.unfolded.remove(&layer) {
+                panel.grid.unfolded.insert(layer);
+            }
+            ui.ctx().request_repaint();
+        }
         if solo.clicked() {
             // A way of looking at the drawing: a playback goes on, showing the layer alone.
             commit_rename(editor, panel);
@@ -533,7 +700,7 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             editor.session.update_layer_at(layer, changed);
         }
         let name_rect =
-            Rect::from_x_y_ranges(solo.rect.right() + 8.0..=rect.right() - 6.0, rect.y_range());
+            Rect::from_x_y_ranges(rect.left() + NAME_LEFT..=rect.right() - 6.0, rect.y_range());
         if panel
             .grid
             .rename
@@ -564,6 +731,8 @@ enum Face {
     Icon(Icon),
     /// A letter, as the solo has.
     Letter(std::borrow::Cow<'static, str>),
+    /// The triangle of the tracks, open or not.
+    Fold(bool),
 }
 
 /// The eye, the padlock or the solo of a layer: a switch drawn as `face` in its `color`.
@@ -592,6 +761,7 @@ fn layer_toggle(
             ui.painter()
                 .text(rect.center(), Align2::CENTER_CENTER, letter, font, color);
         }
+        Face::Fold(open) => crate::layer_panel::paint_fold(ui.painter(), rect, open, color),
     }
     response.on_hover_text(tip)
 }
@@ -1077,16 +1247,14 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             return;
         }
         scroll_at_edge(ui, pointer.y, rows.y_range(), vec2(0.0, 1.0));
-        let gap = ((pointer.y - place.origin.y - HEADER_HEIGHT) / ROW_HEIGHT)
-            .round()
-            .clamp(0.0, place.layers as f32);
-        let y = place.origin.y + HEADER_HEIGHT + gap * ROW_HEIGHT;
+        let (gap, y) = place.layer_gap(pointer.y);
         painter.hline(view.x_range(), y, line);
         if released {
-            drop_layer(editor, panel, drag.layer, place.layers, gap as usize);
+            drop_layer(editor, panel, drag.layer, place.layers, gap);
         }
     } else {
         blocks::drop(ui, editor, panel, place, pointer, &painter);
+        keys::drop(ui, editor, place, pointer);
     }
 }
 
@@ -1134,8 +1302,8 @@ fn drop_frames(
     }
 }
 
-/// Moves `layer` to the gap before row `gap`, the top row being 0; a gap at its own row's
-/// edges changes nothing.
+/// Moves `layer` to the gap before the `gap`th layer from the top, 0 above the top one; a gap
+/// at its own edges changes nothing.
 fn drop_layer(
     editor: &mut Editor,
     panel: &mut AnimationPanel,
@@ -1156,7 +1324,20 @@ fn drop_layer(
 
 #[cfg(test)]
 mod tests {
-    use super::dimmed;
+    use super::{Line, dimmed, lines};
+    use asciitect_core::Property;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_tracks_of_an_unfolded_layer_follow_its_row() {
+        let unfolded = BTreeSet::from([0]);
+        let rows = lines(2, &unfolded);
+        assert_eq!(rows.len(), 6);
+        assert_eq!(rows[0], Line::Layer(1));
+        assert_eq!(rows[1], Line::Layer(0));
+        assert_eq!(rows[2], Line::Track(0, Property::Position));
+        assert_eq!(rows[5], Line::Track(0, Property::Rotation));
+    }
 
     #[test]
     fn the_rows_of_the_layers_that_are_not_in_solo_are_dimmed() {

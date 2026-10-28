@@ -1,6 +1,6 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
-use asciitect_core::Span;
+use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
@@ -1366,4 +1366,273 @@ fn alt_dragging_a_block_copies_it() {
     );
     let doc = w.state().editor.session.doc();
     assert_eq!(doc.cel(0, 3), doc.cel(0, 0));
+}
+
+/// A window of `frames` frames whose first layer's position has a key at each of `keys`, the
+/// key at frame `f` holding `(f + 1, 0)`; the first frame is current.
+fn keyed(frames: usize, keys: &[usize]) -> Window {
+    let mut w = window();
+    let session = &mut w.state_mut().editor.session;
+    for _ in 1..frames {
+        session.insert_frame(false).unwrap();
+    }
+    for &f in keys {
+        session.set_frame(f);
+        session.set_animated(Property::Position, true).unwrap();
+        let value = Value::Point((f as i32 + 1, 0));
+        session.set_value(Property::Position, value).unwrap();
+    }
+    session.set_frame(0);
+    w.run();
+    w
+}
+
+/// The frames where the position of `layer` has a key.
+fn key_frames(w: &Window, layer: usize) -> Vec<usize> {
+    let doc = w.state().editor.session.doc();
+    let motion = &doc.layers()[layer].motion;
+    (0..doc.frames().len())
+        .filter(|&f| motion.key(Property::Position, f).is_some())
+        .collect()
+}
+
+#[test]
+fn the_triangle_unfolds_four_tracks() {
+    // A timeline tall enough for two layers and four tracks.
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    press(&mut w, "Add layer");
+    assert!(w.query_by_label("Layer 1, Position").is_none());
+    press(&mut w, "Layer 1 tracks");
+    let name = w.get_by_role_and_label(Role::Button, "Layer 1").rect();
+    let mut above = name;
+    for track in ["Position", "Anchor", "Scale", "Rotation"] {
+        let rect = w.get_by_label(&format!("Layer 1, {track}")).rect();
+        assert!(
+            rect.top() >= above.bottom() - 0.5 && rect.top() < above.bottom() + 40.0,
+            "{track} {rect:?} right under {above:?}"
+        );
+        assert!(
+            rect.left() >= name.left() - 0.5,
+            "{track} is indented as far as the name"
+        );
+        above = rect;
+    }
+    let top = w.get_by_role_and_label(Role::Button, "Layer 2").rect();
+    assert!(
+        top.bottom() <= name.top() + 0.5,
+        "the row above stays above"
+    );
+    press(&mut w, "Layer 1 tracks");
+    assert!(
+        w.query_by_label("Layer 1, Position").is_none(),
+        "folded again"
+    );
+}
+
+#[test]
+fn a_key_shows_as_a_diamond_on_its_frame() {
+    let mut w = keyed(3, &[1]);
+    press(&mut w, "Layer 1 tracks");
+    assert!(w.query_by_label("Layer 1, Position key, frame 1").is_none());
+    assert!(w.query_by_label("Layer 1, Position, frame 1").is_some());
+    assert!(w.query_by_label("Layer 1, Anchor, frame 2").is_some());
+    let column = w.get_by_label("Frame 2").rect();
+    let diamond = w.get_by_label("Layer 1, Position key, frame 2");
+    assert!(column.x_range().contains(diamond.rect().center().x));
+    assert_eq!(
+        diamond.accesskit_node().toggled(),
+        Some(Toggled::False),
+        "hollow away from the current frame"
+    );
+    assert_eq!(diamond.accesskit_node().value().as_deref(), Some("Linear"));
+    diamond.click();
+    w.run();
+    assert_eq!(frame(&w), 1, "a click makes its frame current");
+    let diamond = w.get_by_label("Layer 1, Position key, frame 2");
+    assert_eq!(
+        diamond.accesskit_node().toggled(),
+        Some(Toggled::True),
+        "filled on the current frame"
+    );
+}
+
+#[test]
+fn dragging_a_diamond_moves_the_key_and_stops_at_the_next() {
+    let mut w = keyed(6, &[0, 3]);
+    press(&mut w, "Layer 1 tracks");
+    let from = center(&w, "Layer 1, Position key, frame 1");
+    let to = pos2(center(&w, "Frame 6").x, from.y);
+    drag_to(&mut w, from, to);
+    assert_eq!(
+        key_frames(&w, 0),
+        [2, 3],
+        "it stops next to the key it reaches"
+    );
+    let motion = &w.state().editor.session.doc().layers()[0].motion;
+    assert_eq!(
+        motion.key(Property::Position, 2).map(|key| key.value),
+        Some(Value::Point((1, 0))),
+        "the key keeps its value"
+    );
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(key_frames(&w, 0), [0, 3], "the whole drag is one undo step");
+}
+
+#[test]
+fn the_curve_menu_sets_the_ease() {
+    let mut w = keyed(2, &[0]);
+    press(&mut w, "Layer 1 tracks");
+    w.get_by_label("Layer 1, Position key, frame 1")
+        .click_secondary();
+    w.run();
+    for curve in ["Linear", "Ease in", "Ease out", "Ease in-out", "Hold"] {
+        assert!(query_menu_entry(&w, curve).is_some(), "{curve}");
+    }
+    menu_entry(&mut w, "Ease out");
+    let motion = &w.state().editor.session.doc().layers()[0].motion;
+    let ease = motion.key(Property::Position, 0).map(|key| key.ease);
+    assert_eq!(ease, Some(Ease::EASE_OUT));
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    let motion = &w.state().editor.session.doc().layers()[0].motion;
+    let ease = motion.key(Property::Position, 0).map(|key| key.ease);
+    assert_eq!(ease, Some(Ease::LINEAR), "one undo step");
+}
+
+/// Copies the position key of the first layer at frame 1, its tracks unfolded then folded.
+fn copy_first_key(w: &mut Window) {
+    press(w, "Layer 1 tracks");
+    w.get_by_label("Layer 1, Position key, frame 1")
+        .click_secondary();
+    w.run();
+    menu_entry(w, "Copy key");
+    press(w, "Layer 1 tracks");
+}
+
+#[test]
+fn copy_then_paste_key_on_another_layer() {
+    let mut w = keyed(3, &[0]);
+    let session = &mut w.state_mut().editor.session;
+    session
+        .set_ease(0, Property::Position, 0, Ease::EASE_IN)
+        .unwrap();
+    session.insert_layer().unwrap();
+    w.run();
+    copy_first_key(&mut w);
+    press(&mut w, "Layer 2 tracks");
+    w.get_by_label("Layer 2, Scale, frame 3").click_secondary();
+    w.run();
+    let session = &w.state().editor.session;
+    assert_eq!((session.layer(), session.frame()), (1, 2));
+    menu_entry(&mut w, "Paste key");
+    let motion = &w.state().editor.session.doc().layers()[1].motion;
+    assert_eq!(
+        motion.key(Property::Position, 2),
+        Some(MotionKey {
+            frame: 2,
+            value: Value::Point((1, 0)),
+            ease: Ease::EASE_IN
+        }),
+        "the same property, at the frame clicked"
+    );
+    assert!(w.query_by_label("Layer 2, Position key, frame 3").is_some());
+}
+
+#[test]
+fn pasting_on_a_locked_layer_is_refused() {
+    let mut w = keyed(2, &[0]);
+    w.state_mut().editor.session.insert_layer().unwrap();
+    w.run();
+    copy_first_key(&mut w);
+    press(&mut w, "Layer 2 locked");
+    assert!(w.state().editor.session.doc().layers()[1].locked);
+    press(&mut w, "Layer 2 tracks");
+    w.get_by_label("Layer 2, Position, frame 2")
+        .click_secondary();
+    w.run();
+    let paste = query_menu_entry(&w, "Paste key").expect("the entry is there");
+    assert!(paste.accesskit_node().is_disabled(), "greyed");
+    paste.click();
+    w.run();
+    let session = &mut w.state_mut().editor.session;
+    assert!(session.doc().layers()[1].motion.is_neutral());
+    session.undo();
+    assert!(
+        !session.doc().layers()[1].locked,
+        "the lock is the last step: nothing was recorded after it"
+    );
+}
+
+#[test]
+fn a_thousand_frames_with_tracks_unfolded_on_every_layer_build_only_the_visible_columns() {
+    let mut doc = asciitect_app::editor::Editor::blank(24, 14)
+        .unwrap()
+        .session
+        .into_document();
+    for _ in 1..1000 {
+        doc.add_frame(100);
+    }
+    for l in 1..10 {
+        doc.add_layer(&format!("Layer {}", l + 1));
+    }
+    let mut app = App::new();
+    app.editor = asciitect_app::editor::Editor::new(doc);
+    let session = &mut app.editor.session;
+    for layer in 0..10 {
+        session.set_layer(layer);
+        for f in (0..1000).step_by(9).chain([999]) {
+            session.set_frame(f);
+            session.set_animated(Property::Position, true).unwrap();
+            let value = Value::Point((f as i32 % 7, 0));
+            session.set_value(Property::Position, value).unwrap();
+        }
+        app.panels.animation.unfold(layer);
+    }
+    app.editor.session.set_frame(0);
+    let mut w = window_of(app);
+    let built = |w: &Window| {
+        w.query_all(By::new())
+            .filter(|node| {
+                node.accesskit_node()
+                    .label()
+                    .is_some_and(|label| label.starts_with("Layer ") && label.contains(", frame "))
+            })
+            .count()
+    };
+    assert!(
+        w.query_by_label("Layer 10, Position key, frame 1")
+            .is_some(),
+        "the tracks are unfolded"
+    );
+    assert!(built(&w) < 400, "{} cels built", built(&w));
+    press(&mut w, "Last frame");
+    assert!(
+        w.query_by_label("Layer 10, Position key, frame 1000")
+            .is_some(),
+        "the last frame is brought into view"
+    );
+    assert!(
+        w.query_by_label("Layer 10, Position key, frame 1")
+            .is_none()
+    );
+    assert!(built(&w) < 400, "{} cels built", built(&w));
+}
+
+#[test]
+fn undoing_a_key_edit_unfolds_its_track() {
+    let mut w = keyed(2, &[0]);
+    assert!(w.query_by_label("Layer 1, Position key, frame 1").is_none());
+    let session = &mut w.state_mut().editor.session;
+    session
+        .set_ease(0, Property::Position, 0, Ease::Hold)
+        .unwrap();
+    session.undo();
+    w.run();
+    assert!(
+        w.query_by_label("Layer 1, Position key, frame 1").is_some(),
+        "the track the undo went back to is unfolded"
+    );
 }

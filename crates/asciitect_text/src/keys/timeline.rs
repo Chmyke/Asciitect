@@ -2,7 +2,27 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, LayerProperty, Phrase, en};
+
+/// One of the curves a key offers, in the order the menu lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyCurve {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Hold,
+}
+
+impl KeyCurve {
+    pub const ALL: [KeyCurve; 5] = [
+        Self::Linear,
+        Self::EaseIn,
+        Self::EaseOut,
+        Self::EaseInOut,
+        Self::Hold,
+    ];
+}
 
 /// A text of the timeline.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,10 +43,15 @@ pub enum TimelineText {
     OnionFramesAfter,
     DurationSuffix,
     LongestDuration,
-    DurationOfPicked { count: usize },
+    DurationOfPicked {
+        count: usize,
+    },
     DurationOfFrame,
     // A frame rate: `value` shown with `decimals` digits after the point, a trailing zero dropped.
-    Fps { value: f64, decimals: usize },
+    Fps {
+        value: f64,
+        decimals: usize,
+    },
     FpsBelowHundredth,
     // The actions on the frames, in the bar and in the menu of a frame number.
     Frames,
@@ -44,30 +69,47 @@ pub enum TimelineText {
     MoveFrameRight,
     MoveRight,
     // The grid of cels, the frame numbers and the layers.
-    CelName { layer: usize, frame: usize },
+    CelName {
+        layer: usize,
+        frame: usize,
+    },
     CelDrawn,
     CelEmpty,
     // A cel of a drawing held over several frames, numbered from 1.
-    CelHeld { from: usize, to: usize },
+    CelHeld {
+        from: usize,
+        to: usize,
+    },
     // The menu of a cel: the actions on its block. The last one is in the menu of a layer.
     SplitBlock,
     MakeUnique,
     DeleteBlock,
     ExtendBlock,
     MergeIdentical,
-    LayerVisible { number: usize },
+    LayerVisible {
+        number: usize,
+    },
     HideLayer,
     ShowLayer,
-    LayerLocked { number: usize },
+    LayerLocked {
+        number: usize,
+    },
     UnlockLayer,
     LockLayer,
     // The solo of a layer: the canvas shows it alone.
     SoloMark,
-    LayerSolo { number: usize },
+    LayerSolo {
+        number: usize,
+    },
     SoloLayer,
     UnsoloLayer,
-    Frame { number: usize },
-    FrameTip { number: usize, ms: u32 },
+    Frame {
+        number: usize,
+    },
+    FrameTip {
+        number: usize,
+        ms: u32,
+    },
     Layers,
     AddLayer,
     AddLayerTip,
@@ -80,10 +122,37 @@ pub enum TimelineText {
     MoveLayerDown,
     MoveLayerDownTip,
     RenameLayer,
+    // The tracks of a layer's pose, unfolded under its row, and their keys, numbered from 1.
+    LayerTracks {
+        number: usize,
+    },
+    ShowTracks,
+    HideTracks,
+    Track {
+        layer: usize,
+        property: LayerProperty,
+    },
+    TrackCel {
+        layer: usize,
+        property: LayerProperty,
+        frame: usize,
+    },
+    Key {
+        layer: usize,
+        property: LayerProperty,
+        frame: usize,
+    },
+    // The menu of a key: its curve, then the key itself.
+    Curve(KeyCurve),
+    DeleteKey,
+    CopyKey,
+    PasteKey,
     // The preview.
     Preview,
     PixelsOneToOne,
-    PixelsReduced { step: u32 },
+    PixelsReduced {
+        step: u32,
+    },
     AnimationPreview,
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,

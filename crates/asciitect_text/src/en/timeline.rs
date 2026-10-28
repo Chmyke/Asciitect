@@ -3,6 +3,8 @@
 use std::borrow::Cow;
 
 use crate::TimelineText;
+use crate::en::layer::property;
+use crate::keys::KeyCurve;
 
 pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
     use TimelineText as T;
@@ -75,6 +77,31 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::MoveLayerDown => "Move layer down".into(),
         T::MoveLayerDownTip => "Move the layer down".into(),
         T::RenameLayer => "Rename layer".into(),
+        T::LayerTracks { number } => format!("Layer {number} tracks").into(),
+        T::ShowTracks => "Show the tracks: position, anchor, scale, rotation".into(),
+        T::HideTracks => "Hide the tracks".into(),
+        T::Track { layer, property: p } => format!("Layer {layer}, {}", property(*p)).into(),
+        T::TrackCel {
+            layer,
+            property: p,
+            frame,
+        } => format!("Layer {layer}, {}, frame {frame}", property(*p)).into(),
+        T::Key {
+            layer,
+            property: p,
+            frame,
+        } => format!("Layer {layer}, {} key, frame {frame}", property(*p)).into(),
+        T::Curve(curve) => match curve {
+            KeyCurve::Linear => "Linear",
+            KeyCurve::EaseIn => "Ease in",
+            KeyCurve::EaseOut => "Ease out",
+            KeyCurve::EaseInOut => "Ease in-out",
+            KeyCurve::Hold => "Hold",
+        }
+        .into(),
+        T::DeleteKey => "Delete key".into(),
+        T::CopyKey => "Copy key".into(),
+        T::PasteKey => "Paste key".into(),
         T::Preview => "Preview".into(),
         T::PixelsOneToOne => "1:1 pixels · scroll to inspect".into(),
         T::PixelsReduced { step } => format!("1:{step} pixels · scroll to inspect").into(),

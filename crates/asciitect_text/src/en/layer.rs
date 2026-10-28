@@ -5,7 +5,8 @@ use std::borrow::Cow;
 use crate::LayerText;
 use crate::keys::LayerProperty;
 
-fn property(p: LayerProperty) -> &'static str {
+/// The name of a property, as its row and its track show it.
+pub(crate) fn property(p: LayerProperty) -> &'static str {
     match p {
         LayerProperty::Position => "Position",
         LayerProperty::Anchor => "Anchor",
