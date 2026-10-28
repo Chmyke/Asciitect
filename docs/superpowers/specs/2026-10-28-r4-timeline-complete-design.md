@@ -1,8 +1,9 @@
 # R4 : timeline complète (proposition)
 
-État : **proposition de Claude, 2026-10-28, à valider par Mickaël.** Mickaël a choisi R4 avant
-R3c à R3e (question à choix, A1) et a demandé une proposition plutôt que des questions. Tout ce
-qui n'est pas marqué « décidé par Mickaël » est mon choix, à réviser.
+État : **validé par Mickaël le 2026-10-28** (trois questions à choix, A1 chaque fois : opacité par
+pixels, trois lots, préréglages de courbes). Il a choisi R4 avant R3c à R3e (A1) et demandé une
+proposition plutôt que des questions. Le reste est le choix de Claude, à réviser au besoin
+(section 10).
 
 ## 1. Pourquoi
 
@@ -145,16 +146,16 @@ reste. La pelure d'oignon montre les images voisines évaluées.
 
 Préréglages seulement dans ce lot : Linear, Ease in, Ease out, Ease in-out, Hold (marche). Écrits
 en interne comme des courbes de Bézier cubiques (comme CSS), pour qu'un éditeur libre puisse venir
-plus tard sans changer le format. **À trancher** (question 3).
+plus tard sans changer le format. **Décidé par Mickaël** (2026-10-28, A1).
 
 ### 5.4 Opacité
 
-**À trancher** (question 1). Deux lectures possibles :
-- **Par pixels** : chaque calque est rendu en pixels puis fondu sur ceux du dessous. Un glyphe à 50 %
+**Décidé par Mickaël** (2026-10-28, A1) : **par pixels**. Les deux lectures pesées :
+- **Par pixels** (retenu) : chaque calque est rendu en pixels puis fondu sur ceux du dessous. Un glyphe à 50 %
   laisse voir le glyphe d'en dessous, mélangés dans la même case. Vrai fondu, joli dans un GIF.
   Les couleurs créées par le mélange ne sont pas dans la palette (l'aperçu du GIF les réduit,
   décision du 2026-10-22). L'export texte suit la règle d'aujourd'hui (le glyphe du haut gagne).
-- **Par cases** : les couleurs se mélangent, mais la case garde un seul glyphe, celui du haut tant
+- **Par cases** (écarté) : les couleurs se mélangent, mais la case garde un seul glyphe, celui du haut tant
   que l'opacité est d'au moins 50 %, celui du dessous en dessous. Reste « une case, un glyphe »,
   mais un fondu saute d'un glyphe à l'autre à mi-chemin.
 
@@ -174,7 +175,7 @@ plus tard sans changer le format. **À trancher** (question 3).
 ## 7. Découpage en trois lots
 
 Chacun cadré si besoin, test d'abord, `verify.ps1` PASS, fusionné dans `main`, traduit en anglais
-et en français dans le même lot. **À valider** (question 2).
+et en français dans le même lot. **Décidé par Mickaël** (2026-10-28, A1).
 
 | Lot | Contenu | Effort |
 |---|---|---|
@@ -203,3 +204,14 @@ réutilise les pistes de R4b.
 
 Raccourcis exacts, icônes, emplacement fin du panneau Layer, structures internes des pistes,
 découpage en tâches de chaque lot.
+
+## 10. Choix de Claude, à réviser au besoin
+
+| Choix | Raison | Comment l'annuler |
+|---|---|---|
+| Position en cases entières, échelle et rotation rééchantillonnées case par case | la grille reste la loi, aucun glyphe déformé | autoriser le demi-pixel dans `evaluate` (format inchangé) |
+| Glyphe tourné au quart le plus proche (`turn.rs`) | `─` devient `│` à 90°, comme pour une sélection | garder le glyphe droit à tout angle |
+| Peindre sur un calque transformé par la transformation inverse | on voit où l'on peint, rien à basculer | montrer le bloc non transformé pendant l'édition |
+| Propriété animée : changer la valeur pose une clé (After Effects) | geste connu, pas de mode « enregistrement » | un bouton d'enregistrement explicite |
+| Pas de fusion d'office des images identiques à l'ouverture | un ancien fichier se réécrit à l'identique | fusion à l'ouverture, avec une question |
+| Groupes imbriqués permis | même calcul récursif, pas plus cher | limiter à un niveau |
