@@ -1,7 +1,11 @@
 use std::fmt;
 
+mod cels;
 mod timeline;
+pub use cels::Span;
 pub use timeline::TimelineEdit;
+
+use cels::CelStore;
 
 use asciitect_text::ErrorText;
 
@@ -139,6 +143,9 @@ pub enum DocError {
     NoFrame,
     /// The number of cels is not layers times frames.
     CelCount,
+    /// A drawing is shared by frames that are not consecutive or not of one layer, or is
+    /// shared by none.
+    BadBlocks,
     /// Layers × frames × columns × rows is over the limit.
     TooManyCells {
         /// What the drawing would hold, `u64::MAX` when the product overflows.
@@ -173,6 +180,7 @@ impl DocError {
             Self::NoLayer => ErrorText::NoLayer,
             Self::NoFrame => ErrorText::NoFrame,
             Self::CelCount => ErrorText::CelCount,
+            Self::BadBlocks => ErrorText::BadBlocks,
             Self::TooManyCells { cells, limit } => ErrorText::TooManyCells {
                 cells: *cells,
                 limit: *limit,
@@ -219,8 +227,12 @@ pub struct DocumentParts {
     pub layers: Vec<Layer>,
     /// In playback order.
     pub frames: Vec<Frame>,
-    /// `cels[frame * layers.len() + layer]`
+    /// The drawings. With `slots: None`, one per layer and frame,
+    /// `cels[frame * layers.len() + layer]`; otherwise each drawing once, in any order.
     pub cels: Vec<Grid>,
+    /// For each layer and frame, `slots[frame * layers.len() + layer]` is the index in `cels` of
+    /// the drawing it shows. `None` is one drawing per case, in the order of `cels`.
+    pub slots: Option<Vec<u32>>,
     pub tags: Vec<Tag>,
 }
 
@@ -240,8 +252,8 @@ pub struct Document {
     /// Bottom layer first.
     layers: Vec<Layer>,
     frames: Vec<Frame>,
-    /// `cels[frame * layers.len() + layer]`
-    cels: Vec<Grid>,
+    /// The drawings, and which one each frame of each layer shows.
+    cels: CelStore,
     /// Named frame ranges; `validate` checks that they fit the frames.
     pub tags: Vec<Tag>,
     /// The picture laid under the cells to trace over. It is no layer: nothing that is drawn,
@@ -287,7 +299,7 @@ impl Document {
                 locked: false,
             }],
             frames: vec![Frame { duration_ms: 100 }],
-            cels: vec![Grid::new(cols, rows)],
+            cels: CelStore::dense(1, vec![Grid::new(cols, rows)]),
             tags: Vec::new(),
             reference: None,
         })
@@ -317,6 +329,7 @@ impl Document {
     }
 
     fn assemble(parts: DocumentParts) -> Self {
+        let layers = parts.layers.len();
         Self {
             cols: parts.cols,
             rows: parts.rows,
@@ -326,7 +339,10 @@ impl Document {
             mirror: parts.mirror,
             layers: parts.layers,
             frames: parts.frames,
-            cels: parts.cels,
+            cels: match parts.slots {
+                Some(slots) => CelStore::linked(layers, parts.cels, slots),
+                None => CelStore::dense(layers, parts.cels),
+            },
             tags: parts.tags,
             reference: None,
         }
@@ -368,13 +384,13 @@ impl Document {
     /// same function as the whole drawing.
     pub fn one_frame(&self, frame: usize) -> Document {
         let layers = self.layers.len();
-        let cels = if frame < self.frames.len() {
-            self.cels[frame * layers..(frame + 1) * layers].to_vec()
-        } else {
-            (0..layers)
-                .map(|_| Grid::new(self.cols, self.rows))
-                .collect()
-        };
+        let cels = (0..layers)
+            .map(|layer| {
+                self.cel(layer, frame)
+                    .cloned()
+                    .unwrap_or_else(|| Grid::new(self.cols, self.rows))
+            })
+            .collect();
         let duration_ms = self
             .frames
             .get(frame)
@@ -389,7 +405,7 @@ impl Document {
             mirror: self.mirror,
             layers: self.layers.clone(),
             frames: vec![Frame { duration_ms }],
-            cels,
+            cels: CelStore::dense(layers, cels),
             tags: Vec::new(),
             reference: self.reference.clone(),
         }
@@ -468,17 +484,48 @@ impl Document {
 
     /// The cells of one layer in one frame, or `None` if either index does not exist.
     pub fn cel(&self, layer: usize, frame: usize) -> Option<&Grid> {
-        self.cel_index(layer, frame).map(|i| &self.cels[i])
+        self.in_bounds(layer, frame)
+            .then(|| self.cels.get(layer, frame))
+            .flatten()
     }
 
     /// `cel`, writable.
     pub fn cel_mut(&mut self, layer: usize, frame: usize) -> Option<&mut Grid> {
-        self.cel_index(layer, frame).map(|i| &mut self.cels[i])
+        if !self.in_bounds(layer, frame) {
+            return None;
+        }
+        self.cels.get_mut(layer, frame)
     }
 
-    /// Every cel: `cels()[frame * layers().len() + layer]`.
+    /// The frames of the block that holds this layer's drawing in this frame, or `None` if
+    /// either index does not exist. A drawing shared by several frames is one block; writing
+    /// through any of its frames changes them all.
+    pub fn block(&self, layer: usize, frame: usize) -> Option<Span> {
+        if !self.in_bounds(layer, frame) {
+            return None;
+        }
+        self.cels.block(layer, frame)
+    }
+
+    /// Whether every block is one frame long: no drawing is shared.
+    pub fn is_dense(&self) -> bool {
+        self.cels.is_dense()
+    }
+
+    /// Every drawing the document stores, once: a drawing shared by several frames is listed a
+    /// single time, so this is not `cel(layer, frame)` for every case (see `cel_slots`).
     pub fn cels(&self) -> &[Grid] {
-        &self.cels
+        self.cels.grids()
+    }
+
+    /// For each layer and frame, `cel_slots()[frame * layers().len() + layer]` is the index in
+    /// `cels()` of the drawing it shows.
+    pub fn cel_slots(&self) -> &[u32] {
+        self.cels.slots()
+    }
+
+    fn in_bounds(&self, layer: usize, frame: usize) -> bool {
+        layer < self.layers.len() && frame < self.frames.len()
     }
 
     /// Swaps in a canvas of another size and returns the previous one. The caller
@@ -489,32 +536,19 @@ impl Document {
         rows: u32,
         cels: Vec<Grid>,
     ) -> (u32, u32, Vec<Grid>) {
-        let previous = std::mem::replace(&mut self.cels, cels);
+        let previous = self.cels.replace_grids(cels);
         let size = (self.cols, self.rows);
         self.cols = cols;
         self.rows = rows;
         (size.0, size.1, previous)
     }
 
-    fn cel_index(&self, layer: usize, frame: usize) -> Option<usize> {
-        if layer >= self.layers.len() || frame >= self.frames.len() {
-            return None;
-        }
-        frame.checked_mul(self.layers.len())?.checked_add(layer)
-    }
-
     /// Adds an empty layer on top and returns its index.
     #[cfg(any(test, feature = "testing"))]
     pub fn add_layer(&mut self, name: &str) -> usize {
         let old = self.layers.len();
-        let mut cels = Vec::with_capacity(self.cels.len() + self.frames.len());
-        for (index, grid) in std::mem::take(&mut self.cels).into_iter().enumerate() {
-            cels.push(grid);
-            if index % old == old - 1 {
-                cels.push(Grid::new(self.cols, self.rows));
-            }
-        }
-        self.cels = cels;
+        let (cols, rows) = (self.cols, self.rows);
+        self.cels.push_layer(|| Grid::new(cols, rows));
         self.layers.push(Layer {
             name: name.to_owned(),
             visible: true,
@@ -526,9 +560,9 @@ impl Document {
     /// Appends an empty frame and returns its index.
     #[cfg(any(test, feature = "testing"))]
     pub fn add_frame(&mut self, duration_ms: u32) -> usize {
-        for _ in 0..self.layers.len() {
-            self.cels.push(Grid::new(self.cols, self.rows));
-        }
+        let (cols, rows) = (self.cols, self.rows);
+        self.cels
+            .push_frame((0..self.layers.len()).map(|_| Grid::new(cols, rows)));
         self.frames.push(Frame { duration_ms });
         self.frames.len() - 1
     }
@@ -649,7 +683,7 @@ impl Document {
         // The product of two lengths can wrap on a 32-bit target: checked, so that it never
         // matches a short list of cels by accident.
         let expected = self.layers.len().checked_mul(self.frames.len());
-        if expected != Some(self.cels.len()) {
+        if expected != Some(self.cels.slots().len()) {
             return Err(DocError::CelCount);
         }
         // Before any walk over the cells: a drawing too large to hold is refused unread.
@@ -662,11 +696,13 @@ impl Document {
         )?;
         if self
             .cels
+            .grids()
             .iter()
             .any(|grid| grid.cols() != self.cols || grid.rows() != self.rows)
         {
             return Err(DocError::CelSize);
         }
+        self.cels.check(self.frames.len())?;
         if !self.mirror.fits(self.cols, self.rows) {
             return Err(DocError::BadMirror);
         }
@@ -687,7 +723,7 @@ impl Document {
 
     /// Every glyph and color a cell refers to must exist: the walk over every cell.
     fn validate_references(&self) -> Result<(), DocError> {
-        for cell in self.cels.iter().flat_map(Grid::cells) {
+        for cell in self.cels.grids().iter().flat_map(Grid::cells) {
             if let Some(ink) = cell.ink {
                 if !self.font.contains(ink.glyph) {
                     return Err(DocError::UnknownGlyph(ink.glyph));
@@ -943,8 +979,40 @@ mod tests {
             }],
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![Grid::new(2, 1)],
+            slots: None,
             tags: Vec::new(),
         }
+    }
+
+    #[test]
+    fn writing_through_one_frame_of_a_block_changes_them_all() {
+        let mut doc = Document::from_parts(DocumentParts {
+            frames: vec![Frame { duration_ms: 100 }; 3],
+            slots: Some(vec![0, 0, 0]),
+            ..parts()
+        })
+        .unwrap();
+        let cell = Cell {
+            ink: ink(1),
+            bg: None,
+        };
+        doc.cel_mut(0, 1).unwrap().set(1, 0, cell);
+        assert_eq!(doc.cel(0, 0).unwrap().get(1, 0), Some(cell));
+        assert_eq!(doc.cel(0, 2).unwrap().get(1, 0), Some(cell));
+        assert_eq!(doc.cels().len(), 1);
+        assert_eq!(doc.block(0, 2), Some(Span { start: 0, len: 3 }));
+        assert!(!doc.is_dense());
+    }
+
+    #[test]
+    fn a_split_drawing_is_refused_by_validate() {
+        let broken = Document::from_parts(DocumentParts {
+            frames: vec![Frame { duration_ms: 100 }; 3],
+            cels: vec![Grid::new(2, 1), Grid::new(2, 1)],
+            slots: Some(vec![0, 1, 0]),
+            ..parts()
+        });
+        assert_eq!(broken.unwrap_err(), DocError::BadBlocks);
     }
 
     #[test]
@@ -1125,6 +1193,10 @@ mod tests {
             (DocError::NoLayer, "a document needs at least one layer"),
             (DocError::NoFrame, "a document needs at least one frame"),
             (DocError::CelCount, "expected one cel per layer and frame"),
+            (
+                DocError::BadBlocks,
+                "The drawings of the frames are not in one run per layer.",
+            ),
             (DocError::CelSize, "a cel does not match the canvas size"),
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),
             (DocError::UnknownColor(ColorId(99)), "unknown color 99"),

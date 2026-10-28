@@ -43,6 +43,7 @@ pub enum ErrorText {
     NoLayer,
     NoFrame,
     CelCount,
+    BadBlocks,
     /// A drawing holds too many cells; `desktop_limit` is set where the desktop app allows more.
     TooManyCells {
         cells: u64,

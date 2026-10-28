@@ -275,6 +275,7 @@ impl ProjectRead {
                         layers,
                         frames,
                         cels,
+                        slots: None,
                         tags,
                     };
                     // Every cell was checked as it was read.
@@ -651,6 +652,7 @@ mod tests {
             }],
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![grid],
+            slots: None,
             tags: Vec::new(),
         })
         .unwrap()

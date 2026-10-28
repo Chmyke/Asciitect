@@ -168,6 +168,7 @@ fn timelapse_window(script: &Document) -> Window {
         }],
         frames: vec![Frame { duration_ms: 100 }],
         cels: vec![Grid::new(script.cols(), script.rows())],
+        slots: None,
         tags: vec![],
     })
     .expect("the document is valid");
@@ -609,6 +610,7 @@ fn a_pass_paints_each_brush_by_rows_in_the_order_of_the_sheet() {
             Frame { duration_ms: 900 },
         ],
         cels: vec![Grid::new(4, 2), first, second],
+        slots: None,
         tags: vec![],
     })
     .unwrap();

@@ -15,6 +15,10 @@ fn cases() -> Vec<(ErrorText, String)> {
         (E::NoFrame, "a document needs at least one frame".into()),
         (E::CelCount, "expected one cel per layer and frame".into()),
         (
+            E::BadBlocks,
+            "The drawings of the frames are not in one run per layer.".into(),
+        ),
+        (
             E::TooManyCells {
                 cells: 52_428_800,
                 limit: 50_000_000,

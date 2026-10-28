@@ -138,8 +138,10 @@ impl TimelineEdit {
                         return Err(OpError::NoSuchCel);
                     }
                     check_grids(doc, &cels, n)?;
+                    edit_dense(doc, n, |grids| {
+                        grids.splice(index * n..index * n, cels);
+                    })?;
                     doc.frames.insert(index, frame);
-                    doc.cels.splice(index * n..index * n, cels);
                     Self::Frame {
                         index,
                         value: None,
@@ -150,8 +152,10 @@ impl TimelineEdit {
                     if index >= doc.frames.len() || !cels.is_empty() {
                         return Err(OpError::NoSuchCel);
                     }
+                    let cels = edit_dense(doc, n, |grids| {
+                        grids.drain(index * n..(index + 1) * n).collect()
+                    })?;
                     let frame = doc.frames.remove(index);
-                    let cels = doc.cels.drain(index * n..(index + 1) * n).collect();
                     Self::Frame {
                         index,
                         value: Some(frame),
@@ -171,9 +175,12 @@ impl TimelineEdit {
                         return Err(OpError::NoSuchCel);
                     }
                     check_grids(doc, &cels, doc.frames.len())?;
-                    for f in (0..doc.frames.len()).rev() {
-                        doc.cels.insert(f * n + index, cels.pop().unwrap());
-                    }
+                    let frames = doc.frames.len();
+                    edit_dense(doc, n + 1, |grids| {
+                        for f in (0..frames).rev() {
+                            grids.insert(f * n + index, cels.pop().unwrap());
+                        }
+                    })?;
                     doc.layers.insert(index, layer);
                     Self::Layer {
                         index,
@@ -184,9 +191,12 @@ impl TimelineEdit {
                     if index >= n || n == 1 || !cels.is_empty() {
                         return Err(OpError::NoSuchCel);
                     }
-                    for f in (0..doc.frames.len()).rev() {
-                        cels.push(doc.cels.remove(f * n + index));
-                    }
+                    let frames = doc.frames.len();
+                    edit_dense(doc, n - 1, |grids| {
+                        for f in (0..frames).rev() {
+                            cels.push(grids.remove(f * n + index));
+                        }
+                    })?;
                     cels.reverse();
                     Self::Layer {
                         index,
@@ -201,13 +211,15 @@ impl TimelineEdit {
                 }
                 check_tags(&tags, doc.frames.len())?;
                 changed = from != to || tags != doc.tags;
-                move_item(&mut doc.frames, from, to);
                 let n = doc.layers.len();
-                if from < to {
-                    doc.cels[from * n..(to + 1) * n].rotate_left(n);
-                } else if from > to {
-                    doc.cels[to * n..(from + 1) * n].rotate_right(n);
-                }
+                edit_dense(doc, n, |grids| {
+                    if from < to {
+                        grids[from * n..(to + 1) * n].rotate_left(n);
+                    } else if from > to {
+                        grids[to * n..(from + 1) * n].rotate_right(n);
+                    }
+                })?;
+                move_item(&mut doc.frames, from, to);
                 Self::MoveFrame {
                     from: to,
                     to: from,
@@ -220,10 +232,12 @@ impl TimelineEdit {
                     return Err(OpError::NoSuchCel);
                 }
                 changed = from != to;
+                edit_dense(doc, n, |grids| {
+                    for cels in grids.chunks_mut(n) {
+                        move_item(cels, from, to);
+                    }
+                })?;
                 move_item(&mut doc.layers, from, to);
-                for cels in doc.cels.chunks_mut(n) {
-                    move_item(cels, from, to);
-                }
                 Self::MoveLayer { from: to, to: from }
             }
             Self::Duration { index, ms } => {
@@ -254,6 +268,17 @@ impl TimelineEdit {
             dirty: if changed { dirty } else { Dirty::None },
         })
     }
+}
+
+/// Runs `edit` on the document's drawings laid out one per case, `grids[frame * layers + layer]`,
+/// and keeps the result for `layers` layers. Refused while a drawing serves several frames: these
+/// edits do not know blocks yet.
+fn edit_dense<R>(
+    doc: &mut Document,
+    layers: usize,
+    edit: impl FnOnce(&mut Vec<Grid>) -> R,
+) -> Result<R, OpError> {
+    doc.cels.edit_dense(layers, edit).ok_or(OpError::NoSuchCel)
 }
 
 fn move_item<T>(items: &mut [T], from: usize, to: usize) {
