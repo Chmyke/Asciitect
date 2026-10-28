@@ -353,13 +353,14 @@ propriété du calque courant, écart 9).
 - [x] **Étape 4 :** écrire l'« État » : écarts, décisions prises pendant l'exécution (choix · raison
   · comment annuler), liste « à regarder à l'œil » (losanges et triangle à 880×560, un tir de
   rotation fluide, l'aperçu d'un calque à 1 600 %, le GIF de référence).
-- [ ] **Étape 5 : commit** `release: 0.1.6, layers that move between keys`, puis fusion dans `main`
+- [x] **Étape 5 : commit** `release: 0.1.6, layers that move between keys`, puis fusion dans `main`
   après la relecture de toute la branche et `verify.ps1` PASS sur le résultat.
 
 ## État
 
-**2026-10-28 : R4b codé, sur la branche `r4b-images-cles`, pas encore fusionné dans `main`** (la
-fusion suit la relecture de toute la branche). `verify.ps1` : PASS (formatage, clippy, 2 732 tests,
+**2026-10-29 : R4b fait, relu sur toute la branche, fusionné dans `main` en avance rapide, pas
+poussé.** Chiffres d'avant la vague de corrections de la relecture finale ci-dessous ; après elle :
+2 740 tests (voir plus bas). `verify.ps1` : PASS (formatage, clippy, 2 732 tests,
 wasm, banc Edge, dont le nouveau scénario du dessin animé). Wasm : 8 496 687 octets, marge de
 4 086 225 octets sous 12 Mio. Version 0.1.6 au journal. Fichier de référence `motion.asciitect`
 copié dans `packaging/web-bench/` (contrôlé par `bench_fixtures.rs` : copie exacte du fichier d'or
