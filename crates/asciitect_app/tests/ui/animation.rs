@@ -1,9 +1,11 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
+use asciitect_core::Span;
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
-    DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, TouchPhase, pos2, vec2,
+    CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
+    TouchPhase, pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
@@ -1015,4 +1017,188 @@ fn the_help_lists_the_timeline_gestures() {
         assert!(w.query_by_label(&how).is_some(), "{how}");
     }
     assert!(w.query_by_label("Double-click its name").is_some());
+}
+
+/// A window whose first layer holds a drawing in its first frame, followed by `empty` empty
+/// frames; the first frame is current.
+fn a_drawing_then(empty: usize) -> Window {
+    let mut w = window();
+    click(&mut w, 1, 1);
+    for _ in 0..empty {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.state_mut().editor.session.set_frame(0);
+    w.run();
+    w
+}
+
+/// The frames of the block that holds the first layer's drawing in `frame`.
+fn block(w: &Window, frame: usize) -> Option<Span> {
+    w.state().editor.session.block(0, frame)
+}
+
+fn center(w: &Window, label: &str) -> Pos2 {
+    w.get_by_label(label).rect().center()
+}
+
+/// Gives the drawing of the first layer's first frame the frames `0..len`.
+fn hold_first_drawing(w: &mut Window, len: usize) {
+    assert!(
+        w.state_mut()
+            .editor
+            .session
+            .resize_block(0, 0, Span { start: 0, len })
+    );
+    w.run();
+}
+
+#[test]
+fn dragging_the_edge_of_a_drawing_holds_it_over_frames() {
+    let mut w = a_drawing_then(3);
+    let first = w.get_by_label("Layer 1, frame 1").rect();
+    let edge = pos2(first.right() - 2.0, first.center().y);
+    send(&mut w, [Event::PointerMoved(edge)]);
+    assert_eq!(
+        w.output().platform_output.cursor_icon,
+        CursorIcon::ResizeHorizontal,
+        "the edge of a drawing can be pulled"
+    );
+    let points = [
+        edge,
+        center(&w, "Layer 1, frame 2"),
+        center(&w, "Layer 1, frame 3"),
+    ];
+    drag_points(&mut w, &points);
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 3 }));
+    assert_eq!(block(&w, 3), Some(Span { start: 3, len: 1 }));
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        block(&w, 0),
+        Some(Span { start: 0, len: 1 }),
+        "the whole pull is one undo step"
+    );
+}
+
+#[test]
+fn the_cel_menu_splits_and_deletes_a_block() {
+    let mut w = a_drawing_then(2);
+    hold_first_drawing(&mut w, 3);
+    w.get_by_label("Layer 1, frame 2").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Split here");
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 1 }));
+    assert_eq!(block(&w, 1), Some(Span { start: 1, len: 2 }));
+    w.get_by_label("Layer 1, frame 2").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Delete block");
+    let doc = w.state().editor.session.doc();
+    assert!(!doc.cel(0, 0).unwrap().is_blank(), "the first part stays");
+    assert!(doc.cel(0, 1).unwrap().is_blank());
+    assert!(doc.cel(0, 2).unwrap().is_blank());
+    assert_eq!(block(&w, 1), Some(Span { start: 1, len: 1 }));
+    w.get_by_label("Layer 1, frame 2").click_secondary();
+    w.run();
+    let greyed = |w: &Window, label: &str| {
+        w.query_all_by_label(label)
+            .find(|node| node.rect().width() > 40.0)
+            .unwrap_or_else(|| panic!("no menu entry {label}"))
+            .accesskit_node()
+            .is_disabled()
+    };
+    for label in ["Split here", "Make unique", "Delete block"] {
+        assert!(
+            greyed(&w, label),
+            "{label} has nothing to do on an empty frame"
+        );
+    }
+    assert!(!greyed(&w, "Extend"));
+}
+
+#[test]
+fn the_layer_menu_merges_identical_frames() {
+    let mut w = a_drawing_then(0);
+    w.state_mut().editor.session.insert_frame(true).unwrap();
+    w.run();
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 1 }));
+    w.get_by_label("Layer 1").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Merge identical frames");
+    assert_eq!(block(&w, 1), Some(Span { start: 0, len: 2 }));
+    w.get_by_label("Layer 1").click_secondary();
+    w.run();
+    assert!(
+        w.query_all_by_label("Merge identical frames")
+            .find(|node| node.rect().width() > 40.0)
+            .unwrap()
+            .accesskit_node()
+            .is_disabled(),
+        "nothing is left to merge"
+    );
+}
+
+#[test]
+fn a_held_cel_tells_its_frames() {
+    let mut w = a_drawing_then(2);
+    hold_first_drawing(&mut w, 3);
+    assert_eq!(mark(&w, "Layer 1, frame 2"), "held from frame 1 to 3");
+    assert_eq!(mark(&w, "Layer 1, frame 1"), "held from frame 1 to 3");
+}
+
+#[test]
+fn dragging_a_block_moves_it() {
+    let mut w = a_drawing_then(4);
+    hold_first_drawing(&mut w, 2);
+    let (from, to) = (
+        center(&w, "Layer 1, frame 1"),
+        center(&w, "Layer 1, frame 3"),
+    );
+    drag_to(&mut w, from, to);
+    assert_eq!(block(&w, 2), Some(Span { start: 2, len: 2 }));
+    let doc = w.state().editor.session.doc();
+    assert!(doc.cel(0, 0).unwrap().is_blank(), "the drawing left");
+    assert!(!doc.cel(0, 2).unwrap().is_blank());
+    w.state_mut().editor.session.undo();
+    w.run();
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 2 }));
+}
+
+#[test]
+fn alt_dragging_a_block_copies_it() {
+    let mut w = a_drawing_then(4);
+    hold_first_drawing(&mut w, 2);
+    let (from, to) = (
+        center(&w, "Layer 1, frame 1"),
+        center(&w, "Layer 1, frame 4"),
+    );
+    let mut events = vec![
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        events.push(Event::PointerMoved(
+            from + (to - from) * (step as f32 / 8.0),
+        ));
+    }
+    events.push(Event::ModifiersChanged(Modifiers::ALT));
+    events.push(Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::ALT,
+    });
+    events.push(Event::ModifiersChanged(Modifiers::NONE));
+    send(&mut w, events);
+    assert_eq!(
+        block(&w, 0),
+        Some(Span { start: 0, len: 2 }),
+        "the block stays"
+    );
+    assert_eq!(
+        block(&w, 3),
+        Some(Span { start: 3, len: 2 }),
+        "a copy lands"
+    );
+    let doc = w.state().editor.session.doc();
+    assert_eq!(doc.cel(0, 3), doc.cel(0, 0));
 }

@@ -55,6 +55,22 @@ fn the_duration_tip_names_how_many_frames_it_changes() {
 }
 
 #[test]
+fn the_actions_on_blocks_read_as_the_menus_show_them() {
+    assert_eq!(TimelineText::SplitBlock.to_string(), "Split here");
+    assert_eq!(TimelineText::MakeUnique.to_string(), "Make unique");
+    assert_eq!(TimelineText::DeleteBlock.to_string(), "Delete block");
+    assert_eq!(TimelineText::ExtendBlock.to_string(), "Extend");
+    assert_eq!(
+        TimelineText::MergeIdentical.to_string(),
+        "Merge identical frames"
+    );
+    assert_eq!(
+        TimelineText::CelHeld { from: 1, to: 3 }.to_string(),
+        "held from frame 1 to 3"
+    );
+}
+
+#[test]
 fn the_preview_names_the_reduction_of_the_pixels() {
     assert_eq!(
         TimelineText::PixelsOneToOne.to_string(),

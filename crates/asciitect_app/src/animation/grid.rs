@@ -1,5 +1,6 @@
 //! The grid of the timeline: the layers down the left, the frames along the top, a cel where
-//! they cross, marked when it holds a drawing. It builds only what is in view, so a long
+//! they cross, marked when it holds a drawing; a drawing held over several frames shows as a
+//! bar, whose edges pull and whose middle drags. It builds only what is in view, so a long
 //! animation costs no more to show than a short one; the names and the frame numbers stay in
 //! place while the cels scroll under them.
 use eframe::egui::text::TextWrapping;
@@ -16,6 +17,7 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
+use asciitect_core::{Grid, Session, Span};
 use asciitect_text::{Phrase, TimelineText};
 
 /// Width of the column of layers, in points: the room of the names, 240, and that of the three
@@ -68,10 +70,39 @@ struct LayerDrag {
     revision: u64,
 }
 
+/// A side of a block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// A block being dragged in the grid, with the drawing's revision as for `FrameDrag`.
+enum BlockDrag {
+    /// One edge, pulled live: `fixed` is the frame at the other end, which the block keeps; the
+    /// revision follows each change the pull makes.
+    Edge {
+        layer: usize,
+        fixed: usize,
+        side: Side,
+        revision: u64,
+    },
+    /// The whole drawing, moved where it is let go, or copied there with Alt; `grab` is how
+    /// far into the block it was taken.
+    Move {
+        layer: usize,
+        block: Span,
+        grab: usize,
+        revision: u64,
+    },
+}
+
 /// What the grid keeps from one frame of the screen to the next.
 #[derive(Default)]
 pub struct GridState {
     rename: Option<Rename>,
+    /// Whether a pulled edge has opened a run of block changes, which the release closes.
+    block_edit: bool,
     /// The current frame when the grid was last shown: another one now means it changed from
     /// elsewhere (a button, playback, an undo), and the grid brings it into view.
     seen_frame: Option<usize>,
@@ -213,6 +244,15 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
             })
         })
         .inner;
+    // The release, or Esc, which drops the drag, closes the pull: it undoes as one step.
+    let ctx = ui.ctx();
+    if panel.grid.block_edit
+        && (!DragAndDrop::has_payload_of_type::<BlockDrag>(ctx)
+            || ctx.input(|i| i.pointer.any_released()))
+    {
+        editor.session.finish_block_edit();
+        panel.grid.block_edit = false;
+    }
     panel.grid.offset = output.state.offset;
     panel.grid.view = output.inner_rect.size();
     panel.grid.seen_frame = Some(editor.session.frame());
@@ -259,95 +299,236 @@ fn picked(editor: &Editor, selection: &FrameSelection) -> std::ops::RangeInclusi
 
 fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     let picked = picked(editor, &panel.selection);
-    let faint = LINE_FAINT;
+    let columns = place.columns();
     for row in place.rows() {
         let layer = place.layers - 1 - row;
-        for f in place.columns() {
-            let session = &editor.session;
-            let rect = place.cel(row, f);
-            let current_layer = session.layer() == layer;
-            let current_frame = session.frame() == f;
-            let fill = match (current_layer, current_frame) {
-                (true, true) => Some(CURRENT_BOTH),
-                (true, false) | (false, true) => Some(theme::CARD2),
-                (false, false) => picked.contains(&f).then_some(PICKED),
-            };
-            let painter = ui.painter();
-            if let Some(fill) = fill {
-                painter.rect_filled(rect, 0.0, fill);
-            }
-            if picked.contains(&f) && !current_frame && current_layer {
-                painter.rect_filled(rect, 0.0, PICKED);
-            }
-            painter.hline(
-                rect.x_range(),
-                rect.bottom() - 0.5,
-                Stroke::new(1.0, theme::LINE),
-            );
-            painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, faint));
-            let drawn = session
-                .doc()
-                .cel(layer, f)
-                .is_some_and(|cel| !cel.is_blank());
-            let visible = session.doc().layers()[layer].visible;
-            let center = rect.center();
-            if drawn {
-                let color = if visible {
-                    theme::TEXT
-                } else {
-                    theme::DIM.gamma_multiply(0.5)
-                };
-                painter.circle_filled(center, 4.5, color);
-            } else {
-                let fade = if visible { 0.7 } else { 0.35 };
-                painter.circle_stroke(
-                    center,
-                    4.5,
-                    Stroke::new(1.5, theme::DIM.gamma_multiply(fade)),
-                );
-            }
-            if current_layer && current_frame {
-                painter.rect_stroke(
-                    rect.shrink2(vec2(4.0, 3.0)),
-                    4.0,
-                    Stroke::new(2.0, theme::BLUE),
-                    StrokeKind::Inside,
-                );
-            }
-            let name = TimelineText::CelName {
-                layer: layer + 1,
-                frame: f + 1,
-            }
-            .to_string();
-            let response = ui.interact(rect, Id::new(("timeline-cel", layer, f)), Sense::click());
-            response.widget_info(|| {
-                let mut info = WidgetInfo::selected(
-                    WidgetType::SelectableLabel,
-                    true,
-                    current_layer && current_frame,
-                    &name,
-                );
-                info.current_text_value = Some(
-                    if drawn {
-                        TimelineText::CelDrawn
-                    } else {
-                        TimelineText::CelEmpty
-                    }
-                    .to_string(),
-                );
-                info
-            });
-            if response.hovered() {
-                hover_outline(ui, rect);
-            }
-            if response.clicked() {
-                panel.playback.stop();
-                commit_rename(editor, panel);
-                panel.selection = FrameSelection::single();
-                editor.session.set_layer(layer);
-                editor.session.set_frame(f);
+        // WHY: the bars span several cels, so every cel of the row is filled before them and
+        // marked after them; each block is looked up once, not once per cel.
+        let blocks = blocks_in(&editor.session, layer, columns.clone());
+        for f in columns.clone() {
+            cel_ground(ui, editor, &picked, place.cel(row, f), layer, f);
+        }
+        let visible = editor.session.doc().layers()[layer].visible;
+        let fade = if visible { 0.35 } else { 0.2 };
+        for block in blocks.iter().filter(|block| block.len > 1) {
+            let (first, last) = shown_part(*block, &columns);
+            let bar = Rect::from_min_max(place.cel(row, first).min, place.cel(row, last).max)
+                .shrink2(vec2(0.0, BAR_INSET));
+            ui.painter()
+                .rect_filled(bar, 4.0, theme::DIM.gamma_multiply(fade));
+        }
+        for block in blocks {
+            let (first, last) = shown_part(block, &columns);
+            for f in first..=last {
+                cel(ui, editor, panel, place.cel(row, f), layer, f, block);
             }
         }
+    }
+}
+
+/// How far a bar stands in from the top and the bottom of its row.
+const BAR_INSET: f32 = 6.0;
+
+/// How near the left or right edge of a block the pointer takes that edge, in points.
+const EDGE_ZONE: f32 = 5.0;
+
+/// The blocks of `layer` that cover `columns`, in frame order.
+fn blocks_in(session: &Session, layer: usize, columns: std::ops::Range<usize>) -> Vec<Span> {
+    let mut blocks = Vec::new();
+    let mut frame = columns.start;
+    while frame < columns.end {
+        let Some(block) = session.block(layer, frame) else {
+            break;
+        };
+        blocks.push(block);
+        frame = block.end() + 1;
+    }
+    blocks
+}
+
+/// The first and the last frame of `block` among `columns`, which it meets.
+fn shown_part(block: Span, columns: &std::ops::Range<usize>) -> (usize, usize) {
+    (
+        block.start.max(columns.start),
+        block.end().min(columns.end - 1),
+    )
+}
+
+/// The ground of the cel of `layer` and `frame`: the tint of the current and picked ones, the
+/// lines between the cels.
+fn cel_ground(
+    ui: &Ui,
+    editor: &Editor,
+    picked: &RangeInclusive<usize>,
+    rect: Rect,
+    layer: usize,
+    frame: usize,
+) {
+    let session = &editor.session;
+    let current_layer = session.layer() == layer;
+    let current_frame = session.frame() == frame;
+    let fill = match (current_layer, current_frame) {
+        (true, true) => Some(CURRENT_BOTH),
+        (true, false) | (false, true) => Some(theme::CARD2),
+        (false, false) => picked.contains(&frame).then_some(PICKED),
+    };
+    let painter = ui.painter();
+    if let Some(fill) = fill {
+        painter.rect_filled(rect, 0.0, fill);
+    }
+    if picked.contains(&frame) && !current_frame && current_layer {
+        painter.rect_filled(rect, 0.0, PICKED);
+    }
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme::LINE),
+    );
+    painter.vline(
+        rect.right() - 0.5,
+        rect.y_range(),
+        Stroke::new(1.0, LINE_FAINT),
+    );
+}
+
+/// The mark of the cel of `layer` and `frame` in `block`, and what the pointer does there: a
+/// click picks it, a drag near an edge of the block pulls that edge, a drag elsewhere on a
+/// drawing moves it, a right click opens the menu of the block.
+fn cel(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    rect: Rect,
+    layer: usize,
+    frame: usize,
+    block: Span,
+) {
+    let session = &editor.session;
+    let current_layer = session.layer() == layer;
+    let current_frame = session.frame() == frame;
+    let properties = &session.doc().layers()[layer];
+    let (visible, locked) = (properties.visible, properties.locked);
+    let drawn = session
+        .doc()
+        .cel(layer, frame)
+        .is_some_and(|cel| !cel.is_blank());
+    let painter = ui.painter();
+    // The other frames of a block hold the same drawing: only its first one is marked.
+    if frame == block.start {
+        let center = rect.center();
+        if drawn {
+            let color = if visible {
+                theme::TEXT
+            } else {
+                theme::DIM.gamma_multiply(0.5)
+            };
+            painter.circle_filled(center, 4.5, color);
+        } else {
+            let fade = if visible { 0.7 } else { 0.35 };
+            painter.circle_stroke(
+                center,
+                4.5,
+                Stroke::new(1.5, theme::DIM.gamma_multiply(fade)),
+            );
+        }
+    }
+    if current_layer && current_frame {
+        painter.rect_stroke(
+            rect.shrink2(vec2(4.0, 3.0)),
+            4.0,
+            Stroke::new(2.0, theme::BLUE),
+            StrokeKind::Inside,
+        );
+    }
+    let name = TimelineText::CelName {
+        layer: layer + 1,
+        frame: frame + 1,
+    }
+    .to_string();
+    let response = ui.interact(
+        rect,
+        Id::new(("timeline-cel", layer, frame)),
+        Sense::click_and_drag(),
+    );
+    response.widget_info(|| {
+        let mut info = WidgetInfo::selected(
+            WidgetType::SelectableLabel,
+            true,
+            current_layer && current_frame,
+            &name,
+        );
+        let value = if block.len > 1 {
+            TimelineText::CelHeld {
+                from: block.start + 1,
+                to: block.end() + 1,
+            }
+        } else if drawn {
+            TimelineText::CelDrawn
+        } else {
+            TimelineText::CelEmpty
+        };
+        info.current_text_value = Some(value.to_string());
+        info
+    });
+    // An empty frame of its own has no edge to pull: every empty cel would have two.
+    let pullable = !locked && (drawn || block.len > 1);
+    let edge = |x: f32| pullable.then(|| edge_at(x, rect, frame, block)).flatten();
+    if response.hovered() {
+        hover_outline(ui, rect);
+        if response.hover_pos().and_then(|pos| edge(pos.x)).is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+    }
+    if response.clicked() || response.secondary_clicked() {
+        panel.playback.stop();
+        commit_rename(editor, panel);
+        panel.selection = FrameSelection::single();
+        editor.session.set_layer(layer);
+        editor.session.set_frame(frame);
+    }
+    if response.drag_started_by(PointerButton::Primary) {
+        let origin = ui
+            .input(|i| i.pointer.press_origin())
+            .unwrap_or(rect.center());
+        let revision = editor.session.revision();
+        let drag = match edge(origin.x) {
+            Some(Side::Right) => Some(BlockDrag::Edge {
+                layer,
+                fixed: block.start,
+                side: Side::Right,
+                revision,
+            }),
+            Some(Side::Left) => Some(BlockDrag::Edge {
+                layer,
+                fixed: block.end(),
+                side: Side::Left,
+                revision,
+            }),
+            None => (drawn && !locked).then_some(BlockDrag::Move {
+                layer,
+                block,
+                grab: frame - block.start,
+                revision,
+            }),
+        };
+        if let Some(drag) = drag {
+            panel.playback.stop();
+            commit_rename(editor, panel);
+            DragAndDrop::set_payload(ui.ctx(), drag);
+        }
+    }
+    response.context_menu(|ui| cel_menu(ui, editor, panel, layer, frame));
+}
+
+/// The edge of `block` that `x` is near, in the cel `rect` of `frame`; only the cels at the
+/// ends of a block have one.
+fn edge_at(x: f32, rect: Rect, frame: usize, block: Span) -> Option<Side> {
+    if frame == block.end() && x >= rect.right() - EDGE_ZONE {
+        Some(Side::Right)
+    } else if frame == block.start && x <= rect.left() + EDGE_ZONE {
+        Some(Side::Left)
+    } else {
+        None
     }
 }
 
@@ -857,6 +1038,8 @@ enum LayerAction {
     Delete,
     Up,
     Down,
+    /// Joins the neighbouring frames of the layer that hold the same drawing; in the menu only.
+    Merge,
 }
 
 fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
@@ -875,6 +1058,95 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
             if let Some(below) = layer.checked_sub(1) {
                 session.move_layer(below);
             }
+        }
+        LayerAction::Merge => {
+            session.merge_identical(layer);
+        }
+    }
+}
+
+/// Whether two neighbouring blocks of `layer` hold the same drawing, not an empty one: what
+/// `Session::merge_identical` would join.
+fn mergeable(session: &Session, layer: usize) -> bool {
+    let doc = session.doc();
+    let mut previous: Option<&Grid> = None;
+    let mut frame = 0;
+    while let (Some(block), Some(grid)) = (session.block(layer, frame), doc.cel(layer, frame)) {
+        if !grid.is_blank() && previous == Some(grid) {
+            return true;
+        }
+        previous = Some(grid);
+        frame = block.end() + 1;
+    }
+    false
+}
+
+/// What the menu of a cel does to the block that holds its drawing.
+#[derive(Clone, Copy)]
+enum BlockAction {
+    Split,
+    Unique,
+    Delete,
+    Extend,
+}
+
+/// The menu of a cel: the actions on the block that holds its drawing there, each greyed when
+/// the session would refuse it.
+fn cel_menu(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    layer: usize,
+    frame: usize,
+) {
+    let session = &editor.session;
+    let Some(block) = session.block(layer, frame) else {
+        return;
+    };
+    let open = !session.doc().layers()[layer].locked;
+    let empty = session.doc().cel(layer, frame).is_some_and(Grid::is_blank);
+    let entries = [
+        (
+            TimelineText::SplitBlock,
+            open && frame != block.start,
+            BlockAction::Split,
+        ),
+        (
+            TimelineText::MakeUnique,
+            open && block.len > 1,
+            BlockAction::Unique,
+        ),
+        (
+            TimelineText::DeleteBlock,
+            open && !(block.len == 1 && empty),
+            BlockAction::Delete,
+        ),
+        (TimelineText::ExtendBlock, open, BlockAction::Extend),
+    ];
+    for (label, enabled, action) in entries {
+        if ui
+            .add_enabled(enabled, egui::Button::new(label.show()))
+            .clicked()
+        {
+            panel.playback.stop();
+            commit_rename(editor, panel);
+            let session = &mut editor.session;
+            match action {
+                BlockAction::Split => {
+                    session.split_block(layer, frame);
+                }
+                BlockAction::Unique => {
+                    session.make_unique(layer, frame);
+                }
+                BlockAction::Delete => {
+                    session.clear_block(layer, frame);
+                }
+                // Past the cell budget it is refused, and the notice of the refusal says so.
+                BlockAction::Extend => {
+                    session.extend_block(layer, frame).ok();
+                }
+            }
+            ui.close();
         }
     }
 }
@@ -945,6 +1217,11 @@ fn layer_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
             Some(LayerAction::Down),
         ),
         (TimelineText::RenameLayer, true, None),
+        (
+            TimelineText::MergeIdentical,
+            !locked && mergeable(session, layer),
+            Some(LayerAction::Merge),
+        ),
     ];
     for (label, enabled, action) in entries {
         if ui
@@ -1009,7 +1286,126 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         if released {
             drop_layer(editor, panel, drag.layer, place.layers, gap as usize);
         }
+    } else if let Some(drag) = DragAndDrop::payload::<BlockDrag>(&ctx) {
+        let cels = Rect::from_x_y_ranges(view.left() + NAMES_WIDTH..=view.right(), view.y_range());
+        let frame = column_under(place, pointer.x);
+        match *drag {
+            BlockDrag::Edge {
+                layer,
+                fixed,
+                side,
+                revision: was,
+            } => {
+                if was != revision {
+                    DragAndDrop::clear_payload(&ctx);
+                    return;
+                }
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                if cels.x_range().contains(pointer.x) {
+                    scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
+                }
+                pull_edge(editor, panel, layer, fixed, side, frame);
+                let revision = editor.session.revision();
+                DragAndDrop::set_payload(
+                    &ctx,
+                    BlockDrag::Edge {
+                        layer,
+                        fixed,
+                        side,
+                        revision,
+                    },
+                );
+            }
+            BlockDrag::Move {
+                layer,
+                block,
+                grab,
+                revision: was,
+            } => {
+                if was != revision || !cels.contains(pointer) {
+                    return;
+                }
+                scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
+                let start = frame.saturating_sub(grab).min(place.frames - block.len);
+                let row = place.layers - 1 - layer;
+                let landing = Rect::from_min_max(
+                    place.cel(row, start).min,
+                    place.cel(row, start + block.len - 1).max,
+                );
+                painter.with_clip_rect(cels).rect_stroke(
+                    landing.shrink2(vec2(1.0, 3.0)),
+                    4.0,
+                    line,
+                    StrokeKind::Inside,
+                );
+                if released {
+                    let copy = ctx.input(|i| i.modifiers.alt);
+                    panel.playback.stop();
+                    commit_rename(editor, panel);
+                    editor.session.move_block(layer, block.start, start, copy);
+                }
+            }
+        }
     }
+}
+
+/// The frame whose column is under `x`, kept within the frames.
+fn column_under(place: &Placement, x: f32) -> usize {
+    let column = ((x - place.origin.x - NAMES_WIDTH) / place.column).floor();
+    column.clamp(0.0, place.frames.saturating_sub(1) as f32) as usize
+}
+
+/// Moves the `side` edge of the block that keeps `fixed` toward `frame`, over empty frames
+/// only: it stops before the first drawing in the way. Each change joins the run of block
+/// changes the release closes.
+fn pull_edge(
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    layer: usize,
+    fixed: usize,
+    side: Side,
+    frame: usize,
+) {
+    let session = &editor.session;
+    let Some(block) = session.block(layer, fixed) else {
+        return;
+    };
+    let empty = |f: usize| session.doc().cel(layer, f).is_some_and(Grid::is_blank);
+    let span = match side {
+        Side::Right => {
+            let mut end = frame.max(block.start).min(block.end());
+            if frame > block.end() {
+                end = block.end();
+                while end < frame && empty(end + 1) {
+                    end += 1;
+                }
+            }
+            Span {
+                start: block.start,
+                len: end - block.start + 1,
+            }
+        }
+        Side::Left => {
+            let mut start = frame.min(block.end()).max(block.start);
+            if frame < block.start {
+                start = block.start;
+                while start > frame && empty(start - 1) {
+                    start -= 1;
+                }
+            }
+            Span {
+                start,
+                len: block.end() - start + 1,
+            }
+        }
+    };
+    if span == block {
+        return;
+    }
+    panel.playback.stop();
+    editor.session.begin_block_edit();
+    panel.grid.block_edit = true;
+    editor.session.resize_block(layer, fixed, span);
 }
 
 /// Scrolls the grid along `axis` while the pointer at `at` is near an end of `span`.

@@ -1836,6 +1836,60 @@ fn hovering_the_timeline_moves_nothing() {
 }
 
 #[test]
+fn hovering_and_dragging_a_block_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = three_by_three(size);
+        let session = &mut window.state_mut().editor.session;
+        session.set_layer(0);
+        session.set_frame(0);
+        window.run();
+        click(&mut window, 1, 1);
+        let session = &mut window.state_mut().editor.session;
+        assert!(session.resize_block(0, 0, asciitect_core::Span { start: 0, len: 2 }));
+        window.run();
+        let cel = |window: &Window, frame: usize| {
+            window
+                .get_by_label(&format!("Layer 1, frame {frame}"))
+                .rect()
+        };
+        let (first, second) = (cel(&window, 1), cel(&window, 2));
+        let edge = second.right_center() - vec2(2.0, 0.0);
+        let found = change_moves(&mut window, |window| {
+            send(window, [Event::PointerMoved(first.center())]);
+            send(window, [Event::PointerMoved(edge)]);
+        });
+        assert!(found.is_empty(), "hover at {size:?}:\n{}", found.join("\n"));
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        let to = cel(&window, 3).center();
+        send(
+            &mut window,
+            [
+                Event::PointerMoved(edge),
+                button(edge, PointerButton::Primary, true),
+                Event::PointerMoved(edge + (to - edge) / 2.0),
+                Event::PointerMoved(to),
+            ],
+        );
+        assert_eq!(
+            window.state().editor.session.block(0, 0),
+            Some(asciitect_core::Span { start: 0, len: 3 }),
+            "the edge follows the pointer before the release"
+        );
+        let during = moves(&before, &places(&window));
+        assert!(
+            during.is_empty(),
+            "dragging at {size:?}:\n{}",
+            during.join("\n")
+        );
+        send(&mut window, [button(to, PointerButton::Primary, false)]);
+        send(&mut window, [Event::PointerGone]);
+        let after = moves(&before, &places(&window));
+        assert!(after.is_empty(), "after at {size:?}:\n{}", after.join("\n"));
+    }
+}
+
+#[test]
 fn a_huge_duration_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);

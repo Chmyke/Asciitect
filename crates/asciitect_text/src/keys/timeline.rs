@@ -47,6 +47,14 @@ pub enum TimelineText {
     CelName { layer: usize, frame: usize },
     CelDrawn,
     CelEmpty,
+    // A cel of a drawing held over several frames, numbered from 1.
+    CelHeld { from: usize, to: usize },
+    // The menu of a cel: the actions on its block. The last one is in the menu of a layer.
+    SplitBlock,
+    MakeUnique,
+    DeleteBlock,
+    ExtendBlock,
+    MergeIdentical,
     LayerVisible { number: usize },
     HideLayer,
     ShowLayer,
