@@ -444,6 +444,28 @@ fn cases() -> Vec<(ErrorText, String)> {
         ),
         (E::FileExpectedTag, "expected `tag <from> <to> <name>`".into()),
         (
+            E::FileMotionProperty { text: "tilt".into() },
+            "unknown property \"tilt\": expected position, anchor, scale or rotation".into(),
+        ),
+        (
+            E::FileMotionCurve { text: "wavy".into() },
+            "unknown curve \"wavy\": expected linear, ease-in, ease-out, ease-in-out or hold"
+                .into(),
+        ),
+        (
+            E::FileMotionValue { text: "0".into() },
+            "\"0\" is not a value this property can take".into(),
+        ),
+        (
+            E::FileMotionOrder,
+            "motion lines go by property (position, anchor, scale, rotation), a value first, keys on increasing images"
+                .into(),
+        ),
+        (
+            E::FileMotionFrame { frame: 9, frames: 4 },
+            "a key on image 9, but the file has 4 images".into(),
+        ),
+        (
             E::FileExpectedCel { layer: 1, frame: 2 },
             "expected `cel 1 2`".into(),
         ),

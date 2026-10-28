@@ -255,6 +255,20 @@ pub enum ErrorText {
     },
     FileExpectedLayer,
     FileExpectedTag,
+    FileMotionProperty {
+        text: String,
+    },
+    FileMotionCurve {
+        text: String,
+    },
+    FileMotionValue {
+        text: String,
+    },
+    FileMotionOrder,
+    FileMotionFrame {
+        frame: usize,
+        frames: usize,
+    },
     FileExpectedCel {
         layer: usize,
         frame: usize,

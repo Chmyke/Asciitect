@@ -15,6 +15,9 @@ use asciitect_io::{
     write_font_file, write_project,
 };
 
+#[allow(dead_code)]
+mod support;
+
 /// Xorshift: the same seed gives the same cases everywhere.
 struct Rng(u64);
 
@@ -55,6 +58,14 @@ const WORDS: &[&str] = &[
     "0:999:0",
     "",
     "layer",
+    "value",
+    "key",
+    "position",
+    "rotation",
+    "linear",
+    "hold",
+    "36000",
+    "36001",
     "cel",
     "glyph",
 ];
@@ -261,6 +272,23 @@ fn damaged_block_projects_are_refused_or_read_back_unchanged() {
     assert!(text.contains("same 1 1\n"), "{text}");
     assert_eq!(read_project(&text), Ok(doc));
     for input in inputs(&text, 0x5eed_0005, 20000) {
+        if let Ok(doc) = survives(&input, read_project) {
+            assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
+        }
+    }
+}
+
+#[test]
+fn damaged_motion_projects_are_refused_or_read_back_unchanged() {
+    let doc = support::motion::sliding_block();
+    let text = write_project(&doc);
+    assert!(text.contains(
+        "
+key position 11 6 0 linear
+"
+    ));
+    assert_eq!(read_project(&text), Ok(doc));
+    for input in inputs(&text, 0x5eed_0006, 20000) {
         if let Ok(doc) = survives(&input, read_project) {
             assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
         }

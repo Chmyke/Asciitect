@@ -10,6 +10,7 @@ mod gif_export;
 mod image_import;
 mod import_font;
 mod job;
+mod motionblock;
 pub mod picture;
 mod project;
 mod reading;

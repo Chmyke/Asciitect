@@ -128,3 +128,45 @@ fn block_file_opens_and_exports_like_its_dense_twin() {
         assert!(from_file == from_copies, "image {frame}");
     }
 }
+
+/// A block of twelve images that slides six cells and turns a quarter: its file and its GIF.
+#[test]
+fn motion_file_and_gif_match_their_references() {
+    let doc = support::motion::sliding_block();
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+    let (file, gif) = (dir.join("motion.asciitect"), dir.join("motion.gif"));
+    let exported = export_gif(
+        &doc,
+        GifOptions {
+            scale: 4,
+            looping: true,
+        },
+    )
+    .unwrap();
+    if std::env::var("ASCIITECT_BLESS").is_ok_and(|value| value == "1") {
+        std::fs::write(&file, write_project(&doc)).unwrap();
+        std::fs::write(&gif, &exported.bytes).unwrap();
+    }
+    let text =
+        std::fs::read_to_string(&file).expect("no reference file: run once with ASCIITECT_BLESS=1");
+    assert!(text.starts_with("asciitect 5\n"));
+    assert_eq!(text.matches("\nkey ").count(), 4);
+    let opened = read_project(&text).unwrap();
+    assert_eq!(opened, doc);
+    assert_eq!(write_project(&opened), text);
+    let reference = std::fs::read(&gif).expect("no reference GIF: run once with ASCIITECT_BLESS=1");
+    assert!(
+        exported.bytes == reference,
+        "GIF differs from tests/golden/motion.gif"
+    );
+    // The file opened later draws the same animation as the document it was written from.
+    let reopened = export_gif(
+        &opened,
+        GifOptions {
+            scale: 4,
+            looping: true,
+        },
+    )
+    .unwrap();
+    assert!(reopened.bytes == reference);
+}

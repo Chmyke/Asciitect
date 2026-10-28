@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::fontblock::{FontRead, write_font};
+use crate::motionblock::{MotionRead, is_motion_line, write_motion};
 use crate::referenceblock::{ReferenceRead, write_reference};
 use crate::text::{FormatError, LineIndex, Lines, header};
 use asciitect_text::{ErrorText, FormatKind, MirrorAxis};
@@ -42,7 +43,8 @@ fn named_like_a_project(path: &Path) -> bool {
 /// format 4, which is format 3 with the picture after the cels; a drawing where a layer shows one
 /// drawing through several frames (a block) in format 5, which is format 4 where a cel that
 /// continues the block of the frame before is the single line `same <layer> <frame>` and the
-/// picture, if any, still follows the cels; any other with a mirror axis in
+/// picture, if any, still follows the cels, and where the `value` and `key` lines of a layer's
+/// motion follow its `layer` line, so a drawing with a motion is in format 5 too; any other with a mirror axis in
 /// format 3, with its `cells` and `mirror` lines; any other with square cells in format 2, with
 /// its `cells` line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
@@ -51,7 +53,8 @@ pub fn write_project(doc: &Document) -> String {
         CellShape::Square => "square",
     };
     let mirror = doc.mirror();
-    let format = if !doc.is_dense() {
+    let moves = doc.layers().iter().any(|layer| !layer.motion.is_neutral());
+    let format = if !doc.is_dense() || moves {
         5
     } else if doc.reference().is_some() {
         4
@@ -88,6 +91,7 @@ pub fn write_project(doc: &Document) -> String {
             "layer {visible} {locked} {}\n",
             one_line(&layer.name)
         ));
+        write_motion(&mut out, &layer.motion);
     }
     out.push_str(&format!("frames {}\n", doc.frames().len()));
     for frame in doc.frames() {
@@ -425,6 +429,8 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     }
     // One frame at least, so layers alone over the budget are refused here, not at `frames`.
     check_budget(lines, layer_count, 1, &start)?;
+    // The furthest key of each layer and its line, checked once the frames are known.
+    let mut furthest: Vec<(usize, usize)> = Vec::new();
     for _ in 0..layer_count {
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
@@ -438,11 +444,18 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
             Some("unlocked") => false,
             _ => return Err(lines.error(ErrorText::FileExpectedLayer)),
         };
+        let name = one_line(parts.next().unwrap_or(""));
+        let mut motion = MotionRead::default();
+        // Format 5 only: in an older file such a line is not a layer line, and is refused as one.
+        while start.format >= 5 && is_motion_line(lines) {
+            motion.line(lines)?;
+        }
+        furthest.extend(motion.furthest);
         layers.push(Layer {
-            name: one_line(parts.next().unwrap_or("")),
+            name,
             visible,
             locked,
-            motion: Box::default(),
+            motion: Box::new(motion.motion),
         });
     }
 
@@ -452,6 +465,15 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
         return Err(lines.error(DocError::NoFrame.text()));
     }
     check_budget(lines, layer_count, frame_count, &start)?;
+    if let Some(&(frame, line)) = furthest.iter().find(|&&(frame, _)| frame >= frame_count) {
+        return Err(FormatError {
+            line,
+            message: ErrorText::FileMotionFrame {
+                frame,
+                frames: frame_count,
+            },
+        });
+    }
     for _ in 0..frame_count {
         let fields = lines.fields("frame", 1)?;
         frames.push(Frame {

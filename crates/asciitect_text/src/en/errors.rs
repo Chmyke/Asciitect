@@ -214,6 +214,22 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
             "expected `layer <visible|hidden> <unlocked|locked> <name>`".into()
         }
         E::FileExpectedTag => "expected `tag <from> <to> <name>`".into(),
+        E::FileMotionProperty { text } => format!(
+            "unknown property \"{text}\": expected position, anchor, scale or rotation"
+        )
+        .into(),
+        E::FileMotionCurve { text } => format!(
+            "unknown curve \"{text}\": expected linear, ease-in, ease-out, ease-in-out or hold"
+        )
+        .into(),
+        E::FileMotionValue { text } => format!("\"{text}\" is not a value this property can take").into(),
+        E::FileMotionOrder => {
+            "motion lines go by property (position, anchor, scale, rotation), a value first, keys on increasing images"
+                .into()
+        }
+        E::FileMotionFrame { frame, frames } => {
+            format!("a key on image {frame}, but the file has {frames} images").into()
+        }
         E::FileExpectedCel { layer, frame } => format!("expected `cel {layer} {frame}`").into(),
         E::FileCellCount { expected, found } => {
             format!("expected {expected} cells, found {found}").into()

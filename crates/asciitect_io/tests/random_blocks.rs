@@ -4,7 +4,8 @@
 mod gestures;
 
 use asciitect_core::{
-    CellShape, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Mirror, Palette, Session,
+    CellShape, Document, DocumentParts, Frame, GlyphId, Grid, Layer, Mirror, Palette, Property,
+    Session, Value,
 };
 use asciitect_io::{default_font, read_project, write_project};
 
@@ -44,5 +45,34 @@ fn random_runs_of_gestures_save_and_reopen_unchanged() {
                 assert_eq!(reopened, *s.doc(), "seed {seed}, step {step}");
             }
         }
+    }
+}
+
+/// Keys and values drawn at random, curves and bounds included, saved and reopened.
+#[test]
+fn random_motions_save_and_reopen_unchanged() {
+    for seed in 0..40 {
+        let mut doc = six();
+        let mut rng = gestures::Lcg::new(seed);
+        let motion = &mut doc.layer_mut(0).unwrap().motion;
+        for _ in 0..rng.below(20) {
+            let frame = (rng.below(3) != 0).then(|| rng.below(6));
+            let property = Property::ALL[rng.below(4)];
+            let point = |rng: &mut gestures::Lcg| rng.below(8193) as i32 - 4096;
+            let value = match property {
+                Property::Position | Property::Anchor => {
+                    Value::Point((point(&mut rng), point(&mut rng)))
+                }
+                Property::Scale => Value::Number(1 + rng.below(1600) as i32),
+                Property::Rotation => Value::Number(rng.below(72_001) as i32 - 36_000),
+            };
+            motion.set(property, frame, value);
+            if let Some(frame) = frame {
+                let ease = asciitect_core::Ease::PRESETS[rng.below(5)];
+                motion.set_ease(property, frame, ease);
+            }
+        }
+        let text = write_project(&doc);
+        assert_eq!(read_project(&text), Ok(doc), "seed {seed}");
     }
 }
