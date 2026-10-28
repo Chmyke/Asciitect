@@ -533,3 +533,31 @@ fn the_frames_revision_moves_with_the_frames_and_at_each_undo_only() {
     s.redo();
     assert!(s.frames_revision() > undone);
 }
+
+#[test]
+fn a_stale_copy_of_a_layer_with_the_same_flags_records_nothing() {
+    use asciitect_core::{Property, Tool, Value};
+    let mut s = session();
+    s.brush.glyph = Some(GlyphId(1));
+    s.pointer_down(0, 0);
+    s.pointer_up(0, 0);
+    assert!(s.doc().cel(0, 0).unwrap().get(0, 0).unwrap().ink.is_some());
+    let stale = s.doc().layers()[0].clone();
+    s.set_animated(Property::Position, true).unwrap();
+    s.set_value(Property::Position, Value::Point((1, 0)))
+        .unwrap();
+    let moved = s.doc().layers()[0].clone();
+    // A floating paste, which any recorded edit would put down.
+    // The layer shows its cell (0, 0) one cell right.
+    s.tool = Tool::Select;
+    s.pointer_down(1, 0);
+    s.pointer_up(1, 0);
+    s.copy();
+    s.paste(2, 1);
+    assert!(s.has_floating_selection());
+    let state = s.state_id();
+    s.update_layer_at(0, stale);
+    assert!(s.has_floating_selection(), "the paste still floats");
+    assert_eq!(s.state_id(), state, "nothing recorded");
+    assert_eq!(s.doc().layers()[0], moved, "the motion stays");
+}

@@ -15,7 +15,7 @@ use crate::cells::desktop_hint;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
     MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Motion, Op, OpError, Palette, Placement,
-    Reference, Rgb, check_cells,
+    Property, Reference, Rgb, check_cells,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -391,9 +391,10 @@ impl Document {
     }
 
     /// The drawing reduced to its frame `frame`: the cels of every layer there, and the
-    /// palette, font, cell shape, mirror axes, layers and reference as they are; no tag. A frame
-    /// past the last is empty on every layer, as the frames a converted layer adds are. Nothing
-    /// of the other frames is copied.
+    /// palette, font, cell shape, mirror axes, layers and reference as they are; no tag. Each
+    /// layer keeps, without keys, the pose it has at `frame`, rounded to whole units as the
+    /// panel shows it. A frame past the last is empty on every layer, as the frames a converted
+    /// layer adds are. Nothing of the other frames is copied.
     ///
     /// WHY: what the workshop shows of a conversion is one frame of `with_new_layer`; made from
     /// this one frame, it costs one frame, however long the animation is, and is drawn by the
@@ -419,7 +420,17 @@ impl Document {
             font: self.font.clone(),
             cell_shape: self.cell_shape,
             mirror: self.mirror,
-            layers: self.layers.clone(),
+            layers: self
+                .layers
+                .iter()
+                .map(|layer| {
+                    let mut layer = layer.clone();
+                    for property in Property::ALL {
+                        layer.motion.freeze(property, frame);
+                    }
+                    layer
+                })
+                .collect(),
             frames: vec![Frame { duration_ms }],
             cels: CelStore::dense(layers, cels),
             tags: Vec::new(),

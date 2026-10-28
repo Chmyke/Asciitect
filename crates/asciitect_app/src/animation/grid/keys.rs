@@ -248,7 +248,7 @@ fn key_cel(
 }
 
 /// The drag of a key under way, if any, at `pointer`: the key follows the column under it,
-/// stopping next to the key it would reach.
+/// stopping next to the key it would reach, and stays put while the pointer is off the columns.
 pub(super) fn drop(ui: &Ui, editor: &mut Editor, place: &Placement, pointer: Pos2) {
     let ctx = ui.ctx().clone();
     let Some(drag) = DragAndDrop::payload::<KeyDrag>(&ctx) else {
@@ -262,9 +262,11 @@ pub(super) fn drop(ui: &Ui, editor: &mut Editor, place: &Placement, pointer: Pos
     let view = place.view();
     let cels = view.x_range();
     let cels = egui::Rangef::new(cels.min + NAMES_WIDTH, cels.max);
-    if cels.contains(pointer.x) {
-        scroll_at_edge(ui, pointer.x, cels, vec2(1.0, 0.0));
+    // Over the names or past the view, the pointer is over no column the key could land on.
+    if !cels.contains(pointer.x) {
+        return;
     }
+    scroll_at_edge(ui, pointer.x, cels, vec2(1.0, 0.0));
     let to = column_under(place, pointer.x);
     if to == drag.frame {
         return;

@@ -266,14 +266,13 @@ impl Session {
     }
 
     /// Replaces the name and flags of the layer at `index` as one undoable edit, without making
-    /// it current: hiding or locking another layer leaves the edited one alone.
+    /// it current: hiding or locking another layer leaves the edited one alone. The motion of
+    /// `value` is not looked at (the edit leaves it as it is): a copy taken before a motion edit
+    /// with the same name and flags records nothing.
     pub fn update_layer_at(&mut self, index: usize, value: Layer) {
-        if self
-            .doc
-            .layers()
-            .get(index)
-            .is_none_or(|layer| *layer == value)
-        {
+        if self.doc.layers().get(index).is_none_or(|layer| {
+            (&layer.name, layer.visible, layer.locked) == (&value.name, value.visible, value.locked)
+        }) {
             return;
         }
         self.finish_cel_edit();

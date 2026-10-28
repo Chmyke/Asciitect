@@ -172,3 +172,69 @@ fn the_ghosts_of_a_layer_in_solo_come_from_that_layer_alone() {
     assert_eq!(ghosts(Some(0)), [true, false, false], "the layer in solo");
     assert_eq!(ghosts(Some(top)), [false, false, true], "the other one");
 }
+
+#[test]
+fn painting_a_moving_drawing_mends_the_ghost_of_the_other_frames_of_its_block() {
+    use asciitect_app::animation::onion_region;
+    use asciitect_core::{
+        CellChange, DocumentParts, Frame, Grid, Layer, Mirror, Motion, Op, Palette, Property,
+        Value, apply,
+    };
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    // One drawing behind both frames; the layer is one cell further right at frame 1.
+    let mut motion = Motion::default();
+    assert!(motion.set(Property::Position, Some(0), Value::Point((0, 0))));
+    assert!(motion.set(Property::Position, Some(1), Value::Point((1, 0))));
+    let mut doc = Document::from_parts(DocumentParts {
+        cols: 4,
+        rows: 1,
+        palette: Palette::resurrect_64(),
+        font,
+        cell_shape: CellShape::Native,
+        mirror: Mirror::OFF,
+        layers: vec![Layer {
+            name: "Layer 1".into(),
+            visible: true,
+            locked: false,
+            motion: Box::new(motion),
+        }],
+        frames: vec![Frame { duration_ms: 100 }; 2],
+        cels: vec![Grid::new(4, 1)],
+        slots: Some(vec![0, 0]),
+        tags: Vec::new(),
+    })
+    .unwrap();
+    let span = OnionSpan::default();
+    let ghost = |doc: &Document| onion_image(doc, 0, CellShape::Native, 1, span, None).unwrap();
+    let mut shown = ghost(&doc);
+    let stroke = Op::SetCells {
+        layer: 0,
+        frame: 0,
+        changes: vec![CellChange {
+            x: 0,
+            y: 0,
+            cell: Cell {
+                ink: Some(Ink {
+                    glyph: GlyphId(1),
+                    fg: ColorId(1),
+                }),
+                bg: None,
+            },
+        }],
+    };
+    let dirty = apply(&mut doc, &stroke).unwrap().dirty;
+    // What the canvas does: mend the regions the edit names, and those alone.
+    for rect in dirty.regions(doc.cols(), doc.rows()) {
+        let (x, y, part) = onion_region(&doc, 0, rect, CellShape::Native, 1, span, None).unwrap();
+        for row in 0..part.height as usize {
+            let from = row * part.width as usize * 4;
+            let to = ((y as usize + row) * shown.width as usize + x as usize) * 4;
+            shown.rgba[to..to + part.width as usize * 4]
+                .copy_from_slice(&part.rgba[from..from + part.width as usize * 4]);
+        }
+    }
+    let fresh = ghost(&doc);
+    assert!(fresh.rgba[7] > 0, "frame 1 shows the stroke one cell right");
+    assert_eq!(shown.rgba, fresh.rgba, "the ghost of frame 1 is mended");
+}

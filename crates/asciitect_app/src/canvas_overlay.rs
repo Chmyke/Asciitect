@@ -1,7 +1,7 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
 //! selection, the outline of the selection and the path of the lasso.
 
-use asciitect_core::{CellGeometry, GlyphId, Placed, Reflection, Rgb, Session, Tool};
+use asciitect_core::{Cell, CellGeometry, GlyphId, Placed, Reflection, Rgb, Session, Tool};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -160,8 +160,8 @@ pub fn gesture(
 }
 
 /// The cells of the current frame where a visible layer shows a glyph whose character the font
-/// being tried lacks, row by row; none outside a trial or when the closest characters replace
-/// them.
+/// being tried lacks, row by row, where the layer's pose shows them; none outside a trial or
+/// when the closest characters replace them.
 pub fn lacking_cells(session: &Session) -> Vec<(i32, i32)> {
     let Some(lacking) = session
         .lacking_glyphs()
@@ -173,16 +173,29 @@ pub fn lacking_cells(session: &Session) -> Vec<(i32, i32)> {
         return Vec::new();
     }
     let doc = session.doc();
-    let cols = doc.cols();
-    let mut marked = vec![false; (cols * doc.rows()) as usize];
+    let (cols, rows) = (doc.cols(), doc.rows());
+    let geo = doc.geometry();
+    let frame = session.frame();
+    let mut marked = vec![false; (cols * rows) as usize];
     for (layer, _) in doc.layers().iter().enumerate().filter(|(_, l)| l.visible) {
-        let Some(grid) = doc.cel(layer, session.frame()) else {
+        let Some(grid) = doc.cel(layer, frame) else {
             continue;
         };
-        for (index, cell) in grid.cells().iter().enumerate() {
-            if cell.ink.is_some_and(|ink| lacking.contains_key(&ink.glyph)) {
-                marked[index] = true;
+        let lacks = |cell: Cell| cell.ink.is_some_and(|ink| lacking.contains_key(&ink.glyph));
+        let pose = doc.pose(layer, frame);
+        if pose.is_identity() {
+            for (index, cell) in grid.cells().iter().enumerate() {
+                marked[index] |= lacks(*cell);
             }
+            continue;
+        }
+        // A posed layer shows its cells elsewhere: each cell of the canvas asks which one it shows.
+        for (index, mark) in marked.iter_mut().enumerate() {
+            let (x, y) = ((index as u32 % cols) as i32, (index as u32 / cols) as i32);
+            *mark |= pose
+                .source_cell(&geo, cols, rows, x, y)
+                .and_then(|(sx, sy)| grid.get(sx as i32, sy as i32))
+                .is_some_and(lacks);
         }
     }
     marked
@@ -309,6 +322,46 @@ mod tests {
         assert!(
             lacking_cells(&session).is_empty(),
             "replaced cells are not marked"
+        );
+    }
+
+    #[test]
+    fn the_marks_of_a_moved_or_turned_layer_are_where_its_cells_show() {
+        use asciitect_core::{Property, Value};
+        let mut doc = Document::new(4, 2, default_font()).unwrap();
+        let corner = doc.font.by_char('╭').unwrap();
+        let ink = Cell {
+            ink: Some(Ink {
+                glyph: corner,
+                fg: ColorId(0),
+            }),
+            bg: None,
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, ink);
+        doc.cel_mut(0, 0).unwrap().set(2, 1, ink);
+        let vga = asciitect_io::builtin_fonts()
+            .iter()
+            .find(|entry| entry.name == "VGA 8×16")
+            .unwrap()
+            .font
+            .clone();
+        let marks = |property, value| {
+            let mut doc = doc.clone();
+            assert!(doc.layer_mut(0).unwrap().motion.set(property, None, value));
+            let mut session = Session::new(doc);
+            session.begin_font_trial();
+            session.try_font(&vga).unwrap();
+            lacking_cells(&session)
+        };
+        assert_eq!(
+            marks(Property::Position, Value::Point((2, 0))),
+            [(2, 0)],
+            "moved two cells right, the other one off the canvas"
+        );
+        assert_eq!(
+            marks(Property::Rotation, Value::Number(180)),
+            [(1, 0), (3, 1)],
+            "half a turn about the middle"
         );
     }
 

@@ -20,8 +20,8 @@
       },
       {
         "tag": "new",
-        "en": "You can keep painting on a layer even while it is turned: your pencil lands where you point, not where the layer used to be.",
-        "fr": "On peut continuer de peindre sur un calque même tourné : le crayon se pose là où vous pointez, pas là où le calque se trouvait avant."
+        "en": "The pencil, the eraser and the fill keep working on a layer even while it is turned: they land where you point, not where the layer used to be.",
+        "fr": "Le crayon, la gomme et le remplissage marchent toujours sur un calque même tourné : ils se posent là où vous pointez, pas là où le calque se trouvait avant."
       }
     ]
   },

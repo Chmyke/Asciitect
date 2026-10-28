@@ -372,9 +372,56 @@ identique à celui d'`asciitect-cli` et au GIF d'or `tests/golden/motion.gif` (5
 motion_timing -- --ignored --nocapture`). Le seuil du plan est 50 ms. Banc des 1 000 images x 10
 calques : les trois tests (`a_thousand_frames_build_only_the_visible_columns`, le bloc par calque
 et les pistes dépliées sur chaque calque) passent en mode debug dans la suite de l'interface (829
-tests, 55 s en tout) ; le banc n'imprime pas de durée propre, je n'ai donc pas de chiffre de
-comparaison avec `main` (le chemin « rien d'animé » garde l'identité rapide, couvert par les tests
-de composition).
+tests, 55 s en tout) ; la comparaison chiffrée avec `main` est dans « Relecture finale de la
+branche » ci-dessous.
+
+### Relecture finale de la branche : corrections (2026-10-28)
+
+Chaque correction a son test, vu rouge puis vert.
+
+1. **Pelure d'oignon périmée après avoir peint un calque animé dont le dessin couvre plusieurs
+   images.** `Op::SetCells` rend maintenant `Dirty::All` quand le calque a des clés et que le dessin
+   touché sert à plus d'une image (les autres images le montrent ailleurs) ; sinon, la zone case par
+   case reste. Le commentaire d'`onion_region` dit la nouvelle règle. Tests :
+   `onion::painting_a_moving_drawing_mends_the_ghost_of_the_other_frames_of_its_block` (l'interface
+   rapièce la pelure comme le canevas et la compare à une pelure neuve) et
+   `blocks::painting_a_block_of_a_moving_layer_redraws_everything`.
+2. **Aperçu de l'atelier de conversion : les autres calques posés à l'image 0.**
+   `Document::one_frame` fige chaque piste à la valeur qu'elle a à cette image, sans clé : le
+   document d'une image garde l'invariant `fits`. La valeur figée est arrondie à l'unité (pour cent,
+   degré), comme le panneau l'affiche. Test :
+   `conversion::one_frame_of_a_moving_layer_shows_it_where_that_frame_does`.
+3. **`update_layer_at` comparait tout le calque, mouvement compris.** Il compare maintenant nom,
+   visibilité et verrou seulement : une copie périmée qui ne change que le mouvement n'enregistre
+   rien et laisse flotter le collage. Test :
+   `animation::a_stale_copy_of_a_layer_with_the_same_flags_records_nothing`.
+4. **Test ajouté** : déplacer une image hors d'un bloc d'un calque animé, puis annuler, refaire,
+   annuler ; la clé suit son image et les documents sont égaux
+   (`blocks::moving_a_frame_out_of_a_block_of_a_moving_layer_undoes_and_redoes_exactly`, vert du
+   premier coup : rien à corriger).
+5. **Calques dépliés indexés par numéro.** Les gestes de calque de la grille (ajout, suppression,
+   monter, descendre, glisser) passent l'ensemble par `TimelineEdit::follow_layer`, rendu public :
+   même calcul que l'historique. Test :
+   `animation::the_tracks_of_a_layer_stay_open_when_it_moves_or_a_neighbour_goes`. L'annulation
+   n'est pas suivie (voir plus haut).
+6. **Un losange tiré suivait le pointeur au-dessus des noms.** Hors de la zone des cases, le
+   pointeur est ignoré, comme pour le glisser d'images. Test :
+   `animation::a_dragged_key_ignores_the_pointer_over_the_layer_names`.
+7. **Les marques de glyphe absent ignoraient la pose.** `lacking_cells` demande à chaque case du
+   canevas quelle case du dessin elle montre (`Pose::source_cell`) : déplacé, tourné ou agrandi, la
+   marque est là où le glyphe se voit. Test :
+   `canvas_overlay::tests::the_marks_of_a_moved_or_turned_layer_are_where_its_cells_show`.
+8. **Journal 0.1.6** : le point 4 nomme les outils qui marchent sur un calque tourné (crayon, gomme,
+   remplissage), en anglais et en français ; `CHANGELOG.md` refait.
+
+**Banc des 1 000 images x 10 calques, rien d'animé, comparé à `main`** : nouveau test ignoré
+`a_thousand_still_frames_of_ten_layers_compose_and_render` dans `motion_timing.rs` (canevas de
+24 x 14, 14 cases par calque et par image ; on compose puis on rend les 1 000 images, cinq tours ;
+`cargo test --release -p asciitect_io --test motion_timing -- --ignored --nocapture`). La même
+fonction, copiée telle quelle dans un worktree de `main` (`102df75`, retiré ensuite), lancée en
+alternance quatre fois de chaque côté. Meilleur tour, composition : branche 3,77 à 3,91 ms, `main`
+3,65 à 3,83 ms ; rendu : branche 12,48 à 12,82 ms, `main` 12,38 à 12,78 ms. L'écart reste dans le
+bruit de mesure (quelques pour cent au plus) : pas plus lent qu'avant quand rien n'est animé.
 
 ### Écarts à la spec (plan), tels qu'appliqués
 
@@ -422,9 +469,10 @@ de composition).
    défile. Annuler : deux propriétés par ligne dans le panneau (à regarder à l'œil, voir la liste).
 
 Points laissés à trier par la relecture finale (notés, pas corrigés) : l'ensemble des calques
-dépliés est indexé par numéro de calque (un calque déplacé replie ou déplie un voisin, à régler
-avec `LayerId` en R4c) ; un losange tiré suit le pointeur hors de la zone des cases ; les cases
-de piste ignorent l'atténuation « caché / solo » ; le panneau clone le `Motion` à chaque
+dépliés suit maintenant les gestes de la grille (ajout, suppression, monter, descendre, glisser),
+mais pas encore l'annulation d'un de ces gestes (un calque remis à sa place par Ctrl+Z peut
+replier ou déplier un voisin, à régler avec `LayerId` en R4c) ; les cases de piste ignorent
+l'atténuation « caché / solo » ; le panneau clone le `Motion` à chaque
 repeinte quand il est ouvert et n'enregistre pas son état ouvert ; la puce de dépliage n'a pas de
 nom pour les lecteurs d'écran ; `NAMES_WIDTH` a un commentaire périmé.
 

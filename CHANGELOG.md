@@ -5,7 +5,7 @@
 - **New** · A layer can now slide, grow and spin between two keyframes, so you draw it once and let it travel instead of redrawing it frame after frame.
 - **New** · A new Layer panel under the preview holds the numbers, and a Move layer tool (V) lets you drag, scale and turn a layer right on the drawing.
 - **New** · Unfold a layer in the timeline to see its keyframes as little diamonds, then drag them, copy them or pick how the motion eases in and out.
-- **New** · You can keep painting on a layer even while it is turned: your pencil lands where you point, not where the layer used to be.
+- **New** · The pencil, the eraser and the fill keep working on a layer even while it is turned: they land where you point, not where the layer used to be.
 
 ## 0.1.5 · 2026-10-28
 

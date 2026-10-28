@@ -121,7 +121,7 @@ impl TimelineEdit {
     /// Where the layer at `layer` is once this edit is applied: `None` if the edit removes it.
     /// Layers have no identity beyond their index, so whatever follows one through the edits
     /// of the history asks this.
-    pub(crate) fn follow_layer(&self, layer: usize) -> Option<usize> {
+    pub fn follow_layer(&self, layer: usize) -> Option<usize> {
         match *self {
             Self::Layer {
                 index,

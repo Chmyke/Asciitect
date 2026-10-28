@@ -994,3 +994,73 @@ fn random_runs_of_gestures_keep_the_blocks_valid_and_undo_exactly() {
         undo_and_redo_all(&mut s, &first);
     }
 }
+
+#[test]
+fn moving_a_frame_out_of_a_block_of_a_moving_layer_undoes_and_redoes_exactly() {
+    use asciitect_core::{Property, Value};
+    let mut doc = blocks();
+    let motion = &mut doc.layer_mut(0).unwrap().motion;
+    assert!(motion.set(Property::Position, Some(0), Value::Point((0, 0))));
+    assert!(motion.set(Property::Position, Some(2), Value::Point((1, 0))));
+    assert!(motion.set(Property::Position, Some(4), Value::Point((0, 1))));
+    let mut s = Session::new(doc);
+    let before = s.doc().clone();
+    // Frame 2 leaves the block 1..=3 for the end: the block is cut, the key goes with it.
+    s.move_frames(2..=2, 4);
+    let after = s.doc().clone();
+    assert_eq!(after.block(0, 1), Some(Span { start: 1, len: 2 }));
+    assert_eq!(after.block(0, 4), Some(Span { start: 4, len: 1 }));
+    let motion = &after.layers()[0].motion;
+    assert_eq!(
+        motion.key(Property::Position, 4).map(|key| key.value),
+        Some(Value::Point((1, 0))),
+        "the key moved with its frame"
+    );
+    assert!(after.validate().is_ok());
+    s.undo();
+    assert_eq!(*s.doc(), before);
+    s.redo();
+    assert_eq!(*s.doc(), after);
+    s.undo();
+    assert_eq!(*s.doc(), before);
+}
+
+#[test]
+fn painting_a_block_of_a_moving_layer_redraws_everything() {
+    use asciitect_core::{CellChange, Dirty, Property, Value};
+    let paint = |doc: &mut Document, frame| {
+        let changes = vec![CellChange {
+            x: 1,
+            y: 0,
+            cell: grid(Some(1)).get(1, 0).unwrap(),
+        }];
+        let op = Op::SetCells {
+            layer: 0,
+            frame,
+            changes,
+        };
+        apply_owned(doc, op).unwrap().dirty
+    };
+    let one_cell = Dirty::Cells(asciitect_core::CellRect {
+        x: 1,
+        y: 0,
+        w: 1,
+        h: 1,
+    });
+    let still = blocks();
+    assert_eq!(paint(&mut still.clone(), 2), one_cell, "a still layer");
+    let mut moving = still;
+    let motion = &mut moving.layer_mut(0).unwrap().motion;
+    assert!(motion.set(Property::Position, Some(0), Value::Point((0, 0))));
+    assert!(motion.set(Property::Position, Some(4), Value::Point((0, 0))));
+    assert_eq!(
+        paint(&mut moving.clone(), 0),
+        one_cell,
+        "a drawing of one frame shows where it is drawn"
+    );
+    assert_eq!(
+        paint(&mut moving, 2),
+        Dirty::All,
+        "the other frames of the block show it elsewhere"
+    );
+}

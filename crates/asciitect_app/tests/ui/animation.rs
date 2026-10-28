@@ -1636,3 +1636,60 @@ fn undoing_a_key_edit_unfolds_its_track() {
         "the track the undo went back to is unfolded"
     );
 }
+
+#[test]
+fn the_tracks_of_a_layer_stay_open_when_it_moves_or_a_neighbour_goes() {
+    // The rows are named by their place, bottom first: "Layer 1" is the bottom row.
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    press(&mut w, "Add layer");
+    press(&mut w, "Layer 1 tracks");
+    let open = |w: &Window, row: usize| {
+        w.query_by_label(&format!("Layer {row}, Position"))
+            .is_some()
+    };
+    assert!(open(&w, 1) && !open(&w, 2));
+    w.state_mut().editor.session.set_layer(0);
+    press(&mut w, "Move layer up");
+    assert_eq!(w.state().editor.session.layer(), 1);
+    assert!(open(&w, 2), "the moved layer keeps its tracks open");
+    assert!(!open(&w, 1), "the neighbour stays folded");
+    w.state_mut().editor.session.set_layer(0);
+    press(&mut w, "Delete layer");
+    assert_eq!(w.state().editor.session.doc().layers().len(), 1);
+    assert!(open(&w, 1), "still open once the layer under it is gone");
+    press(&mut w, "Add layer");
+    assert!(
+        open(&w, 1) && !open(&w, 2),
+        "a layer added above stays folded"
+    );
+}
+
+#[test]
+fn a_dragged_key_ignores_the_pointer_over_the_layer_names() {
+    let mut w = keyed(6, &[3]);
+    press(&mut w, "Layer 1 tracks");
+    let from = center(&w, "Layer 1, Position key, frame 4");
+    send(
+        &mut w,
+        [
+            Event::PointerMoved(from),
+            button(from, PointerButton::Primary, true),
+        ],
+    );
+    let nudged = from + vec2(0.0, 8.0);
+    send(&mut w, [Event::PointerMoved(nudged)]);
+    send(&mut w, [Event::PointerMoved(nudged)]);
+    assert_eq!(key_frames(&w, 0), [3], "the key has not left its column");
+    let names = pos2(
+        w.get_by_role_and_label(Role::Button, "Layer 1")
+            .rect()
+            .center()
+            .x,
+        from.y,
+    );
+    send(&mut w, [Event::PointerMoved(names)]);
+    send(&mut w, [button(names, PointerButton::Primary, false)]);
+    assert_eq!(key_frames(&w, 0), [3], "the names column is not frame 1");
+}

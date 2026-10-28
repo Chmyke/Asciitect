@@ -19,7 +19,7 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
-use asciitect_core::{Property, Span};
+use asciitect_core::{Property, Span, TimelineEdit};
 use asciitect_text::{Phrase, TimelineText};
 
 mod blocks;
@@ -107,6 +107,16 @@ impl GridState {
     /// Unfolds the tracks of `layer` under its row.
     pub(super) fn unfold(&mut self, layer: usize) {
         self.unfolded.insert(layer);
+    }
+
+    /// Keeps the unfolded tracks under their layers once `edit` is done, as the history follows
+    /// a layer: a layer that moves keeps its tracks open, one that goes takes them with it.
+    fn follow(&mut self, edit: &TimelineEdit) {
+        self.unfolded = self
+            .unfolded
+            .iter()
+            .filter_map(|&layer| edit.follow_layer(layer))
+            .collect();
     }
 }
 
@@ -1102,6 +1112,7 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
     commit_rename(editor, panel);
     let session = &mut editor.session;
     let layer = session.layer();
+    let revision = session.revision();
     match action {
         // Past the cell budget it is refused, and the notice of the refusal says so.
         LayerAction::Add => {
@@ -1118,6 +1129,34 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
             session.merge_identical(layer);
         }
     }
+    if session.revision() == revision {
+        return;
+    }
+    // The edit just done, for the unfolded tracks to follow their layers.
+    let now = session.layer();
+    let edit = match action {
+        LayerAction::Add => {
+            let Some(value) = session.doc().layers().get(now).cloned() else {
+                return;
+            };
+            TimelineEdit::Layer {
+                index: now,
+                value: Some(value),
+                runs: Vec::new(),
+            }
+        }
+        LayerAction::Delete => TimelineEdit::Layer {
+            index: layer,
+            value: None,
+            runs: Vec::new(),
+        },
+        LayerAction::Up | LayerAction::Down => TimelineEdit::MoveLayer {
+            from: layer,
+            to: now,
+        },
+        LayerAction::Merge => return,
+    };
+    panel.grid.follow(&edit);
 }
 
 /// The menu of a frame number: the actions of the bar on the frames the timeline acts on.
@@ -1319,7 +1358,14 @@ fn drop_layer(
     panel.playback.stop();
     commit_rename(editor, panel);
     editor.session.set_layer(layer);
-    editor.session.move_layer(layers - 1 - landing);
+    let to = layers - 1 - landing;
+    let revision = editor.session.revision();
+    editor.session.move_layer(to);
+    if editor.session.revision() != revision {
+        panel
+            .grid
+            .follow(&TimelineEdit::MoveLayer { from: layer, to });
+    }
 }
 
 #[cfg(test)]

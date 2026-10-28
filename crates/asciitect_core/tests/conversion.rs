@@ -435,3 +435,30 @@ fn a_colour_added_after_an_undo_never_shifts_the_colours_of_a_redo() {
         }
     }
 }
+
+#[test]
+fn one_frame_of_a_moving_layer_shows_it_where_that_frame_does() {
+    use asciitect_core::{Property, Value};
+    let mut before = drawing();
+    before.add_frame(100);
+    before.add_frame(100);
+    let motion = &mut before.layer_mut(0).unwrap().motion;
+    assert!(motion.set(Property::Position, Some(0), Value::Point((0, 0))));
+    assert!(motion.set(Property::Position, Some(3), Value::Point((3, 1))));
+    before
+        .cel_mut(0, 2)
+        .unwrap()
+        .set(0, 0, cell(65, ColorId(3), None));
+    for frame in 0..4 {
+        let one = before.one_frame(frame);
+        assert_eq!(
+            one.flatten(0),
+            before.flatten(frame),
+            "frame {frame} as the canvas shows it"
+        );
+        assert!(
+            one.layers().iter().all(|layer| layer.motion.fits(1)),
+            "no key past the only frame"
+        );
+    }
+}

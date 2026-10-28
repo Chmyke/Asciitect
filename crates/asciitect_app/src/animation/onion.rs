@@ -56,8 +56,10 @@ pub fn onion_image(
 /// The overlay of `rect` with cells of `shape`, reduced by `step`, and where it starts in the overlay: a tint where
 /// a frame of `span` before (blue) or after (orange) shows a pixel the current frame does not,
 /// paler the farther the frame. The nearest frame wins a pixel; at the same distance, the one
-/// after. It depends on those frames only, so a change inside `rect` of any of them is mended
-/// by this region alone. With `only`, the frames show that layer alone, whatever its eye says.
+/// after. It depends on what those frames show inside `rect` only, so a change that shows
+/// inside `rect` in each of them is mended by this region alone. A drawing that several frames
+/// share under different poses shows a change at other cells in each: its edit redraws all
+/// (`Op::SetCells`). With `only`, the frames show that layer alone, whatever its eye says.
 pub fn onion_region(
     doc: &Document,
     frame: usize,
