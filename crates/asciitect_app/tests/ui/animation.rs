@@ -5,7 +5,7 @@ use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
-    TouchPhase, pos2, vec2,
+    TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
@@ -1077,6 +1077,127 @@ fn dragging_the_edge_of_a_drawing_holds_it_over_frames() {
         block(&w, 0),
         Some(Span { start: 0, len: 1 }),
         "the whole pull is one undo step"
+    );
+}
+
+/// A point 2 pt inside the `side` edge of the cel of the first layer in `frame`, counted from 1.
+fn edge_of(w: &Window, frame: usize, right: bool) -> Pos2 {
+    let rect = w.get_by_label(&format!("Layer 1, frame {frame}")).rect();
+    let x = if right {
+        rect.right() - 2.0
+    } else {
+        rect.left() + 2.0
+    };
+    pos2(x, rect.center().y)
+}
+
+#[test]
+fn pulling_the_left_edge_holds_the_drawing_from_earlier() {
+    let mut w = a_drawing_then(3);
+    assert!(w.state_mut().editor.session.move_block(0, 0, 2, false));
+    w.run();
+    let (from, to) = (edge_of(&w, 3, false), center(&w, "Layer 1, frame 1"));
+    drag_to(&mut w, from, to);
+    assert_eq!(block(&w, 2), Some(Span { start: 0, len: 3 }));
+    assert_eq!(block(&w, 3), Some(Span { start: 3, len: 1 }));
+}
+
+#[test]
+fn pulling_an_edge_inward_shortens_the_block() {
+    let mut w = a_drawing_then(2);
+    hold_first_drawing(&mut w, 3);
+    let (from, to) = (edge_of(&w, 3, true), center(&w, "Layer 1, frame 1"));
+    drag_to(&mut w, from, to);
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 1 }));
+    let doc = w.state().editor.session.doc();
+    assert!(
+        doc.cel(0, 1).unwrap().is_blank(),
+        "the frames left are empty"
+    );
+    assert!(doc.cel(0, 2).unwrap().is_blank());
+}
+
+#[test]
+fn a_pull_stops_before_another_drawing() {
+    let mut w = a_drawing_then(3);
+    assert!(w.state_mut().editor.session.move_block(0, 0, 3, true));
+    w.run();
+    let (from, to) = (edge_of(&w, 1, true), center(&w, "Layer 1, frame 4"));
+    drag_to(&mut w, from, to);
+    assert_eq!(block(&w, 0), Some(Span { start: 0, len: 3 }));
+    assert_eq!(
+        block(&w, 3),
+        Some(Span { start: 3, len: 1 }),
+        "the drawing in the way stays its own"
+    );
+}
+
+#[test]
+fn the_cel_menu_makes_a_frame_unique_and_extends_a_block() {
+    let mut w = a_drawing_then(2);
+    hold_first_drawing(&mut w, 3);
+    w.get_by_label("Layer 1, frame 2").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Make unique");
+    for frame in 0..3 {
+        assert_eq!(
+            block(&w, frame),
+            Some(Span {
+                start: frame,
+                len: 1
+            })
+        );
+    }
+    assert!(!w.state().editor.session.doc().cel(0, 1).unwrap().is_blank());
+    w.get_by_label("Layer 1, frame 3").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Extend");
+    assert_eq!(
+        w.state().editor.session.doc().frames().len(),
+        4,
+        "past the last frame, a frame is added"
+    );
+    assert_eq!(block(&w, 2), Some(Span { start: 2, len: 2 }));
+}
+
+#[test]
+fn dragging_over_empty_cels_scrolls_the_grid() {
+    let mut w = window();
+    for _ in 1..60 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.state_mut().editor.session.set_frame(0);
+    w.run();
+    let from = center(&w, "Layer 1, frame 5");
+    // A finger, as egui lets it drag the content of a scrolled area: the touch and the pointer
+    // it moves, as a touch screen sends them.
+    let touch = |phase: TouchPhase, pos: Pos2| Event::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(0),
+        phase,
+        pos,
+        force: None,
+    };
+    let to = from - vec2(150.0, 0.0);
+    let mut events = vec![
+        touch(TouchPhase::Start, from),
+        Event::PointerMoved(from),
+        button(from, PointerButton::Primary, true),
+    ];
+    for step in 1..=8 {
+        let at = from + (to - from) * (step as f32 / 8.0);
+        events.push(touch(TouchPhase::Move, at));
+        events.push(Event::PointerMoved(at));
+    }
+    events.push(touch(TouchPhase::End, to));
+    events.push(button(to, PointerButton::Primary, false));
+    send(&mut w, events);
+    let now = w
+        .query_by_label("Layer 1, frame 5")
+        .map(|node| node.rect().center());
+    assert!(
+        now.is_none_or(|now| now.x < from.x - 100.0),
+        "the grid followed the pointer: {now:?}"
     );
 }
 
