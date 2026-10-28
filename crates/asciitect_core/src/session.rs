@@ -4,6 +4,7 @@ mod colors;
 mod conversion;
 mod fonts;
 mod glyphs;
+mod motion;
 mod reference;
 mod resize;
 mod selection;
@@ -158,6 +159,8 @@ enum Gesture {
     Blocks,
     /// A drag of the reference picture: it moves or scales it.
     Reference,
+    /// Changes of a layer's motion, e.g. while a value field is being dragged.
+    Motion,
 }
 
 impl Gesture {
@@ -165,7 +168,9 @@ impl Gesture {
     fn groups(&self) -> bool {
         match self {
             Self::Pointer(drag) => matches!(drag.tool, Tool::Pencil | Tool::Eraser),
-            Self::Glyph(_) | Self::Durations | Self::Blocks | Self::Reference => true,
+            Self::Glyph(_) | Self::Durations | Self::Blocks | Self::Reference | Self::Motion => {
+                true
+            }
         }
     }
 }
@@ -335,6 +340,8 @@ pub struct Session {
     palette_edit: Option<colors::PaletteEdit>,
     trial: Option<fonts::FontTrial>,
     gesture: Option<Gesture>,
+    /// The track an undo or redo went back to, for the timeline to unfold: taken once.
+    track_to_show: Option<(usize, crate::Property)>,
     /// An undo step of several edits is being recorded by `one_step`.
     in_step: bool,
     layer: usize,
@@ -415,6 +422,7 @@ impl Session {
             palette_edit: None,
             trial: None,
             gesture: None,
+            track_to_show: None,
             in_step: false,
             layer: 0,
             frame: 0,
@@ -565,6 +573,7 @@ impl Session {
         }
         self.finish_duration_edit();
         self.finish_block_edit();
+        self.finish_motion_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
         if self.floating.is_some() && tool != Tool::Select {
@@ -1033,6 +1042,7 @@ impl Session {
         self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_block_edit();
+        self.finish_motion_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
@@ -1068,6 +1078,7 @@ impl Session {
         self.cancel_font_trial();
         self.finish_duration_edit();
         self.finish_block_edit();
+        self.finish_motion_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
@@ -1102,6 +1113,15 @@ impl Session {
             }
             Some(Spot::Duration { frame }) => {
                 self.set_frame(frame);
+            }
+            Some(Spot::Key {
+                layer,
+                frame,
+                property,
+            }) => {
+                self.set_layer(layer);
+                self.set_frame(frame);
+                self.track_to_show = Some((layer, property));
             }
             None => {}
         }
@@ -1234,7 +1254,8 @@ impl Session {
     }
 
     /// Applies an edit that does not belong to the gesture in progress, as its own undo step;
-    /// a duration change joins a run of duration changes, a block change a run of block changes.
+    /// a duration change joins a run of duration changes, a block change a run of block changes,
+    /// a motion change a run of motion changes.
     fn commit(&mut self, op: Op) {
         let joins = matches!(
             (&self.gesture, &op),
@@ -1244,6 +1265,9 @@ impl Session {
             ) | (
                 Some(Gesture::Blocks),
                 Op::Timeline(crate::TimelineEdit::Runs { .. })
+            ) | (
+                Some(Gesture::Motion),
+                Op::Timeline(crate::TimelineEdit::Motion { .. })
             )
         );
         if joins {

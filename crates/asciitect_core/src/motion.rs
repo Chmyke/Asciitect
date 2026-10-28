@@ -140,11 +140,36 @@ pub struct Key<T> {
 /// A value that blends channel by channel. Two channels cover a point; a number uses the first.
 pub trait Channels: Copy {
     fn channels(self) -> [f64; 2];
+    /// The value nearest `channels`, rounded to whole units.
+    fn rounded(channels: [f64; 2]) -> Self;
+    fn to_value(self) -> Value;
+    /// `None` when `value` is not of this kind.
+    fn from_value(value: Value) -> Option<Self>;
+}
+
+/// Rounds half away from zero, as the pose does, saturating at the ends of `i32`.
+fn round(x: f64) -> i32 {
+    x.round() as i32
 }
 
 impl Channels for i32 {
     fn channels(self) -> [f64; 2] {
         [f64::from(self), 0.0]
+    }
+
+    fn rounded(channels: [f64; 2]) -> Self {
+        round(channels[0])
+    }
+
+    fn to_value(self) -> Value {
+        Value::Number(self)
+    }
+
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Number(n) => Some(n),
+            Value::Point(_) => None,
+        }
     }
 }
 
@@ -154,6 +179,21 @@ pub type CellPoint = (i32, i32);
 impl Channels for CellPoint {
     fn channels(self) -> [f64; 2] {
         [f64::from(self.0), f64::from(self.1)]
+    }
+
+    fn rounded(channels: [f64; 2]) -> Self {
+        (round(channels[0]), round(channels[1]))
+    }
+
+    fn to_value(self) -> Value {
+        Value::Point(self)
+    }
+
+    fn from_value(value: Value) -> Option<Self> {
+        match value {
+            Value::Point(p) => Some(p),
+            Value::Number(_) => None,
+        }
     }
 }
 
@@ -221,6 +261,8 @@ impl<T: Channels> Track<T> {
 
     /// Moves every key to `remap(frame)` or drops it on `None`. When two keys land on one frame
     /// the earlier one is kept.
+    ///
+    /// A track that loses every key keeps the value of its first one, as `remove_key` does.
     pub fn shift_frames(&mut self, remap: &impl Fn(usize) -> Option<usize>) {
         let mut moved: Vec<Key<T>> = self
             .keys
@@ -229,8 +271,110 @@ impl<T: Channels> Track<T> {
             .collect();
         moved.sort_by_key(|k| k.frame);
         moved.dedup_by_key(|k| k.frame);
+        if moved.is_empty()
+            && let Some(first) = self.keys.first()
+        {
+            self.value = first.value;
+        }
         self.keys = moved;
     }
+
+    /// The value shown at `frame`, rounded to whole units.
+    pub fn shown(&self, frame: usize) -> T {
+        T::rounded(self.value_at(frame as f64))
+    }
+
+    /// Removes the key at `frame`. The last key leaves its value as the track's value: removing
+    /// it moves nothing.
+    pub fn remove_key(&mut self, frame: usize) -> Option<Key<T>> {
+        let i = self.keys.binary_search_by_key(&frame, |k| k.frame).ok()?;
+        let key = self.keys.remove(i);
+        if self.keys.is_empty() {
+            self.value = key.value;
+        }
+        Some(key)
+    }
+
+    /// Sets the curve of the key at `frame`; false when there is none.
+    pub fn set_ease(&mut self, frame: usize, ease: Ease) -> bool {
+        match self.keys.binary_search_by_key(&frame, |k| k.frame) {
+            Ok(i) => {
+                self.keys[i].ease = ease;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Makes the value shown at `frame` the track's value and drops every key.
+    pub fn freeze(&mut self, frame: usize) {
+        self.value = self.shown(frame);
+        self.keys.clear();
+    }
+
+    /// Moves the key at `from` toward `to`, stopping next to the key it would reach: two keys
+    /// never share a frame and never pass each other. Returns where it lands, `None` when there
+    /// is no key at `from`.
+    pub fn move_key(&mut self, from: usize, to: usize) -> Option<usize> {
+        let i = self.keys.binary_search_by_key(&from, |k| k.frame).ok()?;
+        let low = i
+            .checked_sub(1)
+            .map_or(0, |before| self.keys[before].frame + 1);
+        let high = self
+            .keys
+            .get(i + 1)
+            .map_or(usize::MAX, |after| after.frame - 1);
+        let at = to.clamp(low, high);
+        self.keys[i].frame = at;
+        Some(at)
+    }
+
+    /// Whether the keys are sorted, one per frame, all before `frames`, and every value passes
+    /// `fits`.
+    fn holds(&self, frames: usize, fits: impl Fn(Value) -> bool) -> bool {
+        fits(self.value.to_value())
+            && self
+                .keys
+                .windows(2)
+                .all(|pair| pair[0].frame < pair[1].frame)
+            && self.keys.last().is_none_or(|last| last.frame < frames)
+            && self.keys.iter().all(|k| fits(k.value.to_value()))
+    }
+}
+
+impl<T: Channels> Key<T> {
+    fn to_value(self) -> Key<Value> {
+        Key {
+            frame: self.frame,
+            value: self.value.to_value(),
+            ease: self.ease,
+        }
+    }
+}
+
+/// Binds `$t` to the track of property `$p`, reached through `$m` (`&self` or `&mut self`), and
+/// evaluates `$body`: once per kind of track, so the body may use the track's own type.
+macro_rules! on_track {
+    ([$($m:tt)+] $p:expr, |$t:ident| $body:expr) => {
+        match $p {
+            Property::Position => {
+                let $t = $($m)+.position;
+                $body
+            }
+            Property::Anchor => {
+                let $t = $($m)+.anchor;
+                $body
+            }
+            Property::Scale => {
+                let $t = $($m)+.scale;
+                $body
+            }
+            Property::Rotation => {
+                let $t = $($m)+.rotation;
+                $body
+            }
+        }
+    };
 }
 
 /// The four animatable properties of a layer.
@@ -274,6 +418,22 @@ impl Default for Motion {
             scale: Track::new(100),
             rotation: Track::new(0),
         }
+    }
+}
+
+/// `v` within the bounds of `p`; `None` when `v` is not the kind `p` holds.
+fn bounded(p: Property, v: Value) -> Option<Value> {
+    match (p, v) {
+        (Property::Position | Property::Anchor, Value::Point(v)) => {
+            Some(Value::Point(clamp_point(v)))
+        }
+        (Property::Scale, Value::Number(v)) => {
+            Some(Value::Number(v.clamp(*SCALE.start(), *SCALE.end())))
+        }
+        (Property::Rotation, Value::Number(v)) => {
+            Some(Value::Number(v.clamp(*ROTATION.start(), *ROTATION.end())))
+        }
+        _ => None,
     }
 }
 
@@ -342,6 +502,63 @@ impl Motion {
         self.anchor.shift_frames(&remap);
         self.scale.shift_frames(&remap);
         self.rotation.shift_frames(&remap);
+    }
+
+    /// Whether any property has keys.
+    pub fn animated(&self) -> bool {
+        Property::ALL.into_iter().any(|p| self.is_animated(p))
+    }
+
+    /// Whether property `p` has keys.
+    pub fn is_animated(&self, p: Property) -> bool {
+        on_track!([&self] p, |t| t.animated())
+    }
+
+    /// The value property `p` shows at `frame`, rounded to whole units.
+    pub fn shown(&self, p: Property, frame: usize) -> Value {
+        on_track!([&self] p, |t| t.shown(frame).to_value())
+    }
+
+    /// The key of property `p` at `frame`.
+    pub fn key(&self, p: Property, frame: usize) -> Option<Key<Value>> {
+        on_track!([&self] p, |t| t.key_at(frame).map(|k| k.to_value()))
+    }
+
+    /// Removes the key of property `p` at `frame`; the last key leaves its value as the
+    /// property's value.
+    pub fn remove_key(&mut self, p: Property, frame: usize) -> Option<Key<Value>> {
+        on_track!([&mut self] p, |t| t.remove_key(frame).map(Key::to_value))
+    }
+
+    /// Sets the curve of the key of `p` at `frame`; false when there is none.
+    pub fn set_ease(&mut self, p: Property, frame: usize, ease: Ease) -> bool {
+        on_track!([&mut self] p, |t| t.set_ease(frame, ease))
+    }
+
+    /// Makes the value `p` shows at `frame` its constant value, without keys.
+    pub fn freeze(&mut self, p: Property, frame: usize) {
+        on_track!([&mut self] p, |t| t.freeze(frame))
+    }
+
+    /// Moves the key of `p` at `from` toward `to`, stopping next to the key it would reach;
+    /// returns where it lands.
+    pub fn move_key(&mut self, p: Property, from: usize, to: usize) -> Option<usize> {
+        on_track!([&mut self] p, |t| t.move_key(from, to))
+    }
+
+    /// Sets the key of `p` at `key.frame` to the key's value, clamped, and curve. Returns false
+    /// and changes nothing when the value is not the kind `p` holds.
+    pub fn put_key(&mut self, p: Property, key: Key<Value>) -> bool {
+        self.set(p, Some(key.frame), key.value) && self.set_ease(p, key.frame, key.ease)
+    }
+
+    /// Whether every track keeps its keys sorted, one per frame and before `frames`, and every
+    /// value within its bounds: what an edit may put in a document of `frames` frames.
+    pub fn fits(&self, frames: usize) -> bool {
+        Property::ALL.into_iter().all(|p| {
+            let fits = |v| bounded(p, v) == Some(v);
+            on_track!([&self] p, |t| t.holds(frames, fits))
+        })
     }
 }
 

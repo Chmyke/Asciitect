@@ -86,7 +86,8 @@ fn remove_frame(index: usize) -> TimelineEdit {
         index,
         value: None,
         cels: vec![],
-        tags: vec![],
+        tags: Box::default(),
+        motions: None,
     }
 }
 
@@ -142,7 +143,8 @@ fn inserting_a_frame_inside_a_block_lengthens_it() {
             index: 2,
             value: Some(Frame { duration_ms: 100 }),
             cels: vec![FrameCel::JoinBefore],
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
         },
     );
     assert_eq!(doc.block(0, 1), Some(Span { start: 1, len: 4 }));
@@ -160,7 +162,8 @@ fn joining_after_lengthens_the_next_block_from_its_start() {
             index: 1,
             value: Some(Frame { duration_ms: 100 }),
             cels: vec![FrameCel::JoinAfter],
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
         },
     );
     assert_eq!(doc.block(0, 1), Some(Span { start: 1, len: 4 }));
@@ -173,7 +176,8 @@ fn a_drawing_of_its_own_inside_a_block_or_a_join_with_nothing_is_refused() {
         index,
         value: Some(Frame { duration_ms: 100 }),
         cels: vec![cel],
-        tags: vec![],
+        tags: Box::default(),
+        motions: None,
     };
     for (index, cel) in [
         (2, FrameCel::Own(grid(None))),
@@ -196,7 +200,8 @@ fn moving_a_frame_out_of_a_block_splits_it_and_undo_joins_it() {
         TimelineEdit::MoveFrame {
             from: 2,
             to: 4,
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
             rows: None,
         },
     );
@@ -223,7 +228,8 @@ fn moving_a_frame_across_a_block_that_runs_past_the_move_undoes_exactly() {
         TimelineEdit::MoveFrame {
             from: 1,
             to: 3,
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
             rows: None,
         },
     );
@@ -244,7 +250,8 @@ fn moving_a_frame_into_a_block_splits_that_block() {
         TimelineEdit::MoveFrame {
             from: 4,
             to: 2,
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
             rows: None,
         },
     );
@@ -589,7 +596,8 @@ fn move_frame(from: usize, to: usize) -> TimelineEdit {
     TimelineEdit::MoveFrame {
         from,
         to,
-        tags: vec![],
+        tags: Box::default(),
+        motions: None,
         rows: None,
     }
 }

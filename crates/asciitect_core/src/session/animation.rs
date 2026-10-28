@@ -2,7 +2,9 @@
 use std::ops::RangeInclusive;
 
 use super::{Gesture, Session};
-use crate::{Dirty, DocError, Frame, FrameCel, Grid, Layer, Op, Run, Span, TimelineEdit};
+use crate::{
+    Dirty, DocError, Frame, FrameCel, Grid, Layer, Motions, Op, Run, Span, Tag, TimelineEdit,
+};
 
 impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
@@ -10,6 +12,7 @@ impl Session {
     pub fn finish_cel_edit(&mut self) {
         self.finish_duration_edit();
         self.finish_block_edit();
+        self.finish_motion_edit();
         self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.cancel_selection_gesture();
@@ -396,7 +399,7 @@ impl Session {
 
     /// Inserts `value` with its `cels`, one per layer, at `index`; the tags after it shift.
     pub(super) fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<FrameCel>) {
-        let mut tags = self.doc.tags.clone();
+        let mut tags: Box<[Tag]> = self.doc.tags.as_slice().into();
         for tag in &mut tags {
             if tag.from >= index {
                 tag.from += 1;
@@ -405,15 +408,18 @@ impl Session {
                 tag.to += 1;
             }
         }
+        let motions = self.shifted_motions(|f| Some(if f >= index { f + 1 } else { f }));
         self.commit(Op::Timeline(TimelineEdit::Frame {
             index,
             value: Some(value),
             cels,
             tags,
+            motions,
         }));
     }
 
-    /// Removes the frame at `index`; a tag covering only that frame goes with it.
+    /// Removes the frame at `index`; a tag covering only that frame goes with it, and so do the
+    /// keys on that frame.
     fn remove_frame_at(&mut self, index: usize) {
         let tags = self
             .doc
@@ -433,11 +439,17 @@ impl Session {
                 Some(t)
             })
             .collect();
+        let motions = self.shifted_motions(|f| match f.cmp(&index) {
+            std::cmp::Ordering::Less => Some(f),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(f - 1),
+        });
         self.commit(Op::Timeline(TimelineEdit::Frame {
             index,
             value: None,
             cels: vec![],
             tags,
+            motions,
         }));
     }
 
@@ -467,11 +479,32 @@ impl Session {
                 out
             })
             .collect();
+        // A key goes with its frame.
+        let motions = self.shifted_motions(|i| Some(remap(i)));
         self.commit(Op::Timeline(TimelineEdit::MoveFrame {
             from,
             to,
             tags,
+            motions,
             rows: None,
         }));
+    }
+
+    /// Every layer's motion once `remap` moves its keys, or drops them on `None`, as the tags
+    /// are moved; `None` when no layer has a key, which leaves every motion as it is.
+    fn shifted_motions(&self, remap: impl Fn(usize) -> Option<usize>) -> Motions {
+        let layers = self.doc.layers();
+        if !layers.iter().any(|layer| layer.motion.animated()) {
+            return None;
+        }
+        let motions = layers
+            .iter()
+            .map(|layer| {
+                let mut motion = (*layer.motion).clone();
+                motion.shift_frames(&remap);
+                motion
+            })
+            .collect();
+        Some(Box::new(motions))
     }
 }

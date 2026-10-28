@@ -2,7 +2,7 @@
 //! WHY: a drawing may serve a block of frames, so an inverse keeps blocks, not cases: removing a
 //! frame retains only what that frame alone held, and undoing gives back the same sharing.
 use super::{Document, Frame, Layer, Tag};
-use crate::{Applied, Dirty, Grid, Op, OpError};
+use crate::{Applied, Dirty, Grid, Motion, Op, OpError};
 
 /// A block: `len` consecutive frames of one layer showing `grid`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +46,13 @@ pub enum TimelineEdit {
         /// removal's inverse gives `Own` for a block of that frame alone, `JoinAfter` for the
         /// first frame of a longer block, `JoinBefore` otherwise.
         cels: Vec<FrameCel>,
-        /// The document's tags once the edit is done.
-        tags: Vec<Tag>,
+        /// The document's tags once the edit is done. A boxed slice, so that the edit carries its
+        /// motions and an `Op` keeps its size (`op.rs` checks it).
+        tags: Box<[Tag]>,
+        /// The motion of each layer once the edit is done, bottom first: keys shift with the
+        /// frames as tags do. `None` leaves every motion as it is: what an edit that moves no
+        /// key gives, e.g. when no layer has one, or frames are added at the end.
+        motions: Motions,
     },
     /// Inserts a layer when `value` is `Some`, removes the layer at `index` when it is `None`; the
     /// only layer cannot be removed.
@@ -65,8 +70,10 @@ pub enum TimelineEdit {
     MoveFrame {
         from: usize,
         to: usize,
-        /// The document's tags once the move is done.
-        tags: Vec<Tag>,
+        /// The document's tags once the move is done; a boxed slice, as for `Frame`.
+        tags: Box<[Tag]>,
+        /// The motion of each layer once the move is done, as for `Frame`.
+        motions: Motions,
         /// `None` to move. The inverse of a move that met blocks of several frames holds `Some`:
         /// for each layer where one met `min(from, to)..=max(from, to)`, bottom first, the blocks
         /// the range met before the move, put back as they were once the frame is moved back.
@@ -83,10 +90,17 @@ pub enum TimelineEdit {
         index: usize,
         ms: u32,
     },
-    /// Replaces the name and flags of the layer at `index`.
+    /// Replaces the name and flags of the layer at `index`; its motion stays, changed by
+    /// `Motion` only, so that a stale copy of the layer cannot undo a motion edit.
     LayerProperties {
         index: usize,
         value: Layer,
+    },
+    /// Replaces the motion of the layer at `layer`: its tracks, their keys and curves.
+    Motion {
+        layer: usize,
+        /// Boxed, as in `Layer`: every `Op` of the history weighs as much as the largest one.
+        value: Box<Motion>,
     },
     /// Replaces the blocks of `layer` over `start..start + the sum of the lens`. Both ends must
     /// fall on edges of blocks.
@@ -96,6 +110,12 @@ pub enum TimelineEdit {
         runs: Vec<Run>,
     },
 }
+
+/// The motions of every layer, bottom first, that an edit of the frames leaves.
+///
+/// WHY boxed: a thin pointer keeps `Op` at its size (`op.rs` checks it); an inline `Vec` would
+/// grow every step of the history for the rare edit that carries keys.
+pub type Motions = Option<Box<Vec<Motion>>>;
 
 impl TimelineEdit {
     /// Where the layer at `layer` is once this edit is applied: `None` if the edit removes it.
@@ -128,6 +148,7 @@ impl TimelineEdit {
             | Self::MoveFrame { .. }
             | Self::Duration { .. }
             | Self::LayerProperties { .. }
+            | Self::Motion { .. }
             | Self::Runs { .. } => Some(layer),
         }
     }
@@ -153,12 +174,12 @@ impl TimelineEdit {
             _ => Vec::new(),
         };
         let tags = match self {
-            Self::Frame { tags, .. } | Self::MoveFrame { tags, .. } => tags.as_slice(),
+            Self::Frame { tags, .. } | Self::MoveFrame { tags, .. } => &tags[..],
             _ => &[],
         };
         let name = match self {
             Self::Layer { value: Some(l), .. } | Self::LayerProperties { value: l, .. } => {
-                l.name.capacity()
+                l.name.capacity() + motion_bytes(&l.motion)
             }
             _ => 0,
         };
@@ -178,6 +199,20 @@ impl TimelineEdit {
             }
             _ => 0,
         };
+        let motions = match self {
+            Self::Frame {
+                motions: Some(motions),
+                ..
+            }
+            | Self::MoveFrame {
+                motions: Some(motions),
+                ..
+            } => {
+                std::mem::size_of::<Vec<Motion>>() + motions.iter().map(motion_bytes).sum::<usize>()
+            }
+            Self::Motion { value, .. } => motion_bytes(value),
+            _ => 0,
+        };
         holders
             + grids
                 .iter()
@@ -186,6 +221,7 @@ impl TimelineEdit {
             + std::mem::size_of_val(tags)
             + tags.iter().map(|t| t.name.capacity()).sum::<usize>()
             + name
+            + motions
     }
 
     pub(crate) fn apply(self, doc: &mut Document) -> Result<Applied, OpError> {
@@ -199,6 +235,7 @@ impl TimelineEdit {
                 value,
                 cels,
                 tags,
+                motions,
             } => {
                 let n = doc.layers.len();
                 let count = if value.is_some() {
@@ -211,6 +248,7 @@ impl TimelineEdit {
                     return Err(OpError::NoSuchCel);
                 }
                 check_tags(&tags, count)?;
+                check_motions(doc, motions.as_deref(), count)?;
                 if let Some(frame) = value {
                     if index > doc.frames.len() {
                         return Err(OpError::NoSuchCel);
@@ -233,7 +271,8 @@ impl TimelineEdit {
                         index,
                         value: None,
                         cels: vec![],
-                        tags: std::mem::replace(&mut doc.tags, tags),
+                        tags: replace_tags(doc, tags),
+                        motions: replace_motions(doc, motions),
                     }
                 } else {
                     if index >= doc.frames.len() || !cels.is_empty() {
@@ -245,7 +284,8 @@ impl TimelineEdit {
                         index,
                         value: Some(frame),
                         cels,
-                        tags: std::mem::replace(&mut doc.tags, tags),
+                        tags: replace_tags(doc, tags),
+                        motions: replace_motions(doc, motions),
                     }
                 }
             }
@@ -260,6 +300,9 @@ impl TimelineEdit {
                     });
                     if covered != Some(doc.frames.len()) {
                         return Err(OpError::BadCanvas);
+                    }
+                    if !layer.motion.fits(doc.frames.len()) {
+                        return Err(OpError::OutOfBounds);
                     }
                     check_grids(doc, runs.iter().map(|run| &run.grid))?;
                     if !doc.cels.insert_layer(index, runs) {
@@ -287,12 +330,14 @@ impl TimelineEdit {
                 from,
                 to,
                 tags,
+                motions,
                 rows,
             } => {
                 if from >= doc.frames.len() || to >= doc.frames.len() {
                     return Err(OpError::NoSuchCel);
                 }
                 check_tags(&tags, doc.frames.len())?;
+                check_motions(doc, motions.as_deref(), doc.frames.len())?;
                 if let Some(rows) = &rows {
                     check_grids(
                         doc,
@@ -312,7 +357,11 @@ impl TimelineEdit {
                 };
                 match rows {
                     None => {
-                        changed = from != to || tags != doc.tags;
+                        changed = from != to
+                            || *tags != *doc.tags
+                            || motions.as_deref().is_some_and(|motions| {
+                                motions.iter().ne(doc.layers.iter().map(|l| &*l.motion))
+                            });
                         doc.cels.move_frame(from, to);
                     }
                     Some(rows) => {
@@ -325,7 +374,8 @@ impl TimelineEdit {
                 Self::MoveFrame {
                     from: to,
                     to: from,
-                    tags: std::mem::replace(&mut doc.tags, tags),
+                    tags: replace_tags(doc, tags),
+                    motions: replace_motions(doc, motions),
                     rows: (!before.is_empty()).then_some(before),
                 }
             }
@@ -348,9 +398,14 @@ impl TimelineEdit {
                     ms: std::mem::replace(&mut frame.duration_ms, ms),
                 }
             }
-            Self::LayerProperties { index, value } => {
+            Self::LayerProperties { index, mut value } => {
                 let layer = doc.layers.get_mut(index).ok_or(OpError::NoSuchCel)?;
-                changed = *layer != value;
+                // The motion stays: `value` takes the layer's, and the inverse carries back the
+                // one `value` came with, which it ignores the same way.
+                std::mem::swap(&mut value.motion, &mut layer.motion);
+                changed = layer.name != value.name
+                    || layer.visible != value.visible
+                    || layer.locked != value.locked;
                 // A name and a lock leave every pixel as it was; showing or hiding does not.
                 if layer.visible == value.visible {
                     dirty = Dirty::None;
@@ -358,6 +413,18 @@ impl TimelineEdit {
                 Self::LayerProperties {
                     index,
                     value: std::mem::replace(layer, value),
+                }
+            }
+            Self::Motion { layer, value } => {
+                let frames = doc.frames.len();
+                let layer_ref = doc.layers.get_mut(layer).ok_or(OpError::NoSuchCel)?;
+                if !value.fits(frames) {
+                    return Err(OpError::OutOfBounds);
+                }
+                changed = *layer_ref.motion != *value;
+                Self::Motion {
+                    layer,
+                    value: std::mem::replace(&mut layer_ref.motion, value),
                 }
             }
             Self::Runs { layer, start, runs } => {
@@ -387,6 +454,50 @@ pub(super) fn move_item<T>(items: &mut [T], from: usize, to: usize) {
         items[to..=from].rotate_right(1);
     }
 }
+/// Whether `motions`, when given, has one motion per layer, each fitting `count` frames. Without
+/// them the edit leaves every motion as it is: each must still fit.
+fn check_motions(
+    doc: &Document,
+    motions: Option<&Vec<Motion>>,
+    count: usize,
+) -> Result<(), OpError> {
+    let fit = match motions {
+        Some(motions) => motions.len() == doc.layers.len() && motions.iter().all(|m| m.fits(count)),
+        None => doc.layers.iter().all(|l| l.motion.fits(count)),
+    };
+    if fit {
+        Ok(())
+    } else {
+        Err(OpError::OutOfBounds)
+    }
+}
+
+/// Gives each layer its motion from `motions`, if any; returns the motions it replaced.
+fn replace_motions(doc: &mut Document, motions: Motions) -> Motions {
+    let motions = motions?;
+    let before = doc
+        .layers
+        .iter_mut()
+        .zip(*motions)
+        .map(|(layer, motion)| std::mem::replace(&mut *layer.motion, motion))
+        .collect();
+    Some(Box::new(before))
+}
+
+/// The heap a motion holds: its box and its keys.
+fn motion_bytes(motion: &Motion) -> usize {
+    std::mem::size_of::<Motion>()
+        + std::mem::size_of_val(motion.position.keys.as_slice())
+        + std::mem::size_of_val(motion.anchor.keys.as_slice())
+        + std::mem::size_of_val(motion.scale.keys.as_slice())
+        + std::mem::size_of_val(motion.rotation.keys.as_slice())
+}
+
+/// Gives the document `tags`; returns the tags it replaced.
+fn replace_tags(doc: &mut Document, tags: Box<[Tag]>) -> Box<[Tag]> {
+    std::mem::replace(&mut doc.tags, tags.into_vec()).into_boxed_slice()
+}
+
 fn check_tags(tags: &[Tag], count: usize) -> Result<(), OpError> {
     if count == 0 || tags.iter().any(|t| t.from > t.to || t.to >= count) {
         return Err(OpError::OutOfBounds);

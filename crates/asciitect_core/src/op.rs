@@ -214,6 +214,11 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 }
                 check_cell(doc, change.cell)?;
             }
+            // Where the canvas shows the cells: moved by the layer's pose at that frame. A pose
+            // that turns or scales spreads a cell over others: everything is redrawn.
+            let pose = doc.pose(layer, frame);
+            let offset = pose.is_translation().then_some(pose.offset);
+            let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));
             let grid = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
             let mut dirty = Dirty::None;
             for change in &mut changes {
@@ -221,12 +226,24 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                     .set(change.x as i32, change.y as i32, change.cell)
                     .unwrap_or(Cell::EMPTY);
                 change.cell = previous;
-                dirty = dirty.union(Dirty::Cells(CellRect {
-                    x: change.x,
-                    y: change.y,
-                    w: 1,
-                    h: 1,
-                }));
+                let Some((dx, dy)) = offset else {
+                    continue;
+                };
+                let (x, y) = (
+                    i64::from(change.x) + i64::from(dx),
+                    i64::from(change.y) + i64::from(dy),
+                );
+                if (0..cols).contains(&x) && (0..rows).contains(&y) {
+                    dirty = dirty.union(Dirty::Cells(CellRect {
+                        x: x as u32,
+                        y: y as u32,
+                        w: 1,
+                        h: 1,
+                    }));
+                }
+            }
+            if offset.is_none() && !changes.is_empty() {
+                dirty = Dirty::All;
             }
             // Undo in reverse so a cell changed twice gets its first value back.
             changes.reverse();
@@ -1006,7 +1023,8 @@ mod tests {
             index: 0,
             value: Some(Frame { duration_ms: 100 }),
             cels: grids.iter().cloned().map(crate::FrameCel::Own).collect(),
-            tags: tags.clone(),
+            tags: tags.clone().into(),
+            motions: None,
         });
         assert!(frame >= cells + 500, "{frame}");
         let inserted = bytes(TimelineEdit::Layer {
@@ -1031,7 +1049,8 @@ mod tests {
         let put_back = bytes(TimelineEdit::MoveFrame {
             from: 0,
             to: 1,
-            tags: vec![],
+            tags: Box::default(),
+            motions: None,
             rows: Some(vec![crate::LayerRuns {
                 layer: 0,
                 start: 0,
@@ -1045,7 +1064,8 @@ mod tests {
         let moved = bytes(TimelineEdit::MoveFrame {
             from: 0,
             to: 1,
-            tags,
+            tags: tags.into(),
+            motions: None,
             rows: None,
         });
         assert!(moved >= 500, "{moved}");

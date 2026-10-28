@@ -85,11 +85,23 @@ impl Group {
 }
 
 /// Where a step of the history writes, for the editor to show it: the cells of a layer in a
-/// frame, or the duration of a frame.
+/// frame, the duration of a frame, or a track of a layer at a frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Spot {
-    Cel { layer: usize, frame: usize },
-    Duration { frame: usize },
+    Cel {
+        layer: usize,
+        frame: usize,
+    },
+    Duration {
+        frame: usize,
+    },
+    /// A motion edit: the frame and property it was made at. Its edit holds only the layer's
+    /// whole motion, so the session notes this spot as the step's home.
+    Key {
+        layer: usize,
+        frame: usize,
+        property: crate::Property,
+    },
 }
 
 /// The selection before and after a step, for undo and redo to bring back. A region shares its
@@ -120,6 +132,8 @@ impl Group {
                 layer: *layer,
                 frame: *start,
             }),
+            // A motion holds no frame: the session sets its `Spot::Key` as the step's home.
+            Op::Timeline(crate::TimelineEdit::Motion { .. }) => None,
             _ => None,
         })
     }

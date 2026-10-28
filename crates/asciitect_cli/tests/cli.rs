@@ -720,7 +720,8 @@ fn convert_reference_fills_every_frame_of_an_animation() {
                 doc.cols(),
                 doc.rows(),
             ))],
-            tags: Vec::new(),
+            tags: Box::default(),
+            motions: None,
         });
         asciitect_core::apply(&mut doc, &frame).unwrap();
     }

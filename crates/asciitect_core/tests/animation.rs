@@ -226,7 +226,8 @@ fn insert_frame(index: usize, cels: Vec<Grid>, tags: Vec<Tag>) -> TimelineEdit {
         index,
         value: Some(Frame { duration_ms: 40 }),
         cels: cels.into_iter().map(FrameCel::Own).collect(),
-        tags,
+        tags: tags.into(),
+        motions: None,
     }
 }
 
@@ -235,7 +236,8 @@ fn remove_frame(index: usize, cels: Vec<Grid>) -> TimelineEdit {
         index,
         value: None,
         cels: cels.into_iter().map(FrameCel::Own).collect(),
-        tags: Vec::new(),
+        tags: Box::default(),
+        motions: None,
     }
 }
 
@@ -315,7 +317,8 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::MoveFrame {
                 from: 2,
                 to: 0,
-                tags: vec![],
+                tags: Box::default(),
+                motions: None,
                 rows: None,
             },
             OpError::NoSuchCel,
@@ -324,7 +327,8 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::MoveFrame {
                 from: 0,
                 to: 2,
-                tags: vec![],
+                tags: Box::default(),
+                motions: None,
                 rows: None,
             },
             OpError::NoSuchCel,
@@ -333,7 +337,8 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::MoveFrame {
                 from: 0,
                 to: 1,
-                tags: vec![tag(0, 2)],
+                tags: vec![tag(0, 2)].into(),
+                motions: None,
                 rows: None,
             },
             OpError::OutOfBounds,

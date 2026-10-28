@@ -5,7 +5,7 @@ mod compose;
 mod timeline;
 pub use cels::Span;
 pub use compose::{Composition, Placed, Pose};
-pub use timeline::{FrameCel, LayerRuns, Run, TimelineEdit};
+pub use timeline::{FrameCel, LayerRuns, Motions, Run, TimelineEdit};
 
 use cels::CelStore;
 
@@ -124,7 +124,9 @@ impl NewLayer {
                 cels: (0..doc.layers.len())
                     .map(|_| FrameCel::Own(empty()))
                     .collect(),
-                tags: doc.tags.clone(),
+                tags: doc.tags.as_slice().into(),
+                // Frames added at the end move no key.
+                motions: None,
             }));
         }
         ops.push(Op::Timeline(TimelineEdit::Layer {
