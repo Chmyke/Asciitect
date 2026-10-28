@@ -39,7 +39,10 @@ fn named_like_a_project(path: &Path) -> bool {
 
 /// Serializes a document as a `.asciitect` file: readable text, LF line endings. The lowest
 /// format that holds the drawing is used: a drawing with a reference picture is written in
-/// format 4, which is format 3 with the picture after the cels; any other with a mirror axis in
+/// format 4, which is format 3 with the picture after the cels; a drawing where a layer shows one
+/// drawing through several frames (a block) in format 5, which is format 4 where a cel that
+/// continues the block of the frame before is the single line `same <layer> <frame>` and the
+/// picture, if any, still follows the cels; any other with a mirror axis in
 /// format 3, with its `cells` and `mirror` lines; any other with square cells in format 2, with
 /// its `cells` line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
@@ -48,7 +51,9 @@ pub fn write_project(doc: &Document) -> String {
         CellShape::Square => "square",
     };
     let mirror = doc.mirror();
-    let format = if doc.reference().is_some() {
+    let format = if !doc.is_dense() {
+        5
+    } else if doc.reference().is_some() {
         4
     } else if mirror.is_on() {
         3
@@ -97,8 +102,15 @@ pub fn write_project(doc: &Document) -> String {
             one_line(&tag.name)
         ));
     }
+    let layers = doc.layers().len();
+    let slots = doc.cel_slots();
     for frame in 0..doc.frames().len() {
-        for layer in 0..doc.layers().len() {
+        for layer in 0..layers {
+            // A drawing shared with the frame before is told by one line, written once above.
+            if frame > 0 && slots[frame * layers + layer] == slots[(frame - 1) * layers + layer] {
+                out.push_str(&format!("same {layer} {frame}\n"));
+                continue;
+            }
             out.push_str(&format!("cel {layer} {frame}\n"));
             let grid = doc
                 .cel(layer, frame)
@@ -159,8 +171,9 @@ pub fn read_project(text: &str) -> Result<Document, FormatError> {
 }
 
 /// A project being read a slice of the file at a time: the start up to the font, the glyphs
-/// of the font, then the layers, frames and tags, then the cels row by row, then, in format 4,
-/// the reference picture.
+/// of the font, then the layers, frames and tags, then the cels row by row (in format 5, a `same`
+/// line for a cel that continues the block before), then the reference picture: always in format
+/// 4, if the file does not end there in format 5.
 #[derive(Default)]
 pub(crate) struct ProjectRead {
     stage: Stage,
@@ -199,7 +212,10 @@ struct Cels {
     layers: Vec<Layer>,
     frames: Vec<Frame>,
     tags: Vec<Tag>,
+    /// Each drawing read, once, in the order the file gives them.
     cels: Vec<Grid>,
+    /// The drawing, as an index in `cels`, of each cel read so far (a `same` line repeats one).
+    slots: Vec<u32>,
     /// The cel being read and the next row of it, once its `cel` line is read.
     open: Option<(Grid, u32)>,
 }
@@ -263,6 +279,7 @@ impl ProjectRead {
                         frames,
                         tags,
                         cels,
+                        slots,
                         ..
                     } = *cels;
                     let parts = DocumentParts {
@@ -275,11 +292,12 @@ impl ProjectRead {
                         layers,
                         frames,
                         cels,
-                        slots: None,
+                        slots: (start.format >= 5).then_some(slots),
                         tags,
                     };
-                    // Every cell was checked as it was read.
-                    if start.format < 4 {
+                    // Every cell was checked as it was read. Format 5 has a picture only if the
+                    // file goes on after the cels.
+                    if start.format < 4 || (start.format == 5 && lines.at_end()) {
                         lines.expect_end()?;
                         return Document::from_checked_cells(parts)
                             .map(Some)
@@ -311,7 +329,7 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", FormatKind::Project, 4)?;
+    let format = header(lines, "asciitect", FormatKind::Project, 5)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -465,6 +483,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
         frames,
         tags,
         cels: Vec::new(),
+        slots: Vec::new(),
         open: None,
     })
 }
@@ -501,19 +520,30 @@ impl Cels {
                 };
                 lines.error(refusal.text())
             })?;
-        while self.cels.len() < total && lines.offset() < until {
+        while self.slots.len() < total && lines.offset() < until {
             let (mut grid, y) = match self.open.take() {
                 Some(open) => open,
                 None => {
                     let (layer, frame) = (
-                        self.cels.len() % self.layers.len(),
-                        self.cels.len() / self.layers.len(),
+                        self.slots.len() % self.layers.len(),
+                        self.slots.len() / self.layers.len(),
                     );
-                    let fields = lines.fields("cel", 2)?;
+                    // WHY: `same` is told apart before it is read, so that in a file that
+                    // cannot hold it the refusal is the one of a cel out of place.
+                    let same = lines
+                        .peek_line()
+                        .is_some_and(|line| line.split_whitespace().next() == Some("same"));
+                    let fields = lines.fields(if same { "same" } else { "cel" }, 2)?;
                     if lines.number::<usize>(fields[0])? != layer
                         || lines.number::<usize>(fields[1])? != frame
+                        || (same && (self.start.format < 5 || frame == 0))
                     {
                         return Err(lines.error(ErrorText::FileExpectedCel { layer, frame }));
+                    }
+                    if same {
+                        let before = self.slots[self.slots.len() - self.layers.len()];
+                        self.slots.push(before);
+                        continue;
                     }
                     (Grid::new(cols, rows), 0)
                 }
@@ -530,12 +560,13 @@ impl Cels {
                 grid.set(x as i32, y as i32, cell);
             }
             if y + 1 == rows {
+                self.slots.push(self.cels.len() as u32);
                 self.cels.push(grid);
             } else {
                 self.open = Some((grid, y + 1));
             }
         }
-        Ok(self.cels.len() == total)
+        Ok(self.slots.len() == total)
     }
 }
 
@@ -833,9 +864,187 @@ mod tests {
         }
     }
 
+    /// A grid of the canvas of `TINY` with `glyph` in its first cell.
+    fn grid_with(glyph: Option<u32>) -> Grid {
+        let mut grid = Grid::new(2, 1);
+        if let Some(glyph) = glyph {
+            let ink = Some(Ink {
+                glyph: GlyphId(glyph),
+                fg: ColorId(1),
+            });
+            grid.set(0, 0, Cell { ink, bg: None });
+        }
+        grid
+    }
+
+    /// One layer of `frames` frames showing a single drawing.
+    fn one_block(frames: usize) -> Document {
+        Document::from_parts(DocumentParts {
+            layers: vec![Layer {
+                name: "Layer 1".to_owned(),
+                visible: true,
+                locked: false,
+            }],
+            frames: vec![Frame { duration_ms: 100 }; frames],
+            cels: vec![grid_with(Some(35))],
+            slots: Some(vec![0; frames]),
+            ..parts_of(&tiny())
+        })
+        .unwrap()
+    }
+
+    /// The parts of `doc` (its drawings and slots included).
+    fn parts_of(doc: &Document) -> DocumentParts {
+        DocumentParts {
+            cols: doc.cols(),
+            rows: doc.rows(),
+            palette: doc.palette.clone(),
+            font: doc.font.clone(),
+            cell_shape: doc.cell_shape(),
+            mirror: doc.mirror(),
+            layers: doc.layers().to_vec(),
+            frames: doc.frames().to_vec(),
+            cels: doc.cels().to_vec(),
+            slots: Some(doc.cel_slots().to_vec()),
+            tags: doc.tags.clone(),
+        }
+    }
+
+    /// Two layers over three frames: the lower one shows one drawing throughout, the upper one a
+    /// drawing per frame. The arena is in the order the file meets the drawings.
+    fn two_layers_of_blocks(shape: CellShape, mirror: Mirror) -> Document {
+        let layer = |name: &str| Layer {
+            name: name.to_owned(),
+            visible: true,
+            locked: false,
+        };
+        let mut backed = grid_with(Some(35));
+        backed.set(
+            1,
+            0,
+            Cell {
+                ink: None,
+                bg: Some(ColorId(0)),
+            },
+        );
+        Document::from_parts(DocumentParts {
+            cell_shape: shape,
+            mirror,
+            layers: vec![layer("Back"), layer("Front")],
+            frames: vec![Frame { duration_ms: 100 }; 3],
+            cels: vec![
+                grid_with(Some(35)),
+                grid_with(None),
+                backed,
+                grid_with(None),
+            ],
+            slots: Some(vec![0, 1, 0, 2, 0, 3]),
+            ..parts_of(&drawn(font_of(2, 4), shape))
+        })
+        .unwrap()
+    }
+
     #[test]
-    fn format_5_needs_a_newer_version() {
-        let text = format_3("- -").replace("asciitect 3", "asciitect 5");
+    fn a_block_is_written_in_format_5() {
+        let doc = one_block(3);
+        assert!(!doc.is_dense());
+        let text = write_project(&doc);
+        assert!(
+            text.starts_with("asciitect 5\ncanvas 2 1\ncells native\nmirror - -\n"),
+            "{text}"
+        );
+        assert!(text.contains("cel 0 0\n"), "{text}");
+        assert!(text.contains("same 0 1\n"), "{text}");
+        assert!(text.contains("same 0 2\n"), "{text}");
+        assert_eq!(text.matches("35:1:-").count(), 1, "{text}");
+        assert!(!text.contains("cel 0 1"), "{text}");
+    }
+
+    #[test]
+    fn format_5_round_trips_blocks() {
+        for shape in [CellShape::Native, CellShape::Square] {
+            for mirror in [Mirror::OFF, axes(Some(1), Some(1))] {
+                let doc = two_layers_of_blocks(shape, mirror);
+                let text = write_project(&doc);
+                assert!(text.starts_with("asciitect 5\n"), "{text}");
+                let read = read_project(&text).unwrap();
+                assert_eq!(read.cel_slots(), doc.cel_slots());
+                assert_eq!(read, doc);
+                // With a reference the block follows the cels, and it is still format 5.
+                let with = doc
+                    .with_reference(Some(reference_of(3, 2, PLACED)))
+                    .unwrap();
+                let text = write_project(&with);
+                assert!(text.starts_with("asciitect 5\n"), "{text}");
+                let read = read_project(&text).unwrap();
+                assert_eq!(read.cel_slots(), with.cel_slots());
+                assert_eq!(read, with);
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_text_is_written_back_byte_for_byte() {
+        let doc = two_layers_of_blocks(CellShape::Square, axes(Some(2), None))
+            .with_reference(Some(reference_of(40, 30, PLACED)))
+            .unwrap();
+        let text = write_project(&doc);
+        assert!(text.contains("same 0 1\n"), "{text}");
+        assert_eq!(write_project(&read_project(&text).unwrap()), text);
+        let plain = write_project(&two_layers_of_blocks(CellShape::Native, Mirror::OFF));
+        assert_eq!(write_project(&read_project(&plain).unwrap()), plain);
+    }
+
+    #[test]
+    fn a_drawing_without_blocks_is_written_as_before() {
+        // A copy of a drawing in the next frame is two drawings, not a block: formats 1 to 4.
+        let mut doc = tiny();
+        doc.add_frame(100);
+        assert!(doc.is_dense());
+        let text = write_project(&doc);
+        assert!(text.starts_with("asciitect 1\n"), "{text}");
+        assert!(!text.contains("same"), "{text}");
+        let with = doc
+            .with_reference(Some(reference_of(2, 2, PLACED)))
+            .unwrap();
+        assert!(write_project(&with).starts_with("asciitect 4\n"));
+    }
+
+    #[test]
+    fn same_is_refused_before_format_5_and_at_frame_0() {
+        let text = write_project(&one_block(2));
+        // In a format 4 file.
+        let older = text.replace("asciitect 5", "asciitect 4");
+        let error = read_project(&older).unwrap_err();
+        let line = older.lines().position(|l| l == "same 0 1").unwrap() + 1;
+        assert_eq!(error.line, line, "{error}");
+        assert_eq!(
+            error.message,
+            ErrorText::FileExpectedCel { layer: 0, frame: 1 }
+        );
+        // At the first frame, which has nothing to continue.
+        let first = text.replace("cel 0 0", "same 0 0");
+        let error = read_project(&first).unwrap_err();
+        assert_eq!(
+            error.message,
+            ErrorText::FileExpectedCel { layer: 0, frame: 0 }
+        );
+        // For another layer or frame than the one expected.
+        let wrong = text.replace("same 0 1", "same 1 1");
+        assert!(read_project(&wrong).is_err());
+    }
+
+    #[test]
+    fn format_5_ends_after_its_cels_or_has_a_reference() {
+        let text = write_project(&one_block(2));
+        assert!(read_project(&format!("{text}\n\n")).is_ok());
+        let error = read_project(&format!("{text}junk\n")).unwrap_err();
+        assert_eq!(error.line, text.matches('\n').count() + 1, "{error}");
+    }
+
+    #[test]
+    fn format_6_is_refused() {
+        let text = format_3("- -").replace("asciitect 3", "asciitect 6");
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 1, "{error}");
         assert!(
@@ -1440,9 +1649,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 5"),
+                TINY.replace("asciitect 1", "asciitect 6"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 5)",
+                "this project file needs a newer version of Asciitect (format 6)",
             ),
             // Format 1 has no `cells` line.
             (

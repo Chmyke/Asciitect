@@ -132,6 +132,20 @@ impl<'a> Lines<'a> {
         })
     }
 
+    /// The next line, without reading it, or `None` past the last.
+    pub(crate) fn peek_line(&self) -> Option<&'a str> {
+        self.lines
+            .get(self.next)
+            .map(|&(from, to)| &self.text[from..to])
+    }
+
+    /// Whether nothing but blank lines remains.
+    pub(crate) fn at_end(&self) -> bool {
+        self.lines[self.next.min(self.lines.len())..]
+            .iter()
+            .all(|&(from, to)| self.text[from..to].trim().is_empty())
+    }
+
     /// Fails if anything but blank lines remains.
     pub(crate) fn expect_end(&mut self) -> Result<(), FormatError> {
         while self.next < self.lines.len() {

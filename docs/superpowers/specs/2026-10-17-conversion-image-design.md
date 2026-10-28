@@ -108,7 +108,11 @@ seul format à relire, et la règle « écrire puis relire redonne exactement le
 tient. La version du format augmente ; un ancien fichier s'ouvre sans référence. [fusion dans
 `main`, 2026-10-22] C'est le **format 4** : le format 3, pris entre-temps par les axes de symétrie
 (lot 7a, morceau 4), est le format 4 sans l'image. Un dessin qui a une référence s'écrit donc avec
-sa ligne `mirror` (`mirror - -` sans axe), puis le bloc de l'image après les cels. Une image très
+sa ligne `mirror` (`mirror - -` sans axe), puis le bloc de l'image après les cels. [R4a,
+2026-10-28] Le **format 5** est le format 4 avec les blocs de dessin : une case qui continue le
+bloc de l'image d'avant s'écrit `same <calque> <image>` au lieu de `cel` et de ses lignes ; l'image
+de référence, s'il y en a une, suit les cases, sinon le fichier s'arrête là. Un dessin sans bloc
+s'écrit toujours en format 1 à 4, octet pour octet. Une image très
 grande alourdit le fichier et les copies de secours. [constructeur] Fixer une taille maximale
 claire (un message, rien d'écrasé), cohérente avec la limite de 16 Mio des polices. [Mickaël,
 2026-10-17] Une image qui dépasse est **réduite** à l'import, avec un message, plutôt que

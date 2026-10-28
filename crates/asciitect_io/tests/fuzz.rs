@@ -6,7 +6,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use asciitect_core::{
-    Cell, ColorId, Document, Font, GlyphId, Ink, Palette, Placement, Reference, Rgb, Tag,
+    Cell, ColorId, Document, DocumentParts, Font, GlyphId, Ink, Palette, Placement, Reference, Rgb,
+    Tag,
 };
 use asciitect_io::{
     GifOptions, GifPlayback, MAX_ANIMATION_FRAMES, MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE,
@@ -213,6 +214,53 @@ fn damaged_projects_with_a_reference_are_refused_or_read_back_unchanged() {
     assert!(text.starts_with("asciitect 4\n"));
     assert_eq!(read_project(&text), Ok(doc));
     for input in inputs(&text, 0x5eed_0004, 20000) {
+        if let Ok(doc) = survives(&input, read_project) {
+            assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
+        }
+    }
+}
+
+/// `drawing()` with its middle layer showing one drawing through all three frames, and its
+/// top layer one through the last two: the file is format 5, with `same` lines.
+fn blocks() -> Document {
+    let doc = drawing();
+    let mut grids = Vec::new();
+    let mut slots = Vec::new();
+    for frame in 0..3 {
+        for layer in 0..3 {
+            let shared = (layer == 1 && frame > 0) || (layer == 2 && frame == 2);
+            if shared {
+                slots.push(slots[(frame - 1) * 3 + layer]);
+            } else {
+                slots.push(grids.len() as u32);
+                grids.push(doc.cel(layer, frame).unwrap().clone());
+            }
+        }
+    }
+    Document::from_parts(DocumentParts {
+        cols: doc.cols(),
+        rows: doc.rows(),
+        palette: doc.palette.clone(),
+        font: doc.font.clone(),
+        cell_shape: doc.cell_shape(),
+        mirror: doc.mirror(),
+        layers: doc.layers().to_vec(),
+        frames: doc.frames().to_vec(),
+        cels: grids,
+        slots: Some(slots),
+        tags: doc.tags.clone(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn damaged_block_projects_are_refused_or_read_back_unchanged() {
+    let doc = blocks();
+    let text = write_project(&doc);
+    assert!(text.starts_with("asciitect 5\n"));
+    assert!(text.contains("same 1 1\n"), "{text}");
+    assert_eq!(read_project(&text), Ok(doc));
+    for input in inputs(&text, 0x5eed_0005, 20000) {
         if let Ok(doc) = survives(&input, read_project) {
             assert_eq!(read_project(&write_project(&doc)), Ok(doc), "{input:?}");
         }
