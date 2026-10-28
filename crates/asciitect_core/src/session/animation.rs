@@ -2,7 +2,7 @@
 use std::ops::RangeInclusive;
 
 use super::{Gesture, Session};
-use crate::{Dirty, DocError, Frame, FrameCel, Grid, Layer, Op, Run, TimelineEdit};
+use crate::{Dirty, DocError, Frame, FrameCel, Grid, Layer, Op, Run, Span, TimelineEdit};
 
 impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
@@ -32,14 +32,12 @@ impl Session {
         let index = self.frame + 1;
         let value = self.doc.frames()[self.frame];
         let from = self.frame;
-        let cels = self.frame_cels(index, |doc, l| {
-            if duplicate {
-                doc.cel(l, from).unwrap().clone()
-            } else {
-                Grid::new(doc.cols(), doc.rows())
-            }
-        });
-        self.insert_frame_at(index, value, cels);
+        if duplicate {
+            self.one_step(|session| session.insert_copy(index, from, value));
+        } else {
+            let cels = self.frame_cels(index);
+            self.insert_frame_at(index, value, cels);
+        }
         self.frame = index;
         Ok(())
     }
@@ -61,9 +59,7 @@ impl Session {
         self.one_step(|session| {
             for (i, from) in (start..=end).enumerate() {
                 let value = session.doc.frames()[from];
-                let index = end + 1 + i;
-                let cels = session.frame_cels(index, |doc, l| doc.cel(l, from).unwrap().clone());
-                session.insert_frame_at(index, value, cels);
+                session.insert_copy(end + 1 + i, from, value);
             }
         });
         self.frame = end + 1;
@@ -123,6 +119,7 @@ impl Session {
             return;
         }
         self.finish_cel_edit();
+        let slots = self.doc.cel_slots().to_vec();
         self.one_step(|session| {
             // Each frame goes to its place in turn, the one nearest the destination first, so
             // the frames still to move keep their indices.
@@ -135,6 +132,7 @@ impl Session {
                     session.move_frame_from(start + i, to + i);
                 }
             }
+            session.join_moved(&slots, start..=end, to);
         });
         let current = self.frame;
         self.frame = if (start..=end).contains(&current) {
@@ -295,14 +293,90 @@ impl Session {
         (start <= end && end < self.doc.frames().len()).then_some((start, end))
     }
 
-    /// What each layer shows in a frame inserted at `index`, bottom first: the drawing `make`
-    /// gives, of its own, except on a layer whose block holds the frames on both sides, which
+    /// Once the frames of `moved` are at `to`, one by one, gives back one drawing to each run of
+    /// neighbouring frames that showed one drawing before the move, `slots` being the table of
+    /// then, into the undo step open: the result of moving the frames all at once.
+    ///
+    /// WHY: each move of one frame cuts the blocks it leaves in pieces, the block being moved
+    /// included; a move of several frames keeps the sharing that travels with them. The moves
+    /// only ever cut, so each such run is made of whole blocks now.
+    fn join_moved(&mut self, slots: &[u32], moved: RangeInclusive<usize>, to: usize) {
+        let layers = self.doc.layers().len();
+        // The frame each index held before the move.
+        let mut order: Vec<usize> = (0..self.doc.frames().len()).collect();
+        let range: Vec<usize> = order.drain(moved).collect();
+        order.splice(to..to, range);
+        for layer in 0..layers {
+            let was = |frame: usize| slots[order[frame] * layers + layer];
+            let mut start = 0;
+            while start < order.len() {
+                let len = (start..order.len())
+                    .take_while(|&frame| was(frame) == was(start))
+                    .count();
+                let whole = Some(Span { start, len });
+                if len > 1
+                    && self.doc.block(layer, start) != whole
+                    && let Some(grid) = self.doc.cel(layer, start).cloned()
+                {
+                    self.commit(Op::Timeline(TimelineEdit::Runs {
+                        layer,
+                        start,
+                        runs: vec![Run { len, grid }],
+                    }));
+                }
+                start += len;
+            }
+        }
+    }
+
+    /// Inserts at `index` a copy of frame `from`, `value` and a copy of each layer's drawing, each
+    /// a drawing of its own, into the undo step open. A block that holds the frames on both sides
+    /// of `index` is cut there first, its second piece showing a copy of its drawing: the copy
+    /// goes between the two pieces.
+    ///
+    /// WHY: a copy is a new drawing to retouch on its own, wherever it lands; only an empty
+    /// frame inserted inside a block lengthens it (`frame_cels`).
+    fn insert_copy(&mut self, index: usize, from: usize, value: Frame) {
+        for layer in 0..self.doc.layers().len() {
+            let Some(block) = index
+                .checked_sub(1)
+                .and_then(|before| self.doc.block(layer, before))
+                .filter(|block| block.end() >= index)
+            else {
+                continue;
+            };
+            let Some(grid) = self.doc.cel(layer, index).cloned() else {
+                continue;
+            };
+            let runs = vec![
+                Run {
+                    len: index - block.start,
+                    grid: grid.clone(),
+                },
+                Run {
+                    len: block.end() - index + 1,
+                    grid,
+                },
+            ];
+            self.commit(Op::Timeline(TimelineEdit::Runs {
+                layer,
+                start: block.start,
+                runs,
+            }));
+        }
+        let cels = (0..self.doc.layers().len())
+            .map(|layer| {
+                let grid = self.doc.cel(layer, from).cloned();
+                FrameCel::Own(grid.unwrap_or_else(|| Grid::new(self.doc.cols(), self.doc.rows())))
+            })
+            .collect();
+        self.insert_frame_at(index, value, cels);
+    }
+
+    /// What each layer shows in an empty frame inserted at `index`, bottom first: an empty
+    /// drawing of its own, except on a layer whose block holds the frames on both sides, which
     /// grows by that frame rather than being cut in two.
-    pub(super) fn frame_cels(
-        &self,
-        index: usize,
-        make: impl Fn(&crate::Document, usize) -> Grid,
-    ) -> Vec<FrameCel> {
+    pub(super) fn frame_cels(&self, index: usize) -> Vec<FrameCel> {
         (0..self.doc.layers().len())
             .map(|l| {
                 let inside = index > 0
@@ -313,7 +387,7 @@ impl Session {
                 if inside {
                     FrameCel::JoinBefore
                 } else {
-                    FrameCel::Own(make(&self.doc, l))
+                    FrameCel::Own(Grid::new(self.doc.cols(), self.doc.rows()))
                 }
             })
             .collect()

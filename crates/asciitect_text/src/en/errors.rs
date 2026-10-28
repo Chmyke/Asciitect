@@ -11,7 +11,7 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::NoLayer => "a document needs at least one layer".into(),
         E::NoFrame => "a document needs at least one frame".into(),
         E::CelCount => "expected one cel per layer and frame".into(),
-        E::BadBlocks => "The drawings of the frames are not in one run per layer.".into(),
+        E::BadBlocks => "the drawings of the frames are not in one run per layer".into(),
         E::TooManyCells {
             cells,
             limit,

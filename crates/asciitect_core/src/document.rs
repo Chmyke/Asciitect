@@ -1214,7 +1214,7 @@ mod tests {
             (DocError::CelCount, "expected one cel per layer and frame"),
             (
                 DocError::BadBlocks,
-                "The drawings of the frames are not in one run per layer.",
+                "the drawings of the frames are not in one run per layer",
             ),
             (DocError::CelSize, "a cel does not match the canvas size"),
             (DocError::UnknownGlyph(GlyphId(7)), "unknown glyph 7"),

@@ -153,7 +153,7 @@ impl Session {
         )?;
         self.finish_cel_edit();
         let value = self.doc.frames()[block.end()];
-        let mut cels = self.frame_cels(next, |doc, _| Grid::new(doc.cols(), doc.rows()));
+        let mut cels = self.frame_cels(next);
         cels[layer] = FrameCel::JoinBefore;
         self.insert_frame_at(next, value, cels);
         if self.frame >= next {

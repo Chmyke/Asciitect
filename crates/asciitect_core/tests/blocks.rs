@@ -2,8 +2,12 @@
 //! shrinks or splits the blocks, and its inverse brings back the exact sharing.
 use asciitect_core::{
     Anchor, Cell, CellShape, ColorId, Document, DocumentParts, Font, Frame, FrameCel, GlyphId,
-    Grid, Ink, Layer, Mirror, Op, OpError, Palette, Run, Session, Span, TimelineEdit, apply_owned,
+    Grid, Ink, Layer, Mirror, Op, OpError, Palette, Run, Session, Span, TimelineEdit, Tool,
+    apply_owned,
 };
+
+#[path = "support/gestures.rs"]
+mod gestures;
 
 fn font() -> Font {
     let mut font = Font::new(1, 1).unwrap();
@@ -33,6 +37,11 @@ fn layer(name: &str) -> Layer {
 }
 
 fn document(frames: usize, cels: Vec<Grid>, slots: Vec<u32>) -> Document {
+    layered(1, frames, cels, slots)
+}
+
+/// A document of `layers` layers; `slots[frame * layers + layer]` indexes `cels`.
+fn layered(layers: usize, frames: usize, cels: Vec<Grid>, slots: Vec<u32>) -> Document {
     Document::from_parts(DocumentParts {
         cols: 2,
         rows: 1,
@@ -40,7 +49,7 @@ fn document(frames: usize, cels: Vec<Grid>, slots: Vec<u32>) -> Document {
         font: font(),
         cell_shape: CellShape::Native,
         mirror: Mirror::OFF,
-        layers: vec![layer("Base")],
+        layers: (0..layers).map(|i| layer(&format!("L{i}"))).collect(),
         frames: vec![Frame { duration_ms: 100 }; frames],
         cels,
         slots: Some(slots),
@@ -344,16 +353,31 @@ fn moving_a_layer_carries_its_blocks() {
 }
 
 #[test]
-fn inserting_a_frame_in_a_block_from_the_session_lengthens_it_in_one_step() {
-    for duplicate in [false, true] {
-        let mut s = Session::new(blocks());
-        s.set_frame(2);
-        s.insert_frame(duplicate).unwrap();
-        assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 4 }));
-        assert_eq!(s.doc().cels().len(), 3);
-        s.undo();
-        assert_eq!(*s.doc(), blocks());
-    }
+fn inserting_an_empty_frame_in_a_block_from_the_session_lengthens_it_in_one_step() {
+    let mut s = Session::new(blocks());
+    s.set_frame(2);
+    s.insert_frame(false).unwrap();
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 4 }));
+    assert_eq!(s.doc().cels().len(), 3);
+    s.undo();
+    assert_eq!(*s.doc(), blocks());
+}
+
+#[test]
+fn duplicating_a_frame_inside_a_block_cuts_it_around_the_copy_in_one_step() {
+    // A B B B C: the copy of frame 2 goes in at 3, between the two pieces of the block.
+    let mut s = Session::new(blocks());
+    s.set_frame(2);
+    s.insert_frame(true).unwrap();
+    assert_eq!(s.doc().frames().len(), 6);
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 2 }));
+    assert_eq!(s.doc().block(0, 3), Some(Span { start: 3, len: 1 }));
+    assert_eq!(s.doc().block(0, 4), Some(Span { start: 4, len: 1 }));
+    assert_eq!(s.doc().cel(0, 3), s.doc().cel(0, 2));
+    assert_eq!(s.doc().cels().len(), 5);
+    assert_eq!(s.doc().validate(), Ok(()));
+    s.undo();
+    assert_eq!(*s.doc(), blocks());
 }
 
 #[test]
@@ -368,13 +392,196 @@ fn a_copy_next_to_a_block_is_a_drawing_of_its_own() {
 }
 
 #[test]
-fn duplicating_frames_inside_a_block_lengthens_it() {
+fn duplicating_frames_inside_a_block_cuts_it_around_the_copies() {
+    // A B B B C: copies of frames 1 and 2 go in at 3 and 4, each a drawing of its own.
     let mut s = Session::new(blocks());
     s.duplicate_frames(1..=2).unwrap();
-    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 5 }));
+    assert_eq!(s.doc().frames().len(), 7);
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 2 }));
+    assert_eq!(s.doc().block(0, 3), Some(Span { start: 3, len: 1 }));
+    assert_eq!(s.doc().block(0, 4), Some(Span { start: 4, len: 1 }));
+    assert_eq!(s.doc().block(0, 5), Some(Span { start: 5, len: 1 }));
+    for frame in 3..=5 {
+        assert_eq!(s.doc().cel(0, frame), s.doc().cel(0, 1), "frame {frame}");
+    }
     assert_eq!(s.doc().validate(), Ok(()));
     s.undo();
     assert_eq!(*s.doc(), blocks());
+}
+
+#[test]
+fn duplicating_a_range_that_ends_inside_a_block_shows_the_copied_frames() {
+    // E B B B C: the copies of frames 0 and 1 go in at 2 and 3, inside the block of B.
+    let mut s = Session::new(blocks());
+    s.duplicate_frames(0..=1).unwrap();
+    assert_eq!(s.doc().frames().len(), 7);
+    assert!(s.doc().cel(0, 2).unwrap().is_blank(), "a copy of frame 0");
+    assert_eq!(s.doc().cel(0, 3), s.doc().cel(0, 1), "a copy of frame 1");
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 1 }));
+    assert_eq!(s.doc().block(0, 3), Some(Span { start: 3, len: 1 }));
+    assert_eq!(s.doc().block(0, 4), Some(Span { start: 4, len: 2 }));
+    assert_eq!(s.doc().validate(), Ok(()));
+    s.undo();
+    assert_eq!(*s.doc(), blocks());
+}
+
+#[test]
+fn moving_a_range_that_holds_a_whole_block_keeps_it_one_block_in_one_step() {
+    // A B B B C E E: the block of B goes to 4.
+    let cels = vec![
+        grid(Some(0)),
+        grid(Some(1)),
+        grid(Some(0)),
+        grid(None),
+        grid(None),
+    ];
+    let mut s = Session::new(document(7, cels, vec![0, 1, 1, 1, 2, 3, 4]));
+    let before = s.doc().clone();
+    s.move_frames(1..=3, 4);
+    assert_eq!(s.doc().block(0, 4), Some(Span { start: 4, len: 3 }));
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 1 }));
+    assert_eq!(s.doc().cels().len(), 5);
+    assert_eq!(s.doc().validate(), Ok(()));
+    let after = s.doc().clone();
+    s.undo();
+    assert_eq!(*s.doc(), before);
+    s.redo();
+    assert_eq!(*s.doc(), after);
+}
+
+#[test]
+fn moving_a_range_keeps_the_sharing_inside_it_and_cuts_what_reaches_out() {
+    // A A A B: the range 1..=2 goes after B. The moved pair stays one block and the frame left
+    // behind is cut from it; moving frame by frame would leave three drawings of A.
+    let cels = vec![grid(Some(0)), grid(Some(1))];
+    let mut s = Session::new(document(4, cels, vec![0, 0, 0, 1]));
+    let before = s.doc().clone();
+    s.move_frames(1..=2, 2);
+    assert_eq!(s.doc().block(0, 2), Some(Span { start: 2, len: 2 }));
+    assert_eq!(s.doc().block(0, 0), Some(Span { start: 0, len: 1 }));
+    assert_eq!(s.doc().block(0, 1), Some(Span { start: 1, len: 1 }));
+    assert_eq!(s.doc().validate(), Ok(()));
+    s.undo();
+    assert_eq!(*s.doc(), before);
+}
+
+/// Undoes every step, then redoes them all: the document stays valid, comes back to `first`,
+/// and each redo shows again what the matching undo left.
+fn undo_and_redo_all(s: &mut Session, first: &Document) {
+    let mut seen = vec![s.doc().clone()];
+    while s.can_undo() {
+        s.undo();
+        assert_eq!(s.doc().validate(), Ok(()), "undo {}", seen.len());
+        seen.push(s.doc().clone());
+        assert!(seen.len() < 10_000, "undo goes on");
+    }
+    assert_eq!(s.doc(), first, "everything undone");
+    seen.pop();
+    while s.can_redo() {
+        s.redo();
+        assert_eq!(s.doc().validate(), Ok(()), "redo, {} to go", seen.len());
+        assert_eq!(Some(s.doc()), seen.pop().as_ref());
+    }
+    assert!(seen.is_empty(), "every step redone");
+}
+
+#[test]
+fn redoing_a_move_that_cut_a_block_beside_a_layer_held_throughout_stays_valid() {
+    // Layer 0: A B B C; layer 1: one drawing over the four frames.
+    let cels = vec![grid(Some(0)), grid(Some(1)), grid(None), grid(Some(1))];
+    let first = layered(2, 4, cels, vec![0, 1, 2, 1, 2, 1, 3, 1]);
+    let mut s = Session::new(first.clone());
+    s.set_frame(1);
+    s.move_frame(3);
+    let after = s.doc().clone();
+    s.undo();
+    assert_eq!(*s.doc(), first);
+    s.redo();
+    assert_eq!(s.doc().validate(), Ok(()));
+    assert_eq!(*s.doc(), after);
+    undo_and_redo_all(&mut s, &first);
+}
+
+#[test]
+fn a_mixed_run_of_timeline_edits_undoes_and_redoes_exactly() {
+    let mut s = six();
+    let first = s.doc().clone();
+    let check = |s: &Session, what: &str| assert_eq!(s.doc().validate(), Ok(()), "{what}");
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 3)), "stretch");
+    check(&s, "stretch");
+    s.begin_block_edit();
+    assert!(s.resize_block(0, 0, span(0, 2)));
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    s.finish_block_edit();
+    check(&s, "live pull");
+    s.insert_layer().unwrap();
+    draw(&mut s, 1, 1);
+    assert!(s.resize_block(1, 1, span(1, 3)));
+    check(&s, "a block on the second layer");
+    s.move_frames(0..=1, 3);
+    check(&s, "move frames");
+    s.duplicate_frames(2..=4).unwrap();
+    check(&s, "duplicate");
+    s.delete_frames(1..=2);
+    check(&s, "delete range");
+    s.set_frame(2);
+    s.insert_frame(false).unwrap();
+    check(&s, "insert");
+    s.set_layer(0);
+    let frames = s.doc().frames().len();
+    let block = s.block(0, 0).unwrap();
+    let free = (block.end() + 1..frames)
+        .find(|&f| (f..f + block.len).all(|g| g < frames && s.doc().cel(0, g).unwrap().is_blank()));
+    if let Some(start) = free {
+        assert!(s.move_block(0, 0, start, true), "copy-move");
+    }
+    check(&s, "copy-move");
+    s.merge_identical(0);
+    check(&s, "merge");
+    s.resize_canvas(3, 1, Anchor::TOP_LEFT).unwrap();
+    check(&s, "resize");
+    assert_eq!(s.extend_block(0, 0), Ok(true));
+    check(&s, "extend");
+    s.set_frame(1);
+    s.move_frame(s.doc().frames().len() - 1);
+    check(&s, "move frame");
+    s.set_layer(1);
+    s.move_layer(0);
+    check(&s, "move layer");
+    undo_and_redo_all(&mut s, &first);
+}
+
+#[test]
+fn a_fill_on_every_frame_writes_a_block_once() {
+    let filler = |all_frames| {
+        let mut s = Session::new(document(3, vec![grid(Some(0))], vec![0, 0, 0]));
+        s.brush.glyph = Some(GlyphId(1));
+        s.tool = Tool::Fill;
+        s.fill.everywhere = true;
+        s.fill.all_frames = all_frames;
+        s
+    };
+    let (mut s, mut one_frame) = (filler(true), filler(false));
+    let before = s.doc().clone();
+    let (start, start_one) = (s.history_bytes(), one_frame.history_bytes());
+    s.pointer_down(1, 0);
+    s.pointer_up(1, 0);
+    one_frame.pointer_down(1, 0);
+    one_frame.pointer_up(1, 0);
+    assert!(inked(&s, 2, 1));
+    assert_eq!(
+        *s.doc(),
+        *one_frame.doc(),
+        "one drawing behind the three frames"
+    );
+    assert_eq!(
+        s.history_bytes() - start,
+        one_frame.history_bytes() - start_one,
+        "the block's drawing is recorded once"
+    );
+    s.undo();
+    assert_eq!(*s.doc(), before);
 }
 
 fn move_frame(from: usize, to: usize) -> TimelineEdit {
@@ -762,4 +969,18 @@ fn a_font_change_remaps_each_stored_drawing_once() {
         .map(|(&id, &n)| (id, n))
         .collect();
     assert_eq!(lacking, [(GlyphId(1), 1)], "one drawing, not three frames");
+}
+
+#[test]
+fn random_runs_of_gestures_keep_the_blocks_valid_and_undo_exactly() {
+    for seed in 0..40 {
+        let mut s = six();
+        let first = s.doc().clone();
+        let mut rng = gestures::Lcg::new(seed);
+        for step in 0..60 {
+            gestures::gesture(&mut s, &mut rng);
+            assert_eq!(s.doc().validate(), Ok(()), "seed {seed}, step {step}");
+        }
+        undo_and_redo_all(&mut s, &first);
+    }
 }

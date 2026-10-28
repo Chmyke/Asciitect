@@ -70,7 +70,8 @@ pub enum TimelineEdit {
         /// `None` to move. The inverse of a move that met blocks of several frames holds `Some`:
         /// for each layer where one met `min(from, to)..=max(from, to)`, bottom first, the blocks
         /// the range met before the move, put back as they were once the frame is moved back.
-        /// The other layers were not cut, and moving back undoes them exactly.
+        /// The other layers were not cut, and moving back undoes them exactly. The inverse of a
+        /// move back is always a plain move (`None`).
         rows: Option<Vec<LayerRuns>>,
     },
     /// Moves the layer at `from` to index `to` in every frame, shifting the layers between.
@@ -300,8 +301,11 @@ impl TimelineEdit {
                     )?;
                 }
                 // The blocks the move may cut, as they are: what its inverse puts back. A move in
-                // place, or one that meets no block of several frames, cuts nothing.
-                let before = if from == to {
+                // place, or one that meets no block of several frames, cuts nothing. A move back
+                // gives the state before the move it undoes, and that move is a plain function of
+                // that state: its inverse is that move again, with nothing kept.
+                let back = rows.is_some();
+                let before = if from == to || back {
                     Vec::new()
                 } else {
                     doc.cels.rows(from.min(to), from.max(to))

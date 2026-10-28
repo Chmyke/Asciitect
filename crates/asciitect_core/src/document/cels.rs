@@ -229,6 +229,15 @@ impl CelStore {
         spans
     }
 
+    /// In a debug build, stops at an edit that leaves the table ill formed (see `check`).
+    fn debug_check(&self) {
+        debug_assert_eq!(
+            self.check(self.frames()),
+            Ok(()),
+            "an edit broke the blocks"
+        );
+    }
+
     /// Renumbers the drawings in the order the table first meets them, frame by frame and bottom
     /// layer first, and returns the pool as it was, holding only the drawings no slot uses now.
     ///
@@ -335,6 +344,7 @@ impl CelStore {
         let at = index * self.layers;
         self.slots.splice(at..at, row);
         self.renumber();
+        self.debug_check();
         true
     }
 
@@ -357,6 +367,7 @@ impl CelStore {
         let at = index * self.layers;
         let row: Vec<u32> = self.slots.drain(at..at + self.layers).collect();
         let mut pool = self.renumber();
+        self.debug_check();
         kinds
             .into_iter()
             .zip(row)
@@ -387,6 +398,7 @@ impl CelStore {
         self.slots = slots;
         self.layers = old + 1;
         self.renumber();
+        self.debug_check();
         true
     }
 
@@ -407,6 +419,7 @@ impl CelStore {
             .collect();
         self.layers = old - 1;
         let mut pool = self.renumber();
+        self.debug_check();
         take_runs(&mut pool, spans)
     }
 
@@ -416,6 +429,7 @@ impl CelStore {
         self.rotate(from, to);
         self.split_broken();
         self.renumber();
+        self.debug_check();
     }
 
     /// Moves the row of slots at `from` to `to`, as is. The caller knows both are in the table.
@@ -436,6 +450,7 @@ impl CelStore {
             move_item(row, from, to);
         }
         self.renumber();
+        self.debug_check();
     }
 
     /// The start of the first and the end of the last block that `start..=end` meets on the
@@ -506,6 +521,7 @@ impl CelStore {
             self.write_column(row.layer, row.start, row.runs);
         }
         self.renumber();
+        self.debug_check();
         true
     }
 
@@ -528,6 +544,7 @@ impl CelStore {
         let spans = self.spans(layer, start, end);
         self.write_column(layer, start, runs);
         let mut pool = self.renumber();
+        self.debug_check();
         take_runs(&mut pool, spans)
     }
 }

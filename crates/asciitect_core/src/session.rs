@@ -1533,7 +1533,17 @@ impl Session {
             home..home + 1
         };
         let mut edits = Vec::new();
+        let first = frames.start;
         for frame in frames {
+            // A block's drawing is filled once, from the first of its frames the fill meets.
+            if frame != first
+                && self
+                    .doc
+                    .block(layer, frame)
+                    .is_some_and(|block| block.start != frame)
+            {
+                continue;
+            }
             let Some(grid) = self.doc.cel(layer, frame) else {
                 continue;
             };

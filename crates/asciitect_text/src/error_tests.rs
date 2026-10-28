@@ -16,7 +16,7 @@ fn cases() -> Vec<(ErrorText, String)> {
         (E::CelCount, "expected one cel per layer and frame".into()),
         (
             E::BadBlocks,
-            "The drawings of the frames are not in one run per layer.".into(),
+            "the drawings of the frames are not in one run per layer".into(),
         ),
         (
             E::TooManyCells {
