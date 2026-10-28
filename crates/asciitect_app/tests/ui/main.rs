@@ -21,6 +21,7 @@ mod gif_export;
 mod glyph_window;
 mod glyphs;
 mod help_search;
+mod layer_panel;
 mod layout;
 mod masks;
 mod mirror;

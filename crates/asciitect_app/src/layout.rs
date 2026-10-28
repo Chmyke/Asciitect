@@ -79,6 +79,7 @@ pub struct Panels {
     pub brush: crate::tool_options::BrushMenu,
     pub select_menu: tools::VariantMenu,
     pub reference: crate::reference_panel::ReferencePanel,
+    pub layer: crate::layer_panel::LayerPanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
     pub workshop: crate::workshop::Workshop,
@@ -272,6 +273,13 @@ pub fn show(
                 }
             });
             if panels.animation.active_tab {
+                // The section goes in first, at the foot of the column, so that the preview
+                // takes what it leaves and keeps its place when the section opens.
+                // text-ok: the id of a panel
+                egui::Panel::bottom("layer_panel")
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .show(ui, |ui| panels.layer.show(ui, editor));
                 panels.animation.show_preview(ui, editor);
                 return;
             }

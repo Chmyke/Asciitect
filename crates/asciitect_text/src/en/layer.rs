@@ -3,10 +3,29 @@
 use std::borrow::Cow;
 
 use crate::LayerText;
+use crate::keys::LayerProperty;
+
+fn property(p: LayerProperty) -> &'static str {
+    match p {
+        LayerProperty::Position => "Position",
+        LayerProperty::Anchor => "Anchor",
+        LayerProperty::Scale => "Scale",
+        LayerProperty::Rotation => "Rotation",
+    }
+}
 
 pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
     use LayerText as L;
     Cow::Borrowed(match t {
+        L::Current { name } => return Cow::Owned(name.clone()),
+        L::Animate(p) => return Cow::Owned(format!("Animate {}", property(*p))),
+        L::Freeze(p) => return Cow::Owned(format!("Stop animating {}", property(*p))),
+        L::Property(p) => property(*p),
+        L::Section => "Layer",
+        L::AxisX => "X",
+        L::AxisY => "Y",
+        L::PercentSuffix => " %",
+        L::DegreesSuffix => "°",
         L::ToolMoveLayer => "Move layer",
         L::GestureMove => "Move the layer",
         L::GestureMoveHow => "Drag with Move layer",

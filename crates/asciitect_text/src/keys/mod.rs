@@ -19,7 +19,7 @@ pub use dialogs::DialogText;
 pub use errors::{ErrorText, FormatKind, GifDefect, MirrorAxis};
 pub use file::FileText;
 pub use fonts::FontsText;
-pub use layer::LayerText;
+pub use layer::{LayerProperty, LayerText};
 pub use shortcuts::ShortcutText;
 pub use timeline::TimelineText;
 pub use tools::ToolText;

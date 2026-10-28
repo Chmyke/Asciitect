@@ -24,6 +24,7 @@ pub mod glyph_window;
 pub mod glyphs;
 pub mod icon;
 pub mod icons;
+pub mod layer_panel;
 pub mod layout;
 pub mod mirror_axis;
 pub mod picker;

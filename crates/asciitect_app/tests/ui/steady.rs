@@ -2382,3 +2382,65 @@ fn opening_choosing_and_closing_the_select_menu_moves_nothing() {
         }
     }
 }
+
+/// The window on the Animation tab, at `size`, with the Layer section closed.
+fn animation_tab_at(size: egui::Vec2) -> Window {
+    let mut window = window_at(size);
+    window.get_by_label("Animation").click();
+    window.run();
+    window
+}
+
+#[test]
+fn hovering_a_field_or_a_diamond_of_the_layer_panel_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = animation_tab_at(size);
+        window.get_by_label("Layer").click();
+        window.run();
+        assert_still(&hover_moves(&mut window));
+    }
+}
+
+#[test]
+fn opening_the_layer_section_leaves_the_preview_where_it_was() {
+    for size in both_sizes() {
+        let mut window = animation_tab_at(size);
+        let preview = window.get_by_label("Animation preview").rect().min;
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label("Layer").click();
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(window.get_by_label("Animation preview").rect().min, preview);
+    }
+}
+
+#[test]
+fn the_layer_section_reads_at_the_smallest_window() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    let mut window = animation_tab_at(size);
+    window.get_by_label("Layer").click();
+    window.run();
+    let screen = Rect::from_min_size(Pos2::ZERO, size);
+    let controls: Vec<Rect> = window
+        .query_all(By::new())
+        .filter(|node| {
+            matches!(
+                node.accesskit_node().role(),
+                Role::SpinButton | Role::Button
+            ) && node.accesskit_node().label().is_some_and(|label| {
+                label.starts_with("Animate ") || label.starts_with("Stop animating ")
+            }) || node.accesskit_node().role() == Role::SpinButton
+                && node.accesskit_node().label().is_some_and(|label| {
+                    ["Position", "Anchor", "Scale", "Rotation"].contains(&label.as_str())
+                })
+        })
+        .map(|node| node.rect())
+        .collect();
+    // Four diamonds, six fields.
+    assert_eq!(controls.len(), 10, "{controls:?}");
+    for rect in controls {
+        assert!(screen.contains_rect(rect), "{rect:?} leaves the window");
+        assert!(rect.width() > 10.0 && rect.height() > 10.0, "{rect:?}");
+    }
+}

@@ -12,7 +12,7 @@ mod keys;
 
 pub use keys::{
     BarText, CommonText, DialogText, ErrorText, FileText, FontsText, FormatKind, GifDefect,
-    LayerText, MirrorAxis, ShortcutText, TimelineText, ToolText, WorkshopText,
+    LayerProperty, LayerText, MirrorAxis, ShortcutText, TimelineText, ToolText, WorkshopText,
 };
 
 #[cfg(test)]
