@@ -2,7 +2,7 @@
 use std::ops::RangeInclusive;
 
 use super::{Gesture, Session};
-use crate::{Dirty, DocError, Frame, Grid, Layer, Op, TimelineEdit};
+use crate::{Dirty, DocError, Frame, FrameCel, Grid, Layer, Op, Run, TimelineEdit};
 
 impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
@@ -30,15 +30,14 @@ impl Session {
         self.finish_cel_edit();
         let index = self.frame + 1;
         let value = self.doc.frames()[self.frame];
-        let cels = (0..self.doc.layers().len())
-            .map(|l| {
-                if duplicate {
-                    self.doc.cel(l, self.frame).unwrap().clone()
-                } else {
-                    Grid::new(self.doc.cols(), self.doc.rows())
-                }
-            })
-            .collect();
+        let from = self.frame;
+        let cels = self.frame_cels(index, |doc, l| {
+            if duplicate {
+                doc.cel(l, from).unwrap().clone()
+            } else {
+                Grid::new(doc.cols(), doc.rows())
+            }
+        });
         self.insert_frame_at(index, value, cels);
         self.frame = index;
         Ok(())
@@ -61,10 +60,9 @@ impl Session {
         self.one_step(|session| {
             for (i, from) in (start..=end).enumerate() {
                 let value = session.doc.frames()[from];
-                let cels = (0..session.doc.layers().len())
-                    .map(|l| session.doc.cel(l, from).unwrap().clone())
-                    .collect();
-                session.insert_frame_at(end + 1 + i, value, cels);
+                let index = end + 1 + i;
+                let cels = session.frame_cels(index, |doc, l| doc.cel(l, from).unwrap().clone());
+                session.insert_frame_at(index, value, cels);
             }
         });
         self.frame = end + 1;
@@ -199,13 +197,17 @@ impl Session {
             visible: true,
             locked: false,
         };
-        let cels = (0..self.doc.frames().len())
-            .map(|_| Grid::new(self.doc.cols(), self.doc.rows()))
+        // An empty frame is a block of one frame: drawing in one frame leaves the others alone.
+        let runs = (0..self.doc.frames().len())
+            .map(|_| Run {
+                len: 1,
+                grid: Grid::new(self.doc.cols(), self.doc.rows()),
+            })
             .collect();
         self.commit(Op::Timeline(TimelineEdit::Layer {
             index,
             value: Some(value),
-            cels,
+            runs,
         }));
         self.layer = index;
         Ok(())
@@ -236,7 +238,7 @@ impl Session {
         self.commit(Op::Timeline(TimelineEdit::Layer {
             index: self.layer,
             value: None,
-            cels: vec![],
+            runs: vec![],
         }));
         self.clamp_active_cel();
     }
@@ -292,8 +294,32 @@ impl Session {
         (start <= end && end < self.doc.frames().len()).then_some((start, end))
     }
 
+    /// What each layer shows in a frame inserted at `index`, bottom first: the drawing `make`
+    /// gives, of its own, except on a layer whose block holds the frames on both sides, which
+    /// grows by that frame rather than being cut in two.
+    fn frame_cels(
+        &self,
+        index: usize,
+        make: impl Fn(&crate::Document, usize) -> Grid,
+    ) -> Vec<FrameCel> {
+        (0..self.doc.layers().len())
+            .map(|l| {
+                let inside = index > 0
+                    && self
+                        .doc
+                        .block(l, index - 1)
+                        .is_some_and(|block| block.end() >= index);
+                if inside {
+                    FrameCel::JoinBefore
+                } else {
+                    FrameCel::Own(make(&self.doc, l))
+                }
+            })
+            .collect()
+    }
+
     /// Inserts `value` with its `cels`, one per layer, at `index`; the tags after it shift.
-    fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<Grid>) {
+    fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<FrameCel>) {
         let mut tags = self.doc.tags.clone();
         for tag in &mut tags {
             if tag.from >= index {
@@ -365,6 +391,11 @@ impl Session {
                 out
             })
             .collect();
-        self.commit(Op::Timeline(TimelineEdit::MoveFrame { from, to, tags }));
+        self.commit(Op::Timeline(TimelineEdit::MoveFrame {
+            from,
+            to,
+            tags,
+            rows: None,
+        }));
     }
 }

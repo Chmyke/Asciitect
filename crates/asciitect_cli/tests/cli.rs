@@ -671,7 +671,10 @@ fn convert_reference_fills_every_frame_of_an_animation() {
         let frame = asciitect_core::Op::Timeline(asciitect_core::TimelineEdit::Frame {
             index,
             value: Some(asciitect_core::Frame { duration_ms: 80 }),
-            cels: vec![asciitect_core::Grid::new(doc.cols(), doc.rows())],
+            cels: vec![asciitect_core::FrameCel::Own(asciitect_core::Grid::new(
+                doc.cols(),
+                doc.rows(),
+            ))],
             tags: Vec::new(),
         });
         asciitect_core::apply(&mut doc, &frame).unwrap();

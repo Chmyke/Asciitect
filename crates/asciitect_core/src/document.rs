@@ -3,7 +3,7 @@ use std::fmt;
 mod cels;
 mod timeline;
 pub use cels::Span;
-pub use timeline::TimelineEdit;
+pub use timeline::{FrameCel, LayerRuns, Run, TimelineEdit};
 
 use cels::CelStore;
 
@@ -115,7 +115,9 @@ impl NewLayer {
             ops.push(Op::Timeline(TimelineEdit::Frame {
                 index: doc.frames.len() + offset,
                 value: Some(Frame { duration_ms }),
-                cels: (0..doc.layers.len()).map(|_| empty()).collect(),
+                cels: (0..doc.layers.len())
+                    .map(|_| FrameCel::Own(empty()))
+                    .collect(),
                 tags: doc.tags.clone(),
             }));
         }
@@ -126,7 +128,11 @@ impl NewLayer {
                 visible: true,
                 locked: false,
             }),
-            cels: self.cels,
+            runs: self
+                .cels
+                .into_iter()
+                .map(|grid| Run { len: 1, grid })
+                .collect(),
         }));
         ops
     }

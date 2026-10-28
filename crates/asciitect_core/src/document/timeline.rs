@@ -1,6 +1,34 @@
-//! Owned structural inverses: removing one frame retains only that frame's cels.
+//! ROLE: the edits of the frames and layers, and their exact inverses.
+//! WHY: a drawing may serve a block of frames, so an inverse keeps blocks, not cases: removing a
+//! frame retains only what that frame alone held, and undoing gives back the same sharing.
 use super::{Document, Frame, Layer, Tag};
 use crate::{Applied, Dirty, Grid, Op, OpError};
+
+/// A block: `len` consecutive frames of one layer showing `grid`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// How many frames the block covers; at least 1.
+    pub len: usize,
+    pub grid: Grid,
+}
+
+/// The blocks of one layer from frame `start` on, in frame order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayerRuns {
+    pub start: usize,
+    pub runs: Vec<Run>,
+}
+
+/// What one layer shows in a frame being inserted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrameCel {
+    /// A drawing of its own. Refused strictly inside a block, which it would cut in two.
+    Own(Grid),
+    /// The drawing of the frame before: that block grows by one frame.
+    JoinBefore,
+    /// The drawing of the frame after: that block grows by one frame, from its start.
+    JoinAfter,
+}
 
 /// A change to the frames or layers, applied through `Op::Timeline`; applying one yields its
 /// inverse.
@@ -13,8 +41,10 @@ pub enum TimelineEdit {
         index: usize,
         /// The frame to insert, or `None` to remove one.
         value: Option<Frame>,
-        /// For an insertion, one grid per layer, bottom first; empty for a removal.
-        cels: Vec<Grid>,
+        /// For an insertion, what each layer shows there, bottom first; empty for a removal. A
+        /// removal's inverse gives `Own` for a block of that frame alone, `JoinAfter` for the
+        /// first frame of a longer block, `JoinBefore` otherwise.
+        cels: Vec<FrameCel>,
         /// The document's tags once the edit is done.
         tags: Vec<Tag>,
     },
@@ -25,15 +55,20 @@ pub enum TimelineEdit {
         index: usize,
         /// The layer to insert, or `None` to remove one.
         value: Option<Layer>,
-        /// For an insertion, the layer's grid in each frame, in frame order; empty for a removal.
-        cels: Vec<Grid>,
+        /// For an insertion, the layer's blocks in frame order, covering every frame; empty for
+        /// a removal.
+        runs: Vec<Run>,
     },
-    /// Moves the frame at `from` to index `to`, shifting the frames between.
+    /// Moves the frame at `from` to index `to`, shifting the frames between. A block the move
+    /// leaves in pieces is cut: each piece after the first shows a copy of its drawing.
     MoveFrame {
         from: usize,
         to: usize,
         /// The document's tags once the move is done.
         tags: Vec<Tag>,
+        /// `None` to move. An inverse holds `Some`: for each layer, bottom first, the blocks that
+        /// met `min(from, to)..=max(from, to)` before the move, put back as they were.
+        rows: Option<Vec<LayerRuns>>,
     },
     /// Moves the layer at `from` to index `to` in every frame, shifting the layers between.
     MoveLayer {
@@ -48,6 +83,13 @@ pub enum TimelineEdit {
     LayerProperties {
         index: usize,
         value: Layer,
+    },
+    /// Replaces the blocks of `layer` over `start..start + the sum of the lens`. Both ends must
+    /// fall on edges of blocks.
+    Runs {
+        layer: usize,
+        start: usize,
+        runs: Vec<Run>,
     },
 }
 
@@ -81,14 +123,30 @@ impl TimelineEdit {
             Self::Frame { .. }
             | Self::MoveFrame { .. }
             | Self::Duration { .. }
-            | Self::LayerProperties { .. } => Some(layer),
+            | Self::LayerProperties { .. }
+            | Self::Runs { .. } => Some(layer),
         }
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
-        let grids = match self {
-            Self::Frame { cels, .. } | Self::Layer { cels, .. } => cels.as_slice(),
-            _ => &[],
+        let grids: Vec<&Grid> = match self {
+            Self::Frame { cels, .. } => cels
+                .iter()
+                .filter_map(|cel| match cel {
+                    FrameCel::Own(grid) => Some(grid),
+                    FrameCel::JoinBefore | FrameCel::JoinAfter => None,
+                })
+                .collect(),
+            Self::Layer { runs, .. } | Self::Runs { runs, .. } => {
+                runs.iter().map(|run| &run.grid).collect()
+            }
+            Self::MoveFrame {
+                rows: Some(rows), ..
+            } => rows
+                .iter()
+                .flat_map(|row| row.runs.iter().map(|run| &run.grid))
+                .collect(),
+            _ => Vec::new(),
         };
         let tags = match self {
             Self::Frame { tags, .. } | Self::MoveFrame { tags, .. } => tags.as_slice(),
@@ -100,7 +158,23 @@ impl TimelineEdit {
             }
             _ => 0,
         };
-        std::mem::size_of_val(grids)
+        let holders = match self {
+            Self::Frame { cels, .. } => std::mem::size_of_val(cels.as_slice()),
+            Self::Layer { runs, .. } | Self::Runs { runs, .. } => {
+                std::mem::size_of_val(runs.as_slice())
+            }
+            Self::MoveFrame {
+                rows: Some(rows), ..
+            } => {
+                std::mem::size_of_val(rows.as_slice())
+                    + rows
+                        .iter()
+                        .map(|row| std::mem::size_of_val(row.runs.as_slice()))
+                        .sum::<usize>()
+            }
+            _ => 0,
+        };
+        holders
             + grids
                 .iter()
                 .map(|g| std::mem::size_of_val(g.cells()))
@@ -137,10 +211,19 @@ impl TimelineEdit {
                     if index > doc.frames.len() {
                         return Err(OpError::NoSuchCel);
                     }
-                    check_grids(doc, &cels, n)?;
-                    edit_dense(doc, n, |grids| {
-                        grids.splice(index * n..index * n, cels);
-                    })?;
+                    if cels.len() != n {
+                        return Err(OpError::BadCanvas);
+                    }
+                    check_grids(
+                        doc,
+                        cels.iter().filter_map(|cel| match cel {
+                            FrameCel::Own(grid) => Some(grid),
+                            FrameCel::JoinBefore | FrameCel::JoinAfter => None,
+                        }),
+                    )?;
+                    if !doc.cels.insert_frame(index, cels) {
+                        return Err(OpError::NoSuchCel);
+                    }
                     doc.frames.insert(index, frame);
                     Self::Frame {
                         index,
@@ -152,9 +235,7 @@ impl TimelineEdit {
                     if index >= doc.frames.len() || !cels.is_empty() {
                         return Err(OpError::NoSuchCel);
                     }
-                    let cels = edit_dense(doc, n, |grids| {
-                        grids.drain(index * n..(index + 1) * n).collect()
-                    })?;
+                    let cels = doc.cels.remove_frame(index).ok_or(OpError::NoSuchCel)?;
                     let frame = doc.frames.remove(index);
                     Self::Frame {
                         index,
@@ -164,66 +245,77 @@ impl TimelineEdit {
                     }
                 }
             }
-            Self::Layer {
-                index,
-                value,
-                mut cels,
-            } => {
+            Self::Layer { index, value, runs } => {
                 let n = doc.layers.len();
                 if let Some(layer) = value {
                     if index > n {
                         return Err(OpError::NoSuchCel);
                     }
-                    check_grids(doc, &cels, doc.frames.len())?;
-                    let frames = doc.frames.len();
-                    edit_dense(doc, n + 1, |grids| {
-                        for f in (0..frames).rev() {
-                            grids.insert(f * n + index, cels.pop().unwrap());
-                        }
-                    })?;
+                    let covered = runs.iter().map(|run| run.len).try_fold(0usize, |sum, len| {
+                        (len > 0).then(|| sum.checked_add(len)).flatten()
+                    });
+                    if covered != Some(doc.frames.len()) {
+                        return Err(OpError::BadCanvas);
+                    }
+                    check_grids(doc, runs.iter().map(|run| &run.grid))?;
+                    if !doc.cels.insert_layer(index, runs) {
+                        return Err(OpError::NoSuchCel);
+                    }
                     doc.layers.insert(index, layer);
                     Self::Layer {
                         index,
                         value: None,
-                        cels: vec![],
+                        runs: vec![],
                     }
                 } else {
-                    if index >= n || n == 1 || !cels.is_empty() {
+                    if index >= n || n == 1 || !runs.is_empty() {
                         return Err(OpError::NoSuchCel);
                     }
-                    let frames = doc.frames.len();
-                    edit_dense(doc, n - 1, |grids| {
-                        for f in (0..frames).rev() {
-                            cels.push(grids.remove(f * n + index));
-                        }
-                    })?;
-                    cels.reverse();
+                    let runs = doc.cels.remove_layer(index).ok_or(OpError::NoSuchCel)?;
                     Self::Layer {
                         index,
                         value: Some(doc.layers.remove(index)),
-                        cels,
+                        runs,
                     }
                 }
             }
-            Self::MoveFrame { from, to, tags } => {
+            Self::MoveFrame {
+                from,
+                to,
+                tags,
+                rows,
+            } => {
                 if from >= doc.frames.len() || to >= doc.frames.len() {
                     return Err(OpError::NoSuchCel);
                 }
                 check_tags(&tags, doc.frames.len())?;
-                changed = from != to || tags != doc.tags;
-                let n = doc.layers.len();
-                edit_dense(doc, n, |grids| {
-                    if from < to {
-                        grids[from * n..(to + 1) * n].rotate_left(n);
-                    } else if from > to {
-                        grids[to * n..(from + 1) * n].rotate_right(n);
+                let (low, high) = (from.min(to), from.max(to));
+                if let Some(rows) = &rows {
+                    check_grids(
+                        doc,
+                        rows.iter()
+                            .flat_map(|row| row.runs.iter().map(|run| &run.grid)),
+                    )?;
+                }
+                // The blocks the move may cut, as they are: what its inverse puts back.
+                let before = doc.cels.rows(low, high);
+                match rows {
+                    None => {
+                        changed = from != to || tags != doc.tags;
+                        doc.cels.move_frame(from, to);
                     }
-                })?;
+                    Some(rows) => {
+                        if !doc.cels.put_back(low, high, rows) {
+                            return Err(OpError::NoSuchCel);
+                        }
+                    }
+                }
                 move_item(&mut doc.frames, from, to);
                 Self::MoveFrame {
                     from: to,
                     to: from,
                     tags: std::mem::replace(&mut doc.tags, tags),
+                    rows: Some(before),
                 }
             }
             Self::MoveLayer { from, to } => {
@@ -232,11 +324,7 @@ impl TimelineEdit {
                     return Err(OpError::NoSuchCel);
                 }
                 changed = from != to;
-                edit_dense(doc, n, |grids| {
-                    for cels in grids.chunks_mut(n) {
-                        move_item(cels, from, to);
-                    }
-                })?;
+                doc.cels.move_layer(from, to);
                 move_item(&mut doc.layers, from, to);
                 Self::MoveLayer { from: to, to: from }
             }
@@ -261,6 +349,17 @@ impl TimelineEdit {
                     value: std::mem::replace(layer, value),
                 }
             }
+            Self::Runs { layer, start, runs } => {
+                if layer >= doc.layers.len() {
+                    return Err(OpError::NoSuchCel);
+                }
+                check_grids(doc, runs.iter().map(|run| &run.grid))?;
+                let runs = doc
+                    .cels
+                    .replace_runs(layer, start, runs)
+                    .ok_or(OpError::NoSuchCel)?;
+                Self::Runs { layer, start, runs }
+            }
         };
         Ok(Applied {
             inverse: Op::Timeline(inverse),
@@ -270,18 +369,7 @@ impl TimelineEdit {
     }
 }
 
-/// Runs `edit` on the document's drawings laid out one per case, `grids[frame * layers + layer]`,
-/// and keeps the result for `layers` layers. Refused while a drawing serves several frames: these
-/// edits do not know blocks yet.
-fn edit_dense<R>(
-    doc: &mut Document,
-    layers: usize,
-    edit: impl FnOnce(&mut Vec<Grid>) -> R,
-) -> Result<R, OpError> {
-    doc.cels.edit_dense(layers, edit).ok_or(OpError::NoSuchCel)
-}
-
-fn move_item<T>(items: &mut [T], from: usize, to: usize) {
+pub(super) fn move_item<T>(items: &mut [T], from: usize, to: usize) {
     if from < to {
         items[from..=to].rotate_left(1);
     } else if from > to {
@@ -294,15 +382,19 @@ fn check_tags(tags: &[Tag], count: usize) -> Result<(), OpError> {
     }
     Ok(())
 }
-fn check_grids(doc: &Document, cels: &[Grid], count: usize) -> Result<(), OpError> {
-    if cels.len() != count
-        || cels
-            .iter()
-            .any(|g| g.cols() != doc.cols || g.rows() != doc.rows)
+/// Whether each grid has the canvas size and only glyphs and colors the document has.
+fn check_grids<'a>(
+    doc: &Document,
+    grids: impl IntoIterator<Item = &'a Grid>,
+) -> Result<(), OpError> {
+    let grids: Vec<&Grid> = grids.into_iter().collect();
+    if grids
+        .iter()
+        .any(|g| g.cols() != doc.cols || g.rows() != doc.rows)
     {
         return Err(OpError::BadCanvas);
     }
-    for g in cels {
+    for g in grids {
         for &c in g.cells() {
             crate::op::check_cell(doc, c)?;
         }

@@ -6,6 +6,7 @@
 //! only adds that a slot may point to a drawing another frame already uses.
 
 use super::DocError;
+use super::timeline::{FrameCel, LayerRuns, Run, move_item};
 use crate::Grid;
 
 /// A run of consecutive frames, both ends included in `start..=end()`.
@@ -176,30 +177,334 @@ impl CelStore {
         self.layers = old + 1;
     }
 
-    /// Runs `edit` on the drawings laid out one per case, `grids[frame * layers + layer]`, and
-    /// keeps the result as a store of `layers` layers, one drawing per case again. `None`
-    /// without calling it when a block holds several frames: those edits know nothing of blocks.
-    pub(crate) fn edit_dense<R>(
-        &mut self,
-        layers: usize,
-        edit: impl FnOnce(&mut Vec<Grid>) -> R,
-    ) -> Option<R> {
-        if !self.is_dense() {
-            return None;
+    /// The slot of a case the caller knows is in the table.
+    fn at(&self, layer: usize, frame: usize) -> u32 {
+        self.slots[frame * self.layers + layer]
+    }
+
+    /// Adds a drawing to the pool, used by no slot yet, and returns its index.
+    fn push(&mut self, grid: Grid) -> u32 {
+        self.grids.push(grid);
+        u32::try_from(self.grids.len() - 1).unwrap_or(u32::MAX)
+    }
+
+    /// Whether frames `index - 1` and `index` of the layer are one block: a frame inserted at
+    /// `index` falls inside it.
+    fn joined(&self, layer: usize, index: usize) -> bool {
+        index > 0
+            && self.slot(layer, index).is_some()
+            && self.slot(layer, index - 1) == self.slot(layer, index)
+    }
+
+    /// The blocks of the layer over `start..=end`, as (length, slot); the first and last may be
+    /// pieces of longer blocks. The caller knows the frames are in the table.
+    fn spans(&self, layer: usize, start: usize, end: usize) -> Vec<(usize, u32)> {
+        let mut spans: Vec<(usize, u32)> = Vec::new();
+        for frame in start..=end {
+            let slot = self.at(layer, frame);
+            match spans.last_mut() {
+                Some((len, last)) if *last == slot => *len += 1,
+                _ => spans.push((1, slot)),
+            }
         }
+        spans
+    }
+
+    /// Renumbers the drawings in the order the table first meets them, frame by frame and bottom
+    /// layer first, and returns the pool as it was, holding only the drawings no slot uses now.
+    ///
+    /// WHY: one order for a given sharing makes an edit followed by its inverse give back the
+    /// same store, numbers included; a store of one drawing per case keeps `slots[i] == i`.
+    fn renumber(&mut self) -> Vec<Option<Grid>> {
         let mut pool: Vec<Option<Grid>> = std::mem::take(&mut self.grids)
             .into_iter()
             .map(Some)
             .collect();
-        let mut grids: Vec<Grid> = self
-            .slots
-            .iter()
-            .filter_map(|&slot| pool.get_mut(slot as usize)?.take())
-            .collect();
-        let result = edit(&mut grids);
-        *self = Self::dense(layers, grids);
-        Some(result)
+        let mut renamed: Vec<Option<u32>> = vec![None; pool.len()];
+        let mut grids = Vec::with_capacity(pool.len());
+        for slot in &mut self.slots {
+            let old = *slot as usize;
+            *slot = match renamed[old] {
+                Some(new) => new,
+                None => {
+                    let new = u32::try_from(grids.len()).unwrap_or(u32::MAX);
+                    grids.extend(pool[old].take());
+                    renamed[old] = Some(new);
+                    new
+                }
+            };
+        }
+        self.grids = grids;
+        pool
     }
+
+    /// Gives a copy of its drawing to every piece of a block after the first: a drawing met
+    /// again on its layer after another one.
+    fn split_broken(&mut self) {
+        let frames = self.frames();
+        let mut seen = vec![false; self.grids.len()];
+        for layer in 0..self.layers {
+            let mut previous = None;
+            let mut current = 0;
+            for frame in 0..frames {
+                let at = frame * self.layers + layer;
+                let slot = self.slots[at];
+                if previous != Some(slot) {
+                    previous = Some(slot);
+                    current = if std::mem::replace(&mut seen[slot as usize], true) {
+                        let copy = self.grids[slot as usize].clone();
+                        self.push(copy)
+                    } else {
+                        slot
+                    };
+                }
+                self.slots[at] = current;
+            }
+        }
+    }
+
+    /// Writes the blocks into the layer from `start` on, each with a drawing of its own. The
+    /// caller knows they fit, and renumbers afterwards.
+    fn write_column(&mut self, layer: usize, start: usize, runs: Vec<Run>) {
+        let mut frame = start;
+        for run in runs {
+            let slot = self.push(run.grid);
+            for _ in 0..run.len {
+                self.slots[frame * self.layers + layer] = slot;
+                frame += 1;
+            }
+        }
+    }
+
+    /// The last frame `runs` cover from `start`, if each is at least a frame long and the last
+    /// is in the table.
+    fn end_of(&self, start: usize, runs: &[Run]) -> Option<usize> {
+        let mut len = 0usize;
+        for run in runs {
+            if run.len == 0 {
+                return None;
+            }
+            len = len.checked_add(run.len)?;
+        }
+        let end = start.checked_add(len)?.checked_sub(1)?;
+        (end < self.frames()).then_some(end)
+    }
+
+    /// Inserts a frame at `index`, each layer showing what `cels` says, bottom first. `false`,
+    /// changing nothing, when they do not fit there: not one per layer, a join with no frame on
+    /// that side, or a drawing of its own inside a block.
+    pub(crate) fn insert_frame(&mut self, index: usize, cels: Vec<FrameCel>) -> bool {
+        let frames = self.frames();
+        let fits = index <= frames
+            && cels.len() == self.layers
+            && cels.iter().enumerate().all(|(layer, cel)| match cel {
+                FrameCel::Own(_) => !self.joined(layer, index),
+                FrameCel::JoinBefore => index > 0,
+                FrameCel::JoinAfter => index < frames,
+            });
+        if !fits {
+            return false;
+        }
+        let mut row = Vec::with_capacity(self.layers);
+        for (layer, cel) in cels.into_iter().enumerate() {
+            row.push(match cel {
+                FrameCel::Own(grid) => self.push(grid),
+                FrameCel::JoinBefore => self.at(layer, index - 1),
+                FrameCel::JoinAfter => self.at(layer, index),
+            });
+        }
+        let at = index * self.layers;
+        self.slots.splice(at..at, row);
+        self.renumber();
+        true
+    }
+
+    /// Removes the frame at `index` and returns what each layer showed there, bottom first:
+    /// the drawing of a block of that frame alone, else the side of the block it belonged to.
+    /// `None` outside the table.
+    pub(crate) fn remove_frame(&mut self, index: usize) -> Option<Vec<FrameCel>> {
+        let kinds: Vec<Option<FrameCel>> = (0..self.layers)
+            .map(|layer| {
+                let block = self.block(layer, index)?;
+                Some(if block.len == 1 {
+                    None
+                } else if block.start == index {
+                    Some(FrameCel::JoinAfter)
+                } else {
+                    Some(FrameCel::JoinBefore)
+                })
+            })
+            .collect::<Option<_>>()?;
+        let at = index * self.layers;
+        let row: Vec<u32> = self.slots.drain(at..at + self.layers).collect();
+        let mut pool = self.renumber();
+        kinds
+            .into_iter()
+            .zip(row)
+            .map(|(kind, slot)| kind.or_else(|| pool[slot as usize].take().map(FrameCel::Own)))
+            .collect()
+    }
+
+    /// Inserts a layer at `index` made of `runs`, in frame order. `false`, changing nothing,
+    /// when the index is past the top or the runs do not cover every frame.
+    pub(crate) fn insert_layer(&mut self, index: usize, runs: Vec<Run>) -> bool {
+        let frames = self.frames();
+        if index > self.layers || frames == 0 || self.end_of(0, &runs) != Some(frames - 1) {
+            return false;
+        }
+        let mut column = Vec::with_capacity(frames);
+        for run in runs {
+            let slot = self.push(run.grid);
+            column.extend(std::iter::repeat_n(slot, run.len));
+        }
+        let old = self.layers;
+        let mut slots = Vec::with_capacity(self.slots.len() + frames);
+        for (frame, slot) in column.into_iter().enumerate() {
+            let row = &self.slots[frame * old..(frame + 1) * old];
+            slots.extend_from_slice(&row[..index]);
+            slots.push(slot);
+            slots.extend_from_slice(&row[index..]);
+        }
+        self.slots = slots;
+        self.layers = old + 1;
+        self.renumber();
+        true
+    }
+
+    /// Removes the layer at `index` and returns its blocks in frame order; `None` outside the
+    /// table or for the only layer.
+    pub(crate) fn remove_layer(&mut self, index: usize) -> Option<Vec<Run>> {
+        let frames = self.frames();
+        if index >= self.layers || self.layers == 1 || frames == 0 {
+            return None;
+        }
+        let spans = self.spans(index, 0, frames - 1);
+        let old = self.layers;
+        self.slots = self
+            .slots
+            .chunks(old)
+            .flat_map(|row| row[..index].iter().chain(&row[index + 1..]))
+            .copied()
+            .collect();
+        self.layers = old - 1;
+        let mut pool = self.renumber();
+        take_runs(&mut pool, spans)
+    }
+
+    /// Moves the frame at `from` to `to`, shifting the frames between, and cuts each block the
+    /// move leaves in pieces (see `split_broken`). The caller knows both are in the table.
+    pub(crate) fn move_frame(&mut self, from: usize, to: usize) {
+        let n = self.layers;
+        if from < to {
+            self.slots[from * n..(to + 1) * n].rotate_left(n);
+        } else if from > to {
+            self.slots[to * n..(from + 1) * n].rotate_right(n);
+        }
+        self.split_broken();
+        self.renumber();
+    }
+
+    /// Moves the layer at `from` to `to` in every frame, with its blocks. The caller knows both
+    /// are in the table.
+    pub(crate) fn move_layer(&mut self, from: usize, to: usize) {
+        let n = self.layers;
+        for row in self.slots.chunks_mut(n) {
+            move_item(row, from, to);
+        }
+        self.renumber();
+    }
+
+    /// The start of the first and the end of the last block that `start..=end` meets on the
+    /// layer: the range widened to edges of blocks.
+    pub(crate) fn aligned(&self, layer: usize, start: usize, end: usize) -> (usize, usize) {
+        (
+            self.block(layer, start).map_or(start, |block| block.start),
+            self.block(layer, end).map_or(end, Span::end),
+        )
+    }
+
+    /// Copies of the blocks of the layer over `start..=end`, in frame order; `None` when either
+    /// end cuts a block or is outside the table.
+    pub(crate) fn runs(&self, layer: usize, start: usize, end: usize) -> Option<Vec<Run>> {
+        if start > end || end >= self.frames() || layer >= self.layers {
+            return None;
+        }
+        if self.aligned(layer, start, end) != (start, end) {
+            return None;
+        }
+        let copies = self
+            .spans(layer, start, end)
+            .into_iter()
+            .map(|(len, slot)| Run {
+                len,
+                grid: self.grids[slot as usize].clone(),
+            });
+        Some(copies.collect())
+    }
+
+    /// For each layer, bottom first, copies of the blocks that `start..=end` meets, from the
+    /// first one's start. The caller knows the frames are in the table.
+    pub(crate) fn rows(&self, start: usize, end: usize) -> Vec<LayerRuns> {
+        (0..self.layers)
+            .map(|layer| {
+                let (start, end) = self.aligned(layer, start, end);
+                LayerRuns {
+                    start,
+                    runs: self.runs(layer, start, end).unwrap_or_default(),
+                }
+            })
+            .collect()
+    }
+
+    /// Writes `rows` back, one per layer, each over frames that hold `start..=end`: what `rows`
+    /// read. `false`, changing nothing, when they do not fit so.
+    pub(crate) fn put_back(&mut self, start: usize, end: usize, rows: Vec<LayerRuns>) -> bool {
+        let fits = rows.len() == self.layers
+            && rows.iter().all(|row| {
+                row.start <= start && self.end_of(row.start, &row.runs).is_some_and(|e| e >= end)
+            });
+        if !fits {
+            return false;
+        }
+        for (layer, row) in rows.into_iter().enumerate() {
+            self.write_column(layer, row.start, row.runs);
+        }
+        self.renumber();
+        true
+    }
+
+    /// Replaces the blocks of the layer from `start` on with `runs` and returns the ones they
+    /// replace; `None`, changing nothing, when either end of the range cuts a block or the range
+    /// leaves the table.
+    pub(crate) fn replace_runs(
+        &mut self,
+        layer: usize,
+        start: usize,
+        runs: Vec<Run>,
+    ) -> Option<Vec<Run>> {
+        if layer >= self.layers || runs.is_empty() {
+            return None;
+        }
+        let end = self.end_of(start, &runs)?;
+        if self.aligned(layer, start, end) != (start, end) {
+            return None;
+        }
+        let spans = self.spans(layer, start, end);
+        self.write_column(layer, start, runs);
+        let mut pool = self.renumber();
+        take_runs(&mut pool, spans)
+    }
+}
+
+/// The blocks `spans` name, their drawings taken from what `renumber` left unused.
+fn take_runs(pool: &mut [Option<Grid>], spans: Vec<(usize, u32)>) -> Option<Vec<Run>> {
+    spans
+        .into_iter()
+        .map(|(len, slot)| {
+            let grid = pool.get_mut(slot as usize)?.take()?;
+            Some(Run { len, grid })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -249,12 +554,22 @@ mod tests {
     }
 
     #[test]
-    fn edit_dense_refuses_blocks_and_reorders_by_slot() {
-        let mut blocks = CelStore::linked(1, vec![Grid::new(1, 1)], vec![0, 0]);
-        assert_eq!(blocks.edit_dense(1, |_| ()), None);
+    fn runs_stop_at_edges_of_blocks_and_aligned_widens_to_them() {
+        // one layer: A B B B C
+        let s = CelStore::linked(1, vec![Grid::new(1, 1); 3], vec![0, 1, 1, 1, 2]);
+        assert_eq!(s.aligned(0, 2, 2), (1, 3));
+        assert_eq!(s.aligned(0, 0, 4), (0, 4));
+        assert_eq!(s.runs(0, 2, 3), None);
+        assert_eq!(s.runs(0, 1, 5), None);
+        let lens: Vec<usize> = s.runs(0, 0, 3).unwrap().iter().map(|r| r.len).collect();
+        assert_eq!(lens, vec![1, 3]);
+    }
+
+    #[test]
+    fn edits_renumber_the_drawings_in_the_order_the_table_meets_them() {
         let mut swapped = CelStore::linked(1, vec![Grid::new(1, 1), Grid::new(2, 1)], vec![1, 0]);
-        let widths = swapped.edit_dense(1, |g| g.iter().map(Grid::cols).collect::<Vec<_>>());
-        assert_eq!(widths, Some(vec![2, 1]));
+        swapped.move_layer(0, 0);
         assert_eq!(swapped.slots(), &[0, 1]);
+        assert_eq!(swapped.grids()[0].cols(), 2);
     }
 }

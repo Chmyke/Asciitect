@@ -987,7 +987,7 @@ mod tests {
     #[test]
     fn timeline_edits_retain_their_grids_tag_names_and_layer_names() {
         use crate::{Frame, Layer, Tag, TimelineEdit};
-        let grids = vec![Grid::new(10, 10), Grid::new(10, 10)];
+        let grids = [Grid::new(10, 10), Grid::new(10, 10)];
         let cells = 2 * 100 * std::mem::size_of::<Cell>();
         let tags = vec![Tag {
             name: "t".repeat(500),
@@ -1003,20 +1003,47 @@ mod tests {
         let frame = bytes(TimelineEdit::Frame {
             index: 0,
             value: Some(Frame { duration_ms: 100 }),
-            cels: grids.clone(),
+            cels: grids.iter().cloned().map(crate::FrameCel::Own).collect(),
             tags: tags.clone(),
         });
         assert!(frame >= cells + 500, "{frame}");
         let inserted = bytes(TimelineEdit::Layer {
             index: 0,
             value: Some(layer.clone()),
-            cels: grids,
+            runs: grids
+                .iter()
+                .cloned()
+                .map(|grid| crate::Run { len: 1, grid })
+                .collect(),
         });
         assert!(inserted >= cells + 700, "{inserted}");
+        let replaced = bytes(TimelineEdit::Runs {
+            layer: 0,
+            start: 0,
+            runs: vec![crate::Run {
+                len: 2,
+                grid: grids[0].clone(),
+            }],
+        });
+        assert!(replaced >= cells / 2, "{replaced}");
+        let put_back = bytes(TimelineEdit::MoveFrame {
+            from: 0,
+            to: 1,
+            tags: vec![],
+            rows: Some(vec![crate::LayerRuns {
+                start: 0,
+                runs: vec![crate::Run {
+                    len: 2,
+                    grid: grids[1].clone(),
+                }],
+            }]),
+        });
+        assert!(put_back >= cells / 2, "{put_back}");
         let moved = bytes(TimelineEdit::MoveFrame {
             from: 0,
             to: 1,
             tags,
+            rows: None,
         });
         assert!(moved >= 500, "{moved}");
         let renamed = bytes(TimelineEdit::LayerProperties {

@@ -116,6 +116,10 @@ impl Group {
             Op::Timeline(crate::TimelineEdit::Duration { index, .. }) => {
                 Some(Spot::Duration { frame: *index })
             }
+            Op::Timeline(crate::TimelineEdit::Runs { layer, start, .. }) => Some(Spot::Cel {
+                layer: *layer,
+                frame: *start,
+            }),
             _ => None,
         })
     }

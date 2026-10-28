@@ -1,6 +1,6 @@
 use asciitect_core::{
-    Cell, ColorId, Document, Font, Frame, GlyphId, Grid, Ink, Layer, Op, OpError, Session, Tag,
-    TimelineEdit, apply,
+    Cell, ColorId, Document, Font, Frame, FrameCel, GlyphId, Grid, Ink, Layer, Op, OpError, Run,
+    Session, Tag, TimelineEdit, apply,
 };
 
 fn session() -> Session {
@@ -224,7 +224,7 @@ fn insert_frame(index: usize, cels: Vec<Grid>, tags: Vec<Tag>) -> TimelineEdit {
     TimelineEdit::Frame {
         index,
         value: Some(Frame { duration_ms: 40 }),
-        cels,
+        cels: cels.into_iter().map(FrameCel::Own).collect(),
         tags,
     }
 }
@@ -233,9 +233,14 @@ fn remove_frame(index: usize, cels: Vec<Grid>) -> TimelineEdit {
     TimelineEdit::Frame {
         index,
         value: None,
-        cels,
+        cels: cels.into_iter().map(FrameCel::Own).collect(),
         tags: Vec::new(),
     }
+}
+
+/// One block of one frame per grid.
+fn runs(grids: Vec<Grid>) -> Vec<Run> {
+    grids.into_iter().map(|grid| Run { len: 1, grid }).collect()
 }
 
 fn layer() -> Option<Layer> {
@@ -276,7 +281,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::Layer {
                 index: 3,
                 value: layer(),
-                cels: grids(2),
+                runs: runs(grids(2)),
             },
             OpError::NoSuchCel,
         ),
@@ -284,7 +289,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::Layer {
                 index: 2,
                 value: layer(),
-                cels: grids(3),
+                runs: runs(grids(3)),
             },
             OpError::BadCanvas,
         ),
@@ -292,7 +297,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::Layer {
                 index: 2,
                 value: None,
-                cels: vec![],
+                runs: vec![],
             },
             OpError::NoSuchCel,
         ),
@@ -300,7 +305,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
             TimelineEdit::Layer {
                 index: 0,
                 value: None,
-                cels: grids(2),
+                runs: runs(grids(2)),
             },
             OpError::NoSuchCel,
         ),
@@ -309,6 +314,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
                 from: 2,
                 to: 0,
                 tags: vec![],
+                rows: None,
             },
             OpError::NoSuchCel,
         ),
@@ -317,6 +323,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
                 from: 0,
                 to: 2,
                 tags: vec![],
+                rows: None,
             },
             OpError::NoSuchCel,
         ),
@@ -325,6 +332,7 @@ fn timeline_edits_that_do_not_fit_are_refused_without_a_change() {
                 from: 0,
                 to: 1,
                 tags: vec![tag(0, 2)],
+                rows: None,
             },
             OpError::OutOfBounds,
         ),
@@ -356,7 +364,7 @@ fn the_only_frame_and_the_only_layer_cannot_be_removed() {
     let only_layer = TimelineEdit::Layer {
         index: 0,
         value: None,
-        cels: vec![],
+        runs: vec![],
     };
     assert_eq!(
         apply(&mut doc, &Op::Timeline(only_layer)).unwrap_err(),
