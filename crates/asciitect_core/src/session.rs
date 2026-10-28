@@ -577,7 +577,7 @@ impl Session {
         }
         // The tools work in the cells of the drawing: the press is taken back through the pose
         // of the layer. Where the screen shows nothing of the drawing, it does nothing.
-        let Some((x, y)) = self.source_cell(x, y) else {
+        let Some((x, y)) = self.tool_cell(tool, x, y) else {
             return;
         };
         let point = clamp(x, y);
@@ -594,7 +594,7 @@ impl Session {
                     .selection
                     .as_ref()
                     .is_some_and(|region| region.contains(point)));
-        if self.refuses_pose(tool, moving) {
+        if self.refuses_pose(tool) {
             self.refuse(Refused::PosedLayer);
             return;
         }
@@ -664,7 +664,10 @@ impl Session {
     pub fn pointer_drag(&mut self, x: i32, y: i32) {
         // Where the screen shows nothing of the drawing, the gesture waits for the pointer to
         // come back, and goes on from where it left.
-        let Some((x, y)) = self.source_cell(x, y) else {
+        let Some(tool) = self.gesture_tool() else {
+            return;
+        };
+        let Some((x, y)) = self.tool_cell(tool, x, y) else {
             return;
         };
         let point = clamp(x, y);
@@ -717,7 +720,9 @@ impl Session {
         if self.gesture_button() != Some(button) {
             return;
         }
-        let source = self.source_cell(x, y);
+        let source = self
+            .gesture_tool()
+            .and_then(|tool| self.tool_cell(tool, x, y));
         let Some(Gesture::Pointer(drag)) = self.end_gesture() else {
             return;
         };

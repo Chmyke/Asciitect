@@ -7,7 +7,7 @@
 //! cells what lands elsewhere on a turned or scaled layer, so they refuse it (plan R4b, gap 5).
 
 use super::Session;
-use crate::{Pose, SelectShape, Tool};
+use crate::{Pose, Refused, Tool};
 
 impl Session {
     /// The pose of the current layer at the current frame.
@@ -46,16 +46,41 @@ impl Session {
         Some((sx as i32, sy as i32))
     }
 
-    /// Whether `tool` must refuse the current pose: a tool that previews in screen cells, on a
-    /// layer turned or scaled at this frame. The wand takes its cells from the drawing, but a
-    /// press that would move the selection (`moving`) previews it on the screen.
-    pub(super) fn refuses_pose(&self, tool: Tool, moving: bool) -> bool {
+    /// The cell of the drawing that `tool` works on for cell (`x`, `y`) of the screen. On a
+    /// posed layer, the brush tools take nothing from the margin: what the canvas does not show
+    /// is not painted, as on a layer that does not move. The shapes on a move keep any cell, so
+    /// that a line runs to the edge.
+    pub(super) fn tool_cell(&self, tool: Tool, x: i32, y: i32) -> Option<(i32, i32)> {
+        let brush = matches!(
+            tool,
+            Tool::Pencil | Tool::Eraser | Tool::Fill | Tool::Picker
+        );
+        let on_canvas = (0..i64::from(self.doc.cols())).contains(&i64::from(x))
+            && (0..i64::from(self.doc.rows())).contains(&i64::from(y));
+        if brush && !on_canvas && !self.current_pose().is_identity() {
+            return None;
+        }
+        self.source_cell(x, y)
+    }
+
+    /// Whether `tool` must refuse the current pose: a tool that previews or outlines in screen
+    /// cells, on a layer turned or scaled at this frame. Every Select shape outlines.
+    pub(super) fn refuses_pose(&self, tool: Tool) -> bool {
         let previews = match tool {
-            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Text => true,
-            Tool::Select => moving || self.select_shape != SelectShape::Wand,
+            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Text | Tool::Select => true,
             Tool::Pencil | Tool::Eraser | Tool::Fill | Tool::Picker | Tool::Reference => false,
         };
         previews && !self.current_pose().is_translation()
+    }
+
+    /// Whether a paste must refuse the current pose: it would float in screen cells over a layer
+    /// turned or scaled at this frame. Notes the refusal.
+    pub(super) fn paste_refuses_pose(&mut self) -> bool {
+        let refuses = !self.current_pose().is_translation();
+        if refuses {
+            self.refuse(Refused::PosedLayer);
+        }
+        refuses
     }
 }
 
@@ -63,7 +88,7 @@ impl Session {
 mod tests {
     use super::super::Combine;
     use super::*;
-    use crate::{Cell, Document, Font, GlyphId, Ink, Outline, Property, Refused, Value};
+    use crate::{Cell, Document, Font, GlyphId, Ink, Outline, Property, SelectShape, Value};
 
     const HASH: GlyphId = GlyphId(35);
     const A: GlyphId = GlyphId(65);
@@ -100,6 +125,16 @@ mod tests {
         s.pointer_down(from.0, from.1);
         s.pointer_drag(to.0, to.1);
         s.pointer_up(to.0, to.1);
+    }
+
+    /// A stroke through `points`, released at the last one.
+    fn stroke(s: &mut Session, points: &[(i32, i32)]) {
+        let (first, last) = (points[0], points[points.len() - 1]);
+        s.pointer_down(first.0, first.1);
+        for &(x, y) in &points[1..] {
+            s.pointer_drag(x, y);
+        }
+        s.pointer_up(last.0, last.1);
     }
 
     fn glyph(s: &Session, x: i32, y: i32) -> Option<GlyphId> {
@@ -164,20 +199,93 @@ mod tests {
         assert_eq!(glyph(&s, 0, 0), Some(A), "the fill spreads in the drawing");
         assert_eq!(glyph(&s, 15, 15), Some(A));
         assert_eq!(glyph(&s, 8, 8), Some(HASH), "the block is untouched");
+        assert_eq!(s.refused(), None);
+    }
+
+    #[test]
+    fn the_wand_refuses_a_turned_layer() {
+        let mut s = scaled(200);
+        click(&mut s, 11, 11);
         s.tool = Tool::Select;
         s.set_select_shape(SelectShape::Wand);
-        click(&mut s, 10, 11);
+        click(&mut s, 11, 11);
+        assert_eq!(s.refused(), Some(Refused::PosedLayer));
+        assert!(s.selection().is_none());
+        // On a move, it takes the cells of the drawing under the pointer.
+        let mut s = moved(6, 4, (2, 1));
+        click(&mut s, 2, 1);
+        s.tool = Tool::Select;
+        s.set_select_shape(SelectShape::Wand);
+        click(&mut s, 2, 1);
         let region = s.selection().cloned().expect("the wand selects");
         assert_eq!(
             region.bounds(),
             Outline {
-                x: 8,
-                y: 8,
-                w: 2,
-                h: 2
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1
             }
         );
-        assert_eq!(s.refused(), None);
+    }
+
+    #[test]
+    fn paste_refuses_a_turned_layer() {
+        let mut s = posed(session(8, 8), Property::Rotation, Value::Number(90));
+        s.tool = Tool::Pencil;
+        click(&mut s, 3, 3);
+        let mut doc = s.doc().clone();
+        let source = s.source_cell(3, 3).unwrap();
+        // The clipboard is filled on a straight layer, then the layer is turned.
+        assert!(
+            doc.layer_mut(0)
+                .unwrap()
+                .motion
+                .set(Property::Rotation, None, Value::Number(0))
+        );
+        let mut straight = Session::new(doc);
+        straight.select_region(crate::Region::rect(source.0, source.1, 1, 1).unwrap());
+        straight.copy();
+        let text = straight.clipboard_text().unwrap();
+        let undo = s.can_undo();
+        s.paste_system_text(&text, 1, 1);
+        assert!(!s.has_floating_selection());
+        assert_eq!(s.refused(), Some(Refused::PosedLayer));
+        assert_eq!(s.can_undo(), undo);
+        let revision = s.revision();
+        s.select_region(crate::Region::rect(source.0, source.1, 1, 1).unwrap());
+        s.copy();
+        s.paste(1, 1);
+        assert!(!s.has_floating_selection());
+        assert_eq!(s.refused(), Some(Refused::PosedLayer));
+        assert_eq!(s.revision(), revision);
+    }
+
+    #[test]
+    fn brush_tools_write_nothing_past_the_edge_of_a_posed_layer() {
+        // At 200 %, a stroke from the middle into the margin past the right edge.
+        // The margin at (20, 8) would read (14, 8) of the drawing, which the canvas does not show.
+        let mut s = scaled(200);
+        stroke(&mut s, &[(14, 8), (15, 8), (20, 8)]);
+        assert_eq!(drawn(&s), [(11, 8)], "(14, 8) and (15, 8) of the screen");
+        // Moved by (3, 1): (8, 2), past the right edge of a 6 by 4 canvas, would read (5, 1).
+        let mut s = moved(6, 4, (3, 1));
+        stroke(&mut s, &[(4, 2), (5, 2), (8, 2)]);
+        assert_eq!(
+            drawn(&s),
+            [(1, 1), (2, 1)],
+            "(4, 2) and (5, 2) of the screen"
+        );
+        // A fill or a pick in the margin does nothing.
+        s.tool = Tool::Fill;
+        click(&mut s, 7, 2);
+        assert_eq!(drawn(&s), [(1, 1), (2, 1)]);
+        // A line on a move takes its ends anywhere, as on a layer that does not move: one
+        // released in the margin runs on through the drawing.
+        let mut s = moved(6, 4, (3, 1));
+        s.tool = Tool::Line;
+        drag(&mut s, (3, 1), (9, 1));
+        assert_eq!(drawn(&s), [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)]);
     }
 
     #[test]
@@ -228,17 +336,6 @@ mod tests {
         s.set_right_tool(Tool::Rect);
         s.pointer_down_by(crate::Button::Right, 2, 2);
         assert!(s.gesture_tool().is_none());
-        // The wand reads the drawing; moving what it took would preview in screen cells.
-        s.tool = Tool::Pencil;
-        click(&mut s, 3, 3);
-        s.tool = Tool::Select;
-        s.set_select_shape(SelectShape::Wand);
-        let source = s.source_cell(3, 3).unwrap();
-        click(&mut s, 3, 3);
-        assert!(s.selection().is_some_and(|region| region.contains(source)));
-        s.pointer_down(3, 3);
-        assert_eq!(s.refused(), Some(Refused::PosedLayer));
-        assert!(!s.has_floating_selection());
         // A whole turn is no turn.
         let mut s = posed(session(8, 8), Property::Rotation, Value::Number(360));
         s.tool = Tool::Line;

@@ -641,7 +641,7 @@ impl Session {
     /// Previews the clipboard with its top-left corner at `(x, y)` until confirmed.
     /// Empty clipboard cells leave the canvas untouched.
     pub fn paste(&mut self, x: i32, y: i32) {
-        if self.locked() {
+        if self.locked() || self.paste_refuses_pose() {
             self.refuse_paste(None);
             return;
         }
@@ -671,7 +671,7 @@ impl Session {
             self.paste(x, y);
             return;
         }
-        if self.locked() {
+        if self.locked() || self.paste_refuses_pose() {
             self.refuse_paste(None);
             return;
         }
