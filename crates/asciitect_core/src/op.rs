@@ -62,7 +62,8 @@ pub enum Op {
     ReplaceCanvas {
         cols: u32,
         rows: u32,
-        /// One grid of `cols` by `rows` per layer and frame, in `Document::cels` order.
+        /// One grid of `cols` by `rows` per stored drawing, in `Document::cels` order; a drawing
+        /// shared by a block is one grid.
         cels: Vec<Grid>,
     },
     /// Gives the cells another shape, native or square. Only the pixel size of a cell changes;

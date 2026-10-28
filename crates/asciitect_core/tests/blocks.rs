@@ -1,8 +1,8 @@
 //! Timeline edits on a document whose drawings serve several frames: each edit keeps, grows,
 //! shrinks or splits the blocks, and its inverse brings back the exact sharing.
 use asciitect_core::{
-    Cell, CellShape, ColorId, Document, DocumentParts, Font, Frame, FrameCel, GlyphId, Grid, Ink,
-    Layer, Mirror, Op, OpError, Palette, Run, Session, Span, TimelineEdit, apply_owned,
+    Anchor, Cell, CellShape, ColorId, Document, DocumentParts, Font, Frame, FrameCel, GlyphId,
+    Grid, Ink, Layer, Mirror, Op, OpError, Palette, Run, Session, Span, TimelineEdit, apply_owned,
 };
 
 fn font() -> Font {
@@ -468,4 +468,298 @@ fn moving_a_frame_at_the_edge_of_a_block_undoes_and_redoes_exactly() {
         undo(&mut doc, redo);
         assert_eq!(doc, after, "{from} -> {to}");
     }
+}
+
+// Block gestures of the session: each is one undo step, and a refused one changes nothing.
+
+/// A session on one layer of six empty frames, the brush on glyph 1.
+fn six() -> Session {
+    let empty = (0..6).map(|_| grid(None)).collect();
+    let mut s = Session::new(document(6, empty, (0..6).collect()));
+    s.brush.glyph = Some(GlyphId(1));
+    s
+}
+
+/// Draws glyph 1 at column `x` of frame `frame`.
+fn draw(s: &mut Session, frame: usize, x: i32) {
+    s.set_frame(frame);
+    s.pointer_down(x, 0);
+    s.pointer_up(x, 0);
+}
+
+fn span(start: usize, len: usize) -> Span {
+    Span { start, len }
+}
+
+/// Whether the drawing of layer 0 in `frame` has a glyph at column `x`.
+fn inked(s: &Session, frame: usize, x: i32) -> bool {
+    s.doc()
+        .cel(0, frame)
+        .unwrap()
+        .get(x, 0)
+        .unwrap()
+        .ink
+        .is_some()
+}
+
+fn blank(s: &Session, frame: usize) -> bool {
+    s.doc().cel(0, frame).unwrap().is_blank()
+}
+
+#[test]
+fn stretching_a_drawing_holds_it_over_the_frames() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    let before = s.doc().clone();
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    assert_eq!(s.doc().flatten(3), s.doc().flatten(0));
+    assert_eq!(s.block(0, 2), Some(span(0, 4)));
+    let drawn = s.doc().cels().iter().filter(|g| !g.is_blank()).count();
+    assert_eq!(drawn, 1, "one drawing stored for the block");
+    assert_eq!(s.doc().validate(), Ok(()));
+    s.undo();
+    assert!(blank(&s, 3));
+    assert_eq!(*s.doc(), before);
+}
+
+#[test]
+fn a_block_stops_at_a_drawn_frame() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    draw(&mut s, 2, 1);
+    let before = s.doc().clone();
+    assert!(!s.resize_block(0, 0, span(0, 4)));
+    assert_eq!(*s.doc(), before);
+    assert!(s.resize_block(0, 0, span(0, 2)));
+    assert_eq!(s.block(0, 1), Some(span(0, 2)));
+}
+
+#[test]
+fn shrinking_frees_frames_and_a_longer_empty_block_touched_in_part_is_shortened() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    assert!(s.resize_block(0, 1, span(0, 2)));
+    assert_eq!(s.block(0, 0), Some(span(0, 2)));
+    assert_eq!(
+        s.block(0, 2),
+        Some(span(2, 1)),
+        "a freed frame is empty and alone"
+    );
+    assert!(blank(&s, 2) && blank(&s, 3));
+    // A drawing, an empty frame, then an empty block of two frames.
+    let cels = vec![grid(Some(0)), grid(None), grid(None)];
+    let mut s = Session::new(document(4, cels, vec![0, 1, 2, 2]));
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    assert_eq!(s.block(0, 3), Some(span(3, 1)));
+    assert_eq!(s.doc().validate(), Ok(()));
+    assert!(!s.resize_block(0, 0, span(0, 3)), "nothing to do");
+    assert!(!s.resize_block(0, 0, span(0, 5)), "past the last frame");
+    assert!(!s.resize_block(0, 0, span(0, 0)), "an empty span");
+}
+
+#[test]
+fn a_live_edge_drag_is_one_undo_step() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    let before = s.doc().clone();
+    s.begin_block_edit();
+    assert!(s.resize_block(0, 0, span(0, 2)));
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    s.finish_block_edit();
+    assert_eq!(s.block(0, 0), Some(span(0, 3)));
+    s.undo();
+    assert_eq!(s.block(0, 0), Some(span(0, 1)));
+    assert_eq!(*s.doc(), before);
+}
+
+#[test]
+fn drawing_on_any_frame_of_a_block_changes_every_frame() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    s.set_frame(2);
+    s.pointer_down(1, 0);
+    s.pointer_up(1, 0);
+    for frame in 0..3 {
+        assert!(inked(&s, frame, 1), "frame {frame}");
+    }
+    assert!(!inked(&s, 3, 1));
+}
+
+#[test]
+fn split_make_unique_clear_and_merge() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    assert!(!s.split_block(0, 0), "a cut at the start of the block");
+    assert!(s.split_block(0, 2));
+    assert_eq!(s.block(0, 0), Some(span(0, 2)));
+    assert_eq!(s.block(0, 2), Some(span(2, 2)));
+    draw(&mut s, 3, 1);
+    assert!(!inked(&s, 1, 1), "the two halves are drawings of their own");
+    s.undo();
+    assert!(s.merge_identical(0));
+    assert_eq!(s.block(0, 0), Some(span(0, 4)));
+    assert_eq!(s.block(0, 4), Some(span(4, 1)), "empty frames stay alone");
+    assert!(!s.merge_identical(0), "nothing left to merge");
+    assert!(s.make_unique(0, 1));
+    assert_eq!(s.block(0, 1), Some(span(1, 1)));
+    assert_eq!(s.block(0, 0), Some(span(0, 1)));
+    assert_eq!(s.block(0, 2), Some(span(2, 2)));
+    assert!(inked(&s, 1, 0) && inked(&s, 2, 0));
+    assert!(!s.make_unique(0, 1), "already a block of one frame");
+    assert!(s.clear_block(0, 2));
+    assert!(blank(&s, 2) && blank(&s, 3));
+    assert_eq!(s.block(0, 2), Some(span(2, 1)));
+    assert_eq!(s.block(0, 3), Some(span(3, 1)));
+    assert!(!s.clear_block(0, 4), "an empty frame alone");
+    assert_eq!(s.doc().validate(), Ok(()));
+}
+
+#[test]
+fn moving_and_copying_a_block() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    let before = s.doc().clone();
+    assert!(!s.move_block(0, 0, 4, false), "past the last frame");
+    assert!(!s.move_block(0, 0, 0, false), "nothing to do");
+    assert!(s.move_block(0, 0, 3, false));
+    for frame in 0..3 {
+        assert!(blank(&s, frame), "frame {frame}");
+        assert_eq!(s.block(0, frame), Some(span(frame, 1)));
+    }
+    assert_eq!(s.block(0, 3), Some(span(3, 3)));
+    assert!(inked(&s, 5, 0));
+    s.undo();
+    assert_eq!(*s.doc(), before);
+
+    assert!(!s.move_block(0, 0, 2, true), "a copy over its own frames");
+    assert!(s.move_block(0, 0, 3, true));
+    assert_eq!(s.block(0, 0), Some(span(0, 3)));
+    assert_eq!(s.block(0, 3), Some(span(3, 3)));
+    draw(&mut s, 4, 1);
+    assert!(!inked(&s, 1, 1), "the copy is a drawing of its own");
+    assert!(inked(&s, 3, 1));
+    assert_eq!(s.doc().validate(), Ok(()));
+}
+
+#[test]
+fn a_block_moves_only_onto_empty_frames() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    draw(&mut s, 4, 1);
+    let before = s.doc().clone();
+    assert!(!s.move_block(0, 0, 4, false));
+    assert!(!s.move_block(0, 0, 4, true));
+    assert_eq!(*s.doc(), before);
+    assert!(s.move_block(0, 0, 3, false));
+    assert!(blank(&s, 0) && inked(&s, 3, 0));
+}
+
+#[test]
+fn extend_inserts_a_frame_when_the_next_one_is_drawn() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    draw(&mut s, 1, 1);
+    let before = s.doc().clone();
+    assert_eq!(s.extend_block(0, 0), Ok(true));
+    assert_eq!(s.doc().frames().len(), 7);
+    assert_eq!(s.block(0, 0), Some(span(0, 2)));
+    assert_eq!(s.block(0, 2), Some(span(2, 1)));
+    assert!(inked(&s, 2, 1), "the drawn frame moves on");
+    s.undo();
+    assert_eq!(*s.doc(), before, "one undo step");
+    // The next frame is empty: the block grows over it.
+    assert_eq!(s.extend_block(0, 1), Ok(true));
+    assert_eq!(s.doc().frames().len(), 6);
+    assert_eq!(s.block(0, 1), Some(span(1, 2)));
+}
+
+#[test]
+fn extend_at_the_last_frame_adds_one_with_its_duration() {
+    let mut s = six();
+    draw(&mut s, 5, 0);
+    s.set_frame_duration(250);
+    assert_eq!(s.extend_block(0, 5), Ok(true));
+    assert_eq!(s.doc().frames().len(), 7);
+    assert_eq!(s.doc().frames()[6].duration_ms, 250);
+    assert_eq!(s.block(0, 6), Some(span(5, 2)));
+    s.set_cell_budget(14);
+    assert!(s.extend_block(0, 6).is_err(), "past the cell budget");
+    assert_eq!(s.doc().frames().len(), 7);
+}
+
+#[test]
+fn a_locked_layer_refuses_every_block_gesture() {
+    // Two equal blocks, {0, 2} and {2, 2}, then empty frames 4 and 5: every gesture would act.
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 4)));
+    assert!(s.split_block(0, 2));
+    s.update_layer(Layer {
+        locked: true,
+        ..layer("Base")
+    });
+    let before = s.doc().clone();
+    assert!(!s.resize_block(0, 0, span(0, 1)));
+    assert!(!s.move_block(0, 2, 4, false));
+    assert!(!s.split_block(0, 3));
+    assert!(!s.make_unique(0, 3));
+    assert!(!s.clear_block(0, 0));
+    assert_eq!(s.extend_block(0, 2), Ok(false));
+    assert!(!s.merge_identical(0));
+    assert_eq!(*s.doc(), before);
+}
+
+#[test]
+fn out_of_range_gestures_are_refused() {
+    let mut s = six();
+    let before = s.doc().clone();
+    assert!(!s.resize_block(1, 0, span(0, 2)));
+    assert!(!s.resize_block(0, 6, span(5, 1)));
+    assert!(!s.move_block(0, 6, 0, false));
+    assert!(!s.split_block(0, 9));
+    assert!(!s.make_unique(3, 0));
+    assert!(!s.clear_block(0, 6));
+    assert_eq!(s.extend_block(0, 6), Ok(false));
+    assert!(!s.merge_identical(1));
+    assert_eq!(s.block(0, 6), None);
+    assert_eq!(*s.doc(), before);
+}
+
+#[test]
+fn resizing_the_canvas_keeps_blocks_shared() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    let count = s.doc().cels().len();
+    s.resize_canvas(4, 2, Anchor::TOP_LEFT).unwrap();
+    assert_eq!(s.block(0, 0), Some(span(0, 3)));
+    assert_eq!(s.doc().cels().len(), count);
+    assert!(inked(&s, 2, 0));
+    s.undo();
+    assert_eq!(s.block(0, 0), Some(span(0, 3)));
+    assert_eq!(s.doc().cels().len(), count);
+    assert_eq!(s.doc().cols(), 2);
+}
+
+#[test]
+fn a_font_change_remaps_each_stored_drawing_once() {
+    let mut s = six();
+    draw(&mut s, 0, 0);
+    assert!(s.resize_block(0, 0, span(0, 3)));
+    let mut other = Font::new(1, 1).unwrap();
+    other.insert(GlyphId(1), Some('b'), vec![true]).unwrap();
+    s.begin_font_trial();
+    s.try_font(&other).unwrap();
+    let lacking: Vec<_> = s
+        .lacking_glyphs()
+        .unwrap()
+        .iter()
+        .map(|(&id, &n)| (id, n))
+        .collect();
+    assert_eq!(lacking, [(GlyphId(1), 1)], "one drawing, not three frames");
 }

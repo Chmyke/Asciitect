@@ -9,6 +9,7 @@ impl Session {
     /// drops the selection.
     pub fn finish_cel_edit(&mut self) {
         self.finish_duration_edit();
+        self.finish_block_edit();
         self.finish_glyph_stroke();
         self.finish_palette_edit();
         self.cancel_selection_gesture();
@@ -297,7 +298,7 @@ impl Session {
     /// What each layer shows in a frame inserted at `index`, bottom first: the drawing `make`
     /// gives, of its own, except on a layer whose block holds the frames on both sides, which
     /// grows by that frame rather than being cut in two.
-    fn frame_cels(
+    pub(super) fn frame_cels(
         &self,
         index: usize,
         make: impl Fn(&crate::Document, usize) -> Grid,
@@ -319,7 +320,7 @@ impl Session {
     }
 
     /// Inserts `value` with its `cels`, one per layer, at `index`; the tags after it shift.
-    fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<FrameCel>) {
+    pub(super) fn insert_frame_at(&mut self, index: usize, value: Frame, cels: Vec<FrameCel>) {
         let mut tags = self.doc.tags.clone();
         for tag in &mut tags {
             if tag.from >= index {

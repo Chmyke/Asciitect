@@ -513,6 +513,18 @@ impl Document {
         self.cels.block(layer, frame)
     }
 
+    /// `start..=end` widened to the edges of the blocks it meets on the layer. The caller knows
+    /// both frames and the layer exist.
+    pub(crate) fn aligned(&self, layer: usize, start: usize, end: usize) -> (usize, usize) {
+        self.cels.aligned(layer, start, end)
+    }
+
+    /// Copies of the blocks of the layer over `start..=end`, in frame order; `None` when either
+    /// end cuts a block or is outside the document.
+    pub(crate) fn runs(&self, layer: usize, start: usize, end: usize) -> Option<Vec<Run>> {
+        self.cels.runs(layer, start, end)
+    }
+
     /// Whether every block is one frame long: no drawing is shared.
     pub fn is_dense(&self) -> bool {
         self.cels.is_dense()
@@ -534,8 +546,9 @@ impl Document {
         layer < self.layers.len() && frame < self.frames.len()
     }
 
-    /// Swaps in a canvas of another size and returns the previous one. The caller
-    /// guarantees one grid of `cols` by `rows` per layer and frame.
+    /// Swaps in a canvas of another size and returns the previous one. The caller guarantees
+    /// one grid of `cols` by `rows` per stored drawing, in `cels()` order: the table of which
+    /// frames show which drawing is left untouched, so blocks stay shared.
     pub(crate) fn replace_canvas(
         &mut self,
         cols: u32,

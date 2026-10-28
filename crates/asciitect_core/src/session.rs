@@ -1,4 +1,5 @@
 mod animation;
+mod blocks;
 mod colors;
 mod conversion;
 mod fonts;
@@ -153,6 +154,8 @@ enum Gesture {
     Glyph(fonts::GlyphStroke),
     /// Duration changes, e.g. while a field is being dragged.
     Durations,
+    /// Block changes, e.g. while an edge of a block is being dragged on the timeline.
+    Blocks,
     /// A drag of the reference picture: it moves or scales it.
     Reference,
 }
@@ -162,7 +165,7 @@ impl Gesture {
     fn groups(&self) -> bool {
         match self {
             Self::Pointer(drag) => matches!(drag.tool, Tool::Pencil | Tool::Eraser),
-            Self::Glyph(_) | Self::Durations | Self::Reference => true,
+            Self::Glyph(_) | Self::Durations | Self::Blocks | Self::Reference => true,
         }
     }
 }
@@ -561,6 +564,7 @@ impl Session {
             return;
         }
         self.finish_duration_edit();
+        self.finish_block_edit();
         self.finish_glyph_stroke();
         let point = clamp(x, y);
         if self.floating.is_some() && tool != Tool::Select {
@@ -1028,6 +1032,7 @@ impl Session {
     pub fn undo(&mut self) {
         self.cancel_font_trial();
         self.finish_duration_edit();
+        self.finish_block_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
@@ -1062,6 +1067,7 @@ impl Session {
         }
         self.cancel_font_trial();
         self.finish_duration_edit();
+        self.finish_block_edit();
         self.finish_glyph_stroke();
         if self.cancel_selection_gesture() {
             return;
@@ -1228,10 +1234,18 @@ impl Session {
     }
 
     /// Applies an edit that does not belong to the gesture in progress, as its own undo step;
-    /// a duration change joins a run of duration changes.
+    /// a duration change joins a run of duration changes, a block change a run of block changes.
     fn commit(&mut self, op: Op) {
-        let joins = matches!(self.gesture, Some(Gesture::Durations))
-            && matches!(op, Op::Timeline(crate::TimelineEdit::Duration { .. }));
+        let joins = matches!(
+            (&self.gesture, &op),
+            (
+                Some(Gesture::Durations),
+                Op::Timeline(crate::TimelineEdit::Duration { .. })
+            ) | (
+                Some(Gesture::Blocks),
+                Op::Timeline(crate::TimelineEdit::Runs { .. })
+            )
+        );
         if joins {
             self.record(op);
         } else {
