@@ -511,7 +511,8 @@ fn paint(
     }
     surface.outline.paint(painter, image, session);
     if let Some(cursor) = session.text_cursor().filter(|_| session.accepts_text()) {
-        let rect = cells(cursor.x, cursor.y, 1, 1);
+        let (x, y) = crate::canvas_overlay::on_screen(session, (cursor.x, cursor.y));
+        let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
     }
     if let Some(preview) = editor.resize_preview {

@@ -178,8 +178,18 @@ impl Session {
     /// Composites one affected canvas cell without allocating or traversing the clip.
     /// `None` means out of bounds or no change to this cell of the active layer.
     /// A nonempty destination wins over source clearing; empty clip cells are transparent.
+    /// (`x`, `y`) is a cell of the screen: on a moved layer, the floating cells show moved too.
     pub fn selection_preview_at(&self, x: i32, y: i32) -> Option<Cell> {
         let floating = self.floating.as_ref()?;
+        let on_canvas = (0..self.doc.cols() as i64).contains(&i64::from(x))
+            && (0..self.doc.rows() as i64).contains(&i64::from(y));
+        if !on_canvas {
+            return None;
+        }
+        // The cell of the drawing shown there, which the floating cells are placed in.
+        let screen = (x, y);
+        let (ox, oy) = self.shown_offset();
+        let (x, y) = (x.checked_sub(ox)?, y.checked_sub(oy)?);
         let before = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
         let (dx, dy) = (x - floating.at.0, y - floating.at.1);
         // Only the cells of the shape are written; the rest of its box shows the drawing.
@@ -203,9 +213,12 @@ impl Session {
             // Only the layer in solo is shown: the others add nothing under the cell.
             Some(solo) if solo == self.layer => Some(replacement),
             Some(_) => None,
-            None => self
-                .doc
-                .compose_cell(self.frame, x, y, Some((self.layer, replacement))),
+            None => self.doc.compose_cell(
+                self.frame,
+                screen.0,
+                screen.1,
+                Some((self.layer, replacement)),
+            ),
         }
     }
 

@@ -5,6 +5,7 @@ mod conversion;
 mod fonts;
 mod glyphs;
 mod motion;
+mod posed;
 mod reference;
 mod resize;
 mod selection;
@@ -263,6 +264,8 @@ pub enum Refused {
     },
     /// Typing on a locked layer.
     LayerLocked,
+    /// A tool that previews in screen cells, on a layer turned or scaled at this frame.
+    PosedLayer,
 }
 
 impl Refused {
@@ -275,6 +278,7 @@ impl Refused {
                 desktop_limit: desktop_hint(*limit),
             },
             Self::LayerLocked => ErrorText::LayerLocked,
+            Self::PosedLayer => ErrorText::PosedLayer,
         }
     }
 }
@@ -571,21 +575,12 @@ impl Session {
         if tool == Tool::Reference {
             return;
         }
-        self.finish_duration_edit();
-        self.finish_block_edit();
-        self.finish_motion_edit();
-        self.finish_glyph_stroke();
-        let point = clamp(x, y);
-        if self.floating.is_some() && tool != Tool::Select {
-            self.cancel_selection_gesture();
-        }
-        if tool == Tool::Fill && !self.can_fill(point) {
+        // The tools work in the cells of the drawing: the press is taken back through the pose
+        // of the layer. Where the screen shows nothing of the drawing, it does nothing.
+        let Some((x, y)) = self.source_cell(x, y) else {
             return;
-        }
-        self.finish_palette_edit();
-        self.erase_refused = None;
-        // A previous gesture of this button whose release was lost ends here.
-        self.end_gesture();
+        };
+        let point = clamp(x, y);
         // Shift and Alt only concern Select; they are read now, for the whole gesture.
         let combine = if tool == Tool::Select {
             self.combine
@@ -599,6 +594,24 @@ impl Session {
                     .selection
                     .as_ref()
                     .is_some_and(|region| region.contains(point)));
+        if self.refuses_pose(tool, moving) {
+            self.refuse(Refused::PosedLayer);
+            return;
+        }
+        self.finish_duration_edit();
+        self.finish_block_edit();
+        self.finish_motion_edit();
+        self.finish_glyph_stroke();
+        if self.floating.is_some() && tool != Tool::Select {
+            self.cancel_selection_gesture();
+        }
+        if tool == Tool::Fill && !self.can_fill(point) {
+            return;
+        }
+        self.finish_palette_edit();
+        self.erase_refused = None;
+        // A previous gesture of this button whose release was lost ends here.
+        self.end_gesture();
         if tool == Tool::Select && !moving && self.floating.is_some() {
             // A new shape added or removed starts from the floating cells set down.
             self.commit_floating();
@@ -649,6 +662,11 @@ impl Session {
 
     /// Continues the gesture to cell (`x`, `y`); does nothing without a gesture in progress.
     pub fn pointer_drag(&mut self, x: i32, y: i32) {
+        // Where the screen shows nothing of the drawing, the gesture waits for the pointer to
+        // come back, and goes on from where it left.
+        let Some((x, y)) = self.source_cell(x, y) else {
+            return;
+        };
         let point = clamp(x, y);
         let Some(Gesture::Pointer(drag)) = &mut self.gesture else {
             return;
@@ -696,13 +714,15 @@ impl Session {
     /// Ends the gesture at cell (`x`, `y`) when `button` leads it; the other button's release is
     /// ignored.
     pub fn pointer_up_by(&mut self, button: Button, x: i32, y: i32) {
-        let point = clamp(x, y);
         if self.gesture_button() != Some(button) {
             return;
         }
+        let source = self.source_cell(x, y);
         let Some(Gesture::Pointer(drag)) = self.end_gesture() else {
             return;
         };
+        // Released where the screen shows nothing of the drawing: where the drag last was.
+        let point = source.map_or(drag.last, |(x, y)| clamp(x, y));
         match drag.tool {
             Tool::Line | Tool::Rect | Tool::Ellipse => {
                 let writes = self.shape_writes(&drag, point);

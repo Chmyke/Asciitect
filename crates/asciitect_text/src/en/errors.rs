@@ -58,6 +58,7 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         )
         .into(),
         E::LayerLocked => "Layer locked: unlock it to type".into(),
+        E::PosedLayer => "Layer turned or scaled: this tool needs it straight".into(),
         E::NoSuchFrame => "no such frame".into(),
         E::BadScale { max } => format!("scale must be 1 to {max}").into(),
         E::ExportTooLargeAtScaleOne => {

@@ -4,7 +4,7 @@
 //! selection changes, and no others, so that what lies under the rest of its box (the onion skin)
 //! is untouched. The cost of a frame does not depend on the size of the selection.
 
-use asciitect_core::{CellRect, Dirty, Document, Font, Grid, Outline, Session, ViewId};
+use asciitect_core::{CellRect, Dirty, Document, Font, Grid, Outline, Region, Session, ViewId};
 use asciitect_render::{Image, render_reduced};
 use eframe::egui::{Color32, Context, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2};
 
@@ -94,10 +94,16 @@ impl Floating {
         options: TextureOptions,
         ground: &Ground,
     ) {
+        // Where the screen shows them: moved with the layer.
+        let shown = |region: Region| {
+            let bounds = region.bounds();
+            let (x, y) = super::on_screen(session, (bounds.x, bounds.y));
+            Outline { x, y, ..bounds }
+        };
         let Some(outline) = session
             .selection_outline()
             .filter(|_| session.has_floating_selection())
-            .map(|region| region.bounds())
+            .map(shown)
         else {
             self.drawn = None;
             return;
@@ -105,9 +111,7 @@ impl Floating {
         let doc = session.doc();
         let (cols, rows) = (doc.cols(), doc.rows());
         let in_sight = image.intersect(painter.clip_rect());
-        let source = session
-            .selection_source_outline()
-            .map(|region| region.bounds());
+        let source = session.selection_source_outline().map(shown);
         let visible = [Some(outline), source].map(|outline| {
             let outline = outline?;
             let place = view::cells_rect(

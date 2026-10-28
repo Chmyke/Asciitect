@@ -98,6 +98,7 @@ pub enum ErrorText {
         desktop_limit: Option<u64>,
     },
     LayerLocked,
+    PosedLayer,
     // Shared by export and render.
     NoSuchFrame,
     BadScale {

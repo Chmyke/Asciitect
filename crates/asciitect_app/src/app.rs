@@ -470,7 +470,8 @@ impl App {
 
     /// Where a paste floats: under the pointer, brought back into the image when it is in the
     /// margin (the paste would float out of sight there); else at the corner of the selection's
-    /// bounding box, else the top-left corner.
+    /// bounding box, else the top-left corner. A cell of the current layer's drawing: the one
+    /// the pointer shows, on a posed layer.
     fn paste_point(&self) -> (i32, i32) {
         let editor = &self.editor;
         let (cols, rows) = (
@@ -479,6 +480,7 @@ impl App {
         );
         editor
             .hover
+            .and_then(|(x, y)| editor.session.source_cell(x, y))
             .map(|(x, y)| (x.clamp(0, cols - 1), y.clamp(0, rows - 1)))
             .or_else(|| {
                 editor

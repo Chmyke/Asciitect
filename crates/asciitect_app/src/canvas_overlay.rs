@@ -1,7 +1,7 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
 //! selection, the outline of the selection and the path of the lasso.
 
-use asciitect_core::{CellGeometry, GlyphId, Reflection, Rgb, Session, Tool};
+use asciitect_core::{CellGeometry, GlyphId, Placed, Reflection, Rgb, Session, Tool};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -17,6 +17,13 @@ mod outline;
 
 pub use floating::Floating;
 pub use outline::{SelectionOutline, lasso_path};
+
+/// The cell of the screen where cell `cell` of the current layer's drawing shows what the tools
+/// do: moved with the layer when its pose is a move (`Session::shown_offset`).
+pub fn on_screen(session: &Session, (x, y): (i32, i32)) -> (i32, i32) {
+    let (ox, oy) = session.shown_offset();
+    (x.saturating_add(ox), y.saturating_add(oy))
+}
 
 /// Side of a tile of the transparency checkerboard, in points.
 const TILE: f32 = 8.0;
@@ -116,20 +123,26 @@ pub fn gesture(
     let session = &editor.session;
     let doc = session.doc();
     let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
+    // The tools work in the drawing's cells. On a turned or scaled layer they would land
+    // elsewhere than they are drawn here: only the hovered cell shows (by the canvas).
+    if !session.current_pose().is_translation() {
+        return;
+    }
     let tool = preview_tool(session);
     let mut points = session.preview();
     if points.is_empty()
         && matches!(tool, Tool::Pencil | Tool::Eraser)
-        && let Some(at) = editor.hover
+        && let Some(at) = editor.hover.and_then(|(x, y)| session.source_cell(x, y))
         && !doc.layers()[session.layer()].locked
     {
         points = session.hover_copies(at);
     }
     for ((x, y), reflection) in points {
-        if x < 0 || y < 0 || x >= doc.cols() as i32 || y >= doc.rows() as i32 {
+        let (sx, sy) = on_screen(session, (x, y));
+        if sx < 0 || sy < 0 || sx >= doc.cols() as i32 || sy >= doc.rows() as i32 {
             continue;
         }
-        let rect = view::cells_rect(image, doc.cols(), doc.rows(), x, y, 1, 1);
+        let rect = view::cells_rect(image, doc.cols(), doc.rows(), sx, sy, 1, 1);
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
@@ -203,7 +216,8 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
 
 /// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
 /// would write it through the mask for the copy `reflection`. Free brush colors can preview
-/// without entering the palette.
+/// without entering the palette. (`x`, `y`) is a cell of the current layer's drawing, shown at
+/// `on_screen`, where the other layers are read as posed.
 fn brush_composite(
     session: &Session,
     tool: Tool,
@@ -212,6 +226,7 @@ fn brush_composite(
     reflection: Reflection,
 ) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
     let doc = session.doc();
+    let (frame, screen) = (session.frame(), on_screen(session, (x, y)));
     let mut ink = None;
     for (layer, info) in doc.layers().iter().enumerate().rev() {
         // The layer in solo is the only one shown, whatever its eye says.
@@ -219,10 +234,13 @@ fn brush_composite(
             continue;
         }
         let stored = || {
-            let cell = doc
-                .cel(layer, session.frame())
-                .and_then(|grid| grid.get(x, y))
-                .unwrap_or_default();
+            let cell = if layer == session.layer() {
+                doc.cel(layer, frame).and_then(|grid| grid.get(x, y))
+            } else {
+                let pose = doc.pose(layer, frame);
+                doc.placed_cell(&Placed { layer, pose }, frame, screen.0, screen.1)
+            }
+            .unwrap_or_default();
             (
                 cell.ink
                     .and_then(|i| doc.palette.get(i.fg).map(|rgb| (i.glyph, rgb))),
@@ -474,6 +492,48 @@ mod tests {
         // Of an odd margin, the pixel that is left goes to the right: 4 before the glyph, 5 after.
         let odd = hovering_over_a_cell(odd_font(), CellShape::Square);
         assert_eq!(painted_glyph_boxes(&odd), [rect(50.0, 42.0, 64.0, 74.0)]);
+    }
+
+    #[test]
+    fn a_tool_preview_moves_with_a_moved_layer_and_is_left_out_on_a_turned_one() {
+        use asciitect_core::{Property, Value};
+        let rect = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        let posed = |property, value| {
+            let mut doc = Document::new(6, 4, tall_font()).unwrap();
+            assert!(doc.layer_mut(0).unwrap().motion.set(property, None, value));
+            let mut editor = Editor::new(doc);
+            editor.hover = Some((3, 2));
+            editor
+        };
+        // Moved by (2, 1): the pointer over (3, 2) paints (1, 1) of the drawing, shown under it.
+        let moved = posed(Property::Position, Value::Point((2, 1)));
+        assert_eq!(moved.session.source_cell(3, 2), Some((1, 1)));
+        assert_eq!(painted_glyph_boxes(&moved), [rect(58.0, 74.0, 74.0, 106.0)]);
+        let turned = posed(Property::Rotation, Value::Number(90));
+        assert!(painted_glyph_boxes(&turned).is_empty());
+    }
+
+    #[test]
+    fn the_brush_reads_the_other_layers_where_it_is_shown() {
+        use asciitect_core::{Property, Value};
+        let mut doc = Document::new(4, 1, default_font()).unwrap();
+        doc.add_layer("top");
+        assert!(doc.layer_mut(1).unwrap().motion.set(
+            Property::Position,
+            None,
+            Value::Point((2, 0))
+        ));
+        let mut session = Session::new(doc);
+        // A glyph on the bottom layer at (2, 0), under (0, 0) of the moved top layer.
+        session.pointer_down(2, 0);
+        session.pointer_up(2, 0);
+        session.set_layer(1);
+        session.brush.glyph = None;
+        session.brush.bg = None;
+        let (ink, _) = brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself);
+        assert!(ink.is_some(), "the bottom layer shows under the moved cell");
+        let (ink, _) = brush_composite(&session, Tool::Pencil, 2, 0, Reflection::Itself);
+        assert!(ink.is_none());
     }
 
     #[test]

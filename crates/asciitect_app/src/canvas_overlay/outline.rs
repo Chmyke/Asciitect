@@ -294,11 +294,12 @@ impl SelectionOutline {
             return;
         };
         let bounds = region.bounds();
+        let (x, y) = super::on_screen(session, (bounds.x, bounds.y));
         let (cols, rows) = (session.doc().cols(), session.doc().rows());
         if region.is_rect() {
             // egui's own stroke, as ever: the bands match it on whole pixels, but at a screen
             // density such as 125 % its blurred outer edge is a shade darker.
-            let rect = view::cells_rect(image, cols, rows, bounds.x, bounds.y, bounds.w, bounds.h);
+            let rect = view::cells_rect(image, cols, rows, x, y, bounds.w, bounds.h);
             let stroke = Stroke::new(1.0, theme::BLUE);
             painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
             return;
@@ -319,13 +320,7 @@ impl SelectionOutline {
         let Some(drawn) = &self.drawn else {
             return;
         };
-        paint_bands(
-            painter,
-            image,
-            (cols, rows),
-            (bounds.x, bounds.y),
-            &drawn.lines,
-        );
+        paint_bands(painter, image, (cols, rows), (x, y), &drawn.lines);
     }
 
     /// The count of changes of the shape the bands were worked out at, for the tests.
@@ -343,7 +338,8 @@ pub fn lasso_path(painter: &Painter, image: Rect, session: &Session) {
     };
     let (cols, rows) = (session.doc().cols(), session.doc().rows());
     let sight = painter.clip_rect();
-    for &(x, y) in path {
+    for &cell in path {
+        let (x, y) = super::on_screen(session, cell);
         let rect = view::cells_rect(image, cols, rows, x, y, 1, 1);
         if rect.intersects(sight) {
             // Inside the cell, as the marks of the glyphs a font lacks.
@@ -522,6 +518,40 @@ mod tests {
         let found = blue_rects(&output);
         output.textures_delta.clear();
         found
+    }
+
+    #[test]
+    fn the_outline_of_a_moved_layer_moves_with_it() {
+        use asciitect_core::{Property, Value};
+        let mut doc = Document::new(8, 6, asciitect_io::default_font()).unwrap();
+        let moved = Value::Point((2, 1));
+        assert!(
+            doc.layer_mut(0)
+                .unwrap()
+                .motion
+                .set(Property::Position, None, moved)
+        );
+        let mut session = Session::new(doc);
+        session.select_region(Region::rect(0, 0, 1, 1).unwrap());
+        let ctx = egui::Context::default();
+        // Cells of 8 points: (0, 0) of the drawing shows at (2, 1), from (16, 8).
+        let image = Rect::from_min_size(pos2(0.0, 0.0), vec2(64.0, 48.0));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            SelectionOutline::default().paint(ui.painter(), image, &session);
+        });
+        let rects: Vec<Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(shape) => Some(shape.rect),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            rects,
+            [Rect::from_min_size(pos2(16.0, 8.0), vec2(8.0, 8.0))]
+        );
     }
 
     #[test]
