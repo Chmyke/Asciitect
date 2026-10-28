@@ -350,6 +350,8 @@ pub struct Session {
     combine: Combine,
     /// What the next Move layer gesture changes, set by the interface (Shift, Ctrl).
     layer_handle: LayerHandle,
+    /// Where the pointer is, in fractional cells of the screen, when the interface knows it.
+    layer_pointer: Option<(f32, f32)>,
     /// The tip of the pencil. Not part of the document.
     pencil_tip: BrushTip,
     /// The tip of the eraser. Not part of the document.
@@ -440,6 +442,7 @@ impl Session {
             select_shape: SelectShape::default(),
             combine: Combine::default(),
             layer_handle: LayerHandle::default(),
+            layer_pointer: None,
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
             erase_refused: None,

@@ -19,8 +19,11 @@ pub(super) struct Grab {
     position: CellPoint,
     rotation: i32,
     scale: i32,
-    /// The pointer's angle around the pivot at the last placement, in degrees.
-    angle: f64,
+    /// Where the pointer was pressed, in pixels.
+    start: (f64, f64),
+    /// The pointer's angle around the pivot at the last placement, in degrees; `None` while the
+    /// press is on the pivot, which has no direction.
+    angle: Option<f64>,
     /// How far the pointer has turned around the pivot since the press, in degrees: it adds up
     /// past a half turn.
     turned: f64,
@@ -32,18 +35,30 @@ impl Session {
         self.layer_handle = handle;
     }
 
+    /// Tells where the pointer is, in cells of the screen with a fraction (the middle of cell
+    /// (3, 2) is (3.5, 2.5)); the interface calls it before each press, drag and release. Turning
+    /// and scaling read it, so they follow the pointer finer than a cell; without it they use the
+    /// middle of the cell.
+    pub fn set_layer_pointer(&mut self, x: f32, y: f32) {
+        self.layer_pointer = Some((x, y));
+    }
+
     /// Whether the current layer refuses edits.
     pub(super) fn layer_locked(&self) -> bool {
         self.doc.layers().get(self.layer).is_some_and(|l| l.locked)
     }
 
-    /// The centre of cell (`x`, `y`) of the screen, in pixels.
+    /// The pointer in pixels, given the cell (`x`, `y`) it is on: the position the interface
+    /// told when it lies in that cell, else the centre of the cell.
     fn pixels(&self, x: i32, y: i32) -> (f64, f64) {
         let geo = self.doc.geometry();
-        (
-            (f64::from(x) + 0.5) * f64::from(geo.cell_w),
-            (f64::from(y) + 0.5) * f64::from(geo.cell_h),
-        )
+        let (fx, fy) = match self.layer_pointer {
+            Some((px, py)) if px.floor() as i32 == x && py.floor() as i32 == y => {
+                (f64::from(px), f64::from(py))
+            }
+            _ => (f64::from(x) + 0.5, f64::from(y) + 0.5),
+        };
+        (fx * f64::from(geo.cell_w), fy * f64::from(geo.cell_h))
     }
 
     /// The start of a drag pressed on cell `origin`.
@@ -66,7 +81,8 @@ impl Session {
             position: pose.offset,
             rotation: 0,
             scale: 100,
-            angle: 0.0,
+            start: (0.0, 0.0),
+            angle: None,
             turned: 0.0,
         };
         if let Some(Value::Point(position)) = shown(Property::Position) {
@@ -79,7 +95,8 @@ impl Session {
             grab.scale = scale;
         }
         let (px, py) = self.pixels(origin.0, origin.1);
-        grab.angle = (py - pivot.1).atan2(px - pivot.0).to_degrees();
+        grab.start = (px, py);
+        grab.angle = ((px, py) != pivot).then(|| (py - pivot.1).atan2(px - pivot.0).to_degrees());
         grab
     }
 
@@ -103,17 +120,17 @@ impl Session {
             )),
             LayerHandle::Rotate if !on_pivot => {
                 let angle = dy.atan2(dx).to_degrees();
-                let mut step = angle - grab.angle;
+                // The first direction after a press on the pivot is where the turn starts.
+                let mut step = angle - grab.angle.unwrap_or(angle);
                 // The shortest way round from the last angle.
                 step -= 360.0 * (step / 360.0).round();
                 grab.turned += step;
-                grab.angle = angle;
+                grab.angle = Some(angle);
                 let degrees = f64::from(grab.rotation) + grab.turned;
                 Some((Property::Rotation, Value::Number(degrees.round() as i32)))
             }
             LayerHandle::Scale if !on_pivot => {
-                let (sx, sy) = self.pixels(grab.origin.0, grab.origin.1);
-                let start = (sx - grab.pivot.0).hypot(sy - grab.pivot.1);
+                let start = (grab.start.0 - grab.pivot.0).hypot(grab.start.1 - grab.pivot.1);
                 (start > 0.0).then(|| {
                     let percent = f64::from(grab.scale) * dx.hypot(dy) / start;
                     let percent = percent.clamp(f64::from(*SCALE.start()), f64::from(*SCALE.end()));
@@ -218,6 +235,44 @@ mod tests {
         let mut anchored = with(Property::Anchor, Value::Point((4, 0)));
         drag(&mut anchored, LayerHandle::Rotate, (16, 10), (14, 12));
         assert_eq!(anchored.doc().layers()[0].motion.rotation.value, 90);
+    }
+
+    #[test]
+    fn a_pointer_between_cell_centres_turns_exactly() {
+        let mut s = session(1);
+        s.set_layer_handle(LayerHandle::Rotate);
+        // The pivot is (10.5, 10.5). A press at (15.9, 10.5) and a release at (10.5, 15.9)
+        // are a quarter turn apart, though the cells hold them 5 and 5.4 cells off the middle.
+        s.set_layer_pointer(15.9, 10.5);
+        s.pointer_down(15, 10);
+        s.set_layer_pointer(13.0, 14.0);
+        s.pointer_drag(13, 14);
+        s.set_layer_pointer(10.5, 15.9);
+        s.pointer_up(10, 15);
+        let turned = motion(&s).rotation.value;
+        assert!((89..=91).contains(&turned), "{turned}");
+    }
+
+    #[test]
+    fn a_press_on_the_pivot_starts_the_turn_where_the_pointer_leaves_it() {
+        let mut s = session(1);
+        s.set_layer_handle(LayerHandle::Rotate);
+        s.pointer_down(10, 10);
+        s.pointer_drag(10, 15);
+        s.pointer_drag(10, 17);
+        s.pointer_up(10, 17);
+        assert_eq!(
+            motion(&s).rotation.value,
+            0,
+            "no jump to the absolute angle"
+        );
+        let mut s = session(1);
+        s.set_layer_handle(LayerHandle::Rotate);
+        s.pointer_down(10, 10);
+        s.pointer_drag(10, 15);
+        s.pointer_drag(5, 10);
+        s.pointer_up(5, 10);
+        assert_eq!(motion(&s).rotation.value, 90);
     }
 
     #[test]

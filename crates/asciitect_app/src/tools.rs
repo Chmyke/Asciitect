@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(what.to_string(), "Right-click on a tool");
         assert_eq!(
             does.to_string(),
-            "Makes it the right-click tool (not Select, Text, Reference or Move layer)"
+            "Makes it the right-click tool (drawing tools only)"
         );
     }
 

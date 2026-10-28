@@ -434,7 +434,9 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     };
     let doc = editor.session.doc();
     let (x, y) = view::cell_at(image, doc.cols(), doc.rows(), pos);
+    let (fx, fy) = view::cell_pos(image, doc.cols(), doc.rows(), pos);
     let session = &mut editor.session;
+    session.set_layer_pointer(fx, fy);
     let pointer = ui.input(|i| i.pointer.clone());
     if let Some(lead) = session.gesture_button() {
         let button = egui_button(lead);

@@ -151,6 +151,14 @@ pub fn cell_at(image: Rect, cols: u32, rows: u32, pos: Pos2) -> (i32, i32) {
     (x.floor() as i32, y.floor() as i32)
 }
 
+/// The position under a screen position in cells with a fraction: `cell_at` is its floor.
+pub fn cell_pos(image: Rect, cols: u32, rows: u32, pos: Pos2) -> (f32, f32) {
+    (
+        (pos.x - image.min.x) / (image.width() / cols as f32),
+        (pos.y - image.min.y) / (image.height() / rows as f32),
+    )
+}
+
 /// The screen rectangle of a block of cells.
 pub fn cells_rect(image: Rect, cols: u32, rows: u32, x: i32, y: i32, w: u32, h: u32) -> Rect {
     let cell = Vec2::new(image.width() / cols as f32, image.height() / rows as f32);

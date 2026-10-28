@@ -34,7 +34,7 @@ pub use working::{Destination, Work};
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
 /// Width, in points, of the shortcuts window, whatever its search leaves in the list.
-const HELP_WIDTH: f32 = 580.0;
+const HELP_WIDTH: f32 = 560.0;
 
 /// What to do once unsaved changes are saved or discarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
