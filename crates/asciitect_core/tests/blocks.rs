@@ -376,3 +376,96 @@ fn duplicating_frames_inside_a_block_lengthens_it() {
     s.undo();
     assert_eq!(*s.doc(), blocks());
 }
+
+fn move_frame(from: usize, to: usize) -> TimelineEdit {
+    TimelineEdit::MoveFrame {
+        from,
+        to,
+        tags: vec![],
+        rows: None,
+    }
+}
+
+/// The blocks a move's inverse keeps, as (layer, start, lengths).
+fn kept(inverse: &Op) -> Option<Vec<(usize, usize, Vec<usize>)>> {
+    let Op::Timeline(TimelineEdit::MoveFrame { rows, .. }) = inverse else {
+        panic!("not a move: {inverse:?}");
+    };
+    rows.as_ref().map(|rows| {
+        rows.iter()
+            .map(|row| {
+                let lens = row.runs.iter().map(|run| run.len).collect();
+                (row.layer, row.start, lens)
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn moving_a_frame_of_one_frame_blocks_keeps_no_drawing_for_undo() {
+    let dense = (0..6).map(|x| grid(Some(x % 2))).collect();
+    let mut doc = document(6, dense, (0..6).collect());
+    let before = doc.clone();
+    let inverse = apply(&mut doc, move_frame(0, 5));
+    assert_eq!(kept(&inverse), None);
+    let after = doc.clone();
+    let redo = undo(&mut doc, inverse);
+    assert_eq!(kept(&redo), None);
+    assert_eq!(doc, before);
+    undo(&mut doc, redo);
+    assert_eq!(doc, after);
+}
+
+#[test]
+fn a_move_away_from_blocks_or_in_place_keeps_no_drawing() {
+    // A B B B C D: frame 5 to 4 meets only one-frame blocks.
+    let mut doc = document(
+        6,
+        vec![grid(None), grid(Some(0)), grid(Some(1)), grid(None)],
+        vec![0, 1, 1, 1, 2, 3],
+    );
+    assert_eq!(kept(&apply(&mut doc, move_frame(5, 4))), None);
+    assert_eq!(kept(&apply(&mut doc, move_frame(2, 2))), None);
+}
+
+#[test]
+fn only_the_layers_with_a_block_in_the_move_keep_their_drawings() {
+    let mut doc = blocks();
+    apply(
+        &mut doc,
+        TimelineEdit::Layer {
+            index: 1,
+            value: Some(layer("Top")),
+            runs: (0..5)
+                .map(|_| Run {
+                    len: 1,
+                    grid: grid(None),
+                })
+                .collect(),
+        },
+    );
+    let before = doc.clone();
+    let inverse = apply(&mut doc, move_frame(2, 4));
+    assert_eq!(kept(&inverse), Some(vec![(0, 1, vec![3, 1])]));
+    let after = doc.clone();
+    let redo = undo(&mut doc, inverse);
+    assert_eq!(doc, before);
+    undo(&mut doc, redo);
+    assert_eq!(doc, after);
+}
+
+#[test]
+fn moving_a_frame_at_the_edge_of_a_block_undoes_and_redoes_exactly() {
+    // A B B B C: the first frame of the block goes before A, the last one after C.
+    for (from, to) in [(1, 0), (3, 4)] {
+        let mut doc = blocks();
+        let before = doc.clone();
+        let inverse = apply(&mut doc, move_frame(from, to));
+        assert_eq!(doc.cels().len(), 4, "{from} -> {to}");
+        let after = doc.clone();
+        let redo = undo(&mut doc, inverse);
+        assert_eq!(doc, before, "{from} -> {to}");
+        undo(&mut doc, redo);
+        assert_eq!(doc, after, "{from} -> {to}");
+    }
+}

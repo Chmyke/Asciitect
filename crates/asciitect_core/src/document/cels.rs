@@ -156,6 +156,7 @@ impl CelStore {
     }
 
     /// Appends a frame of new drawings, one per layer, bottom first.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn push_frame(&mut self, fresh: impl Iterator<Item = Grid>) {
         for grid in fresh {
             self.slots.push(self.grids.len() as u32);
@@ -164,6 +165,7 @@ impl CelStore {
     }
 
     /// Appends a layer on top whose frames all have a drawing of their own, one per frame.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn push_layer(&mut self, mut fresh: impl FnMut() -> Grid) {
         let frames = self.frames();
         let old = self.layers;
@@ -394,14 +396,19 @@ impl CelStore {
     /// Moves the frame at `from` to `to`, shifting the frames between, and cuts each block the
     /// move leaves in pieces (see `split_broken`). The caller knows both are in the table.
     pub(crate) fn move_frame(&mut self, from: usize, to: usize) {
+        self.rotate(from, to);
+        self.split_broken();
+        self.renumber();
+    }
+
+    /// Moves the row of slots at `from` to `to`, as is. The caller knows both are in the table.
+    fn rotate(&mut self, from: usize, to: usize) {
         let n = self.layers;
         if from < to {
             self.slots[from * n..(to + 1) * n].rotate_left(n);
         } else if from > to {
             self.slots[to * n..(from + 1) * n].rotate_right(n);
         }
-        self.split_broken();
-        self.renumber();
     }
 
     /// Moves the layer at `from` to `to` in every frame, with its blocks. The caller knows both
@@ -442,32 +449,44 @@ impl CelStore {
         Some(copies.collect())
     }
 
-    /// For each layer, bottom first, copies of the blocks that `start..=end` meets, from the
-    /// first one's start. The caller knows the frames are in the table.
+    /// For each layer, bottom first, where a block of several frames meets `start..=end`: copies
+    /// of the blocks the range meets, from the first one's start. The other layers are left out:
+    /// a move there cuts nothing, and moving back undoes it exactly. The caller knows the frames
+    /// are in the table.
+    ///
+    /// WHY: a move on a layer of one-frame blocks keeps no copy, as before blocks existed; only
+    /// what a move may cut costs memory in the history.
     pub(crate) fn rows(&self, start: usize, end: usize) -> Vec<LayerRuns> {
         (0..self.layers)
-            .map(|layer| {
+            .filter_map(|layer| {
                 let (start, end) = self.aligned(layer, start, end);
-                LayerRuns {
-                    start,
-                    runs: self.runs(layer, start, end).unwrap_or_default(),
-                }
+                let runs = self.runs(layer, start, end)?;
+                runs.iter()
+                    .any(|run| run.len > 1)
+                    .then_some(LayerRuns { layer, start, runs })
             })
             .collect()
     }
 
-    /// Writes `rows` back, one per layer, each over frames that hold `start..=end`: what `rows`
-    /// read. `false`, changing nothing, when they do not fit so.
-    pub(crate) fn put_back(&mut self, start: usize, end: usize, rows: Vec<LayerRuns>) -> bool {
-        let fits = rows.len() == self.layers
+    /// Moves the frame at `from` back to `to` and writes `rows` over their layers, each over
+    /// frames that hold `from` and `to`: undoes the move that `rows` was read before. `false`,
+    /// changing nothing, when they do not fit so.
+    pub(crate) fn move_frame_back(&mut self, from: usize, to: usize, rows: Vec<LayerRuns>) -> bool {
+        let (start, end) = (from.min(to), from.max(to));
+        let fits = end < self.frames()
+            && rows.windows(2).all(|pair| pair[0].layer < pair[1].layer)
             && rows.iter().all(|row| {
-                row.start <= start && self.end_of(row.start, &row.runs).is_some_and(|e| e >= end)
+                row.layer < self.layers
+                    && row.start <= start
+                    && self.end_of(row.start, &row.runs).is_some_and(|e| e >= end)
             });
         if !fits {
             return false;
         }
-        for (layer, row) in rows.into_iter().enumerate() {
-            self.write_column(layer, row.start, row.runs);
+        // The layers left out of `rows` were not cut: moving their slots back is exact.
+        self.rotate(from, to);
+        for row in rows {
+            self.write_column(row.layer, row.start, row.runs);
         }
         self.renumber();
         true

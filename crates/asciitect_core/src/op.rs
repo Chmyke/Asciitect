@@ -1031,6 +1031,7 @@ mod tests {
             to: 1,
             tags: vec![],
             rows: Some(vec![crate::LayerRuns {
+                layer: 0,
                 start: 0,
                 runs: vec![crate::Run {
                     len: 2,

@@ -12,9 +12,10 @@ pub struct Run {
     pub grid: Grid,
 }
 
-/// The blocks of one layer from frame `start` on, in frame order.
+/// The blocks of the layer at `layer` from frame `start` on, in frame order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerRuns {
+    pub layer: usize,
     pub start: usize,
     pub runs: Vec<Run>,
 }
@@ -66,8 +67,10 @@ pub enum TimelineEdit {
         to: usize,
         /// The document's tags once the move is done.
         tags: Vec<Tag>,
-        /// `None` to move. An inverse holds `Some`: for each layer, bottom first, the blocks that
-        /// met `min(from, to)..=max(from, to)` before the move, put back as they were.
+        /// `None` to move. The inverse of a move that met blocks of several frames holds `Some`:
+        /// for each layer where one met `min(from, to)..=max(from, to)`, bottom first, the blocks
+        /// the range met before the move, put back as they were once the frame is moved back.
+        /// The other layers were not cut, and moving back undoes them exactly.
         rows: Option<Vec<LayerRuns>>,
     },
     /// Moves the layer at `from` to index `to` in every frame, shifting the layers between.
@@ -289,7 +292,6 @@ impl TimelineEdit {
                     return Err(OpError::NoSuchCel);
                 }
                 check_tags(&tags, doc.frames.len())?;
-                let (low, high) = (from.min(to), from.max(to));
                 if let Some(rows) = &rows {
                     check_grids(
                         doc,
@@ -297,15 +299,20 @@ impl TimelineEdit {
                             .flat_map(|row| row.runs.iter().map(|run| &run.grid)),
                     )?;
                 }
-                // The blocks the move may cut, as they are: what its inverse puts back.
-                let before = doc.cels.rows(low, high);
+                // The blocks the move may cut, as they are: what its inverse puts back. A move in
+                // place, or one that meets no block of several frames, cuts nothing.
+                let before = if from == to {
+                    Vec::new()
+                } else {
+                    doc.cels.rows(from.min(to), from.max(to))
+                };
                 match rows {
                     None => {
                         changed = from != to || tags != doc.tags;
                         doc.cels.move_frame(from, to);
                     }
                     Some(rows) => {
-                        if !doc.cels.put_back(low, high, rows) {
+                        if !doc.cels.move_frame_back(from, to, rows) {
                             return Err(OpError::NoSuchCel);
                         }
                     }
@@ -315,7 +322,7 @@ impl TimelineEdit {
                     from: to,
                     to: from,
                     tags: std::mem::replace(&mut doc.tags, tags),
-                    rows: Some(before),
+                    rows: (!before.is_empty()).then_some(before),
                 }
             }
             Self::MoveLayer { from, to } => {
