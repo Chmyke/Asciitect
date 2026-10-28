@@ -9,6 +9,25 @@ use asciitect_io::{
 use asciitect_render::render_frame;
 use asciitect_text::GifDefect;
 
+#[allow(dead_code)]
+mod support;
+
+#[test]
+fn a_block_exports_the_same_gif_as_its_copies() {
+    let (block, dense) = support::blocks::block_and_dense();
+    assert!(!block.is_dense() && dense.is_dense());
+    for scale in [1, 3] {
+        let options = GifOptions {
+            scale,
+            looping: true,
+        };
+        let shared = export_gif(&block, options).unwrap();
+        let copies = export_gif(&dense, options).unwrap();
+        assert!(shared.bytes == copies.bytes, "scale {scale}");
+        assert_eq!(shared.timing_adjusted, copies.timing_adjusted);
+    }
+}
+
 fn drawing() -> Document {
     let mut doc = Document::new(3, 1, Font::new(1, 1).unwrap()).unwrap();
     doc.palette = Palette::from_colors(vec![Rgb::new(255, 0, 0), Rgb::new(0, 0, 255)]);

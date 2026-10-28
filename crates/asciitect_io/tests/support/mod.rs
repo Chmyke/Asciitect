@@ -2,6 +2,9 @@
 
 use asciitect_core::{Cell, ColorId, Document, Font, Ink, Palette, Rgb};
 
+#[allow(dead_code)]
+pub mod blocks;
+
 /// Small deterministic generator: the same seed gives the same drawing everywhere.
 pub struct Lcg(pub u64);
 

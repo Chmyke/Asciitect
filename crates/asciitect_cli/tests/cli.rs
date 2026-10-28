@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use asciitect_core::{Cell, ColorId, Document, Font, Ink, Reference};
+use asciitect_core::{Cell, ColorId, Document, DocumentParts, Font, Ink, Reference};
 use asciitect_io::{
     GifOptions, ImportOptions, MAX_IMPORT_BYTES, default_font, export_gif, export_png, export_text,
     import_ttf, picture_from_rgba, read_project, write_font_file, write_project,
@@ -42,6 +42,51 @@ fn check_describes_a_valid_project() {
     assert_eq!(
         stdout.trim(),
         format!("ok: 4x2 cells, 1 layer(s), 1 frame(s), {glyphs} glyph(s), 64 color(s)")
+    );
+}
+
+/// The same drawing with one private copy per layer and image.
+fn dense_twin(doc: &Document) -> Document {
+    let layers = doc.layers().len();
+    let cels = (0..doc.frames().len() * layers)
+        .map(|case| doc.cel(case % layers, case / layers).unwrap().clone())
+        .collect();
+    Document::from_parts(DocumentParts {
+        cols: doc.cols(),
+        rows: doc.rows(),
+        palette: doc.palette.clone(),
+        font: doc.font.clone(),
+        cell_shape: doc.cell_shape(),
+        mirror: doc.mirror(),
+        layers: doc.layers().to_vec(),
+        frames: doc.frames().to_vec(),
+        cels,
+        slots: None,
+        tags: doc.tags.clone(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn check_describes_a_block_file_like_its_dense_twin() {
+    // `check` is the command that reports layer and frame counts (there is no `info`).
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../asciitect_io/tests/golden");
+    let block_path = golden.join("block.asciitect");
+    let doc = read_project(&std::fs::read_to_string(&block_path).unwrap()).unwrap();
+    assert!(!doc.is_dense());
+    let dir = tempfile::tempdir().unwrap();
+    let dense_path = dir.path().join("dense.asciitect");
+    std::fs::write(&dense_path, write_project(&dense_twin(&doc))).unwrap();
+
+    let block = cli(&["check", block_path.to_str().unwrap()]);
+    let dense = cli(&["check", dense_path.to_str().unwrap()]);
+    assert!(block.status.success(), "{}", stderr(&block));
+    assert!(dense.status.success(), "{}", stderr(&dense));
+    assert_eq!(stdout(&block), stdout(&dense));
+    assert!(
+        stdout(&block).contains("8x4 cells, 2 layer(s), 4 frame(s)"),
+        "{}",
+        stdout(&block)
     );
 }
 

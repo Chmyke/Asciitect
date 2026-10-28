@@ -6,7 +6,10 @@ use std::path::Path;
 use asciitect_core::{
     Cell, ColorId, Document, Font, Op, Palette, Rgb, Session, TimelineEdit, Tool,
 };
-use asciitect_io::{GifOptions, default_font, export_gif, export_png};
+use asciitect_io::{GifOptions, default_font, export_gif, export_png, read_project, write_project};
+
+#[allow(dead_code)]
+mod support;
 
 /// A blue band on the bottom layer, yellow text on the top layer.
 fn sample() -> Document {
@@ -101,4 +104,27 @@ fn exact_timing_matches_the_reference_gif_byte_for_byte() {
         exported.bytes == reference,
         "GIF differs from tests/golden/exact_timing.gif"
     );
+}
+
+/// 8 x 4 cells, two layers, four images: layer 0 shares one drawing over images 0 to 2.
+#[test]
+fn block_file_opens_and_exports_like_its_dense_twin() {
+    let (block, dense) = support::blocks::block_and_dense();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/block.asciitect");
+    if std::env::var("ASCIITECT_BLESS").is_ok_and(|value| value == "1") {
+        std::fs::write(&path, write_project(&block)).unwrap();
+    }
+    let text =
+        std::fs::read_to_string(&path).expect("no reference file: run once with ASCIITECT_BLESS=1");
+    assert!(text.starts_with("asciitect 5\n"));
+    assert_eq!(text.matches("\nsame ").count(), 2);
+    let opened = read_project(&text).unwrap();
+    assert!(!opened.is_dense());
+    assert_eq!(opened, block);
+    assert_eq!(write_project(&opened), text);
+    for frame in 0..4 {
+        let from_file = export_png(&opened, frame, 2).unwrap();
+        let from_copies = export_png(&dense, frame, 2).unwrap();
+        assert!(from_file == from_copies, "image {frame}");
+    }
 }
