@@ -107,6 +107,7 @@ fn the_new_layer_is_on_top_visible_and_named() {
             name: "sunset".to_owned(),
             visible: true,
             locked: false,
+            motion: Box::default(),
         }
     );
     assert_eq!(doc.layers()[..2], before.layers()[..]);

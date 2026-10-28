@@ -515,6 +515,7 @@ fn nothing_on_a_locked_layer() {
         name: "locked".to_owned(),
         visible: true,
         locked: true,
+        motion: Box::default(),
     });
     let before = s.revision();
     for tool in [

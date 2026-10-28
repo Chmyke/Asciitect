@@ -442,6 +442,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
             name: one_line(parts.next().unwrap_or("")),
             visible,
             locked,
+            motion: Box::default(),
         });
     }
 
@@ -680,6 +681,7 @@ mod tests {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![grid],
@@ -884,6 +886,7 @@ mod tests {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }; frames],
             cels: vec![grid_with(Some(35))],
@@ -917,6 +920,7 @@ mod tests {
             name: name.to_owned(),
             visible: true,
             locked: false,
+            motion: Box::default(),
         };
         let mut backed = grid_with(Some(35));
         backed.set(

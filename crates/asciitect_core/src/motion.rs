@@ -1,0 +1,446 @@
+//! ROLE: the animatable transform of a layer: four keyed tracks (position, anchor, scale,
+//! rotation) and the preset easing curves between their keys. No I/O, no UI.
+//!
+//! WHY integers everywhere: a `Layer` stays `Eq` and a file writes byte for byte; a curve is in
+//! thousandths, a scale in percent, a rotation in degrees, a position in whole cells.
+
+use std::ops::RangeInclusive;
+
+/// Percent; 100 leaves the layer at its size.
+pub const SCALE: RangeInclusive<i32> = 1..=1600;
+/// Degrees, clockwise; several turns are allowed.
+pub const ROTATION: RangeInclusive<i32> = -36_000..=36_000;
+/// Cells, for a position or an anchor.
+pub const CELLS: RangeInclusive<i32> = -4096..=4096;
+
+/// A cubic Bezier easing curve through (0, 0) and (1, 1), its two control points in thousandths,
+/// as in CSS `cubic-bezier`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bezier {
+    pub x1: i16,
+    pub y1: i16,
+    pub x2: i16,
+    pub y2: i16,
+}
+
+impl Bezier {
+    /// One coordinate of the curve at parameter `t`, from the control values `a` and `b`.
+    fn coord(a: f64, b: f64, t: f64) -> f64 {
+        let u = 1.0 - t;
+        3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+    }
+
+    /// The slope of `coord` at `t`.
+    fn slope(a: f64, b: f64, t: f64) -> f64 {
+        let u = 1.0 - t;
+        3.0 * u * u * a + 6.0 * u * t * (b - a) + 3.0 * t * t * (1.0 - b)
+    }
+
+    /// The eased progress for a linear progress `x` in 0..=1: solves `x(t) = x`, then gives `y(t)`.
+    pub fn y_at(self, x: f64) -> f64 {
+        let (x1, x2) = (f64::from(self.x1) / 1000.0, f64::from(self.x2) / 1000.0);
+        let (y1, y2) = (f64::from(self.y1) / 1000.0, f64::from(self.y2) / 1000.0);
+        let x = x.clamp(0.0, 1.0);
+        if x == 0.0 || x == 1.0 {
+            return x;
+        }
+        let mut t = x;
+        for _ in 0..8 {
+            let err = Self::coord(x1, x2, t) - x;
+            if err.abs() < 1e-9 {
+                return Self::coord(y1, y2, t);
+            }
+            let slope = Self::slope(x1, x2, t);
+            if slope.abs() < 1e-6 {
+                break;
+            }
+            t = (t - err / slope).clamp(0.0, 1.0);
+        }
+        if (Self::coord(x1, x2, t) - x).abs() >= 1e-9 {
+            // WHY: Newton can stall on a flat slope; bisection always converges on a monotonic x(t).
+            let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+            for _ in 0..60 {
+                t = (lo + hi) / 2.0;
+                if Self::coord(x1, x2, t) < x {
+                    lo = t;
+                } else {
+                    hi = t;
+                }
+            }
+        }
+        Self::coord(y1, y2, t)
+    }
+}
+
+/// How a key hands over to the next one on its track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ease {
+    /// Keeps the key's value until the next key, then jumps.
+    Hold,
+    Curve(Bezier),
+}
+
+impl Ease {
+    pub const LINEAR: Ease = Ease::Curve(Bezier {
+        x1: 0,
+        y1: 0,
+        x2: 1000,
+        y2: 1000,
+    });
+    pub const EASE_IN: Ease = Ease::Curve(Bezier {
+        x1: 420,
+        y1: 0,
+        x2: 1000,
+        y2: 1000,
+    });
+    pub const EASE_OUT: Ease = Ease::Curve(Bezier {
+        x1: 0,
+        y1: 0,
+        x2: 580,
+        y2: 1000,
+    });
+    pub const EASE_IN_OUT: Ease = Ease::Curve(Bezier {
+        x1: 420,
+        y1: 0,
+        x2: 580,
+        y2: 1000,
+    });
+    /// The curves a key offers: Linear, Ease in, Ease out, Ease in-out, Hold.
+    pub const PRESETS: [Ease; 5] = [
+        Self::LINEAR,
+        Self::EASE_IN,
+        Self::EASE_OUT,
+        Self::EASE_IN_OUT,
+        Self::Hold,
+    ];
+
+    /// The share of the way from this key's value to the next one's at linear progress `t`.
+    pub fn progress(self, t: f64) -> f64 {
+        match self {
+            Self::Hold => {
+                if t >= 1.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Self::Curve(b) => b.y_at(t),
+        }
+    }
+}
+
+/// One keyed value; its curve governs the segment that follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key<T> {
+    pub frame: usize,
+    pub value: T,
+    pub ease: Ease,
+}
+
+/// A value that blends channel by channel. Two channels cover a point; a number uses the first.
+pub trait Channels: Copy {
+    fn channels(self) -> [f64; 2];
+}
+
+impl Channels for i32 {
+    fn channels(self) -> [f64; 2] {
+        [f64::from(self), 0.0]
+    }
+}
+
+/// A position or an anchor, in cells.
+pub type CellPoint = (i32, i32);
+
+impl Channels for CellPoint {
+    fn channels(self) -> [f64; 2] {
+        [f64::from(self.0), f64::from(self.1)]
+    }
+}
+
+/// A property's value over time: a base value, or keys (sorted, one per frame) that replace it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track<T> {
+    /// The value while there are no keys.
+    pub value: T,
+    pub keys: Vec<Key<T>>,
+}
+
+impl<T: Channels> Track<T> {
+    pub fn new(value: T) -> Self {
+        Self {
+            value,
+            keys: Vec::new(),
+        }
+    }
+
+    /// Whether the value changes over time, that is, the track has keys.
+    pub fn animated(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    pub fn key_at(&self, frame: usize) -> Option<&Key<T>> {
+        self.keys
+            .binary_search_by_key(&frame, |k| k.frame)
+            .ok()
+            .map(|i| &self.keys[i])
+    }
+
+    /// The value at a (possibly fractional) frame: held before the first key and after the last.
+    pub fn value_at(&self, frame: f64) -> [f64; 2] {
+        let (Some(first), Some(last)) = (self.keys.first(), self.keys.last()) else {
+            return self.value.channels();
+        };
+        if frame <= first.frame as f64 {
+            return first.value.channels();
+        }
+        if frame >= last.frame as f64 {
+            return last.value.channels();
+        }
+        let next = self.keys.partition_point(|k| (k.frame as f64) <= frame);
+        let (a, b) = (&self.keys[next - 1], &self.keys[next]);
+        let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
+        let p = a.ease.progress(t);
+        let (va, vb) = (a.value.channels(), b.value.channels());
+        [va[0] + (vb[0] - va[0]) * p, va[1] + (vb[1] - va[1]) * p]
+    }
+
+    /// Sets the key at `frame`, keeping its curve if it had one (Linear for a new key).
+    pub fn set_key(&mut self, frame: usize, value: T) {
+        match self.keys.binary_search_by_key(&frame, |k| k.frame) {
+            Ok(i) => self.keys[i].value = value,
+            Err(i) => self.keys.insert(
+                i,
+                Key {
+                    frame,
+                    value,
+                    ease: Ease::LINEAR,
+                },
+            ),
+        }
+    }
+
+    /// Moves every key to `remap(frame)` or drops it on `None`. When two keys land on one frame
+    /// the earlier one is kept.
+    pub fn shift_frames(&mut self, remap: &impl Fn(usize) -> Option<usize>) {
+        let mut moved: Vec<Key<T>> = self
+            .keys
+            .iter()
+            .filter_map(|k| remap(k.frame).map(|frame| Key { frame, ..*k }))
+            .collect();
+        moved.sort_by_key(|k| k.frame);
+        moved.dedup_by_key(|k| k.frame);
+        self.keys = moved;
+    }
+}
+
+/// The four animatable properties of a layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Property {
+    Position,
+    Anchor,
+    Scale,
+    Rotation,
+}
+
+impl Property {
+    pub const ALL: [Property; 4] = [Self::Position, Self::Anchor, Self::Scale, Self::Rotation];
+}
+
+/// A property's value at the generic boundary: a point or a number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Value {
+    Point(CellPoint),
+    Number(i32),
+}
+
+/// The transform of a layer over time. The neutral motion leaves the layer as drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Motion {
+    /// Offset of the layer, in cells.
+    pub position: Track<CellPoint>,
+    /// The pivot of scale and rotation, in cells from the canvas center.
+    pub anchor: Track<CellPoint>,
+    /// Percent.
+    pub scale: Track<i32>,
+    /// Degrees, clockwise.
+    pub rotation: Track<i32>,
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            position: Track::new((0, 0)),
+            anchor: Track::new((0, 0)),
+            scale: Track::new(100),
+            rotation: Track::new(0),
+        }
+    }
+}
+
+fn clamp_point((x, y): CellPoint) -> CellPoint {
+    (
+        x.clamp(*CELLS.start(), *CELLS.end()),
+        y.clamp(*CELLS.start(), *CELLS.end()),
+    )
+}
+
+impl Motion {
+    /// Whether the motion changes nothing: no keys and every base value at its default.
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// A property at a (possibly fractional) frame. A number fills only the first element.
+    pub fn value_at(&self, p: Property, frame: f64) -> [f64; 2] {
+        match p {
+            Property::Position => self.position.value_at(frame),
+            Property::Anchor => self.anchor.value_at(frame),
+            Property::Scale => self.scale.value_at(frame),
+            Property::Rotation => self.rotation.value_at(frame),
+        }
+    }
+
+    /// A property's base value (what it is while it has no keys).
+    pub fn get(&self, p: Property) -> Value {
+        match p {
+            Property::Position => Value::Point(self.position.value),
+            Property::Anchor => Value::Point(self.anchor.value),
+            Property::Scale => Value::Number(self.scale.value),
+            Property::Rotation => Value::Number(self.rotation.value),
+        }
+    }
+
+    /// Sets a property, clamped to its bounds: its base value for `None`, else the key at that
+    /// frame. Returns false and changes nothing when `v` is not the kind the property holds.
+    pub fn set(&mut self, p: Property, frame: Option<usize>, v: Value) -> bool {
+        match (p, v) {
+            (Property::Position, Value::Point(v)) => {
+                set_track(&mut self.position, frame, clamp_point(v));
+            }
+            (Property::Anchor, Value::Point(v)) => {
+                set_track(&mut self.anchor, frame, clamp_point(v));
+            }
+            (Property::Scale, Value::Number(v)) => {
+                set_track(
+                    &mut self.scale,
+                    frame,
+                    v.clamp(*SCALE.start(), *SCALE.end()),
+                );
+            }
+            (Property::Rotation, Value::Number(v)) => {
+                let (lo, hi) = (*ROTATION.start(), *ROTATION.end());
+                set_track(&mut self.rotation, frame, v.clamp(lo, hi));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Moves or drops every key (on `None`) when frames are inserted, deleted or reordered.
+    pub fn shift_frames(&mut self, remap: impl Fn(usize) -> Option<usize>) {
+        self.position.shift_frames(&remap);
+        self.anchor.shift_frames(&remap);
+        self.scale.shift_frames(&remap);
+        self.rotation.shift_frames(&remap);
+    }
+}
+
+fn set_track<T: Channels>(track: &mut Track<T>, frame: Option<usize>, v: T) {
+    match frame {
+        None => track.value = v,
+        Some(f) => track.set_key(f, v),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn key(frame: usize, value: i32, ease: Ease) -> Key<i32> {
+        Key { frame, value, ease }
+    }
+
+    fn two_keys(ease: Ease) -> Track<i32> {
+        Track {
+            value: 7,
+            keys: vec![key(10, 0, ease), key(20, 100, Ease::LINEAR)],
+        }
+    }
+
+    #[test]
+    fn each_preset_at_zero_half_and_one() {
+        let halves = [0.5, 0.3153, 0.6847, 0.5, 0.0];
+        for (ease, half) in Ease::PRESETS.iter().zip(halves) {
+            assert_eq!(ease.progress(0.0), 0.0);
+            assert_eq!(ease.progress(1.0), 1.0);
+            assert!(
+                close(ease.progress(0.5), half),
+                "{ease:?} at half: {}",
+                ease.progress(0.5)
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_holds_before_the_first_key_and_after_the_last() {
+        let t = two_keys(Ease::LINEAR);
+        assert_eq!(t.value_at(0.0)[0], 0.0);
+        assert_eq!(t.value_at(30.0)[0], 100.0);
+        assert!(close(t.value_at(15.0)[0], 50.0));
+    }
+
+    #[test]
+    fn a_track_without_keys_is_its_value() {
+        let t = Track::new((3, -4));
+        assert!(!t.animated());
+        assert_eq!(t.value_at(12.5), [3.0, -4.0]);
+    }
+
+    #[test]
+    fn hold_keeps_the_value_until_the_next_key() {
+        let t = two_keys(Ease::Hold);
+        assert_eq!(t.value_at(19.0)[0], 0.0);
+        assert_eq!(t.value_at(20.0)[0], 100.0);
+    }
+
+    #[test]
+    fn shift_frames_drops_and_moves_keys() {
+        let mut m = Motion::default();
+        for f in [2, 5, 9] {
+            assert!(m.set(Property::Scale, Some(f), Value::Number(f as i32 * 10)));
+        }
+        m.shift_frames(|f| match f {
+            2 => Some(3),
+            5 => None,
+            f => Some(f + 1),
+        });
+        let frames: Vec<_> = m.scale.keys.iter().map(|k| (k.frame, k.value)).collect();
+        assert_eq!(frames, [(3, 20), (10, 90)]);
+        assert!(m.scale.key_at(10).is_some() && m.scale.key_at(9).is_none());
+    }
+
+    #[test]
+    fn neutral_motion_is_default() {
+        let m = Motion::default();
+        assert!(m.is_neutral());
+        assert_eq!(m.get(Property::Position), Value::Point((0, 0)));
+        assert_eq!(m.get(Property::Scale), Value::Number(100));
+        let mut moved = m.clone();
+        moved.set(Property::Rotation, None, Value::Number(90));
+        assert!(!moved.is_neutral());
+    }
+
+    #[test]
+    fn set_clamps_to_bounds_and_refuses_the_wrong_kind() {
+        let mut m = Motion::default();
+        m.set(Property::Scale, None, Value::Number(5000));
+        m.set(Property::Position, Some(4), Value::Point((9999, -9999)));
+        assert_eq!(m.get(Property::Scale), Value::Number(1600));
+        assert_eq!(m.position.key_at(4).unwrap().value, (4096, -4096));
+        assert!(!m.set(Property::Scale, None, Value::Point((1, 1))));
+    }
+}

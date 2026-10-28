@@ -12,8 +12,8 @@ use asciitect_text::ErrorText;
 use crate::cells::desktop_hint;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
-    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Op, OpError, Palette, Placement, Reference,
-    Rgb, check_cells,
+    MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Motion, Op, OpError, Palette, Placement,
+    Reference, Rgb, check_cells,
 };
 
 /// The name and flags of one layer; its cells are the document's cels.
@@ -25,6 +25,10 @@ pub struct Layer {
     /// When set, a `Session` leaves the layer's cells alone while drawing, typing or editing a
     /// selection, and will not delete it.
     pub locked: bool,
+    /// The animated transform of the layer; neutral until keyed.
+    /// WHY boxed: `Op` holds a `Layer` by value in every history step, and four inline tracks
+    /// would take an `Op` from 72 to about 190 bytes.
+    pub motion: Box<Motion>,
 }
 
 /// One step of the animation.
@@ -127,6 +131,7 @@ impl NewLayer {
                 name: layer_name(&self.name),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             }),
             runs: self
                 .cels
@@ -303,6 +308,7 @@ impl Document {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],
             cels: CelStore::dense(1, vec![Grid::new(cols, rows)]),
@@ -572,6 +578,7 @@ impl Document {
             name: name.to_owned(),
             visible: true,
             locked: false,
+            motion: Box::default(),
         });
         old
     }
@@ -995,6 +1002,7 @@ mod tests {
                 name: "Base".into(),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],
             cels: vec![Grid::new(2, 1)],

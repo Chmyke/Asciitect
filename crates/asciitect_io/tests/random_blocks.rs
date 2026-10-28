@@ -21,6 +21,7 @@ fn six() -> Document {
             name: "Base".into(),
             visible: true,
             locked: false,
+            motion: Box::default(),
         }],
         frames: vec![Frame { duration_ms: 100 }; 6],
         cels: (0..6).map(|_| Grid::new(4, 1)).collect(),

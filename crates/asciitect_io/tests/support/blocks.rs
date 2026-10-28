@@ -41,6 +41,7 @@ pub fn block_and_dense() -> (Document, Document) {
                 name: name.into(),
                 visible: true,
                 locked: false,
+                motion: Box::default(),
             })
             .to_vec(),
         frames: [100, 120, 140, 160]

@@ -195,6 +195,7 @@ impl Session {
             name: format!("Layer {}", self.doc.layers().len() + 1),
             visible: true,
             locked: false,
+            motion: Box::default(),
         };
         // An empty frame is a block of one frame: drawing in one frame leaves the others alone.
         let runs = (0..self.doc.frames().len())

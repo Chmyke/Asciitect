@@ -14,6 +14,7 @@ mod grid;
 mod history;
 mod mask;
 mod mirror;
+mod motion;
 mod op;
 mod plain_text;
 mod reference;
@@ -38,6 +39,9 @@ pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use mask::{Channel, Look, Mask};
 pub use mirror::{Mirror, Reflection, mirrored_writes};
+pub use motion::{
+    Bezier, CELLS, CellPoint, Channels, Ease, Key, Motion, Property, ROTATION, SCALE, Track, Value,
+};
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};
 pub use reference::{

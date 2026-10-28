@@ -365,6 +365,7 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 name: format!("n{}", rng.below(3)),
                 visible: rng.chance(70),
                 locked: rng.chance(25),
+                motion: Box::default(),
             });
             "update_layer"
         }

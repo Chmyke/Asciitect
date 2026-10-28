@@ -999,6 +999,7 @@ mod tests {
             name: "n".repeat(700),
             visible: true,
             locked: false,
+            motion: Box::default(),
         };
         let bytes = |edit| Op::Timeline(edit).retained_bytes();
         let frame = bytes(TimelineEdit::Frame {
