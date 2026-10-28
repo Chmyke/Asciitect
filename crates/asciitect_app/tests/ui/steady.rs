@@ -16,7 +16,7 @@ use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette,
 use asciitect_render::MAX_SCALE;
 use asciitect_text::{BarText, CommonText, Phrase, ToolText};
 use eframe::egui::accesskit::{NodeId, Role};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 /// Roles of the widgets a pointer can hover to some effect.
@@ -396,6 +396,27 @@ fn a_floating_selection_leaves_the_canvas_where_it_was_in_the_smallest_window() 
     let found = change_moves(&mut window, float_a_paste);
     assert!(window.state().editor.session.has_floating_selection());
     assert_still(&found);
+}
+
+/// The tool column at the smallest window still holds every tool above the status bar, with the
+/// room of one more button: the Move layer tool made it eleven.
+#[test]
+fn the_toolbar_still_fits_at_880x560() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    let window = window_at(size);
+    let status =
+        egui::containers::panel::PanelState::load(&window.ctx, egui::Id::new("status_bar"))
+            .expect("the status bar left no state")
+            .outer_rect;
+    let last = tool_button(&window, Action::MoveLayerTool).rect();
+    assert!(
+        Rect::from_min_size(Pos2::ZERO, size).contains_rect(last),
+        "{last:?}"
+    );
+    assert!(
+        last.bottom() + 6.0 + 32.0 <= status.top(),
+        "{last:?} above {status:?}: no room for one more button"
+    );
 }
 
 #[test]

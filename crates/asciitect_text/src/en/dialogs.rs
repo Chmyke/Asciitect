@@ -77,7 +77,7 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::MouseRightButton => "Right button on the canvas".into(),
         D::MouseRightButtonDoes => "Draws with the right-click tool (Eraser at first)".into(),
         D::MouseRightClickTool => "Right-click on a tool".into(),
-        D::MouseRightClickToolDoes => "Makes it the right-click tool (not Select, Text or Reference)".into(),
+        D::MouseRightClickToolDoes => "Makes it the right-click tool (not Select, Text, Reference or Move layer)".into(),
         D::MouseAndCanvas => "Mouse and canvas".into(),
         D::Timeline => "Timeline".into(),
         D::Credits => "Credits".into(),

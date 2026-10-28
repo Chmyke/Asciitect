@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use asciitect_core::{SelectShape, Tool, Turn};
-use asciitect_text::{ShortcutText, ToolText};
+use asciitect_text::{LayerText, ShortcutText, ToolText};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
 /// Everything a button or a key can ask the window to do.
@@ -38,6 +38,7 @@ pub enum Action {
     Wand,
     Text,
     ReferenceTool,
+    MoveLayerTool,
     SwapColors,
     ToggleReference,
     SmallerBrush,
@@ -82,7 +83,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 37] = [
+    pub const ALL: [Action; 38] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -111,6 +112,7 @@ impl Action {
         Self::Wand,
         Self::Text,
         Self::ReferenceTool,
+        Self::MoveLayerTool,
         Self::SwapColors,
         Self::ToggleReference,
         Self::SmallerBrush,
@@ -153,6 +155,7 @@ impl Action {
             Self::Wand => ShortcutText::ActionWand,
             Self::Text => ShortcutText::ActionText,
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
+            Self::MoveLayerTool => return LayerText::ToolMoveLayer.to_string(),
             Self::SwapColors => ShortcutText::ActionSwapColors,
             Self::ToggleReference => ShortcutText::ActionToggleReference,
             // The brush stepper of the tool options says the same words.
@@ -207,6 +210,7 @@ impl Action {
             Self::Wand => plain(Key::W),
             Self::Text => plain(Key::T),
             Self::ReferenceTool => plain(Key::P),
+            Self::MoveLayerTool => plain(Key::V),
             Self::SwapColors => plain(Key::X),
             Self::ToggleReference => plain(Key::H),
             Self::SmallerBrush => plain(Key::OpenBracket),
@@ -233,6 +237,7 @@ impl Action {
             Self::Select | Self::Lasso | Self::Wand => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
             Self::ReferenceTool => Some(Tool::Reference),
+            Self::MoveLayerTool => Some(Tool::MoveLayer),
             _ => None,
         }
     }
@@ -522,6 +527,7 @@ mod tests {
             Tool::Select,
             Tool::Text,
             Tool::Reference,
+            Tool::MoveLayer,
         ] {
             assert!(tools.contains(&tool), "{tool:?}");
         }
@@ -752,7 +758,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 37);
+        assert_eq!(Action::ALL.len(), 38);
     }
 
     #[test]

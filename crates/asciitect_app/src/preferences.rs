@@ -50,7 +50,7 @@ pub struct Preferences {
     /// The right panel shows Animation rather than Typographer.
     pub animation_tab: bool,
     pub timeline_height: f32,
-    /// The tool of the right mouse button: never Select, Text or Reference.
+    /// The tool of the right mouse button: never Select, Text, Reference or Move layer.
     pub right_tool: Tool,
     /// The tips of the pencil and of the eraser: an outline and a size.
     pub pencil_tip: BrushTip,
@@ -270,17 +270,19 @@ fn pair(value: &str) -> Option<[f32; 2]> {
     Some([number(a)?, number(b)?])
 }
 
-/// The file name of a right-click tool. Select, Text and Reference cannot be one and are never
+/// The file name of a right-click tool. Select, Text, Reference and Move layer cannot be one and are never
 /// stored.
 fn tool_name(tool: Tool) -> &'static str {
     match tool {
         Tool::Pencil => "pencil", // text-ok
-        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference => "eraser", // text-ok
-        Tool::Line => "line",     // text-ok
-        Tool::Rect => "rect",     // text-ok
+        Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference | Tool::MoveLayer => {
+            "eraser" // text-ok
+        }
+        Tool::Line => "line",       // text-ok
+        Tool::Rect => "rect",       // text-ok
         Tool::Ellipse => "ellipse", // text-ok
-        Tool::Fill => "fill",     // text-ok
-        Tool::Picker => "picker", // text-ok
+        Tool::Fill => "fill",       // text-ok
+        Tool::Picker => "picker",   // text-ok
     }
 }
 

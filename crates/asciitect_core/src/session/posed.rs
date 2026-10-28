@@ -51,6 +51,10 @@ impl Session {
     /// is not painted, as on a layer that does not move. The shapes on a move keep any cell, so
     /// that a line runs to the edge.
     pub(super) fn tool_cell(&self, tool: Tool, x: i32, y: i32) -> Option<(i32, i32)> {
+        // Move layer works in the cells of the screen, through no pose.
+        if tool == Tool::MoveLayer {
+            return Some((x, y));
+        }
         let brush = matches!(
             tool,
             Tool::Pencil | Tool::Eraser | Tool::Fill | Tool::Picker
@@ -68,7 +72,12 @@ impl Session {
     pub(super) fn refuses_pose(&self, tool: Tool) -> bool {
         let previews = match tool {
             Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Text | Tool::Select => true,
-            Tool::Pencil | Tool::Eraser | Tool::Fill | Tool::Picker | Tool::Reference => false,
+            Tool::Pencil
+            | Tool::Eraser
+            | Tool::Fill
+            | Tool::Picker
+            | Tool::Reference
+            | Tool::MoveLayer => false,
         };
         previews && !self.current_pose().is_translation()
     }

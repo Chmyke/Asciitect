@@ -42,6 +42,17 @@ fn tool_buttons_and_keys_choose_the_tool() {
 }
 
 #[test]
+fn v_selects_move_layer() {
+    let mut window = window();
+    key(&mut window, Key::V);
+    assert_eq!(tool(&window), Tool::MoveLayer);
+    key(&mut window, Key::B);
+    press(&mut window, "Move layer");
+    assert_eq!(tool(&window), Tool::MoveLayer);
+    assert_eq!(Action::MoveLayerTool.tip(), "Move layer \u{b7} V");
+}
+
+#[test]
 fn the_ellipse_tool_is_chosen_by_its_button_and_by_o() {
     let mut window = window();
     press(&mut window, "Ellipse");

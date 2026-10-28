@@ -30,6 +30,7 @@ pub enum Icon {
     Wand,
     Text,
     Reference,
+    MoveTool,
     Keyboard,
     Swap,
     Reset,
@@ -70,7 +71,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 58] = [
+    pub const ALL: [Icon; 59] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -92,6 +93,7 @@ impl Icon {
         Self::Wand,
         Self::Text,
         Self::Reference,
+        Self::MoveTool,
         Self::Keyboard,
         Self::Swap,
         Self::Reset,
@@ -746,6 +748,15 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 (10.0, 6.0),
             ]);
             painter.circle_stroke(at(4.5, -4.0), 2.0, stroke);
+        }
+        Icon::MoveTool => {
+            // A cross of two lines with an arrowhead at each end: a layer that goes any way.
+            line(&[(-10.0, 0.0), (10.0, 0.0)]);
+            line(&[(0.0, -10.0), (0.0, 10.0)]);
+            line(&[(-7.0, -3.0), (-10.0, 0.0), (-7.0, 3.0)]);
+            line(&[(7.0, -3.0), (10.0, 0.0), (7.0, 3.0)]);
+            line(&[(-3.0, -7.0), (0.0, -10.0), (3.0, -7.0)]);
+            line(&[(-3.0, 7.0), (0.0, 10.0), (3.0, 7.0)]);
         }
     }
 }

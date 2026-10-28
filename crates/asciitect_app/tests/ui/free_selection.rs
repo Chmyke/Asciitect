@@ -223,7 +223,7 @@ fn select_tooltip(window: &mut Window) -> String {
 
 #[test]
 fn the_tooltip_names_the_variant_then_the_two_others() {
-    let never = "Select, Text and Reference cannot be the right-click tool";
+    let never = "Select, Text, Reference and Move layer cannot be the right-click tool";
     let mut window = window();
     assert_eq!(
         select_tooltip(&mut window),

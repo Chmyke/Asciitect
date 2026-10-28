@@ -4,7 +4,7 @@
 //! `TimelineEdit::Motion`, whose inverse is the motion before; the session only decides what the
 //! new motion is.
 
-use super::{Gesture, Session};
+use super::{Gesture, Session, Tool};
 use crate::history::Spot;
 use crate::{Ease, Key, Motion, Op, Property, Refused, TimelineEdit, Value};
 
@@ -16,6 +16,12 @@ impl Session {
             self.finish_cel_edit();
             self.begin_gesture(Gesture::Motion);
         }
+    }
+
+    /// Whether the motion edits now join one undo step: a run of changes, or a Move layer drag.
+    pub(super) fn in_motion_run(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Motion))
+            || self.gesture_tool() == Some(Tool::MoveLayer)
     }
 
     /// Closes the run of motion changes opened by `begin_motion_edit`.
@@ -142,7 +148,7 @@ impl Session {
             frame,
             property,
         };
-        if matches!(self.gesture, Some(Gesture::Motion)) {
+        if self.in_motion_run() {
             // The run's own step: each edit joins it.
             self.history.set_home(home);
             self.commit(op);

@@ -21,7 +21,7 @@ pub mod fake_browser;
 pub type Window = Harness<'static, App>;
 
 /// The tools in the order of the tool column.
-pub const TOOLS: [Action; 10] = [
+pub const TOOLS: [Action; 11] = [
     Action::Pencil,
     Action::Eraser,
     Action::Line,
@@ -32,6 +32,7 @@ pub const TOOLS: [Action; 10] = [
     Action::Select,
     Action::Text,
     Action::ReferenceTool,
+    Action::MoveLayerTool,
 ];
 
 /// The variants of the Select button, in the order of its menu.

@@ -1,6 +1,6 @@
 //! The drawing area: shows the current frame and turns pointer gestures into session calls.
 
-use asciitect_core::{Button, Combine, Dirty, ViewId};
+use asciitect_core::{Button, Combine, Dirty, LayerHandle, ViewId};
 use eframe::egui::{
     self, Color32, CursorIcon, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, TextureFilter, TextureHandle, TextureOptions,
@@ -11,7 +11,7 @@ use crate::editor::Editor;
 use crate::frame::{Display, Update, color_image, display, update_for_only};
 use crate::view::{self, View};
 use crate::{mirror_axis, resize, theme};
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{LayerText, Phrase, ToolText};
 
 /// The filters of the canvas texture: crisp pixels when the image is enlarged, averaged pixels
 /// when it is reduced below 1:1. `zoom` is screen pixels per image pixel, `step` the image
@@ -334,6 +334,13 @@ pub const GESTURES: [(ToolText, ToolText); 8] = [
     (ToolText::GestureStopTyping, ToolText::GestureStopTypingHow),
 ];
 
+/// What the help window tells of the Move layer tool: what happens, then how.
+pub const LAYER_GESTURES: [(LayerText, LayerText); 3] = [
+    (LayerText::GestureMove, LayerText::GestureMoveHow),
+    (LayerText::GestureRotate, LayerText::GestureRotateHow),
+    (LayerText::GestureScale, LayerText::GestureScaleHow),
+];
+
 /// Wheel zoom around the pointer; middle-button drag, or Space with the left button, pans.
 /// Space pans only while egui drags the left button: after a tap of the other button ended that
 /// drag, the stroke goes on and Space waits for the next press. Returns whether it pans. The
@@ -395,6 +402,18 @@ fn combine(modifiers: Modifiers) -> Combine {
     }
 }
 
+/// What a Move layer drag changes when `modifiers` are held: Shift turns the layer, Ctrl (Cmd on
+/// a Mac) scales it, nothing moves it.
+fn layer_handle(modifiers: Modifiers) -> LayerHandle {
+    if modifiers.shift {
+        LayerHandle::Rotate
+    } else if modifiers.command {
+        LayerHandle::Scale
+    } else {
+        LayerHandle::Move
+    }
+}
+
 /// Left- and right-button presses on the canvas start `pointer_down_by` gestures; the button
 /// that leads one drags and ends it, followed through the pointer itself rather than egui's
 /// widget drag, which any release ends. A release the canvas did not see (while it panned, or
@@ -406,6 +425,7 @@ fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
     let modifiers = ui.input(|i| i.modifiers);
     editor.session.set_square_shapes(modifiers.shift);
     editor.session.set_combine(combine(modifiers));
+    editor.session.set_layer_handle(layer_handle(modifiers));
     let pos: Option<Pos2> = response
         .interact_pointer_pos()
         .or_else(|| ui.input(|i| i.pointer.latest_pos()));

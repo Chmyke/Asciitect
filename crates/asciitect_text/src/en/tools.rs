@@ -95,7 +95,7 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         T::RightBadge => "Right-click tool".into(),
         T::RightTipSet => "Right-click: set as right-click tool".into(),
         T::RightTipIs => "This is the right-click tool".into(),
-        T::RightTipNever => "Select, Text and Reference cannot be the right-click tool".into(),
+        T::RightTipNever => "Select, Text, Reference and Move layer cannot be the right-click tool".into(),
         T::RightBadgeLetter => "R".into(),
         T::ClickAgain { first, second } => format!("Click again: {first}, {second}").into(),
         T::SquareCells => "Square cells".into(),

@@ -24,6 +24,7 @@ mod help_search;
 mod layout;
 mod masks;
 mod mirror;
+mod move_layer;
 mod onion;
 mod paste_text;
 mod playback;

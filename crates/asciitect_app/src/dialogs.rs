@@ -34,7 +34,7 @@ pub use working::{Destination, Work};
 const HELP_LIST_HEIGHT: f32 = 320.0;
 
 /// Width, in points, of the shortcuts window, whatever its search leaves in the list.
-const HELP_WIDTH: f32 = 560.0;
+const HELP_WIDTH: f32 = 580.0;
 
 /// What to do once unsaved changes are saved or discarded.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -805,6 +805,11 @@ fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Op
             .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
             .chain(
                 crate::canvas::GESTURES
+                    .iter()
+                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+            )
+            .chain(
+                crate::canvas::LAYER_GESTURES
                     .iter()
                     .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
             )

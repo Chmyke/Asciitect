@@ -4,6 +4,7 @@ mod colors;
 mod conversion;
 mod fonts;
 mod glyphs;
+mod layer_drag;
 mod motion;
 mod posed;
 mod reference;
@@ -55,6 +56,20 @@ pub enum Tool {
     Text,
     /// Moves or scales the reference picture; writes no cell.
     Reference,
+    /// Moves, turns or scales the current layer by dragging on the canvas; writes no cell.
+    MoveLayer,
+}
+
+/// What a drag of the Move layer tool changes on the layer's motion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayerHandle {
+    /// The position follows the pointer, cell by cell.
+    #[default]
+    Move,
+    /// The rotation follows the pointer around the pivot (Shift held).
+    Rotate,
+    /// The scale follows the pointer's distance from the pivot (Ctrl held).
+    Scale,
 }
 
 /// The shape the Select tool makes: a variant of the tool, not a tool of its own.
@@ -168,7 +183,9 @@ impl Gesture {
     /// Whether the edits of the gesture gather into one undo step.
     fn groups(&self) -> bool {
         match self {
-            Self::Pointer(drag) => matches!(drag.tool, Tool::Pencil | Tool::Eraser),
+            Self::Pointer(drag) => {
+                matches!(drag.tool, Tool::Pencil | Tool::Eraser | Tool::MoveLayer)
+            }
             Self::Glyph(_) | Self::Durations | Self::Blocks | Self::Reference | Self::Motion => {
                 true
             }
@@ -198,6 +215,8 @@ struct Drag {
     /// The cells of a pencil or eraser stroke their owning copy has written so far: the other
     /// copies leave them alone (see `mirrored_writes`).
     owned: BTreeSet<(i32, i32)>,
+    /// Where a Move layer gesture started; `None` for any other gesture.
+    grab: Option<layer_drag::Grab>,
 }
 
 /// Cells lifted or copied: the `w` by `h` box of a selection, row by row, and its shape.
@@ -329,6 +348,8 @@ pub struct Session {
     select_shape: SelectShape,
     /// How the next Select gesture meets the selection (Shift, Alt), set by the interface.
     combine: Combine,
+    /// What the next Move layer gesture changes, set by the interface (Shift, Ctrl).
+    layer_handle: LayerHandle,
     /// The tip of the pencil. Not part of the document.
     pencil_tip: BrushTip,
     /// The tip of the eraser. Not part of the document.
@@ -418,6 +439,7 @@ impl Session {
             square_shapes: false,
             select_shape: SelectShape::default(),
             combine: Combine::default(),
+            layer_handle: LayerHandle::default(),
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
             erase_refused: None,
@@ -598,6 +620,10 @@ impl Session {
             self.refuse(Refused::PosedLayer);
             return;
         }
+        if tool == Tool::MoveLayer && self.layer_locked() {
+            self.refuse(Refused::LayerLocked);
+            return;
+        }
         self.finish_duration_edit();
         self.finish_block_edit();
         self.finish_motion_edit();
@@ -629,6 +655,7 @@ impl Session {
             path: if lasso { vec![point] } else { Vec::new() },
             combined: None,
             owned: BTreeSet::new(),
+            grab: (tool == Tool::MoveLayer).then(|| self.grab(point)),
         }));
         match tool {
             Tool::Pencil => self.stroke_brush(&[point]),
@@ -656,7 +683,7 @@ impl Session {
                     home_x: point.0,
                 });
             }
-            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Reference => {}
+            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Reference | Tool::MoveLayer => {}
         }
     }
 
@@ -678,6 +705,7 @@ impl Session {
         match drag.tool {
             Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
             Tool::Eraser => self.stroke_erase(&line_cells(previous, point)),
+            Tool::MoveLayer => self.drag_layer(point),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
             }
@@ -723,6 +751,11 @@ impl Session {
         let source = self
             .gesture_tool()
             .and_then(|tool| self.tool_cell(tool, x, y));
+        // The last placement of a Move layer drag is part of its step: it goes before the end.
+        if let (Some(Tool::MoveLayer), Some((x, y))) = (self.gesture_tool(), source) {
+            let (x, y) = clamp(x, y);
+            self.drag_layer((x, y));
+        }
         let Some(Gesture::Pointer(drag)) = self.end_gesture() else {
             return;
         };
@@ -947,7 +980,10 @@ impl Session {
     /// and `Text`, which need more than one click, and for `Reference`, which is not a way to
     /// write cells.
     pub fn set_right_tool(&mut self, tool: Tool) -> bool {
-        let valid = !matches!(tool, Tool::Select | Tool::Text | Tool::Reference);
+        let valid = !matches!(
+            tool,
+            Tool::Select | Tool::Text | Tool::Reference | Tool::MoveLayer
+        );
         if valid {
             self.erase_refused = None;
             self.right_tool = tool;
@@ -1045,7 +1081,7 @@ impl Session {
                 };
                 Some(self.mask.paint(shown, brush))
             }
-            Tool::Picker | Tool::Select | Tool::Text | Tool::Reference => None,
+            Tool::Picker | Tool::Select | Tool::Text | Tool::Reference | Tool::MoveLayer => None,
         }
     }
 
@@ -1280,7 +1316,7 @@ impl Session {
 
     /// Applies an edit that does not belong to the gesture in progress, as its own undo step;
     /// a duration change joins a run of duration changes, a block change a run of block changes,
-    /// a motion change a run of motion changes.
+    /// a motion change a run of motion changes or a Move layer drag.
     fn commit(&mut self, op: Op) {
         let joins = matches!(
             (&self.gesture, &op),
@@ -1290,11 +1326,9 @@ impl Session {
             ) | (
                 Some(Gesture::Blocks),
                 Op::Timeline(crate::TimelineEdit::Runs { .. })
-            ) | (
-                Some(Gesture::Motion),
-                Op::Timeline(crate::TimelineEdit::Motion { .. })
             )
-        );
+        ) || (self.in_motion_run()
+            && matches!(op, Op::Timeline(crate::TimelineEdit::Motion { .. })));
         if joins {
             self.record(op);
         } else {

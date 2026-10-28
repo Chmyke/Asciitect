@@ -19,7 +19,7 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 10] = [
+const TOOLS: [(Icon, Action); 11] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
     (Icon::Line, Action::Line),
@@ -30,6 +30,7 @@ const TOOLS: [(Icon, Action); 10] = [
     (Icon::Select, Action::Select),
     (Icon::Text, Action::Text),
     (Icon::Reference, Action::ReferenceTool),
+    (Icon::MoveTool, Action::MoveLayerTool),
 ];
 
 /// The variants of the Select button, in the order of its menu, with their icons.
@@ -78,7 +79,9 @@ fn shown(icon: Icon, action: Action, session: &Session) -> (Icon, Action) {
 /// when it holds some, then what a right-click on it does.
 pub fn tool_tip(keys: Keyboard, action: Action, right_tool: Tool) -> String {
     let line = match action.tool() {
-        Some(Tool::Select | Tool::Text | Tool::Reference) => ToolText::RightTipNever,
+        Some(Tool::Select | Tool::Text | Tool::Reference | Tool::MoveLayer) => {
+            ToolText::RightTipNever
+        }
         tool if tool == Some(right_tool) => ToolText::RightTipIs,
         _ => ToolText::RightTipSet,
     };
@@ -270,7 +273,12 @@ mod tests {
             tip(Action::Eraser, Tool::Eraser),
             "Eraser · E\nThis is the right-click tool"
         );
-        for action in [Action::Select, Action::Text, Action::ReferenceTool] {
+        for action in [
+            Action::Select,
+            Action::Text,
+            Action::ReferenceTool,
+            Action::MoveLayerTool,
+        ] {
             assert!(
                 tip(action, Tool::Eraser).ends_with(&ToolText::RightTipNever.to_string()),
                 "{action:?}"
@@ -278,13 +286,13 @@ mod tests {
         }
         assert_eq!(
             tip(Action::ReferenceTool, Tool::Eraser),
-            "Reference tool · P\nSelect, Text and Reference cannot be the right-click tool"
+            "Reference tool · P\nSelect, Text, Reference and Move layer cannot be the right-click tool"
         );
         let (what, does) = &crate::dialogs::MOUSE_HELP[1];
         assert_eq!(what.to_string(), "Right-click on a tool");
         assert_eq!(
             does.to_string(),
-            "Makes it the right-click tool (not Select, Text or Reference)"
+            "Makes it the right-click tool (not Select, Text, Reference or Move layer)"
         );
     }
 

@@ -449,6 +449,7 @@ impl App {
             | Action::Wand
             | Action::Text
             | Action::ReferenceTool
+            | Action::MoveLayerTool
             | Action::SmallerBrush
             | Action::LargerBrush => {}
         }
