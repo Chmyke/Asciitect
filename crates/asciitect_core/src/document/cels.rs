@@ -30,6 +30,11 @@ impl Span {
 /// `slots[frame * layers + layer]` indexes `grids`. A valid store (see `check`) gives every
 /// drawing to frames of one layer only, consecutive ones, and leaves none unused. Every slot
 /// points to a drawing: an empty frame is a block of one frame holding an empty drawing.
+///
+/// INVARIANT: the drawings are numbered in the order the table first meets them, frame by frame
+/// and bottom layer first (`renumber`). Equality compares the raw tables, and the project file
+/// lists drawings in that order, so two stores of the same sharing are equal only if numbered
+/// alike. Every constructor and every edit keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CelStore {
     layers: usize,
@@ -50,13 +55,24 @@ impl CelStore {
         }
     }
 
-    /// A store from its two tables as they are, unchecked: `check` is the check.
+    /// A store from its two tables, unchecked (`check` is the check), with the drawings put in
+    /// the canonical order when the tables allow it: every slot points to a drawing and every
+    /// drawing is used. Tables that do not are kept as they are, for `check` to refuse.
     pub(crate) fn linked(layers: usize, grids: Vec<Grid>, slots: Vec<u32>) -> Self {
-        Self {
+        let mut store = Self {
             layers,
             slots,
             grids,
+        };
+        let mut used = vec![false; store.grids.len()];
+        let whole = store
+            .slots
+            .iter()
+            .all(|&slot| used.get_mut(slot as usize).map(|u| *u = true).is_some());
+        if whole && !used.contains(&false) {
+            store.renumber();
         }
+        store
     }
 
     /// How many frames the table covers.
@@ -177,6 +193,7 @@ impl CelStore {
         }
         self.slots = slots;
         self.layers = old + 1;
+        self.renumber();
     }
 
     /// The slot of a case the caller knows is in the table.
@@ -563,6 +580,20 @@ mod tests {
         assert_eq!(lost.check(2), Err(DocError::BadBlocks));
         let short = CelStore::linked(2, vec![Grid::new(1, 1)], vec![0]);
         assert_eq!(short.check(1), Err(DocError::CelCount));
+    }
+
+    #[test]
+    fn a_linked_store_is_numbered_in_the_order_its_table_meets_the_drawings() {
+        // two layers, two frames: layer 0 shows drawing 2 throughout, layer 1 shows 0 then 1
+        let grids = vec![Grid::new(1, 1), Grid::new(2, 1), Grid::new(3, 1)];
+        let s = CelStore::linked(2, grids, vec![2, 0, 2, 1]);
+        assert_eq!(s.slots(), &[0, 1, 0, 2]);
+        assert_eq!(s.grids()[0].cols(), 3);
+        assert_eq!(s.check(2), Ok(()));
+        // a table that `check` refuses is left as it is
+        let unused = CelStore::linked(1, vec![Grid::new(1, 1), Grid::new(2, 1)], vec![1]);
+        assert_eq!(unused.slots(), &[1]);
+        assert_eq!(unused.check(1), Err(DocError::BadBlocks));
     }
 
     #[test]

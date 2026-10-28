@@ -984,6 +984,59 @@ mod tests {
     }
 
     #[test]
+    fn a_document_edited_by_gestures_round_trips_equal() {
+        use asciitect_core::{Session, Span};
+        let mut doc = tiny();
+        doc.add_layer("Front");
+        for _ in 0..4 {
+            doc.add_frame(100);
+        }
+        // A drawing on frame 0 of both layers; the other frames are blank.
+        let ink = tiny().cel(0, 0).unwrap().clone();
+        doc.cel_mut(0, 0).unwrap().clone_from(&ink);
+        doc.cel_mut(1, 0).unwrap().clone_from(&ink);
+        let mut session = Session::new(doc);
+        let span = |start, len| Span { start, len };
+        let check = |session: &Session, what: &str| {
+            let doc = session.doc();
+            let text = write_project(doc);
+            let read = read_project(&text).unwrap();
+            assert_eq!(&read, doc, "{what}\n{text}");
+            assert_eq!(write_project(&read), text, "{what}");
+        };
+        // The upper layer holds a block that starts after the lower one is cut.
+        assert!(session.resize_block(1, 0, span(0, 4)));
+        check(&session, "stretch on the upper layer");
+        assert!(session.resize_block(0, 0, span(0, 4)));
+        check(&session, "stretch on the lower layer");
+        assert!(session.split_block(0, 2));
+        check(&session, "split on the lower layer");
+        assert!(session.make_unique(1, 1));
+        check(&session, "make unique on the upper layer");
+        for (layer, from, to) in [(0, 0, 3), (1, 2, 4), (0, 2, 0)] {
+            session.move_block(layer, from, to, true);
+            check(&session, "copy of a block");
+        }
+        session.undo();
+        check(&session, "undo");
+        assert!(!session.doc().is_dense());
+    }
+
+    #[test]
+    fn a_format_5_text_of_cels_only_reads_equal_to_the_dense_document() {
+        let mut doc = tiny();
+        doc.add_frame(100);
+        let dense = write_project(&doc);
+        let text = dense
+            .replace("asciitect 1", "asciitect 5")
+            .replace("canvas 2 1\n", "canvas 2 1\ncells native\nmirror - -\n");
+        assert_ne!(text, dense);
+        let read = read_project(&text).unwrap();
+        assert_eq!(read, doc);
+        assert_eq!(write_project(&read), dense);
+    }
+
+    #[test]
     fn a_block_text_is_written_back_byte_for_byte() {
         let doc = two_layers_of_blocks(CellShape::Square, axes(Some(2), None))
             .with_reference(Some(reference_of(40, 30, PLACED)))
