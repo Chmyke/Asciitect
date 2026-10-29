@@ -7,7 +7,7 @@ use std::sync::Arc;
 use asciitect_core::{
     Align, Anchor, Cell, ColorId, Dirty, Document, FillMode, Font, GlyphId, Grid, Ink, Layer,
     MAX_CANVAS, Mirror, NewLayer, Palette, Picture, Placement, Reflection, Rgb, Session, Tag, Tool,
-    Well, turned_char,
+    Well, line_cells, turned_char,
 };
 
 /// Xorshift: the same seed gives the same session everywhere.
@@ -740,18 +740,38 @@ fn mirrored_run(seed: u64, gestures: usize) -> Result<(), String> {
             )
         };
         let press = point();
-        let drags: Vec<_> = (0..3).map(|_| point()).collect();
+        let mut drags: Vec<_> = (0..3).map(|_| point()).collect();
         if tool == Tool::Fill {
             // A fill copy whose cell is off the canvas does nothing, and a flood stops at the
             // edges: off-centre axes keep the drawing symmetric only for a fill everywhere whose
             // every copy lands on the canvas. A press on an axis gives its reflection the same
             // cell, whose glyph need not be symmetric: its copies fill the same cells.
-            let lands = mirror.reflections().into_iter().all(|reflection| {
-                let (x, y) = mirror.reflect(reflection, press);
-                (0..cols as i32).contains(&x) && (0..rows as i32).contains(&y)
-            });
-            if !lands || on_axis(mirror.vertical, press.0) || on_axis(mirror.horizontal, press.1) {
+            let on_canvas =
+                |(x, y): (i32, i32)| (0..cols as i32).contains(&x) && (0..rows as i32).contains(&y);
+            let symmetric = |cell: (i32, i32)| {
+                mirror
+                    .reflections()
+                    .into_iter()
+                    .all(|reflection| on_canvas(mirror.reflect(reflection, cell)))
+                    && !on_axis(mirror.vertical, cell.0)
+                    && !on_axis(mirror.horizontal, cell.1)
+            };
+            if !symmetric(press) {
                 continue;
+            }
+            // A drag fills every canvas cell it crosses as a press would: one that breaks the
+            // rule above turns the gesture into a click.
+            let mut last = press;
+            let crossed = drags.iter().all(|&to| {
+                let cells = line_cells(last, to);
+                last = to;
+                cells
+                    .into_iter()
+                    .filter(|&cell| on_canvas(cell))
+                    .all(symmetric)
+            });
+            if !crossed {
+                drags = vec![press; 3];
             }
             s.fill.everywhere |= mirror != mirror.centered(cols, rows);
         }

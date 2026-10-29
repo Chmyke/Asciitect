@@ -184,7 +184,10 @@ impl Gesture {
     fn groups(&self) -> bool {
         match self {
             Self::Pointer(drag) => {
-                matches!(drag.tool, Tool::Pencil | Tool::Eraser | Tool::MoveLayer)
+                matches!(
+                    drag.tool,
+                    Tool::Pencil | Tool::Eraser | Tool::Fill | Tool::MoveLayer
+                )
             }
             Self::Glyph(_) | Self::Durations | Self::Blocks | Self::Reference | Self::Motion => {
                 true
@@ -634,10 +637,11 @@ impl Session {
         if self.floating.is_some() && tool != Tool::Select {
             self.cancel_selection_gesture();
         }
-        if tool == Tool::Fill && !self.can_fill(point) {
-            return;
+        // A fill keeps a palette color being adjusted until it paints (see `fill`): a press on
+        // a cell that would not change still starts the gesture, so a drag fills the next one.
+        if tool != Tool::Fill {
+            self.finish_palette_edit();
         }
-        self.finish_palette_edit();
         self.erase_refused = None;
         // A previous gesture of this button whose release was lost ends here.
         self.end_gesture();
@@ -708,6 +712,13 @@ impl Session {
         match drag.tool {
             Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
             Tool::Eraser => self.stroke_erase(&line_cells(previous, point)),
+            // Each crossed cell fills as a click would; a filled cell already holds the brush,
+            // so a cell the gesture handled fills nothing again.
+            Tool::Fill => {
+                for cell in line_cells(previous, point) {
+                    self.fill(cell);
+                }
+            }
             Tool::MoveLayer => self.drag_layer(point),
             Tool::Select if drag.moving => {
                 self.offset_floating(point.0 - previous.0, point.1 - previous.1)
@@ -1592,9 +1603,15 @@ impl Session {
     /// frame of the layer. Each copy of the mirror does the same from its reflected cell with its
     /// turned glyph, unless that cell is off the canvas; every region is found on the drawing as
     /// it was before the click, then the shared-cell rule picks the copy of each cell. One undo
-    /// step, which returns to the layer and frame it started on. Cells equal on the masked
-    /// channels are written alike, so the free colors are resolved on the pressed cells alone.
+    /// step, which returns to the layer and frame it started on; the fills of one drag share
+    /// that step. Cells equal on the masked channels are written alike, so the free colors are
+    /// resolved on the pressed cells alone. A no-op fill leaves the document, the palette and
+    /// the history alone.
     fn fill(&mut self, point: (i32, i32)) {
+        if !self.can_fill(point) {
+            return;
+        }
+        self.finish_palette_edit();
         let (layer, home) = (self.layer, self.frame);
         let mirror = self.doc.mirror();
         let Some(grid) = self.doc.cel(layer, home) else {
@@ -1650,12 +1667,18 @@ impl Session {
         if edits.is_empty() {
             return;
         }
-        self.one_step(|session| {
+        let apply = |session: &mut Self| {
             session.history.set_home(Spot::Cel { layer, frame: home });
             for edit in edits {
                 session.record(edit);
             }
-        });
+        };
+        // A fill drag holds its own step open (see `Gesture::groups`).
+        if self.drag().is_some_and(|drag| drag.tool == Tool::Fill) {
+            apply(self);
+        } else {
+            self.one_step(apply);
+        }
     }
 
     fn pick(&mut self, point: (i32, i32)) {
@@ -1940,6 +1963,54 @@ mod tests {
             "the outline is untouched"
         );
         assert!(at(&s, 5, 0).is_empty(), "outside the outline is untouched");
+    }
+
+    #[test]
+    fn a_fill_drag_fills_each_new_cell_once_and_undoes_in_one_step() {
+        let mut s = session();
+        drag(&mut s, (2, 0), (2, 3));
+        s.tool = Tool::Fill;
+        s.brush.glyph = Some(GlyphId(65));
+        s.pointer_down(0, 0);
+        assert_eq!(at(&s, 1, 3).ink.unwrap().glyph, GlyphId(65));
+        assert!(at(&s, 5, 0).is_empty(), "the press fills only its region");
+        // The pointer jumps from x = 0 to 4: the column it crosses is filled too.
+        s.pointer_drag(4, 0);
+        for (x, y) in [(2, 1), (3, 0), (5, 3)] {
+            assert_eq!(
+                at(&s, x, y).ink.unwrap().glyph,
+                GlyphId(65),
+                "cell {x}, {y}"
+            );
+        }
+        let revision = s.revision();
+        s.pointer_drag(0, 0);
+        s.pointer_drag(5, 3);
+        assert_eq!(
+            s.revision(),
+            revision,
+            "cells already handled fill nothing again"
+        );
+        s.pointer_up(5, 3);
+        s.undo();
+        assert_eq!(painted(&s), 4, "one undo takes the whole gesture back");
+        assert_eq!(at(&s, 2, 0).ink.unwrap().glyph, GlyphId(35));
+    }
+
+    #[test]
+    fn a_fill_drag_that_starts_on_a_filled_cell_fills_the_next_one() {
+        let mut s = session();
+        s.brush.glyph = Some(GlyphId(65));
+        drag(&mut s, (0, 0), (0, 3));
+        s.tool = Tool::Fill;
+        let revision = s.revision();
+        s.pointer_down(0, 0);
+        assert_eq!(s.revision(), revision, "the press fills nothing");
+        s.pointer_drag(1, 0);
+        s.pointer_up(1, 0);
+        assert_eq!(painted(&s), 24);
+        s.undo();
+        assert_eq!(painted(&s), 4, "the pencil stroke stays");
     }
 
     #[test]

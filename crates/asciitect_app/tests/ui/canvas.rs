@@ -22,6 +22,19 @@ fn a_pencil_stroke_paints_every_cell_it_crosses_and_undoes_in_one_step() {
 }
 
 #[test]
+fn a_fill_drag_fills_every_region_it_crosses_and_undoes_in_one_step() {
+    let mut window = window();
+    drag(&mut window, &[(5, 0), (5, 7)]);
+    drag(&mut window, &[(10, 0), (10, 7)]);
+    window.state_mut().editor.session.tool = Tool::Fill;
+    drag(&mut window, &[(2, 3), (7, 3), (13, 3)]);
+    assert_eq!(painted(&window), 16 * 8, "the three regions are filled");
+    window.state_mut().editor.session.undo();
+    window.run();
+    assert_eq!(painted(&window), 16, "only the two walls remain");
+}
+
+#[test]
 fn a_click_paints_one_cell() {
     let mut window = window();
     click(&mut window, 6, 2);
