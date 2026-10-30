@@ -21,13 +21,15 @@ use std::fmt;
 
 use asciitect_text::ErrorText;
 
+use crate::brush_tip::corrected_extent;
 use crate::cells::desktop_hint;
 use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId,
-    History, Ink, Look, MAX_CELLS, Mask, Op, Reflection, Region, Rgb, check_cells, ellipse_cells,
-    flood_cells, footprint, line_cells, matching_cells, mirrored_writes, rect_cells, square_corner,
+    History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb, TipShape,
+    check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
+    square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 
 /// Pointer coordinates are clamped to this range so shapes stay bounded.
@@ -360,6 +362,9 @@ pub struct Session {
     pencil_tip: BrushTip,
     /// The tip of the eraser. Not part of the document.
     eraser_tip: BrushTip,
+    /// How thick Line, Rectangle and Ellipse draw, from `MIN_SIZE` to `MAX_SIZE`. Not part of
+    /// the document.
+    thickness: u8,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<EraseRefusal>,
@@ -403,6 +408,22 @@ fn painted(mask: Mask, brush: Brush) -> impl Fn(Cell) -> Cell {
 /// The rule of the eraser: what is left of a cell under `mask`.
 fn erased(mask: Mask) -> impl Fn(Cell) -> Cell {
     move |target| Cell::from(mask.erase(Look::from(target)))
+}
+
+/// `points` each widened by the `offsets` of a footprint, every cell once, in the order it first
+/// appears.
+fn widened(points: &[(i32, i32)], offsets: &[(i32, i32)]) -> Vec<(i32, i32)> {
+    let mut seen = std::collections::HashSet::with_capacity(points.len() * offsets.len());
+    let mut cells = Vec::with_capacity(points.len() * offsets.len());
+    for &(x, y) in points {
+        for &(dx, dy) in offsets {
+            let cell = (x + dx, y + dy);
+            if seen.insert(cell) {
+                cells.push(cell);
+            }
+        }
+    }
+    cells
 }
 
 fn clamp(x: i32, y: i32) -> (i32, i32) {
@@ -449,6 +470,7 @@ impl Session {
             layer_pointer: None,
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
+            thickness: MIN_SIZE,
             erase_refused: None,
             cell_budget: MAX_CELLS,
             refused: None,
@@ -828,7 +850,7 @@ impl Session {
     /// that writes each: what the preview shows and the release writes. Nothing for other tools.
     fn shape_writes(&self, drag: &Drag, end: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
         let cells = match drag.tool {
-            Tool::Line => line_cells(drag.start, end),
+            Tool::Line => self.thick_line(line_cells(drag.start, end)),
             Tool::Rect | Tool::Ellipse => self.shape_cells(drag, end),
             _ => return Vec::new(),
         };
@@ -868,22 +890,58 @@ impl Session {
         self.square_shapes = on;
     }
 
-    /// The cells a Rectangle or Ellipse gesture covers once it reaches `end`: squared on screen
-    /// when Shift is held, then outlined or filled by the Filled setting. A filled shape keeps
-    /// only the cells that can land on the canvas (`drawable`); an outline is kept whole.
-    fn shape_cells(&self, drag: &Drag, end: (i32, i32)) -> Vec<(i32, i32)> {
-        let end = if self.square_shapes {
+    /// The corner opposite the press a Rectangle or Ellipse gesture reaches at `end`: squared on
+    /// screen when Shift is held.
+    fn shape_end(&self, drag: &Drag, end: (i32, i32)) -> (i32, i32) {
+        if self.square_shapes {
             let geometry = self.doc.geometry();
             square_corner(drag.start, end, geometry.cell_w, geometry.cell_h)
         } else {
             end
-        };
+        }
+    }
+
+    /// The cells a Rectangle or Ellipse gesture covers once it reaches `end`: squared on screen
+    /// when Shift is held, then outlined `thickness` thick or filled by the Filled setting. A
+    /// filled shape keeps only the cells that can land on the canvas (`drawable`); an outline is
+    /// kept whole.
+    fn shape_cells(&self, drag: &Drag, end: (i32, i32)) -> Vec<(i32, i32)> {
+        let end = self.shape_end(drag, end);
+        let (cols, rows) = self.thickness_extent();
         match (drag.tool, self.filled) {
-            (Tool::Ellipse, false) => ellipse_cells(drag.start, end),
+            (Tool::Ellipse, false) => thick_ellipse_cells(drag.start, end, cols, rows),
             (Tool::Ellipse, true) => filled_ellipse_within(drag.start, end, self.drawable()),
-            (_, false) => rect_cells(drag.start, end),
+            (_, false) => thick_rect_cells(drag.start, end, cols, rows),
             (_, true) => filled_rect_within(drag.start, end, self.drawable()),
         }
+    }
+
+    /// The columns and rows of the thickness: counted like a square tip of that size, so that a
+    /// frame looks as thick on screen across as down.
+    fn thickness_extent(&self) -> (u32, u32) {
+        corrected_extent(u32::from(self.thickness), self.doc.geometry())
+    }
+
+    /// The cells of a line, each widened to a round tip of the thickness; a thickness of one
+    /// leaves them as they are.
+    fn thick_line(&self, cells: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
+        if self.thickness <= MIN_SIZE {
+            return cells;
+        }
+        let tip = BrushTip::new(TipShape::Round, self.thickness);
+        widened(&cells, &footprint(tip, self.doc.geometry()))
+    }
+
+    /// How thick Line, Rectangle and Ellipse draw, in cells.
+    pub fn thickness(&self) -> u8 {
+        self.thickness
+    }
+
+    /// Makes Line, Rectangle and Ellipse draw `thickness` cells thick, brought back into
+    /// `MIN_SIZE..=MAX_SIZE`. A setting: it joins no undo step, and a shape in progress takes
+    /// it, as its preview shows.
+    pub fn set_thickness(&mut self, thickness: u8) {
+        self.thickness = thickness.clamp(MIN_SIZE, MAX_SIZE);
     }
 
     /// The channels the painting tools write.
@@ -1056,6 +1114,21 @@ impl Session {
         [self.tool, self.right_tool]
             .into_iter()
             .find(|tool| matches!(tool, Tool::Pencil | Tool::Eraser))
+    }
+
+    /// The shape tool whose thickness the brush group of the tool options shows: the left tool
+    /// when it is Line, Rectangle or Ellipse; none when it is the pencil or the eraser, which
+    /// lead with their tip; else the right tool when it is a shape tool. A box counts as
+    /// Rectangle here.
+    pub fn shape_tool(&self) -> Option<Tool> {
+        let shape = |tool: Tool| matches!(tool, Tool::Line | Tool::Rect | Tool::Ellipse);
+        if shape(self.tool) {
+            return Some(self.tool);
+        }
+        if matches!(self.tool, Tool::Pencil | Tool::Eraser) {
+            return None;
+        }
+        shape(self.right_tool).then_some(self.right_tool)
     }
 
     /// The tool of the pointer gesture in progress, which a tool change does not alter.
@@ -1508,18 +1581,7 @@ impl Session {
         let Some(tip) = tip.filter(|tip| tip.size > 1) else {
             return points.to_vec();
         };
-        let offsets = footprint(tip, self.doc.geometry());
-        let mut seen = std::collections::HashSet::with_capacity(points.len() * offsets.len());
-        let mut cells = Vec::with_capacity(points.len() * offsets.len());
-        for &(x, y) in points {
-            for &(dx, dy) in &offsets {
-                let cell = (x + dx, y + dy);
-                if seen.insert(cell) {
-                    cells.push(cell);
-                }
-            }
-        }
-        cells
+        widened(points, &footprint(tip, self.doc.geometry()))
     }
 
     /// Paints the pencil stroke in progress along `points`, with its reflections: the cells join
@@ -1707,7 +1769,9 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Font, Outline, Palette, filled_ellipse_cells, filled_rect_cells};
+    use crate::{
+        Font, Outline, Palette, ellipse_cells, filled_ellipse_cells, filled_rect_cells, rect_cells,
+    };
 
     fn document() -> Document {
         let mut font = Font::new(1, 1).unwrap();

@@ -102,7 +102,7 @@ fn span(k: i32) -> std::ops::RangeInclusive<i32> {
 
 /// The columns and rows of a `size` tip that looks square: the longer side of the cell leads and
 /// the other axis is the rounded number of cells covering the same distance (at least one).
-fn corrected_extent(size: u32, geometry: CellGeometry) -> (u32, u32) {
+pub(crate) fn corrected_extent(size: u32, geometry: CellGeometry) -> (u32, u32) {
     let (w, h) = (geometry.cell_w.max(1), geometry.cell_h.max(1));
     // floor(size * short / long + 0.5), in integers.
     let shrunk = |short: u32, long: u32| ((2 * size * short + long) / (2 * long)).max(1);

@@ -179,6 +179,85 @@ pub fn filled_rect_cells(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
     filled_rect_within(a, b, Within::EVERYWHERE)
 }
 
+/// Outline of the rectangle spanned by two corners, `cols` columns thick on its left and right
+/// sides and `rows` rows on its top and bottom, each cell once, row by row. Thicker than half the
+/// box, it is the whole box; one by one, it is `rect_cells`.
+pub fn thick_rect_cells(a: (i32, i32), b: (i32, i32), cols: u32, rows: u32) -> Vec<(i32, i32)> {
+    if cols <= 1 && rows <= 1 {
+        return rect_cells(a, b);
+    }
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    let (cols, rows) = (i64::from(cols.max(1)), i64::from(rows.max(1)));
+    let mut cells = Vec::new();
+    for y in y0..=y1 {
+        if i64::from(y - y0) < rows || i64::from(y1 - y) < rows {
+            cells.extend((x0..=x1).map(|x| (x, y)));
+            continue;
+        }
+        // The left band, then what the right band adds to it.
+        let left_end = (i64::from(x0) + cols - 1).min(i64::from(x1)) as i32;
+        cells.extend((x0..=left_end).map(|x| (x, y)));
+        let right_start = (i64::from(x1) - cols + 1).max(i64::from(left_end) + 1);
+        if right_start <= i64::from(x1) {
+            cells.extend((right_start as i32..=x1).map(|x| (x, y)));
+        }
+    }
+    cells
+}
+
+/// Outline of the ellipse inscribed in the box spanned by two corners, `cols` columns thick on
+/// its left and right and `rows` rows on its top and bottom: the cells of the filled ellipse that
+/// the filled ellipse of the box shrunk by `cols` columns on each side and `rows` rows at the top
+/// and bottom does not hold, each cell once, row by row. When that inner box is empty, the whole
+/// filled ellipse; one by one, it is `ellipse_cells`.
+pub fn thick_ellipse_cells(a: (i32, i32), b: (i32, i32), cols: u32, rows: u32) -> Vec<(i32, i32)> {
+    if cols <= 1 && rows <= 1 {
+        return ellipse_cells(a, b);
+    }
+    let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
+    let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
+    let (cols, rows) = (i64::from(cols.max(1)), i64::from(rows.max(1)));
+    let inner = (
+        (i64::from(x0) + cols, i64::from(y0) + rows),
+        (i64::from(x1) - cols, i64::from(y1) - rows),
+    );
+    let hole = (inner.0.0 <= inner.1.0 && inner.0.1 <= inner.1.1).then(|| {
+        let corner = |(x, y): (i64, i64)| (x as i32, y as i32);
+        let (from, to) = (corner(inner.0), corner(inner.1));
+        (from.1, ellipse_spans(from, to))
+    });
+    let mut cells = Vec::new();
+    for (y, span) in (y0..).zip(ellipse_spans(a, b)) {
+        let Some((left, right)) = span else {
+            continue;
+        };
+        let cut = hole
+            .as_ref()
+            .and_then(|(top, spans)| spans.get(usize::try_from(y - top).ok()?).copied()?);
+        match cut {
+            Some((in_left, in_right)) => {
+                cells.extend((left..=right.min(in_left - 1)).map(|x| (x, y)));
+                cells.extend((left.max(in_right + 1)..=right).map(|x| (x, y)));
+            }
+            None => cells.extend((left..=right).map(|x| (x, y))),
+        }
+    }
+    cells
+}
+
+/// The leftmost and rightmost outline cell of each row of the ellipse inscribed in the box, from
+/// its top row; `None` for a row the outline misses.
+fn ellipse_spans(a: (i32, i32), b: (i32, i32)) -> Vec<Option<(i32, i32)>> {
+    let top = a.1.min(b.1);
+    let mut rows: Vec<Option<(i32, i32)>> = vec![None; (a.1.max(b.1) - top) as usize + 1];
+    for (x, y) in ellipse_cells(a, b) {
+        let span = &mut rows[(y - top) as usize];
+        *span = Some(span.map_or((x, x), |(left, right)| (left.min(x), right.max(x))));
+    }
+    rows
+}
+
 /// The columns and rows, both ends included, a filled shape is limited to: its cells elsewhere
 /// could never be drawn, and a shape dragged far off the canvas would build millions of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -771,6 +850,121 @@ mod tests {
         let mut unique = sorted(cells);
         unique.dedup();
         assert_eq!(unique.len(), 12);
+    }
+
+    /// `cells` drawn over the box from `(x0, y0)`, `w` by `h`: `#` for a cell, `.` for none.
+    fn drawn(cells: &[(i32, i32)], (x0, y0): (i32, i32), w: i32, h: i32) -> Vec<String> {
+        (y0..y0 + h)
+            .map(|y| {
+                (x0..x0 + w)
+                    .map(|x| if cells.contains(&(x, y)) { '#' } else { '.' })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn unique(cells: &[(i32, i32)]) -> bool {
+        let mut once = sorted(cells.to_vec());
+        once.dedup();
+        once.len() == cells.len()
+    }
+
+    #[test]
+    fn thick_rect_of_one_is_the_outline() {
+        for (a, b) in boxes() {
+            assert_eq!(
+                sorted(thick_rect_cells(a, b, 1, 1)),
+                sorted(rect_cells(a, b)),
+                "{a:?} {b:?}"
+            );
+        }
+        assert_eq!(thick_rect_cells((1, 1), (1, 1), 1, 1), vec![(1, 1)]);
+        assert_eq!(thick_rect_cells((0, 0), (0, 4), 1, 1).len(), 5);
+        assert_eq!(thick_rect_cells((0, 0), (6, 2), 1, 1).len(), 16);
+    }
+
+    #[test]
+    fn thick_ellipse_of_one_is_the_outline() {
+        for (a, b) in boxes() {
+            assert_eq!(
+                sorted(thick_ellipse_cells(a, b, 1, 1)),
+                sorted(ellipse_cells(a, b)),
+                "{a:?} {b:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn thick_rect_ring() {
+        let cells = thick_rect_cells((0, 0), (5, 4), 2, 1);
+        assert!(unique(&cells));
+        assert_eq!(
+            drawn(&cells, (-1, -1), 8, 7),
+            [
+                "........", ".######.", ".##..##.", ".##..##.", ".##..##.", ".######.", "........",
+            ]
+        );
+        let tall = thick_rect_cells((7, 6), (0, 0), 3, 2);
+        assert!(unique(&tall));
+        assert_eq!(
+            drawn(&tall, (0, 0), 8, 7),
+            [
+                "########", "########", "###..###", "###..###", "###..###", "########", "########",
+            ]
+        );
+    }
+
+    #[test]
+    fn thick_ellipse_ring() {
+        for (a, b) in boxes() {
+            for (cols, rows) in [(2, 1), (2, 2), (3, 2), (5, 5)] {
+                let cells = thick_ellipse_cells(a, b, cols, rows);
+                assert!(unique(&cells), "{a:?} {b:?} {cols} {rows}");
+                let filled = filled_ellipse_cells(a, b);
+                for cell in &cells {
+                    assert!(filled.contains(cell), "{cell:?} in {a:?} {b:?}");
+                }
+                for cell in ellipse_cells(a, b) {
+                    assert!(cells.contains(&cell), "outline {cell:?} in {a:?} {b:?}");
+                }
+            }
+        }
+        // A 13 by 9 ellipse two cells thick keeps its middle empty.
+        let ring = thick_ellipse_cells((0, 0), (12, 8), 2, 2);
+        assert!(!ring.contains(&(6, 4)));
+        assert!(ring.contains(&(1, 4)) && ring.contains(&(11, 4)));
+        assert!(ring.len() > ellipse_cells((0, 0), (12, 8)).len());
+    }
+
+    #[test]
+    fn too_thick_is_filled() {
+        assert_eq!(
+            sorted(thick_rect_cells((0, 0), (2, 2), 20, 20)),
+            sorted(filled_rect_cells((0, 0), (2, 2)))
+        );
+        assert_eq!(thick_rect_cells((0, 0), (2, 2), 20, 20).len(), 9);
+        assert_eq!(
+            sorted(thick_rect_cells((0, 0), (30, 3), 2, 2)),
+            sorted(filled_rect_cells((0, 0), (30, 3)))
+        );
+        for (a, b) in [((0, 0), (9, 0)), ((0, 0), (4, 4)), ((3, 2), (0, 0))] {
+            assert_eq!(
+                sorted(thick_ellipse_cells(a, b, 20, 20)),
+                sorted(filled_ellipse_cells(a, b)),
+                "{a:?} {b:?}"
+            );
+            assert_eq!(
+                sorted(thick_ellipse_cells(a, b, 3, 3)),
+                sorted(filled_ellipse_cells(a, b)),
+                "{a:?} {b:?}"
+            );
+        }
+        for (a, b) in boxes() {
+            let (x0, y0, x1, y1) = bounds(a, b);
+            let inside = |&(x, y): &(i32, i32)| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+            assert!(thick_rect_cells(a, b, 20, 20).iter().all(inside));
+            assert!(thick_ellipse_cells(a, b, 20, 20).iter().all(inside));
+        }
     }
 
     #[test]
