@@ -44,7 +44,7 @@ pub mod stepper;
 mod test_fonts;
 pub mod theme;
 pub mod tool_options;
-mod tools;
+pub mod tools;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web_browser;

@@ -74,7 +74,7 @@ impl App {
             || self.panels.resize.open
             || self.panels.resize.bar.is_typing()
             || self.panels.brush.is_open()
-            || self.panels.select_menu.is_open()
+            || self.panels.variant_menu.is_open()
             || self.panels.reference.open
             || self.panels.glyph_window.is_open()
             || self.editor.handle_drag.is_some()

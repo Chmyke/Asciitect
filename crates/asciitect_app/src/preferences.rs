@@ -7,7 +7,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use asciitect_core::{BrushTip, MAX_SIZE, MIN_SIZE, TipShape, Tool};
+use asciitect_core::{BoxStyle, BrushTip, MAX_SIZE, MIN_SIZE, RectShape, TipShape, Tool};
 
 use crate::animation::OnionSpan;
 use crate::dialogs::{ExportFormat, ExportSettings};
@@ -55,6 +55,11 @@ pub struct Preferences {
     /// The tips of the pencil and of the eraser: an outline and a size.
     pub pencil_tip: BrushTip,
     pub eraser_tip: BrushTip,
+    /// What the Rectangle button draws, the style of its boxes, and how thick Line, Rectangle
+    /// and Ellipse draw.
+    pub rect_shape: RectShape,
+    pub box_style: BoxStyle,
+    pub thickness: u8,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
@@ -80,6 +85,9 @@ impl Default for Preferences {
             right_tool: Tool::Eraser,
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
+            rect_shape: RectShape::default(),
+            box_style: BoxStyle::default(),
+            thickness: MIN_SIZE,
             last_dir: None,
             export_format: export.format,
             export_scale: export.scale,
@@ -114,6 +122,10 @@ impl Preferences {
         out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool))); // text-ok
         out.push_str(&format!("pencil-brush {}\n", tip_text(self.pencil_tip))); // text-ok
         out.push_str(&format!("eraser-brush {}\n", tip_text(self.eraser_tip))); // text-ok
+        let shape = rect_shape_name(self.rect_shape);
+        out.push_str(&format!("rect-shape {shape}\n")); // text-ok
+        out.push_str(&format!("box-style {}\n", box_style_name(self.box_style))); // text-ok
+        out.push_str(&format!("shape-thickness {}\n", self.thickness)); // text-ok
         if let Some(dir) = &self.last_dir {
             out.push_str(&format!("last-dir {}\n", dir.display())); // text-ok
         }
@@ -156,6 +168,9 @@ impl Preferences {
                 "right-tool" => keep(&mut prefs.right_tool, tool_of(value)), // text-ok
                 "pencil-brush" => keep(&mut prefs.pencil_tip, tip_of(value)), // text-ok
                 "eraser-brush" => keep(&mut prefs.eraser_tip, tip_of(value)), // text-ok
+                "rect-shape" => keep(&mut prefs.rect_shape, rect_shape_of(value)), // text-ok
+                "box-style" => keep(&mut prefs.box_style, box_style_of(value)), // text-ok
+                "shape-thickness" => keep(&mut prefs.thickness, size_of(value)), // text-ok
                 "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)), // text-ok
                 "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
@@ -323,9 +338,50 @@ fn tip_of(value: &str) -> Option<BrushTip> {
         "vertical" => TipShape::Vertical,     // text-ok
         _ => return None,
     };
-    let size = size.trim().parse::<i64>().ok()?;
+    Some(BrushTip::new(shape, size_of(size)?))
+}
+
+/// A size of a tip or a thickness, brought back into `MIN_SIZE..=MAX_SIZE`; none when it is not
+/// a whole number.
+fn size_of(value: &str) -> Option<u8> {
+    let size = value.trim().parse::<i64>().ok()?;
     let size = size.clamp(i64::from(MIN_SIZE), i64::from(MAX_SIZE));
-    Some(BrushTip::new(shape, u8::try_from(size).ok()?))
+    u8::try_from(size).ok()
+}
+
+/// The file name of what the Rectangle button draws.
+fn rect_shape_name(shape: RectShape) -> &'static str {
+    match shape {
+        RectShape::Plain => "plain", // text-ok
+        RectShape::Box => "box",     // text-ok
+    }
+}
+
+/// What the Rectangle button draws, from its file name; anything else, none.
+fn rect_shape_of(value: &str) -> Option<RectShape> {
+    match value {
+        "plain" => Some(RectShape::Plain), // text-ok
+        "box" => Some(RectShape::Box),     // text-ok
+        _ => None,
+    }
+}
+
+/// The file name of a box style.
+fn box_style_name(style: BoxStyle) -> &'static str {
+    match style {
+        BoxStyle::Single => "single",   // text-ok
+        BoxStyle::Double => "double",   // text-ok
+        BoxStyle::Heavy => "heavy",     // text-ok
+        BoxStyle::Rounded => "rounded", // text-ok
+        BoxStyle::Ascii => "ascii",     // text-ok
+    }
+}
+
+/// The box style a file name designates; anything else, none.
+fn box_style_of(value: &str) -> Option<BoxStyle> {
+    BoxStyle::ALL
+        .into_iter()
+        .find(|style| box_style_name(*style) == value)
 }
 
 fn format_name(format: ExportFormat) -> &'static str {
@@ -495,6 +551,9 @@ mod tests {
             right_tool: Tool::Fill,
             pencil_tip: BrushTip::new(TipShape::Vertical, 7),
             eraser_tip: BrushTip::new(TipShape::Square, 20),
+            rect_shape: RectShape::Box,
+            box_style: BoxStyle::Rounded,
+            thickness: 4,
             last_dir: Some(PathBuf::from("C:/My drawings/ascii art")),
             export_format: ExportFormat::Gif,
             export_scale: 2,
@@ -542,6 +601,9 @@ mod tests {
         right-tool fill\n\
         pencil-brush vertical 7\n\
         eraser-brush square 20\n\
+        rect-shape box\n\
+        box-style rounded\n\
+        shape-thickness 4\n\
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
@@ -633,6 +695,23 @@ mod tests {
         assert_eq!(tips("eraser-brush square x\n").1, default);
         assert_eq!(tips("pencil-brush\n"), (default, default));
         assert_eq!(tips(""), (default, default));
+    }
+
+    #[test]
+    fn a_thickness_out_of_range_is_brought_back_and_an_unknown_style_or_shape_keeps_the_default() {
+        let read = |lines: &str| {
+            let prefs = Preferences::from_text(&format!("asciitect-preferences 1\n{lines}"));
+            (prefs.thickness, prefs.box_style, prefs.rect_shape)
+        };
+        assert_eq!(read("shape-thickness 0\n").0, 1);
+        assert_eq!(read("shape-thickness 99\n").0, 20);
+        assert_eq!(read("shape-thickness -3\n").0, 1);
+        assert_eq!(read("shape-thickness 7\n").0, 7);
+        assert_eq!(read("shape-thickness thick\n").0, 1);
+        assert_eq!(read("box-style dashed\n").1, BoxStyle::Single);
+        assert_eq!(read("box-style heavy\n").1, BoxStyle::Heavy);
+        assert_eq!(read("rect-shape round\n").2, RectShape::Plain);
+        assert_eq!(read(""), (1, BoxStyle::Single, RectShape::Plain));
     }
 
     #[test]
@@ -1009,6 +1088,9 @@ mod tests {
              right-tool eraser\n\
              pencil-brush round 1\n\
              eraser-brush round 1\n\
+             rect-shape plain\n\
+             box-style single\n\
+             shape-thickness 1\n\
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n\

@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use asciitect_core::{SelectShape, Tool, Turn};
+use asciitect_core::{RectShape, SelectShape, Tool, Turn};
 use asciitect_text::{LayerText, ShortcutText, ToolText};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
@@ -30,6 +30,7 @@ pub enum Action {
     Eraser,
     Line,
     Rect,
+    BoxTool,
     Ellipse,
     Fill,
     Picker,
@@ -83,7 +84,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 38] = [
+    pub const ALL: [Action; 39] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -104,6 +105,7 @@ impl Action {
         Self::Eraser,
         Self::Line,
         Self::Rect,
+        Self::BoxTool,
         Self::Ellipse,
         Self::Fill,
         Self::Picker,
@@ -147,6 +149,7 @@ impl Action {
             Self::Eraser => ShortcutText::ActionEraser,
             Self::Line => ShortcutText::ActionLine,
             Self::Rect => ShortcutText::ActionRect,
+            Self::BoxTool => ShortcutText::ActionBox,
             Self::Ellipse => ShortcutText::ActionEllipse,
             Self::Fill => ShortcutText::ActionFill,
             Self::Picker => ShortcutText::ActionPicker,
@@ -202,6 +205,7 @@ impl Action {
             Self::Eraser => plain(Key::E),
             Self::Line => plain(Key::L),
             Self::Rect => plain(Key::U),
+            Self::BoxTool => plain(Key::K),
             Self::Ellipse => plain(Key::O),
             Self::Fill => plain(Key::G),
             Self::Picker => plain(Key::I),
@@ -224,13 +228,13 @@ impl Action {
     }
 
     /// The tool the action chooses. Select, Lasso and Wand all choose the Select tool, each
-    /// with its variant (`select_shape`).
+    /// with its variant (`select_shape`); Rect and BoxTool both choose Rectangle (`rect_shape`).
     pub fn tool(self) -> Option<Tool> {
         match self {
             Self::Pencil => Some(Tool::Pencil),
             Self::Eraser => Some(Tool::Eraser),
             Self::Line => Some(Tool::Line),
-            Self::Rect => Some(Tool::Rect),
+            Self::Rect | Self::BoxTool => Some(Tool::Rect),
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
             Self::Picker => Some(Tool::Picker),
@@ -258,6 +262,16 @@ impl Action {
             SelectShape::Rect => Self::Select,
             SelectShape::Lasso => Self::Lasso,
             SelectShape::Wand => Self::Wand,
+        }
+    }
+
+    /// The variant of the Rectangle tool the action chooses with it: the box comes in its last
+    /// style.
+    pub fn rect_shape(self) -> Option<RectShape> {
+        match self {
+            Self::Rect => Some(RectShape::Plain),
+            Self::BoxTool => Some(RectShape::Box),
+            _ => None,
         }
     }
 
@@ -758,7 +772,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 38);
+        assert_eq!(Action::ALL.len(), 39);
     }
 
     #[test]
@@ -788,6 +802,23 @@ mod tests {
         // A page leaves the plain letters to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::Q, Modifiers::NONE, true));
         assert!(!belongs_to_page(Key::W, Modifiers::NONE, true));
+    }
+
+    #[test]
+    fn u_chooses_the_plain_rectangle_and_k_the_box() {
+        assert_eq!(resolve(Key::U, Modifiers::NONE), Some(Action::Rect));
+        assert_eq!(resolve(Key::K, Modifiers::NONE), Some(Action::BoxTool));
+        for (action, shape) in [
+            (Action::Rect, RectShape::Plain),
+            (Action::BoxTool, RectShape::Box),
+        ] {
+            assert_eq!(action.tool(), Some(Tool::Rect), "{action:?}");
+            assert_eq!(action.rect_shape(), Some(shape), "{action:?}");
+        }
+        assert_eq!(Action::Ellipse.rect_shape(), None);
+        assert_eq!(Action::BoxTool.tip(), "Box · K");
+        // A page leaves the plain letter to the browser, which a text field needs.
+        assert!(!belongs_to_page(Key::K, Modifiers::NONE, true));
     }
 
     #[test]

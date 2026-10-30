@@ -129,15 +129,20 @@ pub fn gesture(
         return;
     }
     let tool = preview_tool(session);
-    let mut points = session.preview();
+    // A box's frame shows the characters the release writes, joined with the drawing.
+    let mut points = session.preview_cells();
     if points.is_empty()
         && matches!(tool, Tool::Pencil | Tool::Eraser)
         && let Some(at) = editor.hover.and_then(|(x, y)| session.source_cell(x, y))
         && doc.paintable(session.layer())
     {
-        points = session.hover_copies(at);
+        points = session
+            .hover_copies(at)
+            .into_iter()
+            .map(|(cell, reflection)| (cell, reflection, None))
+            .collect();
     }
-    for ((x, y), reflection) in points {
+    for ((x, y), reflection, glyph) in points {
         let (sx, sy) = on_screen(session, (x, y));
         if sx < 0 || sy < 0 || sx >= doc.cols() as i32 || sy >= doc.rows() as i32 {
             continue;
@@ -146,7 +151,7 @@ pub fn gesture(
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
-        let (ink, bg) = brush_composite(session, tool, x, y, reflection);
+        let (ink, bg) = brush_composite(session, tool, x, y, reflection, glyph);
         if let Some(rgb) = bg {
             painter.rect_filled(rect, 0.0, color(rgb));
         } else {
@@ -228,7 +233,8 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
 }
 
 /// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
-/// would write it through the mask for the copy `reflection`. Free brush colors can preview
+/// would write it through the mask for the copy `reflection`, writing `glyph` instead of the
+/// brush glyph when there is one (a joined character of a box). Free brush colors can preview
 /// without entering the palette. (`x`, `y`) is a cell of the current layer's drawing, shown at
 /// `on_screen`, where the other layers are read as posed.
 fn brush_composite(
@@ -237,6 +243,7 @@ fn brush_composite(
     x: i32,
     y: i32,
     reflection: Reflection,
+    glyph: Option<GlyphId>,
 ) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
     let doc = session.doc();
     let (frame, screen) = (session.frame(), on_screen(session, (x, y)));
@@ -273,7 +280,7 @@ fn brush_composite(
         // it is.
         let (above, bg) = if layer == session.layer() {
             session
-                .painted_preview(tool, x, y, reflection)
+                .painted_preview_with(tool, x, y, reflection, glyph)
                 .map_or_else(stored, |look| (look.ink, look.bg))
         } else {
             stored()
@@ -592,10 +599,43 @@ mod tests {
         session.set_layer(1);
         session.brush.glyph = None;
         session.brush.bg = None;
-        let (ink, _) = brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself);
+        let (ink, _) = brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None);
         assert!(ink.is_some(), "the bottom layer shows under the moved cell");
-        let (ink, _) = brush_composite(&session, Tool::Pencil, 2, 0, Reflection::Itself);
+        let (ink, _) = brush_composite(&session, Tool::Pencil, 2, 0, Reflection::Itself, None);
         assert!(ink.is_none());
+    }
+
+    #[test]
+    fn a_box_preview_shows_the_joined_character_its_release_writes() {
+        let doc = Document::new(8, 4, default_font()).unwrap();
+        let cross = doc.font.by_char('┼').unwrap();
+        let mut session = Session::new(doc);
+        session.tool = Tool::Rect;
+        session.set_rect_shape(asciitect_core::RectShape::Box);
+        session.pointer_down(0, 1);
+        session.pointer_drag(4, 3);
+        session.pointer_up(4, 3);
+        // A second box whose left side crosses the top side of the first at (2, 1).
+        session.pointer_down(2, 0);
+        session.pointer_drag(6, 2);
+        let (_, reflection, glyph) = session
+            .preview_cells()
+            .into_iter()
+            .find(|(cell, _, _)| *cell == (2, 1))
+            .expect("the crossing is in the preview");
+        assert_eq!(glyph, Some(cross));
+        let (ink, _) = brush_composite(&session, Tool::Rect, 2, 1, reflection, glyph);
+        assert_eq!(
+            ink.map(|(id, _)| id),
+            Some(cross),
+            "shown as the release writes it"
+        );
+        let (ink, _) = brush_composite(&session, Tool::Rect, 2, 1, reflection, None);
+        assert_ne!(
+            ink.map(|(id, _)| id),
+            Some(cross),
+            "the brush glyph without it"
+        );
     }
 
     #[test]
@@ -627,7 +667,7 @@ mod tests {
         session.brush.glyph = None;
         session.clear_background();
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
             (
                 Some((glyph, session.doc().palette.get(ColorId(1)).unwrap())),
                 session.doc().palette.get(ColorId(2))
@@ -636,7 +676,7 @@ mod tests {
         let free = Rgb::new(1, 9, 7);
         session.set_free_color(Well::Background, free);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
             (None, Some(free))
         );
     }
@@ -664,7 +704,7 @@ mod tests {
         let mut session = over_a_colored_cell();
         let below = session.doc().palette.get(ColorId(2));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself).1,
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None).1,
             below,
             "visible, it shows"
         );
@@ -674,7 +714,7 @@ mod tests {
         session.update_layer(lower);
         session.set_layer(1);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself).1,
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None).1,
             None
         );
     }
@@ -684,7 +724,7 @@ mod tests {
         let mut session = over_a_colored_cell();
         session.set_free_color(Well::Background, Rgb::new(1, 9, 7));
         assert_eq!(
-            brush_composite(&session, Tool::Eraser, 0, 0, Reflection::Itself),
+            brush_composite(&session, Tool::Eraser, 0, 0, Reflection::Itself, None),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }
@@ -701,7 +741,14 @@ mod tests {
         session.pointer_down_by(Button::Right, 0, 0);
         assert_eq!(preview_tool(&session), Tool::Eraser);
         assert_eq!(
-            brush_composite(&session, preview_tool(&session), 2, 0, Reflection::Itself),
+            brush_composite(
+                &session,
+                preview_tool(&session),
+                2,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (None, None)
         );
         assert!(
@@ -738,7 +785,7 @@ mod tests {
         let brush = session.brush_rgb(Well::Glyph).unwrap();
         assert_ne!(Some(brush), session.doc().palette.get(ColorId(1)));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
             (Some((a, brush)), session.doc().palette.get(ColorId(2)))
         );
     }
@@ -750,7 +797,7 @@ mod tests {
         session.brush.fg = ColorId(u32::MAX);
         assert_eq!(session.brush_rgb(Well::Glyph), None);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself),
+            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }

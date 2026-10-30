@@ -99,6 +99,28 @@ fn panel_rect(window: &Window, id: &str) -> Rect {
         .outer_rect
 }
 
+/// The menu of the Rectangle button opens whole beside it, even in the smallest window.
+#[test]
+fn the_rectangle_menu_opens_right_of_its_button_inside_the_smallest_window() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    let mut window = window_at(size);
+    window.state_mut().perform(Action::Rect);
+    window.run();
+    tool_button(&window, Action::Rect).click();
+    window.run();
+    let button = tool_button(&window, Action::Rect).rect();
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+    for name in ["Rectangle", "Single", "Double", "Heavy", "Rounded", "ASCII"] {
+        let row = window
+            .query_all(By::new().role(Role::Button))
+            .filter(|node| node.accesskit_node().label().is_some_and(|l| l == name))
+            .map(|node| node.rect())
+            .find(|rect| rect.left() >= button.right())
+            .unwrap_or_else(|| panic!("no row for {name}"));
+        assert!(screen.contains_rect(row), "{name}: {row:?}");
+    }
+}
+
 /// The tool column runs down to the status bar: at every size each tool is whole in the window,
 /// above the status bar and left of the timeline, and the smallest window has the room of two
 /// more buttons than there are tools (12 of 32 points, 6 apart).

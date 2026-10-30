@@ -79,6 +79,30 @@ pub enum ToolText {
     BrushSmallest,
     BrushLargest,
     TipBrushGreyed,
+    // The same group for Line, Rectangle and Ellipse: their thickness.
+    Thickness {
+        size: u8,
+    },
+    ThicknessThinner,
+    ThicknessThicker,
+    ThicknessField,
+    ThicknessThinnest,
+    ThicknessThickest,
+    TipBoxThickness,
+    // The box, the variant of the Rectangle button, and its styles.
+    BoxSingle,
+    BoxDouble,
+    BoxHeavy,
+    BoxRounded,
+    BoxAscii,
+    /// A style of box as the tooltip of the Rectangle button names it.
+    BoxStyleNamed {
+        name: String,
+    },
+    /// Why a style is greyed: the characters of the style the drawing's font lacks.
+    BoxMissing {
+        chars: Vec<char>,
+    },
     // The options of the painting tools.
     Writes,
     Color,
@@ -108,11 +132,10 @@ pub enum ToolText {
     RightTipSet,
     RightTipIs,
     RightTipNever,
-    /// The line of the tooltip of a button with variants that names the two others, each
-    /// with its key: a second click on the button offers them.
+    /// The line of the tooltip of a button with variants that names all the others, each with
+    /// its key when it has one: a second click on the button offers them.
     ClickAgain {
-        first: String,
-        second: String,
+        others: Vec<String>,
     },
     RightBadgeLetter,
     // The size panel, its handles and the shape of the cells.

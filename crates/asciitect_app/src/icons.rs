@@ -22,6 +22,7 @@ pub enum Icon {
     Eraser,
     Line,
     Rect,
+    Box,
     Ellipse,
     Fill,
     Picker,
@@ -68,10 +69,11 @@ pub enum Icon {
     BrushSquare,
     BrushHorizontal,
     BrushVertical,
+    Thickness,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 59] = [
+    pub const ALL: [Icon; 61] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -85,6 +87,7 @@ impl Icon {
         Self::Eraser,
         Self::Line,
         Self::Rect,
+        Self::Box,
         Self::Ellipse,
         Self::Fill,
         Self::Picker,
@@ -131,6 +134,7 @@ impl Icon {
         Self::BrushSquare,
         Self::BrushHorizontal,
         Self::BrushVertical,
+        Self::Thickness,
     ];
 }
 
@@ -367,6 +371,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Rect => {
             let square = Rect::from_center_size(center, vec2(16.0, 12.0));
             painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
+        }
+        Icon::Box => {
+            // A frame split in two by a line that joins it: a box and its junctions.
+            let square = Rect::from_center_size(center, vec2(16.0, 12.0));
+            painter.rect_stroke(square, 0.0, stroke, StrokeKind::Middle);
+            line(&[(0.0, -6.0), (0.0, 6.0)]);
+            line(&[(0.0, 0.0), (8.0, 0.0)]);
+        }
+        Icon::Thickness => {
+            // Three strokes, thin to thick: the thickness of a line.
+            for (y, width) in [(-6.0, 1.0), (-1.0, 2.5), (5.0, 4.5)] {
+                painter.line_segment([at(-8.0, y), at(8.0, y)], Stroke::new(width, color));
+            }
         }
         Icon::Ellipse => {
             painter.add(egui::epaint::EllipseShape::stroke(

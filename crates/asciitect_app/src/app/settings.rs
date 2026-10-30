@@ -38,6 +38,10 @@ impl App {
         self.editor.session.set_right_tool(prefs.right_tool);
         self.editor.session.set_tip(Tool::Pencil, prefs.pencil_tip);
         self.editor.session.set_tip(Tool::Eraser, prefs.eraser_tip);
+        self.editor.session.set_thickness(prefs.thickness);
+        // A style the drawing's font cannot draw leaves the session's own.
+        self.editor.session.set_box_style(prefs.box_style);
+        self.editor.session.set_rect_shape(prefs.rect_shape);
         self.panels.workshop.remember(prefs.convert.clone());
         self.keeper = Keeper::new(prefs, store);
         self
@@ -96,6 +100,9 @@ impl App {
             right_tool: self.editor.session.right_tool(),
             pencil_tip: self.editor.session.tip(Tool::Pencil).unwrap_or_default(),
             eraser_tip: self.editor.session.tip(Tool::Eraser).unwrap_or_default(),
+            rect_shape: self.editor.session.rect_shape(),
+            box_style: self.editor.session.box_style(),
+            thickness: self.editor.session.thickness(),
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,

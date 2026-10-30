@@ -38,15 +38,18 @@ pub const TOOLS: [Action; 11] = [
 /// The variants of the Select button, in the order of its menu.
 pub const SELECT_VARIANTS: [Action; 3] = [Action::Select, Action::Lasso, Action::Wand];
 
-/// The button of `tool` in the tool column. The Select button is named after its current
-/// variant, whichever that is, and the row of that variant in its open menu has the same name:
-/// the button is the one in the column, at the left of the menu.
+/// The actions of the Rectangle button: the plain rectangle and the box.
+pub const RECT_VARIANTS: [Action; 2] = [Action::Rect, Action::BoxTool];
+
+/// The button of `tool` in the tool column. The Select and Rectangle buttons are named after
+/// their current variant, whichever that is, and the row of that variant in an open menu may
+/// have the same name: the button is the one in the column, at the left of the menu.
 pub fn tool_button(window: &Window, tool: Action) -> Node<'_> {
-    let names: Vec<String> = if SELECT_VARIANTS.contains(&tool) {
-        SELECT_VARIANTS
-            .iter()
-            .map(|variant| variant.label())
-            .collect()
+    let names: Vec<String> = if let Some(variants) = [&SELECT_VARIANTS[..], &RECT_VARIANTS[..]]
+        .into_iter()
+        .find(|variants| variants.contains(&tool))
+    {
+        variants.iter().map(|variant| variant.label()).collect()
     } else {
         vec![tool.label()]
     };
@@ -96,16 +99,29 @@ pub fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
     found
 }
 
-/// The Brush button of the tool options, whatever shape and size it says.
+/// The Brush button of the tool options, whatever it says: the shape and size of a tip, or a
+/// thickness.
 pub fn brush_button(window: &Window) -> Node<'_> {
+    window
+        .query_all(By::new().role(Role::Button))
+        .find(|node| {
+            node.accesskit_node().label().is_some_and(|label| {
+                label.starts_with("Brush: ") || label.starts_with("Thickness: ")
+            })
+        })
+        .expect("the Brush button")
+}
+
+/// The Brush button of the tool options while it shows a thickness, whatever it says.
+pub fn thickness_button(window: &Window) -> Node<'_> {
     window
         .query_all(By::new().role(Role::Button))
         .find(|node| {
             node.accesskit_node()
                 .label()
-                .is_some_and(|label| label.starts_with("Brush: "))
+                .is_some_and(|label| label.starts_with("Thickness: "))
         })
-        .expect("the Brush button")
+        .expect("the thickness button")
 }
 
 /// The window at its usual size, showing a blank 16 x 8 document.

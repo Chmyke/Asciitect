@@ -1,8 +1,9 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
-//! pencil and the eraser, what the tools write, how far Fill reaches, whether Rectangle and
-//! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
-//! Filled greyed while their tools are on neither mouse button (the Magic wand, which takes the
-//! cells Fill would paint, lights Fill too), and Brush while neither is the Pencil or the Eraser,
+//! pencil and the eraser or the thickness of Line, Rectangle and Ellipse, what the tools write,
+//! how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror axes of
+//! the drawing. All are always there: Fill and Filled greyed while their tools are on neither
+//! mouse button (the Magic wand, which takes the cells Fill would paint, lights Fill too), and
+//! Brush while it has nothing to set (no such tool, or the box, whose lines are one cell thick),
 //! so choosing a tool never moves anything.
 
 use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, SelectShape, Session, TipShape, Tool};
@@ -17,11 +18,42 @@ use crate::stepper::{self, StepperState};
 use crate::{layout, theme, widgets};
 use asciitect_text::{Phrase, ToolText};
 
-/// What the Brush group keeps between frames: its stepper and whether its menu was open.
+/// What the Brush group keeps between frames: its stepper, whether its menu was open, and
+/// whether it showed a thickness.
 #[derive(Default)]
 pub struct BrushMenu {
     stepper: StepperState,
     open: bool,
+    thickness: bool,
+}
+
+/// What the Brush group is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushSubject {
+    /// The tip of the pencil or of the eraser.
+    Tip(Tool),
+    /// The thickness of Line, Rectangle and Ellipse.
+    Thickness,
+    /// The box, whose lines are one cell thick: the group is greyed.
+    Box,
+    /// No tool with a tip or a thickness on either button: the group is greyed.
+    Nothing,
+}
+
+/// What the Brush group is about, and so what the size keys and the wheel over it change: the
+/// left tool when it is the pencil, the eraser, Line, Rectangle or Ellipse, else the right tool
+/// when it is one of them.
+pub fn brush_subject(session: &Session) -> BrushSubject {
+    let left_shape = session.shape_tool().filter(|tool| *tool == session.tool);
+    match left_shape
+        .or_else(|| session.tip_tool())
+        .or_else(|| session.shape_tool())
+    {
+        Some(tool @ (Tool::Pencil | Tool::Eraser)) => BrushSubject::Tip(tool),
+        Some(tool) if session.boxing(tool) => BrushSubject::Box,
+        Some(_) => BrushSubject::Thickness,
+        None => BrushSubject::Nothing,
+    }
 }
 
 impl BrushMenu {
@@ -52,13 +84,19 @@ pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
             brush_width(ui),
             [writes_width(ui), fill_width(ui), FILLED_WIDTH, MIRROR_WIDTH],
         );
-        ui.add_enabled_ui(session.tip_tool().is_some(), |ui| {
+        let subject = brush_subject(session);
+        let greyed = match subject {
+            BrushSubject::Box => ToolText::TipBoxThickness,
+            _ => ToolText::TipBrushGreyed,
+        };
+        let enabled = matches!(subject, BrushSubject::Tip(_) | BrushSubject::Thickness);
+        ui.add_enabled_ui(enabled, |ui| {
             fixed_row(ui, vec2(brush_width(ui), toggle_height(ui)), |ui| {
-                brush_block(ui, session, brush)
+                brush_block(ui, session, brush, subject)
             });
         })
         .response
-        .on_disabled_hover_text(ToolText::TipBrushGreyed.show());
+        .on_disabled_hover_text(greyed.show());
         layout::begin_group(ui, writes_new_line);
         fixed_row(ui, vec2(writes_width(ui), toggle_height(ui)), |ui| {
             writes(ui, session)
@@ -169,12 +207,88 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
     spacing.icon_width + spacing.icon_spacing + text_width(ui, text)
 }
 
-/// The Brush button, which shows the shape and the size of a tip, and the menu it opens: the
-/// four shapes and the stepper of the size. The tip is the one of the tool the group is about
-/// (`Session::tip_tool`); with neither mouse button on the Pencil or the Eraser the group is
-/// greyed and shows the pencil's tip. The wheel over the closed button changes the size.
-fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
-    let tool = session.tip_tool().unwrap_or(Tool::Pencil);
+/// The Brush group as `subject` has it: a tip, or a thickness (`thickness_block`); with
+/// nothing to set the group is greyed and shows the pencil's tip.
+fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, subject: BrushSubject) {
+    match subject {
+        BrushSubject::Tip(tool) => tip_block(ui, session, menu, tool),
+        BrushSubject::Nothing => tip_block(ui, session, menu, Tool::Pencil),
+        BrushSubject::Thickness | BrushSubject::Box => thickness_block(ui, session, menu),
+    }
+}
+
+/// The menu of the Brush button: opened by a click, closed by a click outside, and closed when
+/// the group is greyed or turns from a tip to a thickness or back, since it edits what the group
+/// is about.
+fn brush_popup<'a>(
+    ui: &Ui,
+    button: &'a Response,
+    menu: &mut BrushMenu,
+    thickness: bool,
+) -> Popup<'a> {
+    let popup = Popup::from_toggle_button_response(button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    if !ui.is_enabled() || menu.thickness != thickness {
+        Popup::close_id(ui.ctx(), popup.get_id());
+    }
+    menu.thickness = thickness;
+    popup
+}
+
+/// Notes whether the menu is open once it was drawn.
+fn brush_menu_drawn(menu: &mut BrushMenu, open: bool) {
+    menu.open = open;
+    if !menu.open {
+        // A field that is not drawn cannot lose focus: what was typed in it goes with the menu.
+        menu.stepper.forget_typing();
+    }
+}
+
+/// The Brush button for Line, Rectangle and Ellipse: an icon of thickness and the thickness,
+/// and the menu it opens, with the stepper alone (a thickness has no shape). The box draws one
+/// cell thick: the group, greyed then, says 1. The wheel over the closed button changes it.
+fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
+    let range = u32::from(MIN_SIZE)..=u32::from(MAX_SIZE);
+    let size = if ui.is_enabled() {
+        session.thickness()
+    } else {
+        MIN_SIZE
+    };
+    let name = ToolText::Thickness { size }.show();
+    let button = brush_button(ui, Icon::Thickness, size, &name);
+    let popup = brush_popup(ui, &button, menu, true);
+    let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
+    if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(size), &range) {
+        session.set_thickness(asked as u8);
+    }
+    let shown = popup.show(|ui| {
+        let names = stepper::Names {
+            smaller: ToolText::ThicknessThinner.to_string(),
+            larger: ToolText::ThicknessThicker.to_string(),
+            field: ToolText::ThicknessField.to_string(),
+            smallest: ToolText::ThicknessThinnest.to_string(),
+            largest: ToolText::ThicknessThickest.to_string(),
+        };
+        ui.horizontal(|ui| {
+            if let Some(asked) = stepper::show(
+                ui,
+                &mut menu.stepper,
+                u32::from(session.thickness()),
+                &range,
+                BRUSH_DIGITS,
+                &names,
+            ) {
+                session.set_thickness(asked as u8);
+            }
+        });
+    });
+    brush_menu_drawn(menu, shown.is_some());
+}
+
+/// The Brush button, which shows the shape and the size of the tip of `tool`, and the menu it
+/// opens: the four shapes and the stepper of the size. The wheel over the closed button changes
+/// the size.
+fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Tool) {
     let Some(tip) = session.tip(tool) else {
         return;
     };
@@ -186,12 +300,7 @@ fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
     }
     .show();
     let button = brush_button(ui, current.0, tip.size, &name);
-    let popup = Popup::from_toggle_button_response(&button)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    // The menu edits the tip of the tool the group follows: with none, it goes.
-    if !ui.is_enabled() {
-        Popup::close_id(ui.ctx(), popup.get_id());
-    }
+    let popup = brush_popup(ui, &button, menu, false);
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
     if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(tip.size), &range) {
         session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
@@ -224,11 +333,7 @@ fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
             }
         });
     });
-    menu.open = shown.is_some();
-    if !menu.open {
-        // A field that is not drawn cannot lose focus: what was typed in it goes with the menu.
-        menu.stepper.forget_typing();
-    }
+    brush_menu_drawn(menu, shown.is_some());
 }
 
 /// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`

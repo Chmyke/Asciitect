@@ -219,7 +219,7 @@ fn choosing_a_shape_sets_the_pencil_and_the_eraser_keeps_its_own() {
 fn the_group_follows_the_eraser_on_the_right_button_when_the_left_is_not_a_tip_tool() {
     let mut window = window();
     set_tip(&mut window, Tool::Eraser, TipShape::Horizontal, 3);
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Fill);
     assert!(
         window
             .state_mut()
@@ -241,7 +241,7 @@ fn the_group_follows_the_eraser_on_the_right_button_when_the_left_is_not_a_tip_t
 fn with_no_tip_tool_on_a_button_the_group_is_greyed_says_why_and_ignores_click_and_wheel() {
     let mut window = window();
     set_tip(&mut window, Tool::Pencil, TipShape::Square, 4);
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Fill);
     assert!(
         window
             .state_mut()
@@ -473,7 +473,7 @@ fn escape_closes_the_menu_and_keeps_the_selection() {
 fn the_menu_closes_when_no_tip_tool_is_on_a_button() {
     let mut window = window();
     open_menu(&mut window);
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Fill);
     assert!(
         window
             .state_mut()
@@ -683,7 +683,7 @@ fn the_keys_follow_the_tool_the_group_follows() {
     assert_eq!(tip(&window, Tool::Eraser).size, 2);
     assert_eq!(pencil_size(&window), 1);
     // Another left tool: the right tool decides, and with none of the two, nothing changes.
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Picker);
     window.run();
     assert_eq!(window.state().editor.session.tip_tool(), Some(Tool::Eraser));
     batch(
@@ -841,7 +841,7 @@ fn a_size_typed_when_the_menu_goes_without_a_click_is_not_shown_by_the_next_menu
     window.event(Event::Text("12".to_owned()));
     window.run();
     // No tip tool on a button: the menu goes while the field holds the digits.
-    window.state_mut().perform(Action::Line);
+    window.state_mut().perform(Action::Fill);
     assert!(
         window
             .state_mut()

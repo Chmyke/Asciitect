@@ -374,6 +374,9 @@ impl App {
             if let Some(shape) = action.select_shape() {
                 self.editor.session.set_select_shape(shape);
             }
+            if let Some(shape) = action.rect_shape() {
+                self.editor.session.set_rect_shape(shape);
+            }
             // A text cursor left behind would swallow the next shortcut letters.
             self.editor.session.set_tool(tool);
             return;
@@ -441,6 +444,7 @@ impl App {
             | Action::Eraser
             | Action::Line
             | Action::Rect
+            | Action::BoxTool
             | Action::Ellipse
             | Action::Fill
             | Action::Picker
@@ -455,18 +459,26 @@ impl App {
         }
     }
 
-    /// Grows (`step` 1) or shrinks (-1) the tip of the tool the Brush group follows by one, within
-    /// the sizes a tip can have. With no such tool nothing changes.
+    /// Grows (`step` 1) or shrinks (-1) by one what the Brush group is about, within the sizes it
+    /// can have: the tip of the pencil or the eraser, or the thickness of the shapes. With the
+    /// group greyed (no such tool, or the box) nothing changes.
     fn step_brush(&mut self, step: i8) {
+        use crate::tool_options::BrushSubject;
         let session = &mut self.editor.session;
-        let Some(tool) = session.tip_tool() else {
-            return;
-        };
-        let Some(tip) = session.tip(tool) else {
-            return;
-        };
-        let size = tip.size.saturating_add_signed(step);
-        session.set_tip(tool, asciitect_core::BrushTip::new(tip.shape, size));
+        match crate::tool_options::brush_subject(session) {
+            BrushSubject::Tip(tool) => {
+                let Some(tip) = session.tip(tool) else {
+                    return;
+                };
+                let size = tip.size.saturating_add_signed(step);
+                session.set_tip(tool, asciitect_core::BrushTip::new(tip.shape, size));
+            }
+            BrushSubject::Thickness => {
+                let thickness = session.thickness().saturating_add_signed(step);
+                session.set_thickness(thickness);
+            }
+            BrushSubject::Box | BrushSubject::Nothing => {}
+        }
     }
 
     /// Where a paste floats: under the pointer, brought back into the image when it is in the

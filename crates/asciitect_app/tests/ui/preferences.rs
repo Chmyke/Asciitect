@@ -10,7 +10,7 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_app::preferences::{self, Preferences, WindowPlacement};
-use asciitect_core::{BrushTip, Channel, TipShape, Tool};
+use asciitect_core::{BoxStyle, BrushTip, Channel, RectShape, TipShape, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
 use egui_kittest::kittest::Queryable;
@@ -535,4 +535,61 @@ fn the_pencil_and_eraser_tips_are_written_and_come_back_at_the_next_launch() {
     let session = &window.state().editor.session;
     assert_eq!(session.tip(Tool::Pencil), Some(pencil));
     assert_eq!(session.tip(Tool::Eraser), Some(eraser));
+}
+
+#[test]
+fn the_box_its_style_and_the_thickness_are_written_and_come_back_at_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    {
+        let session = &mut window.state_mut().editor.session;
+        session.set_thickness(6);
+        assert!(session.set_box_style(BoxStyle::Rounded));
+        session.set_rect_shape(RectShape::Box);
+    }
+    window.run();
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    for line in [
+        "rect-shape box\n",
+        "box-style rounded\n",
+        "shape-thickness 6\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let mut window = window_of(app);
+    let session = &window.state().editor.session;
+    assert_eq!(session.thickness(), 6);
+    assert_eq!(session.box_style(), BoxStyle::Rounded);
+    assert_eq!(session.rect_shape(), RectShape::Box);
+    // A new drawing keeps them, as it keeps the other tool settings.
+    press(&mut window, "New");
+    press(&mut window, "Create");
+    let session = &window.state().editor.session;
+    assert_eq!(session.thickness(), 6);
+    assert_eq!(session.box_style(), BoxStyle::Rounded);
+    assert_eq!(session.rect_shape(), RectShape::Box);
+}
+
+#[test]
+fn a_thickness_out_of_range_and_an_unknown_style_are_brought_back_at_launch() {
+    for (lines, thickness) in [("shape-thickness 0\n", 1), ("shape-thickness 99\n", 20)] {
+        let prefs = Preferences::from_text(&format!(
+            "asciitect-preferences 1\n{lines}box-style dashed\nrect-shape box\n"
+        ));
+        let mut app = App::new();
+        app.editor = Editor::blank(16, 8).unwrap();
+        let window = window_of(app.with_preferences(prefs, None));
+        let session = &window.state().editor.session;
+        assert_eq!(session.thickness(), thickness, "{lines}");
+        assert_eq!(session.box_style(), BoxStyle::Single, "{lines}");
+        assert_eq!(session.rect_shape(), RectShape::Box, "{lines}");
+    }
 }

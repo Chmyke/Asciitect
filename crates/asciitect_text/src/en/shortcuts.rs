@@ -27,6 +27,7 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionEraser => "Eraser",
         S::ActionLine => "Line",
         S::ActionRect => "Rectangle",
+        S::ActionBox => "Box",
         S::ActionEllipse => "Ellipse",
         S::ActionFill => "Fill",
         S::ActionPicker => "Color picker",

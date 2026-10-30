@@ -154,6 +154,11 @@ pub struct ToolSettings {
     pub pencil_tip: BrushTip,
     /// The tip of the eraser.
     pub eraser_tip: BrushTip,
+    /// How thick Line, Rectangle and Ellipse draw.
+    pub thickness: u8,
+    /// What the Rectangle tool draws, and the style of its boxes.
+    pub rect_shape: RectShape,
+    pub box_style: BoxStyle,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -1241,10 +1246,14 @@ impl Session {
             filled: self.filled,
             pencil_tip: self.pencil_tip,
             eraser_tip: self.eraser_tip,
+            thickness: self.thickness,
+            rect_shape: self.rect_shape,
+            box_style: self.box_style,
         }
     }
 
-    /// Takes over the settings of another drawing; an invalid right-click tool leaves this one's.
+    /// Takes over the settings of another drawing; an invalid right-click tool leaves this one's,
+    /// and a box style this drawing's font does not offer falls back as a change of font does.
     pub fn adopt_tool_settings(&mut self, settings: ToolSettings) {
         self.set_right_tool(settings.right_tool);
         self.mask = settings.mask;
@@ -1252,6 +1261,9 @@ impl Session {
         self.filled = settings.filled;
         self.pencil_tip = settings.pencil_tip;
         self.eraser_tip = settings.eraser_tip;
+        self.set_thickness(settings.thickness);
+        self.box_style = settings.box_style;
+        self.set_rect_shape(settings.rect_shape);
         self.erase_refused = None;
     }
 

@@ -2111,7 +2111,7 @@ fn hovering_the_brush_group_greyed_or_live_moves_nothing() {
         let mut window = window_at(size);
         for greyed in [false, true] {
             if greyed {
-                window.state_mut().perform(Action::Line);
+                window.state_mut().perform(Action::Fill);
                 assert!(
                     window
                         .state_mut()
@@ -2510,5 +2510,93 @@ fn hovering_a_diamond_or_a_track_moves_nothing() {
                 .is_some()
         );
         assert_still(&hover_moves(&mut window));
+    }
+}
+
+#[test]
+fn opening_the_rectangle_menu_and_choosing_a_box_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::Rect);
+        window.run();
+        let column = tool_button(&window, Action::Rect).rect();
+        let found = change_moves(&mut window, |window| {
+            tool_button(window, Action::Rect).click();
+            window.run();
+        });
+        assert_still(&found);
+        // Hover each row of the open menu, a greyed one or not.
+        for name in ["Rectangle", "Single", "Double", "Heavy", "Rounded", "ASCII"] {
+            let center = window
+                .query_all(By::new().role(Role::Button))
+                .filter(|node| node.accesskit_node().label().is_some_and(|l| l == name))
+                .map(|node| node.rect())
+                .find(|rect| rect.left() >= column.right())
+                .unwrap_or_else(|| panic!("no row for {name}"))
+                .center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+            });
+            assert_still(&found);
+        }
+        let double = window
+            .get_by_role_and_label(Role::Button, "Double")
+            .rect()
+            .center();
+        let brush = brush_button(&window).rect();
+        let found = change_moves(&mut window, |window| {
+            send(
+                window,
+                [
+                    Event::PointerMoved(double),
+                    button(double, PointerButton::Primary, true),
+                    button(double, PointerButton::Primary, false),
+                ],
+            );
+        });
+        // The row named as the button was goes with the menu; the button is looked at below.
+        let found: Vec<_> = found
+            .into_iter()
+            .filter(|found| !found.starts_with("Button \"Rectangle\""))
+            .collect();
+        assert_still(&found);
+        assert_eq!(tool_button(&window, Action::Rect).rect(), column);
+        assert_eq!(
+            brush_button(&window).rect(),
+            brush,
+            "the greyed group keeps its place"
+        );
+        assert!(window.state().editor.session.boxing(Tool::Rect));
+    }
+}
+
+#[test]
+fn switching_plain_and_box_and_tip_and_thickness_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        let brush = brush_button(&window).rect();
+        let column = tool_button(&window, Action::Rect).rect();
+        for action in [
+            Action::Line,
+            Action::BoxTool,
+            Action::Rect,
+            Action::Pencil,
+            Action::BoxTool,
+            Action::Ellipse,
+            Action::Eraser,
+        ] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(action);
+                window.run();
+            });
+            assert_still(&found);
+            // Renamed, these two are not followed by `moves`: they are looked at here.
+            assert_eq!(brush_button(&window).rect(), brush, "{action:?}");
+            assert_eq!(
+                tool_button(&window, Action::Rect).rect(),
+                column,
+                "{action:?}"
+            );
+        }
     }
 }
