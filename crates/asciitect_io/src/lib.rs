@@ -4,6 +4,7 @@ pub mod base64;
 mod builtin;
 mod export;
 mod export_text;
+pub mod figlet;
 mod fontblock;
 mod fontfile;
 mod gif_export;

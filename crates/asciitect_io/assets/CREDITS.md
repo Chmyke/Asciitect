@@ -153,3 +153,103 @@ du développement, jamais à l'exécution.
   64 Mi pixels cumulés de sortie et de rasterisation, raster de 1 024 pixels par côté,
   8 192 commandes de contour par glyphe, 4 Mi commandes cumulées, 64 tables de caractères.
   Tout dépassement rejette l'import entier avec une erreur, sans changer le document.
+
+## Polices FIGlet et TOIlet (grandes lettres)
+
+Dix-huit polices servent aux grandes lettres de l'outil Texte (`figlet::bundled()`,
+`crates/asciitect_io/src/figlet.rs`). Elles sont embarquées dans le programme, bureau et web
+(307 735 octets en tout), et rangées dans `figlet/`, **identiques octet pour octet** aux
+fichiers téléchargés le 2026-10-30 aux adresses du tableau (en-têtes et commentaires intacts).
+`.gitattributes` les marque `-text` : git ne touche jamais à leurs fins de ligne. Recherche des
+licences : `research_notes/Polices FIGlet/licences.md`.
+
+- **FIGlet 2.2.5**, quinze polices : dépôt https://github.com/cmatsuoka/figlet, dossier `fonts/`
+  (pas les copies de figlet.js, qui diffèrent). Licence BSD 3-Clause de la distribution (adoptée
+  à la 2.2.3, « as agreed by FIGlet authors ») ; Debian range les polices sous cette licence. Les
+  polices de Glenn Chappell ajoutent : « Permission is hereby given to modify this font, as long
+  as the modifier's name is placed on a comment line. » Banner (Ryan Youck) ne porte aucune
+  permission : la licence de la distribution la couvre. Obligations : garder les commentaires
+  des fichiers, reproduire la notice ci-dessous avec le programme (fait dans
+  `library/NOTICES.txt`, que `scripts/notices.ps1` recopie dans
+  `packaging/THIRD-PARTY-NOTICES.txt`), ne pas se servir du nom des auteurs pour promouvoir
+  Asciitect.
+- **TOIlet**, trois polices : dépôt https://github.com/cacalabs/toilet, dossier `fonts/`. Chaque
+  en-tête donne la WTFPL version 2 (Sam Hocevar ; Pagga avec pagga). Les trois fichiers sont du
+  texte UTF-8 à la source, non compressés : aucun n'a eu besoin d'être décompressé.
+- Contrôle : `tests/figlet.rs` échoue si une police de `bundled()` n'a pas ici sa ligne, son
+  adresse, sa licence et une empreinte SHA-256 égale à ses octets, ou si les deux textes de
+  licence manquent ici ou dans `NOTICES.txt`.
+
+| Police | Fichier | Octets | Source | Licence | SHA-256 |
+|---|---|---|---|---|---|
+| Standard | `standard.flf` | 28 521 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/standard.flf | BSD-3-Clause | `42df7980ad15f73699b0272633882811e3b6b79699e67cd79f40893d2fe310c1` |
+| Big | `big.flf` | 26 384 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/big.flf | BSD-3-Clause | `0065328daf2a6eb49ff274f8d27a195e7b748cb51cad992b0aa96839ccb5169d` |
+| Slant | `slant.flf` | 15 520 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/slant.flf | BSD-3-Clause | `776d70bf97e03e5753690bad342eb02f989b12571b018fa87dd3a67c8d16dc42` |
+| Small | `small.flf` | 12 235 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/small.flf | BSD-3-Clause | `c275f3cf053af2eec87804fe60ad5cc865dbb25ea65d5cbbe09a27f332c714f0` |
+| Block | `block.flf` | 24 438 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/block.flf | BSD-3-Clause | `4e9d3c11d20dd8ad25f7eef6e150670f4fdfe080a3946b4a87c32ee83a68241a` |
+| Banner | `banner.flf` | 31 897 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/banner.flf | BSD-3-Clause | `7312d534e44dbc1d5768ea34e588a8c58aad1842faa9bd721a472db561cb2522` |
+| Lean | `lean.flf` | 28 596 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/lean.flf | BSD-3-Clause | `eb1e27c93b5824e913ee2b1f8f1dc2d611227b47af471b50430c4b6060995fb2` |
+| Shadow | `shadow.flf` | 13 365 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/shadow.flf | BSD-3-Clause | `4e541014c689d8f4b2e380054bcedb2236a0c975af37b4989147e773301e342f` |
+| Small Slant | `smslant.flf` | 12 226 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/smslant.flf | BSD-3-Clause | `e12d429773ee1be01617ba0b11c368c5be90fb84770616827a6f9e385119dfc0` |
+| Small Shadow | `smshadow.flf` | 10 832 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/smshadow.flf | BSD-3-Clause | `ed037c8cec54ba091db1de4cc5fca79f3ed093ac419f373fb1631d0ed60d0cbf` |
+| Script | `script.flf` | 15 371 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/script.flf | BSD-3-Clause | `2cdabe1d9f8951d1e4678e9dc32a6f004f7e0098351cbe388fb149a2825bd586` |
+| Small Script | `smscript.flf` | 11 274 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/smscript.flf | BSD-3-Clause | `72c57c300800e778185cd107f3f8447f78763057bf4b4063abea5494ee1d8ee0` |
+| Mini | `mini.flf` | 9 102 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/mini.flf | BSD-3-Clause | `b5d0194157641407cb0d513f9fab2abf0c4b2c436f8c238a34d718b3911fa54b` |
+| Bubble | `bubble.flf` | 19 926 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/bubble.flf | BSD-3-Clause | `3e28f6fdc97e4e296de1b6fb08566c782f978c5912d6e53a957fa92ac8519c13` |
+| Digital | `digital.flf` | 15 139 | https://raw.githubusercontent.com/cmatsuoka/figlet/master/fonts/digital.flf | BSD-3-Clause | `dd3c2688add36c72f179778032a48a32b5c5b6fef65013bc1cb6fb6383d1bcbd` |
+| Future | `future.tlf` | 6 136 | https://raw.githubusercontent.com/cacalabs/toilet/master/fonts/future.tlf | WTFPL | `d3f82bef2625e99b750e81f230d5f4d2b122eb621250e94d2c5317da3e039682` |
+| Pagga | `pagga.tlf` | 9 825 | https://raw.githubusercontent.com/cacalabs/toilet/master/fonts/pagga.tlf | WTFPL | `ac5693a0d48e73bc0ef816755fcb0ff04631fcc0a40ed35f22e21dfdafbbede2` |
+| Small Block | `smblock.tlf` | 16 948 | https://raw.githubusercontent.com/cacalabs/toilet/master/fonts/smblock.tlf | WTFPL | `53f60d05c830b49ec2b9efcf58ec83bc1e8df075ef9f9416ab4896136d93ef9c` |
+
+Notice de FIGlet (fichier `LICENSE` du dépôt) :
+
+```text
+Copyright (C) 1991, 1993, 1994 Glenn Chappell and Ian Chai
+Copyright (C) 1996, 1997, 1998, 1999, 2000, 2001 John Cowan
+Copyright (C) 2002 Christiaan Keet
+Copyright (C) 2011 Claudio Matsuoka
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holders nor the names of their
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT HOLDERS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
+OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR
+TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+Texte de la WTFPL (fichier `COPYING` du dépôt de TOIlet) :
+
+```text
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+                    Version 2, December 2004
+
+ Copyright (C) 2004 Sam Hocevar <sam@hocevar.net>
+
+ Everyone is permitted to copy and distribute verbatim or modified
+ copies of this license document, and changing it is allowed as long
+ as the name is changed.
+
+            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. You just DO WHAT THE FUCK YOU WANT TO.
+```

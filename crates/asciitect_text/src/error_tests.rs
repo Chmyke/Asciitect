@@ -523,6 +523,20 @@ fn cases() -> Vec<(ErrorText, String)> {
             E::FileImagePadding,
             "`=` ends the image: only its last line is padded".into(),
         ),
+        (E::FigNotFont, "This is not a FIGlet font.".into()),
+        (
+            E::FigCompressed,
+            "This FIGlet font is compressed: unzip it first.".into(),
+        ),
+        (E::FigNotUtf8, "This TOIlet font is not valid UTF-8.".into()),
+        (E::FigBadHeader, "not a valid FIGlet header".into()),
+        (E::FigNoEndMark, "a character row has no end mark".into()),
+        (
+            E::FigBadCode {
+                text: "0xZZ".into(),
+            },
+            "`0xZZ` is not a valid character code".into(),
+        ),
         (E::ConvertNoFrame, "The image holds no picture.".into()),
         (E::ConvertFrameSize, "The image could not be read.".into()),
         (E::ConvertEmptyGrid, "The drawing has no cells.".into()),

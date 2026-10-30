@@ -300,6 +300,15 @@ pub enum ErrorText {
     FileImageTooLong,
     FileExpectedBase64,
     FileImagePadding,
+    // FIGlet and TOIlet fonts.
+    FigNotFont,
+    FigCompressed,
+    FigNotUtf8,
+    FigBadHeader,
+    FigNoEndMark,
+    FigBadCode {
+        text: String,
+    },
     // Convert.
     ConvertNoFrame,
     ConvertFrameSize,
