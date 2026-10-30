@@ -17,7 +17,7 @@ use crate::text::{FormatError, Lines};
 const PROPERTIES: [&str; 5] = ["position", "anchor", "scale", "rotation", "opacity"];
 /// The index in `PROPERTIES` of the first property that only format 6 has.
 const FORMAT_6_PROPERTY: usize = 4;
-const CURVES: [&str; 5] = ["linear", "ease-in", "ease-out", "ease-in-out", "hold"];
+pub(crate) const CURVES: [&str; 5] = ["linear", "ease-in", "ease-out", "ease-in-out", "hold"];
 
 /// A track as a file writes and reads its values: one integer, or a point of two.
 trait Field: Channels + PartialEq + Sized {

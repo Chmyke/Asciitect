@@ -255,6 +255,9 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::FileEffectParam { text } => {
             format!("\"{text}\" is not a setting this effect can take").into()
         }
+        E::FileEffectOrder => {
+            "effect settings go in order, a value first, keys on increasing images".into()
+        }
         E::FileExpectedCel { layer, frame } => format!("expected `cel {layer} {frame}`").into(),
         E::FileCellCount { expected, found } => {
             format!("expected {expected} cells, found {found}").into()

@@ -2,6 +2,7 @@
 
 pub mod base64;
 mod builtin;
+mod effectblock;
 mod export;
 mod export_text;
 pub mod figlet;

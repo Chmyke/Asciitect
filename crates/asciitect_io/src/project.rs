@@ -7,6 +7,7 @@ use asciitect_core::{
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::effectblock::{EffectsRead, is_effect_line, needs_format_7, write_effects};
 use crate::fontblock::{FontRead, write_font};
 use crate::motionblock::{MotionRead, is_motion_line, needs_format_6, write_motion};
 use crate::referenceblock::{ReferenceRead, write_reference};
@@ -48,7 +49,9 @@ fn named_like_a_project(path: &Path) -> bool {
 /// motion follow its `layer` line, so a drawing with a motion is in format 5 too; a drawing with
 /// an opacity that is not full or a group in format 6, which is format 5 where the motion lines
 /// may also be of the opacity, and where a group has a `group <open|closed>` line and a layer in
-/// a group a `depth <n>` line after its `layer` line; any other with a mirror axis in
+/// a group a `depth <n>` line after its `layer` line; a drawing with live effects in format 7,
+/// which is format 6 where the `effect` and `param` lines of a layer's stack follow its motion
+/// lines; any other with a mirror axis in
 /// format 3, with its `cells` and `mirror` lines; any other with square cells in format 2, with
 /// its `cells` line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
@@ -62,7 +65,13 @@ pub fn write_project(doc: &Document) -> String {
         .layers()
         .iter()
         .any(|layer| needs_format_6(&layer.motion) || layer.group.is_some());
-    let format = if fades {
+    let effects = doc
+        .layers()
+        .iter()
+        .any(|layer| needs_format_7(&layer.motion));
+    let format = if effects {
+        7
+    } else if fades {
         6
     } else if !doc.is_dense() || moves {
         5
@@ -112,6 +121,7 @@ pub fn write_project(doc: &Document) -> String {
             out.push_str(&format!("depth {}\n", layer.depth));
         }
         write_motion(&mut out, &layer.motion);
+        write_effects(&mut out, &layer.motion.effects);
     }
     out.push_str(&format!("frames {}\n", doc.frames().len()));
     for frame in doc.frames() {
@@ -353,7 +363,7 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", FormatKind::Project, 6)?;
+    let format = header(lines, "asciitect", FormatKind::Project, 7)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -513,11 +523,19 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
             motion.line(lines, start.format)?;
         }
         furthest.extend(motion.furthest);
+        let mut effects = EffectsRead::default();
+        // Format 7 only, after the motion lines.
+        while start.format >= 7 && is_effect_line(lines) {
+            effects.line(lines)?;
+        }
+        furthest.extend(effects.furthest);
+        let mut motion = motion.motion;
+        motion.effects = effects.effects;
         layers.push(Layer {
             name,
             visible,
             locked,
-            motion: Box::new(motion.motion),
+            motion: Box::new(motion),
             group,
             depth,
         });
@@ -1192,8 +1210,8 @@ mod tests {
     }
 
     #[test]
-    fn format_7_is_refused() {
-        let text = format_3("- -").replace("asciitect 3", "asciitect 7");
+    fn format_8_is_refused() {
+        let text = format_3("- -").replace("asciitect 3", "asciitect 8");
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 1, "{error}");
         assert!(
@@ -1798,9 +1816,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 7"),
+                TINY.replace("asciitect 1", "asciitect 8"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 7)",
+                "this project file needs a newer version of Asciitect (format 8)",
             ),
             // Format 1 has no `cells` line.
             (
@@ -1989,5 +2007,164 @@ mod tests {
         let text = declaring(5, 5, 4, 5);
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.message.to_string(), "expected `cel`", "{error}");
+    }
+
+    /// Two layers in a group over three frames, with live effects on a layer and on the group:
+    /// constants, keys, an effect turned off.
+    fn with_effects() -> Document {
+        use asciitect_core::effects::{Effect, ParamValue};
+        use asciitect_core::{Group, LiveEffect};
+        let mut doc = two_layers_of_blocks(CellShape::Native, Mirror::OFF);
+        let mut parts = parts_of(&doc);
+        parts.layers[0].depth = 1;
+        parts.layers.push(Layer {
+            name: "Group".to_owned(),
+            visible: true,
+            locked: false,
+            group: Some(Group { open: true }),
+            depth: 0,
+            motion: Box::default(),
+        });
+        parts.layers[1].depth = 1;
+        parts.cels.push(grid_with(None));
+        let slots = parts.slots.take().unwrap();
+        parts.slots = Some(
+            slots
+                .chunks(2)
+                .flat_map(|frame| [frame[0], frame[1], 4])
+                .collect(),
+        );
+        doc = Document::from_parts(parts).unwrap();
+        let mut hue = LiveEffect::new(Effect::Hue);
+        assert!(hue.set(1, None, ParamValue::Number(-40)));
+        assert!(hue.set(0, Some(0), ParamValue::Number(-180)));
+        assert!(hue.set(0, Some(2), ParamValue::Number(180)));
+        let mut off = LiveEffect::new(Effect::ReplaceColor);
+        off.on = false;
+        assert!(off.set(1, Some(1), ParamValue::Color(ColorId(1))));
+        doc.layer_mut(0).unwrap().motion.effects = vec![hue, off];
+        let mut glyph = LiveEffect::new(Effect::ReplaceGlyph);
+        assert!(glyph.set(0, None, ParamValue::Glyph(Some(GlyphId(35)))));
+        doc.layer_mut(2).unwrap().motion.effects = vec![glyph];
+        doc.validate().unwrap();
+        doc
+    }
+
+    #[test]
+    fn format_7_round_trips_constants_keys_off_and_groups() {
+        let doc = with_effects();
+        let text = write_project(&doc);
+        assert!(text.starts_with("asciitect 7\n"), "{text}");
+        assert!(text.contains(
+            "layer visible unlocked Back\ndepth 1\neffect hue on\nparam 0 key 0 -180 linear\n\
+             param 0 key 2 180 linear\nparam 1 value -40\neffect replace-color off\n\
+             param 1 key 1 1 hold\n"
+        ));
+        assert!(text.contains("group open\neffect replace-glyph on\nparam 0 value 35\n"));
+        let read = read_project(&text).unwrap();
+        assert_eq!(read, doc);
+        assert_eq!(write_project(&read), text);
+    }
+
+    #[test]
+    fn formats_1_to_6_open_with_empty_stacks() {
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        let mut texts = vec![
+            TINY.to_owned(),
+            format_2("square"),
+            format_3("1 -"),
+            format_4().0,
+            write_project(&one_block(2)),
+        ];
+        for name in ["block.asciitect", "motion.asciitect"] {
+            texts.push(std::fs::read_to_string(golden.join(name)).unwrap());
+        }
+        let mut grouped = with_effects();
+        for layer in 0..3 {
+            grouped.layer_mut(layer).unwrap().motion.effects.clear();
+        }
+        texts.push(write_project(&grouped));
+        let formats: Vec<&str> = texts.iter().map(|t| &t[..11]).collect();
+        for format in 1..=6 {
+            assert!(
+                formats.contains(&format!("asciitect {format}").as_str()),
+                "format {format}: {formats:?}"
+            );
+        }
+        for text in &texts {
+            let doc = read_project(text).unwrap();
+            assert!(doc.layers().iter().all(|l| l.motion.effects.is_empty()));
+        }
+    }
+
+    #[test]
+    fn a_drawing_without_effects_keeps_its_format() {
+        let mut grouped = with_effects();
+        for layer in 0..3 {
+            grouped.layer_mut(layer).unwrap().motion.effects.clear();
+        }
+        for (doc, format) in [(tiny(), 1), (one_block(2), 5), (grouped, 6)] {
+            let text = write_project(&doc);
+            assert!(text.starts_with(&format!("asciitect {format}\n")), "{text}");
+            assert!(!text.contains("\neffect ") && !text.contains("\nparam "));
+        }
+    }
+
+    #[test]
+    fn an_unknown_effect_is_refused_as_newer() {
+        let text = write_project(&with_effects()).replace("effect hue on", "effect sparkle on");
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(
+            error.message.to_string(),
+            "this project file needs a newer version of Asciitect (format 7)"
+        );
+        assert!(error.line > 1);
+    }
+
+    #[test]
+    fn a_value_out_of_bounds_is_brought_within() {
+        use asciitect_core::effects::ParamValue;
+        let text =
+            write_project(&with_effects()).replace("param 1 value -40", "param 1 value -400");
+        let doc = read_project(&text).unwrap();
+        let hue = &doc.layers()[0].motion.effects[0];
+        assert_eq!(hue.value_at(1, 0), ParamValue::Number(-100));
+    }
+
+    #[test]
+    fn a_key_past_the_last_frame_is_refused() {
+        let text = write_project(&with_effects());
+        let text = text.replace("param 0 key 2 180 linear", "param 0 key 3 180 linear");
+        let error = read_project(&text).unwrap_err();
+        assert_eq!(
+            error.message.to_string(),
+            "a key on image 3, but the file has 3 images"
+        );
+        let line = text
+            .lines()
+            .position(|l| l == "param 0 key 3 180 linear")
+            .unwrap();
+        assert_eq!(error.line, line + 1);
+    }
+
+    #[test]
+    fn a_glyph_or_colour_the_drawing_lacks_reads() {
+        use asciitect_core::effects::ParamValue;
+        let text = write_project(&with_effects())
+            .replace("param 1 key 1 1 hold", "param 1 key 1 99 hold")
+            .replace("param 0 value 35", "param 0 value 9999");
+        let doc = read_project(&text).unwrap();
+        let off = &doc.layers()[0].motion.effects[1];
+        assert_eq!(off.value_at(1, 1), ParamValue::Color(ColorId(99)));
+        let glyph = &doc.layers()[2].motion.effects[0];
+        assert_eq!(glyph.value_at(0, 0), ParamValue::Glyph(Some(GlyphId(9999))));
+        // The effects that name them change nothing, and nothing panics.
+        assert_eq!(doc.flatten(1), {
+            let mut plain = doc.clone();
+            plain.layer_mut(0).unwrap().motion.effects.remove(1);
+            plain.layer_mut(2).unwrap().motion.effects.clear();
+            plain.flatten(1)
+        });
+        assert_eq!(write_project(&doc), text);
     }
 }

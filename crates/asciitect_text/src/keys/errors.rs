@@ -300,6 +300,8 @@ pub enum ErrorText {
     FileEffectParam {
         text: String,
     },
+    /// `param` lines out of the order of the settings, or keys not on increasing images.
+    FileEffectOrder,
     FileExpectedCel {
         layer: usize,
         frame: usize,

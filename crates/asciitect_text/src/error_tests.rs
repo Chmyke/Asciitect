@@ -515,6 +515,10 @@ fn cases() -> Vec<(ErrorText, String)> {
             "\"param 9 value 3\" is not a setting this effect can take".into(),
         ),
         (
+            E::FileEffectOrder,
+            "effect settings go in order, a value first, keys on increasing images".into(),
+        ),
+        (
             E::FileExpectedCel { layer: 1, frame: 2 },
             "expected `cel 1 2`".into(),
         ),
