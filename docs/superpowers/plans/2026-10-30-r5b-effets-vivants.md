@@ -200,11 +200,40 @@ param <index> key <frame> <token> <curve>
 
 ## État
 
-(vide : à remplir à la fin du lot)
+2026-10-30 : **fait**, tâches 1 à 11 sur la branche `r5b-effets-vivants`, version **0.1.12**.
+`verify.ps1` PASS (3 099 tests, banc Edge compris : 512 s pour le banc entier), wasm 9 262 612
+octets (marge 3 320 300 sous 12 Mio). Export GIF de l'animation de référence (200x100 cases,
+100 images, quatre effets animés sur deux calques) : 2,4 s en release, seuil 5 s.
+
+Relecture indépendante : sept défauts réels, tous corrigés avec un test vu en échec :
+toile pas redessinée après la retouche d'un glyphe visé par Replace glyph (la démo phare) ou
+après l'ajout ou le retrait d'une couleur ; collage flottant en solo montré sans les effets ;
+chaîne d'effets construite case par case (désormais une fois par image, compteur
+`effects::chain_builds()` contrôlé dans le cœur, le rendu et l'application) ; table de couleurs
+en O(n²) remplacée par un calcul à la demande (65 536 couleurs : 2 entrées calculées) ; Apply
+refusé pendant l'essai d'une police (`ApplyFontTrial`) ; menu d'une ligne caché par la barre de
+défilement quand les réglages sont dépliés (`theme::scroll_in_lane`).
+
+Défaut ancien trouvé en route et corrigé : à 880x560, l'aperçu de l'onglet Animation débordait
+de 8 points sur la section du bas (hauteur minimale par défaut de la `ScrollArea`) ; les lignes de
+Layer sont maintenant à leur vraie hauteur (2,5 points plus bas qu'avant, rien ne bouge à
+l'usage).
+
+Écarts au plan : l'interpolation par pas se teste sur 5 images ; un 9e effet dans un fichier est
+refusé par la lecture (`EffectLimit`) ; clé `ErrorText::FileEffectOrder` ajoutée ; Apply joint
+les images voisines dont le dessin écrit est identique ; les choix s'affichent en liste dans la
+colonne étroite ; le banc anime la teinte sur trois images (-180 et 180 se ressemblent) et glisse
+le curseur au-delà de ses bouts plutôt que de viser un pixel.
 
 ### À regarder à l'œil
 
-(vide)
+- Onglets Layer | Effects à la taille de ta fenêtre et à 880x560 : rien ne bouge en changeant
+  d'onglet, de calque ou d'image ; Add effect entier sous l'aperçu.
+- Hue animé de -180 à 180 sur un dessin coloré, en lecture ; puis Apply : le dessin ne change pas.
+- La démo phare : un Replace glyph allumé, retoucher le glyphe d'arrivée pendant la lecture.
+- Un effet sur un groupe, puis éteint, rangé, retiré, chaque fois annulé.
+- Les pistes d'effet dans la timeline : glisser une clé, copier, coller sur un autre réglage.
+- Enregistrer, rouvrir, et ouvrir le fichier dans la version web (Edge).
 
 ### Décisions prises seul en écrivant ce plan (à revoir si besoin)
 
