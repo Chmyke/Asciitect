@@ -385,3 +385,152 @@ fn a_glyph_edit_redraws_on_screen_every_far_apart_cell_that_uses_it() {
     assert_ne!(window.state().editor.session.doc().font, before);
     assert!(screen.shows_the_frame(&window), "both cells redrawn");
 }
+
+/// A 16 x 8 drawing in the built-in font: `#` in red over cells 0 to 3 of row 2 and in green over
+/// cells 4 to 7, under `effects` on its only layer.
+fn drawing_under(effects: Vec<asciitect_core::LiveEffect>) -> Document {
+    use asciitect_core::{Cell, ColorId, Ink};
+    let mut doc = Editor::blank(16, 8).unwrap().session.doc().clone();
+    let hash = doc.font.by_char('#').unwrap();
+    for x in 0..8 {
+        let fg = ColorId(if x < 4 { 1 } else { 2 });
+        let ink = Some(Ink { glyph: hash, fg });
+        doc.cel_mut(0, 0).unwrap().set(x, 2, Cell { ink, bg: None });
+    }
+    doc.layer_mut(0).unwrap().motion.effects = effects;
+    doc
+}
+
+/// Replace glyph `#` by `@` in the built-in font.
+fn hash_to_at() -> asciitect_core::LiveEffect {
+    use asciitect_core::effects::{Effect, ParamValue};
+    let font = asciitect_io::default_font();
+    let mut replace = asciitect_core::LiveEffect::new(Effect::ReplaceGlyph);
+    assert!(replace.set(0, None, ParamValue::Glyph(font.by_char('#'))));
+    assert!(replace.set(1, None, ParamValue::Glyph(font.by_char('@'))));
+    replace
+}
+
+/// Replace color red (1) by green (2).
+fn red_to_green() -> asciitect_core::LiveEffect {
+    use asciitect_core::ColorId;
+    use asciitect_core::effects::{Effect, ParamValue};
+    let mut replace = asciitect_core::LiveEffect::new(Effect::ReplaceColor);
+    assert!(replace.set(0, None, ParamValue::Color(ColorId(1))));
+    assert!(replace.set(1, None, ParamValue::Color(ColorId(2))));
+    replace
+}
+
+fn window_on(doc: Document) -> Window {
+    let mut app = asciitect_app::App::new();
+    app.editor = Editor::new(doc);
+    window_of(app)
+}
+
+#[test]
+fn the_canvas_shows_the_drawing_with_its_effects() {
+    let screen = Screen::default();
+    let doc = drawing_under(vec![hash_to_at()]);
+    let mut raw = doc.clone();
+    raw.layer_mut(0).unwrap().motion.effects.clear();
+    assert_ne!(
+        asciitect_render::render_frame(&doc, 0, 1).unwrap(),
+        asciitect_render::render_frame(&raw, 0, 1).unwrap(),
+        "the effect changes the frame"
+    );
+    let mut app = asciitect_app::App::new();
+    app.editor = Editor::new(doc);
+    let mut window = egui_kittest::Harness::builder()
+        .with_size(vec2(1240.0, 820.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(60)
+        .renderer(screen.clone())
+        .build_ui_state(|ui, app: &mut asciitect_app::App| app.show(ui), app);
+    window.run();
+    assert!(screen.shows_the_frame(&window), "the `#` show as `@`");
+    // A cell painted under the effect shows through it too.
+    click(&mut window, 10, 5);
+    assert!(screen.shows_the_frame(&window), "the new `#` shows as `@`");
+}
+
+#[test]
+fn the_picker_reads_the_drawing_not_its_look() {
+    let mut window = window_on(drawing_under(vec![red_to_green(), hash_to_at()]));
+    window.state_mut().editor.session.tool = Tool::Picker;
+    click(&mut window, 1, 2);
+    let brush = &window.state().editor.session.brush;
+    let doc = window.state().editor.session.doc();
+    assert_eq!(
+        brush.glyph,
+        doc.font.by_char('#'),
+        "the glyph drawn, not `@`"
+    );
+    assert_eq!(
+        brush.fg,
+        asciitect_core::ColorId(1),
+        "the red drawn, not green"
+    );
+}
+
+#[test]
+fn the_fill_compares_the_drawing_cells() {
+    // Red and green look alike under the effect; the fill tells them apart.
+    let mut window = window_on(drawing_under(vec![red_to_green()]));
+    let before = window
+        .state()
+        .editor
+        .session
+        .doc()
+        .cel(0, 0)
+        .unwrap()
+        .clone();
+    window.state_mut().editor.session.tool = Tool::Fill;
+    click(&mut window, 0, 2);
+    let after = window
+        .state()
+        .editor
+        .session
+        .doc()
+        .cel(0, 0)
+        .unwrap()
+        .clone();
+    let changed: Vec<i32> = (0..8)
+        .filter(|&x| after.get(x, 2) != before.get(x, 2))
+        .collect();
+    assert_eq!(changed, [0, 1, 2, 3], "the red run only");
+}
+
+#[test]
+fn onion_and_block_thumbnails_show_effects() {
+    use asciitect_app::animation::{OnionSpan, onion_image};
+    use asciitect_core::CellShape;
+    use asciitect_core::effects::ParamValue;
+    // Two frames with the same drawing; the glyph is replaced from frame 1 on.
+    let mut doc = drawing_under(Vec::new());
+    doc.add_frame(100);
+    let row = doc.cel(0, 0).unwrap().clone();
+    *doc.cel_mut(0, 1).unwrap() = row;
+    let still = onion_image(&doc, 0, CellShape::Native, 1, OnionSpan::default(), None).unwrap();
+    assert!(still.rgba.chunks(4).all(|pixel| pixel[3] == 0), "no ghost");
+    let mut keyed = hash_to_at();
+    let (from, to) = (keyed.value_at(0, 0), keyed.value_at(1, 0));
+    // `#` to `#` until frame 1, which changes nothing.
+    assert!(keyed.set(1, Some(0), from));
+    assert!(keyed.set(1, Some(1), to));
+    doc.layer_mut(0).unwrap().motion.effects = vec![keyed];
+    assert_eq!(doc.effects_at(0, 0), None);
+    assert!(matches!(to, ParamValue::Glyph(Some(_))));
+    let ghost = onion_image(&doc, 0, CellShape::Native, 1, OnionSpan::default(), None).unwrap();
+    assert!(
+        ghost.rgba.chunks(4).any(|pixel| pixel[3] != 0),
+        "the next frame shows `@`: its ghost shows"
+    );
+    // The thumbnail of the export dialog reads the frame as the core composes it.
+    let thumb = asciitect_render::render_thumbnail(&doc, 1, (64, 64)).unwrap();
+    let mut raw = doc.clone();
+    raw.layer_mut(0).unwrap().motion.effects.clear();
+    assert_ne!(
+        thumb,
+        asciitect_render::render_thumbnail(&raw, 1, (64, 64)).unwrap()
+    );
+}

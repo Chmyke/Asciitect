@@ -295,6 +295,17 @@ impl Document {
         (!made.is_identity()).then(|| Arc::new(made))
     }
 
+    /// `effects_at` as the screen shows layer `layer` while `only` is in solo: the groups that
+    /// hold `only` are left out, as `flatten_rect_only` leaves them out.
+    pub fn effects_only(
+        &self,
+        layer: usize,
+        frame: usize,
+        only: Option<usize>,
+    ) -> Option<Arc<Chain>> {
+        self.effects_below(layer, frame, only.and_then(|only| self.parent(only)))
+    }
+
     /// Layer `layer` at frame `frame` with its poses and effects, at full opacity and fading
     /// with nothing: how one layer is read alone (the onion skin, the canvas's own layer).
     pub fn placed_layer(&self, layer: usize, frame: usize) -> Placed {

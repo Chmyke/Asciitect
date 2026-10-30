@@ -1,7 +1,10 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
 //! selection, the outline of the selection and the path of the lasso.
 
-use asciitect_core::{Cell, CellGeometry, CellRect, GlyphId, Reflection, Rgb, Session, Tool};
+use asciitect_core::effects::Chain;
+use asciitect_core::{
+    Cell, CellGeometry, CellRect, ColorId, GlyphId, Ink, Placed, Reflection, Rgb, Session, Tool,
+};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -298,10 +301,12 @@ fn brush_composite(
 
 /// Same top-to-bottom composition as Document::flatten_cell, with cell (`x`, `y`) of the
 /// current layer's drawing shown as `current` when there is one, and as it is otherwise. The
-/// cell shows at `on_screen`, where the other layers are read as posed.
+/// cell shows at `on_screen`, where the other layers are read as posed. Every layer, the current
+/// one and its `current` look included, is seen through its live effects.
 fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
     let doc = session.doc();
     let (frame, screen) = (session.frame(), on_screen(session, (x, y)));
+    let effects = |layer| doc.effects_only(layer, frame, session.solo());
     let mut ink = None;
     for (layer, info) in doc.layers().iter().enumerate().rev() {
         // The layer in solo is the only one shown, whatever its eye says.
@@ -313,19 +318,24 @@ fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
         }
         let stored = || {
             let cell = if layer == session.layer() {
-                // The drawing's own cell, seen through its live effects.
-                let effects = doc.effects_at(layer, frame);
+                let chain = effects(layer);
                 doc.cel(layer, frame)
                     .and_then(|grid| grid.get(x, y))
-                    .map(|cell| effects.map_or(cell, |chain| chain.apply(cell)))
+                    .map(|cell| chain.map_or(cell, |chain| chain.apply(cell)))
             } else {
-                doc.placed_cell(&doc.placed_layer(layer, frame), frame, screen.0, screen.1)
+                let placed = Placed {
+                    effects: effects(layer),
+                    ..doc.placed_layer(layer, frame)
+                };
+                doc.placed_cell(&placed, frame, screen.0, screen.1)
             }
             .unwrap_or_default();
             look_of(session, cell)
         };
         let (above, bg) = match current {
-            Some(look) if layer == session.layer() => look,
+            Some(look) if layer == session.layer() => {
+                seen(session, effects(layer).as_deref(), look)
+            }
             _ => stored(),
         };
         ink = ink.or(above);
@@ -334,6 +344,29 @@ fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
         }
     }
     (ink, None)
+}
+
+/// `look`, a cell about to be written, as `chain` shows it. A colour the palette lacks (a free
+/// brush colour) is left as it is: the effects map entries of the palette.
+fn seen(session: &Session, chain: Option<&Chain>, look: Look) -> Look {
+    let Some(chain) = chain else {
+        return look;
+    };
+    let palette = &session.doc().palette;
+    // An id past the palette, which the chain leaves alone, stands for a colour it lacks.
+    let outside = ColorId(u32::MAX);
+    let id = |rgb| palette.find(rgb).unwrap_or(outside);
+    let cell = chain.apply(Cell {
+        ink: look.0.map(|(glyph, rgb)| Ink { glyph, fg: id(rgb) }),
+        bg: look.1.map(id),
+    });
+    let colour = |made: ColorId, rgb| palette.get(made).filter(|_| made != outside).unwrap_or(rgb);
+    (
+        cell.ink
+            .zip(look.0)
+            .map(|(ink, (_, rgb))| (ink.glyph, colour(ink.fg, rgb))),
+        cell.bg.zip(look.1).map(|(made, rgb)| colour(made, rgb)),
+    )
 }
 
 /// The open filter, shown on the drawing before it is written: the cells on screen that it

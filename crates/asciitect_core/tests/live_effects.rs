@@ -339,3 +339,51 @@ fn strata_rect_with_a_faded_layer_carries_its_effects() {
         assert_eq!(top.get(frame as i32, 0), Some(shown), "{frame}");
     }
 }
+
+#[test]
+fn painting_under_effects_dirties_the_cell_only() {
+    use asciitect_core::{
+        CellChange, CellShape, Dirty, DocumentParts, Frame, Grid, Layer, Mirror, Op, apply,
+    };
+    // One drawing serving two frames, under a Replace glyph keyed from frame 1 on.
+    let mut layer = Layer::new("keyed");
+    let mut replace = LiveEffect::new(Effect::ReplaceGlyph);
+    assert!(replace.set(0, Some(1), ParamValue::Glyph(Some(HASH))));
+    assert!(replace.set(1, Some(1), ParamValue::Glyph(Some(AT))));
+    layer.motion.effects.push(replace);
+    let mut d = Document::from_parts(DocumentParts {
+        cols: 4,
+        rows: 2,
+        palette: palette(),
+        font: font(),
+        cell_shape: CellShape::Native,
+        mirror: Mirror::default(),
+        layers: vec![layer],
+        frames: vec![Frame { duration_ms: 100 }; 2],
+        cels: vec![Grid::new(4, 2)],
+        slots: Some(vec![0, 0]),
+        tags: Vec::new(),
+    })
+    .unwrap();
+    assert_eq!(d.block(0, 0).unwrap().len, 2);
+    let op = Op::SetCells {
+        layer: 0,
+        frame: 0,
+        changes: vec![CellChange {
+            x: 2,
+            y: 1,
+            cell: cell(HASH, RED, None),
+        }],
+    };
+    let dirty = apply(&mut d, &op).unwrap().dirty;
+    assert_eq!(
+        dirty,
+        Dirty::Cells(CellRect {
+            x: 2,
+            y: 1,
+            w: 1,
+            h: 1
+        })
+    );
+    assert_eq!(d.flatten(1).unwrap().get(2, 1), Some(cell(AT, RED, None)));
+}
