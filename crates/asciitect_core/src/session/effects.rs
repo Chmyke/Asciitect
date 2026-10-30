@@ -614,4 +614,43 @@ mod tests {
         assert_eq!(s.doc().layers()[0].name, "Renamed");
         assert_eq!(stack(&s, 0).len(), 1, "the stack stays");
     }
+
+    #[test]
+    fn a_paste_floating_in_solo_shows_through_the_layer_effects() {
+        let mut s = session(1);
+        s.doc
+            .font
+            .insert(GlyphId(36), Some('$'), vec![false])
+            .unwrap();
+        s.add_effect(Effect::ReplaceGlyph).unwrap();
+        s.set_effect_param(0, 0, ParamValue::Glyph(Some(GlyphId(35))))
+            .unwrap();
+        s.set_effect_param(0, 1, ParamValue::Glyph(Some(GlyphId(36))))
+            .unwrap();
+        let font = s.doc().font.clone();
+        s.clipboard = Some(crate::session::Clip {
+            w: 1,
+            h: 1,
+            cells: vec![crate::Cell {
+                ink: Some(crate::Ink {
+                    glyph: GlyphId(35),
+                    fg: ColorId(0),
+                }),
+                bg: None,
+            }],
+            font,
+            shape: crate::Region::rect(0, 0, 1, 1).unwrap(),
+        });
+        s.paste(2, 1);
+        let glyph = |s: &Session| {
+            s.selection_preview_at(2, 1)
+                .and_then(|c| c.ink)
+                .map(|i| i.glyph)
+        };
+        assert_eq!(glyph(&s), Some(GlyphId(36)), "all layers shown");
+        s.toggle_solo(0);
+        assert_eq!(s.solo(), Some(0));
+        assert!(s.has_floating_selection());
+        assert_eq!(glyph(&s), Some(GlyphId(36)), "the layer in solo");
+    }
 }

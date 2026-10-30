@@ -239,8 +239,13 @@ impl Session {
             return None;
         }
         match self.solo() {
-            // Only the layer in solo is shown: the others add nothing under the cell.
-            Some(solo) if solo == self.layer => Some(replacement),
+            // Only the layer in solo is shown, through its effects: the others add nothing under
+            // the cell.
+            Some(solo) if solo == self.layer => Some(
+                self.doc
+                    .effects_only(self.layer, self.frame, Some(solo))
+                    .map_or(replacement, |chain| chain.apply(replacement)),
+            ),
             Some(_) => None,
             None => self.doc.compose_cell(
                 self.frame,
