@@ -336,8 +336,9 @@ fn field(
     if let Some(axis) = axis {
         drag = drag.prefix(format!("{} ", axis.show()));
     }
-    // WHY: a fixed width, so that a longer number never pushes the next field.
-    let response = ui.add_sized(vec2(FIELD_WIDTH, DIAMOND), drag);
+    // WHY: a fixed width, so that a longer number never pushes the next field; as tall as the row,
+    // the field's own least height, so that the row keeps the height `section_height` counts.
+    let response = ui.add_sized(vec2(FIELD_WIDTH, ui.spacing().interact_size.y), drag);
     match own_name {
         // A row with two fields names each of them, axis included; one field takes its row's name.
         Some(own) => {

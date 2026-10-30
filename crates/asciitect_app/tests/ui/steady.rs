@@ -2463,6 +2463,58 @@ fn the_layer_section_reads_at_the_smallest_window() {
 /// section open.
 const PREVIEW_FLOOR: f32 = 48.0;
 
+/// What the preview paints, as it shows on screen: the union of its shapes, each cut by its clip.
+fn preview_painted(window: &Window) -> Rect {
+    let preview = window.get_by_label("Animation preview").rect();
+    window
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| {
+            let bounds = clipped.shape.visual_bounding_rect();
+            (bounds.is_positive() && preview.expand(0.5).contains_rect(bounds))
+                .then(|| bounds.intersect(clipped.clip_rect))
+        })
+        .filter(|shown| shown.is_positive())
+        .reduce(|a, b| a.union(b))
+        .expect("the preview paints")
+}
+
+#[test]
+fn the_preview_stays_over_the_first_row_of_either_tab_at_the_smallest_window() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    let position = LayerText::AxisField {
+        property: LayerProperty::Position,
+        y: false,
+    }
+    .show()
+    .to_string();
+    let add = EffectText::AddEffect.show().to_string();
+    for (tab, first) in [
+        (
+            LayerText::Section.show().to_string(),
+            (Role::SpinButton, position),
+        ),
+        (
+            EffectText::EffectsTab { count: 0 }.show().to_string(),
+            (Role::Button, add),
+        ),
+    ] {
+        let mut window = animation_tab_at(size);
+        window.get_by_label(&tab).click();
+        window.run();
+        let first_row = window.get_by_role_and_label(first.0, &first.1).rect();
+        let painted = preview_painted(&window);
+        assert!(
+            painted.bottom() <= first_row.top() + 0.5,
+            "{tab}: the preview paints down to {}, over {} at {}",
+            painted.bottom(),
+            first.1,
+            first_row.top()
+        );
+    }
+}
+
 #[test]
 fn unfolding_the_tracks_of_a_layer_moves_neither_the_frame_numbers_nor_the_rows_above() {
     for size in both_sizes() {

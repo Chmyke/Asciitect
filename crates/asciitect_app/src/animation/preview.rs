@@ -79,6 +79,9 @@ impl Preview {
             egui::ScrollArea::both()
                 .id_salt("animation-preview-scroll")
                 .auto_shrink([false, false])
+                // WHY: a scroll area is at least 64 points tall by default, more than the column
+                // of the smallest window leaves over the open section: it would paint over it.
+                .min_scrolled_height(0.0)
                 .show(ui, |ui| {
                     let size = texture.size_vec2() / ui.ctx().pixels_per_point();
                     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
