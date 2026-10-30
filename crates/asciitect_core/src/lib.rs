@@ -7,10 +7,12 @@ mod cell_shape;
 mod cells;
 mod closest;
 mod color;
+pub mod density;
 mod dirty;
 mod document;
 mod font;
 mod glyph_category;
+pub mod gradient;
 mod grid;
 mod history;
 mod mask;
@@ -31,6 +33,7 @@ pub use brush_tip::{BrushTip, MAX_SIZE, MIN_SIZE, TipShape, footprint};
 pub use cell_shape::{CellGeometry, CellShape};
 pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
+pub use density::{Ramp, RampStep};
 pub use document::{
     Composition, DocError, Document, DocumentParts, Frame, FrameCel, Group, Layer, LayerRuns,
     MAX_DEPTH, Motions, NewLayer, Placed, Pose, Posing, Run, Span, Stratum, Tag, TimelineEdit,
@@ -38,6 +41,7 @@ pub use document::{
 };
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use glyph_category::{GlyphCategory, categories, category};
+pub use gradient::GradientShape;
 pub use grid::{Cell, CellRect, Grid, Ink, MAX_CANVAS};
 pub use history::History;
 pub use mask::{Channel, Look, Mask};

@@ -6,7 +6,7 @@
 //! (least significant first); the bits past the last pixel are 0. The table lists every glyph of
 //! the font in the order of the font, and never changes after it is built.
 
-use asciitect_core::{CellGeometry, CellShape, Font, GlyphId};
+use asciitect_core::{CellGeometry, CellShape, Font, GlyphId, density};
 
 /// The block glyphs: the full block, the half blocks and the quadrants.
 pub const BLOCK_CHARS: &str = "█▀▄▌▐▖▗▘▙▚▛▜▝▞▟";
@@ -76,7 +76,9 @@ impl GlyphTable {
             infos.push(GlyphInfo {
                 id: glyph.id(),
                 ch: glyph.ch(),
-                ink: lit_in_quarter.iter().sum(),
+                // The measure the gradient tool ranks by: the padding of a square cell is
+                // unlit, so the lit pixels of the cell are those of the glyph.
+                ink: density::ink(font, glyph.id()),
             });
             covers.push(std::array::from_fn(|quarter| {
                 // An empty quarter (a cell one pixel wide or high) covers nothing.
@@ -607,6 +609,34 @@ mod tests {
                 .all(|&i| table.is_block(i) && table.is_usable(i))
         );
         assert!(table.has_blocks());
+    }
+
+    #[test]
+    fn the_ink_of_the_table_is_the_lit_pixels_of_the_cell_on_every_font() {
+        // The ink comes from the core, the masks from the cell: both count the same pixels.
+        for builtin in asciitect_io::builtin_fonts() {
+            for shape in [CellShape::Native, CellShape::Square] {
+                let table = GlyphTable::new(&builtin.font, shape);
+                for (index, info) in table.infos().iter().enumerate() {
+                    let lit: u32 = table.bits(index).iter().map(|word| word.count_ones()).sum();
+                    assert_eq!(info.ink, lit, "{} {shape:?} {:?}", builtin.name, info.ch);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn default_ramp_on_the_default_font() {
+        // Measured on Font8x8 on 2026-10-30: the order the gradient tool draws the default list
+        // in, from light to full. `-` lights fewer pixels than `:`, `%` fewer than `*`, and `@`
+        // fewer than `#`: the font, not the list, decides.
+        let font = asciitect_io::default_font();
+        let ramp = density::ramp(&font, density::DEFAULT_RAMP);
+        let order: String = ramp.steps.iter().map(|step| step.ch).collect();
+        let inks: Vec<u32> = ramp.steps.iter().map(|step| step.ink).collect();
+        assert_eq!(order, " .-:=+%*@#");
+        assert_eq!(inks, [0, 4, 6, 8, 12, 14, 20, 24, 33, 34]);
+        assert!(ramp.missing.is_empty());
     }
 
     #[test]

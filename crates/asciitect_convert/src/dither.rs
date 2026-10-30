@@ -7,21 +7,10 @@
 //! colour is still nearest to that colour, and a cell between two colours is never read beyond
 //! either of them.
 
+use asciitect_core::density::swing;
+
 use crate::colours::Colours;
 use crate::rank::CellPixels;
-
-/// The 4 by 4 Bayer matrix, row by row from the top: the level, from 0 to 15, of each cell of a
-/// tile. Cells of near levels lie far apart, so the lightest and the darkest cells of a tile
-/// alternate instead of forming a gradient of their own.
-const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-
-/// Where cell (`x`, `y`) lies in the Bayer tile, from -15/32 to 15/32, as a share of a tone
-/// step: the levels are read at their middle, `(level + 1/2) / 16 - 1/2`, so that the 16 cells
-/// of a tile are symmetric about 0 and none reaches half a step.
-fn swing(x: u32, y: u32) -> f32 {
-    let level = f32::from(BAYER[(y & 3) as usize][(x & 3) as usize]);
-    (level + 0.5) / 16.0 - 0.5
-}
 
 /// The lightness added to every pixel of cell (`x`, `y`) before it is ranked, at a strength of
 /// `dither` from 0 (none) to 100 (more is the same as 100): the cell reads a little darker or
