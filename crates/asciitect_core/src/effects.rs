@@ -14,6 +14,8 @@ mod chain;
 mod live;
 
 pub use chain::Chain;
+#[cfg(any(test, feature = "testing"))]
+pub use chain::chain_builds;
 pub use live::{LiveEffect, MAX_EFFECTS};
 
 use crate::nearest::{Nearest, from_oklch, oklch};
@@ -587,7 +589,7 @@ impl Transform {
 }
 
 /// What a prepared effect does to the colours of the palette.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Colours {
     /// Nothing.
     Same,
@@ -601,14 +603,33 @@ enum Colours {
         rgb: Vec<Rgb>,
         memo: Vec<Option<ColorId>>,
     },
-    /// Each colour becomes the entry the table gives it, by its id; an id past the table is
-    /// left alone.
-    Table(std::sync::Arc<[ColorId]>),
+    /// Each colour becomes the entry the shared table gives it, worked out the first time any
+    /// chain asks for it; an id past the table is left alone.
+    Table(std::sync::Arc<chain::Table>),
 }
 
 impl Colours {
     /// The colour these make of entry `id`; an id the palette lacks is left alone.
     fn colour(&mut self, id: ColorId) -> ColorId {
+        if let Colours::Computed {
+            transform,
+            nearest,
+            rgb,
+            memo,
+        } = self
+        {
+            let at = id.0 as usize;
+            let Some(&source) = rgb.get(at) else {
+                return id;
+            };
+            return *memo[at].get_or_insert_with(|| made_of(*transform, nearest, id, source));
+        }
+        self.colour_shared(id)
+    }
+
+    /// `colour`, remembering nothing here: a computed colour is worked out again, a table
+    /// remembers on its own.
+    fn colour_shared(&self, id: ColorId) -> ColorId {
         match self {
             Colours::Same => id,
             Colours::Replace { from, to } => {
@@ -618,30 +639,27 @@ impl Colours {
                     id
                 }
             }
-            Colours::Table(table) => table.get(id.0 as usize).copied().unwrap_or(id),
+            Colours::Table(table) => table.colour(id),
             Colours::Computed {
                 transform,
                 nearest,
                 rgb,
-                memo,
-            } => {
-                let at = id.0 as usize;
-                let Some(&source) = rgb.get(at) else {
-                    return id;
-                };
-                if let Some(known) = memo[at] {
-                    return known;
-                }
-                let made = transform.of(source);
-                let found = if made == source {
-                    id
-                } else {
-                    nearest_keeping(nearest, id, made)
-                };
-                memo[at] = Some(found);
-                found
-            }
+                ..
+            } => rgb
+                .get(id.0 as usize)
+                .map_or(id, |&source| made_of(*transform, nearest, id, source)),
         }
+    }
+}
+
+/// The entry `transform` makes of entry `id`, of colour `source`: the entry of `nearest` nearest
+/// to what it computes, `id` itself when the colour does not move.
+fn made_of(transform: Transform, nearest: &Nearest, id: ColorId, source: Rgb) -> ColorId {
+    let made = transform.of(source);
+    if made == source {
+        id
+    } else {
+        nearest_keeping(nearest, id, made)
     }
 }
 
