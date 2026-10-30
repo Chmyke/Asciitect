@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use asciitect_core::{
-    BoxStyle, BrushTip, GradientSettings, GradientShape, MAX_SIZE, MIN_SIZE, RectShape, TipShape,
-    Tool,
+    BoxStyle, BrushTip, GradientSettings, GradientShape, MAX_SIZE, MIN_SIZE, RectShape, TextShape,
+    TipShape, Tool,
 };
 
 use crate::animation::OnionSpan;
@@ -65,6 +65,11 @@ pub struct Preferences {
     pub thickness: u8,
     /// The shape, the dither and the characters of the gradient.
     pub gradient: GradientSettings,
+    /// What the Text button writes, the FIGlet font of its big letters (the stem of its file
+    /// name, one of the list) and the character of its big pixels (`None` for the default).
+    pub text_shape: TextShape,
+    pub big_font: String,
+    pub pixel_ink: Option<char>,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
@@ -94,6 +99,9 @@ impl Default for Preferences {
             box_style: BoxStyle::default(),
             thickness: MIN_SIZE,
             gradient: GradientSettings::default(),
+            text_shape: TextShape::default(),
+            big_font: crate::big_text::DEFAULT_FONT.to_owned(),
+            pixel_ink: None,
             last_dir: None,
             export_format: export.format,
             export_scale: export.scale,
@@ -138,6 +146,12 @@ impl Preferences {
         out.push_str(&format!("gradient-dither {}\n", gradient.dither)); // text-ok
         let chars: Vec<char> = gradient.chars.chars().collect();
         out.push_str(&format!("gradient-chars {}\n", code_points(&chars))); // text-ok
+        let shape = text_shape_name(self.text_shape);
+        out.push_str(&format!("text-shape {shape}\n")); // text-ok
+        out.push_str(&format!("big-font {}\n", self.big_font)); // text-ok
+        if let Some(ink) = self.pixel_ink {
+            out.push_str(&format!("pixel-ink {}\n", code_points(&[ink]))); // text-ok
+        }
         if let Some(dir) = &self.last_dir {
             out.push_str(&format!("last-dir {}\n", dir.display())); // text-ok
         }
@@ -186,6 +200,9 @@ impl Preferences {
                 "gradient-shape" => keep(&mut prefs.gradient.shape, gradient_shape_of(value)), // text-ok
                 "gradient-dither" => keep(&mut prefs.gradient.dither, dither_of(value)), // text-ok
                 "gradient-chars" => keep(&mut prefs.gradient.chars, ramp_of(value)),     // text-ok
+                "text-shape" => keep(&mut prefs.text_shape, text_shape_of(value)),       // text-ok
+                "big-font" => keep(&mut prefs.big_font, big_font_of(value)),             // text-ok
+                "pixel-ink" => prefs.pixel_ink = pixel_ink_of(value),                    // text-ok
                 "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)), // text-ok
                 "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
@@ -423,6 +440,36 @@ fn dither_of(value: &str) -> Option<u8> {
 }
 
 /// The characters of a ramp, written as their code points, cut to the most a ramp reads.
+/// The file name of what the Text button writes.
+fn text_shape_name(shape: TextShape) -> &'static str {
+    match shape {
+        TextShape::Cells => "cells",   // text-ok
+        TextShape::Big => "big",       // text-ok
+        TextShape::Pixels => "pixels", // text-ok
+    }
+}
+
+/// What the Text button writes, from its file name; anything else, none.
+fn text_shape_of(value: &str) -> Option<TextShape> {
+    TextShape::ALL
+        .into_iter()
+        .find(|shape| text_shape_name(*shape) == value)
+}
+
+/// A FIGlet font of the list, by the stem of its file name; anything else, none.
+fn big_font_of(value: &str) -> Option<String> {
+    crate::big_text::font_index(value).map(|_| value.to_owned())
+}
+
+/// The one character of big pixels a code point gives; a space, which lights nothing, or
+/// anything else, none.
+fn pixel_ink_of(value: &str) -> Option<char> {
+    match chars_of(value)?.as_slice() {
+        [ch] if !ch.is_whitespace() && !ch.is_control() => Some(*ch),
+        _ => None,
+    }
+}
+
 fn ramp_of(value: &str) -> Option<String> {
     let chars = chars_of(value)?;
     Some(
@@ -608,6 +655,9 @@ mod tests {
                 dither: 40,
                 chars: " .#".to_owned(),
             },
+            text_shape: TextShape::Pixels,
+            big_font: "slant".to_owned(),
+            pixel_ink: Some('@'),
             last_dir: Some(PathBuf::from("C:/My drawings/ascii art")),
             export_format: ExportFormat::Gif,
             export_scale: 2,
@@ -661,6 +711,9 @@ mod tests {
         gradient-shape radial\n\
         gradient-dither 40\n\
         gradient-chars 20 2e 23\n\
+        text-shape pixels\n\
+        big-font slant\n\
+        pixel-ink 40\n\
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
@@ -752,6 +805,28 @@ mod tests {
         assert_eq!(tips("eraser-brush square x\n").1, default);
         assert_eq!(tips("pencil-brush\n"), (default, default));
         assert_eq!(tips(""), (default, default));
+    }
+
+    #[test]
+    fn an_unknown_text_variant_figlet_font_or_pixel_character_keeps_the_default() {
+        let read = |lines: &str| {
+            let prefs = Preferences::from_text(&format!("asciitect-preferences 1\n{lines}"));
+            (prefs.text_shape, prefs.big_font, prefs.pixel_ink)
+        };
+        let default = (TextShape::Cells, "standard".to_owned(), None);
+        assert_eq!(read(""), default);
+        assert_eq!(read("text-shape big\n").0, TextShape::Big);
+        assert_eq!(read("text-shape huge\n").0, TextShape::Cells);
+        assert_eq!(read("big-font banner\n").1, "banner");
+        assert_eq!(
+            read("big-font doom\n").1,
+            "standard",
+            "not a font of the list"
+        );
+        assert_eq!(read("pixel-ink 2588\n").2, Some('█'));
+        assert_eq!(read("pixel-ink 20 23\n").2, None, "one character only");
+        assert_eq!(read("pixel-ink 110000\n").2, None);
+        assert_eq!(read("pixel-ink 20\n").2, None, "a space lights nothing");
     }
 
     #[test]
@@ -1178,6 +1253,8 @@ mod tests {
              gradient-shape linear\n\
              gradient-dither 100\n\
              gradient-chars 20 2e 3a 2d 3d 2b 2a 23 25 40\n\
+             text-shape cells\n\
+             big-font standard\n\
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n\

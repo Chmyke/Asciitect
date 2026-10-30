@@ -2,7 +2,7 @@
 
 use asciitect_core::{
     BoxStyle, Brush, BrushTip, Button, Cell, Channel, ColorId, Document, FillMode, Font, GlyphId,
-    GradientSettings, Ink, Mask, RectShape, Session, Tool, ToolSettings,
+    GradientSettings, Ink, Mask, RectShape, Session, TextShape, Tool, ToolSettings,
 };
 
 const HASH: GlyphId = GlyphId(35);
@@ -272,6 +272,8 @@ fn tool_settings_carry_over_and_stay_valid() {
             rect_shape: RectShape::Plain,
             box_style: BoxStyle::Single,
             gradient: GradientSettings::default(),
+            text_shape: TextShape::Cells,
+            pixel_ink: None,
         }
     );
 

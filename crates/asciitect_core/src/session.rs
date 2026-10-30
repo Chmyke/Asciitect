@@ -1,4 +1,5 @@
 mod animation;
+mod big_text;
 mod blocks;
 mod colors;
 mod conversion;
@@ -108,6 +109,23 @@ pub enum RectShape {
     Box,
 }
 
+/// What the Text tool writes: a variant of the tool, not a tool of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextShape {
+    /// One cell per typed character, at a text cursor.
+    #[default]
+    Cells,
+    /// Big letters of a FIGlet font, laid out by the interface, floating at the click.
+    Big,
+    /// The glyphs of the drawing's font made big, one cell per pixel, floating at the click.
+    Pixels,
+}
+
+impl TextShape {
+    /// Every variant, in the order the interface offers them.
+    pub const ALL: [TextShape; 3] = [Self::Cells, Self::Big, Self::Pixels];
+}
+
 /// A cell a gesture writes, the copy that writes it, and the glyph it writes instead of the
 /// brush glyph: the joined character of a box's frame, `None` elsewhere.
 pub type ShapeWrite = ((i32, i32), Reflection, Option<GlyphId>);
@@ -166,6 +184,9 @@ pub struct ToolSettings {
     pub box_style: BoxStyle,
     /// The shape, dither and characters of the gradient.
     pub gradient: GradientSettings,
+    /// What the Text tool writes, and the character chosen for the lit pixels of big pixels.
+    pub text_shape: TextShape,
+    pub pixel_ink: Option<char>,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -387,6 +408,13 @@ pub struct Session {
     select_shape: SelectShape,
     /// The variant of the Rectangle tool. Not part of the document.
     rect_shape: RectShape,
+    /// The variant of the Text tool.
+    text_shape: TextShape,
+    /// The character chosen for the lit pixels of big pixels; `None` for the default.
+    pixel_ink: Option<char>,
+    /// Where big letters are being typed: the cell clicked with a variant of big letters, until
+    /// they are placed or given up.
+    big_text: Option<(i32, i32)>,
     /// The style of the boxes; offered by the drawing's font whenever it offers any style (see
     /// `fit_box_style`). Not part of the document.
     box_style: BoxStyle,
@@ -508,6 +536,9 @@ impl Session {
             square_shapes: false,
             select_shape: SelectShape::default(),
             rect_shape: RectShape::default(),
+            text_shape: TextShape::default(),
+            pixel_ink: None,
+            big_text: None,
             box_style: BoxStyle::default(),
             combine: Combine::default(),
             layer_handle: LayerHandle::default(),
@@ -760,6 +791,10 @@ impl Session {
                     .doc
                     .cel(self.layer, self.frame)
                     .is_some_and(|grid| grid.in_bounds(point.0, point.1));
+                if self.text_shape != TextShape::Cells {
+                    self.anchor_big_text(inside.then_some(point));
+                    return;
+                }
                 self.text_cursor = inside.then_some(TextCursor {
                     x: point.0,
                     y: point.1,
@@ -1276,6 +1311,8 @@ impl Session {
             rect_shape: self.rect_shape,
             box_style: self.box_style,
             gradient: self.gradient.clone(),
+            text_shape: self.text_shape,
+            pixel_ink: self.pixel_ink,
         }
     }
 
@@ -1294,6 +1331,8 @@ impl Session {
         self.set_gradient_shape(settings.gradient.shape);
         self.set_gradient_dither(settings.gradient.dither);
         self.set_gradient_chars(&settings.gradient.chars);
+        self.set_text_shape(settings.text_shape);
+        self.pixel_ink = settings.pixel_ink;
         self.erase_refused = None;
     }
 

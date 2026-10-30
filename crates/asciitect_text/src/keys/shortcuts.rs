@@ -38,6 +38,8 @@ pub enum ShortcutText {
     ActionLasso,
     ActionWand,
     ActionText,
+    ActionBigLetters,
+    ActionBigPixels,
     ActionReferenceTool,
     ActionSwapColors,
     ActionToggleReference,

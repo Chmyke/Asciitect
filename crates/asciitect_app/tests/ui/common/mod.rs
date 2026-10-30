@@ -42,13 +42,17 @@ pub const SELECT_VARIANTS: [Action; 3] = [Action::Select, Action::Lasso, Action:
 /// The actions of the Rectangle button: the plain rectangle and the box.
 pub const RECT_VARIANTS: [Action; 2] = [Action::Rect, Action::BoxTool];
 
-/// The button of `tool` in the tool column. The Select and Rectangle buttons are named after
+/// The variants of the Text button, in the order of its menu.
+pub const TEXT_VARIANTS: [Action; 3] = [Action::Text, Action::BigLetters, Action::BigPixels];
+
+/// The button of `tool` in the tool column. The Select, Rectangle and Text buttons are named after
 /// their current variant, whichever that is, and the row of that variant in an open menu may
 /// have the same name: the button is the one in the column, at the left of the menu.
 pub fn tool_button(window: &Window, tool: Action) -> Node<'_> {
-    let names: Vec<String> = if let Some(variants) = [&SELECT_VARIANTS[..], &RECT_VARIANTS[..]]
-        .into_iter()
-        .find(|variants| variants.contains(&tool))
+    let names: Vec<String> = if let Some(variants) =
+        [&SELECT_VARIANTS[..], &RECT_VARIANTS[..], &TEXT_VARIANTS[..]]
+            .into_iter()
+            .find(|variants| variants.contains(&tool))
     {
         variants.iter().map(|variant| variant.label()).collect()
     } else {

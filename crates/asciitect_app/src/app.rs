@@ -194,6 +194,7 @@ impl App {
     fn modal_open(&self) -> bool {
         self.dialog.is_some()
             || self.panels.fonts.is_open
+            || self.panels.big_text.is_open()
             || self.panels.glyph_editor.new_open
             || self.panels.workshop.is_open
     }
@@ -229,6 +230,7 @@ impl App {
             if let Some(request) = self.panels.fonts.show(ui.ctx(), &mut self.editor) {
                 self.font_request(request);
             }
+            self.panels.big_text.show(ui.ctx(), &mut self.editor);
             if !self.panels.fonts.is_open {
                 self.panels.glyph_editor.modal(ui.ctx(), &mut self.editor);
             }
@@ -377,6 +379,9 @@ impl App {
             if let Some(shape) = action.rect_shape() {
                 self.editor.session.set_rect_shape(shape);
             }
+            if let Some(shape) = action.text_shape() {
+                self.editor.session.set_text_shape(shape);
+            }
             // A text cursor left behind would swallow the next shortcut letters.
             self.editor.session.set_tool(tool);
             return;
@@ -453,6 +458,8 @@ impl App {
             | Action::Lasso
             | Action::Wand
             | Action::Text
+            | Action::BigLetters
+            | Action::BigPixels
             | Action::ReferenceTool
             | Action::MoveLayerTool
             | Action::SmallerBrush

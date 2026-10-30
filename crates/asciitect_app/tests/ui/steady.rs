@@ -2699,3 +2699,110 @@ fn opening_the_gradient_menu_and_changing_its_settings_moves_nothing() {
         assert_eq!(gradient_button(&window).rect(), button);
     }
 }
+
+#[test]
+fn choosing_text_big_letters_and_big_pixels_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        let column = tool_button(&window, Action::Text).rect();
+        for action in [
+            Action::Text,
+            Action::BigLetters,
+            Action::BigPixels,
+            Action::Pencil,
+            Action::BigLetters,
+            Action::Text,
+        ] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(action);
+                window.run();
+            });
+            assert_still(&found);
+            // Renamed, the button is not followed by `moves`: it is looked at here.
+            assert_eq!(
+                tool_button(&window, Action::Text).rect(),
+                column,
+                "{action:?}"
+            );
+        }
+    }
+}
+
+/// Where the panel of big letters was last drawn, frame included.
+fn big_text_panel(window: &Window) -> Rect {
+    window
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::new("big-text")))
+        .expect("the panel of big letters is drawn")
+}
+
+/// The panel of big letters opens over the right column: nothing left of it moves, in the frame
+/// of the click or after, and the letters typed or a font chosen move nothing in the panel.
+#[test]
+fn the_big_letters_panel_moves_nothing_beside_it_or_in_it_as_letters_are_typed() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::BigLetters);
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        click(&mut window, 1, 1);
+        let left = big_text_panel(&window).left();
+        let beside = moves_by(&before, &places(&window), |_, was, now| {
+            was.max.x <= left && apart(was, now)
+        });
+        assert_still(&beside);
+        for change in ["H", "i", "\n", "Slant", "Mini"] {
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            match change {
+                "\n" => window.key_press(Key::Enter),
+                "Slant" | "Mini" => {
+                    window
+                        .get_by_role_and_label(Role::Button, change)
+                        .scroll_to_me();
+                    window.run();
+                    send(&mut window, [Event::PointerGone]);
+                    let before = places(&window);
+                    window.get_by_role_and_label(Role::Button, change).click();
+                    window.run();
+                    send(&mut window, [Event::PointerGone]);
+                    let found = moves(&before, &places(&window));
+                    assert_still(&found);
+                    window
+                        .get_by_role_and_label(Role::MultilineTextInput, "Text to write big")
+                        .focus();
+                    window.run();
+                    continue;
+                }
+                text => window.event(Event::Text(text.into())),
+            }
+            window.run();
+            send(&mut window, [Event::PointerGone]);
+            let found = moves(&before, &places(&window));
+            assert_still(&found);
+        }
+    }
+}
+
+/// The panel of big pixels keeps the place of every widget as the pixel character changes.
+#[test]
+fn the_big_pixels_panel_moves_nothing_as_the_pixel_character_changes() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::BigPixels);
+        window.run();
+        click(&mut window, 1, 1);
+        send(&mut window, [Event::Text("I".into())]);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::TextInput, "Pixel character")
+                .focus();
+            window.run();
+            window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            window.event(Event::Text("@".into()));
+            window.run();
+        });
+        assert_still(&found);
+    }
+}

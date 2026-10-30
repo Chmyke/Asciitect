@@ -46,6 +46,9 @@ impl App {
         self.editor.session.set_gradient_shape(gradient.shape);
         self.editor.session.set_gradient_dither(gradient.dither);
         self.editor.session.set_gradient_chars(&gradient.chars);
+        self.editor.session.set_text_shape(prefs.text_shape);
+        self.editor.session.set_pixel_ink(prefs.pixel_ink);
+        self.panels.big_text.set_font(&prefs.big_font);
         self.panels.workshop.remember(prefs.convert.clone());
         self.keeper = Keeper::new(prefs, store);
         self
@@ -108,6 +111,9 @@ impl App {
             box_style: self.editor.session.box_style(),
             thickness: self.editor.session.thickness(),
             gradient: self.editor.session.tool_settings().gradient,
+            text_shape: self.editor.session.text_shape(),
+            big_font: self.panels.big_text.font_name().to_owned(),
+            pixel_ink: self.editor.session.chosen_pixel_ink(),
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,

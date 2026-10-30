@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use asciitect_core::{RectShape, SelectShape, Tool, Turn};
+use asciitect_core::{RectShape, SelectShape, TextShape, Tool, Turn};
 use asciitect_text::{LayerText, ShortcutText, ToolText};
 use eframe::egui::{Context, Id, Key, Modifiers};
 
@@ -39,6 +39,8 @@ pub enum Action {
     Lasso,
     Wand,
     Text,
+    BigLetters,
+    BigPixels,
     ReferenceTool,
     MoveLayerTool,
     SwapColors,
@@ -85,7 +87,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 40] = [
+    pub const ALL: [Action; 42] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -115,6 +117,8 @@ impl Action {
         Self::Lasso,
         Self::Wand,
         Self::Text,
+        Self::BigLetters,
+        Self::BigPixels,
         Self::ReferenceTool,
         Self::MoveLayerTool,
         Self::SwapColors,
@@ -160,6 +164,8 @@ impl Action {
             Self::Lasso => ShortcutText::ActionLasso,
             Self::Wand => ShortcutText::ActionWand,
             Self::Text => ShortcutText::ActionText,
+            Self::BigLetters => ShortcutText::ActionBigLetters,
+            Self::BigPixels => ShortcutText::ActionBigPixels,
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::MoveLayerTool => return LayerText::ToolMoveLayer.to_string(),
             Self::SwapColors => ShortcutText::ActionSwapColors,
@@ -217,6 +223,8 @@ impl Action {
             Self::Lasso => plain(Key::Q),
             Self::Wand => plain(Key::W),
             Self::Text => plain(Key::T),
+            Self::BigLetters => plain(Key::J),
+            Self::BigPixels => None,
             Self::ReferenceTool => plain(Key::P),
             Self::MoveLayerTool => plain(Key::V),
             Self::SwapColors => plain(Key::X),
@@ -232,7 +240,8 @@ impl Action {
     }
 
     /// The tool the action chooses. Select, Lasso and Wand all choose the Select tool, each
-    /// with its variant (`select_shape`); Rect and BoxTool both choose Rectangle (`rect_shape`).
+    /// with its variant (`select_shape`); Rect and BoxTool both choose Rectangle (`rect_shape`);
+    /// Text, BigLetters and BigPixels choose Text (`text_shape`).
     pub fn tool(self) -> Option<Tool> {
         match self {
             Self::Pencil => Some(Tool::Pencil),
@@ -244,7 +253,7 @@ impl Action {
             Self::Gradient => Some(Tool::Gradient),
             Self::Picker => Some(Tool::Picker),
             Self::Select | Self::Lasso | Self::Wand => Some(Tool::Select),
-            Self::Text => Some(Tool::Text),
+            Self::Text | Self::BigLetters | Self::BigPixels => Some(Tool::Text),
             Self::ReferenceTool => Some(Tool::Reference),
             Self::MoveLayerTool => Some(Tool::MoveLayer),
             _ => None,
@@ -277,6 +286,25 @@ impl Action {
             Self::Rect => Some(RectShape::Plain),
             Self::BoxTool => Some(RectShape::Box),
             _ => None,
+        }
+    }
+
+    /// The variant of the Text tool the action chooses with it.
+    pub fn text_shape(self) -> Option<TextShape> {
+        match self {
+            Self::Text => Some(TextShape::Cells),
+            Self::BigLetters => Some(TextShape::Big),
+            Self::BigPixels => Some(TextShape::Pixels),
+            _ => None,
+        }
+    }
+
+    /// The action that chooses the Text tool with `shape`.
+    pub fn of_text_shape(shape: TextShape) -> Self {
+        match shape {
+            TextShape::Cells => Self::Text,
+            TextShape::Big => Self::BigLetters,
+            TextShape::Pixels => Self::BigPixels,
         }
     }
 
@@ -778,7 +806,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 40);
+        assert_eq!(Action::ALL.len(), 42);
     }
 
     #[test]
@@ -825,6 +853,33 @@ mod tests {
         assert_eq!(Action::BoxTool.tip(), "Box · K");
         // A page leaves the plain letter to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::K, Modifiers::NONE, true));
+    }
+
+    #[test]
+    fn t_chooses_text_in_cells_and_j_big_letters() {
+        assert_eq!(resolve(Key::T, Modifiers::NONE), Some(Action::Text));
+        assert_eq!(resolve(Key::J, Modifiers::NONE), Some(Action::BigLetters));
+        for (action, shape) in [
+            (Action::Text, TextShape::Cells),
+            (Action::BigLetters, TextShape::Big),
+            (Action::BigPixels, TextShape::Pixels),
+        ] {
+            assert_eq!(action.tool(), Some(Tool::Text), "{action:?}");
+            assert_eq!(action.text_shape(), Some(shape), "{action:?}");
+            assert_eq!(Action::of_text_shape(shape), action);
+        }
+        assert_eq!(Action::Pencil.text_shape(), None);
+        assert_eq!(Action::BigLetters.tip(), "Big letters · J");
+        assert_eq!(Action::BigPixels.tip(), "Big pixels");
+        // The three stand together, in the order of the menu, where Text stood.
+        let position = |action| Action::ALL.iter().position(|a| *a == action).unwrap();
+        assert_eq!(position(Action::Text) + 1, position(Action::BigLetters));
+        assert_eq!(
+            position(Action::BigLetters) + 1,
+            position(Action::BigPixels)
+        );
+        // A page leaves the plain letter to the browser, which a text field needs.
+        assert!(!belongs_to_page(Key::J, Modifiers::NONE, true));
     }
 
     #[test]

@@ -60,8 +60,8 @@ pub use reference::{
 pub use region::{Edge, Outline, Region};
 pub use session::{
     Brush, Button, Combine, FillMode, GradientSettings, LayerHandle, PasteNotice, RectShape,
-    Refused, SelectShape, Session, ShapeWrite, StateId, TextCursor, Tool, ToolSettings, ViewId,
-    Well,
+    Refused, SelectShape, Session, ShapeWrite, StateId, TextCursor, TextShape, Tool, ToolSettings,
+    ViewId, Well,
 };
 pub use shape::{
     ellipse_cells, filled_ellipse_cells, filled_rect_cells, flood_cells, line_cells,

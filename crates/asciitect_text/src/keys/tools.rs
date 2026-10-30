@@ -162,6 +162,14 @@ pub enum ToolText {
         others: Vec<String>,
     },
     RightBadgeLetter,
+    // The panel of big letters and big pixels, variants of the Text button.
+    BigTextField,
+    BigTextHint,
+    BigFonts,
+    BigPixelInk,
+    BigPixelInkTip,
+    BigPlace,
+    BigPlaceTip,
     // The size panel, its handles and the shape of the cells.
     SquareCells,
     AlreadySquare,

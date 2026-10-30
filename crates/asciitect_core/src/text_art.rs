@@ -18,6 +18,10 @@ pub struct TextArt {
     pub missing: usize,
     /// Columns or lines past `MAX_CANVAS` were dropped.
     pub cut: bool,
+    /// The column and the line of the text where the first cell kept lies: the blank columns
+    /// and lines cropped off its left and its top.
+    pub left: u32,
+    pub top: u32,
 }
 
 impl TextArt {
@@ -29,6 +33,8 @@ impl TextArt {
             cells: Vec::new(),
             missing,
             cut,
+            left: 0,
+            top: 0,
         }
     }
 }
@@ -110,6 +116,9 @@ pub fn read_text_art(text: &str, font: &Font, fg: ColorId) -> TextArt {
         cells,
         missing,
         cut,
+        // Within a text no larger than the largest canvas, past which nothing is drawn anyway.
+        left: bounds.left.min(limit) as u32,
+        top: bounds.top.min(limit) as u32,
     }
 }
 

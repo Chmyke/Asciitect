@@ -36,6 +36,8 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionLasso => "Lasso",
         S::ActionWand => "Magic wand",
         S::ActionText => "Text",
+        S::ActionBigLetters => "Big letters",
+        S::ActionBigPixels => "Big pixels",
         S::ActionReferenceTool => "Reference tool",
         S::ActionSwapColors => "Swap colors",
         S::ActionToggleReference => "Show or hide the reference",

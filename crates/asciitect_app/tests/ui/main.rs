@@ -7,6 +7,7 @@ mod common;
 mod acceptance;
 mod animation;
 mod atelier;
+mod big_letters;
 mod boxes;
 mod brush_tip;
 mod canvas;

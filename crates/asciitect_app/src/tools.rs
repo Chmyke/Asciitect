@@ -1,5 +1,5 @@
 //! The tool buttons: a click picks the tool, a right-click makes it the right-click tool. The
-//! Select and Rectangle buttons hold variants: each shows the one in force, and a click on it
+//! Select, Rectangle and Text buttons hold variants: each shows the one in force, and a click on it
 //! while it is the tool opens a menu of all of them. The variants of Rectangle are the plain
 //! rectangle and the five styles of box, each row showing a small frame in the drawing's font,
 //! greyed when that font lacks some of the style's characters.
@@ -40,8 +40,8 @@ const TOOLS: [(Icon, Action); 12] = [
 /// A variant of a button that holds some: one row of its menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
-    /// A variant an action of its own chooses, shown with its icon: the three of Select and
-    /// the plain rectangle.
+    /// A variant an action of its own chooses, shown with its icon: the three of Select, the
+    /// plain rectangle and the three of Text.
     Action(Icon, Action),
     /// A style of box: the Box action chooses it, in the last style chosen.
     Box(BoxStyle),
@@ -81,6 +81,14 @@ const RECT_VARIANTS: [Variant; 6] = [
     Variant::Box(BoxStyle::Heavy),
     Variant::Box(BoxStyle::Rounded),
     Variant::Box(BoxStyle::Ascii),
+];
+
+/// The variants of the Text button, in the order of its menu: one cell per character, big
+/// letters of a FIGlet font, the drawing's font made big.
+const TEXT_VARIANTS: [Variant; 3] = [
+    Variant::Action(Icon::Text, Action::Text),
+    Variant::Action(Icon::BigLetters, Action::BigLetters),
+    Variant::Action(Icon::BigPixels, Action::BigPixels),
 ];
 
 /// The name of a style of box, as its row of the menu reads it.
@@ -123,10 +131,10 @@ const MENU_KEY_GAP: f32 = 16.0;
 /// The room between the button and its menu, in points.
 const MENU_OFFSET: f32 = 4.0;
 
-/// The variants that share the button of `action`, when it has some: the Select button and the
-/// Rectangle button hold variants.
+/// The variants that share the button of `action`, when it has some: the Select, Rectangle and
+/// Text buttons hold variants.
 pub fn variants(action: Action) -> Option<&'static [Variant]> {
-    [&SELECT_VARIANTS[..], &RECT_VARIANTS[..]]
+    [&SELECT_VARIANTS[..], &RECT_VARIANTS[..], &TEXT_VARIANTS[..]]
         .into_iter()
         .find(|variants| variants.iter().any(|variant| variant.action() == action))
 }
@@ -139,6 +147,7 @@ fn in_force(action: Action, session: &Session) -> Option<Variant> {
             return Some(Variant::Box(session.box_style()));
         }
         Some(Tool::Rect) => Action::Rect,
+        Some(Tool::Text) => Action::of_text_shape(session.text_shape()),
         _ => Action::of_select_shape(session.select_shape()),
     };
     variants
@@ -500,7 +509,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, menu: &mut VariantMenu) -> Option<
 mod tests {
     use super::*;
     use crate::shortcuts::Keyboard;
-    use asciitect_core::{SelectShape, Tool};
+    use asciitect_core::{SelectShape, TextShape, Tool};
     use eframe::egui::{Rect, pos2, vec2};
 
     #[test]
@@ -576,14 +585,17 @@ mod tests {
     }
 
     #[test]
-    fn select_and_rectangle_hold_variants_and_their_buttons_show_the_current_one() {
+    fn select_rectangle_and_text_hold_variants_and_their_buttons_show_the_current_one() {
         for (_, action) in TOOLS {
             assert_eq!(
                 variants(action).is_some(),
-                matches!(action, Action::Select | Action::Rect),
+                matches!(action, Action::Select | Action::Rect | Action::Text),
                 "{action:?}"
             );
         }
+        assert_eq!(variants(Action::BigPixels), Some(&TEXT_VARIANTS[..]));
+        let rows: Vec<String> = TEXT_VARIANTS.iter().map(|v| v.name()).collect();
+        assert_eq!(rows, ["Text", "Big letters", "Big pixels"]);
         assert_eq!(variants(Action::Select), Some(&SELECT_VARIANTS[..]));
         assert_eq!(variants(Action::Wand), Some(&SELECT_VARIANTS[..]));
         assert_eq!(variants(Action::BoxTool), Some(&RECT_VARIANTS[..]));
@@ -626,6 +638,17 @@ mod tests {
             shown(Icon::Rect, Action::Rect, in_force(Action::Rect, &session)),
             (Icon::Box, Action::BoxTool)
         );
+        for (shape, seen) in [
+            (TextShape::Big, (Icon::BigLetters, Action::BigLetters)),
+            (TextShape::Pixels, (Icon::BigPixels, Action::BigPixels)),
+            (TextShape::Cells, (Icon::Text, Action::Text)),
+        ] {
+            session.set_text_shape(shape);
+            assert_eq!(
+                shown(Icon::Text, Action::Text, in_force(Action::Text, &session)),
+                seen
+            );
+        }
     }
 
     #[test]

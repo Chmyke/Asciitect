@@ -4,6 +4,7 @@
 pub mod animation;
 mod app;
 mod bars;
+pub mod big_text;
 pub mod browser;
 pub mod canvas;
 mod canvas_overlay;

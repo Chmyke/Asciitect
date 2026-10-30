@@ -10,10 +10,10 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_app::preferences::{self, Preferences, WindowPlacement};
-use asciitect_core::{BoxStyle, BrushTip, Channel, RectShape, TipShape, Tool};
+use asciitect_core::{BoxStyle, BrushTip, Channel, RectShape, TextShape, TipShape, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 fn press(window: &mut Window, label: &str) {
     live_button(window, label).click();
@@ -649,4 +649,82 @@ fn a_dither_out_of_range_and_an_unknown_shape_are_brought_back_at_launch() {
         asciitect_core::GradientShape::Linear
     );
     assert_eq!(session.gradient_dither(), 100);
+}
+
+#[test]
+fn the_text_variant_the_figlet_font_and_the_pixel_character_come_back_at_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::BigLetters);
+    window.run();
+    click(&mut window, 1, 1);
+    window
+        .get_by_role_and_label(Role::Button, "Slant")
+        .scroll_to_me();
+    window.run();
+    window.get_by_role_and_label(Role::Button, "Slant").click();
+    window.run();
+    window.key_press(Key::Escape);
+    window.run();
+    window.state_mut().editor.session.set_pixel_ink(Some('@'));
+    window.run();
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    for line in ["text-shape big\n", "big-font slant\n", "pixel-ink 40\n"] {
+        assert!(text.contains(line), "{text}");
+    }
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let mut window = window_of(app);
+    let session = &window.state().editor.session;
+    assert_eq!(session.text_shape(), TextShape::Big);
+    assert_eq!(session.chosen_pixel_ink(), Some('@'));
+    // The tool is not kept, only its variant: Text is chosen again before the click.
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::BigLetters);
+    window.run();
+    click(&mut window, 1, 1);
+    assert_eq!(
+        window
+            .get_by_role_and_label(Role::Button, "Slant")
+            .accesskit_node()
+            .toggled(),
+        Some(eframe::egui::accesskit::Toggled::True)
+    );
+    // A new drawing keeps them, as it keeps the other tool settings.
+    window.key_press(Key::Escape);
+    window.run();
+    press(&mut window, "New");
+    press(&mut window, "Create");
+    let session = &window.state().editor.session;
+    assert_eq!(session.text_shape(), TextShape::Big);
+    assert_eq!(session.chosen_pixel_ink(), Some('@'));
+}
+
+#[test]
+fn an_unknown_figlet_font_comes_back_as_standard() {
+    let prefs = Preferences::from_text("asciitect-preferences 1\nbig-font doom\ntext-shape big\n");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app.with_preferences(prefs, None));
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::BigLetters);
+    window.run();
+    click(&mut window, 1, 1);
+    assert_eq!(
+        window
+            .get_by_role_and_label(Role::Button, "Standard")
+            .accesskit_node()
+            .toggled(),
+        Some(eframe::egui::accesskit::Toggled::True)
+    );
 }

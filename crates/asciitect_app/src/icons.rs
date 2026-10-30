@@ -31,6 +31,8 @@ pub enum Icon {
     Lasso,
     Wand,
     Text,
+    BigLetters,
+    BigPixels,
     Reference,
     MoveTool,
     Keyboard,
@@ -76,7 +78,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 64] = [
+    pub const ALL: [Icon; 66] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -99,6 +101,8 @@ impl Icon {
         Self::Lasso,
         Self::Wand,
         Self::Text,
+        Self::BigLetters,
+        Self::BigPixels,
         Self::Reference,
         Self::MoveTool,
         Self::Keyboard,
@@ -511,6 +515,32 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-7.0, -6.0), (-7.0, -8.0), (7.0, -8.0), (7.0, -6.0)]);
             line(&[(0.0, -8.0), (0.0, 8.0)]);
             line(&[(-3.0, 8.0), (3.0, 8.0)]);
+        }
+        Icon::BigLetters => {
+            // A tall letter A drawn in outline: a letter made of strokes.
+            line(&[
+                (-9.0, 9.0),
+                (-2.0, -9.0),
+                (2.0, -9.0),
+                (9.0, 9.0),
+                (5.0, 9.0),
+            ]);
+            line(&[
+                (5.0, 9.0),
+                (3.4, 4.5),
+                (-3.4, 4.5),
+                (-5.0, 9.0),
+                (-9.0, 9.0),
+            ]);
+            line(&[(-2.0, 0.5), (0.0, -5.0), (2.0, 0.5), (-2.0, 0.5)]);
+        }
+        Icon::BigPixels => {
+            // A letter T made of square pixels: a glyph made big.
+            for (x, y) in [(-1, -1), (0, -1), (1, -1), (0, 0), (0, 1)] {
+                let pixel =
+                    Rect::from_center_size(at(x as f32 * 6.0, y as f32 * 6.0), vec2(5.0, 5.0));
+                painter.rect_filled(pixel, 0.0, color);
+            }
         }
         Icon::FlipHorizontal | Icon::FlipVertical => {
             // A dotted axis with a triangle on each side of it, the second one filled.

@@ -4,7 +4,7 @@ use super::*;
 use crate::history::Selections;
 use crate::shape::{flood_region, lasso_region, matching_region};
 use crate::turn::turned_glyph;
-use crate::{Font, FontError, Turn, read_text_art};
+use crate::{Font, FontError, TextArt, Turn, read_text_art};
 
 pub(super) struct Floating {
     clip: Clip,
@@ -46,6 +46,15 @@ pub enum PasteNotice {
     Nothing,
 }
 
+/// What the status bar says about a text read as `art`: the characters the font lacks and the
+/// cut, when there is either.
+pub(super) fn lost_notice(art: &TextArt) -> Option<PasteNotice> {
+    (art.missing > 0 || art.cut).then_some(PasteNotice::Lost {
+        missing: art.missing,
+        cut: art.cut,
+    })
+}
+
 /// A text with `\n` for every line end and none at its end: two texts that differ only by what a
 /// system clipboard changes in transit read the same.
 fn plain_lines(text: &str) -> String {
@@ -66,6 +75,26 @@ fn turned_origin(at: (i32, i32), w: u32, h: u32, turn: Turn) -> (i32, i32) {
 }
 
 impl Clip {
+    /// A text read as cells in `font`: it takes the shape of its whole rectangle. `None` when it
+    /// has nothing to draw.
+    pub(super) fn of_text(art: TextArt, font: &Font) -> Option<Clip> {
+        let shape = Region::rect(0, 0, art.w, art.h)?;
+        Some(Clip {
+            w: art.w,
+            h: art.h,
+            cells: art.cells,
+            font: font.clone(),
+            shape,
+        })
+    }
+
+    /// Gives every glyph of the clip the color `fg`.
+    pub(super) fn paint_glyphs(&mut self, fg: ColorId) {
+        for ink in self.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
+            ink.fg = fg;
+        }
+    }
+
     /// The clip flipped or turned by `turn`; each glyph is replaced as `turned_glyph` says, in
     /// the font of the clip, which holds the glyphs a paste is still waiting to bring.
     fn turned(&self, turn: Turn) -> Clip {
@@ -226,6 +255,7 @@ impl Session {
     /// and ends text entry.
     pub fn set_tool(&mut self, tool: Tool) {
         self.finish_glyph_stroke();
+        self.cancel_big_text();
         if self.tool != tool {
             self.cancel_selection_gesture();
         }
@@ -675,31 +705,40 @@ impl Session {
             self.refuse_paste(None);
             return;
         }
-        let mut art = read_text_art(text, &self.doc.font, self.brush.fg);
-        if art.cells.is_empty() {
+        let art = read_text_art(text, &self.doc.font, self.brush.fg);
+        let notice = lost_notice(&art);
+        let Some(mut clip) = Clip::of_text(art, &self.doc.font) else {
             self.refuse_paste(Some(PasteNotice::Nothing));
             return;
-        }
+        };
         // A free glyph color joins the palette now, and the brush takes it: the cells follow.
         self.resolve_free_colors(true, false);
-        for ink in art.cells.iter_mut().filter_map(|cell| cell.ink.as_mut()) {
-            ink.fg = self.brush.fg;
-        }
-        // A text takes the shape of its whole rectangle.
-        let clip = Clip {
-            w: art.w,
-            h: art.h,
-            cells: art.cells,
-            font: self.doc.font.clone(),
-            shape: Region::rect(0, 0, art.w, art.h).expect("a text with cells has a size"),
-        };
+        clip.paint_glyphs(self.brush.fg);
         self.float_clip(clip, x, y, None);
         // Set after `float_clip`, which clears the notice when it drops the floating before.
-        if art.missing > 0 || art.cut {
-            self.paste_notice = Some(PasteNotice::Lost {
-                missing: art.missing,
-                cut: art.cut,
-            });
+        if notice.is_some() {
+            self.paste_notice = notice;
+        }
+    }
+
+    /// Shows `clip` floating with its corner at `at`, in place of what floated, or nothing for
+    /// `None`; with no other effect: the tool, the selection and the drawing stay as they are.
+    pub(super) fn float_preview(&mut self, clip: Option<Clip>, at: (i32, i32)) {
+        self.floating = clip.map(|clip| Floating {
+            clip,
+            at: clamp(at.0, at.1),
+            source: None,
+            pending_font: None,
+        });
+        self.floating_revision += 1;
+        self.selection_revision += 1;
+    }
+
+    /// Gives every glyph of the floating paste the color `fg`.
+    pub(super) fn paint_floating_glyphs(&mut self, fg: ColorId) {
+        if let Some(floating) = &mut self.floating {
+            floating.clip.paint_glyphs(fg);
+            self.floating_revision += 1;
         }
     }
 

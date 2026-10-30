@@ -82,6 +82,7 @@ pub struct Panels {
     pub layer: crate::layer_panel::LayerPanel,
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
+    pub big_text: crate::big_text::BigTextPanel,
     pub workshop: crate::workshop::Workshop,
     pub timeline_height: TimelineHeight,
 }
@@ -252,9 +253,9 @@ pub fn show(
         .exact_size(GLYPHS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
-            // The font panel lies over the column: the column keeps its width, so the drawing
-            // stays where it is, and shows nothing under the panel.
-            if panels.fonts.is_open {
+            // The font panel and the panel of big letters lie over the column: the column keeps
+            // its width, so the drawing stays where it is, and shows nothing under the panel.
+            if panels.fonts.is_open || panels.big_text.is_open() {
                 return;
             }
             ui.horizontal(|ui| {
@@ -301,7 +302,7 @@ pub fn show(
             panels.glyph_editor.show(ui, editor);
         });
     // The right column, from under the top bar to over the status bar.
-    panels.fonts.set_place(egui::Rect::from_min_max(
+    let right_column = egui::Rect::from_min_max(
         egui::pos2(
             glyphs_column.response.rect.left(),
             top_bar.response.rect.bottom(),
@@ -310,7 +311,9 @@ pub fn show(
             ui.ctx().content_rect().right(),
             status_bar.response.rect.top(),
         ),
-    ));
+    );
+    panels.fonts.set_place(right_column);
+    panels.big_text.set_place(right_column);
     if open_fonts {
         panels.fonts.open(editor);
     }
