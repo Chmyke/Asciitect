@@ -1,6 +1,7 @@
 //! Document model and editing operations. No I/O, no UI.
 
 mod anchor;
+mod big_pixels;
 mod boxes;
 mod brush_tip;
 mod cell_shape;
@@ -28,6 +29,7 @@ mod text_art;
 mod turn;
 
 pub use anchor::{Align, Anchor};
+pub use big_pixels::big_pixels;
 pub use boxes::{BoxStyle, missing_chars, style_chars};
 pub use brush_tip::{BrushTip, MAX_SIZE, MIN_SIZE, TipShape, footprint};
 pub use cell_shape::{CellGeometry, CellShape};
