@@ -571,6 +571,7 @@ fn motion_bytes(motion: &Motion) -> usize {
         + std::mem::size_of_val(motion.anchor.keys.as_slice())
         + std::mem::size_of_val(motion.scale.keys.as_slice())
         + std::mem::size_of_val(motion.rotation.keys.as_slice())
+        + std::mem::size_of_val(motion.opacity.keys.as_slice())
 }
 
 /// Gives the document `tags`; returns the tags it replaced.

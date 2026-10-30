@@ -110,7 +110,7 @@ fn fade(pixels: &mut [u8], opacity: u8) {
     if opacity >= 100 {
         return;
     }
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel[3] = ((u32::from(pixel[3]) * u32::from(opacity) + 50) / 100) as u8;
     }
 }
@@ -119,7 +119,12 @@ fn fade(pixels: &mut [u8], opacity: u8) {
 /// usual "over" of two images, in integers, rounded to the nearest.
 pub(crate) fn blend_over(base: &mut [u8], top: &[u8], opacity: u8) {
     let opacity = u32::from(opacity.min(100));
-    for (below, above) in base.chunks_exact_mut(4).zip(top.chunks_exact(4)) {
+    for (below, above) in base
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(top.as_chunks::<4>().0)
+    {
         let top_alpha = (u32::from(above[3]) * opacity + 50) / 100;
         if top_alpha == 0 {
             continue;

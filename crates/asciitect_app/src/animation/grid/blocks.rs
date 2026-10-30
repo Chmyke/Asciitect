@@ -409,7 +409,7 @@ pub(super) fn cel_menu(
     let Some(block) = session.block(layer, frame) else {
         return;
     };
-    let open = !session.doc().layers()[layer].locked;
+    let open = session.doc().paintable(layer);
     let blank = empty(session, layer, frame);
     let entries = [
         (

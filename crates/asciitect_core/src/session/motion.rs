@@ -130,7 +130,7 @@ impl Session {
         let Some(current) = self.doc.layers().get(layer) else {
             return Ok(());
         };
-        if current.locked {
+        if self.doc.locked_in(layer) {
             self.refuse(Refused::LayerLocked);
             return Err(Refused::LayerLocked);
         }

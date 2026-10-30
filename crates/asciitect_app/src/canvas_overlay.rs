@@ -133,7 +133,7 @@ pub fn gesture(
     if points.is_empty()
         && matches!(tool, Tool::Pencil | Tool::Eraser)
         && let Some(at) = editor.hover.and_then(|(x, y)| session.source_cell(x, y))
-        && !doc.layers()[session.layer()].locked
+        && doc.paintable(session.layer())
     {
         points = session.hover_copies(at);
     }
@@ -258,6 +258,7 @@ fn brush_composite(
                     posing: doc.posing(layer, frame),
                     opacity: 100,
                     fading: None,
+                    fades_inside: false,
                 };
                 doc.placed_cell(&placed, frame, screen.0, screen.1)
             }

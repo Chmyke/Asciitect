@@ -1097,7 +1097,8 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             let session = &editor.session;
             let layer = session.layer();
             let count = session.doc().layers().len();
-            let locked = session.doc().layers()[layer].locked;
+            let locked = session.doc().locked_in(layer);
+            let subtree = session.doc().subtree(layer);
             let add = icons::button(
                 ui,
                 Icon::AddLayer,
@@ -1106,7 +1107,7 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                 false,
                 true,
             );
-            let delete_tip = if count == 1 {
+            let delete_tip = if subtree.len() == count {
                 TimelineText::KeepsOneLayer
             } else if locked {
                 TimelineText::LayerIsLocked
@@ -1119,7 +1120,7 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                 &TimelineText::DeleteLayer.show(),
                 &delete_tip.show(),
                 false,
-                count > 1 && !locked,
+                subtree.len() < count && !locked,
             );
             let up = icons::button(
                 ui,
@@ -1127,7 +1128,7 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                 &TimelineText::MoveLayerUp.show(),
                 &TimelineText::MoveLayerUpTip.show(),
                 false,
-                layer + 1 < count,
+                !locked && subtree.end < count,
             );
             let down = icons::button(
                 ui,
@@ -1135,7 +1136,7 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                 &TimelineText::MoveLayerDown.show(),
                 &TimelineText::MoveLayerDownTip.show(),
                 false,
-                layer > 0,
+                !locked && subtree.start > 0,
             );
             if add.clicked() {
                 layer_action(editor, panel, LayerAction::Add);

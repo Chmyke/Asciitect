@@ -321,7 +321,7 @@ fn key_menu(
     (layer, property, frame): (usize, Property, usize),
     key: Option<Key<Value>>,
 ) {
-    let open = !editor.session.doc().layers()[layer].locked;
+    let open = !editor.session.doc().locked_in(layer);
     for (ease, curve) in Ease::PRESETS.into_iter().zip(KeyCurve::ALL) {
         let checked = key.is_some_and(|key| key.ease == ease);
         let entry = egui::Button::new(TimelineText::Curve(curve).show()).selected(checked);

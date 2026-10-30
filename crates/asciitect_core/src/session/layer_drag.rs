@@ -45,7 +45,7 @@ impl Session {
 
     /// Whether the current layer refuses edits.
     pub(super) fn layer_locked(&self) -> bool {
-        self.doc.layers().get(self.layer).is_some_and(|l| l.locked)
+        self.doc.locked_in(self.layer)
     }
 
     /// The pointer in pixels, given the cell (`x`, `y`) it is on: the position the interface

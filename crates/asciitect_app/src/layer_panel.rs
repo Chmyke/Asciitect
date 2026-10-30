@@ -112,7 +112,7 @@ fn rows(ui: &mut Ui, session: &mut Session) {
     let Some(current) = session.doc().layers().get(layer) else {
         return;
     };
-    let locked = current.locked;
+    let locked = session.doc().locked_in(layer);
     let motion: Motion = (*current.motion).clone();
     ui.add_enabled_ui(!locked, |ui| {
         for (row, property) in ROWS {

@@ -206,6 +206,9 @@ pub struct Placed {
     /// The outermost of the layer and its groups whose own opacity is not full: the layers that
     /// share it fade as one. `None` when all are full.
     pub fading: Option<usize>,
+    /// Whether a layer or group inside `fading` fades too: then the layer fades on its own,
+    /// in a stratum of its own, rather than merged with its neighbours.
+    pub fades_inside: bool,
 }
 
 /// Layers that fade as one, merged by the rule of `flatten`.
@@ -282,12 +285,13 @@ impl Document {
             return None;
         }
         let mut opacity = 1.0;
-        let mut fading = None;
+        let (mut fading, mut fades_inside) = (None, false);
         for l in self.chain(layer, top) {
             let own = self.layers[l].motion.opacity.shown(frame);
             opacity *= f64::from(own) / 100.0;
-            if own < 100 && fading.is_none() {
-                fading = Some(l);
+            if own < 100 {
+                fades_inside |= fading.is_some();
+                fading = fading.or(Some(l));
             }
         }
         let opacity = (opacity * 100.0).round() as u8;
@@ -296,6 +300,7 @@ impl Document {
             posing: self.posing_below(layer, frame, top),
             opacity,
             fading,
+            fades_inside,
         })
     }
 
@@ -350,16 +355,19 @@ impl Document {
         let placed = self.placed_only(frame, only);
         let mut strata = Vec::new();
         let mut start = 0;
+        // Layers merge when they fade as one: same opacity, same fading group, and nothing inside
+        // that group fading on its own (such a layer is a stratum alone).
+        let key = |p: &Placed| (p.opacity, p.fading, p.fades_inside.then_some(p.layer));
         while start < placed.len() || strata.is_empty() {
-            let key = placed.get(start).map(|p| (p.opacity, p.fading));
+            let first = placed.get(start).map(key);
             let end = start
                 + placed[start..]
                     .iter()
-                    .take_while(|p| Some((p.opacity, p.fading)) == key)
+                    .take_while(|p| Some(key(p)) == first)
                     .count();
             strata.push(Stratum {
                 grid: self.merge(frame, rect, &placed[start..end])?,
-                opacity: key.map_or(100, |(opacity, _)| opacity),
+                opacity: first.map_or(100, |(opacity, ..)| opacity),
             });
             start = end;
         }
@@ -684,6 +692,7 @@ mod tests {
             posing: doc.posing(0, 0),
             opacity: 100,
             fading: None,
+            fades_inside: false,
         };
         assert_eq!(placed.posing.quarter(), 2);
         assert_eq!(doc.placed_cell(&placed, 0, 4, 4), Some(inked(HORIZONTAL)));
@@ -790,6 +799,15 @@ mod tests {
             .map(|s| s.opacity)
             .collect();
         assert_eq!(opacities, [25, 50]);
+        // Two layers faded each inside the faded group fade each on its own, not merged.
+        doc.layer_mut(1)
+            .unwrap()
+            .motion
+            .set(Property::Opacity, None, Value::Number(50));
+        let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
+        assert_eq!(strata.len(), 2);
+        assert!(strata.iter().all(|s| s.opacity == 25));
+        assert_eq!(strata[0].grid.get(0, 0), Some(inked(A)), "the lower layer kept");
     }
 
     #[test]

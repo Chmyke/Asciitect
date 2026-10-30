@@ -134,8 +134,15 @@ impl Session {
             .checked_sub(1)
             .map_or(0, |below| doc.layers()[rest[below]].depth);
         let high = rest.get(to).map_or(0, |&above| {
+            // Never inside a closed group: what lands there would leave the timeline's rows.
+            let closed = doc
+                .ancestors(above)
+                .filter(|&g| doc.layers()[g].group.is_some_and(|g| !g.open))
+                .map(|g| doc.layers()[g].depth)
+                .min();
             let above = &doc.layers()[above];
-            above.depth + u8::from(above.group.is_some_and(|g| g.open))
+            let most = above.depth + u8::from(above.group.is_some_and(|g| g.open));
+            closed.map_or(most, |depth| most.min(depth))
         });
         let own = doc.layers()[layer].depth;
         let deepest = subtree.map(|l| doc.layers()[l].depth - own).max()?;
@@ -364,5 +371,10 @@ mod tests {
         );
         s.delete_layer();
         assert_eq!(*s.doc(), before, "nor deleted");
+        assert!(
+            s.set_animated(crate::Property::Opacity, true).is_err(),
+            "nor animated"
+        );
+        assert_eq!(*s.doc(), before);
     }
 }
