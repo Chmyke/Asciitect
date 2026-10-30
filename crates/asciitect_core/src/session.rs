@@ -362,6 +362,8 @@ pub enum Refused {
     ApplyEffectNotFirst,
     /// Apply on a group in which a layer or a group has an effect on, which comes first.
     ApplyGroupHasEffects,
+    /// Apply while fonts are tried: the screen shows a font the cells would not be written with.
+    ApplyFontTrial,
 }
 
 impl Refused {
@@ -384,6 +386,7 @@ impl Refused {
             Self::ApplyEffectOff => ErrorText::ApplyEffectOff,
             Self::ApplyEffectNotFirst => ErrorText::ApplyEffectNotFirst,
             Self::ApplyGroupHasEffects => ErrorText::ApplyGroupHasEffects,
+            Self::ApplyFontTrial => ErrorText::ApplyFontTrial,
         }
     }
 }

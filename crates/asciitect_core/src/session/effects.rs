@@ -191,13 +191,17 @@ impl Session {
         })
     }
 
-    /// Why Apply is refused for effect `index` of the current layer, in this order: the layer is
+    /// Why Apply is refused for effect `index` of the current layer, in this order: fonts are
+    /// being tried (the screen shows a font the cells would not be written with); the layer is
     /// locked (for a group, a layer it holds is); the effect is off; it is not the first of the
     /// stack; for a group, a layer or a group inside has an effect on. `None` also when there is
     /// no such effect: Apply then does nothing.
     pub fn apply_effect_refusal(&self, index: usize) -> Option<Refused> {
         let layer = self.layer;
         let live = self.doc.layers().get(layer)?.motion.effects.get(index)?;
+        if self.font_trial() {
+            return Some(Refused::ApplyFontTrial);
+        }
         let inside = self.doc.subtree(layer);
         if inside.clone().any(|l| self.doc.locked_in(l)) {
             return Some(Refused::ApplyLayerLocked);
@@ -273,7 +277,8 @@ impl Session {
     /// The edits that write `live` into the blocks of `layer`: for each block it changes, the
     /// block's frames gathered into runs of the same drawing once written.
     fn applied_runs(&self, layer: usize, live: &LiveEffect) -> Vec<TimelineEdit> {
-        let (palette, font) = (&self.doc.palette, self.drawing_font());
+        // The font the screen reads the effects with; no trial is open (`apply_effect_refusal`).
+        let (palette, font) = (&self.doc.palette, &self.doc.font);
         let written = |grid: &Grid, settings: &Settings| -> Grid {
             let mut prepared = prepare(live.effect, settings, palette, font);
             if prepared.is_identity() {

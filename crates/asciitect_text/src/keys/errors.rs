@@ -118,6 +118,8 @@ pub enum ErrorText {
     ApplyEffectNotFirst,
     /// Apply on a group in which a layer or a group has an effect turned on.
     ApplyGroupHasEffects,
+    /// Apply while fonts are being tried.
+    ApplyFontTrial,
     // Shared by export and render.
     NoSuchFrame,
     BadScale {

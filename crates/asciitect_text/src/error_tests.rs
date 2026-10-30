@@ -152,6 +152,10 @@ fn cases() -> Vec<(ErrorText, String)> {
             E::ApplyGroupHasEffects,
             "A layer in the group has an effect on: apply or turn it off first".into(),
         ),
+        (
+            E::ApplyFontTrial,
+            "Fonts are being tried: apply or cancel the font first".into(),
+        ),
         (E::NoSuchFrame, "no such frame".into()),
         (E::BadScale { max: 64 }, "scale must be 1 to 64".into()),
         (

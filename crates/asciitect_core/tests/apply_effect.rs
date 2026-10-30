@@ -248,6 +248,21 @@ fn a_group_with_an_effect_on_inside_refuses() {
 }
 
 #[test]
+fn apply_waits_for_a_font_trial_to_end() {
+    // The screen shows the tried font, Apply would write with the drawing's own: not the same
+    // look, so it waits.
+    let doc = drawing(2, vec![(layer(vec![turning(2)]), vec![2])]);
+    let mut s = Session::new(doc.clone());
+    s.begin_font_trial();
+    assert_eq!(s.apply_effect_refusal(0), Some(Refused::ApplyFontTrial));
+    assert_eq!(s.apply_effect(0), Err(Refused::ApplyFontTrial));
+    s.cancel_font_trial();
+    assert_eq!(*s.doc(), doc);
+    assert!(!s.can_undo());
+    assert_eq!(s.apply_effect_refusal(0), None);
+}
+
+#[test]
 fn a_locked_layer_in_the_group_refuses() {
     let mut locked = deep(1, Vec::new());
     locked.locked = true;
