@@ -807,7 +807,11 @@ mod tests {
         let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
         assert_eq!(strata.len(), 2);
         assert!(strata.iter().all(|s| s.opacity == 25));
-        assert_eq!(strata[0].grid.get(0, 0), Some(inked(A)), "the lower layer kept");
+        assert_eq!(
+            strata[0].grid.get(0, 0),
+            Some(inked(A)),
+            "the lower layer kept"
+        );
     }
 
     #[test]
