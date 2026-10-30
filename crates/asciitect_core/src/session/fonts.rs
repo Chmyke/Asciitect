@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::closest::closest;
 use crate::op::{CellChange, glyph_dirty};
-use crate::{Dirty, Font, FontError, GlyphId, Grid, Ink, Op, line_cells};
+use crate::{Dirty, Font, FontError, GlyphId, Grid, Ink, LiveEffect, Op, TimelineEdit, line_cells};
 
 use super::{Gesture, Session, clamp};
 
@@ -31,10 +31,16 @@ pub(super) struct FontTrial {
     closest: bool,
 }
 
-/// The glyphs of `original` used in `cels` whose character `font` has no glyph for, each with
-/// the number of cells that use it. A glyph without a character is the person's own drawing:
-/// no font lacks it.
-fn lacking(cels: &[Grid], original: &Font, font: &Font) -> BTreeMap<GlyphId, usize> {
+/// The glyphs of `original` used in `cels` or named by the settings of the live effects
+/// (`effect_glyphs`) whose character `font` has no glyph for, each with the number of cells that
+/// use it, and one more for each setting (constant or key) that names it. A glyph without a
+/// character is the person's own drawing: no font lacks it.
+fn lacking(
+    cels: &[Grid],
+    effect_glyphs: impl Iterator<Item = GlyphId>,
+    original: &Font,
+    font: &Font,
+) -> BTreeMap<GlyphId, usize> {
     let absent: BTreeSet<GlyphId> = original
         .glyphs()
         .iter()
@@ -49,6 +55,9 @@ fn lacking(cels: &[Grid], original: &Font, font: &Font) -> BTreeMap<GlyphId, usi
         if let Some(ink) = cell.ink.filter(|ink| absent.contains(&ink.glyph)) {
             *counts.entry(ink.glyph).or_insert(0) += 1;
         }
+    }
+    for glyph in effect_glyphs.filter(|glyph| absent.contains(glyph)) {
+        *counts.entry(glyph).or_insert(0) += 1;
     }
     counts
 }
@@ -209,7 +218,12 @@ impl Session {
         } else {
             adapted(&trial.original, font)?
         };
-        trial.lacking = lacking(self.doc.cels(), &trial.original, font);
+        let effect_glyphs = self
+            .doc
+            .layers()
+            .iter()
+            .flat_map(|layer| layer.motion.effects.iter().flat_map(LiveEffect::glyphs));
+        trial.lacking = lacking(self.doc.cels(), effect_glyphs, &trial.original, font);
         if trial.closest {
             for &id in trial.lacking.keys() {
                 let target = shown
@@ -292,8 +306,9 @@ impl Session {
         self.try_font(&shown)
     }
 
-    /// Writes in every cel, in the open step, the glyph of the drawing's font that stands for
-    /// the closest character of `font` in place of each glyph of `ids`.
+    /// Writes in every cel and every setting of a live effect, in the open step, the glyph of the
+    /// drawing's font that stands for the closest character of `font` in place of each glyph of
+    /// `ids`.
     fn replace_with_closest(&mut self, font: &Font, ids: &[GlyphId]) {
         let doc_font = &self.doc.font;
         let targets: BTreeMap<GlyphId, GlyphId> = ids
@@ -336,6 +351,18 @@ impl Session {
                         changes,
                     });
                 }
+            }
+        }
+        for layer in 0..layers {
+            let mut motion = (*self.doc.layers()[layer].motion).clone();
+            for live in &mut motion.effects {
+                live.map_glyphs(|id| targets.get(&id).copied().unwrap_or(id));
+            }
+            if motion != *self.doc.layers()[layer].motion {
+                self.record(Op::Timeline(TimelineEdit::Motion {
+                    layer,
+                    value: Box::new(motion),
+                }));
             }
         }
     }
@@ -1020,5 +1047,69 @@ mod tests {
         assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[false; 4]);
         s.undo();
         assert_eq!(&s.doc().font.get(A).unwrap().bits()[4..8], &[true; 4]);
+    }
+
+    /// A drawing whose font has `#` and `é`, no cell using `é`, and a Replace glyph from `#` to
+    /// `é` keyed at frames 0 and 1, then a font with `#` and `e` but no `é`.
+    fn effect_on_e_acute() -> (Session, Font) {
+        use crate::effects::{Effect, ParamValue};
+        const HASH: GlyphId = GlyphId(1);
+        const E_ACUTE: GlyphId = GlyphId(2);
+        let mut font = Font::new(2, 1).unwrap();
+        font.insert(HASH, Some('#'), vec![true, true]).unwrap();
+        font.insert(E_ACUTE, Some('é'), vec![true, false]).unwrap();
+        let mut s = Session::new(Document::new(3, 1, font).unwrap());
+        s.insert_frame(false).unwrap();
+        s.set_frame(0);
+        s.add_effect(Effect::ReplaceGlyph).unwrap();
+        s.set_effect_param(0, 0, ParamValue::Glyph(Some(HASH)))
+            .unwrap();
+        s.set_effect_param_animated(0, 1, true).unwrap();
+        s.set_effect_param(0, 1, ParamValue::Glyph(Some(E_ACUTE)))
+            .unwrap();
+        s.set_frame(1);
+        s.set_effect_param(0, 1, ParamValue::Glyph(Some(E_ACUTE)))
+            .unwrap();
+        let mut other = Font::new(2, 1).unwrap();
+        other
+            .insert(GlyphId(1), Some('#'), vec![true, true])
+            .unwrap();
+        other
+            .insert(GlyphId(21), Some('e'), vec![true, false])
+            .unwrap();
+        (s, other)
+    }
+
+    #[test]
+    fn a_glyph_only_an_effect_uses_is_reported_lacking() {
+        let (mut s, other) = effect_on_e_acute();
+        s.begin_font_trial();
+        s.try_font(&other).unwrap();
+        let lacking: Vec<_> = s
+            .lacking_glyphs()
+            .unwrap()
+            .iter()
+            .map(|(&id, &n)| (id, n))
+            .collect();
+        // Two keys name it; the constant under them is still the default, no glyph.
+        assert_eq!(lacking, [(GlyphId(2), 2)]);
+    }
+
+    #[test]
+    fn replacing_with_the_closest_reaches_the_effects() {
+        use crate::effects::ParamValue;
+        let (mut s, other) = effect_on_e_acute();
+        let before = s.doc().clone();
+        s.begin_font_trial();
+        s.try_font(&other).unwrap();
+        s.set_replace_lacking(true).unwrap();
+        s.finish_font_trial().unwrap();
+        let e = s.doc().font.by_char('e').unwrap();
+        let live = &s.doc().layers()[0].motion.effects[0];
+        assert_eq!(live.value_at(1, 0), ParamValue::Glyph(Some(e)));
+        assert_eq!(live.value_at(1, 1), ParamValue::Glyph(Some(e)));
+        s.doc().validate().unwrap();
+        s.undo();
+        assert_eq!(*s.doc(), before, "one step");
     }
 }

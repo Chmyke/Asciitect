@@ -205,6 +205,19 @@ impl LiveEffect {
         })
     }
 
+    /// Gives every setting (constant and keys) that names a glyph the glyph `map` makes of it.
+    pub fn map_glyphs(&mut self, map: impl Fn(GlyphId) -> GlyphId) {
+        for track in &mut self.params {
+            let values = std::iter::once(&mut track.value)
+                .chain(track.keys.iter_mut().map(|key| &mut key.value));
+            for value in values {
+                if let ParamValue::Glyph(Some(glyph)) = value {
+                    *glyph = map(*glyph);
+                }
+            }
+        }
+    }
+
     /// The heap the effect holds: its tracks and their keys.
     pub(crate) fn heap_bytes(&self) -> usize {
         std::mem::size_of_val(self.params.as_slice())
