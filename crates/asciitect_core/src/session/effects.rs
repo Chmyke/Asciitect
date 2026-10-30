@@ -1,15 +1,20 @@
 //! ROLE: the edits of a layer's stack of live effects (R5b): adding, removing, moving and turning
-//! off an effect, its settings and their keys. Each is one undo step, or one with the rest of a
-//! run of field changes; a locked layer refuses them all.
+//! off an effect, its settings and their keys, and Apply, which writes the first effect into the
+//! cells. Each is one undo step, or one with the rest of a run of field changes; a locked layer
+//! refuses them all.
 //! INVARIANTS: Every edit is a `TimelineEdit::Motion` of the layer, through `edit_motion_at`, so
 //! that frame edits shift the keys, `LayerProperties` cannot undo it, and an edit that changes
 //! nothing records nothing. A stack never holds more than `MAX_EFFECTS` effects. A setting keeps
-//! its kind and bounds (`LiveEffect::set`).
+//! its kind and bounds (`LiveEffect::set`). Apply leaves the look of every frame as it was, cell
+//! for cell: it takes only the first effect of a stack, turned on, and on a group only when
+//! nothing inside has an effect on, which would come before it.
 
 use super::Session;
-use crate::effects::{Effect, Param, ParamValue};
+use crate::effects::{Effect, Param, ParamValue, Settings, prepare};
 use crate::history::Spot;
-use crate::{Ease, Key, LiveEffect, MAX_EFFECTS, Motion, Property, Refused};
+use crate::{
+    Ease, Grid, Key, LiveEffect, MAX_EFFECTS, Motion, Op, Property, Refused, Run, TimelineEdit,
+};
 
 /// A track of a layer in the timeline: a property of its pose, or a setting of one of its live
 /// effects, by their places in the stack and in the declaration.
@@ -184,6 +189,132 @@ impl Session {
                 track.set_ease(frame, ease);
             }
         })
+    }
+
+    /// Why Apply is refused for effect `index` of the current layer, in this order: the layer is
+    /// locked (for a group, a layer it holds is); the effect is off; it is not the first of the
+    /// stack; for a group, a layer or a group inside has an effect on. `None` also when there is
+    /// no such effect: Apply then does nothing.
+    pub fn apply_effect_refusal(&self, index: usize) -> Option<Refused> {
+        let layer = self.layer;
+        let live = self.doc.layers().get(layer)?.motion.effects.get(index)?;
+        let inside = self.doc.subtree(layer);
+        if inside.clone().any(|l| self.doc.locked_in(l)) {
+            return Some(Refused::ApplyLayerLocked);
+        }
+        if !live.on {
+            return Some(Refused::ApplyEffectOff);
+        }
+        if index != 0 {
+            return Some(Refused::ApplyEffectNotFirst);
+        }
+        let on_inside = inside
+            .filter(|&l| l != layer)
+            .any(|l| self.doc.layers()[l].motion.effects.iter().any(|e| e.on));
+        on_inside.then_some(Refused::ApplyGroupHasEffects)
+    }
+
+    /// Writes effect `index` of the current layer into the cells, then takes it off the stack,
+    /// as one undo step: into the layer's drawings, or for a group into those of every layer it
+    /// holds, each frame with the settings of that frame. A block of frames whose settings change
+    /// is cut where they change; a drawing the effect leaves as it is, is not written. Refused,
+    /// writing nothing, for the reasons of `apply_effect_refusal`.
+    pub fn apply_effect(&mut self, index: usize) -> Result<(), Refused> {
+        if let Some(refusal) = self.apply_effect_refusal(index) {
+            self.refuse(refusal);
+            return Err(refusal);
+        }
+        // What is half done ends first, as before any edit: pasted cells are set down.
+        self.finish_duration_edit();
+        self.finish_block_edit();
+        self.finish_motion_edit();
+        self.finish_glyph_stroke();
+        self.finish_palette_edit();
+        self.end_text();
+        self.commit_floating();
+        if let Some(refusal) = self.apply_effect_refusal(index) {
+            self.refuse(refusal);
+            return Err(refusal);
+        }
+        let (layer, frame) = (self.layer, self.frame);
+        let Some(live) = self.doc.layers()[layer].motion.effects.get(index).cloned() else {
+            return Ok(());
+        };
+        let targets: Vec<usize> = self
+            .doc
+            .subtree(layer)
+            .filter(|&l| self.doc.layers()[l].group.is_none())
+            .collect();
+        let ops: Vec<Op> = targets
+            .into_iter()
+            .flat_map(|target| self.applied_runs(target, &live))
+            .map(Op::Timeline)
+            .collect();
+        let mut motion = (*self.doc.layers()[layer].motion).clone();
+        motion.effects.remove(index);
+        let home = Spot::Effect {
+            layer,
+            frame,
+            effect: index,
+        };
+        self.one_step(|session| {
+            session.history.set_home(home);
+            for op in ops {
+                session.record(op);
+            }
+            session.record(Op::Timeline(TimelineEdit::Motion {
+                layer,
+                value: Box::new(motion),
+            }));
+        });
+        Ok(())
+    }
+
+    /// The edits that write `live` into the blocks of `layer`: for each block it changes, the
+    /// block's frames gathered into runs of the same drawing once written.
+    fn applied_runs(&self, layer: usize, live: &LiveEffect) -> Vec<TimelineEdit> {
+        let (palette, font) = (&self.doc.palette, self.drawing_font());
+        let written = |grid: &Grid, settings: &Settings| -> Grid {
+            let mut prepared = prepare(live.effect, settings, palette, font);
+            if prepared.is_identity() {
+                return grid.clone();
+            }
+            let cells = grid.cells().iter().map(|&cell| prepared.apply(cell));
+            Grid::from_cells(grid.cols(), grid.rows(), cells.collect())
+        };
+        let mut edits = Vec::new();
+        let mut frame = 0;
+        while let (Some(block), Some(grid)) =
+            (self.doc.block(layer, frame), self.doc.cel(layer, frame))
+        {
+            frame = block.end() + 1;
+            let mut runs: Vec<Run> = Vec::new();
+            let mut last: Option<Settings> = None;
+            for f in block.start..=block.end() {
+                let settings = live.settings_at(f);
+                match runs.last_mut() {
+                    Some(run) if last.as_ref() == Some(&settings) => run.len += 1,
+                    _ => {
+                        let made = written(grid, &settings);
+                        match runs.last_mut() {
+                            // Other settings, the same drawing once written: one block still.
+                            Some(run) if run.grid == made => run.len += 1,
+                            _ => runs.push(Run { len: 1, grid: made }),
+                        }
+                        last = Some(settings);
+                    }
+                }
+            }
+            if runs.len() == 1 && runs[0].grid == *grid {
+                continue;
+            }
+            edits.push(TimelineEdit::Runs {
+                layer,
+                start: block.start,
+                runs,
+            });
+        }
+        edits
     }
 
     /// The layer and the effect an undo or redo of a stack edit just went back to, for the
