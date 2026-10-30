@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.11",
+    "date": "2026-10-30",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Filters arrive: shift the hues, tune the levels, or swap one color or one character for another everywhere at once, all previewed live on the drawing before you commit.",
+        "fr": "Les filtres débarquent : décaler les teintes, régler les niveaux, ou remplacer une couleur ou un caractère partout d'un coup, le tout visible en direct sur le dessin avant de valider."
+      },
+      {
+        "tag": "new",
+        "en": "Filters stick to your palette like a loyal pet: they pick its nearest color and never invent one it does not have.",
+        "fr": "Les filtres restent fidèles à votre palette : ils prennent sa couleur la plus proche et n'en inventent jamais une qu'elle n'a pas."
+      }
+    ]
+  },
+  {
     "version": "0.1.10",
     "date": "2026-10-30",
     "items": [

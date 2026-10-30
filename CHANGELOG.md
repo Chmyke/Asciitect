@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11 · 2026-10-30
+
+- **New** · Filters arrive: shift the hues, tune the levels, or swap one color or one character for another everywhere at once, all previewed live on the drawing before you commit.
+- **New** · Filters stick to your palette like a loyal pet: they pick its nearest color and never invent one it does not have.
+
 ## 0.1.10 · 2026-10-30
 
 - **New** · The Text tool learns to shout: Big letters (J) writes your words in eighteen free FIGlet fonts, shown right on the drawing as you type.

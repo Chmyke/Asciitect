@@ -133,6 +133,17 @@ const IMPORT_IMAGE = 'Import image button of the reference panel';
 const CONVERT_REFERENCE = 'Convert reference… button of the reference panel';
 const CONTRAST = 'Contrast slider of the workshop, at 85 %';
 const APPLY = 'Apply button of the workshop';
+// The Filters button at the end of the tab row of the right column, the entry Replace glyph of its
+// list, and in the panel of that filter (over the right column) its From and To buttons, the `#` of
+// the glyphs that open under From and the `@` of those under To (the default font, from the space
+// on), and Apply at the bottom.
+const FILTERS_BUTTON = 'Filters button of the tab row';
+const REPLACE_GLYPH = 'Replace glyph entry of the list of the filters';
+const FILTER_FROM = 'From button of the panel of Replace glyph';
+const FROM_HASH = 'the # among the glyphs under From';
+const FILTER_TO = 'To button of the panel of Replace glyph';
+const TO_AT = 'the @ among the glyphs under To';
+const FILTER_APPLY = 'Apply button of the panel of a filter';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [FONT_ROW]: { x: 1100, y: 136 },
@@ -146,6 +157,13 @@ const CLICKS = {
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
   [CONTRAST]: { x: 360, y: 505 },
   [APPLY]: { x: 919, y: 774 },
+  [FILTERS_BUTTON]: { x: 1255, y: 85 },
+  [REPLACE_GLYPH]: { x: 1205, y: 254 },
+  [FILTER_FROM]: { x: 1030, y: 149 },
+  [FROM_HASH]: { x: 1105, y: 181 },
+  [FILTER_TO]: { x: 1030, y: 216 },
+  [TO_AT]: { x: 1027, y: 351 },
+  [FILTER_APPLY]: { x: 1162, y: 741 },
 };
 
 /**
@@ -1413,6 +1431,62 @@ export async function fileScenarios(kit) {
       const drawn = rows.map((l) => l.slice(indent));
       const shown = drawn.map((l) => `|${l}|`).join('\n');
       check('the cells hold the Standard render of "Hi", and nothing else', drawn.join('\n') === HI.join('\n'), shown);
+    }
+    silent(b);
+  });
+
+  // The filter Replace glyph: the Filters button at the end of the tab row of the right column, its
+  // list, then the panel over that column, whose From and To buttons open the glyphs of the font under
+  // them. All reached by position (see CLICKS) in the window of VIEWPORT. Four `#` are pasted, the
+  // filter turns them into `@`, and the bench reads the cells through the saved file and
+  // asciitect-cli export-text: no `#` left, as many `@` as there were `#`.
+  await fileScenario('the filter Replace glyph turns every # of the drawing into @', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    const at = async ({ x, y }) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await sleep(200);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await sleep(400);
+    };
+    await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
+    await sleep(300);
+    await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '#.#\\r\\n##');
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true; })()`);
+    await sleep(500);
+    await enter(b); // lays the paste
+    check('the four # laid put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    const before = await still(b);
+    await at(CLICKS[FILTERS_BUTTON]);
+    await at(CLICKS[REPLACE_GLYPH]);
+    await park(b);
+    const opened = await still(b);
+    check('Filters, then Replace glyph, opens the panel of the filter (the picture changes)', apart(opened, before), `clicked at ${JSON.stringify(CLICKS[FILTERS_BUTTON])} then ${JSON.stringify(CLICKS[REPLACE_GLYPH])}: has the layout moved? read CLICKS again`);
+    await at(CLICKS[FILTER_FROM]);
+    await at(CLICKS[FROM_HASH]);
+    await at(CLICKS[FILTER_TO]);
+    await at(CLICKS[TO_AT]);
+    await park(b);
+    const previewed = await still(b);
+    check('the # and @ chosen show on the drawing before Apply (the picture changes)', apart(previewed, opened));
+    await at(CLICKS[FILTER_APPLY]);
+    await park(b);
+    await ctrl(b, 's');
+    await typeText(b, 'filtered');
+    await enter(b);
+    const file = await page.download('filtered.asciitect');
+    check('Ctrl+S downloads filtered.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('filtered.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      const text = readFileSync(out, 'utf8');
+      const count = (ch) => text.split(ch).length - 1;
+      const lines = text.replace(/\r/g, '').split('\n').map((l) => l.trim()).filter((l) => l);
+      const drawn = lines.join('\n');
+      check('no # is left', count('#') === 0, drawn);
+      check('as many @ as there were #, in their places', count('@') === 4 && drawn === '@.@\n@@', drawn);
     }
     silent(b);
   });
