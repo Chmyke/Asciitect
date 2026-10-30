@@ -727,7 +727,11 @@ mod tests {
             colors: vec![Rgb::new(1, 2, 3)],
         };
         let plain = apply(&mut doc, &grow).unwrap();
-        assert_eq!(plain.dirty, Dirty::None, "without effects, nothing to redraw");
+        assert_eq!(
+            plain.dirty,
+            Dirty::None,
+            "without effects, nothing to redraw"
+        );
         apply(&mut doc, &plain.inverse).unwrap();
         doc.layer_mut(0)
             .unwrap()
