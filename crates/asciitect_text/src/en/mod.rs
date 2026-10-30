@@ -4,6 +4,7 @@
 mod bars;
 mod common;
 mod dialogs;
+mod effects;
 mod errors;
 mod file;
 mod fonts;
@@ -16,6 +17,7 @@ mod workshop;
 pub(crate) use bars::bars;
 pub(crate) use common::common;
 pub(crate) use dialogs::dialogs;
+pub(crate) use effects::effects;
 pub(crate) use errors::errors;
 pub(crate) use file::file;
 pub(crate) use fonts::fonts;

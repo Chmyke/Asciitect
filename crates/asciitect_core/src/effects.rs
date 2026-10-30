@@ -1,0 +1,673 @@
+//! ROLE: The registry of the effects: what each declares (a stable identifier, its name, its
+//! settings with their bounds and defaults) and what it does to a cell. The interface builds its
+//! fields from the declarations alone; the filters write the result into the drawing, and the
+//! live effects of R5b will apply the same functions when rendering.
+//! INVARIANTS: An effect is a pure function of a cell, its settings and its context. It never
+//! makes a colour: every colour it writes is an entry of the palette (the nearest in OKLab to the
+//! one it computed), and a colour equally near to the one the cell had keeps it. An empty cell
+//! stays empty and an absent channel (no glyph, no background) stays absent. Settings that do not
+//! fit their declaration change nothing. Identifiers are stable: R5b writes them into files.
+
+use asciitect_text::{EffectText, Lang, Phrase, ToolText, WorkshopText};
+
+use crate::nearest::{Nearest, from_oklch, oklch};
+use crate::oklab::{distance, pow};
+use crate::{Cell, ColorId, Font, GlyphId, Palette, Rgb};
+
+/// The name of an effect or of a setting: a key of whichever domain already holds the phrase.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Label {
+    Effect(EffectText),
+    Tool(ToolText),
+    Workshop(WorkshopText),
+}
+
+impl Phrase for Label {
+    fn in_lang(&self, lang: Lang) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Effect(text) => text.in_lang(lang),
+            Self::Tool(text) => text.in_lang(lang),
+            Self::Workshop(text) => text.in_lang(lang),
+        }
+    }
+}
+
+asciitect_text::phrase_display!(Label);
+
+/// How a number setting reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    /// A plain count.
+    Plain,
+    /// Degrees of a turn.
+    Degrees,
+    /// Hundredths, shown as a percentage.
+    Percent,
+    /// Hundredths, shown as a decimal number (100 is 1.00).
+    Hundredths,
+}
+
+/// One setting of an effect, as the interface shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Param {
+    /// A whole number from `min` to `max`, by `step`.
+    Number {
+        key: Label,
+        min: i32,
+        max: i32,
+        step: i32,
+        default: i32,
+        unit: Unit,
+    },
+    /// A colour of the palette; the first one until chosen.
+    Color { key: Label },
+    /// A glyph of the drawing's font; none until chosen, and an effect with a glyph unchosen
+    /// leaves the cells alone.
+    Glyph { key: Label },
+    /// One of `options`, by its place.
+    Choice {
+        key: Label,
+        options: &'static [Label],
+        default: u8,
+    },
+    /// On or off.
+    Toggle { key: Label, default: bool },
+}
+
+impl Param {
+    /// The name of the setting.
+    pub fn key(&self) -> &Label {
+        match self {
+            Self::Number { key, .. }
+            | Self::Color { key }
+            | Self::Glyph { key }
+            | Self::Choice { key, .. }
+            | Self::Toggle { key, .. } => key,
+        }
+    }
+
+    /// The value of the setting until the person changes it.
+    pub fn default_value(&self) -> ParamValue {
+        match *self {
+            Self::Number { default, .. } => ParamValue::Number(default),
+            Self::Color { .. } => ParamValue::Color(ColorId(0)),
+            Self::Glyph { .. } => ParamValue::Glyph(None),
+            Self::Choice { default, .. } => ParamValue::Choice(default),
+            Self::Toggle { default, .. } => ParamValue::Toggle(default),
+        }
+    }
+
+    /// Whether `value` is of this setting's kind and within its bounds. A colour or a glyph is
+    /// checked against the drawing by the effect, not here.
+    pub fn fits(&self, value: &ParamValue) -> bool {
+        match (self, value) {
+            (Self::Number { min, max, .. }, ParamValue::Number(n)) => (*min..=*max).contains(n),
+            (Self::Choice { options, .. }, ParamValue::Choice(at)) => {
+                usize::from(*at) < options.len()
+            }
+            (Self::Color { .. }, ParamValue::Color(_))
+            | (Self::Glyph { .. }, ParamValue::Glyph(_))
+            | (Self::Toggle { .. }, ParamValue::Toggle(_)) => true,
+            _ => false,
+        }
+    }
+
+    /// `value` brought within this setting: a number held to its bounds, anything else that does
+    /// not fit replaced by the default.
+    pub fn fit(&self, value: &ParamValue) -> ParamValue {
+        match (self, value) {
+            (Self::Number { min, max, .. }, ParamValue::Number(n)) => {
+                ParamValue::Number((*n).clamp(*min, *max))
+            }
+            _ if self.fits(value) => *value,
+            _ => self.default_value(),
+        }
+    }
+}
+
+/// The value of one setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParamValue {
+    Number(i32),
+    Color(ColorId),
+    Glyph(Option<GlyphId>),
+    Choice(u8),
+    Toggle(bool),
+}
+
+/// The values of the settings of an effect, in the order it declares them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    effect: Effect,
+    values: Vec<ParamValue>,
+}
+
+impl Settings {
+    /// The effect these are the settings of.
+    pub fn effect(&self) -> Effect {
+        self.effect
+    }
+
+    /// The values, in the order of the declaration.
+    pub fn values(&self) -> &[ParamValue] {
+        &self.values
+    }
+
+    /// The value of setting `index`.
+    pub fn get(&self, index: usize) -> Option<ParamValue> {
+        self.values.get(index).copied()
+    }
+
+    /// Gives setting `index` the value `value` when the effect declares that setting and the
+    /// value fits it (`Param::fits`); returns whether it did, changing nothing otherwise.
+    pub fn set(&mut self, index: usize, value: ParamValue) -> bool {
+        let fits = self
+            .effect
+            .decl()
+            .params
+            .get(index)
+            .is_some_and(|param| param.fits(&value));
+        match self.values.get_mut(index) {
+            Some(slot) if fits => {
+                *slot = value;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// One effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Effect {
+    /// Turns the hue, and changes the saturation and the lightness, in OKLCh.
+    Hue,
+    /// Moves the black, the white and the middle of each channel.
+    Levels,
+    /// Replaces one colour of the palette with another.
+    ReplaceColor,
+    /// Replaces one glyph with another.
+    ReplaceGlyph,
+}
+
+impl Effect {
+    /// Every effect, in the order of the registry.
+    pub const ALL: [Effect; 4] = [
+        Effect::Hue,
+        Effect::Levels,
+        Effect::ReplaceColor,
+        Effect::ReplaceGlyph,
+    ];
+
+    /// The declaration of the effect.
+    pub fn decl(self) -> &'static EffectDecl {
+        &REGISTRY[self as usize]
+    }
+
+    /// The effect of the stable identifier `id`.
+    pub fn from_id(id: &str) -> Option<Effect> {
+        REGISTRY
+            .iter()
+            .find(|decl| decl.id == id)
+            .map(|decl| decl.effect)
+    }
+}
+
+/// What an effect declares: everything the interface and the files need to know of it.
+#[derive(Debug, PartialEq)]
+pub struct EffectDecl {
+    /// The stable identifier, the one files will hold.
+    pub id: &'static str,
+    pub effect: Effect,
+    pub name: Label,
+    pub params: &'static [Param],
+}
+
+impl EffectDecl {
+    /// The settings at their defaults.
+    pub fn defaults(&self) -> Settings {
+        Settings {
+            effect: self.effect,
+            values: self.params.iter().map(Param::default_value).collect(),
+        }
+    }
+
+    /// Whether `settings` are this effect's, with one value per declared setting, each fitting
+    /// it.
+    pub fn validate(&self, settings: &Settings) -> bool {
+        settings.effect == self.effect
+            && settings.values.len() == self.params.len()
+            && self
+                .params
+                .iter()
+                .zip(&settings.values)
+                .all(|(param, value)| param.fits(value))
+    }
+
+    /// The settings made of `values` (from the preferences, say): each brought within its
+    /// setting by `Param::fit`, a missing one at its default, the extra ones dropped.
+    pub fn fitted(&self, values: &[ParamValue]) -> Settings {
+        Settings {
+            effect: self.effect,
+            values: self
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| match values.get(index) {
+                    Some(value) => param.fit(value),
+                    None => param.default_value(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The first glyph chosen in `settings` that `font` does not hold: the effect cannot be
+    /// written while there is one.
+    pub fn missing_glyph(&self, settings: &Settings, font: &Font) -> Option<GlyphId> {
+        settings.values.iter().find_map(|value| match value {
+            ParamValue::Glyph(Some(id)) if !font.contains(*id) => Some(*id),
+            _ => None,
+        })
+    }
+}
+
+/// Where a colour effect writes, by the place of the option.
+const WRITES: &[Label] = &[
+    Label::Tool(ToolText::Color),
+    Label::Effect(EffectText::Background),
+    Label::Effect(EffectText::Both),
+];
+
+/// The option of `WRITES` that writes both channels: every colour effect starts on it.
+const BOTH: u8 = 2;
+
+static HUE: [Param; 4] = [
+    Param::Number {
+        key: Label::Tool(ToolText::Hue),
+        min: -180,
+        max: 180,
+        step: 1,
+        default: 0,
+        unit: Unit::Degrees,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Saturation),
+        min: -100,
+        max: 100,
+        step: 1,
+        default: 0,
+        unit: Unit::Percent,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::Lightness),
+        min: -100,
+        max: 100,
+        step: 1,
+        default: 0,
+        unit: Unit::Percent,
+    },
+    Param::Choice {
+        key: Label::Tool(ToolText::Writes),
+        options: WRITES,
+        default: BOTH,
+    },
+];
+
+static LEVELS: [Param; 4] = [
+    Param::Number {
+        key: Label::Effect(EffectText::Black),
+        min: 0,
+        max: 255,
+        step: 1,
+        default: 0,
+        unit: Unit::Plain,
+    },
+    Param::Number {
+        key: Label::Effect(EffectText::White),
+        min: 0,
+        max: 255,
+        step: 1,
+        default: 255,
+        unit: Unit::Plain,
+    },
+    Param::Number {
+        key: Label::Workshop(WorkshopText::Gamma),
+        min: 10,
+        max: 990,
+        step: 1,
+        default: 100,
+        unit: Unit::Hundredths,
+    },
+    Param::Choice {
+        key: Label::Tool(ToolText::Writes),
+        options: WRITES,
+        default: BOTH,
+    },
+];
+
+static REPLACE_COLOR: [Param; 3] = [
+    Param::Color {
+        key: Label::Effect(EffectText::From),
+    },
+    Param::Color {
+        key: Label::Effect(EffectText::To),
+    },
+    Param::Choice {
+        key: Label::Tool(ToolText::Writes),
+        options: WRITES,
+        default: BOTH,
+    },
+];
+
+static REPLACE_GLYPH: [Param; 2] = [
+    Param::Glyph {
+        key: Label::Effect(EffectText::From),
+    },
+    Param::Glyph {
+        key: Label::Effect(EffectText::To),
+    },
+];
+
+/// The effects, in the order of `Effect::ALL`.
+static REGISTRY: [EffectDecl; 4] = [
+    EffectDecl {
+        id: "hue",
+        effect: Effect::Hue,
+        name: Label::Effect(EffectText::HueSaturation),
+        params: &HUE,
+    },
+    EffectDecl {
+        id: "levels",
+        effect: Effect::Levels,
+        name: Label::Effect(EffectText::Levels),
+        params: &LEVELS,
+    },
+    EffectDecl {
+        id: "replace-color",
+        effect: Effect::ReplaceColor,
+        name: Label::Effect(EffectText::ReplaceColor),
+        params: &REPLACE_COLOR,
+    },
+    EffectDecl {
+        id: "replace-glyph",
+        effect: Effect::ReplaceGlyph,
+        name: Label::Effect(EffectText::ReplaceGlyph),
+        params: &REPLACE_GLYPH,
+    },
+];
+
+/// Every effect, in the order of `Effect::ALL`.
+pub fn registry() -> &'static [EffectDecl] {
+    &REGISTRY
+}
+
+/// What an effect reads besides the cell: the drawing's palette and font, where the cell is and
+/// in which frame. The filters of R5a read only the palette and the font.
+#[derive(Clone, Copy, Debug)]
+pub struct EffectContext<'a> {
+    pub palette: &'a Palette,
+    pub font: &'a Font,
+    pub x: i32,
+    pub y: i32,
+    pub frame: usize,
+}
+
+/// What `effect` does to `cell` with `settings` in `ctx`. For many cells, `prepare` once and
+/// `Prepared::apply` each.
+pub fn apply_cell(effect: Effect, settings: &Settings, cell: Cell, ctx: &EffectContext) -> Cell {
+    prepare(effect, settings, ctx.palette, ctx.font).apply(cell)
+}
+
+/// `effect` with `settings`, ready to be applied to the cells of a drawing with this palette and
+/// font. Settings that do not fit the declaration give an effect that changes nothing.
+pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Font) -> Prepared {
+    let mut prepared = Prepared {
+        colours: Colours::Same,
+        fg: false,
+        bg: false,
+        glyph: None,
+    };
+    if !effect.decl().validate(settings) {
+        return prepared;
+    }
+    let number = |index| match settings.get(index) {
+        Some(ParamValue::Number(n)) => n,
+        _ => 0,
+    };
+    let writes = |index| match settings.get(index) {
+        Some(ParamValue::Choice(at)) => (at != 1, at != 0),
+        _ => (false, false),
+    };
+    let colour = |index| match settings.get(index) {
+        Some(ParamValue::Color(id)) => id,
+        _ => ColorId(0),
+    };
+    let glyph = |index| match settings.get(index) {
+        Some(ParamValue::Glyph(id)) => id,
+        _ => None,
+    };
+    let computed = |transform| Colours::Computed {
+        transform,
+        nearest: Nearest::new(palette),
+        rgb: palette.colors().to_vec(),
+        memo: vec![None; palette.len()],
+    };
+    match effect {
+        Effect::Hue => {
+            let transform = Transform::Hue {
+                turn: number(0),
+                saturation: number(1),
+                lightness: number(2),
+            };
+            if transform
+                != (Transform::Hue {
+                    turn: 0,
+                    saturation: 0,
+                    lightness: 0,
+                })
+            {
+                prepared.colours = computed(transform);
+            }
+            (prepared.fg, prepared.bg) = writes(3);
+        }
+        Effect::Levels => {
+            let transform = Transform::Levels {
+                black: number(0),
+                white: number(1),
+                gamma: number(2),
+            };
+            if transform
+                != (Transform::Levels {
+                    black: 0,
+                    white: 255,
+                    gamma: 100,
+                })
+            {
+                prepared.colours = computed(transform);
+            }
+            (prepared.fg, prepared.bg) = writes(3);
+        }
+        Effect::ReplaceColor => {
+            let (from, to) = (colour(0), colour(1));
+            if from != to && palette.contains(to) {
+                prepared.colours = Colours::Replace { from, to };
+            }
+            (prepared.fg, prepared.bg) = writes(2);
+        }
+        Effect::ReplaceGlyph => {
+            if let (Some(from), Some(to)) = (glyph(0), glyph(1))
+                && font.contains(to)
+            {
+                prepared.glyph = Some((from, to));
+            }
+        }
+    }
+    prepared
+}
+
+/// What a colour effect computes of one colour, before the palette's nearest is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Transform {
+    Hue {
+        turn: i32,
+        saturation: i32,
+        lightness: i32,
+    },
+    Levels {
+        black: i32,
+        white: i32,
+        gamma: i32,
+    },
+}
+
+impl Transform {
+    /// The colour this makes of `rgb`, which need not be in the palette.
+    fn of(self, rgb: Rgb) -> Rgb {
+        match self {
+            Self::Hue {
+                turn,
+                saturation,
+                lightness,
+            } => {
+                let [l, c, h] = oklch(rgb);
+                let shift = lightness as f32 / 100.0;
+                // Towards white for a positive lightness, towards black for a negative one.
+                let l = if shift > 0.0 {
+                    l + shift * (1.0 - l)
+                } else {
+                    l + shift * l
+                };
+                let c = c * (1.0 + saturation as f32 / 100.0);
+                from_oklch([l, c, h + turn as f32])
+            }
+            Self::Levels {
+                black,
+                white,
+                gamma,
+            } => {
+                let level = |v: u8| -> u8 {
+                    let v = i32::from(v);
+                    if white <= black {
+                        // No range between them: a threshold at the black.
+                        return if v >= black { 255 } else { 0 };
+                    }
+                    let t = ((v - black) as f32 / (white - black) as f32).clamp(0.0, 1.0);
+                    let out = pow(t, 100.0 / gamma as f32) * 255.0;
+                    // `out` is within 0..=255: rounded half up, as a byte.
+                    (out + 0.5).floor().clamp(0.0, 255.0) as u8
+                };
+                Rgb::new(level(rgb.r), level(rgb.g), level(rgb.b))
+            }
+        }
+    }
+}
+
+/// What a prepared effect does to the colours of the palette.
+#[derive(Debug, Clone)]
+enum Colours {
+    /// Nothing.
+    Same,
+    /// `from` becomes `to`, which the palette holds.
+    Replace { from: ColorId, to: ColorId },
+    /// Each colour becomes the entry nearest to what `transform` makes of it, worked out the
+    /// first time a cell asks for it.
+    Computed {
+        transform: Transform,
+        nearest: Nearest,
+        rgb: Vec<Rgb>,
+        memo: Vec<Option<ColorId>>,
+    },
+}
+
+/// An effect with its settings, ready for the cells of one drawing: see `prepare`.
+///
+/// WHY: the colour a filter makes of an entry depends on the entry alone, so it is worked out
+/// once per entry the cells use, not once per cell: a scope of fifty million cells stays usable.
+#[derive(Debug, Clone)]
+pub struct Prepared {
+    colours: Colours,
+    /// Whether the colours of the glyphs change.
+    fg: bool,
+    /// Whether the backgrounds change.
+    bg: bool,
+    /// The glyph replaced and the one replacing it, which the font holds.
+    glyph: Option<(GlyphId, GlyphId)>,
+}
+
+impl Prepared {
+    /// Whether no cell can change.
+    pub fn is_identity(&self) -> bool {
+        self.glyph.is_none() && (matches!(self.colours, Colours::Same) || !(self.fg || self.bg))
+    }
+
+    /// What the effect makes of `cell`.
+    pub fn apply(&mut self, cell: Cell) -> Cell {
+        let mut out = cell;
+        if let Some(ink) = &mut out.ink {
+            if let Some((from, to)) = self.glyph
+                && ink.glyph == from
+            {
+                ink.glyph = to;
+            }
+            if self.fg {
+                ink.fg = self.colour(ink.fg);
+            }
+        }
+        if self.bg
+            && let Some(bg) = &mut out.bg
+        {
+            *bg = self.colour(*bg);
+        }
+        out
+    }
+
+    /// The colour the effect makes of entry `id`; an id the palette lacks is left alone.
+    fn colour(&mut self, id: ColorId) -> ColorId {
+        match &mut self.colours {
+            Colours::Same => id,
+            Colours::Replace { from, to } => {
+                if id == *from {
+                    *to
+                } else {
+                    id
+                }
+            }
+            Colours::Computed {
+                transform,
+                nearest,
+                rgb,
+                memo,
+            } => {
+                let at = id.0 as usize;
+                let Some(&source) = rgb.get(at) else {
+                    return id;
+                };
+                if let Some(known) = memo[at] {
+                    return known;
+                }
+                let made = transform.of(source);
+                let found = if made == source {
+                    id
+                } else {
+                    nearest_keeping(nearest, id, made)
+                };
+                memo[at] = Some(found);
+                found
+            }
+        }
+    }
+}
+
+/// The entry of `nearest` nearest to `made`, or `own` when it is as near: a filter that moves a
+/// colour less than to another entry leaves the cell as it was, even when the palette holds the
+/// same colour twice.
+fn nearest_keeping(nearest: &Nearest, own: ColorId, made: Rgb) -> ColorId {
+    let lab = crate::nearest::oklab(made);
+    let Some(found) = nearest.find_lab(lab) else {
+        return own;
+    };
+    match (nearest.lab(own), nearest.lab(found)) {
+        (Some(mine), Some(theirs)) if distance(lab, mine) <= distance(lab, theirs) => own,
+        _ => found,
+    }
+}

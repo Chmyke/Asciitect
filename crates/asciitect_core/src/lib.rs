@@ -11,6 +11,7 @@ mod color;
 pub mod density;
 mod dirty;
 mod document;
+pub mod effects;
 mod font;
 mod glyph_category;
 pub mod gradient;

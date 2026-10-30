@@ -4,6 +4,7 @@
 mod bars;
 mod common;
 mod dialogs;
+mod effects;
 mod errors;
 mod file;
 mod fonts;
@@ -16,6 +17,7 @@ mod workshop;
 pub use bars::BarText;
 pub use common::CommonText;
 pub use dialogs::DialogText;
+pub use effects::EffectText;
 pub use errors::{ErrorText, FormatKind, GifDefect, MirrorAxis};
 pub use file::FileText;
 pub use fonts::FontsText;

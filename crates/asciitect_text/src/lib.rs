@@ -11,9 +11,9 @@ mod en;
 mod keys;
 
 pub use keys::{
-    BarText, CommonText, DialogText, ErrorText, FileText, FontsText, FormatKind, GifDefect,
-    KeyCurve, LayerProperty, LayerText, MirrorAxis, ShortcutText, TimelineText, ToolText,
-    WorkshopText,
+    BarText, CommonText, DialogText, EffectText, ErrorText, FileText, FontsText, FormatKind,
+    GifDefect, KeyCurve, LayerProperty, LayerText, MirrorAxis, ShortcutText, TimelineText,
+    ToolText, WorkshopText,
 };
 
 #[cfg(test)]
