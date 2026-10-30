@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12 · 2026-10-30
+
+- **New** · Effects come alive: stack hues, levels or a color or character swap on a layer or a whole group, change your mind whenever you like, and nothing is set in stone until you press Apply.
+- **New** · Every setting of an effect can be animated with keys on the timeline, so a hue can spin through the whole rainbow while your drawing plays.
+
 ## 0.1.11 · 2026-10-30
 
 - **New** · Filters arrive: shift the hues, tune the levels, or swap one color or one character for another everywhere at once, all previewed live on the drawing before you commit.

@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.12",
+    "date": "2026-10-30",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Effects come alive: stack hues, levels or a color or character swap on a layer or a whole group, change your mind whenever you like, and nothing is set in stone until you press Apply.",
+        "fr": "Les effets prennent vie : empilez teintes, niveaux ou échange de couleur ou de caractère sur un calque ou un groupe entier, changez d'avis quand vous voulez, rien n'est gravé dans le marbre avant Apply."
+      },
+      {
+        "tag": "new",
+        "en": "Every setting of an effect can be animated with keys on the timeline, so a hue can spin through the whole rainbow while your drawing plays.",
+        "fr": "Chaque réglage d'un effet s'anime avec des clés dans la timeline : une teinte peut faire tout le tour de l'arc-en-ciel pendant que votre dessin joue."
+      }
+    ]
+  },
+  {
     "version": "0.1.11",
     "date": "2026-10-30",
     "items": [

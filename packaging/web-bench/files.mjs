@@ -58,6 +58,9 @@ export const SQUARE = join(REPO, 'packaging', 'web-bench', 'square.asciitect');
 // The test bench_fixtures.rs in asciitect_io checks that it is exactly what the program writes.
 export const GOLDEN_MOTION_GIF = join(REPO, 'crates', 'asciitect_io', 'tests', 'golden', 'motion.gif');
 export const MOTION = join(REPO, 'packaging', 'web-bench', 'motion.asciitect');
+// Hue keyed from -180 to 180 on a layer and Replace glyph on a group, over four frames (format 7).
+// The test bench_fixtures.rs in asciitect_io checks that it is exactly what the program writes.
+export const EFFECTS = join(REPO, 'packaging', 'web-bench', 'effects.asciitect');
 // A picture of 64 x 32 pixels in two colours (an 8 x 8 checker): small enough to be imported without
 // being reduced, and as plain as a picture gets, so that what it does to the page can only be it.
 export const REFERENCE = join(REPO, 'packaging', 'web-bench', 'reference.png');
@@ -144,6 +147,25 @@ const FROM_HASH = 'the # among the glyphs under From';
 const FILTER_TO = 'To button of the panel of Replace glyph';
 const TO_AT = 'the @ among the glyphs under To';
 const FILTER_APPLY = 'Apply button of the panel of a filter';
+// The Animation tab of the right column; in the transport of the timeline, Duplicate frame, First
+// frame and Last frame; at the foot of the column, the Effects tab of the section, its Add effect
+// button and the entry Hue / Saturation of the list it opens; on the row of that effect, the triangle
+// that shows or hides its settings and its menu, with the entry Apply of that menu; and, settings
+// shown, the diamond of Hue and both ends of its slider (a click on an end gives that end's value).
+const COLOR_12 = 'swatch Color 12 of the palette of a new drawing (ea4f36, a red the hue turns)';
+const ANIMATION_TAB = 'Animation tab of the right column';
+const DUPLICATE_FRAME = 'Duplicate frame button of the timeline';
+const FIRST_FRAME = 'First frame button of the timeline';
+const LAST_FRAME = 'Last frame button of the timeline';
+const EFFECTS_TAB = 'Effects tab of the section at the foot of the column';
+const ADD_EFFECT = 'Add effect button of the Effects tab';
+const HUE_ENTRY = 'Hue / Saturation entry of the list of Add effect';
+const HUE_SETTINGS = 'triangle of the row of Hue / Saturation that shows its settings';
+const HUE_MENU = 'menu button of the row of Hue / Saturation';
+const HUE_MENU_APPLY = 'Apply entry of the menu of the row of Hue / Saturation';
+const HUE_DIAMOND = 'diamond of the setting Hue';
+const HUE_LEAST = 'left end of the slider of Hue (-180)';
+const HUE_MOST = 'right end of the slider of Hue (180)';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [FONT_ROW]: { x: 1100, y: 136 },
@@ -164,6 +186,20 @@ const CLICKS = {
   [FILTER_TO]: { x: 1030, y: 216 },
   [TO_AT]: { x: 1027, y: 351 },
   [FILTER_APPLY]: { x: 1162, y: 741 },
+  [COLOR_12]: { x: 145, y: 118 },
+  [ANIMATION_TAB]: { x: 1166, y: 85 },
+  [DUPLICATE_FRAME]: { x: 643, y: 585 },
+  [FIRST_FRAME]: { x: 70, y: 585 },
+  [LAST_FRAME]: { x: 225, y: 585 },
+  [EFFECTS_TAB]: { x: 1124, y: 553 },
+  [ADD_EFFECT]: { x: 1050, y: 453 },
+  [HUE_ENTRY]: { x: 1084, y: 486 },
+  [HUE_SETTINGS]: { x: 1052, y: 473 },
+  [HUE_MENU]: { x: 1253, y: 473 },
+  [HUE_MENU_APPLY]: { x: 1220, y: 583 },
+  [HUE_DIAMOND]: { x: 1104, y: 493 },
+  [HUE_LEAST]: { x: 1126, y: 493 },
+  [HUE_MOST]: { x: 1182, y: 493 },
 };
 
 /**
@@ -914,6 +950,34 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
+  await fileScenario('a drawing with live effects is saved again byte for byte, its GIF export is that of asciitect-cli', {}, async (page) => {
+    const { b } = page;
+    const { title } = await opened(page, EFFECTS, 'effects');
+    check('effects is shown under its name, without a star', title === 'effects - Asciitect', title);
+    await ctrl(b, 's');
+    await enter(b);
+    identical('effects saved again is the same file, byte for byte', await page.download('effects.asciitect'), EFFECTS);
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const png = await still(b);
+    const focus = focusIn(page, WINDOWS.export);
+    await focus.press('GIF tab');
+    // The GIF is prepared in steps while the page keeps drawing; its preview then loops.
+    const prepared = await still(b, 1000, 60000);
+    check('the GIF tab shows its own window (the picture changes)', apart(prepared, png));
+    await focus.press('Export', { animated: true });
+    const gif = await page.download('effects.gif');
+    check('Export downloads effects.gif', !!gif, JSON.stringify(page.downloads));
+    if (gif) {
+      const ref = page.path('reference.gif');
+      ran('asciitect-cli export-gif ran', run('export-gif', EFFECTS, ref, '--scale', '4', '--loop', 'on'));
+      identical('the GIF, Hue and Replace glyph included, is identical to asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    silent(b);
+  });
+
   await fileScenario('a font is imported from a TTF, applied and exported as the CLI converts it', {}, async (page) => {
     const { b } = page;
     await fixedWindow(b);
@@ -1487,6 +1551,107 @@ export async function fileScenarios(kit) {
       const drawn = lines.join('\n');
       check('no # is left', count('#') === 0, drawn);
       check('as many @ as there were #, in their places', count('@') === 4 && drawn === '@.@\n@@', drawn);
+    }
+    silent(b);
+  });
+
+  // A live effect laid and animated by hand: four red `#` pasted, the frame duplicated twice, then on
+  // the Animation tab, Effects, Add effect, Hue / Saturation, its settings shown, Hue animated and set
+  // to 180 on the last frame and to -180 on the first. All reached by position (see CLICKS) in the
+  // window of VIEWPORT. The saved file keeps the effect and its two keys; asciitect-cli renders the
+  // first two frames apart (the middle frame is half a turn from the ends), and the GIF of the page is
+  // the one of asciitect-cli. Then Apply, from the menu of the row, writes the effect into the cells:
+  // the file saved after it has no effect left, other cells, and the same three pictures.
+  await fileScenario('a live effect laid and animated in the Effects tab is saved, exported as asciitect-cli does, then applied', {}, async (page) => {
+    const { b } = page;
+    await fixedWindow(b);
+    const at = async ({ x, y }) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await sleep(200);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+      await sleep(400);
+    };
+    const where = (...names) => `clicked at ${names.map((n) => JSON.stringify(CLICKS[n])).join(' then ')}: has the layout moved? read CLICKS again`;
+    await at(CLICKS[COLOR_12]); // the white of a new drawing has no hue to turn
+    await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
+    await sleep(300);
+    await b.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '#.#\\r\\n##');
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return true; })()`);
+    await sleep(500);
+    await enter(b); // lays the paste
+    check('the four # laid put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    await at(CLICKS[ANIMATION_TAB]);
+    await at(CLICKS[DUPLICATE_FRAME]);
+    await at(CLICKS[DUPLICATE_FRAME]);
+    await park(b);
+    const before = await still(b);
+    await at(CLICKS[EFFECTS_TAB]);
+    await at(CLICKS[ADD_EFFECT]);
+    await at(CLICKS[HUE_ENTRY]);
+    await at(CLICKS[HUE_SETTINGS]);
+    await park(b);
+    const laid = await still(b);
+    check('Effects, Add effect, Hue / Saturation and its settings change the picture', apart(laid, before), where(EFFECTS_TAB, ADD_EFFECT, HUE_ENTRY, HUE_SETTINGS));
+    await at(CLICKS[LAST_FRAME]);
+    await at(CLICKS[HUE_DIAMOND]);
+    await at(CLICKS[HUE_MOST]);
+    await at(CLICKS[FIRST_FRAME]);
+    await at(CLICKS[HUE_LEAST]);
+    await at(CLICKS[HUE_SETTINGS]); // hides the settings again, so that the menu of the row opens
+    await park(b);
+    await ctrl(b, 's');
+    await typeText(b, 'live');
+    await enter(b);
+    const live = await page.download('live.asciitect');
+    check('Ctrl+S downloads live.asciitect', !!live, JSON.stringify(page.downloads));
+    if (!live) { silent(b); return; }
+    const liveText = readFileSync(live, 'utf8').replace(/\r/g, '');
+    check('the file keeps Hue / Saturation and its two keys, -180 on the first frame and 180 on the last',
+      /^effect hue on$/m.test(liveText) && /^param 0 key 0 -180 /m.test(liveText) && /^param 0 key 2 180 /m.test(liveText),
+      `${liveText.split('\n').filter((l) => /^(effect|param)/.test(l)).join(' | ')}; ${where(LAST_FRAME, HUE_DIAMOND, HUE_MOST, FIRST_FRAME, HUE_LEAST)}`);
+    const rendered = (file, frame) => {
+      const out = page.path(`${frame}-${Math.random().toString(16).slice(2)}.png`);
+      ran(`asciitect-cli render --frame ${frame} ran`, run('render', file, out, '--frame', String(frame)));
+      return out;
+    };
+    // A whole turn: the first and last frames look alike, the middle one is half a turn away.
+    const pictures = [0, 1, 2].map((frame) => rendered(live, frame));
+    check('asciitect-cli renders the first two frames apart: the hue moves', !same(pictures[0], pictures[1]));
+    await park(b);
+    const plain = await still(b);
+    await ctrl(b, 'e');
+    const png = await still(b);
+    const focus = focusIn(page, WINDOWS.export);
+    await focus.press('GIF tab');
+    const prepared = await still(b, 1000, 60000);
+    check('the GIF tab shows its own window (the picture changes)', apart(prepared, png));
+    await focus.press('Export', { animated: true });
+    const gif = await page.download('live.gif');
+    check('Export downloads live.gif', !!gif, JSON.stringify(page.downloads));
+    if (gif) {
+      const ref = page.path('reference.gif');
+      ran('asciitect-cli export-gif ran', run('export-gif', live, ref, '--scale', '4', '--loop', 'on'));
+      identical('the GIF of the page is that of asciitect-cli export-gif --scale 4 --loop on', gif, ref);
+    }
+    check('Export closed the window (the page is as before)', within(await still(b), plain));
+    await at(CLICKS[HUE_MENU]);
+    await at(CLICKS[HUE_MENU_APPLY]);
+    await park(b);
+    await ctrl(b, 's');
+    await typeText(b, 'applied');
+    await enter(b);
+    const applied = await page.download('applied.asciitect');
+    check('Ctrl+S downloads applied.asciitect', !!applied, JSON.stringify(page.downloads));
+    if (applied) {
+      const appliedText = readFileSync(applied, 'utf8').replace(/\r/g, '');
+      const cels = (text) => text.slice(text.indexOf('\ncel '));
+      check('Apply leaves no effect in the file', !/^effect /m.test(appliedText), where(HUE_MENU, HUE_MENU_APPLY));
+      check('Apply wrote the effect into the cells (they changed)', cels(appliedText) !== cels(liveText));
+      for (const frame of [0, 1, 2]) {
+        check(`frame ${frame} looks the same after Apply`, same(rendered(applied, frame), pictures[frame]));
+      }
     }
     silent(b);
   });
