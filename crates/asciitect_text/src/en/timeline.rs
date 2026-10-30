@@ -96,6 +96,24 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
             property: p,
             frame,
         } => format!("Layer {layer}, {} key, frame {frame}", property(*p)).into(),
+        T::EffectSetting { effect, param } => format!("{effect}: {param}").into(),
+        T::EffectTrack {
+            layer,
+            effect,
+            param,
+        } => format!("Layer {layer}, {effect}: {param}").into(),
+        T::EffectTrackCel {
+            layer,
+            effect,
+            param,
+            frame,
+        } => format!("Layer {layer}, {effect}: {param}, frame {frame}").into(),
+        T::EffectKey {
+            layer,
+            effect,
+            param,
+            frame,
+        } => format!("Layer {layer}, {effect}: {param} key, frame {frame}").into(),
         T::Curve(curve) => match curve {
             KeyCurve::Linear => "Linear",
             KeyCurve::EaseIn => "Ease in",

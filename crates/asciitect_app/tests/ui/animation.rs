@@ -1770,3 +1770,182 @@ fn a_layer_dragged_under_a_group_row_enters_the_group() {
     assert_eq!(doc.layers()[0].name, "Layer 1");
     assert_eq!(doc.layers()[0].depth, 0);
 }
+
+/// The name of the track of setting `param` of Hue / Saturation on the first layer, with `rest`
+/// after it (" key, frame 2", ", frame 3").
+fn hue_track(param: &str, rest: &str) -> String {
+    format!("Layer 1, Hue / Saturation: {param}{rest}")
+}
+
+/// A window of `frames` frames, a timeline tall enough for every track, whose first layer holds
+/// Hue / Saturation with its hue animated, a key at each of `keys` holding `10 * (f + 1)`; its
+/// tracks are unfolded and the first frame is current.
+fn hue_keyed(frames: usize, keys: &[usize]) -> Window {
+    use asciitect_core::effects::{Effect, ParamValue};
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    let session = &mut w.state_mut().editor.session;
+    for _ in 1..frames {
+        session.insert_frame(false).unwrap();
+    }
+    session.add_effect(Effect::Hue).unwrap();
+    for &f in keys {
+        session.set_frame(f);
+        session.set_effect_param_animated(0, 0, true).unwrap();
+        let value = ParamValue::Number(10 * (f as i32 + 1));
+        session.set_effect_param(0, 0, value).unwrap();
+    }
+    session.set_frame(0);
+    w.run();
+    press(&mut w, "Layer 1 tracks");
+    w
+}
+
+/// The frames where setting `param` of the first effect of the first layer has a key.
+fn effect_key_frames(w: &Window, param: usize) -> Vec<usize> {
+    let doc = w.state().editor.session.doc();
+    let live = &doc.layers()[0].motion.effects[0];
+    (0..doc.frames().len())
+        .filter(|&f| live.key(param, f).is_some())
+        .collect()
+}
+
+#[test]
+fn dragging_an_effect_key_moves_it_one_step() {
+    let mut w = hue_keyed(6, &[0, 3]);
+    assert!(
+        w.query_by_label(&hue_track("Hue", "")).is_some(),
+        "its track"
+    );
+    assert!(
+        w.query_by_label(&hue_track("Saturation", "")).is_none(),
+        "a setting without keys has no track"
+    );
+    let from = center(&w, &hue_track("Hue", " key, frame 1"));
+    let to = pos2(center(&w, "Frame 6").x, from.y);
+    drag_to(&mut w, from, to);
+    assert_eq!(effect_key_frames(&w, 0), [2, 3], "it stops next to the key");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        effect_key_frames(&w, 0),
+        [0, 3],
+        "the whole drag is one undo step"
+    );
+}
+
+#[test]
+fn copy_and_paste_an_effect_key() {
+    use asciitect_core::effects::ParamValue;
+    let mut w = hue_keyed(4, &[0]);
+    let session = &mut w.state_mut().editor.session;
+    session.set_effect_param_animated(0, 1, true).unwrap();
+    session.set_effect_ease(0, 0, 0, 0, Ease::EASE_IN).unwrap();
+    w.run();
+    w.get_by_label(&hue_track("Hue", " key, frame 1"))
+        .click_secondary();
+    w.run();
+    menu_entry(&mut w, "Copy key");
+    w.get_by_label(&hue_track("Saturation", ", frame 3"))
+        .click_secondary();
+    w.run();
+    menu_entry(&mut w, "Paste key");
+    let live = &w.state().editor.session.doc().layers()[0].motion.effects[0];
+    assert_eq!(
+        live.key(1, 2),
+        Some(MotionKey {
+            frame: 2,
+            value: ParamValue::Number(10),
+            ease: Ease::EASE_IN
+        }),
+        "on the setting clicked, at the frame clicked"
+    );
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    let live = &w.state().editor.session.doc().layers()[0].motion.effects[0];
+    assert_eq!(live.key(1, 2), None, "one step");
+}
+
+#[test]
+fn a_pose_key_does_not_paste_on_an_effect_track() {
+    let mut w = hue_keyed(3, &[0]);
+    let session = &mut w.state_mut().editor.session;
+    session.set_animated(Property::Position, true).unwrap();
+    w.run();
+    w.get_by_label("Layer 1, Position key, frame 1")
+        .click_secondary();
+    w.run();
+    menu_entry(&mut w, "Copy key");
+    w.get_by_label(&hue_track("Hue", ", frame 2"))
+        .click_secondary();
+    w.run();
+    let paste = query_menu_entry(&w, "Paste key").expect("the entry is there");
+    assert!(paste.accesskit_node().is_disabled(), "greyed");
+    w.key_press(Key::Escape);
+    w.run();
+    // Nor the other way round.
+    w.get_by_label(&hue_track("Hue", " key, frame 1"))
+        .click_secondary();
+    w.run();
+    menu_entry(&mut w, "Copy key");
+    w.get_by_label("Layer 1, Scale, frame 2").click_secondary();
+    w.run();
+    let paste = query_menu_entry(&w, "Paste key").expect("the entry is there");
+    assert!(paste.accesskit_node().is_disabled(), "greyed");
+}
+
+#[test]
+fn a_non_number_track_has_no_curve_menu() {
+    use asciitect_core::effects::{Effect, ParamValue};
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    let session = &mut w.state_mut().editor.session;
+    session.insert_frame(false).unwrap();
+    session.set_frame(0);
+    session.add_effect(Effect::ReplaceColor).unwrap();
+    session.set_effect_param_animated(0, 0, true).unwrap();
+    session
+        .set_effect_param(0, 0, ParamValue::Color(asciitect_core::ColorId(1)))
+        .unwrap();
+    w.run();
+    press(&mut w, "Layer 1 tracks");
+    let key = "Layer 1, Replace color: From key, frame 1";
+    assert_eq!(
+        w.get_by_label(key).accesskit_node().value(),
+        None,
+        "no curve to read"
+    );
+    w.get_by_label(key).click_secondary();
+    w.run();
+    assert!(query_menu_entry(&w, "Delete key").is_some());
+    for curve in ["Linear", "Ease in", "Hold"] {
+        assert!(query_menu_entry(&w, curve).is_none(), "{curve}");
+    }
+}
+
+#[test]
+fn undo_unfolds_the_effect_track() {
+    let mut app = App::new();
+    app.panels.timeline_height = asciitect_app::layout::TimelineHeight(420.0);
+    let mut w = window_of(app);
+    let session = &mut w.state_mut().editor.session;
+    session.insert_frame(false).unwrap();
+    session.set_frame(0);
+    session
+        .add_effect(asciitect_core::effects::Effect::Hue)
+        .unwrap();
+    session.set_effect_param_animated(0, 0, true).unwrap();
+    w.run();
+    let key = hue_track("Hue", " key, frame 1");
+    assert!(w.query_by_label(&key).is_none(), "folded");
+    let session = &mut w.state_mut().editor.session;
+    session.set_effect_ease(0, 0, 0, 0, Ease::Hold).unwrap();
+    session.undo();
+    w.run();
+    assert!(
+        w.query_by_label(&key).is_some(),
+        "the track the undo went back to is unfolded"
+    );
+}

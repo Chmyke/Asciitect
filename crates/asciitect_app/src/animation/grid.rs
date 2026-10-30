@@ -1,7 +1,8 @@
 //! The grid of the timeline: the layers down the left, the frames along the top, a cel where
 //! they cross, marked when it holds a drawing; a drawing held over several frames shows as a
 //! bar, whose edges pull and whose middle drags. A layer's triangle unfolds the tracks of its
-//! pose under its row, a diamond per key. It builds only what is in view, so a long animation
+//! pose under its row, then those of the animated settings of its live effects, a diamond per
+//! key. It builds only what is in view, so a long animation
 //! costs no more to show than a short one; the names and the frame numbers stay in place while
 //! the cels scroll under them.
 use eframe::egui::text::TextWrapping;
@@ -19,7 +20,7 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
-use asciitect_core::{Document, Property, Span, TimelineEdit};
+use asciitect_core::{Document, Property, Span, TimelineEdit, TrackId};
 use asciitect_text::{Phrase, TimelineText};
 
 mod blocks;
@@ -126,15 +127,18 @@ impl GridState {
     }
 }
 
-/// What a row of the grid shows: a layer, or a track of a layer's pose under it.
+/// What a row of the grid shows: a layer, or a track of a layer under it, of its pose or of a
+/// setting of one of its live effects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Line {
     Layer(usize),
-    Track(usize, Property),
+    Track(usize, TrackId),
 }
 
 /// The rows of the grid, the top one first: the layers from the top one down, each followed by
-/// its tracks when they are unfolded; the layers of a closed group are left out.
+/// its tracks when they are unfolded (those of its pose, then one per animated setting of its
+/// effects, in the order of the stack and of each declaration); the layers of a closed group
+/// are left out.
 fn lines(doc: &Document, unfolded: &BTreeSet<usize>) -> Vec<Line> {
     let layers = doc.layers().len();
     let mut lines = Vec::with_capacity(layers + unfolded.len() * Property::ALL.len());
@@ -147,7 +151,14 @@ fn lines(doc: &Document, unfolded: &BTreeSet<usize>) -> Vec<Line> {
         }
         lines.push(Line::Layer(layer));
         if unfolded.contains(&layer) {
-            lines.extend(Property::ALL.map(|property| Line::Track(layer, property)));
+            lines.extend(Property::ALL.map(|property| Line::Track(layer, TrackId::Pose(property))));
+            let effects = doc.layers()[layer].motion.effects.iter().enumerate();
+            for (effect, live) in effects {
+                let animated = (0..live.params.len()).filter(|&param| live.is_animated(param));
+                lines.extend(
+                    animated.map(|param| Line::Track(layer, TrackId::Param { effect, param })),
+                );
+            }
         }
     }
     lines
@@ -309,13 +320,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
         area = area.horizontal_scroll_offset(x);
     }
     let shown = reveal.and_then(|(layer, track)| {
-        // The tracks of the live effects get their own lines with R5b's Task 10.
-        let asciitect_core::TrackId::Pose(property) = track else {
-            return None;
-        };
-        let row = lines
-            .iter()
-            .position(|l| *l == Line::Track(layer, property))?;
+        let row = lines.iter().position(|l| *l == Line::Track(layer, track))?;
         scroll_to_row(&panel.grid, row)
     });
     if let Some(y) = shown {
@@ -412,14 +417,14 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
     for row in place.rows() {
         let layer = match place.lines[row] {
             Line::Layer(layer) => layer,
-            Line::Track(layer, property) => {
+            Line::Track(layer, track) => {
                 keys::track(
                     ui,
                     editor,
                     panel,
                     place,
                     row,
-                    (layer, property),
+                    (layer, track),
                     columns.clone(),
                 );
                 continue;
@@ -612,8 +617,8 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         let rect = place.name(row);
         let layer = match place.lines[row] {
             Line::Layer(layer) => layer,
-            Line::Track(layer, property) => {
-                keys::track_name(ui, editor, panel, rect, layer, property);
+            Line::Track(layer, track) => {
+                keys::track_name(ui, editor, panel, rect, layer, track);
                 continue;
             }
         };
@@ -1478,7 +1483,7 @@ fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to:
 #[cfg(test)]
 mod tests {
     use super::{Line, dimmed, lines};
-    use asciitect_core::{Document, Font, Group, Property};
+    use asciitect_core::{Document, Font, Group, Property, TrackId};
     use std::collections::BTreeSet;
 
     fn two() -> Document {
@@ -1494,9 +1499,9 @@ mod tests {
         assert_eq!(rows.len(), 7);
         assert_eq!(rows[0], Line::Layer(1));
         assert_eq!(rows[1], Line::Layer(0));
-        assert_eq!(rows[2], Line::Track(0, Property::Position));
-        assert_eq!(rows[5], Line::Track(0, Property::Rotation));
-        assert_eq!(rows[6], Line::Track(0, Property::Opacity));
+        assert_eq!(rows[2], Line::Track(0, TrackId::Pose(Property::Position)));
+        assert_eq!(rows[5], Line::Track(0, TrackId::Pose(Property::Rotation)));
+        assert_eq!(rows[6], Line::Track(0, TrackId::Pose(Property::Opacity)));
     }
 
     #[test]
@@ -1516,5 +1521,26 @@ mod tests {
         assert!(dimmed(Some(1..2), 0));
         assert!(dimmed(Some(1..2), 2));
         assert!(!dimmed(Some(0..2), 0), "nor what a group in solo holds");
+    }
+
+    #[test]
+    fn an_unfolded_layer_lists_its_animated_effect_settings() {
+        use asciitect_core::LiveEffect;
+        use asciitect_core::effects::{Effect, ParamValue};
+        let mut doc = two();
+        let mut hue = LiveEffect::new(Effect::Hue);
+        hue.set(1, Some(0), ParamValue::Number(10));
+        hue.set(2, Some(0), ParamValue::Number(10));
+        let mut glyph = LiveEffect::new(Effect::ReplaceGlyph);
+        glyph.set(0, Some(0), ParamValue::Glyph(None));
+        let mut motion = (*doc.layers()[0].motion).clone();
+        motion.effects = vec![hue, LiveEffect::new(Effect::Levels), glyph];
+        *doc.layer_mut(0).unwrap().motion = motion;
+        let rows = lines(&doc, &BTreeSet::from([0]));
+        let param = |effect, param| Line::Track(0, TrackId::Param { effect, param });
+        assert_eq!(rows.len(), 2 + Property::ALL.len() + 3);
+        assert_eq!(rows[6], Line::Track(0, TrackId::Pose(Property::Opacity)));
+        // In the order of the stack, then of the declaration; a setting without keys has none.
+        assert_eq!(rows[7..], [param(0, 1), param(0, 2), param(2, 0)]);
     }
 }

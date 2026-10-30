@@ -150,6 +150,29 @@ pub enum TimelineText {
         property: LayerProperty,
         frame: usize,
     },
+    // The tracks of the animated settings of a layer's live effects, under those of its pose:
+    // the name a track shows, then the accessible names of the track, a cel and a key.
+    EffectSetting {
+        effect: String,
+        param: String,
+    },
+    EffectTrack {
+        layer: usize,
+        effect: String,
+        param: String,
+    },
+    EffectTrackCel {
+        layer: usize,
+        effect: String,
+        param: String,
+        frame: usize,
+    },
+    EffectKey {
+        layer: usize,
+        effect: String,
+        param: String,
+        frame: usize,
+    },
     // The menu of a key: its curve, then the key itself.
     Curve(KeyCurve),
     DeleteKey,
