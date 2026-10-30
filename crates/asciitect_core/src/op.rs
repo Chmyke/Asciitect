@@ -214,14 +214,16 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                 }
                 check_cell(doc, change.cell)?;
             }
-            // Where the canvas shows the cells: moved by the layer's pose at that frame. A pose
-            // that turns or scales spreads a cell over others: everything is redrawn. So is a
-            // drawing that other frames show under other poses: what depends on those frames
-            // (the onion skin) changes elsewhere than at the cells.
-            let pose = doc.pose(layer, frame);
-            let elsewhere = doc.layers()[layer].motion.animated()
-                && doc.block(layer, frame).is_some_and(|block| block.len > 1);
-            let offset = (pose.is_translation() && !elsewhere).then_some(pose.offset);
+            // Where the canvas shows the cells: moved by the poses of the layer and its groups at
+            // that frame. A pose that turns or scales spreads a cell over others: everything is
+            // redrawn. So is a drawing that other frames show under other poses: what depends on
+            // those frames (the onion skin) changes elsewhere than at the cells.
+            let posing = doc.posing(layer, frame);
+            let animated = std::iter::once(layer)
+                .chain(doc.ancestors(layer))
+                .any(|l| doc.layers()[l].motion.animated());
+            let elsewhere = animated && doc.block(layer, frame).is_some_and(|block| block.len > 1);
+            let offset = (posing.is_translation() && !elsewhere).then_some(posing.offset());
             let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));
             let grid = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
             let mut dirty = Dirty::None;
@@ -1020,6 +1022,8 @@ mod tests {
             name: "n".repeat(700),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         };
         let bytes = |edit| Op::Timeline(edit).retained_bytes();

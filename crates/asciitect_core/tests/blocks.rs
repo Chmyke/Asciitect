@@ -33,6 +33,8 @@ fn layer(name: &str) -> Layer {
         name: name.into(),
         visible: true,
         locked: false,
+        group: None,
+        depth: 0,
         motion: Box::default(),
     }
 }
@@ -917,6 +919,8 @@ fn a_locked_layer_refuses_every_block_gesture() {
     assert!(s.split_block(0, 2));
     s.update_layer(Layer {
         locked: true,
+        group: None,
+        depth: 0,
         motion: Box::default(),
         ..layer("Base")
     });

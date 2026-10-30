@@ -782,3 +782,49 @@ fn each_gif_error_keeps_the_message_it_had_as_a_sentence() {
         assert_eq!(error.to_string(), message);
     }
 }
+
+#[test]
+fn a_faded_layer_over_paper_exports_its_blended_colors_exactly() {
+    let mut doc = drawing();
+    for x in 0..3 {
+        let paper = Cell {
+            ink: None,
+            bg: Some(ColorId(0)),
+        };
+        doc.cel_mut(0, 0).unwrap().set(x, 0, paper);
+        doc.cel_mut(0, 1).unwrap().set(x, 0, paper);
+    }
+    let top = doc.add_layer("Veil");
+    let veil = Cell {
+        ink: None,
+        bg: Some(ColorId(1)),
+    };
+    doc.cel_mut(top, 0).unwrap().set(1, 0, veil);
+    doc.cel_mut(top, 1).unwrap().set(1, 0, veil);
+    let opacity = &mut doc.layer_mut(top).unwrap().motion;
+    opacity.set(
+        asciitect_core::Property::Opacity,
+        Some(0),
+        asciitect_core::Value::Number(30),
+    );
+    opacity.set(
+        asciitect_core::Property::Opacity,
+        Some(1),
+        asciitect_core::Value::Number(70),
+    );
+    let encoded = export_gif(
+        &doc,
+        GifOptions {
+            scale: 1,
+            looping: true,
+        },
+    )
+    .unwrap();
+    let mut playback = GifPlayback::new(Arc::from(encoded.bytes)).unwrap();
+    for frame in 0..2 {
+        assert!(playback.advance().unwrap());
+        let image = render_frame(&doc, frame, 1).unwrap();
+        assert_eq!(playback.image(), &image, "frame {frame}");
+        assert_ne!(image.rgba[4..8], [0, 0, 255, 255], "the veil is blended");
+    }
+}

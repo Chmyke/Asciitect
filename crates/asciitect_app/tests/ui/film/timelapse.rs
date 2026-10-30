@@ -165,6 +165,8 @@ fn timelapse_window(script: &Document) -> Window {
             name: "Pond".to_owned(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         }],
         frames: vec![Frame { duration_ms: 100 }],
@@ -604,6 +606,8 @@ fn a_pass_paints_each_brush_by_rows_in_the_order_of_the_sheet() {
             name: "Pond".to_owned(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         }],
         frames: vec![

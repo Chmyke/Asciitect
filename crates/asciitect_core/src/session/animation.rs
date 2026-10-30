@@ -194,24 +194,13 @@ impl Session {
         )?;
         self.finish_cel_edit();
         let index = self.layer + 1;
+        // Next to the current layer, in its group if it has one.
         let value = Layer {
-            name: format!("Layer {}", self.doc.layers().len() + 1),
-            visible: true,
-            locked: false,
-            motion: Box::default(),
+            depth: self.doc.layers()[self.layer].depth,
+            ..Layer::new(format!("Layer {}", self.doc.layers().len() + 1))
         };
         // An empty frame is a block of one frame: drawing in one frame leaves the others alone.
-        let runs = (0..self.doc.frames().len())
-            .map(|_| Run {
-                len: 1,
-                grid: Grid::new(self.doc.cols(), self.doc.rows()),
-            })
-            .collect();
-        self.commit(Op::Timeline(TimelineEdit::Layer {
-            index,
-            value: Some(value),
-            runs,
-        }));
+        self.commit(self.empty_layer(index, value));
         self.layer = index;
         Ok(())
     }
@@ -230,20 +219,6 @@ impl Session {
         if matches!(self.gesture, Some(Gesture::Durations)) {
             self.end_gesture();
         }
-    }
-
-    /// Deletes the current layer, unless it is the only one or locked.
-    pub fn delete_layer(&mut self) {
-        if self.doc.layers().len() == 1 || self.locked() {
-            return;
-        }
-        self.finish_cel_edit();
-        self.commit(Op::Timeline(TimelineEdit::Layer {
-            index: self.layer,
-            value: None,
-            runs: vec![],
-        }));
-        self.clamp_active_cel();
     }
 
     /// Moves the current layer to index `to`, keeping it current; an index out of range changes
@@ -271,7 +246,8 @@ impl Session {
     /// with the same name and flags records nothing.
     pub fn update_layer_at(&mut self, index: usize, value: Layer) {
         if self.doc.layers().get(index).is_none_or(|layer| {
-            (&layer.name, layer.visible, layer.locked) == (&value.name, value.visible, value.locked)
+            (&layer.name, layer.visible, layer.locked, layer.group)
+                == (&value.name, value.visible, value.locked, value.group)
         }) {
             return;
         }

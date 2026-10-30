@@ -1,7 +1,7 @@
 //! ROLE: the edits of the frames and layers, and their exact inverses.
 //! WHY: a drawing may serve a block of frames, so an inverse keeps blocks, not cases: removing a
 //! frame retains only what that frame alone held, and undoing gives back the same sharing.
-use super::{Document, Frame, Layer, Tag};
+use super::{Document, Frame, Layer, Tag, groups};
 use crate::{Applied, Dirty, Grid, Motion, Op, OpError};
 
 /// A block: `len` consecutive frames of one layer showing `grid`.
@@ -96,6 +96,14 @@ pub enum TimelineEdit {
         index: usize,
         value: Layer,
     },
+    /// Puts the layers in a new order and gives them new depths, as one edit: the layer at
+    /// index `k` becomes the one that was at `order[k].0`, at depth `order[k].1`. The groups the
+    /// depths make must hold (`groups.rs`). How a layer enters or leaves a group, and how a group
+    /// moves with its content.
+    Restack {
+        /// Boxed, as in `Layer`, so that an `Op` keeps its size.
+        order: Box<[(usize, u8)]>,
+    },
     /// Replaces the motion of the layer at `layer`: its tracks, their keys and curves.
     Motion {
         layer: usize,
@@ -144,6 +152,7 @@ impl TimelineEdit {
             } else {
                 layer
             }),
+            Self::Restack { ref order } => order.iter().position(|&(old, _)| old == layer),
             Self::Frame { .. }
             | Self::MoveFrame { .. }
             | Self::Duration { .. }
@@ -305,6 +314,15 @@ impl TimelineEdit {
                         return Err(OpError::OutOfBounds);
                     }
                     check_grids(doc, runs.iter().map(|run| &run.grid))?;
+                    let marks = |l: &Layer| (l.depth, l.group.is_some());
+                    let with = doc.layers[..index]
+                        .iter()
+                        .map(marks)
+                        .chain(std::iter::once(marks(&layer)))
+                        .chain(doc.layers[index..].iter().map(marks));
+                    if !groups::holds_by(with.collect::<Vec<_>>().into_iter()) {
+                        return Err(OpError::NoSuchCel);
+                    }
                     if !doc.cels.insert_layer(index, runs) {
                         return Err(OpError::NoSuchCel);
                     }
@@ -316,6 +334,15 @@ impl TimelineEdit {
                     }
                 } else {
                     if index >= n || n == 1 || !runs.is_empty() {
+                        return Err(OpError::NoSuchCel);
+                    }
+                    let without = doc
+                        .layers
+                        .iter()
+                        .enumerate()
+                        .filter(|&(l, _)| l != index)
+                        .map(|(_, l)| (l.depth, l.group.is_some()));
+                    if !groups::holds_by(without.collect::<Vec<_>>().into_iter()) {
                         return Err(OpError::NoSuchCel);
                     }
                     let runs = doc.cels.remove_layer(index).ok_or(OpError::NoSuchCel)?;
@@ -384,6 +411,15 @@ impl TimelineEdit {
                 if from >= n || to >= n {
                     return Err(OpError::NoSuchCel);
                 }
+                let mut marks: Vec<(u8, bool)> = doc
+                    .layers
+                    .iter()
+                    .map(|l| (l.depth, l.group.is_some()))
+                    .collect();
+                move_item(&mut marks, from, to);
+                if !groups::holds_by(marks.into_iter()) {
+                    return Err(OpError::NoSuchCel);
+                }
                 changed = from != to;
                 doc.cels.move_layer(from, to);
                 move_item(&mut doc.layers, from, to);
@@ -401,11 +437,16 @@ impl TimelineEdit {
             Self::LayerProperties { index, mut value } => {
                 let layer = doc.layers.get_mut(index).ok_or(OpError::NoSuchCel)?;
                 // The motion stays: `value` takes the layer's, and the inverse carries back the
-                // one `value` came with, which it ignores the same way.
+                // one `value` came with, which it ignores the same way. So do the depth and
+                // whether it is a group, which `Restack` and `Layer` change; only whether a group
+                // is open is taken.
                 std::mem::swap(&mut value.motion, &mut layer.motion);
+                value.depth = layer.depth;
+                value.group = layer.group.map(|own| value.group.unwrap_or(own));
                 changed = layer.name != value.name
                     || layer.visible != value.visible
-                    || layer.locked != value.locked;
+                    || layer.locked != value.locked
+                    || layer.group != value.group;
                 // A name and a lock leave every pixel as it was; showing or hiding does not.
                 if layer.visible == value.visible {
                     dirty = Dirty::None;
@@ -413,6 +454,45 @@ impl TimelineEdit {
                 Self::LayerProperties {
                     index,
                     value: std::mem::replace(layer, value),
+                }
+            }
+            Self::Restack { order } => {
+                let n = doc.layers.len();
+                let mut seen = vec![false; n];
+                let permutes = order.len() == n
+                    && order
+                        .iter()
+                        .all(|&(old, _)| old < n && !std::mem::replace(&mut seen[old], true));
+                if !permutes {
+                    return Err(OpError::NoSuchCel);
+                }
+                let marks = order
+                    .iter()
+                    .map(|&(old, depth)| (depth, doc.layers[old].group.is_some()));
+                if !groups::holds_by(marks.collect::<Vec<_>>().into_iter()) {
+                    return Err(OpError::NoSuchCel);
+                }
+                changed = order
+                    .iter()
+                    .enumerate()
+                    .any(|(k, &(old, depth))| old != k || doc.layers[old].depth != depth);
+                let mut back = vec![(0, 0); n];
+                for (k, &(old, _)) in order.iter().enumerate() {
+                    back[old] = (k, doc.layers[old].depth);
+                }
+                let olds: Vec<usize> = order.iter().map(|&(old, _)| old).collect();
+                doc.cels.permute_layers(&olds);
+                let mut taken: Vec<Option<Layer>> = doc.layers.drain(..).map(Some).collect();
+                doc.layers = order
+                    .iter()
+                    .map(|&(old, depth)| {
+                        let mut layer = taken[old].take().expect("a permutation takes each once");
+                        layer.depth = depth;
+                        layer
+                    })
+                    .collect();
+                Self::Restack {
+                    order: back.into_boxed_slice(),
                 }
             }
             Self::Motion { layer, value } => {

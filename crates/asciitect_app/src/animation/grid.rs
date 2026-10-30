@@ -19,7 +19,7 @@ use super::{AnimationPanel, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::theme;
-use asciitect_core::{Property, Span, TimelineEdit};
+use asciitect_core::{Document, Property, Span, TimelineEdit};
 use asciitect_text::{Phrase, TimelineText};
 
 mod blocks;
@@ -44,6 +44,12 @@ const FOLD_WIDTH: f32 = 16.0;
 /// Where a layer's name starts in its row, from the left of the column: after its three
 /// switches, 2 apart, and its triangle.
 const NAME_LEFT: f32 = 6.0 + 3.0 * (TOGGLE_SIZE + 2.0) + FOLD_WIDTH + 4.0;
+
+/// How far the name of a layer moves right for each group that holds it, in points.
+const INDENT: f32 = 14.0;
+
+/// How wide the triangle of a group row is, before its name, in points.
+const GROUP_FOLD: f32 = 14.0;
 
 /// The longest frame number a column shows whole, and the longest duration, in milliseconds:
 /// a longer one is cut rather than widening the column.
@@ -128,10 +134,17 @@ enum Line {
 }
 
 /// The rows of the grid, the top one first: the layers from the top one down, each followed by
-/// its four tracks when they are unfolded.
-fn lines(layers: usize, unfolded: &BTreeSet<usize>) -> Vec<Line> {
+/// its tracks when they are unfolded; the layers of a closed group are left out.
+fn lines(doc: &Document, unfolded: &BTreeSet<usize>) -> Vec<Line> {
+    let layers = doc.layers().len();
     let mut lines = Vec::with_capacity(layers + unfolded.len() * Property::ALL.len());
     for layer in (0..layers).rev() {
+        let hidden = doc
+            .ancestors(layer)
+            .any(|group| doc.layers()[group].group.is_some_and(|g| !g.open));
+        if hidden {
+            continue;
+        }
         lines.push(Line::Layer(layer));
         if unfolded.contains(&layer) {
             lines.extend(Property::ALL.map(|property| Line::Track(layer, property)));
@@ -160,7 +173,6 @@ struct Placement {
     viewport: Rect,
     column: f32,
     frames: usize,
-    layers: usize,
     lines: Vec<Line>,
 }
 
@@ -189,22 +201,27 @@ impl Placement {
         row_of(&self.lines, layer)
     }
 
-    /// The gap between layers nearest `y`, counted from the top one, 0 above it, and the
-    /// height of that gap on screen: a layer dropped there lands between whole layers, never
-    /// between a layer and its tracks.
-    fn layer_gap(&self, y: f32) -> (usize, f32) {
-        let top = |gap: usize| {
-            let row = if gap < self.layers {
-                self.row_of(self.layers - 1 - gap)
-            } else {
-                self.lines.len()
-            };
-            self.origin.y + HEADER_HEIGHT + row as f32 * ROW_HEIGHT
-        };
-        (0..=self.layers)
-            .map(|gap| (gap, top(gap)))
-            .min_by(|(_, a), (_, b)| (a - y).abs().total_cmp(&(b - y).abs()))
-            .unwrap_or((0, top(0)))
+    /// The gap between the shown layers nearest `y` and its height on screen: a layer dropped
+    /// there lands between whole layers, never between a layer and its tracks. The gap is told
+    /// by the index the lowest layer of what is dropped takes before anything moves: just above
+    /// the layer below the gap, or under all of the last shown layer (`Document::subtree`).
+    fn layer_gap(&self, doc: &Document, y: f32) -> (usize, f32) {
+        let rows: Vec<(usize, usize)> = self
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(row, line)| match *line {
+                Line::Layer(layer) => Some((row, layer)),
+                Line::Track(..) => None,
+            })
+            .collect();
+        let at = |row: usize| self.origin.y + HEADER_HEIGHT + row as f32 * ROW_HEIGHT;
+        let gaps = rows.iter().map(|&(row, layer)| (layer + 1, at(row))).chain(
+            rows.last()
+                .map(|&(_, layer)| (doc.subtree(layer).start, at(self.lines.len()))),
+        );
+        gaps.min_by(|(_, a), (_, b)| (a - y).abs().total_cmp(&(b - y).abs()))
+            .unwrap_or((0, at(0)))
     }
 
     fn cel(&self, row: usize, frame: usize) -> Rect {
@@ -271,7 +288,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     let frames = session.doc().frames().len();
     let layers = session.doc().layers().len();
     panel.grid.unfolded.retain(|&layer| layer < layers);
-    let lines = lines(layers, &panel.grid.unfolded);
+    let lines = lines(session.doc(), &panel.grid.unfolded);
     if panel
         .grid
         .rename
@@ -312,7 +329,6 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
                     viewport,
                     column,
                     frames,
-                    layers,
                     lines: lines.clone(),
                 };
                 cels(ui, editor, panel, &place);
@@ -405,12 +421,17 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
                 continue;
             }
         };
-        // WHY: the bars span several cels, so every cel of the row is filled before them and
-        // marked after them; each block is looked up once, not once per cel.
-        let spans = blocks::blocks_in(&editor.session, layer, columns.clone());
         for f in columns.clone() {
             cel_ground(ui, editor, &picked, place.cel(row, f), layer, f);
         }
+        // A group holds no drawing: its row is one bar the length of the animation.
+        if editor.session.doc().layers()[layer].group.is_some() {
+            group_bar(ui, place, row, &columns);
+            continue;
+        }
+        // WHY: the bars span several cels, so every cel of the row is filled before them and
+        // marked after them; each block is looked up once, not once per cel.
+        let spans = blocks::blocks_in(&editor.session, layer, columns.clone());
         let visible = editor.session.doc().layers()[layer].visible;
         blocks::bars(ui, place, row, &spans, &columns, visible);
         for block in spans {
@@ -555,6 +576,20 @@ fn cel(
 
 /// The lines between the columns, fainter than those between the rows.
 const LINE_FAINT: Color32 = Color32::from_rgba_premultiplied(22, 26, 31, 140);
+
+/// The bar of a group row over the columns in view: a band through every frame, since what a
+/// group shows is what its layers show.
+fn group_bar(ui: &Ui, place: &Placement, row: usize, columns: &std::ops::Range<usize>) {
+    let (Some(first), Some(last)) = (columns.clone().next(), columns.clone().last()) else {
+        return;
+    };
+    let band = place
+        .cel(row, first)
+        .union(place.cel(row, last))
+        .shrink2(vec2(1.0, ROW_HEIGHT * 0.3));
+    ui.painter()
+        .rect_filled(band, 3.0, theme::LINE.gamma_multiply(1.6));
+}
 
 fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     // A field whose row scrolled out of view is not built, so it loses the keyboard: it keeps
@@ -709,8 +744,40 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             panel.playback.stop();
             editor.session.update_layer_at(layer, changed);
         }
-        let name_rect =
-            Rect::from_x_y_ranges(rect.left() + NAME_LEFT..=rect.right() - 6.0, rect.y_range());
+        let indent = NAME_LEFT + f32::from(properties.depth) * INDENT;
+        let name_left = if let Some(group) = properties.group {
+            let fold = Rect::from_min_size(
+                egui::pos2(rect.left() + indent, rect.center().y - TOGGLE_SIZE / 2.0),
+                vec2(GROUP_FOLD, TOGGLE_SIZE),
+            );
+            let fold = layer_toggle(
+                ui,
+                fold,
+                (Face::Fold(group.open), theme::TEXT),
+                &TimelineText::GroupContent { number }.show(),
+                &if group.open {
+                    TimelineText::CloseGroup
+                } else {
+                    TimelineText::OpenGroup
+                }
+                .show(),
+                group.open,
+            );
+            if fold.clicked() {
+                let mut changed = properties.clone();
+                changed.group = Some(asciitect_core::Group { open: !group.open });
+                panel.playback.stop();
+                commit_rename(editor, panel);
+                editor.session.update_layer_at(layer, changed);
+            }
+            indent + GROUP_FOLD + 2.0
+        } else {
+            indent
+        };
+        let name_rect = Rect::from_x_y_ranges(
+            (rect.left() + name_left).min(rect.right() - 6.0)..=rect.right() - 6.0,
+            rect.y_range(),
+        );
         if panel
             .grid
             .rename
@@ -721,16 +788,21 @@ fn names(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
         } else {
             layer_name(ui, editor, panel, name_rect, layer, &properties, current);
         }
-        if dimmed(editor.session.solo(), layer) {
+        if dimmed(alone_shown(&editor.session), layer) {
             ui.painter()
                 .rect_filled(rect, 0.0, theme::BG.gamma_multiply(DIMMED_ALPHA));
         }
     }
 }
 
-/// Whether the row of `layer` is dimmed: another layer is in `solo`, so this one is not shown.
-fn dimmed(solo: Option<usize>, layer: usize) -> bool {
-    solo.is_some_and(|solo| solo != layer)
+/// The layers the solo shows: the layer in solo and, for a group, what it holds.
+fn alone_shown(session: &asciitect_core::Session) -> Option<std::ops::Range<usize>> {
+    session.solo().map(|solo| session.doc().subtree(solo))
+}
+
+/// Whether the row of `layer` is dimmed: a solo shows other layers, so this one is not shown.
+fn dimmed(alone: Option<std::ops::Range<usize>>, layer: usize) -> bool {
+    alone.is_some_and(|alone| !alone.contains(&layer))
 }
 
 /// How much of the row's own color the dimming of a row hides, from 0 to 1.
@@ -1105,6 +1177,9 @@ enum LayerAction {
     Down,
     /// Joins the neighbouring frames of the layer that hold the same drawing; in the menu only.
     Merge,
+    /// Wraps the layer in a new group, or takes the group apart; in the menu only.
+    Group,
+    Ungroup,
 }
 
 fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
@@ -1118,12 +1193,22 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
         LayerAction::Add => {
             session.insert_layer().ok();
         }
-        LayerAction::Delete => session.delete_layer(),
-        LayerAction::Up => session.move_layer(layer + 1),
-        LayerAction::Down => {
-            if let Some(below) = layer.checked_sub(1) {
-                session.move_layer(below);
+        LayerAction::Delete
+        | LayerAction::Up
+        | LayerAction::Down
+        | LayerAction::Group
+        | LayerAction::Ungroup => {
+            let edits = match action {
+                LayerAction::Delete => session.delete_layer(),
+                LayerAction::Up => session.step_layer(true).into_iter().collect(),
+                LayerAction::Down => session.step_layer(false).into_iter().collect(),
+                LayerAction::Group => session.group_layer().unwrap_or_default(),
+                _ => session.ungroup(),
+            };
+            for edit in &edits {
+                panel.grid.follow(edit);
             }
+            return;
         }
         LayerAction::Merge => {
             session.merge_identical(layer);
@@ -1145,16 +1230,7 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
                 runs: Vec::new(),
             }
         }
-        LayerAction::Delete => TimelineEdit::Layer {
-            index: layer,
-            value: None,
-            runs: Vec::new(),
-        },
-        LayerAction::Up | LayerAction::Down => TimelineEdit::MoveLayer {
-            from: layer,
-            to: now,
-        },
-        LayerAction::Merge => return,
+        _ => return,
     };
     panel.grid.follow(&edit);
 }
@@ -1204,31 +1280,44 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
 /// The menu of a layer name: the actions of the layer icons, and renaming.
 fn layer_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let session = &editor.session;
+    let doc = session.doc();
     let layer = session.layer();
-    let count = session.doc().layers().len();
-    let locked = session.doc().layers()[layer].locked;
+    let count = doc.layers().len();
+    let subtree = doc.subtree(layer);
+    let locked = doc.locked_in(layer);
+    let is_group = doc.layers()[layer].group.is_some();
     let entries = [
         (TimelineText::AddLayer, true, Some(LayerAction::Add)),
         (
             TimelineText::DeleteLayer,
-            count > 1 && !locked,
+            subtree.len() < count && !locked,
             Some(LayerAction::Delete),
         ),
         (
             TimelineText::MoveLayerUp,
-            layer + 1 < count,
+            !locked && subtree.end < count,
             Some(LayerAction::Up),
         ),
         (
             TimelineText::MoveLayerDown,
-            layer > 0,
+            !locked && subtree.start > 0,
             Some(LayerAction::Down),
         ),
         (TimelineText::RenameLayer, true, None),
         (
             TimelineText::MergeIdentical,
-            !locked && blocks::mergeable(session, layer),
+            !locked && !is_group && blocks::mergeable(session, layer),
             Some(LayerAction::Merge),
+        ),
+        (
+            TimelineText::GroupLayer,
+            !locked && doc.layers()[layer].depth < asciitect_core::MAX_DEPTH,
+            Some(LayerAction::Group),
+        ),
+        (
+            TimelineText::Ungroup,
+            is_group && !locked,
+            Some(LayerAction::Ungroup),
         ),
     ];
     for (label, enabled, action) in entries {
@@ -1286,10 +1375,18 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             return;
         }
         scroll_at_edge(ui, pointer.y, rows.y_range(), vec2(0.0, 1.0));
-        let (gap, y) = place.layer_gap(pointer.y);
-        painter.hline(view.x_range(), y, line);
+        let (gap, y) = place.layer_gap(editor.session.doc(), pointer.y);
+        // How deep it lands: as far right as the pointer is, within what the gap allows.
+        let level = ((pointer.x - view.left() - NAME_LEFT) / INDENT)
+            .floor()
+            .max(0.0) as u8;
+        let Some((to, depth)) = landing(&editor.session, drag.layer, gap, level) else {
+            return;
+        };
+        let left = view.left() + NAME_LEFT + f32::from(depth) * INDENT;
+        painter.hline(left.min(view.right())..=view.right(), y, line);
         if released {
-            drop_layer(editor, panel, drag.layer, place.layers, gap);
+            drop_layer(editor, panel, drag.layer, to, depth);
         }
     } else {
         blocks::drop(ui, editor, panel, place, pointer, &painter);
@@ -1341,55 +1438,78 @@ fn drop_frames(
     }
 }
 
-/// Moves `layer` to the gap before the `gap`th layer from the top, 0 above the top one; a gap
-/// at its own edges changes nothing.
-fn drop_layer(
-    editor: &mut Editor,
-    panel: &mut AnimationPanel,
+/// Where `layer` and what it holds land when dropped at `gap` (the index its lowest layer takes
+/// before anything moves, `Placement::layer_gap`) with the pointer `level` indents in: the index
+/// among the other layers, and the depth nearest `level` that the place allows.
+fn landing(
+    session: &asciitect_core::Session,
     layer: usize,
-    layers: usize,
     gap: usize,
-) {
-    let row = layers - 1 - layer;
-    if gap == row || gap == row + 1 {
-        return;
-    }
-    let landing = if gap > row { gap - 1 } else { gap };
+    level: u8,
+) -> Option<(usize, u8)> {
+    let subtree = session.doc().subtree(layer);
+    // A gap inside what is dragged leaves it where it is, at a new depth perhaps.
+    let to = if gap <= subtree.start {
+        gap
+    } else if gap >= subtree.end {
+        gap - subtree.len()
+    } else {
+        subtree.start
+    };
+    let depths = session.depths_for(layer, to)?;
+    Some((to, level.clamp(*depths.start(), *depths.end())))
+}
+
+/// Puts `layer` and what it holds at index `to` among the other layers, at depth `depth`.
+fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to: usize, depth: u8) {
     panel.playback.stop();
     commit_rename(editor, panel);
     editor.session.set_layer(layer);
-    let to = layers - 1 - landing;
-    let revision = editor.session.revision();
-    editor.session.move_layer(to);
-    if editor.session.revision() != revision {
-        panel
-            .grid
-            .follow(&TimelineEdit::MoveLayer { from: layer, to });
+    if let Some(edit) = editor.session.place_layer(to, depth) {
+        panel.grid.follow(&edit);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Line, dimmed, lines};
-    use asciitect_core::Property;
+    use asciitect_core::{Document, Font, Group, Property};
     use std::collections::BTreeSet;
+
+    fn two() -> Document {
+        let mut doc = Document::new(2, 2, Font::new(1, 1).unwrap()).unwrap();
+        doc.add_layer("top");
+        doc
+    }
 
     #[test]
     fn the_tracks_of_an_unfolded_layer_follow_its_row() {
         let unfolded = BTreeSet::from([0]);
-        let rows = lines(2, &unfolded);
-        assert_eq!(rows.len(), 6);
+        let rows = lines(&two(), &unfolded);
+        assert_eq!(rows.len(), 7);
         assert_eq!(rows[0], Line::Layer(1));
         assert_eq!(rows[1], Line::Layer(0));
         assert_eq!(rows[2], Line::Track(0, Property::Position));
         assert_eq!(rows[5], Line::Track(0, Property::Rotation));
+        assert_eq!(rows[6], Line::Track(0, Property::Opacity));
+    }
+
+    #[test]
+    fn a_closed_group_hides_the_rows_of_its_layers() {
+        let mut doc = two();
+        doc.layer_mut(1).unwrap().group = Some(Group { open: true });
+        doc.layer_mut(0).unwrap().depth = 1;
+        assert_eq!(lines(&doc, &BTreeSet::new()).len(), 2);
+        doc.layer_mut(1).unwrap().group = Some(Group { open: false });
+        assert_eq!(lines(&doc, &BTreeSet::new()), [Line::Layer(1)]);
     }
 
     #[test]
     fn the_rows_of_the_layers_that_are_not_in_solo_are_dimmed() {
         assert!(!dimmed(None, 0), "no solo, no row is dimmed");
-        assert!(!dimmed(Some(1), 1), "the layer in solo is not");
-        assert!(dimmed(Some(1), 0));
-        assert!(dimmed(Some(1), 2));
+        assert!(!dimmed(Some(1..2), 1), "the layer in solo is not");
+        assert!(dimmed(Some(1..2), 0));
+        assert!(dimmed(Some(1..2), 2));
+        assert!(!dimmed(Some(0..2), 0), "nor what a group in solo holds");
     }
 }

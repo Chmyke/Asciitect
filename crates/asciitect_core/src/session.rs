@@ -4,6 +4,7 @@ mod colors;
 mod conversion;
 mod fonts;
 mod glyphs;
+mod groups;
 mod layer_drag;
 mod motion;
 mod posed;
@@ -1272,8 +1273,10 @@ impl Session {
         })
     }
 
+    /// Whether the tools leave the current layer alone: it or a group of it is locked, or it is
+    /// a group, which holds no drawing.
     fn locked(&self) -> bool {
-        self.doc.layers()[self.layer].locked
+        !self.doc.paintable(self.layer)
     }
 
     /// Starts `gesture`, ending the one in progress; opens its undo step if it has one.

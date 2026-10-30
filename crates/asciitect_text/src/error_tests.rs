@@ -79,6 +79,10 @@ fn cases() -> Vec<(ErrorText, String)> {
             "a reference needs an opacity of 0 to 100, a width of 1 to 65536 pixels and a position within 1048576 pixels of the corner".into(),
         ),
         (
+            E::BadGroups { max_depth: 8 },
+            "a layer is deeper than its group allows, or in more than 8 groups".into(),
+        ),
+        (
             E::Outdated,
             "the drawing changed since the layer was computed".into(),
         ),
@@ -448,8 +452,13 @@ fn cases() -> Vec<(ErrorText, String)> {
         ),
         (E::FileExpectedTag, "expected `tag <from> <to> <name>`".into()),
         (
+            E::FileGroupState { text: "ajar".into() },
+            "unknown group state \"ajar\": expected open or closed".into(),
+        ),
+        (
             E::FileMotionProperty { text: "tilt".into() },
-            "unknown property \"tilt\": expected position, anchor, scale or rotation".into(),
+            "unknown property \"tilt\": expected position, anchor, scale, rotation or opacity"
+                .into(),
         ),
         (
             E::FileMotionCurve { text: "wavy".into() },
@@ -462,7 +471,7 @@ fn cases() -> Vec<(ErrorText, String)> {
         ),
         (
             E::FileMotionOrder,
-            "motion lines go by property (position, anchor, scale, rotation), a value first, keys on increasing images"
+            "motion lines go by property (position, anchor, scale, rotation, opacity), a value first, keys on increasing images"
                 .into(),
         ),
         (

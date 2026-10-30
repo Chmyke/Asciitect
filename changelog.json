@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.1.7",
+    "date": "2026-10-30",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Every layer gets an Opacity you can animate, so a ghost can fade in, a light can flicker and a title can melt away, mixed for real with what lies below.",
+        "fr": "Chaque calque gagne une opacité qu'on peut animer : un fantôme apparaît en fondu, une lumière vacille, un titre s'efface, vraiment mélangés à ce qui est dessous."
+      },
+      {
+        "tag": "new",
+        "en": "Layers can live in groups: fold them away, hide, lock, solo, fade or move the whole bunch at once, and drag a layer in or out of a group as you please.",
+        "fr": "Les calques peuvent se ranger en groupes : repliez-les, cachez, verrouillez, isolez, estompez ou déplacez tout le paquet d'un coup, et glissez un calque dedans ou dehors à volonté."
+      },
+      {
+        "tag": "new",
+        "en": "Hold the fill button and sweep: every cell you cross gets filled, and one undo takes the whole sweep back.",
+        "fr": "Gardez le remplissage appuyé et balayez : chaque case traversée se remplit, et une seule annulation reprend tout le balayage."
+      }
+    ]
+  },
+  {
     "version": "0.1.6",
     "date": "2026-10-28",
     "items": [

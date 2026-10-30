@@ -41,6 +41,8 @@ pub fn block_and_dense() -> (Document, Document) {
                 name: name.into(),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             })
             .to_vec(),

@@ -2,9 +2,10 @@ use std::fmt;
 
 mod cels;
 mod compose;
+mod groups;
 mod timeline;
 pub use cels::Span;
-pub use compose::{Composition, Placed, Pose};
+pub use compose::{Composition, Placed, Pose, Posing, Stratum};
 pub use timeline::{FrameCel, LayerRuns, Motions, Run, TimelineEdit};
 
 use cels::CelStore;
@@ -17,6 +18,16 @@ use crate::{
     MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Motion, Op, OpError, Palette, Placement,
     Property, Reference, Rgb, check_cells,
 };
+
+/// What makes a layer a group: the layers just below it that are deeper are its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// Whether the timeline shows its content.
+    pub open: bool,
+}
+
+/// The most groups a layer may be in.
+pub const MAX_DEPTH: u8 = 8;
 
 /// The name and flags of one layer; its cells are the document's cels.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +42,26 @@ pub struct Layer {
     /// WHY boxed: `Op` holds a `Layer` by value in every history step, and four inline tracks
     /// would take an `Op` from 72 to about 190 bytes.
     pub motion: Box<Motion>,
+    /// `Some` for a group, which holds no drawing of its own: its eye, padlock, opacity and
+    /// motion apply to its content.
+    pub group: Option<Group>,
+    /// How many groups hold the layer; 0 at the top. `Document::validate` checks that the
+    /// depths make a tree (`groups.rs`).
+    pub depth: u8,
+}
+
+impl Layer {
+    /// A visible, unlocked layer that does not move, at the top level.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            visible: true,
+            locked: false,
+            motion: Box::default(),
+            group: None,
+            depth: 0,
+        }
+    }
 }
 
 /// One step of the animation.
@@ -135,6 +166,8 @@ impl NewLayer {
                 name: layer_name(&self.name),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             }),
             runs: self
@@ -182,6 +215,9 @@ pub enum DocError {
     BadPicture,
     /// The reference's opacity, width or position is outside its limits.
     BadPlacement,
+    /// The depths of the layers do not make groups: a layer is deeper than the group above it
+    /// allows, or deeper than `MAX_DEPTH`.
+    BadGroups,
     /// A converted layer was computed for another state of the drawing: its palette length,
     /// canvas size or frame count has changed since.
     Outdated,
@@ -210,6 +246,9 @@ impl DocError {
             Self::BadPlacement => ErrorText::BadPlacement {
                 max_width: MAX_REFERENCE_WIDTH,
                 max_offset: MAX_REFERENCE_OFFSET,
+            },
+            Self::BadGroups => ErrorText::BadGroups {
+                max_depth: MAX_DEPTH,
             },
             Self::Outdated => ErrorText::Outdated,
         }
@@ -312,6 +351,8 @@ impl Document {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],
@@ -593,6 +634,8 @@ impl Document {
             name: name.to_owned(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         });
         old
@@ -647,7 +690,7 @@ impl Document {
         let geo = self.geometry();
         stack(self.placed(frame).map(|placed| match replace {
             Some((replaced, cell)) if replaced == placed.layer => Some(cell),
-            _ => self.posed_cell(self.cel(placed.layer, frame)?, &placed.pose, &geo, x, y),
+            _ => self.posed_cell(self.cel(placed.layer, frame)?, &placed.posing, &geo, x, y),
         }))
     }
 
@@ -667,23 +710,25 @@ impl Document {
         rect: CellRect,
         only: Option<usize>,
     ) -> Option<Grid> {
-        if only.is_some_and(|layer| layer >= self.layers.len()) {
+        if only.is_some_and(|layer| layer >= self.layers.len()) || !self.holds_rect(frame, rect) {
             return None;
         }
+        self.merge(frame, rect, &self.placed_only(frame, only))
+    }
+
+    /// Whether frame `frame` exists and `rect` is a rectangle of the canvas with cells.
+    fn holds_rect(&self, frame: usize, rect: CellRect) -> bool {
         let inside = rect.w > 0
             && rect.h > 0
             && u64::from(rect.x) + u64::from(rect.w) <= u64::from(self.cols)
             && u64::from(rect.y) + u64::from(rect.h) <= u64::from(self.rows);
-        if frame >= self.frames.len() || !inside {
-            return None;
-        }
-        let placed: Vec<Placed> = match only {
-            Some(layer) => vec![Placed {
-                layer,
-                pose: self.pose(layer, frame),
-            }],
-            None => self.placed(frame).collect(),
-        };
+        frame < self.frames.len() && inside
+    }
+
+    /// The cells of `rect` in frame `frame`, from the layers of `placed` (top first) stacked by
+    /// the rule of `flatten`, whatever their opacity. `None` when one of them lacks a cel of the
+    /// canvas size; `rect` and `frame` are known to fit (`holds_rect`).
+    fn merge(&self, frame: usize, rect: CellRect, placed: &[Placed]) -> Option<Grid> {
         // The cels of those layers, top layer first.
         let grids: Vec<&Grid> = placed
             .iter()
@@ -693,7 +738,7 @@ impl Document {
             })
             .collect::<Option<_>>()?;
         let mut cells = Vec::with_capacity(rect.w as usize * rect.h as usize);
-        if placed.iter().all(|placed| placed.pose.is_identity()) {
+        if placed.iter().all(|placed| placed.posing.is_identity()) {
             // Read row by row rather than through `flatten_cell`, which looks each layer up
             // again for every cell.
             let visible: Vec<&[Cell]> = grids.iter().map(|grid| grid.cells()).collect();
@@ -709,7 +754,7 @@ impl Document {
             for y in rect.y as i32..(rect.y + rect.h) as i32 {
                 for x in rect.x as i32..(rect.x + rect.w) as i32 {
                     cells.push(stack(placed.iter().zip(&grids).map(|(placed, grid)| {
-                        self.posed_cell(grid, &placed.pose, &geo, x, y)
+                        self.posed_cell(grid, &placed.posing, &geo, x, y)
                     }))?);
                 }
             }
@@ -761,6 +806,9 @@ impl Document {
         self.cels.check(self.frames.len())?;
         if !self.mirror.fits(self.cols, self.rows) {
             return Err(DocError::BadMirror);
+        }
+        if !groups::holds(&self.layers) {
+            return Err(DocError::BadGroups);
         }
         for (index, tag) in self.tags.iter().enumerate() {
             if tag.from > tag.to || tag.to >= self.frames.len() {
@@ -1032,6 +1080,8 @@ mod tests {
                 name: "Base".into(),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],

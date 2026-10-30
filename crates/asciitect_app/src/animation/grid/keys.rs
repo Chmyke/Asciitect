@@ -12,7 +12,7 @@ use eframe::egui::{
 use super::blocks::column_under;
 use super::{
     AnimationPanel, DIMMED_ALPHA, FrameSelection, LINE_FAINT, NAME_LEFT, NAMES_WIDTH, Placement,
-    commit_rename, cover, dimmed, hover_outline, scroll_at_edge,
+    alone_shown, commit_rename, cover, dimmed, hover_outline, scroll_at_edge,
 };
 use crate::editor::Editor;
 use crate::layer_panel::{DIAMOND, paint_diamond};
@@ -42,6 +42,7 @@ fn named(property: Property) -> LayerProperty {
         Property::Anchor => LayerProperty::Anchor,
         Property::Scale => LayerProperty::Scale,
         Property::Rotation => LayerProperty::Rotation,
+        Property::Opacity => LayerProperty::Opacity,
     }
 }
 
@@ -107,7 +108,7 @@ pub(super) fn track_name(
         commit_rename(editor, panel);
         editor.session.set_layer(layer);
     }
-    if dimmed(editor.session.solo(), layer) {
+    if dimmed(alone_shown(&editor.session), layer) {
         ui.painter()
             .rect_filled(rect, 0.0, theme::BG.gamma_multiply(DIMMED_ALPHA));
     }

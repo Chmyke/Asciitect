@@ -1,13 +1,14 @@
 use asciitect_core::{
-    Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Ink,
-    Layer, MAX_CANVAS, MAX_CELLS, Mirror, Palette, Rgb, Tag, cell_count, check_cells,
+    Cell, CellShape, ColorId, DocError, Document, DocumentParts, Font, Frame, GlyphId, Grid, Group,
+    Ink, Layer, MAX_CANVAS, MAX_CELLS, MAX_DEPTH, Mirror, Palette, Rgb, Tag, cell_count,
+    check_cells,
 };
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::fontblock::{FontRead, write_font};
-use crate::motionblock::{MotionRead, is_motion_line, write_motion};
+use crate::motionblock::{MotionRead, is_motion_line, needs_format_6, write_motion};
 use crate::referenceblock::{ReferenceRead, write_reference};
 use crate::text::{FormatError, LineIndex, Lines, header};
 use asciitect_text::{ErrorText, FormatKind, MirrorAxis};
@@ -44,7 +45,10 @@ fn named_like_a_project(path: &Path) -> bool {
 /// drawing through several frames (a block) in format 5, which is format 4 where a cel that
 /// continues the block of the frame before is the single line `same <layer> <frame>` and the
 /// picture, if any, still follows the cels, and where the `value` and `key` lines of a layer's
-/// motion follow its `layer` line, so a drawing with a motion is in format 5 too; any other with a mirror axis in
+/// motion follow its `layer` line, so a drawing with a motion is in format 5 too; a drawing with
+/// an opacity that is not full or a group in format 6, which is format 5 where the motion lines
+/// may also be of the opacity, and where a group has a `group <open|closed>` line and a layer in
+/// a group a `depth <n>` line after its `layer` line; any other with a mirror axis in
 /// format 3, with its `cells` and `mirror` lines; any other with square cells in format 2, with
 /// its `cells` line; any other in format 1, byte for byte as it always was.
 pub fn write_project(doc: &Document) -> String {
@@ -54,7 +58,13 @@ pub fn write_project(doc: &Document) -> String {
     };
     let mirror = doc.mirror();
     let moves = doc.layers().iter().any(|layer| !layer.motion.is_neutral());
-    let format = if !doc.is_dense() || moves {
+    let fades = doc
+        .layers()
+        .iter()
+        .any(|layer| needs_format_6(&layer.motion) || layer.group.is_some());
+    let format = if fades {
+        6
+    } else if !doc.is_dense() || moves {
         5
     } else if doc.reference().is_some() {
         4
@@ -91,6 +101,16 @@ pub fn write_project(doc: &Document) -> String {
             "layer {visible} {locked} {}\n",
             one_line(&layer.name)
         ));
+        if let Some(group) = layer.group {
+            out.push_str(if group.open {
+                "group open\n"
+            } else {
+                "group closed\n"
+            });
+        }
+        if layer.depth > 0 {
+            out.push_str(&format!("depth {}\n", layer.depth));
+        }
         write_motion(&mut out, &layer.motion);
     }
     out.push_str(&format!("frames {}\n", doc.frames().len()));
@@ -299,9 +319,9 @@ impl ProjectRead {
                         slots: (start.format >= 5).then_some(slots),
                         tags,
                     };
-                    // Every cell was checked as it was read. Format 5 has a picture only if the
-                    // file goes on after the cels.
-                    if start.format < 4 || (start.format == 5 && lines.at_end()) {
+                    // Every cell was checked as it was read. Format 5 and later have a picture
+                    // only if the file goes on after the cels.
+                    if start.format < 4 || (start.format >= 5 && lines.at_end()) {
                         lines.expect_end()?;
                         return Document::from_checked_cells(parts)
                             .map(Some)
@@ -333,7 +353,7 @@ impl ProjectRead {
 
 /// The header, the canvas, the shape of the cells, the mirror axes and the palette.
 fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
-    let format = header(lines, "asciitect", FormatKind::Project, 5)?;
+    let format = header(lines, "asciitect", FormatKind::Project, 6)?;
 
     let fields = lines.fields("canvas", 2)?;
     let cols: u32 = lines.number(fields[0])?;
@@ -373,6 +393,40 @@ fn read_start(lines: &mut Lines) -> Result<Start, FormatError> {
         mirror,
         palette,
     })
+}
+
+/// Reads the `group <open|closed>` and `depth <n>` lines that may follow a `layer` line in a
+/// format 6 file: whether the layer is a group, and how many groups hold it.
+fn read_group_lines(lines: &mut Lines, start: &Start) -> Result<(Option<Group>, u8), FormatError> {
+    let next_is = |lines: &Lines, keyword: &str| {
+        start.format >= 6
+            && lines
+                .peek_line()
+                .is_some_and(|line| line.split_whitespace().next() == Some(keyword))
+    };
+    let mut group = None;
+    if next_is(lines, "group") {
+        let state = lines.fields("group", 1)?[0];
+        let open = match state {
+            "open" => true,
+            "closed" => false,
+            _ => {
+                return Err(lines.error(ErrorText::FileGroupState {
+                    text: state.to_owned(),
+                }));
+            }
+        };
+        group = Some(Group { open });
+    }
+    let mut depth = 0;
+    if next_is(lines, "depth") {
+        let text = lines.fields("depth", 1)?[0];
+        depth = lines.number(text)?;
+        if depth == 0 || depth > MAX_DEPTH {
+            return Err(lines.error(DocError::BadGroups.text()));
+        }
+    }
+    Ok((group, depth))
 }
 
 /// Reads the `cells <native|square>` line that a format 2 file has after its canvas.
@@ -431,7 +485,7 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
     check_budget(lines, layer_count, 1, &start)?;
     // The furthest key of each layer and its line, checked once the frames are known.
     let mut furthest: Vec<(usize, usize)> = Vec::new();
-    for _ in 0..layer_count {
+    for index in 0..layer_count {
         let line = lines.next_line()?;
         let mut parts = line.splitn(4, ' ');
         let visible = match (parts.next(), parts.next()) {
@@ -445,10 +499,18 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
             _ => return Err(lines.error(ErrorText::FileExpectedLayer)),
         };
         let name = one_line(parts.next().unwrap_or(""));
+        let (group, depth) = read_group_lines(lines, &start)?;
+        // Each layer must take a depth the one above allows: checked from below, pair by pair.
+        let below_too_deep = layers
+            .last()
+            .is_some_and(|below: &Layer| below.depth > depth + u8::from(group.is_some()));
+        if below_too_deep || (index + 1 == layer_count && depth > 0) {
+            return Err(lines.error(DocError::BadGroups.text()));
+        }
         let mut motion = MotionRead::default();
         // Format 5 only: in an older file such a line is not a layer line, and is refused as one.
         while start.format >= 5 && is_motion_line(lines) {
-            motion.line(lines)?;
+            motion.line(lines, start.format)?;
         }
         furthest.extend(motion.furthest);
         layers.push(Layer {
@@ -456,6 +518,8 @@ fn read_timeline(lines: &mut Lines, start: Start, font: Font) -> Result<Cels, Fo
             visible,
             locked,
             motion: Box::new(motion.motion),
+            group,
+            depth,
         });
     }
 
@@ -703,6 +767,8 @@ mod tests {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }],
@@ -908,6 +974,8 @@ mod tests {
                 name: "Layer 1".to_owned(),
                 visible: true,
                 locked: false,
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             }],
             frames: vec![Frame { duration_ms: 100 }; frames],
@@ -942,6 +1010,8 @@ mod tests {
             name: name.to_owned(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         };
         let mut backed = grid_with(Some(35));
@@ -1122,8 +1192,8 @@ mod tests {
     }
 
     #[test]
-    fn format_6_is_refused() {
-        let text = format_3("- -").replace("asciitect 3", "asciitect 6");
+    fn format_7_is_refused() {
+        let text = format_3("- -").replace("asciitect 3", "asciitect 7");
         let error = read_project(&text).unwrap_err();
         assert_eq!(error.line, 1, "{error}");
         assert!(
@@ -1728,9 +1798,9 @@ mod tests {
             ),
             ("asciitect 1".to_owned(), Some(2), "unexpected end of file"),
             (
-                TINY.replace("asciitect 1", "asciitect 6"),
+                TINY.replace("asciitect 1", "asciitect 7"),
                 Some(1),
-                "this project file needs a newer version of Asciitect (format 6)",
+                "this project file needs a newer version of Asciitect (format 7)",
             ),
             // Format 1 has no `cells` line.
             (

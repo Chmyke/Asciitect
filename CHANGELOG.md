@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 · 2026-10-30
+
+- **New** · Every layer gets an Opacity you can animate, so a ghost can fade in, a light can flicker and a title can melt away, mixed for real with what lies below.
+- **New** · Layers can live in groups: fold them away, hide, lock, solo, fade or move the whole bunch at once, and drag a layer in or out of a group as you please.
+- **New** · Hold the fill button and sweep: every cell you cross gets filled, and one undo takes the whole sweep back.
+
 ## 0.1.6 · 2026-10-28
 
 - **New** · A layer can now slide, grow and spin between two keyframes, so you draw it once and let it travel instead of redrawing it frame after frame.

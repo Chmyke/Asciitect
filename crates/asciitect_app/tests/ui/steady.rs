@@ -2427,6 +2427,7 @@ fn the_layer_section_reads_at_the_smallest_window() {
         LayerProperty::Anchor,
         LayerProperty::Scale,
         LayerProperty::Rotation,
+        LayerProperty::Opacity,
     ];
     let mut names: Vec<String> = Vec::new();
     let mut diamonds: Vec<String> = Vec::new();
@@ -2440,8 +2441,8 @@ fn the_layer_section_reads_at_the_smallest_window() {
             names.push(LayerText::Property(row).show().to_string());
         }
     }
-    // Four diamonds, six fields.
-    assert_eq!((diamonds.len(), names.len()), (4, 6));
+    // Five diamonds, seven fields.
+    assert_eq!((diamonds.len(), names.len()), (5, 7));
     for (role, list) in [(Role::Button, &diamonds), (Role::SpinButton, &names)] {
         for name in list {
             let rect = window.get_by_role_and_label(role, name).rect();

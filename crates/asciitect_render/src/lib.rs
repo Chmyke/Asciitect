@@ -3,7 +3,7 @@
 use std::fmt;
 
 use asciitect_core::{
-    CellGeometry, CellRect, CellShape, Document, Font, Glyph, Grid, Palette, Rgb,
+    CellGeometry, CellRect, CellShape, Document, Font, Glyph, Grid, Palette, Rgb, Stratum,
 };
 use asciitect_text::ErrorText;
 
@@ -71,10 +71,69 @@ impl fmt::Display for RenderError {
 
 impl std::error::Error for RenderError {}
 
-/// Renders one frame with its visible layers merged, its cells in the shape of the drawing.
+/// Renders one frame with its visible layers merged, its cells in the shape of the drawing; a
+/// faded layer fades over the pixels below it.
 pub fn render_frame(doc: &Document, frame: usize, scale: u32) -> Result<Image, RenderError> {
-    let grid = doc.flatten(frame).ok_or(RenderError::NoSuchFrame)?;
-    render_grid(&grid, &doc.font, doc.cell_shape(), &doc.palette, scale)
+    let canvas = CellRect {
+        x: 0,
+        y: 0,
+        w: doc.cols(),
+        h: doc.rows(),
+    };
+    let strata = doc
+        .strata_rect(frame, canvas, None)
+        .ok_or(RenderError::NoSuchFrame)?;
+    layered(strata, |grid| {
+        render_grid(grid, &doc.font, doc.cell_shape(), &doc.palette, scale)
+    })
+}
+
+/// The image of `strata`, bottom first, each rendered by `render` and faded over the ones below
+/// it; one stratum at 100 is `render` of its grid, byte for byte.
+pub(crate) fn layered(
+    strata: Vec<Stratum>,
+    mut render: impl FnMut(&Grid) -> Result<Image, RenderError>,
+) -> Result<Image, RenderError> {
+    let mut strata = strata.into_iter();
+    let first = strata.next().ok_or(RenderError::Empty)?;
+    let mut image = render(&first.grid)?;
+    fade(&mut image.rgba, first.opacity);
+    for stratum in strata {
+        let top = render(&stratum.grid)?;
+        blend_over(&mut image.rgba, &top.rgba, stratum.opacity);
+    }
+    Ok(image)
+}
+
+/// Fades straight RGBA `pixels` to `opacity` percent: their alpha only, rounded.
+fn fade(pixels: &mut [u8], opacity: u8) {
+    if opacity >= 100 {
+        return;
+    }
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel[3] = ((u32::from(pixel[3]) * u32::from(opacity) + 50) / 100) as u8;
+    }
+}
+
+/// Lays straight RGBA `top` over `base`, of the same size, `top` faded to `opacity` percent: the
+/// usual "over" of two images, in integers, rounded to the nearest.
+pub(crate) fn blend_over(base: &mut [u8], top: &[u8], opacity: u8) {
+    let opacity = u32::from(opacity.min(100));
+    for (below, above) in base.chunks_exact_mut(4).zip(top.chunks_exact(4)) {
+        let top_alpha = (u32::from(above[3]) * opacity + 50) / 100;
+        if top_alpha == 0 {
+            continue;
+        }
+        // Both weights scaled by 255: what shows of the top, and of the base through it.
+        let shows = top_alpha * 255;
+        let through = u32::from(below[3]) * (255 - top_alpha);
+        let total = shows + through;
+        for c in 0..3 {
+            let mixed = u32::from(above[c]) * shows + u32::from(below[c]) * through;
+            below[c] = ((mixed + total / 2) / total) as u8;
+        }
+        below[3] = ((total + 127) / 255) as u8;
+    }
 }
 
 /// Renders one rectangle of a frame, layers merged: what an edit touched, not the whole canvas.
@@ -113,10 +172,12 @@ pub fn render_region_only(
     if frame >= doc.frames().len() {
         return Err(RenderError::NoSuchFrame);
     }
-    let grid = doc
-        .flatten_rect_only(frame, rect, only)
+    let strata = doc
+        .strata_rect(frame, rect, only)
         .ok_or(RenderError::OutsideCanvas)?;
-    render_grid(&grid, &doc.font, shape, &doc.palette, scale)
+    layered(strata, |grid| {
+        render_grid(grid, &doc.font, shape, &doc.palette, scale)
+    })
 }
 
 /// Renders a grid of cells of `shape`: in a square cell the glyph is centered and the background
@@ -460,6 +521,68 @@ mod tests {
         let image = render_frame(&doc, 0, 1).unwrap();
         assert_eq!(pixels(&image), vec![white, navy, navy, white]);
         assert_eq!(render_frame(&doc, 5, 1), Err(RenderError::NoSuchFrame));
+    }
+
+    #[test]
+    fn a_faded_layer_blends_over_the_pixels_below() {
+        let mut doc = Document::new(1, 1, font()).unwrap();
+        doc.palette = Palette::from_colors(vec![Rgb::new(0, 0, 0), Rgb::new(255, 255, 255)]);
+        doc.add_layer("Top");
+        let paper = Cell {
+            ink: None,
+            bg: Some(ColorId(0)),
+        };
+        doc.cel_mut(0, 0).unwrap().set(0, 0, paper);
+        doc.cel_mut(1, 0).unwrap().set(
+            0,
+            0,
+            Cell {
+                ink: ink(1, 1),
+                bg: None,
+            },
+        );
+        let fade = |doc: &mut Document, layer: usize, percent: i32| {
+            doc.layer_mut(layer).unwrap().motion.set(
+                asciitect_core::Property::Opacity,
+                None,
+                asciitect_core::Value::Number(percent),
+            );
+        };
+        fade(&mut doc, 1, 50);
+        let grey = [128, 128, 128, 255];
+        let black = [0, 0, 0, 255];
+        let image = render_frame(&doc, 0, 1).unwrap();
+        assert_eq!(pixels(&image), vec![grey, black, black, grey]);
+        // The same pixels through every renderer of the screen and the previews.
+        let whole = CellRect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        };
+        assert_eq!(render_region(&doc, 0, whole, 1).unwrap(), image);
+        assert_eq!(render_thumbnail(&doc, 0, (2, 2)).unwrap(), image);
+        let (_, _, reduced) = render_reduced(&doc, 0, whole, CellShape::Native, 2).unwrap();
+        assert_eq!(pixels(&reduced), vec![grey]);
+        // A faded bottom layer over nothing keeps its colors and loses alpha.
+        fade(&mut doc, 1, 100);
+        fade(&mut doc, 0, 25);
+        doc.layer_mut(1).unwrap().visible = false;
+        let image = render_frame(&doc, 0, 1).unwrap();
+        assert_eq!(pixels(&image), vec![[0, 0, 0, 64]; 4]);
+    }
+
+    #[test]
+    fn blending_rounds_to_the_nearest_and_skips_what_is_clear() {
+        let mut base = vec![10, 20, 30, 255, 1, 2, 3, 4];
+        blend_over(&mut base, &[250, 250, 250, 255, 9, 9, 9, 0], 100);
+        assert_eq!(base, [250, 250, 250, 255, 1, 2, 3, 4]);
+        let mut base = vec![0, 0, 0, 0];
+        blend_over(&mut base, &[200, 100, 0, 255], 40);
+        assert_eq!(base, [200, 100, 0, 102]);
+        let mut base = vec![0, 0, 0, 255];
+        blend_over(&mut base, &[255, 255, 255, 255], 1);
+        assert_eq!(base, [3, 3, 3, 255]);
     }
 
     fn crop(image: &Image, left: u32, top: u32, width: u32, height: u32) -> Image {

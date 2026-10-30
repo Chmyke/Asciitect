@@ -1,5 +1,5 @@
-//! The `value` and `key` lines of format 5: a motion reads back as written, a neutral one costs
-//! nothing, a damaged one is refused on its line.
+//! The `value` and `key` lines of formats 5 and 6: a motion reads back as written, a neutral one
+//! costs nothing, a damaged one is refused on its line, an opacity needs format 6.
 
 use asciitect_core::{Ease, Property, Value};
 use asciitect_io::{read_project, write_project};
@@ -162,4 +162,76 @@ fn motion_lines_need_format_5_and_a_layer() {
     // A key before any layer line.
     let early = text().replacen("layers 1\n", "layers 1\nkey rotation 0 90 linear\n", 1);
     assert!(read_project(&early).is_err());
+}
+
+#[test]
+fn an_opacity_is_written_in_format_6_and_only_there() {
+    let mut doc = support::motion::sliding_block();
+    let motion = &mut doc.layer_mut(0).unwrap().motion;
+    motion.set(Property::Opacity, None, Value::Number(40));
+    motion.set(Property::Opacity, Some(3), Value::Number(0));
+    motion.opacity.keys[0].ease = Ease::EASE_OUT;
+    let faded = write_project(&doc);
+    assert!(
+        faded.starts_with(
+            "asciitect 6
+"
+        ),
+        "{faded}"
+    );
+    assert!(faded.contains(
+        "key rotation 11 90 linear
+value opacity 40
+key opacity 3 0 ease-out
+"
+    ));
+    assert_eq!(read_project(&faded), Ok(doc.clone()));
+
+    // Back to full, the drawing goes back to format 5, byte for byte.
+    let motion = &mut doc.layer_mut(0).unwrap().motion;
+    motion.remove_key(Property::Opacity, 3);
+    motion.set(Property::Opacity, None, Value::Number(100));
+    assert_eq!(write_project(&doc), text());
+
+    // An opacity line in a format 5 file is refused on its line; out of bounds too.
+    let five = faded.replacen("asciitect 6", "asciitect 5", 1);
+    let line = five
+        .lines()
+        .position(|l| l.starts_with("value opacity"))
+        .unwrap()
+        + 1;
+    assert_eq!(read_project(&five).err().map(|e| e.line), Some(line));
+    let over = faded.replacen("value opacity 40", "value opacity 101", 1);
+    assert_eq!(read_project(&over).err().map(|e| e.line), Some(line));
+}
+
+#[test]
+fn groups_are_written_in_format_6_and_read_back() {
+    let mut doc = support::motion::sliding_block();
+    let mut group = asciitect_core::Layer::new("Box");
+    group.group = Some(asciitect_core::Group { open: false });
+    doc.add_layer("Box");
+    *doc.layer_mut(1).unwrap() = group;
+    doc.layer_mut(0).unwrap().depth = 1;
+    doc.validate().unwrap();
+    let text = write_project(&doc);
+    assert!(text.starts_with("asciitect 6\n"), "{text}");
+    assert!(text.contains("layer visible unlocked Block\ndepth 1\nkey position 0"));
+    assert!(text.contains("layer visible unlocked Box\ngroup closed\nframes"));
+    assert_eq!(read_project(&text), Ok(doc));
+
+    // A bad state, a depth the group above does not allow, a depth past the top: refused on
+    // their line.
+    let line_of =
+        |text: &str, start: &str| text.lines().position(|l| l.starts_with(start)).unwrap() + 1;
+    let ajar = text.replacen("group closed", "group ajar", 1);
+    assert_eq!(
+        read_project(&ajar).err().map(|e| e.line),
+        Some(line_of(&ajar, "group"))
+    );
+    let lone = text.replacen("group closed\n", "", 1);
+    let refused = read_project(&lone).unwrap_err();
+    assert!(refused.message.to_string().contains("deeper"), "{refused}");
+    let five = text.replacen("asciitect 6", "asciitect 5", 1);
+    assert!(read_project(&five).is_err());
 }

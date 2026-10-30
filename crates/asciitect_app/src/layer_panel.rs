@@ -7,7 +7,7 @@
 
 use std::ops::RangeInclusive;
 
-use asciitect_core::{CELLS, Motion, Property, ROTATION, SCALE, Session, Value};
+use asciitect_core::{CELLS, Motion, OPACITY, Property, ROTATION, SCALE, Session, Value};
 use eframe::egui::{
     self, Align, Color32, DragValue, Label, Layout, Painter, Response, RichText, Sense, Shape,
     Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
@@ -27,11 +27,12 @@ const FIELD_WIDTH: f32 = 60.0;
 pub(crate) const DIAMOND: f32 = 18.0;
 
 /// The rows of the section, top to bottom.
-const ROWS: [(LayerProperty, Property); 4] = [
+const ROWS: [(LayerProperty, Property); 5] = [
     (LayerProperty::Position, Property::Position),
     (LayerProperty::Anchor, Property::Anchor),
     (LayerProperty::Scale, Property::Scale),
     (LayerProperty::Rotation, Property::Rotation),
+    (LayerProperty::Opacity, Property::Opacity),
 ];
 
 /// What the section keeps between frames: whether it is open.
@@ -44,10 +45,10 @@ impl LayerPanel {
     /// The section, at the foot of the column: the rows first when it is open, then the header
     /// that opens it. The header is last, so that it keeps its place and the rows open upward.
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
-        // WHY: compact rows, so that the four of them and the header fit in the column of the
+        // WHY: compact rows, so that the five of them and the header fit in the column of the
         // smallest window, under the preview.
-        ui.spacing_mut().interact_size.y = DIAMOND + 2.0;
-        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.spacing_mut().interact_size.y = DIAMOND + 1.0;
+        ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().button_padding = vec2(4.0, 2.0);
         if self.open {
             rows(ui, &mut editor.session);
@@ -236,6 +237,7 @@ fn fields(
             let mut value = n;
             let (range, suffix) = match property {
                 Property::Scale => (SCALE, LayerText::PercentSuffix.show().to_string()),
+                Property::Opacity => (OPACITY, LayerText::PercentSuffix.show().to_string()),
                 _ => (ROTATION, LayerText::DegreesSuffix.show().to_string()),
             };
             let response = field(ui, &mut value, range, None, &suffix, None, name);

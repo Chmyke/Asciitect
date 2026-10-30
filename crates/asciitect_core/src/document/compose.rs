@@ -1,13 +1,16 @@
-//! ROLE: A frame of the document as its visible layers, each with the pose its motion gives it
-//! there, and the cell a posed layer shows at each cell of the canvas.
+//! ROLE: A frame of the document as its visible layers, each with the poses its motion and its
+//! groups' give it there and its opacity, the cell a posed layer shows at each cell of the
+//! canvas, and the strata of layers that fade as one.
 //! INVARIANTS: The identity pose shows a layer as drawn. A pose moves by whole cells; scale and
 //! rotation copy whole cells (glyph, colors) from the drawing, read at the middle of each cell of
 //! the canvas in pixels, so that cells keep their proportions; the glyph is turned to the nearest
 //! quarter. What comes from outside the drawing is transparent; what leaves the canvas is cut.
+//! A layer in groups goes through its groups' poses, outermost first, then its own: the same
+//! cells as the group's content stacked, then posed as one layer (spec R4 5.1).
 
 use super::Document;
 use crate::turn::turned_glyph;
-use crate::{Cell, CellGeometry, CellPoint, Grid, Property, Turn};
+use crate::{Cell, CellGeometry, CellPoint, CellRect, Grid, Property, Turn};
 
 /// Where and how a layer is shown at one frame: its motion resolved, positions in whole cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,16 +76,6 @@ impl Pose {
         ((self.degrees / 90.0).round() as i64).rem_euclid(4) as u8
     }
 
-    /// The turns that take a glyph through `quarter` quarters.
-    fn turns(&self) -> &'static [Turn] {
-        match self.quarter() {
-            0 => &[],
-            1 => &[Turn::RotateRight],
-            2 => &[Turn::RotateRight, Turn::RotateRight],
-            _ => &[Turn::RotateLeft],
-        }
-    }
-
     /// The cell of a `cols` by `rows` drawing that cell (`x`, `y`) of the canvas shows under this
     /// pose, with cells of `geo`; `None` when it comes from outside the drawing.
     pub fn source_cell(
@@ -119,12 +112,108 @@ impl Pose {
     }
 }
 
-/// One layer of a composition, with its pose at the composition's frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The turns that take a glyph through `quarter` quarters, clockwise.
+fn turns(quarter: u8) -> &'static [Turn] {
+    match quarter % 4 {
+        0 => &[],
+        1 => &[Turn::RotateRight],
+        2 => &[Turn::RotateRight, Turn::RotateRight],
+        _ => &[Turn::RotateLeft],
+    }
+}
+
+/// The poses that bring a layer's drawing to the canvas: its groups', outermost first, then its
+/// own, the identities left out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Posing {
+    poses: Vec<Pose>,
+}
+
+impl Posing {
+    /// The posing of one pose.
+    pub fn single(pose: Pose) -> Self {
+        Self {
+            poses: if pose.is_identity() {
+                Vec::new()
+            } else {
+                vec![pose]
+            },
+        }
+    }
+
+    /// The poses, outermost first.
+    pub fn poses(&self) -> &[Pose] {
+        &self.poses
+    }
+
+    /// Whether the layer shows as drawn.
+    pub fn is_identity(&self) -> bool {
+        self.poses.is_empty()
+    }
+
+    /// Whether every pose only moves the layer: then `offset` is the whole move.
+    pub fn is_translation(&self) -> bool {
+        self.poses.iter().all(Pose::is_translation)
+    }
+
+    /// How far the poses move the layer, in cells, added up.
+    pub fn offset(&self) -> CellPoint {
+        self.poses.iter().fold((0, 0), |(x, y), pose| {
+            (
+                x.saturating_add(pose.offset.0),
+                y.saturating_add(pose.offset.1),
+            )
+        })
+    }
+
+    /// The quarter turns the glyphs take, clockwise, from 0 to 3: the poses' added up.
+    pub fn quarter(&self) -> u8 {
+        self.poses
+            .iter()
+            .fold(0, |q, pose| (q + pose.quarter()) % 4)
+    }
+
+    /// The cell of a `cols` by `rows` drawing that cell (`x`, `y`) of the canvas shows through
+    /// every pose, with cells of `geo`; `None` when it comes from outside the drawing.
+    pub fn source_cell(
+        &self,
+        geo: &CellGeometry,
+        cols: u32,
+        rows: u32,
+        x: i32,
+        y: i32,
+    ) -> Option<(u32, u32)> {
+        let mut at = (x, y);
+        for pose in &self.poses {
+            let (sx, sy) = pose.source_cell(geo, cols, rows, at.0, at.1)?;
+            // A cell of a canvas, which holds at most `MAX_CANVAS` cells a side.
+            at = (sx as i32, sy as i32);
+        }
+        let inside = (0..i64::from(cols)).contains(&i64::from(at.0))
+            && (0..i64::from(rows)).contains(&i64::from(at.1));
+        inside.then_some((at.0 as u32, at.1 as u32))
+    }
+}
+
+/// One layer of a composition, with its poses and opacity at the composition's frame.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
     /// Index of the layer, bottom first.
     pub layer: usize,
-    pub pose: Pose,
+    pub posing: Posing,
+    /// Percent, 1 to 100: its own opacity times its groups', rounded.
+    pub opacity: u8,
+    /// The outermost of the layer and its groups whose own opacity is not full: the layers that
+    /// share it fade as one. `None` when all are full.
+    pub fading: Option<usize>,
+}
+
+/// Layers that fade as one, merged by the rule of `flatten`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stratum {
+    pub grid: Grid,
+    /// Percent, 1 to 100.
+    pub opacity: u8,
 }
 
 /// A frame as its visible layers, posed.
@@ -158,15 +247,124 @@ impl Document {
         }
     }
 
-    /// The visible layers of frame `frame`, top first, each with its pose there.
+    /// The poses of layer `layer` and its groups at frame `frame`, outermost first.
+    pub fn posing(&self, layer: usize, frame: usize) -> Posing {
+        self.posing_below(layer, frame, None)
+    }
+
+    /// `posing` with the groups counted up to `top`, not included.
+    fn posing_below(&self, layer: usize, frame: usize, top: Option<usize>) -> Posing {
+        Posing {
+            poses: self
+                .chain(layer, top)
+                .into_iter()
+                .map(|l| self.pose(l, frame))
+                .filter(|pose| !pose.is_identity())
+                .collect(),
+        }
+    }
+
+    /// Layer `layer` and its groups up to `top` (not included), outermost first.
+    fn chain(&self, layer: usize, top: Option<usize>) -> Vec<usize> {
+        let mut chain: Vec<usize> = self
+            .ancestors(layer)
+            .take_while(|&group| Some(group) != top)
+            .collect();
+        chain.reverse();
+        chain.push(layer);
+        chain
+    }
+
+    /// Layer `layer` placed at frame `frame`, its groups counted up to `top` (not included);
+    /// `None` when it shows nothing there: a group, or an opacity of 0.
+    fn place(&self, layer: usize, frame: usize, top: Option<usize>) -> Option<Placed> {
+        if self.layers.get(layer)?.group.is_some() {
+            return None;
+        }
+        let mut opacity = 1.0;
+        let mut fading = None;
+        for l in self.chain(layer, top) {
+            let own = self.layers[l].motion.opacity.shown(frame);
+            opacity *= f64::from(own) / 100.0;
+            if own < 100 && fading.is_none() {
+                fading = Some(l);
+            }
+        }
+        let opacity = (opacity * 100.0).round() as u8;
+        (opacity > 0).then(|| Placed {
+            layer,
+            posing: self.posing_below(layer, frame, top),
+            opacity,
+            fading,
+        })
+    }
+
+    /// The visible layers of frame `frame`, top first, each with its poses and opacity there.
     pub(super) fn placed(&self, frame: usize) -> impl Iterator<Item = Placed> + '_ {
         (0..self.layers.len())
             .rev()
-            .filter(|&layer| self.layers[layer].visible)
-            .map(move |layer| Placed {
-                layer,
-                pose: self.pose(layer, frame),
+            .filter(|&layer| self.shown(layer))
+            .filter_map(move |layer| self.place(layer, frame, None))
+    }
+
+    /// `placed`, or with `only`, that layer alone whatever its eye says; for a group, its
+    /// content as its own eyes show it, through the group's poses and opacity: the screen of a
+    /// layer in solo. The groups that hold `only` are left out.
+    pub(super) fn placed_only(&self, frame: usize, only: Option<usize>) -> Vec<Placed> {
+        let Some(only) = only else {
+            return self.placed(frame).collect();
+        };
+        let outer = self.parent(only);
+        self.subtree(only)
+            .rev()
+            .filter(|&layer| {
+                layer == only
+                    || self
+                        .chain(layer, Some(only))
+                        .into_iter()
+                        .all(|l| self.layers[l].visible)
             })
+            .filter_map(|layer| self.place(layer, frame, outer))
+            .collect()
+    }
+
+    /// Whether a layer shown at frame `frame` fades there: then the frame is more than its
+    /// flattened cells.
+    pub fn fades(&self, frame: usize) -> bool {
+        self.placed(frame).any(|placed| placed.opacity < 100)
+    }
+
+    /// The strata of `rect` in frame `frame`, bottom first: neighbouring layers of one opacity
+    /// that fade as one (`Placed::fading`) merge by the rule of `flatten`, a stratum per change.
+    /// A drawing without fading gives one stratum at 100, the cells of `flatten_rect_only`.
+    /// `None` as for `flatten_rect_only`.
+    pub fn strata_rect(
+        &self,
+        frame: usize,
+        rect: CellRect,
+        only: Option<usize>,
+    ) -> Option<Vec<Stratum>> {
+        if only.is_some_and(|layer| layer >= self.layers.len()) || !self.holds_rect(frame, rect) {
+            return None;
+        }
+        let placed = self.placed_only(frame, only);
+        let mut strata = Vec::new();
+        let mut start = 0;
+        while start < placed.len() || strata.is_empty() {
+            let key = placed.get(start).map(|p| (p.opacity, p.fading));
+            let end = start
+                + placed[start..]
+                    .iter()
+                    .take_while(|p| Some((p.opacity, p.fading)) == key)
+                    .count();
+            strata.push(Stratum {
+                grid: self.merge(frame, rect, &placed[start..end])?,
+                opacity: key.map_or(100, |(opacity, _)| opacity),
+            });
+            start = end;
+        }
+        strata.reverse();
+        Some(strata)
     }
 
     /// Frame `frame` as its visible layers, posed; `None` when the frame does not exist.
@@ -188,28 +386,28 @@ impl Document {
             return None;
         }
         let grid = self.cel(placed.layer, frame)?;
-        self.posed_cell(grid, &placed.pose, &self.geometry(), x, y)
+        self.posed_cell(grid, &placed.posing, &self.geometry(), x, y)
     }
 
-    /// What `grid`, posed by `pose`, shows at cell (`x`, `y`) of the canvas, with cells of
-    /// `geo`; `None` only when `grid` lacks the cell the pose reads.
+    /// What `grid`, posed by `posing`, shows at cell (`x`, `y`) of the canvas, with cells of
+    /// `geo`; `None` only when `grid` lacks the cell the poses read.
     pub(super) fn posed_cell(
         &self,
         grid: &Grid,
-        pose: &Pose,
+        posing: &Posing,
         geo: &CellGeometry,
         x: i32,
         y: i32,
     ) -> Option<Cell> {
-        if pose.is_identity() {
+        if posing.is_identity() {
             return grid.get(x, y);
         }
-        let Some((sx, sy)) = pose.source_cell(geo, self.cols, self.rows, x, y) else {
+        let Some((sx, sy)) = posing.source_cell(geo, self.cols, self.rows, x, y) else {
             return Some(Cell::EMPTY);
         };
         let mut cell = grid.get(sx as i32, sy as i32)?;
         if let Some(ink) = &mut cell.ink {
-            for &turn in pose.turns() {
+            for &turn in turns(posing.quarter()) {
                 ink.glyph = turned_glyph(&self.font, ink.glyph, turn);
             }
         }
@@ -483,13 +681,158 @@ mod tests {
         key(&mut doc, 0, Property::Rotation, 0, Value::Number(180));
         let placed = Placed {
             layer: 0,
-            pose: doc.pose(0, 0),
+            posing: doc.posing(0, 0),
+            opacity: 100,
+            fading: None,
         };
-        assert_eq!(placed.pose.quarter(), 2);
+        assert_eq!(placed.posing.quarter(), 2);
         assert_eq!(doc.placed_cell(&placed, 0, 4, 4), Some(inked(HORIZONTAL)));
         assert_eq!(doc.placed_cell(&placed, 0, 0, 0), Some(Cell::EMPTY));
         assert_eq!(doc.placed_cell(&placed, 3, 4, 4), None);
         assert_eq!(doc.placed_cell(&placed, 0, 9, 4), None);
+    }
+
+    /// Makes layer `group` a group holding the `count` layers just below it.
+    fn group(doc: &mut Document, group: usize, count: usize) {
+        let depth = doc.layers()[group].depth;
+        doc.layer_mut(group).unwrap().group = Some(crate::Group { open: true });
+        for layer in group - count..group {
+            doc.layer_mut(layer).unwrap().depth += depth + 1;
+        }
+        doc.validate().unwrap();
+    }
+
+    fn canvas(doc: &Document) -> CellRect {
+        CellRect {
+            x: 0,
+            y: 0,
+            w: doc.cols(),
+            h: doc.rows(),
+        }
+    }
+
+    #[test]
+    fn a_drawing_without_fading_is_one_stratum_of_its_flattened_cells() {
+        let mut doc = Document::new(6, 4, font(8, 8)).unwrap();
+        doc.add_layer("top");
+        draw(&mut doc, 0, 0, &[(0, 0), (1, 1)], A);
+        draw(&mut doc, 1, 0, &[(1, 1)], HORIZONTAL);
+        let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
+        assert_eq!(
+            strata,
+            [Stratum {
+                grid: doc.flatten(0).unwrap(),
+                opacity: 100
+            }]
+        );
+        // Nothing shown at all is still one empty stratum.
+        doc.layer_mut(0).unwrap().visible = false;
+        doc.layer_mut(1).unwrap().visible = false;
+        let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
+        assert_eq!(strata.len(), 1);
+        assert!(strata[0].grid.is_blank() && strata[0].opacity == 100);
+    }
+
+    #[test]
+    fn a_faded_layer_is_a_stratum_of_its_own_and_zero_is_nothing() {
+        let mut doc = Document::new(6, 4, font(8, 8)).unwrap();
+        doc.add_layer("middle");
+        doc.add_layer("top");
+        for layer in 0..3 {
+            draw(&mut doc, layer, 0, &[(layer as i32, 0)], A);
+        }
+        doc.layer_mut(1)
+            .unwrap()
+            .motion
+            .set(Property::Opacity, None, Value::Number(40));
+        let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
+        let opacities: Vec<u8> = strata.iter().map(|s| s.opacity).collect();
+        assert_eq!(opacities, [100, 40, 100], "bottom first");
+        assert_eq!(strata[1].grid.get(1, 0), Some(inked(A)));
+        assert_eq!(strata[1].grid.get(0, 0), Some(Cell::EMPTY));
+        // The text and every other flatten keep the top glyph whatever the opacity.
+        assert_eq!(doc.flatten_cell(0, 1, 0), Some(inked(A)));
+        // At 0 the layer shows nothing anywhere, flatten included.
+        doc.layer_mut(1)
+            .unwrap()
+            .motion
+            .set(Property::Opacity, None, Value::Number(0));
+        assert_eq!(doc.strata_rect(0, canvas(&doc), None).unwrap().len(), 1);
+        assert_eq!(doc.flatten_cell(0, 1, 0), Some(Cell::EMPTY));
+    }
+
+    #[test]
+    fn a_faded_group_fades_its_content_as_one_stratum() {
+        let mut doc = Document::new(6, 4, font(8, 8)).unwrap();
+        doc.add_layer("inner top");
+        doc.add_layer("group");
+        group(&mut doc, 2, 2);
+        draw(&mut doc, 0, 0, &[(0, 0)], A);
+        draw(&mut doc, 1, 0, &[(0, 0), (1, 0)], HORIZONTAL);
+        doc.layer_mut(2)
+            .unwrap()
+            .motion
+            .set(Property::Opacity, None, Value::Number(50));
+        let strata = doc.strata_rect(0, canvas(&doc), None).unwrap();
+        assert_eq!(strata.len(), 1);
+        assert_eq!(strata[0].opacity, 50);
+        // Inside, the top glyph wins as on any stack.
+        assert_eq!(strata[0].grid.get(0, 0), Some(inked(HORIZONTAL)));
+        // A faded layer inside multiplies: 50 % of 50 %.
+        doc.layer_mut(0)
+            .unwrap()
+            .motion
+            .set(Property::Opacity, None, Value::Number(50));
+        let opacities: Vec<u8> = doc
+            .strata_rect(0, canvas(&doc), None)
+            .unwrap()
+            .iter()
+            .map(|s| s.opacity)
+            .collect();
+        assert_eq!(opacities, [25, 50]);
+    }
+
+    #[test]
+    fn a_turned_group_shows_its_content_stacked_then_turned() {
+        let mut doc = Document::new(9, 9, font(8, 8)).unwrap();
+        doc.add_layer("upper");
+        doc.add_layer("group");
+        group(&mut doc, 2, 2);
+        draw(&mut doc, 0, 0, &[(6, 4), (4, 1)], HORIZONTAL);
+        draw(&mut doc, 1, 0, &[(5, 2)], A);
+        // The same content on one layer, turned by itself.
+        let mut flat = Document::new(9, 9, font(8, 8)).unwrap();
+        draw(&mut flat, 0, 0, &[(6, 4), (4, 1)], HORIZONTAL);
+        draw(&mut flat, 0, 0, &[(5, 2)], A);
+        key(&mut flat, 0, Property::Rotation, 0, Value::Number(90));
+        key(&mut doc, 2, Property::Rotation, 0, Value::Number(90));
+        assert_eq!(doc.flatten(0), flat.flatten(0));
+        assert!(
+            glyphs(&doc).contains(&(4, 6, VERTICAL)),
+            "{:?}",
+            glyphs(&doc)
+        );
+        // A layer moved inside a moved group goes both ways.
+        key(&mut doc, 2, Property::Rotation, 0, Value::Number(0));
+        key(&mut doc, 2, Property::Position, 0, Value::Point((1, 0)));
+        key(&mut doc, 1, Property::Position, 0, Value::Point((0, 2)));
+        assert_eq!(doc.posing(1, 0).offset(), (1, 2));
+        assert!(places(&doc).contains(&(6, 4)), "{:?}", places(&doc));
+    }
+
+    #[test]
+    fn a_hidden_group_hides_its_content_and_its_solo_shows_it() {
+        let mut doc = Document::new(6, 4, font(8, 8)).unwrap();
+        doc.add_layer("inner");
+        doc.add_layer("group");
+        group(&mut doc, 2, 1);
+        draw(&mut doc, 0, 0, &[(0, 0)], A);
+        draw(&mut doc, 1, 0, &[(1, 0)], A);
+        doc.layer_mut(2).unwrap().visible = false;
+        assert_eq!(places(&doc), BTreeSet::from([(0, 0)]));
+        let solo = doc.flatten_rect_only(0, canvas(&doc), Some(2)).unwrap();
+        assert_eq!(solo.get(1, 0), Some(inked(A)));
+        assert_eq!(solo.get(0, 0), Some(Cell::EMPTY));
     }
 
     #[test]

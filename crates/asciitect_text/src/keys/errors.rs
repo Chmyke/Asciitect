@@ -66,6 +66,9 @@ pub enum ErrorText {
         max_width: u32,
         max_offset: i32,
     },
+    BadGroups {
+        max_depth: u8,
+    },
     Outdated,
     // Font.
     BadCellSize {
@@ -256,6 +259,9 @@ pub enum ErrorText {
     },
     FileExpectedLayer,
     FileExpectedTag,
+    FileGroupState {
+        text: String,
+    },
     FileMotionProperty {
         text: String,
     },

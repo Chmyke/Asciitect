@@ -22,6 +22,8 @@ fn six() -> Document {
             name: "Base".into(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         }],
         frames: vec![Frame { duration_ms: 100 }; 6],
@@ -57,7 +59,7 @@ fn random_motions_save_and_reopen_unchanged() {
         let motion = &mut doc.layer_mut(0).unwrap().motion;
         for _ in 0..rng.below(20) {
             let frame = (rng.below(3) != 0).then(|| rng.below(6));
-            let property = Property::ALL[rng.below(4)];
+            let property = Property::ALL[rng.below(5)];
             let point = |rng: &mut gestures::Lcg| rng.below(8193) as i32 - 4096;
             let value = match property {
                 Property::Position | Property::Anchor => {
@@ -65,6 +67,7 @@ fn random_motions_save_and_reopen_unchanged() {
                 }
                 Property::Scale => Value::Number(1 + rng.below(1600) as i32),
                 Property::Rotation => Value::Number(rng.below(72_001) as i32 - 36_000),
+                Property::Opacity => Value::Number(rng.below(101) as i32),
             };
             motion.set(property, frame, value);
             if let Some(frame) = frame {

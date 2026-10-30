@@ -453,6 +453,21 @@ impl CelStore {
         self.debug_check();
     }
 
+    /// Puts the layers in a new order: the layer at index `k` becomes the one at `olds[k]`, a
+    /// permutation of the layers.
+    pub(crate) fn permute_layers(&mut self, olds: &[usize]) {
+        let n = self.layers;
+        debug_assert_eq!(olds.len(), n);
+        for row in self.slots.chunks_mut(n) {
+            let before = row.to_vec();
+            for (slot, &old) in row.iter_mut().zip(olds) {
+                *slot = before[old];
+            }
+        }
+        self.renumber();
+        self.debug_check();
+    }
+
     /// The start of the first and the end of the last block that `start..=end` meets on the
     /// layer: the range widened to edges of blocks.
     pub(crate) fn aligned(&self, layer: usize, start: usize, end: usize) -> (usize, usize) {

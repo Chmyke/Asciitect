@@ -107,6 +107,8 @@ fn the_new_layer_is_on_top_visible_and_named() {
             name: "sunset".to_owned(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         }
     );

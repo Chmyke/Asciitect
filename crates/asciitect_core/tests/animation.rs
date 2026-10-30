@@ -138,6 +138,8 @@ fn switching_frames_ends_the_old_stroke_and_locked_layers_ignore_paint() {
         name: "Locked".into(),
         visible: false,
         locked: true,
+        group: None,
+        depth: 0,
         motion: Box::default(),
     });
     s.pointer_down(1, 1);
@@ -251,6 +253,8 @@ fn layer() -> Option<Layer> {
         name: "New".into(),
         visible: true,
         locked: false,
+        group: None,
+        depth: 0,
         motion: Box::default(),
     })
 }

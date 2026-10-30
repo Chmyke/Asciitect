@@ -30,8 +30,9 @@ pub use cell_shape::{CellGeometry, CellShape};
 pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use document::{
-    Composition, DocError, Document, DocumentParts, Frame, FrameCel, Layer, LayerRuns, Motions,
-    NewLayer, Placed, Pose, Run, Span, Tag, TimelineEdit, layer_name,
+    Composition, DocError, Document, DocumentParts, Frame, FrameCel, Group, Layer, LayerRuns,
+    MAX_DEPTH, Motions, NewLayer, Placed, Pose, Posing, Run, Span, Stratum, Tag, TimelineEdit,
+    layer_name,
 };
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use glyph_category::{GlyphCategory, categories, category};
@@ -40,7 +41,8 @@ pub use history::History;
 pub use mask::{Channel, Look, Mask};
 pub use mirror::{Mirror, Reflection, mirrored_writes};
 pub use motion::{
-    Bezier, CELLS, CellPoint, Channels, Ease, Key, Motion, Property, ROTATION, SCALE, Track, Value,
+    Bezier, CELLS, CellPoint, Channels, Ease, Key, Motion, OPACITY, Property, ROTATION, SCALE,
+    Track, Value,
 };
 pub use op::{Applied, CellChange, Dirty, Op, OpError, apply, apply_owned};
 pub use plain_text::{NO_CHARACTER, cell_char};

@@ -197,6 +197,8 @@ fn painting_a_moving_drawing_mends_the_ghost_of_the_other_frames_of_its_block() 
             name: "Layer 1".into(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::new(motion),
         }],
         frames: vec![Frame { duration_ms: 100 }; 2],

@@ -5,13 +5,14 @@ use std::borrow::Cow;
 
 use crate::{Lang, Phrase, en};
 
-/// One of the four things a layer's pose is made of.
+/// One of the five things a layer's pose is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerProperty {
     Position,
     Anchor,
     Scale,
     Rotation,
+    Opacity,
 }
 
 /// A text of the layer's pose.

@@ -12,6 +12,7 @@ pub(crate) fn property(p: LayerProperty) -> &'static str {
         LayerProperty::Anchor => "Anchor",
         LayerProperty::Scale => "Scale",
         LayerProperty::Rotation => "Rotation",
+        LayerProperty::Opacity => "Opacity",
     }
 }
 

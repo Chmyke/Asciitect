@@ -71,6 +71,16 @@ fn the_actions_on_blocks_read_as_the_menus_show_them() {
 }
 
 #[test]
+fn the_group_entries_read_as_the_menu_shows_them() {
+    assert_eq!(TimelineText::GroupLayer.to_string(), "Group layer");
+    assert_eq!(TimelineText::Ungroup.to_string(), "Ungroup");
+    assert_eq!(
+        TimelineText::GroupContent { number: 3 }.to_string(),
+        "Layer 3 content"
+    );
+}
+
+#[test]
 fn the_preview_names_the_reduction_of_the_pixels() {
     assert_eq!(
         TimelineText::PixelsOneToOne.to_string(),

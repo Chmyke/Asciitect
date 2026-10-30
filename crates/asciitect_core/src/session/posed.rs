@@ -7,21 +7,27 @@
 //! cells what lands elsewhere on a turned or scaled layer, so they refuse it (plan R4b, gap 5).
 
 use super::Session;
-use crate::{Pose, Refused, Tool};
+use crate::{Pose, Posing, Refused, Tool};
 
 impl Session {
-    /// The pose of the current layer at the current frame.
+    /// The pose of the current layer at the current frame, its own: what Move layer changes.
     pub fn current_pose(&self) -> Pose {
         self.doc.pose(self.layer, self.frame)
+    }
+
+    /// The poses that bring the current layer to the screen at the current frame: its groups'
+    /// and its own.
+    pub fn current_posing(&self) -> Posing {
+        self.doc.posing(self.layer, self.frame)
     }
 
     /// How far the interface shifts what the tools show (previews, selection, text cursor) from
     /// the drawing's cells to the screen's: the move of the current layer when its pose at the
     /// current frame is only a move, else none (the tools that preview refuse such a pose).
     pub fn shown_offset(&self) -> (i32, i32) {
-        let pose = self.current_pose();
-        if pose.is_translation() {
-            pose.offset
+        let posing = self.current_posing();
+        if posing.is_translation() {
+            posing.offset()
         } else {
             (0, 0)
         }
@@ -31,17 +37,15 @@ impl Session {
     /// takes any cell back, inside the canvas or not, as the tools take the cells of an unposed
     /// layer; under scale or rotation, `None` where the screen shows nothing of the drawing.
     pub fn source_cell(&self, x: i32, y: i32) -> Option<(i32, i32)> {
-        let pose = self.current_pose();
-        if pose.is_translation() {
+        let posing = self.current_posing();
+        if posing.is_translation() {
+            let offset = posing.offset();
             // The pointer is clamped after: saturate rather than wrap far in the margin.
-            return Some((
-                x.saturating_sub(pose.offset.0),
-                y.saturating_sub(pose.offset.1),
-            ));
+            return Some((x.saturating_sub(offset.0), y.saturating_sub(offset.1)));
         }
         let geometry = self.doc.geometry();
         let (cols, rows) = (self.doc.cols(), self.doc.rows());
-        let (sx, sy) = pose.source_cell(&geometry, cols, rows, x, y)?;
+        let (sx, sy) = posing.source_cell(&geometry, cols, rows, x, y)?;
         // A cell of a canvas, which holds at most `MAX_CANVAS` cells a side.
         Some((sx as i32, sy as i32))
     }
@@ -61,7 +65,7 @@ impl Session {
         );
         let on_canvas = (0..i64::from(self.doc.cols())).contains(&i64::from(x))
             && (0..i64::from(self.doc.rows())).contains(&i64::from(y));
-        if brush && !on_canvas && !self.current_pose().is_identity() {
+        if brush && !on_canvas && !self.current_posing().is_identity() {
             return None;
         }
         self.source_cell(x, y)
@@ -79,13 +83,13 @@ impl Session {
             | Tool::Reference
             | Tool::MoveLayer => false,
         };
-        previews && !self.current_pose().is_translation()
+        previews && !self.current_posing().is_translation()
     }
 
     /// Whether a paste must refuse the current pose: it would float in screen cells over a layer
     /// turned or scaled at this frame. Notes the refusal.
     pub(super) fn paste_refuses_pose(&mut self) -> bool {
-        let refuses = !self.current_pose().is_translation();
+        let refuses = !self.current_posing().is_translation();
         if refuses {
             self.refuse(Refused::PosedLayer);
         }

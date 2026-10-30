@@ -1693,3 +1693,80 @@ fn a_dragged_key_ignores_the_pointer_over_the_layer_names() {
     send(&mut w, [button(names, PointerButton::Primary, false)]);
     assert_eq!(key_frames(&w, 0), [3], "the names column is not frame 1");
 }
+
+#[test]
+fn a_layer_is_grouped_folded_and_ungrouped_from_its_menu() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    w.get_by_label("Layer 1").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Group layer");
+    let doc = w.state().editor.session.doc();
+    assert_eq!(doc.layers().len(), 3);
+    assert_eq!(doc.content(1), 0..1, "the new group holds Layer 1");
+    assert_eq!(
+        w.state().editor.session.layer(),
+        1,
+        "the group becomes current"
+    );
+    // Its triangle hides the row of what it holds, and shows it again.
+    w.get_by_label("Layer 2 content").click();
+    w.run();
+    assert!(w.query_by_label("Layer 1").is_none());
+    assert!(
+        w.state().editor.session.doc().layers()[1]
+            .group
+            .is_some_and(|g| !g.open)
+    );
+    w.get_by_label("Layer 2 content").click();
+    w.run();
+    assert!(w.query_by_label("Layer 1").is_some());
+    // The group in solo shows what it holds: that row is not dimmed, but the top one is.
+    w.get_by_label("Layer 2 solo").click();
+    w.run();
+    assert_eq!(w.state().editor.session.solo(), Some(1));
+    w.get_by_label("Layer 2 solo").click();
+    w.run();
+    // Taken apart from its menu, in one undo step.
+    w.get_by_label("Group 3").click_secondary();
+    w.run();
+    menu_entry(&mut w, "Ungroup");
+    let doc = w.state().editor.session.doc();
+    assert_eq!(doc.layers().len(), 2);
+    assert!(
+        doc.layers()
+            .iter()
+            .all(|l| l.group.is_none() && l.depth == 0)
+    );
+    w.state_mut().editor.session.undo();
+    w.run();
+    assert_eq!(w.state().editor.session.doc().content(1), 0..1);
+}
+
+#[test]
+fn a_layer_dragged_under_a_group_row_enters_the_group() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    w.state_mut().editor.session.group_layer().unwrap();
+    w.run();
+    // Layer 1 at the bottom, Layer 2 in Group 3 above it.
+    let from = w.get_by_label("Layer 1").rect().center();
+    let inner = w.get_by_label("Layer 2").rect();
+    drag_to(
+        &mut w,
+        from,
+        Pos2::new(inner.left() + 4.0, inner.top() - 4.0),
+    );
+    let doc = w.state().editor.session.doc();
+    let names: Vec<&str> = doc.layers().iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Layer 2", "Layer 1", "Group 3"]);
+    assert_eq!(doc.content(2), 0..2, "both layers in the group");
+    // Dragged back out, far left, under the group: the top level again.
+    let from = w.get_by_label("Layer 1").rect().center();
+    let below = w.get_by_label("Layer 2").rect();
+    let left = w.get_by_label("Group 3").rect().left() - 40.0;
+    drag_to(&mut w, from, Pos2::new(left, below.bottom() + 6.0));
+    let doc = w.state().editor.session.doc();
+    assert_eq!(doc.layers()[0].name, "Layer 1");
+    assert_eq!(doc.layers()[0].depth, 0);
+}

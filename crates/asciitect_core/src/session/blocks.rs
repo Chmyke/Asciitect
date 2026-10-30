@@ -210,7 +210,7 @@ impl Session {
     }
 
     fn unlocked(&self, layer: usize) -> bool {
-        self.doc.layers().get(layer).is_some_and(|l| !l.locked)
+        self.doc.paintable(layer)
     }
 
     /// Whether the drawing of `layer` in `frame` is empty; `false` outside the document.

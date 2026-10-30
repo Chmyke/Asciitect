@@ -125,7 +125,7 @@ pub fn gesture(
     let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
     // The tools work in the drawing's cells. On a turned or scaled layer they would land
     // elsewhere than they are drawn here: only the hovered cell shows (by the canvas).
-    if !session.current_pose().is_translation() {
+    if !session.current_posing().is_translation() {
         return;
     }
     let tool = preview_tool(session);
@@ -177,13 +177,13 @@ pub fn lacking_cells(session: &Session) -> Vec<(i32, i32)> {
     let geo = doc.geometry();
     let frame = session.frame();
     let mut marked = vec![false; (cols * rows) as usize];
-    for (layer, _) in doc.layers().iter().enumerate().filter(|(_, l)| l.visible) {
+    for layer in (0..doc.layers().len()).filter(|&layer| doc.shown(layer)) {
         let Some(grid) = doc.cel(layer, frame) else {
             continue;
         };
         let lacks = |cell: Cell| cell.ink.is_some_and(|ink| lacking.contains_key(&ink.glyph));
-        let pose = doc.pose(layer, frame);
-        if pose.is_identity() {
+        let posing = doc.posing(layer, frame);
+        if posing.is_identity() {
             for (index, cell) in grid.cells().iter().enumerate() {
                 marked[index] |= lacks(*cell);
             }
@@ -192,7 +192,7 @@ pub fn lacking_cells(session: &Session) -> Vec<(i32, i32)> {
         // A posed layer shows its cells elsewhere: each cell of the canvas asks which one it shows.
         for (index, mark) in marked.iter_mut().enumerate() {
             let (x, y) = ((index as u32 % cols) as i32, (index as u32 / cols) as i32);
-            *mark |= pose
+            *mark |= posing
                 .source_cell(&geo, cols, rows, x, y)
                 .and_then(|(sx, sy)| grid.get(sx as i32, sy as i32))
                 .is_some_and(lacks);
@@ -243,15 +243,23 @@ fn brush_composite(
     let mut ink = None;
     for (layer, info) in doc.layers().iter().enumerate().rev() {
         // The layer in solo is the only one shown, whatever its eye says.
-        if session.solo().map_or(!info.visible, |solo| solo != layer) {
+        if session.solo().map_or(!doc.shown(layer), |solo| {
+            !doc.subtree(solo).contains(&layer)
+        }) || info.group.is_some()
+        {
             continue;
         }
         let stored = || {
             let cell = if layer == session.layer() {
                 doc.cel(layer, frame).and_then(|grid| grid.get(x, y))
             } else {
-                let pose = doc.pose(layer, frame);
-                doc.placed_cell(&Placed { layer, pose }, frame, screen.0, screen.1)
+                let placed = Placed {
+                    layer,
+                    posing: doc.posing(layer, frame),
+                    opacity: 100,
+                    fading: None,
+                };
+                doc.placed_cell(&placed, frame, screen.0, screen.1)
             }
             .unwrap_or_default();
             (

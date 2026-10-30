@@ -65,60 +65,61 @@ pub fn render_reduced_only(
         w: (right.saturating_sub(1) / cw + 1).saturating_sub(first_x),
         h: (bottom.saturating_sub(1) / ch + 1).saturating_sub(first_y),
     };
-    let grid = doc
-        .flatten_rect_only(frame, cells, only)
+    let strata = doc
+        .strata_rect(frame, cells, only)
         .ok_or(RenderError::OutsideCanvas)?;
     let (width, height) = (x1 - x0, y1 - y0);
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(RenderError::TooLarge);
     }
     let rgb = |id| doc.palette.get(id).map(|c| [c.r, c.g, c.b, 255]);
-    let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
-    for y in y0..y1 {
-        // A block is cut by the edge of the frame only.
-        let (from_y, to_y) = (y * step, ((y + 1) * step).min(full_h));
-        for x in x0..x1 {
-            let (from_x, to_x) = (x * step, ((x + 1) * step).min(full_w));
-            let mut shown = None;
-            'block: for sy in from_y..to_y {
-                let row = (sy / ch - cells.y) * cells.w;
-                let mut sx = from_x;
-                // The row of the block crosses cells: each is looked at once, and its pixels
-                // only if it has ink to show.
-                while sx < to_x {
-                    let cell = grid.cells()[(row + sx / cw - cells.x) as usize];
-                    let span_end = ((sx / cw + 1) * cw).min(to_x);
-                    let bg = cell.bg.and_then(rgb);
-                    let ink = cell
-                        .ink
-                        .and_then(|ink| Some((doc.font.get(ink.glyph)?, rgb(ink.fg)?)));
-                    if let Some((glyph, color)) = ink
-                        && (sx..span_end).any(|px| glyph_lit(&geometry, glyph, px % cw, sy % ch))
-                    {
-                        shown = Some(color);
-                        break 'block;
+    // Each stratum reduced on its own, then faded over the ones below it.
+    let image = crate::layered(strata, |grid| {
+        let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
+        for y in y0..y1 {
+            // A block is cut by the edge of the frame only.
+            let (from_y, to_y) = (y * step, ((y + 1) * step).min(full_h));
+            for x in x0..x1 {
+                let (from_x, to_x) = (x * step, ((x + 1) * step).min(full_w));
+                let mut shown = None;
+                'block: for sy in from_y..to_y {
+                    let row = (sy / ch - cells.y) * cells.w;
+                    let mut sx = from_x;
+                    // The row of the block crosses cells: each is looked at once, and its pixels
+                    // only if it has ink to show.
+                    while sx < to_x {
+                        let cell = grid.cells()[(row + sx / cw - cells.x) as usize];
+                        let span_end = ((sx / cw + 1) * cw).min(to_x);
+                        let bg = cell.bg.and_then(rgb);
+                        let ink = cell
+                            .ink
+                            .and_then(|ink| Some((doc.font.get(ink.glyph)?, rgb(ink.fg)?)));
+                        if let Some((glyph, color)) = ink
+                            && (sx..span_end)
+                                .any(|px| glyph_lit(&geometry, glyph, px % cw, sy % ch))
+                        {
+                            shown = Some(color);
+                            break 'block;
+                        }
+                        if shown.is_none() {
+                            shown = bg;
+                        }
+                        sx = span_end;
                     }
-                    if shown.is_none() {
-                        shown = bg;
-                    }
-                    sx = span_end;
+                }
+                if let Some(color) = shown {
+                    let at = (((y - y0) * width + (x - x0)) * 4) as usize;
+                    rgba[at..at + 4].copy_from_slice(&color);
                 }
             }
-            if let Some(color) = shown {
-                let at = (((y - y0) * width + (x - x0)) * 4) as usize;
-                rgba[at..at + 4].copy_from_slice(&color);
-            }
         }
-    }
-    Ok((
-        x0,
-        y0,
-        Image {
+        Ok(Image {
             width,
             height,
             rgba,
-        },
-    ))
+        })
+    })?;
+    Ok((x0, y0, image))
 }
 
 #[cfg(test)]

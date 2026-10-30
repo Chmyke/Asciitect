@@ -41,6 +41,8 @@ pub fn sliding_block() -> Document {
             name: "Block".into(),
             visible: true,
             locked: false,
+            group: None,
+            depth: 0,
             motion: Box::default(),
         }],
         frames: vec![Frame { duration_ms: 100 }; 12],

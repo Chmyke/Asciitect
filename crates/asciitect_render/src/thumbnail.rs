@@ -1,7 +1,7 @@
 //! ROLE: Sample a frame into bounded preview pixels without allocating the full image.
 //! INVARIANTS: Nearest-neighbor samples match the full renderer, including transparency.
 
-use asciitect_core::Document;
+use asciitect_core::{Cell, CellRect, Document};
 
 use crate::{Image, MAX_PIXELS, RenderError, glyph_lit};
 
@@ -27,35 +27,48 @@ pub fn render_thumbnail(
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
         return Err(RenderError::TooLarge);
     }
-    let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
-    for y in 0..height {
-        let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
-        for x in 0..width {
-            let source_x = (u64::from(x) * u64::from(full_w) / u64::from(width)) as u32;
-            let cell = doc
-                .flatten_cell(
-                    frame,
-                    (source_x / cell_w) as i32,
-                    (source_y / cell_h) as i32,
-                )
-                .ok_or(RenderError::NoSuchFrame)?;
-            let ink = cell.ink.and_then(|ink| {
-                let glyph = doc.font.get(ink.glyph)?;
-                glyph_lit(&geometry, glyph, source_x % cell_w, source_y % cell_h)
-                    .then(|| doc.palette.get(ink.fg))
-                    .flatten()
-            });
-            if let Some(rgb) = ink.or_else(|| cell.bg.and_then(|id| doc.palette.get(id))) {
-                let offset = (y as usize * width as usize + x as usize) * 4;
-                rgba[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 255]);
+    // Where a pixel of the preview samples the frame: its cell, and its pixel in the cell.
+    let sample = |lookup: &dyn Fn(i32, i32) -> Option<Cell>| -> Result<Image, RenderError> {
+        let mut rgba = crate::transparent_pixels(width as usize * height as usize * 4)?;
+        for y in 0..height {
+            let source_y = (u64::from(y) * u64::from(full_h) / u64::from(height)) as u32;
+            for x in 0..width {
+                let source_x = (u64::from(x) * u64::from(full_w) / u64::from(width)) as u32;
+                let cell = lookup((source_x / cell_w) as i32, (source_y / cell_h) as i32)
+                    .ok_or(RenderError::NoSuchFrame)?;
+                let ink = cell.ink.and_then(|ink| {
+                    let glyph = doc.font.get(ink.glyph)?;
+                    glyph_lit(&geometry, glyph, source_x % cell_w, source_y % cell_h)
+                        .then(|| doc.palette.get(ink.fg))
+                        .flatten()
+                });
+                if let Some(rgb) = ink.or_else(|| cell.bg.and_then(|id| doc.palette.get(id))) {
+                    let offset = (y as usize * width as usize + x as usize) * 4;
+                    rgba[offset..offset + 4].copy_from_slice(&[rgb.r, rgb.g, rgb.b, 255]);
+                }
             }
         }
+        Ok(Image {
+            width,
+            height,
+            rgba,
+        })
+    };
+    if !doc.fades(frame) {
+        return sample(&|x, y| doc.flatten_cell(frame, x, y));
     }
-    Ok(Image {
-        width,
-        height,
-        rgba,
-    })
+    // A faded layer: its stratum is sampled apart and faded over the ones below it, as the
+    // full renderer does. The strata hold cells, not pixels.
+    let canvas = CellRect {
+        x: 0,
+        y: 0,
+        w: doc.cols(),
+        h: doc.rows(),
+    };
+    let strata = doc
+        .strata_rect(frame, canvas, None)
+        .ok_or(RenderError::NoSuchFrame)?;
+    crate::layered(strata, |grid| sample(&|x, y| grid.get(x, y)))
 }
 
 fn fit_size(full: (u32, u32), bounds: (u32, u32)) -> (u32, u32) {

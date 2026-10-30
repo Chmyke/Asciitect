@@ -1,5 +1,5 @@
-//! ROLE: the animatable transform of a layer: four keyed tracks (position, anchor, scale,
-//! rotation) and the preset easing curves between their keys. No I/O, no UI.
+//! ROLE: the animatable transform of a layer: five keyed tracks (position, anchor, scale,
+//! rotation, opacity) and the preset easing curves between their keys. No I/O, no UI.
 //!
 //! WHY integers everywhere: a `Layer` stays `Eq` and a file writes byte for byte; a curve is in
 //! thousandths, a scale in percent, a rotation in degrees, a position in whole cells.
@@ -12,6 +12,8 @@ pub const SCALE: RangeInclusive<i32> = 1..=1600;
 pub const ROTATION: RangeInclusive<i32> = -36_000..=36_000;
 /// Cells, for a position or an anchor.
 pub const CELLS: RangeInclusive<i32> = -4096..=4096;
+/// Percent; 100 shows the layer whole, 0 not at all.
+pub const OPACITY: RangeInclusive<i32> = 0..=100;
 
 /// A cubic Bezier easing curve through (0, 0) and (1, 1), its two control points in thousandths,
 /// as in CSS `cubic-bezier`.
@@ -373,21 +375,32 @@ macro_rules! on_track {
                 let $t = $($m)+.rotation;
                 $body
             }
+            Property::Opacity => {
+                let $t = $($m)+.opacity;
+                $body
+            }
         }
     };
 }
 
-/// The four animatable properties of a layer.
+/// The five animatable properties of a layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Property {
     Position,
     Anchor,
     Scale,
     Rotation,
+    Opacity,
 }
 
 impl Property {
-    pub const ALL: [Property; 4] = [Self::Position, Self::Anchor, Self::Scale, Self::Rotation];
+    pub const ALL: [Property; 5] = [
+        Self::Position,
+        Self::Anchor,
+        Self::Scale,
+        Self::Rotation,
+        Self::Opacity,
+    ];
 }
 
 /// A property's value at the generic boundary: a point or a number.
@@ -408,6 +421,8 @@ pub struct Motion {
     pub scale: Track<i32>,
     /// Degrees, clockwise.
     pub rotation: Track<i32>,
+    /// Percent.
+    pub opacity: Track<i32>,
 }
 
 impl Default for Motion {
@@ -417,6 +432,7 @@ impl Default for Motion {
             anchor: Track::new((0, 0)),
             scale: Track::new(100),
             rotation: Track::new(0),
+            opacity: Track::new(100),
         }
     }
 }
@@ -432,6 +448,9 @@ fn bounded(p: Property, v: Value) -> Option<Value> {
         }
         (Property::Rotation, Value::Number(v)) => {
             Some(Value::Number(v.clamp(*ROTATION.start(), *ROTATION.end())))
+        }
+        (Property::Opacity, Value::Number(v)) => {
+            Some(Value::Number(v.clamp(*OPACITY.start(), *OPACITY.end())))
         }
         _ => None,
     }
@@ -457,6 +476,7 @@ impl Motion {
             Property::Anchor => self.anchor.value_at(frame),
             Property::Scale => self.scale.value_at(frame),
             Property::Rotation => self.rotation.value_at(frame),
+            Property::Opacity => self.opacity.value_at(frame),
         }
     }
 
@@ -467,6 +487,7 @@ impl Motion {
             Property::Anchor => Value::Point(self.anchor.value),
             Property::Scale => Value::Number(self.scale.value),
             Property::Rotation => Value::Number(self.rotation.value),
+            Property::Opacity => Value::Number(self.opacity.value),
         }
     }
 
@@ -491,6 +512,10 @@ impl Motion {
                 let (lo, hi) = (*ROTATION.start(), *ROTATION.end());
                 set_track(&mut self.rotation, frame, v.clamp(lo, hi));
             }
+            (Property::Opacity, Value::Number(v)) => {
+                let (lo, hi) = (*OPACITY.start(), *OPACITY.end());
+                set_track(&mut self.opacity, frame, v.clamp(lo, hi));
+            }
             _ => return false,
         }
         true
@@ -502,6 +527,7 @@ impl Motion {
         self.anchor.shift_frames(&remap);
         self.scale.shift_frames(&remap);
         self.rotation.shift_frames(&remap);
+        self.opacity.shift_frames(&remap);
     }
 
     /// Whether any property has keys.
@@ -659,5 +685,20 @@ mod tests {
         assert_eq!(m.get(Property::Scale), Value::Number(1600));
         assert_eq!(m.position.key_at(4).unwrap().value, (4096, -4096));
         assert!(!m.set(Property::Scale, None, Value::Point((1, 1))));
+    }
+
+    #[test]
+    fn opacity_is_a_fifth_track_full_by_default_and_held_to_a_percent() {
+        let mut m = Motion::default();
+        assert_eq!(m.get(Property::Opacity), Value::Number(100));
+        assert!(Property::ALL.contains(&Property::Opacity));
+        m.set(Property::Opacity, None, Value::Number(-20));
+        assert_eq!(m.get(Property::Opacity), Value::Number(0));
+        assert!(!m.is_neutral());
+        m.set(Property::Opacity, Some(4), Value::Number(250));
+        assert_eq!(m.opacity.key_at(4).unwrap().value, 100);
+        assert!(m.is_animated(Property::Opacity) && m.fits(5) && !m.fits(4));
+        assert_eq!(m.shown(Property::Opacity, 0), Value::Number(100));
+        assert!(!m.set(Property::Opacity, None, Value::Point((1, 1))));
     }
 }

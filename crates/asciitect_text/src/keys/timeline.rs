@@ -122,6 +122,14 @@ pub enum TimelineText {
     MoveLayerDown,
     MoveLayerDownTip,
     RenameLayer,
+    // Groups: the menu entries, and the triangle of a group row that shows or hides its layers.
+    GroupLayer,
+    Ungroup,
+    GroupContent {
+        number: usize,
+    },
+    OpenGroup,
+    CloseGroup,
     // The tracks of a layer's pose, unfolded under its row, and their keys, numbered from 1.
     LayerTracks {
         number: usize,

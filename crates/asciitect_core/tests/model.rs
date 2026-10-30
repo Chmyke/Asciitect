@@ -355,7 +355,9 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 0 => {
                     let _ = s.insert_layer();
                 }
-                1 => s.delete_layer(),
+                1 => {
+                    s.delete_layer();
+                }
                 _ => s.move_layer(rng.below(4) as usize),
             }
             "layer"
@@ -365,6 +367,8 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
                 name: format!("n{}", rng.below(3)),
                 visible: rng.chance(70),
                 locked: rng.chance(25),
+                group: None,
+                depth: 0,
                 motion: Box::default(),
             });
             "update_layer"

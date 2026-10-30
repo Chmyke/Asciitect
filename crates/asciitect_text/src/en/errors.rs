@@ -35,6 +35,10 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
              pixels and a position within {max_offset} pixels of the corner"
         )
         .into(),
+        E::BadGroups { max_depth } => format!(
+            "a layer is deeper than its group allows, or in more than {max_depth} groups"
+        )
+        .into(),
         E::Outdated => "the drawing changed since the layer was computed".into(),
         E::BadCellSize { max } => format!("cell size must be 1 to {max} pixels per side").into(),
         E::BadBitmapSize => "glyph bitmap does not match the cell size".into(),
@@ -215,8 +219,11 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
             "expected `layer <visible|hidden> <unlocked|locked> <name>`".into()
         }
         E::FileExpectedTag => "expected `tag <from> <to> <name>`".into(),
+        E::FileGroupState { text } => {
+            format!("unknown group state \"{text}\": expected open or closed").into()
+        }
         E::FileMotionProperty { text } => format!(
-            "unknown property \"{text}\": expected position, anchor, scale or rotation"
+            "unknown property \"{text}\": expected position, anchor, scale, rotation or opacity"
         )
         .into(),
         E::FileMotionCurve { text } => format!(
@@ -225,7 +232,7 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         .into(),
         E::FileMotionValue { text } => format!("\"{text}\" is not a value this property can take").into(),
         E::FileMotionOrder => {
-            "motion lines go by property (position, anchor, scale, rotation), a value first, keys on increasing images"
+            "motion lines go by property (position, anchor, scale, rotation, opacity), a value first, keys on increasing images"
                 .into()
         }
         E::FileMotionFrame { frame, frames } => {

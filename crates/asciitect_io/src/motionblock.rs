@@ -1,19 +1,22 @@
-//! ROLE: The `value` and `key` lines that follow the `layer` line of a layer in a format 5
-//! project file: what its position, anchor, scale and rotation are, and where they are keyed.
+//! ROLE: The `value` and `key` lines that follow the `layer` line of a layer in a format 5 or 6
+//! project file: what its position, anchor, scale, rotation and (format 6) opacity are, and where
+//! they are keyed.
 //! INVARIANTS: A neutral motion writes no line at all, so a file without animation is the same
-//! bytes as before; lines come by property (position, anchor, scale, rotation), a `value` line
+//! bytes as before; lines come by property (position, anchor, scale, rotation, opacity), a `value` line
 //! before the `key` lines of its property, keys on strictly increasing images; a curve is one of
 //! the five presets, as no other curve exists yet; a key past the last image is refused by the
 //! reader of the timeline, which knows the number of images only after the layers.
 
 use std::fmt::Write as _;
 
-use asciitect_core::{CELLS, CellPoint, Channels, Ease, Motion, ROTATION, SCALE, Track};
+use asciitect_core::{CELLS, CellPoint, Channels, Ease, Motion, OPACITY, ROTATION, SCALE, Track};
 use asciitect_text::ErrorText;
 
 use crate::text::{FormatError, Lines};
 
-const PROPERTIES: [&str; 4] = ["position", "anchor", "scale", "rotation"];
+const PROPERTIES: [&str; 5] = ["position", "anchor", "scale", "rotation", "opacity"];
+/// The index in `PROPERTIES` of the first property that only format 6 has.
+const FORMAT_6_PROPERTY: usize = 4;
 const CURVES: [&str; 5] = ["linear", "ease-in", "ease-out", "ease-in-out", "hold"];
 
 /// A track as a file writes and reads its values: one integer, or a point of two.
@@ -57,6 +60,12 @@ pub(crate) fn write_motion(out: &mut String, motion: &Motion) {
     write_track(out, PROPERTIES[1], &motion.anchor, &neutral.anchor);
     write_track(out, PROPERTIES[2], &motion.scale, &neutral.scale);
     write_track(out, PROPERTIES[3], &motion.rotation, &neutral.rotation);
+    write_track(out, PROPERTIES[4], &motion.opacity, &neutral.opacity);
+}
+
+/// Whether `motion` needs format 6: an opacity that is not full or is keyed.
+pub(crate) fn needs_format_6(motion: &Motion) -> bool {
+    motion.opacity != Motion::default().opacity
 }
 
 fn write_track<T: Field>(out: &mut String, name: &str, track: &Track<T>, neutral: &Track<T>) {
@@ -100,18 +109,24 @@ pub(crate) fn is_motion_line(lines: &Lines) -> bool {
 }
 
 impl MotionRead {
-    /// Reads the `value` or `key` line that comes next into the motion.
-    pub(crate) fn line(&mut self, lines: &mut Lines) -> Result<(), FormatError> {
+    /// Reads the `value` or `key` line that comes next into the motion, in a file of `format`.
+    pub(crate) fn line(&mut self, lines: &mut Lines, format: u32) -> Result<(), FormatError> {
         let line = lines.next_line()?;
         let mut tokens = line.split_whitespace();
         let keyword = tokens.next().unwrap_or("");
         let is_key = keyword == "key";
         let name = tokens.next().unwrap_or("");
-        let property = PROPERTIES.iter().position(|&p| p == name).ok_or_else(|| {
-            lines.error(ErrorText::FileMotionProperty {
-                text: name.to_owned(),
-            })
-        })?;
+        // WHY: a format 5 file never has an opacity line; reading one there would accept what
+        // the software that wrote format 5 refused.
+        let property = PROPERTIES
+            .iter()
+            .position(|&p| p == name)
+            .filter(|&p| format >= 6 || p < FORMAT_6_PROPERTY)
+            .ok_or_else(|| {
+                lines.error(ErrorText::FileMotionProperty {
+                    text: name.to_owned(),
+                })
+            })?;
         let rest: Vec<&str> = tokens.collect();
         let point = property < 2;
         let width = if point { 2 } else { 1 };
@@ -164,6 +179,13 @@ impl MotionRead {
             ),
             1 => put(&mut self.motion.anchor, tokens, &Bounds(CELLS), frame, ease),
             2 => put(&mut self.motion.scale, tokens, &Bounds(SCALE), frame, ease),
+            4 => put(
+                &mut self.motion.opacity,
+                tokens,
+                &Bounds(OPACITY),
+                frame,
+                ease,
+            ),
             _ => put(
                 &mut self.motion.rotation,
                 tokens,
