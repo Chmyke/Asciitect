@@ -1,6 +1,7 @@
 //! Document model and editing operations. No I/O, no UI.
 
 mod anchor;
+mod boxes;
 mod brush_tip;
 mod cell_shape;
 mod cells;
@@ -25,6 +26,7 @@ mod text_art;
 mod turn;
 
 pub use anchor::{Align, Anchor};
+pub use boxes::{BoxStyle, missing_chars, style_chars};
 pub use brush_tip::{BrushTip, MAX_SIZE, MIN_SIZE, TipShape, footprint};
 pub use cell_shape::{CellGeometry, CellShape};
 pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};

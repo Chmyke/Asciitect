@@ -104,8 +104,8 @@ fn sign(ch: char, turn: Turn) -> Option<char> {
 }
 
 /// What a frame line is made of on one side of its middle: nothing, or a stroke of a weight.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Arm {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Arm {
     None,
     Light,
     Heavy,
@@ -243,6 +243,19 @@ const ARMS_OF: [Option<[Arm; 4]>; 0x80] = {
     out
 };
 
+/// The arms of `ch`, top, right, bottom, left, when it is a frame character that has any; the
+/// arcs, the dashed lines and the diagonals have none.
+pub(crate) fn arms_of(ch: char) -> Option<[Arm; 4]> {
+    let index = (ch as u32).checked_sub(FRAMES_START)? as usize;
+    ARMS_OF.get(index).copied().flatten()
+}
+
+/// The frame character that has exactly `arms`, if one does.
+pub(crate) fn char_of_arms(arms: [Arm; 4]) -> Option<char> {
+    let ch = CHAR_OF_ARMS[arms_code(arms)];
+    (ch != '\0').then_some(ch)
+}
+
 /// The arms as one number from 0 to 255, two bits for each.
 const fn arms_code(arms: [Arm; 4]) -> usize {
     (arms[0] as usize)
@@ -266,7 +279,7 @@ const CHAR_OF_ARMS: [char; 256] = {
 
 /// The arms once the character that has them is turned: each one moves to where the turn takes
 /// its side.
-fn turned_arms(arms: [Arm; 4], turn: Turn) -> [Arm; 4] {
+pub(crate) fn turned_arms(arms: [Arm; 4], turn: Turn) -> [Arm; 4] {
     let [top, right, bottom, left] = arms;
     match turn {
         Turn::FlipHorizontal => [top, left, bottom, right],
@@ -277,7 +290,7 @@ fn turned_arms(arms: [Arm; 4], turn: Turn) -> [Arm; 4] {
 }
 
 /// Each arc with the light corner it turns like.
-const ARCS: [(char, char); 4] = [('╭', '┌'), ('╮', '┐'), ('╯', '┘'), ('╰', '└')];
+pub(crate) const ARCS: [(char, char); 4] = [('╭', '┌'), ('╮', '┐'), ('╯', '┘'), ('╰', '└')];
 
 /// The dashed lines, each with the one it becomes under a quarter turn: a flip leaves them.
 const DASHES: [(char, char); 6] = [
