@@ -71,7 +71,10 @@ impl LiveEffect {
 
     /// The declaration of setting `param` and its track, when the effect declares it.
     fn setting(&self, param: usize) -> Option<(&'static Param, &Track<ParamValue>)> {
-        Some((self.effect.decl().params.get(param)?, self.params.get(param)?))
+        Some((
+            self.effect.decl().params.get(param)?,
+            self.params.get(param)?,
+        ))
     }
 
     /// The value of setting `param` at `frame`. A setting the effect does not declare, or whose
@@ -259,7 +262,10 @@ mod tests {
         };
         let track = Track {
             value: ParamValue::Number(0),
-            keys: vec![number_key(0, 0, Ease::LINEAR), number_key(5, 10, Ease::LINEAR)],
+            keys: vec![
+                number_key(0, 0, Ease::LINEAR),
+                number_key(5, 10, Ease::LINEAR),
+            ],
         };
         let values: Vec<_> = (0..6).map(|f| value_of(&param, &track, f)).collect();
         // 0, 2, 4, 6, 8, 10 on the step of 5. WHY not 0 to 10 over 4 frames: 2.5 and 7.5 are

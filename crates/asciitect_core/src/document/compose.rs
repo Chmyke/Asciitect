@@ -6,9 +6,14 @@
 //! the canvas in pixels, so that cells keep their proportions; the glyph is turned to the nearest
 //! quarter. What comes from outside the drawing is transparent; what leaves the canvas is cut.
 //! A layer in groups goes through its groups' poses, outermost first, then its own: the same
-//! cells as the group's content stacked, then posed as one layer (spec R4 5.1).
+//! cells as the group's content stacked, then posed as one layer (spec R4 5.1). Before any pose,
+//! a cell goes through the live effects of the layer, then of its groups, innermost first
+//! (spec R5b): one chain per layer and frame, `effects_at`.
+
+use std::sync::Arc;
 
 use super::Document;
+use crate::effects::Chain;
 use crate::turn::turned_glyph;
 use crate::{Cell, CellGeometry, CellPoint, CellRect, Grid, Property, Turn};
 
@@ -209,6 +214,9 @@ pub struct Placed {
     /// Whether a layer or group inside `fading` fades too: then the layer fades on its own,
     /// in a stratum of its own, rather than merged with its neighbours.
     pub fades_inside: bool,
+    /// The live effects of the layer and its groups at the frame, read before the pose; `None`
+    /// when they change nothing.
+    pub effects: Option<Arc<Chain>>,
 }
 
 /// Layers that fade as one, merged by the rule of `flatten`.
@@ -267,6 +275,39 @@ impl Document {
         }
     }
 
+    /// The live effects layer `layer` goes through at frame `frame`: its own, top of its stack
+    /// first, then its groups', innermost first. `None` when none is on or none changes a cell.
+    pub fn effects_at(&self, layer: usize, frame: usize) -> Option<Arc<Chain>> {
+        self.effects_below(layer, frame, None)
+    }
+
+    /// `effects_at` with the groups counted up to `top`, not included, as `posing_below`.
+    fn effects_below(&self, layer: usize, frame: usize, top: Option<usize>) -> Option<Arc<Chain>> {
+        let chain = self.chain(layer, top);
+        let stacks = chain.iter().rev().map(|&l| &self.layers[l].motion.effects);
+        if stacks
+            .clone()
+            .all(|stack| stack.iter().all(|live| !live.on))
+        {
+            return None;
+        }
+        let made = Chain::of(stacks.flatten(), frame, &self.palette, &self.font);
+        (!made.is_identity()).then(|| Arc::new(made))
+    }
+
+    /// Layer `layer` at frame `frame` with its poses and effects, at full opacity and fading
+    /// with nothing: how one layer is read alone (the onion skin, the canvas's own layer).
+    pub fn placed_layer(&self, layer: usize, frame: usize) -> Placed {
+        Placed {
+            layer,
+            posing: self.posing(layer, frame),
+            opacity: 100,
+            fading: None,
+            fades_inside: false,
+            effects: self.effects_at(layer, frame),
+        }
+    }
+
     /// Layer `layer` and its groups up to `top` (not included), outermost first.
     fn chain(&self, layer: usize, top: Option<usize>) -> Vec<usize> {
         let mut chain: Vec<usize> = self
@@ -301,6 +342,7 @@ impl Document {
             opacity,
             fading,
             fades_inside,
+            effects: self.effects_below(layer, frame, top),
         })
     }
 
@@ -384,8 +426,8 @@ impl Document {
     }
 
     /// What layer `placed.layer` shows at cell (`x`, `y`) of the canvas in frame `frame`: the
-    /// cell of its drawing that the pose brings there, glyph turned by the pose's quarter, or an
-    /// empty cell when the pose brings nothing. `None` when the layer has no drawing at that
+    /// cell of its drawing that the pose brings there, through its effects, glyph turned by the
+    /// pose's quarter, or an empty cell when the pose brings nothing. `None` when the layer has no drawing at that
     /// frame or the cell is off the canvas.
     pub fn placed_cell(&self, placed: &Placed, frame: usize, x: i32, y: i32) -> Option<Cell> {
         let inside = (0..i64::from(self.cols)).contains(&i64::from(x))
@@ -394,26 +436,35 @@ impl Document {
             return None;
         }
         let grid = self.cel(placed.layer, frame)?;
-        self.posed_cell(grid, &placed.posing, &self.geometry(), x, y)
+        self.posed_cell(
+            grid,
+            &placed.posing,
+            placed.effects.as_deref(),
+            &self.geometry(),
+            x,
+            y,
+        )
     }
 
-    /// What `grid`, posed by `posing`, shows at cell (`x`, `y`) of the canvas, with cells of
-    /// `geo`; `None` only when `grid` lacks the cell the poses read.
+    /// What `grid`, through `effects` then posed by `posing`, shows at cell (`x`, `y`) of the
+    /// canvas, with cells of `geo`; `None` only when `grid` lacks the cell the poses read.
     pub(super) fn posed_cell(
         &self,
         grid: &Grid,
         posing: &Posing,
+        effects: Option<&Chain>,
         geo: &CellGeometry,
         x: i32,
         y: i32,
     ) -> Option<Cell> {
+        let through = |cell: Cell| effects.map_or(cell, |chain| chain.apply(cell));
         if posing.is_identity() {
-            return grid.get(x, y);
+            return grid.get(x, y).map(through);
         }
         let Some((sx, sy)) = posing.source_cell(geo, self.cols, self.rows, x, y) else {
             return Some(Cell::EMPTY);
         };
-        let mut cell = grid.get(sx as i32, sy as i32)?;
+        let mut cell = through(grid.get(sx as i32, sy as i32)?);
         if let Some(ink) = &mut cell.ink {
             for &turn in turns(posing.quarter()) {
                 ink.glyph = turned_glyph(&self.font, ink.glyph, turn);
@@ -693,6 +744,7 @@ mod tests {
             opacity: 100,
             fading: None,
             fades_inside: false,
+            effects: None,
         };
         assert_eq!(placed.posing.quarter(), 2);
         assert_eq!(doc.placed_cell(&placed, 0, 4, 4), Some(inked(HORIZONTAL)));

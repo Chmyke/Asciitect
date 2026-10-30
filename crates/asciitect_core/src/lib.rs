@@ -39,12 +39,12 @@ pub use cell_shape::{CellGeometry, CellShape};
 pub use cells::{DESKTOP_MAX_CELLS, MAX_CELLS, WEB_MAX_CELLS, cell_count, check_cells};
 pub use color::{ColorId, DEFAULT_PALETTE_CREDIT, Palette, Rgb};
 pub use density::{Ramp, RampStep};
-pub use effects::{LiveEffect, MAX_EFFECTS};
 pub use document::{
     Composition, DocError, Document, DocumentParts, Frame, FrameCel, Group, Layer, LayerRuns,
     MAX_DEPTH, Motions, NewLayer, Placed, Pose, Posing, Run, Span, Stratum, Tag, TimelineEdit,
     layer_name,
 };
+pub use effects::{LiveEffect, MAX_EFFECTS};
 pub use font::{Font, FontError, Glyph, GlyphId, MAX_CELL_SIZE, MAX_GLYPHS};
 pub use glyph_category::{GlyphCategory, categories, category};
 pub use gradient::GradientShape;

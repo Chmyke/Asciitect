@@ -1,9 +1,7 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
 //! selection, the outline of the selection and the path of the lasso.
 
-use asciitect_core::{
-    Cell, CellGeometry, CellRect, GlyphId, Placed, Reflection, Rgb, Session, Tool,
-};
+use asciitect_core::{Cell, CellGeometry, CellRect, GlyphId, Reflection, Rgb, Session, Tool};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -315,16 +313,13 @@ fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
         }
         let stored = || {
             let cell = if layer == session.layer() {
-                doc.cel(layer, frame).and_then(|grid| grid.get(x, y))
+                // The drawing's own cell, seen through its live effects.
+                let effects = doc.effects_at(layer, frame);
+                doc.cel(layer, frame)
+                    .and_then(|grid| grid.get(x, y))
+                    .map(|cell| effects.map_or(cell, |chain| chain.apply(cell)))
             } else {
-                let placed = Placed {
-                    layer,
-                    posing: doc.posing(layer, frame),
-                    opacity: 100,
-                    fading: None,
-                    fades_inside: false,
-                };
-                doc.placed_cell(&placed, frame, screen.0, screen.1)
+                doc.placed_cell(&doc.placed_layer(layer, frame), frame, screen.0, screen.1)
             }
             .unwrap_or_default();
             look_of(session, cell)

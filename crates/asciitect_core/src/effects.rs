@@ -10,8 +10,10 @@
 
 use asciitect_text::{EffectText, Lang, Phrase, ToolText, WorkshopText};
 
+mod chain;
 mod live;
 
+pub use chain::Chain;
 pub use live::{LiveEffect, MAX_EFFECTS};
 
 use crate::nearest::{Nearest, from_oklch, oklch};
@@ -425,6 +427,30 @@ pub fn apply_cell(effect: Effect, settings: &Settings, cell: Cell, ctx: &EffectC
 /// `effect` with `settings`, ready to be applied to the cells of a drawing with this palette and
 /// font. Settings that do not fit the declaration give an effect that changes nothing.
 pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Font) -> Prepared {
+    prepare_with(effect, settings, palette, font, |transform| {
+        computed(transform, palette)
+    })
+}
+
+/// What `transform` makes of the colours of `palette`, worked out as cells ask.
+fn computed(transform: Transform, palette: &Palette) -> Colours {
+    Colours::Computed {
+        transform,
+        nearest: Nearest::new(palette),
+        rgb: palette.colors().to_vec(),
+        memo: vec![None; palette.len()],
+    }
+}
+
+/// `prepare`, with `colours_of` giving what a computed transform does to the colours: the chain
+/// of the live effects takes its table from a cache instead.
+fn prepare_with(
+    effect: Effect,
+    settings: &Settings,
+    palette: &Palette,
+    font: &Font,
+    colours_of: impl FnOnce(Transform) -> Colours,
+) -> Prepared {
     let mut prepared = Prepared {
         colours: Colours::Same,
         fg: false,
@@ -450,12 +476,6 @@ pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Fo
         Some(ParamValue::Glyph(id)) => id,
         _ => None,
     };
-    let computed = |transform| Colours::Computed {
-        transform,
-        nearest: Nearest::new(palette),
-        rgb: palette.colors().to_vec(),
-        memo: vec![None; palette.len()],
-    };
     match effect {
         Effect::Hue => {
             let transform = Transform::Hue {
@@ -470,7 +490,7 @@ pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Fo
                     lightness: 0,
                 })
             {
-                prepared.colours = computed(transform);
+                prepared.colours = colours_of(transform);
             }
             (prepared.fg, prepared.bg) = writes(3);
         }
@@ -487,7 +507,7 @@ pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Fo
                     gamma: 100,
                 })
             {
-                prepared.colours = computed(transform);
+                prepared.colours = colours_of(transform);
             }
             (prepared.fg, prepared.bg) = writes(3);
         }
@@ -510,7 +530,7 @@ pub fn prepare(effect: Effect, settings: &Settings, palette: &Palette, font: &Fo
 }
 
 /// What a colour effect computes of one colour, before the palette's nearest is taken.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Transform {
     Hue {
         turn: i32,
@@ -581,6 +601,48 @@ enum Colours {
         rgb: Vec<Rgb>,
         memo: Vec<Option<ColorId>>,
     },
+    /// Each colour becomes the entry the table gives it, by its id; an id past the table is
+    /// left alone.
+    Table(std::sync::Arc<[ColorId]>),
+}
+
+impl Colours {
+    /// The colour these make of entry `id`; an id the palette lacks is left alone.
+    fn colour(&mut self, id: ColorId) -> ColorId {
+        match self {
+            Colours::Same => id,
+            Colours::Replace { from, to } => {
+                if id == *from {
+                    *to
+                } else {
+                    id
+                }
+            }
+            Colours::Table(table) => table.get(id.0 as usize).copied().unwrap_or(id),
+            Colours::Computed {
+                transform,
+                nearest,
+                rgb,
+                memo,
+            } => {
+                let at = id.0 as usize;
+                let Some(&source) = rgb.get(at) else {
+                    return id;
+                };
+                if let Some(known) = memo[at] {
+                    return known;
+                }
+                let made = transform.of(source);
+                let found = if made == source {
+                    id
+                } else {
+                    nearest_keeping(nearest, id, made)
+                };
+                memo[at] = Some(found);
+                found
+            }
+        }
+    }
 }
 
 /// An effect with its settings, ready for the cells of one drawing: see `prepare`.
@@ -627,38 +689,7 @@ impl Prepared {
 
     /// The colour the effect makes of entry `id`; an id the palette lacks is left alone.
     fn colour(&mut self, id: ColorId) -> ColorId {
-        match &mut self.colours {
-            Colours::Same => id,
-            Colours::Replace { from, to } => {
-                if id == *from {
-                    *to
-                } else {
-                    id
-                }
-            }
-            Colours::Computed {
-                transform,
-                nearest,
-                rgb,
-                memo,
-            } => {
-                let at = id.0 as usize;
-                let Some(&source) = rgb.get(at) else {
-                    return id;
-                };
-                if let Some(known) = memo[at] {
-                    return known;
-                }
-                let made = transform.of(source);
-                let found = if made == source {
-                    id
-                } else {
-                    nearest_keeping(nearest, id, made)
-                };
-                memo[at] = Some(found);
-                found
-            }
-        }
+        self.colours.colour(id)
     }
 }
 

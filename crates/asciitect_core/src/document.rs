@@ -13,6 +13,7 @@ use cels::CelStore;
 use asciitect_text::ErrorText;
 
 use crate::cells::desktop_hint;
+use crate::effects::Chain;
 use crate::{
     Cell, CellGeometry, CellRect, CellShape, ColorId, Font, GlyphId, Grid, MAX_CANVAS, MAX_CELLS,
     MAX_REFERENCE_OFFSET, MAX_REFERENCE_WIDTH, Mirror, Motion, Op, OpError, Palette, Placement,
@@ -674,7 +675,8 @@ impl Document {
     }
 
     /// `flatten_cell`, with `replace` standing for what the layer it names shows at that cell,
-    /// once posed: how a preview shows cells that are not written yet.
+    /// once posed: how a preview shows cells that are not written yet. The cell goes through the
+    /// layer's live effects, as the drawing's cells do.
     pub(crate) fn compose_cell(
         &self,
         frame: usize,
@@ -691,9 +693,23 @@ impl Document {
             return None;
         }
         let geo = self.geometry();
-        stack(self.placed(frame).map(|placed| match replace {
-            Some((replaced, cell)) if replaced == placed.layer => Some(cell),
-            _ => self.posed_cell(self.cel(placed.layer, frame)?, &placed.posing, &geo, x, y),
+        stack(self.placed(frame).map(|placed| {
+            match replace {
+                Some((replaced, cell)) if replaced == placed.layer => Some(
+                    placed
+                        .effects
+                        .as_deref()
+                        .map_or(cell, |chain| chain.apply(cell)),
+                ),
+                _ => self.posed_cell(
+                    self.cel(placed.layer, frame)?,
+                    &placed.posing,
+                    placed.effects.as_deref(),
+                    &geo,
+                    x,
+                    y,
+                ),
+            }
         }))
     }
 
@@ -744,12 +760,18 @@ impl Document {
         if placed.iter().all(|placed| placed.posing.is_identity()) {
             // Read row by row rather than through `flatten_cell`, which looks each layer up
             // again for every cell.
-            let visible: Vec<&[Cell]> = grids.iter().map(|grid| grid.cells()).collect();
+            let visible: Vec<(&[Cell], Option<&Chain>)> = grids
+                .iter()
+                .zip(placed)
+                .map(|(grid, placed)| (grid.cells(), placed.effects.as_deref()))
+                .collect();
             let cols = self.cols as usize;
             for y in rect.y as usize..(rect.y + rect.h) as usize {
                 let row = y * cols + rect.x as usize..y * cols + (rect.x + rect.w) as usize;
                 for index in row {
-                    cells.push(stack(visible.iter().map(|layer| Some(layer[index])))?);
+                    cells.push(stack(visible.iter().map(|&(layer, effects)| {
+                        Some(effects.map_or(layer[index], |chain| chain.apply(layer[index])))
+                    }))?);
                 }
             }
         } else {
@@ -757,7 +779,7 @@ impl Document {
             for y in rect.y as i32..(rect.y + rect.h) as i32 {
                 for x in rect.x as i32..(rect.x + rect.w) as i32 {
                     cells.push(stack(placed.iter().zip(&grids).map(|(placed, grid)| {
-                        self.posed_cell(grid, &placed.posing, &geo, x, y)
+                        self.posed_cell(grid, &placed.posing, placed.effects.as_deref(), &geo, x, y)
                     }))?);
                 }
             }
