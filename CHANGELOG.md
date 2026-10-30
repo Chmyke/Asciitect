@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10 · 2026-10-30
+
+- **New** · The Text tool learns to shout: Big letters (J) writes your words in eighteen free FIGlet fonts, shown right on the drawing as you type.
+- **New** · Big pixels blows your own font up letter by letter, each pixel becoming a whole character, for titles that look like nobody else's.
+
 ## 0.1.9 · 2026-10-30
 
 - **New** · A new Gradient tool (D) lines up characters by how dark they really look in your own font, then dithers them so the shading glides instead of falling down a staircase.

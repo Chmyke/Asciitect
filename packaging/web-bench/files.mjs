@@ -1369,6 +1369,54 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
+  // Big letters (J) write a text in a FIGlet font: a click anchors them, the panel at the right takes
+  // the keyboard in its field, the letters float on the drawing as they are typed, Place makes them a
+  // paste and Enter sets it down. The bench reads the cells through the saved file and asciitect-cli
+  // export-text: the render of "Hi" in Standard, the font of a first use, as figlet itself gives it
+  // (the bar of the H and the stem of the i smush into one column).
+  await fileScenario('big letters write "Hi" in the FIGlet font Standard', {}, async (page) => {
+    const { b } = page;
+    const HI = [
+      ' _   _ _',
+      '| | | (_)',
+      '| |_| | |',
+      '|  _  | |',
+      '|_| |_|_|',
+    ];
+    await letter(b, 'j');
+    await sleep(300);
+    // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: this cell is far from every edge.
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 340, y: 300, button: 'none' });
+    await sleep(300);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 340, y: 300, button: 'left', buttons: 1, clickCount: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 340, y: 300, button: 'left', clickCount: 1 });
+    await park(b);
+    const opened = await still(b);
+    await typeText(b, 'Hi');
+    check('the letters typed in the panel show on the drawing (the picture changes)', apart(await still(b), opened));
+    // Enter in the field starts a new line: Tab leaves it, then Enter places (the font row Tab may
+    // reach is Standard, already the one chosen).
+    await key(b, 'Tab', 'Tab', 9);
+    await enter(b); // Place: the letters float as a paste
+    await enter(b); // sets the paste down
+    check('the letters set down put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    await ctrl(b, 's');
+    await typeText(b, 'hi');
+    await enter(b);
+    const file = await page.download('hi.asciitect');
+    check('Ctrl+S downloads hi.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('hi.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      const rows = readFileSync(out, 'utf8').replace(/\r/g, '').split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0);
+      const indent = Math.min(...rows.map((l) => l.length - l.trimStart().length));
+      const drawn = rows.map((l) => l.slice(indent));
+      const shown = drawn.map((l) => `|${l}|`).join('\n');
+      check('the cells hold the Standard render of "Hi", and nothing else', drawn.join('\n') === HI.join('\n'), shown);
+    }
+    silent(b);
+  });
+
   // What backup.mjs takes from here: the same observed page, the same tables of buttons, the same pictures.
   return { WINDOWS, prepare, focusIn, still, seen, apart, within, park, ctrl, enter, silent };
 }
