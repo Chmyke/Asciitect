@@ -357,8 +357,10 @@ mod tests {
 
     #[test]
     fn motion_fits_counts_effects() {
-        let mut motion = Motion::default();
-        motion.effects = vec![LiveEffect::new(Effect::Levels); MAX_EFFECTS];
+        let mut motion = Motion {
+            effects: vec![LiveEffect::new(Effect::Levels); MAX_EFFECTS],
+            ..Motion::default()
+        };
         assert!(motion.fits(1));
         motion.effects.push(LiveEffect::new(Effect::Hue));
         assert!(!motion.fits(1));
