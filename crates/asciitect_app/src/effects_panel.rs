@@ -1,7 +1,8 @@
 //! ROLE: The Effects tab of the section at the foot of the Animation tab: Add effect, then the
 //! stack of live effects of the current layer (or group), top first, in the order they apply. A
 //! row per effect: its eye, the button that unfolds its settings, its name and its menu (move up,
-//! move down, remove, Apply).
+//! move down, remove, Apply); unfolded, a row per setting of its declaration, with its diamond and
+//! its field (`effect_fields`), showing the value at the current frame.
 //! INVARIANTS: Add effect keeps its place at the top and the stack scrolls in the room left under
 //! it, so that nothing moves when the layer, the frame or the stack changes; on a locked layer
 //! every control is greyed in its place, the reason on hover. Every change goes through the
@@ -9,16 +10,17 @@
 
 use std::collections::BTreeSet;
 
-use asciitect_core::Session;
-use asciitect_core::effects::{Effect, registry};
+use asciitect_core::effects::{Effect, ParamValue, registry};
+use asciitect_core::{LiveEffect, Session};
 use asciitect_text::{CommonText, EffectText, Phrase};
 use eframe::egui::{
     self, Align, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Sense, Ui, Vec2,
     WidgetInfo, WidgetType, vec2,
 };
 
+use crate::effect_fields::Fields;
 use crate::icons::{self, Icon};
-use crate::layer_panel::{DIAMOND, paint_fold};
+use crate::layer_panel::{DIAMOND, NAME_WIDTH, diamond_button, paint_fold};
 use crate::{theme, widgets};
 
 /// The side of the buttons of a row, in points: the height of a row of the Layer tab.
@@ -26,6 +28,9 @@ const ROW: f32 = DIAMOND + 1.0;
 
 /// How wide the button that unfolds the settings of an effect is, in points.
 const FOLD: f32 = DIAMOND * 0.6;
+
+/// How far the rows of the settings of an effect stand right of its row, in points.
+const INDENT: f32 = 4.0;
 
 /// What the person asked of the stack in this frame, done once it is drawn.
 enum Asked {
@@ -35,6 +40,14 @@ enum Asked {
     Remove(usize),
     Apply(usize),
     Fold(usize),
+    /// Animates setting `.1` of effect `.0`, or freezes it.
+    Animate(usize, usize, bool),
+    /// A drag or a typing of a field begins: the changes until it ends are one undo step.
+    Begin,
+    /// Gives setting `.1` of effect `.0` a value.
+    Set(usize, usize, ParamValue),
+    /// The drag or the typing of a field ends.
+    Finish,
 }
 
 /// What the Effects tab keeps between frames.
@@ -47,6 +60,8 @@ pub struct EffectsPanel {
     adding: bool,
     /// The row an undo went back to, brought into view once.
     reveal: Option<usize>,
+    /// The fields of the settings, and the picker open among them.
+    fields: Fields,
 }
 
 impl EffectsPanel {
@@ -179,6 +194,85 @@ impl EffectsPanel {
             if self.reveal == Some(index) {
                 ui.scroll_to_rect(row.response.rect, None);
             }
+            if unfolded {
+                self.settings(ui, session, index, live, reason.as_deref(), asked);
+            }
+        }
+    }
+
+    /// The settings of effect `index`, `live`, of the current layer, unfolded under its row: a
+    /// row per setting of its declaration, with its name, its diamond and its field, which shows
+    /// the value at the current frame. Greyed with `reason`, if any.
+    fn settings(
+        &mut self,
+        ui: &mut Ui,
+        session: &Session,
+        index: usize,
+        live: &LiveEffect,
+        reason: Option<&str>,
+        asked: &mut Vec<Asked>,
+    ) {
+        let (layer, frame, doc) = (session.layer(), session.frame(), session.doc());
+        let enabled = reason.is_none();
+        for (param, decl) in live.effect.decl().params.iter().enumerate() {
+            let name = decl.key().to_string();
+            ui.horizontal(|ui| {
+                ui.set_min_height(ROW);
+                // Under the name of the effect, past its eye.
+                ui.add_space(INDENT);
+                ui.allocate_ui_with_layout(
+                    vec2(NAME_WIDTH, ROW),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(NAME_WIDTH);
+                        ui.add(Label::new(&name).truncate());
+                    },
+                );
+                let animated = live.is_animated(param);
+                let keyed = live.key(param, frame).is_some();
+                let text = match (animated, keyed) {
+                    (false, _) => EffectText::AnimateParam { name: name.clone() },
+                    (true, false) => EffectText::FreezeParam { name: name.clone() },
+                    (true, true) => EffectText::FreezeParamKeyed { name: name.clone() },
+                }
+                .show()
+                .to_string();
+                let diamond = ui
+                    .add_enabled_ui(enabled, |ui| diamond_button(ui, animated, keyed, &text))
+                    .inner;
+                let diamond = match reason {
+                    Some(reason) => diamond.on_disabled_hover_text(reason),
+                    None => diamond,
+                };
+                if diamond.clicked() {
+                    asked.push(Asked::Animate(index, param, !animated));
+                }
+                // text-ok: the id of a picker
+                let id = egui::Id::new(("effect-field", layer, index, param));
+                let value = live.value_at(param, frame);
+                let change = self.fields.param_field(
+                    ui,
+                    id,
+                    &name,
+                    decl,
+                    value,
+                    &doc.palette,
+                    &doc.font,
+                    enabled,
+                );
+                if let Some(reason) = reason {
+                    change.response.on_disabled_hover_text(reason);
+                }
+                if change.started {
+                    asked.push(Asked::Begin);
+                }
+                if let Some(value) = change.value {
+                    asked.push(Asked::Set(index, param, value));
+                }
+                if change.finished {
+                    asked.push(Asked::Finish);
+                }
+            });
         }
     }
 
@@ -267,6 +361,14 @@ impl EffectsPanel {
                     self.unfolded.insert((layer, index));
                 }
             }
+            Asked::Animate(index, param, animated) => {
+                let _ = session.set_effect_param_animated(index, param, animated);
+            }
+            Asked::Begin => session.begin_motion_edit(),
+            Asked::Set(index, param, value) => {
+                let _ = session.set_effect_param(index, param, value);
+            }
+            Asked::Finish => session.finish_motion_edit(),
         }
     }
 

@@ -1,45 +1,27 @@
 //! ROLE: The filters in the window: the Filters button of the right column and the list it
 //! opens, the panel of the open filter over the right column, built from the filter's
-//! declaration alone (one field per kind of setting) with its scope, Apply and Cancel, and what
-//! the preferences keep of the settings of each filter (`Kept`, the `filter-*` lines).
+//! declaration alone (one field per kind of setting, `effect_fields`) with its scope, Apply and
+//! Cancel, and what the preferences keep of the settings of each filter (`Kept`, the `filter-*`
+//! lines).
 //! INVARIANTS: The panel darkens nothing and covers only the right column: the drawing, which
 //! shows the filter at once (`canvas_overlay::filter`), stays in sight where it was. Every part of
 //! the panel has a height of its own, so nothing in it moves as a setting changes. No code is
 //! written for one filter: a declaration gets its panel as it is. Nothing is written into the
 //! drawing before Apply; Cancel and Escape close the panel and leave it as it was.
 
-use asciitect_core::effects::{Effect, Param, ParamValue, Settings, Unit, registry};
-use asciitect_core::{ColorId, Font, GlyphId, Palette, Session};
+use asciitect_core::effects::{Effect, Param, ParamValue, Settings, registry};
+use asciitect_core::{ColorId, Font, Session};
 use asciitect_text::{CommonText, EffectText, Phrase, ShortcutText, ToolText};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, LayerId, Popup, PopupCloseBehavior, Rect, Response, Sense,
-    Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    self, Align2, Color32, LayerId, Popup, PopupCloseBehavior, Rect, Stroke, TextStyle, Ui, Vec2,
+    vec2,
 };
 
-use crate::colors::swatch_name;
 use crate::editor::Editor;
+use crate::effect_fields::Fields;
 use crate::fonts::{PANEL_BORDER, PANEL_MARGIN};
-use crate::glyphs::{self, GlyphSheet, glyph_name};
 use crate::icons::{self, Icon};
-use crate::{theme, widgets};
-
-/// The size of the button of a colour or a glyph setting, in points.
-const PICK_BUTTON: Vec2 = vec2(44.0, 28.0);
-
-/// The side of a swatch or a glyph tile in a picker, in points.
-const TILE: f32 = 24.0;
-
-/// Between two tiles of a picker, in points.
-const GAP: f32 = 2.0;
-
-/// Tiles in a row of a picker.
-const COLUMNS: usize = 8;
-
-/// The most rows a picker shows at once; it scrolls beyond.
-const ROWS: usize = 8;
-
-/// The room the value of a number setting keeps right of its slider, in points.
-const VALUE_ROOM: f32 = 80.0;
+use crate::widgets;
 
 /// The prefix of the preference lines of the filters, before the filter's identifier.
 const KEY_PREFIX: &str = "filter-"; // text-ok: a key of the preference file
@@ -216,10 +198,8 @@ pub struct FilterPanel {
     place: Option<Rect>,
     /// The settings each filter was last left with.
     kept: Kept,
-    /// The pictures of the glyphs of the glyph pickers.
-    atlas: GlyphSheet,
-    /// The setting whose picker is open, by its place in the declaration.
-    picking: Option<usize>,
+    /// The fields of the settings, and the picker open among them.
+    fields: Fields,
 }
 
 impl FilterPanel {
@@ -266,7 +246,7 @@ impl FilterPanel {
             let settings = settings_of(effect, kept, &session.doc().font);
             session.set_filter_settings(settings);
         }
-        self.picking = None;
+        self.fields.close();
     }
 
     /// The list under the Filters button, while it is open: a click on a filter opens it.
@@ -297,7 +277,7 @@ impl FilterPanel {
     pub fn show(&mut self, ctx: &egui::Context, editor: &mut Editor) {
         self.list(ctx, editor);
         let Some(effect) = editor.session.filter() else {
-            self.picking = None;
+            self.fields.close();
             return;
         };
         // Not laid yet, or in a place too small for its own frame: there is nothing to draw in.
@@ -409,7 +389,7 @@ impl FilterPanel {
             let _ = session.apply_filter();
         }
         if session.filter().is_none() {
-            self.picking = None;
+            self.fields.close();
         }
     }
 
@@ -425,249 +405,15 @@ impl FilterPanel {
         let value = session.filter_settings()?.get(index)?;
         let name = param.key().to_string();
         ui.label(&name);
-        widgets::row(ui, |ui| match (param, value) {
-            (
-                Param::Number {
-                    min,
-                    max,
-                    step,
-                    unit,
-                    ..
-                },
-                ParamValue::Number(n),
-            ) => number(ui, &name, n, (*min, *max, *step), *unit),
-            (Param::Color { .. }, ParamValue::Color(id)) => {
-                self.color(ui, &name, index, id, &session.doc().palette)
-            }
-            (Param::Glyph { .. }, ParamValue::Glyph(glyph)) => {
-                self.glyph(ui, &name, index, glyph, &session.doc().font)
-            }
-            (Param::Choice { options, .. }, ParamValue::Choice(at)) => {
-                let mut chosen = None;
-                for (place, option) in options.iter().enumerate() {
-                    let place = place as u8;
-                    if ui
-                        .selectable_label(place == at, option.to_string())
-                        .clicked()
-                        && place != at
-                    {
-                        chosen = Some(ParamValue::Choice(place));
-                    }
-                }
-                chosen
-            }
-            (Param::Toggle { .. }, ParamValue::Toggle(on)) => {
-                let mut now = on;
-                ui.checkbox(&mut now, &name);
-                (now != on).then_some(ParamValue::Toggle(now))
-            }
-            // A value of another kind than its setting: the session never holds one.
-            _ => None,
+        let doc = session.doc();
+        let id = egui::Id::new(("filter-field", index)); // text-ok: the id of a picker
+        widgets::row(ui, |ui| {
+            self.fields
+                .param_field(ui, id, &name, param, value, &doc.palette, &doc.font, true)
+                .value
         })
         .inner
     }
-
-    /// The button of a colour setting, filled with the colour `id`, and the palette under it
-    /// while it is open. Returns the colour chosen there.
-    fn color(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        index: usize,
-        id: ColorId,
-        palette: &Palette,
-    ) -> Option<ParamValue> {
-        let response = pick_button(ui, name, &swatch_name(id), &EffectText::ChooseColor.show());
-        if ui.is_rect_visible(response.rect) {
-            let swatch = response.rect.shrink(4.0);
-            if let Some(rgb) = palette.get(id) {
-                ui.painter()
-                    .rect_filled(swatch, 2.0, Color32::from_rgb(rgb.r, rgb.g, rgb.b));
-            }
-            ui.painter().rect_stroke(
-                swatch,
-                2.0,
-                Stroke::new(1.0, theme::LINE),
-                StrokeKind::Inside,
-            );
-        }
-        let mut chosen = None;
-        let colors = palette.colors();
-        self.picker(&response, index, colors.len(), |ui, at| {
-            let swatch = ColorId(at as u32);
-            let (rect, tile) = tile(ui, &swatch_name(swatch), at as u32 == id.0);
-            let rgb = colors[at];
-            ui.painter().rect_filled(
-                rect.shrink(2.0),
-                2.0,
-                Color32::from_rgb(rgb.r, rgb.g, rgb.b),
-            );
-            if tile.clicked() {
-                chosen = Some(ParamValue::Color(swatch));
-            }
-        });
-        if chosen.is_some() {
-            self.picking = None;
-        }
-        chosen
-    }
-
-    /// The button of a glyph setting, showing the glyph `glyph`, and the glyphs of `font` under
-    /// it while it is open. Returns the glyph chosen there.
-    fn glyph(
-        &mut self,
-        ui: &mut Ui,
-        name: &str,
-        index: usize,
-        glyph: Option<GlyphId>,
-        font: &Font,
-    ) -> Option<ParamValue> {
-        let shown = glyph.and_then(|id| font.get(id));
-        let value = shown.map(glyph_name).unwrap_or_default();
-        let response = pick_button(ui, name, &value, &EffectText::ChooseGlyph.show());
-        if let Some(id) = glyph
-            && ui.is_rect_visible(response.rect)
-        {
-            glyphs::paint_glyph(
-                ui,
-                &mut self.atlas,
-                font,
-                id,
-                response.rect.shrink(4.0),
-                theme::TEXT,
-            );
-        }
-        let mut chosen = None;
-        let all = font.glyphs();
-        let mut atlas = std::mem::take(&mut self.atlas);
-        self.picker(&response, index, all.len(), |ui, at| {
-            let item = &all[at];
-            let (rect, tile) = tile(ui, &glyph_name(item), Some(item.id()) == glyph);
-            glyphs::paint_glyph(
-                ui,
-                &mut atlas,
-                font,
-                item.id(),
-                rect.shrink(3.0),
-                theme::TEXT,
-            );
-            if tile.clicked() {
-                chosen = Some(ParamValue::Glyph(Some(item.id())));
-            }
-        });
-        self.atlas = atlas;
-        if chosen.is_some() {
-            self.picking = None;
-        }
-        chosen
-    }
-
-    /// The tiles of a picker under `anchor`, `count` of them drawn by `tile`, while the picker of
-    /// setting `index` is open; a click on `anchor` opens it or closes it.
-    fn picker(
-        &mut self,
-        anchor: &Response,
-        index: usize,
-        count: usize,
-        mut tile: impl FnMut(&mut Ui, usize),
-    ) {
-        if anchor.clicked() {
-            self.picking = (self.picking != Some(index)).then_some(index);
-        }
-        let mut open = self.picking == Some(index);
-        Popup::from_response(anchor)
-            .open_bool(&mut open)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.spacing_mut().item_spacing = vec2(GAP, GAP);
-                let rows = count.div_ceil(COLUMNS);
-                egui::ScrollArea::vertical()
-                    .max_height(ROWS as f32 * (TILE + GAP))
-                    .show_rows(ui, TILE, rows, |ui, shown| {
-                        for row in shown {
-                            ui.horizontal(|ui| {
-                                for at in row * COLUMNS..((row + 1) * COLUMNS).min(count) {
-                                    tile(ui, at);
-                                }
-                            });
-                        }
-                    });
-            });
-        if !open && self.picking == Some(index) {
-            self.picking = None;
-        }
-    }
-}
-
-/// A number setting: a slider from `min` to `max` by `step`, its value beside it read in `unit`.
-/// Returns the number the person gave it.
-fn number(
-    ui: &mut Ui,
-    name: &str,
-    value: i32,
-    (min, max, step): (i32, i32, i32),
-    unit: Unit,
-) -> Option<ParamValue> {
-    let mut now = value;
-    let slider = egui::Slider::new(&mut now, min..=max).step_by(f64::from(step));
-    let slider = match unit {
-        Unit::Plain => slider,
-        Unit::Degrees => slider.suffix("°"),
-        Unit::Percent => slider.suffix("%"),
-        Unit::Hundredths => slider
-            .custom_formatter(|n, _| format!("{:.2}", n / 100.0))
-            .custom_parser(|text| text.trim().parse::<f64>().ok().map(|n| (n * 100.0).round())),
-    };
-    ui.spacing_mut().slider_width = (ui.available_width() - VALUE_ROOM).max(TILE);
-    let response = ui.add(slider);
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_label(name);
-    });
-    (now != value).then_some(ParamValue::Number(now))
-}
-
-/// The button of a colour or a glyph setting, called `name`, `value` naming what it holds.
-fn pick_button(ui: &mut Ui, name: &str, value: &str, tip: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(PICK_BUTTON, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        node.set_value(value);
-    });
-    if ui.is_rect_visible(rect) {
-        let fill = if response.hovered() {
-            theme::CARD2
-        } else {
-            theme::CARD
-        };
-        ui.painter().rect_filled(rect, 3.0, fill);
-        ui.painter()
-            .rect_stroke(rect, 3.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
-    }
-    response
-        .on_hover_text(tip)
-        .on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// One tile of a picker, called `name`, outlined when it is the one `chosen`.
-fn tile(ui: &mut Ui, name: &str, chosen: bool) -> (Rect, Response) {
-    let (rect, response) = ui.allocate_exact_size(vec2(TILE, TILE), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, chosen, name));
-    if ui.is_rect_visible(rect) {
-        let fill = if response.hovered() {
-            theme::CARD2
-        } else {
-            theme::CARD
-        };
-        ui.painter().rect_filled(rect, 3.0, fill);
-        if chosen {
-            ui.painter()
-                .rect_stroke(rect, 3.0, Stroke::new(1.5, theme::BLUE), StrokeKind::Inside);
-        }
-    }
-    let response = response
-        .on_hover_text(name)
-        .on_hover_cursor(CursorIcon::PointingHand);
-    (rect, response)
 }
 
 /// The height of a button, rounded up to a whole point.

@@ -325,8 +325,18 @@ fn a_locked_layer_greys_the_section_in_place() {
 /// The labels of the controls of the unfolded settings of the first effect, `effect`, each with
 /// its place among the controls so called.
 fn settings_of_the_first(effect: Effect) -> Vec<(String, usize)> {
-    let _ = effect;
-    Vec::new()
+    let mut labels = Vec::new();
+    for param in effect.decl().params {
+        let name = param.key().to_string();
+        labels.push((
+            EffectText::AnimateParam { name: name.clone() }
+                .show()
+                .to_string(),
+            0,
+        ));
+        labels.push((name, 0));
+    }
+    labels
 }
 
 #[test]
@@ -371,7 +381,7 @@ fn the_whole_section_works_at_880_by_560() {
         let found = |window: &Window| {
             window
                 .query_all_by_label(&label)
-                .filter(|node| node.accesskit_node().role() != Role::Label)
+                .filter(|node| !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown))
                 .nth(nth)
                 .unwrap_or_else(|| panic!("{label} number {nth}"))
                 .rect()
@@ -379,7 +389,7 @@ fn the_whole_section_works_at_880_by_560() {
         let _ = found(&window);
         window
             .query_all_by_label(&label)
-            .filter(|node| node.accesskit_node().role() != Role::Label)
+            .filter(|node| !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown))
             .nth(nth)
             .unwrap()
             .scroll_to_me();
@@ -399,4 +409,237 @@ fn the_whole_section_works_at_880_by_560() {
             .query_by_role_and_label(Role::Button, &LayerText::Section.show())
             .is_some()
     );
+}
+
+/// Unfolds the settings of the first effect of the stack that is `effect`.
+fn unfold(window: &mut Window, effect: Effect) {
+    let label = EffectText::UnfoldSettings { name: name(effect) }
+        .show()
+        .to_string();
+    window
+        .query_all_by_role_and_label(Role::Button, &label)
+        .next()
+        .expect("a folded row")
+        .click();
+    window.run();
+}
+
+/// The control called `label` that is not a name written beside it.
+fn control<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
+    let mut found: Vec<_> = window
+        .query_all_by_label(label)
+        .filter(|node| !matches!(node.accesskit_node().role(), Role::Label | Role::Unknown))
+        .collect();
+    assert_eq!(found.len(), 1, "{} controls called {label}", found.len());
+    found.remove(0)
+}
+
+/// The value box beside the slider called `label`.
+fn value_box<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
+    let slider = control(window, label).rect();
+    window
+        .query_all(By::new().role(Role::SpinButton))
+        .find(|node| {
+            let rect = node.rect();
+            (rect.center().y - slider.center().y).abs() < 2.0 && rect.left() >= slider.left()
+        })
+        .expect("the value of the slider")
+}
+
+/// The diamond of setting `param`, whichever way it reads.
+fn diamond_label(window: &Window, param: &str) -> String {
+    let name = param.to_owned();
+    [
+        EffectText::AnimateParam { name: name.clone() },
+        EffectText::FreezeParam { name: name.clone() },
+        EffectText::FreezeParamKeyed { name },
+    ]
+    .into_iter()
+    .map(|text| text.show().to_string())
+    .find(|label| {
+        window
+            .query_by_role_and_label(Role::Button, label)
+            .is_some()
+    })
+    .expect("a diamond for the setting")
+}
+
+/// Clicks the diamond of setting `param`.
+fn click_diamond(window: &mut Window, param: &str) {
+    let label = diamond_label(window, param);
+    press(window, &label);
+}
+
+#[test]
+fn unfolded_rows_come_from_the_declaration() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::Hue, Effect::ReplaceGlyph]);
+    unfold(&mut window, Effect::Hue);
+    for param in ["Hue", "Saturation", "Lightness"] {
+        assert_eq!(
+            control(&window, param).accesskit_node().role(),
+            Role::Slider
+        );
+        let label = diamond_label(&window, param);
+        let node = window.get_by_role_and_label(Role::Button, &label);
+        assert!(!node.accesskit_node().is_disabled());
+    }
+    // The choice, too narrow a row for its options side by side, is a list that opens.
+    let writes = asciitect_text::ToolText::Writes.show().to_string();
+    assert_eq!(
+        control(&window, &writes).accesskit_node().role(),
+        Role::ComboBox
+    );
+    control(&window, &writes).scroll_to_me();
+    window.run();
+    let list = control(&window, &writes).rect();
+    control(&window, &writes).click();
+    window.run();
+    let background = EffectText::Background.show().to_string();
+    window
+        .query_all_by_label(&background)
+        .find(|node| list.x_range().contains(node.rect().center().x) && node.rect() != list)
+        .expect("the option in the open list")
+        .click();
+    window.run();
+    assert_eq!(
+        stack(&window)[0].value_at(3, 0),
+        asciitect_core::effects::ParamValue::Choice(1)
+    );
+    unfold(&mut window, Effect::ReplaceGlyph);
+    for param in ["From", "To"] {
+        assert_eq!(
+            control(&window, param).accesskit_node().role(),
+            Role::Button
+        );
+    }
+}
+
+#[test]
+fn a_number_drag_is_one_undo_step() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::Hue]);
+    unfold(&mut window, Effect::Hue);
+    let center = control(&window, "Saturation").rect().center();
+    send(
+        &mut window,
+        [
+            Event::PointerMoved(center),
+            button(center, eframe::egui::PointerButton::Primary, true),
+            Event::PointerMoved(center + vec2(5.0, 0.0)),
+            Event::PointerMoved(center + vec2(15.0, 0.0)),
+            Event::PointerMoved(center + vec2(25.0, 0.0)),
+            button(
+                center + vec2(25.0, 0.0),
+                eframe::egui::PointerButton::Primary,
+                false,
+            ),
+        ],
+    );
+    let saturation = stack(&window)[0].value_at(1, 0);
+    assert_ne!(saturation, asciitect_core::effects::ParamValue::Number(0));
+    undo(&mut window);
+    assert_eq!(stack(&window), [LiveEffect::new(Effect::Hue)], "one step");
+}
+
+#[test]
+fn typing_a_value_is_one_undo_step() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::Hue]);
+    unfold(&mut window, Effect::Hue);
+    value_box(&window, "Hue").focus();
+    window.run();
+    window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::A);
+    window.run();
+    window.event(Event::Text("-45".to_owned()));
+    window.run();
+    window.key_press(eframe::egui::Key::Enter);
+    window.run();
+    assert_eq!(
+        stack(&window)[0].value_at(0, 0),
+        asciitect_core::effects::ParamValue::Number(-45)
+    );
+    undo(&mut window);
+    assert_eq!(stack(&window), [LiveEffect::new(Effect::Hue)], "one step");
+}
+
+#[test]
+fn the_glyph_button_opens_the_filters_glyph_sheet() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::ReplaceGlyph]);
+    unfold(&mut window, Effect::ReplaceGlyph);
+    let font = window.state().editor.session.doc().font.clone();
+    let at = control(&window, "To").rect();
+    control(&window, "To").click();
+    window.run();
+    let wanted = asciitect_app::glyphs::glyph_name(font.get(font.by_char('@').unwrap()).unwrap());
+    let tile: Vec<_> = window
+        .query_all_by_label(&wanted)
+        .filter(|node| node.rect().top() >= at.bottom() - 0.5)
+        .collect();
+    assert_eq!(tile.len(), 1, "the tile of @ under the button");
+    tile[0].click();
+    window.run();
+    assert_eq!(
+        stack(&window)[0].value_at(1, 0),
+        asciitect_core::effects::ParamValue::Glyph(font.by_char('@'))
+    );
+}
+
+#[test]
+fn the_diamond_animates_then_freezes_a_setting() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::Hue]);
+    unfold(&mut window, Effect::Hue);
+    click_diamond(&mut window, "Hue");
+    window.run();
+    assert!(stack(&window)[0].is_animated(0));
+    assert!(stack(&window)[0].key(0, 0).is_some());
+    let keyed = EffectText::FreezeParamKeyed {
+        name: "Hue".to_owned(),
+    }
+    .show()
+    .to_string();
+    assert!(
+        window
+            .query_by_role_and_label(Role::Button, &keyed)
+            .is_some()
+    );
+    click_diamond(&mut window, "Hue");
+    window.run();
+    assert!(!stack(&window)[0].is_animated(0));
+}
+
+#[test]
+fn values_follow_the_current_frame() {
+    let mut window = effects_tab();
+    lay(&mut window, &[Effect::Hue]);
+    {
+        let session = &mut window.state_mut().editor.session;
+        session.insert_frame(true).unwrap();
+        session.insert_frame(true).unwrap();
+        session.set_frame(0);
+        session.set_effect_param_animated(0, 0, true).unwrap();
+        session.set_frame(2);
+        session
+            .set_effect_param(0, 0, asciitect_core::effects::ParamValue::Number(90))
+            .unwrap();
+    }
+    window.run();
+    unfold(&mut window, Effect::Hue);
+    let shown = |window: &Window| {
+        value_box(window, "Hue")
+            .accesskit_node()
+            .value()
+            .unwrap_or_default()
+    };
+    for (frame, wanted) in [(0, "0"), (1, "45"), (2, "90")] {
+        window.state_mut().editor.session.set_frame(frame);
+        window.run();
+        assert!(
+            shown(&window).starts_with(wanted),
+            "{frame}: {}",
+            shown(&window)
+        );
+    }
 }

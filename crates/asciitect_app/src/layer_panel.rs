@@ -24,7 +24,7 @@ use crate::{theme, widgets};
 use asciitect_text::{EffectText, LayerProperty, LayerText, Phrase};
 
 /// How wide the name of a row is, in points.
-const NAME_WIDTH: f32 = 62.0;
+pub(crate) const NAME_WIDTH: f32 = 62.0;
 
 /// How wide a value field is, in points.
 const FIELD_WIDTH: f32 = 60.0;
@@ -222,10 +222,20 @@ fn diamond(
     }
     .show()
     .to_string();
+    if diamond_button(ui, animated, keyed, &text).clicked() {
+        // A locked layer is greyed, so this is not reached; the session refuses it anyway.
+        let _ = session.set_animated(property, !animated);
+    }
+}
+
+/// The diamond button of a row, called `text`: hollow when its value is a constant, lit when it
+/// is animated, filled when it has a key at this frame. The Effects tab draws those of the
+/// settings with it.
+pub(crate) fn diamond_button(ui: &mut Ui, animated: bool, keyed: bool, text: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(DIAMOND, DIAMOND), Sense::click());
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text.clone()));
-    let response = response.on_hover_text(text.clone());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
+    let response = response.on_hover_text(text);
     let color = if !enabled {
         theme::LINE
     } else if animated || response.hovered() {
@@ -242,10 +252,7 @@ fn diamond(
         );
     }
     paint_diamond(ui.painter(), rect, keyed, color);
-    if response.clicked() {
-        // A locked layer is greyed, so this is not reached; the session refuses it anyway.
-        let _ = session.set_animated(property, !animated);
-    }
+    response
 }
 
 /// A key's diamond in `rect`, a square `DIAMOND` wide: outlined in `color`, and filled with it
