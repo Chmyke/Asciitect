@@ -32,6 +32,7 @@ pub enum ShortcutText {
     ActionBox,
     ActionEllipse,
     ActionFill,
+    ActionGradient,
     ActionPicker,
     ActionSelect,
     ActionLasso,

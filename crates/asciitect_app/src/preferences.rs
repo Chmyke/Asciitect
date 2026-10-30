@@ -7,12 +7,15 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use asciitect_core::{BoxStyle, BrushTip, MAX_SIZE, MIN_SIZE, RectShape, TipShape, Tool};
+use asciitect_core::{
+    BoxStyle, BrushTip, GradientSettings, GradientShape, MAX_SIZE, MIN_SIZE, RectShape, TipShape,
+    Tool,
+};
 
 use crate::animation::OnionSpan;
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
-use crate::workshop::Remembered;
+use crate::workshop::{Remembered, chars_of, code_points};
 
 /// Seconds without a change before the settings are stored: a window being dragged is not
 /// stored sixty times a second.
@@ -60,6 +63,8 @@ pub struct Preferences {
     pub rect_shape: RectShape,
     pub box_style: BoxStyle,
     pub thickness: u8,
+    /// The shape, the dither and the characters of the gradient.
+    pub gradient: GradientSettings,
     /// Where the file dialogs open.
     pub last_dir: Option<PathBuf>,
     pub export_format: ExportFormat,
@@ -88,6 +93,7 @@ impl Default for Preferences {
             rect_shape: RectShape::default(),
             box_style: BoxStyle::default(),
             thickness: MIN_SIZE,
+            gradient: GradientSettings::default(),
             last_dir: None,
             export_format: export.format,
             export_scale: export.scale,
@@ -126,6 +132,12 @@ impl Preferences {
         out.push_str(&format!("rect-shape {shape}\n")); // text-ok
         out.push_str(&format!("box-style {}\n", box_style_name(self.box_style))); // text-ok
         out.push_str(&format!("shape-thickness {}\n", self.thickness)); // text-ok
+        let gradient = &self.gradient;
+        let shape = gradient_shape_name(gradient.shape);
+        out.push_str(&format!("gradient-shape {shape}\n")); // text-ok
+        out.push_str(&format!("gradient-dither {}\n", gradient.dither)); // text-ok
+        let chars: Vec<char> = gradient.chars.chars().collect();
+        out.push_str(&format!("gradient-chars {}\n", code_points(&chars))); // text-ok
         if let Some(dir) = &self.last_dir {
             out.push_str(&format!("last-dir {}\n", dir.display())); // text-ok
         }
@@ -171,6 +183,9 @@ impl Preferences {
                 "rect-shape" => keep(&mut prefs.rect_shape, rect_shape_of(value)), // text-ok
                 "box-style" => keep(&mut prefs.box_style, box_style_of(value)), // text-ok
                 "shape-thickness" => keep(&mut prefs.thickness, size_of(value)), // text-ok
+                "gradient-shape" => keep(&mut prefs.gradient.shape, gradient_shape_of(value)), // text-ok
+                "gradient-dither" => keep(&mut prefs.gradient.dither, dither_of(value)), // text-ok
+                "gradient-chars" => keep(&mut prefs.gradient.chars, ramp_of(value)),     // text-ok
                 "last-dir" if !value.is_empty() => prefs.last_dir = Some(PathBuf::from(value)), // text-ok
                 "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
@@ -386,6 +401,38 @@ fn box_style_of(value: &str) -> Option<BoxStyle> {
         .find(|style| box_style_name(*style) == value)
 }
 
+/// The file name of a shape of gradient.
+fn gradient_shape_name(shape: GradientShape) -> &'static str {
+    match shape {
+        GradientShape::Linear => "linear", // text-ok
+        GradientShape::Radial => "radial", // text-ok
+    }
+}
+
+/// The shape of gradient a file name designates; anything else, none.
+fn gradient_shape_of(value: &str) -> Option<GradientShape> {
+    GradientShape::ALL
+        .into_iter()
+        .find(|shape| gradient_shape_name(*shape) == value)
+}
+
+/// A dither strength, brought back into 0..=100; none when it is not a whole number.
+fn dither_of(value: &str) -> Option<u8> {
+    let dither = value.trim().parse::<i64>().ok()?;
+    u8::try_from(dither.clamp(0, 100)).ok()
+}
+
+/// The characters of a ramp, written as their code points, cut to the most a ramp reads.
+fn ramp_of(value: &str) -> Option<String> {
+    let chars = chars_of(value)?;
+    Some(
+        chars
+            .into_iter()
+            .take(asciitect_core::density::MAX_RAMP_CHARS)
+            .collect(),
+    )
+}
+
 fn format_name(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Png => "png",  // text-ok
@@ -556,6 +603,11 @@ mod tests {
             rect_shape: RectShape::Box,
             box_style: BoxStyle::Rounded,
             thickness: 4,
+            gradient: GradientSettings {
+                shape: GradientShape::Radial,
+                dither: 40,
+                chars: " .#".to_owned(),
+            },
             last_dir: Some(PathBuf::from("C:/My drawings/ascii art")),
             export_format: ExportFormat::Gif,
             export_scale: 2,
@@ -606,6 +658,9 @@ mod tests {
         rect-shape box\n\
         box-style rounded\n\
         shape-thickness 4\n\
+        gradient-shape radial\n\
+        gradient-dither 40\n\
+        gradient-chars 20 2e 23\n\
         last-dir C:/My drawings/ascii art\n\
         export-format gif\n\
         export-scale 2\n\
@@ -714,6 +769,33 @@ mod tests {
         assert_eq!(read("box-style heavy\n").1, BoxStyle::Heavy);
         assert_eq!(read("rect-shape round\n").2, RectShape::Plain);
         assert_eq!(read(""), (1, BoxStyle::Single, RectShape::Plain));
+    }
+
+    #[test]
+    fn a_dither_out_of_range_is_brought_back_and_a_bad_shape_or_ramp_keeps_the_default() {
+        let read = |lines: &str| {
+            Preferences::from_text(&format!("asciitect-preferences 1\n{lines}")).gradient
+        };
+        let default = GradientSettings::default();
+        assert_eq!(read("gradient-dither 250\n").dither, 100);
+        assert_eq!(read("gradient-dither -4\n").dither, 0);
+        assert_eq!(read("gradient-dither 37\n").dither, 37);
+        assert_eq!(read("gradient-dither much\n").dither, 100);
+        assert_eq!(read("gradient-shape spiral\n").shape, GradientShape::Linear);
+        assert_eq!(read("gradient-shape radial\n").shape, GradientShape::Radial);
+        // The spaces of a ramp are kept, at its start and at its end.
+        assert_eq!(read("gradient-chars 20 40 20\n").chars, " @ ");
+        assert_eq!(read("gradient-chars 20 zz\n").chars, default.chars);
+        assert_eq!(read("gradient-chars 110000\n").chars, default.chars);
+        let long: String = (0..100).map(|_| "40 ").collect();
+        assert_eq!(
+            read(&format!("gradient-chars {}\n", long.trim_end()))
+                .chars
+                .chars()
+                .count(),
+            64
+        );
+        assert_eq!(read(""), default);
     }
 
     #[test]
@@ -1093,6 +1175,9 @@ mod tests {
              rect-shape plain\n\
              box-style single\n\
              shape-thickness 1\n\
+             gradient-shape linear\n\
+             gradient-dither 100\n\
+             gradient-chars 20 2e 3a 2d 3d 2b 2a 23 25 40\n\
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n\

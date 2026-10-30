@@ -1,7 +1,9 @@
 //! View-only helpers: transparent ground, cell grid, the actual brush gesture, the floating
 //! selection, the outline of the selection and the path of the lasso.
 
-use asciitect_core::{Cell, CellGeometry, GlyphId, Placed, Reflection, Rgb, Session, Tool};
+use asciitect_core::{
+    Cell, CellGeometry, CellRect, GlyphId, Placed, Reflection, Rgb, Session, Tool,
+};
 use eframe::egui::{
     Color32, ColorImage, Context, Id, Painter, Pos2, Rect, Stroke, TextureHandle, TextureId,
     TextureOptions, Ui, pos2, vec2,
@@ -129,8 +131,15 @@ pub fn gesture(
         return;
     }
     let tool = preview_tool(session);
-    // A box's frame shows the characters the release writes, joined with the drawing.
-    let mut points = session.preview_cells();
+    // A box's frame shows the characters the release writes, joined with the drawing; a
+    // gradient, which may cover the whole picture, the cells on screen alone.
+    let mut points = if tool == Tool::Gradient {
+        visible_cells(session, image, painter.clip_rect())
+            .map(|visible| session.gradient_preview(visible))
+            .unwrap_or_default()
+    } else {
+        session.preview_cells()
+    };
     if points.is_empty()
         && matches!(tool, Tool::Pencil | Tool::Eraser)
         && let Some(at) = editor.hover.and_then(|(x, y)| session.source_cell(x, y))
@@ -162,6 +171,30 @@ pub fn gesture(
             glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
         }
     }
+}
+
+/// The cells of the current layer's drawing that show in `clip` on the canvas drawn in `image`,
+/// where its pose moves them (`on_screen`); `None` when none of the canvas shows.
+pub fn visible_cells(session: &Session, image: Rect, clip: Rect) -> Option<CellRect> {
+    let doc = session.doc();
+    let (cols, rows) = (doc.cols(), doc.rows());
+    let shown = image.intersect(clip);
+    if !shown.is_positive() || cols == 0 || rows == 0 {
+        return None;
+    }
+    let cell = image.size() / vec2(cols as f32, rows as f32);
+    let first = ((shown.min - image.min) / cell).floor();
+    let past = ((shown.max - image.min) / cell).ceil();
+    let (ox, oy) = session.shown_offset();
+    // Screen cells, then the drawing's cells they show, kept on the drawing.
+    let span = |from: f32, to: f32, offset: i32, most: u32| {
+        let from = (from as i64 - i64::from(offset)).clamp(0, i64::from(most));
+        let to = (to as i64 - i64::from(offset)).clamp(0, i64::from(most));
+        (from as u32, (to - from).max(0) as u32)
+    };
+    let (x, w) = span(first.x, past.x, ox, cols);
+    let (y, h) = span(first.y, past.y, oy, rows);
+    (w > 0 && h > 0).then_some(CellRect { x, y, w, h })
 }
 
 /// The cells of the current frame where a visible layer shows a glyph whose character the font
@@ -603,6 +636,38 @@ mod tests {
         assert!(ink.is_some(), "the bottom layer shows under the moved cell");
         let (ink, _) = brush_composite(&session, Tool::Pencil, 2, 0, Reflection::Itself, None);
         assert!(ink.is_none());
+    }
+
+    #[test]
+    fn the_visible_cells_are_those_under_the_clip_kept_on_the_drawing() {
+        let session = Session::new(Document::new(10, 5, default_font()).unwrap());
+        // Cells of 10 points: the canvas from (100, 50) to (200, 100).
+        let image = Rect::from_min_size(pos2(100.0, 50.0), vec2(100.0, 50.0));
+        let cells = |clip: Rect| visible_cells(&session, image, clip);
+        assert_eq!(
+            cells(Rect::EVERYTHING),
+            Some(CellRect {
+                x: 0,
+                y: 0,
+                w: 10,
+                h: 5
+            })
+        );
+        // A clip that cuts cells takes them whole.
+        let clip = Rect::from_min_max(pos2(125.0, 61.0), pos2(151.0, 70.0));
+        assert_eq!(
+            cells(clip),
+            Some(CellRect {
+                x: 2,
+                y: 1,
+                w: 4,
+                h: 1
+            })
+        );
+        assert_eq!(
+            cells(Rect::from_min_size(pos2(0.0, 0.0), vec2(50.0, 50.0))),
+            None
+        );
     }
 
     #[test]

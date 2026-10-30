@@ -25,6 +25,7 @@ pub enum Icon {
     Box,
     Ellipse,
     Fill,
+    Gradient,
     Picker,
     Select,
     Lasso,
@@ -70,10 +71,12 @@ pub enum Icon {
     BrushHorizontal,
     BrushVertical,
     Thickness,
+    GradientLinear,
+    GradientRadial,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 61] = [
+    pub const ALL: [Icon; 64] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -90,6 +93,7 @@ impl Icon {
         Self::Box,
         Self::Ellipse,
         Self::Fill,
+        Self::Gradient,
         Self::Picker,
         Self::Select,
         Self::Lasso,
@@ -135,6 +139,8 @@ impl Icon {
         Self::BrushHorizontal,
         Self::BrushVertical,
         Self::Thickness,
+        Self::GradientLinear,
+        Self::GradientRadial,
     ];
 }
 
@@ -402,6 +408,31 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ]);
             line(&[(-4.0, -4.0), (-7.0, -7.0)]);
             painter.circle_filled(at(8.0, 6.0), 1.8, color);
+        }
+        Icon::Gradient => {
+            // A frame that darkens from left to right: a few dots, a hatch, then solid.
+            let frame = Rect::from_center_size(center, vec2(18.0, 12.0));
+            painter.rect_stroke(frame, 1.0, stroke, StrokeKind::Middle);
+            for (x, y) in [(-6.0, -3.0), (-6.0, 3.0), (-3.5, 0.0)] {
+                painter.circle_filled(at(x, y), 0.9, color);
+            }
+            for x in [-0.5, 2.0] {
+                line(&[(x, -5.0), (x, 5.0)]);
+            }
+            painter.rect_filled(Rect::from_min_max(at(4.0, -6.0), at(9.0, 6.0)), 0.0, color);
+        }
+        Icon::GradientLinear => {
+            // Dots that grow along a line: a gradient that runs straight.
+            for (x, r) in [(-7.5, 1.0), (-3.0, 1.6), (1.5, 2.3), (6.5, 3.0)] {
+                painter.circle_filled(at(x, 0.0), r, color);
+            }
+        }
+        Icon::GradientRadial => {
+            // A dot and the rings around it: a gradient that spreads in circles.
+            painter.circle_filled(center, 2.0, color);
+            for radius in [5.0, 8.5] {
+                painter.circle_stroke(center, radius, stroke);
+            }
         }
         Icon::Picker => {
             line(&[

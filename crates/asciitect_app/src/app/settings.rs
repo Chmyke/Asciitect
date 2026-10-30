@@ -42,6 +42,10 @@ impl App {
         // A style the drawing's font cannot draw leaves the session's own.
         self.editor.session.set_box_style(prefs.box_style);
         self.editor.session.set_rect_shape(prefs.rect_shape);
+        let gradient = &prefs.gradient;
+        self.editor.session.set_gradient_shape(gradient.shape);
+        self.editor.session.set_gradient_dither(gradient.dither);
+        self.editor.session.set_gradient_chars(&gradient.chars);
         self.panels.workshop.remember(prefs.convert.clone());
         self.keeper = Keeper::new(prefs, store);
         self
@@ -103,6 +107,7 @@ impl App {
             rect_shape: self.editor.session.rect_shape(),
             box_style: self.editor.session.box_style(),
             thickness: self.editor.session.thickness(),
+            gradient: self.editor.session.tool_settings().gradient,
             last_dir,
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,

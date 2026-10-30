@@ -52,6 +52,7 @@ use crate::work::Pilot;
 pub use job::EngineJob;
 use job::{Computer, Outcome, Work};
 pub use memory::Remembered;
+pub(crate) use memory::{chars_of, code_points};
 use preview::Preview;
 use settings_panel::SettingsPanel;
 use shade_panel::{Action, Picked, Seen, ShadePanel, shade_candidates};

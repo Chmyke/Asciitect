@@ -447,6 +447,7 @@ impl App {
             | Action::BoxTool
             | Action::Ellipse
             | Action::Fill
+            | Action::Gradient
             | Action::Picker
             | Action::Select
             | Action::Lasso
@@ -477,7 +478,7 @@ impl App {
                 let thickness = session.thickness().saturating_add_signed(step);
                 session.set_thickness(thickness);
             }
-            BrushSubject::Box | BrushSubject::Nothing => {}
+            BrushSubject::Box | BrushSubject::Gradient | BrushSubject::Nothing => {}
         }
     }
 

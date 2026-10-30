@@ -593,3 +593,60 @@ fn a_thickness_out_of_range_and_an_unknown_style_are_brought_back_at_launch() {
         assert_eq!(session.rect_shape(), RectShape::Box, "{lines}");
     }
 }
+
+#[test]
+fn the_gradient_settings_are_written_and_come_back_at_the_next_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    // A list that starts and ends with a space keeps both.
+    let chars = " .:#漢 ";
+    {
+        let session = &mut window.state_mut().editor.session;
+        session.set_gradient_shape(asciitect_core::GradientShape::Radial);
+        session.set_gradient_dither(37);
+        session.set_gradient_chars(chars);
+    }
+    window.run();
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    for line in ["gradient-shape radial\n", "gradient-dither 37\n"] {
+        assert!(text.contains(line), "{text}");
+    }
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let mut window = window_of(app);
+    let session = &window.state().editor.session;
+    assert_eq!(
+        session.gradient_shape(),
+        asciitect_core::GradientShape::Radial
+    );
+    assert_eq!(session.gradient_dither(), 37);
+    assert_eq!(session.gradient_chars(), chars);
+    // A new drawing keeps them, as it keeps the other tool settings.
+    press(&mut window, "New");
+    press(&mut window, "Create");
+    let session = &window.state().editor.session;
+    assert_eq!(session.gradient_dither(), 37);
+    assert_eq!(session.gradient_chars(), chars);
+}
+
+#[test]
+fn a_dither_out_of_range_and_an_unknown_shape_are_brought_back_at_launch() {
+    let prefs = Preferences::from_text(
+        "asciitect-preferences 1\ngradient-shape spiral\ngradient-dither 250\n",
+    );
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let window = window_of(app.with_preferences(prefs, None));
+    let session = &window.state().editor.session;
+    assert_eq!(
+        session.gradient_shape(),
+        asciitect_core::GradientShape::Linear
+    );
+    assert_eq!(session.gradient_dither(), 100);
+}

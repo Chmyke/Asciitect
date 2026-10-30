@@ -22,13 +22,14 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 11] = [
+const TOOLS: [(Icon, Action); 12] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
     (Icon::Line, Action::Line),
     (Icon::Rect, Action::Rect),
     (Icon::Ellipse, Action::Ellipse),
     (Icon::Fill, Action::Fill),
+    (Icon::Gradient, Action::Gradient),
     (Icon::Picker, Action::Picker),
     (Icon::Select, Action::Select),
     (Icon::Text, Action::Text),
@@ -368,7 +369,7 @@ fn box_row(
         match &row.missing {
             Some(chars) => response
                 .on_disabled_hover_text(
-                    ToolText::BoxMissing {
+                    ToolText::FontLacks {
                         chars: chars.clone(),
                     }
                     .show(),

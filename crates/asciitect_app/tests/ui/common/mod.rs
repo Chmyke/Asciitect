@@ -21,13 +21,14 @@ pub mod fake_browser;
 pub type Window = Harness<'static, App>;
 
 /// The tools in the order of the tool column.
-pub const TOOLS: [Action; 11] = [
+pub const TOOLS: [Action; 12] = [
     Action::Pencil,
     Action::Eraser,
     Action::Line,
     Action::Rect,
     Action::Ellipse,
     Action::Fill,
+    Action::Gradient,
     Action::Picker,
     Action::Select,
     Action::Text,
@@ -99,14 +100,16 @@ pub fn vertical_lines(window: &Window) -> Vec<(f32, f32, f32)> {
     found
 }
 
-/// The Brush button of the tool options, whatever it says: the shape and size of a tip, or a
-/// thickness.
+/// The Brush button of the tool options, whatever it says: the shape and size of a tip, a
+/// thickness, or the shape of the gradient.
 pub fn brush_button(window: &Window) -> Node<'_> {
     window
         .query_all(By::new().role(Role::Button))
         .find(|node| {
             node.accesskit_node().label().is_some_and(|label| {
-                label.starts_with("Brush: ") || label.starts_with("Thickness: ")
+                ["Brush: ", "Thickness: ", "Gradient: "]
+                    .iter()
+                    .any(|start| label.starts_with(start))
             })
         })
         .expect("the Brush button")
@@ -122,6 +125,18 @@ pub fn thickness_button(window: &Window) -> Node<'_> {
                 .is_some_and(|label| label.starts_with("Thickness: "))
         })
         .expect("the thickness button")
+}
+
+/// The Brush button of the tool options while it shows the gradient, whatever shape it says.
+pub fn gradient_button(window: &Window) -> Node<'_> {
+    window
+        .query_all(By::new().role(Role::Button))
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Gradient: "))
+        })
+        .expect("the Gradient button of the tool options")
 }
 
 /// The window at its usual size, showing a blank 16 x 8 document.

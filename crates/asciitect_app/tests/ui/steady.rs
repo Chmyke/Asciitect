@@ -398,8 +398,8 @@ fn a_floating_selection_leaves_the_canvas_where_it_was_in_the_smallest_window() 
     assert_still(&found);
 }
 
-/// The tool column at the smallest window still holds every tool above the status bar, with the
-/// room of one more button: the Move layer tool made it eleven.
+/// The tool column at the smallest window still holds every tool above the status bar: the
+/// gradient made it twelve, which takes the room the eleventh left.
 #[test]
 fn the_toolbar_still_fits_at_880x560() {
     let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
@@ -413,10 +413,7 @@ fn the_toolbar_still_fits_at_880x560() {
         Rect::from_min_size(Pos2::ZERO, size).contains_rect(last),
         "{last:?}"
     );
-    assert!(
-        last.bottom() + 6.0 + 32.0 <= status.top(),
-        "{last:?} above {status:?}: no room for one more button"
-    );
+    assert!(last.bottom() <= status.top(), "{last:?} above {status:?}");
 }
 
 #[test]
@@ -2598,5 +2595,107 @@ fn switching_plain_and_box_and_tip_and_thickness_moves_nothing() {
                 "{action:?}"
             );
         }
+    }
+}
+
+#[test]
+fn turning_the_brush_group_to_the_gradient_and_back_moves_nothing() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        let place = brush_button(&window).rect();
+        for action in [
+            Action::Gradient,
+            Action::Pencil,
+            Action::Gradient,
+            Action::Line,
+        ] {
+            let found = change_moves(&mut window, |window| {
+                window.state_mut().perform(action);
+                window.run();
+            });
+            assert_still(&found);
+            // Renamed, the button is not followed by `moves`: it is looked at here.
+            assert_eq!(brush_button(&window).rect(), place, "{action:?}");
+        }
+        window.state_mut().perform(Action::Gradient);
+        window.run();
+        let center = gradient_button(&window).rect().center();
+        let found = change_moves(&mut window, |window| {
+            send(window, [Event::PointerMoved(center)]);
+            window.run_steps(60);
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn opening_the_gradient_menu_and_changing_its_settings_moves_nothing() {
+    for size in three_sizes() {
+        let mut window = window_at(size);
+        window.state_mut().perform(Action::Gradient);
+        window.run();
+        let button = gradient_button(&window).rect();
+        let found = change_moves(&mut window, |window| {
+            gradient_button(window).click();
+            window.run();
+        });
+        assert_still(&found);
+        // Hover each part of the open menu.
+        for part in [
+            ToolText::GradientLinear,
+            ToolText::GradientRadial,
+            ToolText::DitherLess,
+            ToolText::GradientDither,
+            ToolText::GradientDitherField,
+            ToolText::DitherMore,
+            ToolText::GradientRamp,
+            ToolText::GradientRampField,
+            ToolText::GradientReset,
+        ] {
+            let center = window.get_by_label(&part.show()).rect().center();
+            let found = change_moves(&mut window, |window| {
+                send(window, [Event::PointerMoved(center)]);
+            });
+            assert_still(&found);
+        }
+        // Radial, then a longer ramp and a character the font lacks, then Reset: the menu grows
+        // or shrinks below the ramp field alone, and the button, renamed, keeps its place.
+        for change in [
+            |window: &mut Window| {
+                window
+                    .get_by_label(&ToolText::GradientRadial.show())
+                    .click();
+                window.run();
+            },
+            |window: &mut Window| {
+                window
+                    .state_mut()
+                    .editor
+                    .session
+                    .set_gradient_chars(" .:-=+*#%@abcdefghijklmnopqrstuvwxyz漢");
+                window.run();
+            },
+            |window: &mut Window| {
+                window.get_by_label(&ToolText::GradientReset.show()).click();
+                window.run();
+            },
+        ] {
+            send(&mut window, [Event::PointerGone]);
+            let before = places(&window);
+            change(&mut window);
+            send(&mut window, [Event::PointerGone]);
+            // The menu itself may change height, its top and sides kept.
+            let found = moves_by(&before, &places(&window), |_, was, now| {
+                (now.min - was.min).length() > 0.01 || (now.max.x - was.max.x).abs() > 0.01
+            });
+            assert_still(&found);
+            assert_eq!(gradient_button(&window).rect(), button);
+        }
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(gradient_button(&window).rect(), button);
     }
 }

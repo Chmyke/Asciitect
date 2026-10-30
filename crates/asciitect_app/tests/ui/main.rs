@@ -21,6 +21,7 @@ mod free_selection;
 mod gif_export;
 mod glyph_window;
 mod glyphs;
+mod gradient;
 mod help_search;
 mod layer_panel;
 mod layout;

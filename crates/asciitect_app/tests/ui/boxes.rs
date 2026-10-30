@@ -225,7 +225,7 @@ fn a_font_without_heavy_or_rounded_lines_greys_their_rows_and_says_what_it_lacks
     open_menu_again(&mut window);
     let at = row(&window, "Heavy").unwrap().rect().center();
     assert!(tooltip_shows(&mut window, at, "This font has no ━ ┃ ┏ ┓"));
-    let missing = ToolText::BoxMissing {
+    let missing = ToolText::FontLacks {
         chars: session(&window).box_offered(BoxStyle::Rounded).unwrap_err(),
     }
     .show()

@@ -121,9 +121,52 @@ fn the_rectangle_menu_opens_right_of_its_button_inside_the_smallest_window() {
     }
 }
 
+/// The menu of the Gradient group opens whole inside the smallest window, its drawn ramp
+/// included, with the longest list of characters.
+#[test]
+fn the_gradient_menu_opens_whole_inside_the_smallest_window() {
+    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
+    let mut window = window_at(size);
+    window.state_mut().perform(Action::Gradient);
+    let longest: String = (0x21u8..0x61).map(char::from).collect();
+    window
+        .state_mut()
+        .editor
+        .session
+        .set_gradient_chars(&longest);
+    window.run();
+    gradient_button(&window).click();
+    window.run();
+    let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+    for name in [
+        ToolText::GradientLinear,
+        ToolText::GradientRadial,
+        ToolText::DitherLess,
+        ToolText::GradientDither,
+        ToolText::GradientDitherField,
+        ToolText::DitherMore,
+        ToolText::GradientRamp,
+        ToolText::GradientRampField,
+        ToolText::GradientReset,
+    ] {
+        let rect = window.get_by_label(&name.show()).rect();
+        assert!(screen.contains_rect(rect), "{name:?}: {rect:?}");
+    }
+    let ramp = window
+        .query_all(By::new())
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with("Ramp, light to full: "))
+        })
+        .expect("the drawn ramp")
+        .rect();
+    assert!(screen.contains_rect(ramp), "{ramp:?}");
+}
+
 /// The tool column runs down to the status bar: at every size each tool is whole in the window,
-/// above the status bar and left of the timeline, and the smallest window has the room of two
-/// more buttons than there are tools (12 of 32 points, 6 apart).
+/// above the status bar and left of the timeline, and the smallest window has the room of the
+/// 12 tools (12 buttons of 32 points, 6 apart).
 #[test]
 fn every_tool_button_is_whole_beside_the_timeline() {
     for size in [

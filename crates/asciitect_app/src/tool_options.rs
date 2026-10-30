@@ -1,10 +1,11 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
-//! pencil and the eraser or the thickness of Line, Rectangle and Ellipse, what the tools write,
-//! how far Fill reaches, whether Rectangle and Ellipse fill their inside, and the mirror axes of
-//! the drawing. All are always there: Fill and Filled greyed while their tools are on neither
-//! mouse button (the Magic wand, which takes the cells Fill would paint, lights Fill too), and
-//! Brush while it has nothing to set (no such tool, or the box, whose lines are one cell thick),
-//! so choosing a tool never moves anything.
+//! pencil and the eraser, the thickness of Line, Rectangle and Ellipse or the shape, dither and
+//! ramp of the gradient, what the tools write, how far Fill reaches, whether Rectangle and
+//! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
+//! Filled greyed while their tools are on neither mouse button (the Magic wand and the gradient,
+//! which take the cells Fill would paint, light Fill too), and Brush while it has nothing to set
+//! (no such tool, or the box, whose lines are one cell thick), so choosing a tool never moves
+//! anything.
 
 use asciitect_core::{BrushTip, Channel, MAX_SIZE, MIN_SIZE, SelectShape, Session, TipShape, Tool};
 use eframe::egui::{
@@ -18,13 +19,25 @@ use crate::stepper::{self, StepperState};
 use crate::{layout, theme, widgets};
 use asciitect_text::{Phrase, ToolText};
 
-/// What the Brush group keeps between frames: its stepper, whether its menu was open, and
-/// whether it showed a thickness.
+mod gradient;
+
+/// What the Brush group keeps between frames: its stepper, whether its menu was open, what it
+/// showed, and the glyphs of the drawing's font the ramp of the gradient is drawn with.
 #[derive(Default)]
 pub struct BrushMenu {
     stepper: StepperState,
     open: bool,
-    thickness: bool,
+    face: Face,
+    sheet: crate::glyphs::GlyphSheet,
+}
+
+/// What the button of the Brush group showed: its menu belongs to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Face {
+    #[default]
+    Tip,
+    Thickness,
+    Gradient,
 }
 
 /// What the Brush group is about.
@@ -36,14 +49,22 @@ pub enum BrushSubject {
     Thickness,
     /// The box, whose lines are one cell thick: the group is greyed.
     Box,
-    /// No tool with a tip or a thickness on either button: the group is greyed.
+    /// The shape, the dither and the ramp of the gradient.
+    Gradient,
+    /// No tool with a tip, a thickness or a ramp on either button: the group is greyed.
     Nothing,
 }
 
 /// What the Brush group is about, and so what the size keys and the wheel over it change: the
-/// left tool when it is the pencil, the eraser, Line, Rectangle or Ellipse, else the right tool
-/// when it is one of them.
+/// left tool when it is the pencil, the eraser, Line, Rectangle, Ellipse or Gradient, else the
+/// right tool when it is one of them.
+///
+/// WHY: one place for the three, not a group for the gradient: the line has no room for
+/// another group in the smallest window without a third row, which the canvas cannot spare.
 pub fn brush_subject(session: &Session) -> BrushSubject {
+    if session.tool == Tool::Gradient {
+        return BrushSubject::Gradient;
+    }
     let left_shape = session.shape_tool().filter(|tool| *tool == session.tool);
     match left_shape
         .or_else(|| session.tip_tool())
@@ -52,6 +73,7 @@ pub fn brush_subject(session: &Session) -> BrushSubject {
         Some(tool @ (Tool::Pencil | Tool::Eraser)) => BrushSubject::Tip(tool),
         Some(tool) if session.boxing(tool) => BrushSubject::Box,
         Some(_) => BrushSubject::Thickness,
+        None if session.right_tool() == Tool::Gradient => BrushSubject::Gradient,
         None => BrushSubject::Nothing,
     }
 }
@@ -89,7 +111,10 @@ pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
             BrushSubject::Box => ToolText::TipBoxThickness,
             _ => ToolText::TipBrushGreyed,
         };
-        let enabled = matches!(subject, BrushSubject::Tip(_) | BrushSubject::Thickness);
+        let enabled = matches!(
+            subject,
+            BrushSubject::Tip(_) | BrushSubject::Thickness | BrushSubject::Gradient
+        );
         ui.add_enabled_ui(enabled, |ui| {
             fixed_row(ui, vec2(brush_width(ui), toggle_height(ui)), |ui| {
                 brush_block(ui, session, brush, subject)
@@ -105,9 +130,16 @@ pub fn show(ui: &mut Ui, session: &mut Session, brush: &mut BrushMenu) {
         let fills = session.tool == Tool::Fill || session.right_tool() == Tool::Fill;
         // The right-click tool is never Select: only the left one can be the wand.
         let wand = session.tool == Tool::Select && session.select_shape() == SelectShape::Wand;
-        ui.add_enabled_ui(fills || wand, |ui| {
+        let gradients = [session.tool, session.right_tool()].contains(&Tool::Gradient);
+        // Why Frames is greyed when Fill is on neither button: it is for Fill alone.
+        let frames_greyed = if gradients {
+            ToolText::TipFramesGradient
+        } else {
+            ToolText::TipFramesWand
+        };
+        ui.add_enabled_ui(fills || wand || gradients, |ui| {
             fixed_row(ui, vec2(fill_width(ui), ICON_TOGGLE), |ui| {
-                fill_block(ui, session, fills)
+                fill_block(ui, session, fills, frames_greyed)
             });
         })
         .response
@@ -207,31 +239,27 @@ fn choice_width(ui: &Ui, text: &str) -> f32 {
     spacing.icon_width + spacing.icon_spacing + text_width(ui, text)
 }
 
-/// The Brush group as `subject` has it: a tip, or a thickness (`thickness_block`); with
-/// nothing to set the group is greyed and shows the pencil's tip.
+/// The Brush group as `subject` has it: a tip, a thickness (`thickness_block`) or the gradient
+/// (`gradient::block`); with nothing to set the group is greyed and shows the pencil's tip.
 fn brush_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, subject: BrushSubject) {
     match subject {
         BrushSubject::Tip(tool) => tip_block(ui, session, menu, tool),
         BrushSubject::Nothing => tip_block(ui, session, menu, Tool::Pencil),
         BrushSubject::Thickness | BrushSubject::Box => thickness_block(ui, session, menu),
+        BrushSubject::Gradient => gradient::block(ui, session, menu),
     }
 }
 
 /// The menu of the Brush button: opened by a click, closed by a click outside, and closed when
-/// the group is greyed or turns from a tip to a thickness or back, since it edits what the group
-/// is about.
-fn brush_popup<'a>(
-    ui: &Ui,
-    button: &'a Response,
-    menu: &mut BrushMenu,
-    thickness: bool,
-) -> Popup<'a> {
+/// the group is greyed or turns to another `face` (a tip, a thickness, the gradient), since it
+/// edits what the group is about.
+fn brush_popup<'a>(ui: &Ui, button: &'a Response, menu: &mut BrushMenu, face: Face) -> Popup<'a> {
     let popup = Popup::from_toggle_button_response(button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    if !ui.is_enabled() || menu.thickness != thickness {
+    if !ui.is_enabled() || menu.face != face {
         Popup::close_id(ui.ctx(), popup.get_id());
     }
-    menu.thickness = thickness;
+    menu.face = face;
     popup
 }
 
@@ -256,7 +284,7 @@ fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
     };
     let name = ToolText::Thickness { size }.show();
     let button = brush_button(ui, Icon::Thickness, size, &name);
-    let popup = brush_popup(ui, &button, menu, true);
+    let popup = brush_popup(ui, &button, menu, Face::Thickness);
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
     if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(size), &range) {
         session.set_thickness(asked as u8);
@@ -300,7 +328,7 @@ fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Too
     }
     .show();
     let button = brush_button(ui, current.0, tip.size, &name);
-    let popup = brush_popup(ui, &button, menu, false);
+    let popup = brush_popup(ui, &button, menu, Face::Tip);
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
     if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(tip.size), &range) {
         session.set_tip(tool, BrushTip::new(tip.shape, asked as u8));
@@ -339,8 +367,34 @@ fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Too
 /// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`
 /// is its accessible name and its tooltip.
 fn brush_button(ui: &mut Ui, icon: Icon, size: u8, name: &str) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(brush_width(ui), toggle_height(ui)), Sense::click());
+    let font = TextStyle::Body.resolve(ui.style());
+    let button = vec2(brush_width(ui), toggle_height(ui));
+    menu_button(ui, button, name, name, |painter, rect, ink| {
+        let slot = egui::Rect::from_min_size(
+            rect.min + vec2(BRUSH_PAD, 0.0),
+            vec2(BRUSH_ICON, rect.height()),
+        );
+        icons::paint(painter, slot, icon, ink);
+        painter.text(
+            egui::pos2(slot.right() + BRUSH_PAD, rect.center().y),
+            Align2::LEFT_CENTER,
+            size.to_string(),
+            font,
+            ink,
+        );
+    })
+}
+
+/// A button of exactly `size` that opens a menu, lit while the menu is open, its face drawn by
+/// `face` in the ink of that state. `name` is its accessible name and `tip` its tooltip.
+fn menu_button(
+    ui: &mut Ui,
+    size: Vec2,
+    name: &str,
+    tip: &str,
+    face: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
     if ui.is_rect_visible(rect) {
         let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
@@ -352,22 +406,11 @@ fn brush_button(ui: &mut Ui, icon: Icon, size: u8, name: &str) -> Response {
         let painter = ui.painter();
         painter.rect_filled(rect, 3.0, fill);
         painter.rect_stroke(rect, 3.0, Stroke::new(1.0, edge), StrokeKind::Inside);
-        let slot = egui::Rect::from_min_size(
-            rect.min + vec2(BRUSH_PAD, 0.0),
-            vec2(BRUSH_ICON, rect.height()),
-        );
-        icons::paint(painter, slot, icon, ink);
-        painter.text(
-            egui::pos2(slot.right() + BRUSH_PAD, rect.center().y),
-            Align2::LEFT_CENTER,
-            size.to_string(),
-            TextStyle::Body.resolve(ui.style()),
-            ink,
-        );
+        face(painter, rect, ink);
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(name)
+        .on_hover_text(tip)
 }
 
 /// The icon and the name of a tip shape.
@@ -523,9 +566,10 @@ fn icon_toggle(ui: &mut Ui, icon: Icon, name: &str, tip: &str, on: bool, size: V
 }
 
 /// How far the fill reaches: the cells touching the pressed one or every matching cell, and
-/// with the second, the other frames of the layer too. The wand reads the first two only: with
-/// Fill on neither button (`fills` false), Frames stays greyed and says why.
-fn fill_block(ui: &mut Ui, session: &mut Session, fills: bool) {
+/// with the second, the other frames of the layer too. The wand and the gradient read the first
+/// two only: with Fill on neither button (`fills` false), Frames stays greyed and says why
+/// (`frames_greyed`).
+fn fill_block(ui: &mut Ui, session: &mut Session, fills: bool, frames_greyed: ToolText) {
     ui.weak(ToolText::Fill.show());
     let fill = &mut session.fill;
     // The short words are shown; the accessible names keep the whole ones.
@@ -570,9 +614,10 @@ fn fill_block(ui: &mut Ui, session: &mut Session, fills: bool) {
             ToolText::FillAllFrames.show(),
         )
     });
-    // Lit for the wand alone: the group's own tooltip speaks when it is greyed whole.
+    // Lit for the wand or the gradient alone: the group's own tooltip speaks when it is greyed
+    // whole.
     if !fills && ui.is_enabled() {
-        frames.on_disabled_hover_text(ToolText::TipFramesWand.show());
+        frames.on_disabled_hover_text(frames_greyed.show());
     }
 }
 

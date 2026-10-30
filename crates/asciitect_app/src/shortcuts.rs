@@ -33,6 +33,7 @@ pub enum Action {
     BoxTool,
     Ellipse,
     Fill,
+    Gradient,
     Picker,
     Select,
     Lasso,
@@ -84,7 +85,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 39] = [
+    pub const ALL: [Action; 40] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -108,6 +109,7 @@ impl Action {
         Self::BoxTool,
         Self::Ellipse,
         Self::Fill,
+        Self::Gradient,
         Self::Picker,
         Self::Select,
         Self::Lasso,
@@ -152,6 +154,7 @@ impl Action {
             Self::BoxTool => ShortcutText::ActionBox,
             Self::Ellipse => ShortcutText::ActionEllipse,
             Self::Fill => ShortcutText::ActionFill,
+            Self::Gradient => ShortcutText::ActionGradient,
             Self::Picker => ShortcutText::ActionPicker,
             Self::Select => ShortcutText::ActionSelect,
             Self::Lasso => ShortcutText::ActionLasso,
@@ -208,6 +211,7 @@ impl Action {
             Self::BoxTool => plain(Key::K),
             Self::Ellipse => plain(Key::O),
             Self::Fill => plain(Key::G),
+            Self::Gradient => plain(Key::D),
             Self::Picker => plain(Key::I),
             Self::Select => plain(Key::M),
             Self::Lasso => plain(Key::Q),
@@ -237,6 +241,7 @@ impl Action {
             Self::Rect | Self::BoxTool => Some(Tool::Rect),
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
+            Self::Gradient => Some(Tool::Gradient),
             Self::Picker => Some(Tool::Picker),
             Self::Select | Self::Lasso | Self::Wand => Some(Tool::Select),
             Self::Text => Some(Tool::Text),
@@ -537,6 +542,7 @@ mod tests {
             Tool::Rect,
             Tool::Ellipse,
             Tool::Fill,
+            Tool::Gradient,
             Tool::Picker,
             Tool::Select,
             Tool::Text,
@@ -772,7 +778,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 39);
+        assert_eq!(Action::ALL.len(), 40);
     }
 
     #[test]
@@ -819,6 +825,16 @@ mod tests {
         assert_eq!(Action::BoxTool.tip(), "Box · K");
         // A page leaves the plain letter to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::K, Modifiers::NONE, true));
+    }
+
+    #[test]
+    fn d_chooses_the_gradient() {
+        assert_eq!(resolve(Key::D, Modifiers::NONE), Some(Action::Gradient));
+        assert_eq!(resolve(Key::D, Modifiers::COMMAND), None);
+        assert_eq!(Action::Gradient.tool(), Some(Tool::Gradient));
+        assert_eq!(Action::Gradient.tip(), "Gradient · D");
+        // A page leaves the plain letter to the browser, which a text field needs.
+        assert!(!belongs_to_page(Key::D, Modifiers::NONE, true));
     }
 
     #[test]

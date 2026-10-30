@@ -206,7 +206,7 @@ fn ids(font: &Font, chars: &[char]) -> Vec<GlyphId> {
 /// `chars` as their code points in hexadecimal, separated by spaces.
 ///
 /// WHY: a character may be a space, which a line of the file would lose at its end.
-fn code_points(chars: &[char]) -> String {
+pub(crate) fn code_points(chars: &[char]) -> String {
     chars
         .iter()
         .map(|&ch| format!("{:x}", u32::from(ch)))
@@ -215,7 +215,7 @@ fn code_points(chars: &[char]) -> String {
 }
 
 /// The characters of a list of code points; `None` when one of them is no character.
-fn chars_of(value: &str) -> Option<Vec<char>> {
+pub(crate) fn chars_of(value: &str) -> Option<Vec<char>> {
     value
         .split(' ')
         .map(|point| char::from_u32(u32::from_str_radix(point, 16).ok()?))

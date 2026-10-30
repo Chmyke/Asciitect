@@ -99,10 +99,33 @@ pub enum ToolText {
     BoxStyleNamed {
         name: String,
     },
-    /// Why a style is greyed: the characters of the style the drawing's font lacks.
-    BoxMissing {
+    /// The characters the drawing's font lacks: those of a box style, which grey it, or those of
+    /// the ramp of the gradient, which are struck through.
+    FontLacks {
         chars: Vec<char>,
     },
+    // The gradient group: the shape, the dither and the characters of the gradient.
+    /// The name of the Gradient button of the tool options, with the shape it spreads in.
+    GradientNamed {
+        shape: String,
+    },
+    GradientLinear,
+    GradientRadial,
+    GradientDither,
+    GradientDitherField,
+    DitherLess,
+    DitherMore,
+    DitherNone,
+    DitherFull,
+    GradientRamp,
+    GradientRampField,
+    GradientReset,
+    GradientResetTip,
+    /// The ramp as the drawing's font ranks it, from light to full.
+    GradientRampShown {
+        chars: String,
+    },
+    GradientTooFew,
     // The options of the painting tools.
     Writes,
     Color,
@@ -125,6 +148,7 @@ pub enum ToolText {
     TipBackground,
     TipFillGreyed,
     TipFramesWand,
+    TipFramesGradient,
     TipFilled,
     TipFilledGreyed,
     // The tool buttons and the right-click tool.
