@@ -76,10 +76,12 @@ pub enum Icon {
     Thickness,
     GradientLinear,
     GradientRadial,
+    /// Three dots: the button of a menu of more actions.
+    More,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 67] = [
+    pub const ALL: [Icon; 68] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -147,6 +149,7 @@ impl Icon {
         Self::Thickness,
         Self::GradientLinear,
         Self::GradientRadial,
+        Self::More,
     ];
 }
 
@@ -700,6 +703,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.rect_stroke(front, 2.0, stroke, StrokeKind::Middle);
         }
         Icon::Chevron => line(&[(-3.0, -1.5), (0.0, 1.5), (3.0, -1.5)]),
+        Icon::More => {
+            for x in [-5.0, 0.0, 5.0] {
+                painter.circle_filled(at(x, 0.0), 1.6, color);
+            }
+        }
         Icon::Clock => {
             painter.circle_stroke(center, 8.5, stroke);
             line(&[(0.0, -5.0), (0.0, 0.0), (4.0, 3.0)]);

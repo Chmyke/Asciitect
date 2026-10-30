@@ -1,11 +1,12 @@
-//! Texts of the effects: the name of each filter and of its settings.
+//! Texts of the effects: the name of each filter and of its settings, and the Effects section of
+//! the Animation tab.
 
 use std::borrow::Cow;
 
 use crate::{Lang, Phrase, en};
 
 /// A text of the effects: a filter's name, or a setting no other domain names already.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EffectText {
     // The filters.
     HueSaturation,
@@ -45,6 +46,48 @@ pub enum EffectText {
     ChooseColor,
     /// The tooltip of a glyph setting.
     ChooseGlyph,
+    // The Effects section: its tab, with the number of effects of the current layer.
+    EffectsTab {
+        count: usize,
+    },
+    /// The button that lists the effects to lay on the layer, and what it does.
+    AddEffect,
+    AddEffectTip,
+    /// What the section shows of a layer without effects.
+    NoEffects,
+    // A row of the stack, named after its effect: its eye, the button that unfolds its settings,
+    // its menu.
+    ShowEffect {
+        name: String,
+    },
+    HideEffect {
+        name: String,
+    },
+    UnfoldSettings {
+        name: String,
+    },
+    FoldSettings {
+        name: String,
+    },
+    EffectMenu {
+        name: String,
+    },
+    // The entries of the menu of a row, then what its Apply does.
+    MoveUp,
+    MoveDown,
+    Remove,
+    ApplyEffectTip,
+    // The diamond of a setting, named after it: animate it, or freeze it (animated, then with a
+    // key at the current frame).
+    AnimateParam {
+        name: String,
+    },
+    FreezeParam {
+        name: String,
+    },
+    FreezeParamKeyed {
+        name: String,
+    },
 }
 
 impl Phrase for EffectText {

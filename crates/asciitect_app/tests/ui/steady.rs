@@ -14,7 +14,7 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::work::{FRAME_BUDGET, Pilot};
 use asciitect_core::{Anchor, Channel, ColorId, Document, Font, GlyphId, Palette, Rgb, Tool, Well};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{BarText, CommonText, LayerProperty, LayerText, Phrase, ToolText};
+use asciitect_text::{BarText, CommonText, EffectText, LayerProperty, LayerText, Phrase, ToolText};
 use eframe::egui::accesskit::{NodeId, Role};
 use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -2924,5 +2924,97 @@ fn changing_the_settings_of_a_filter_moves_nothing_in_its_panel() {
                 .map(|moved| format!("{size:?}: {moved}"))
                 .collect::<Vec<_>>(),
         );
+    }
+}
+
+/// The window at `size` on the Animation tab, its section open on the Effects tab, the current
+/// layer holding `effects`.
+fn effects_at(size: egui::Vec2, effects: &[asciitect_core::effects::Effect]) -> Window {
+    let mut window = crate::effects_panel::effects_tab_at(size);
+    crate::effects_panel::lay(&mut window, effects);
+    window
+}
+
+#[test]
+fn switching_section_tabs_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        let mut window = effects_at(size, &[Effect::Hue, Effect::Levels]);
+        let preview = window.get_by_label("Animation preview").rect();
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label(&LayerText::Section.show()).click();
+            window.run();
+        });
+        assert_still(&found);
+        let found = change_moves(&mut window, |window| {
+            window.get_by_label(&crate::effects_panel::tab(2)).click();
+            window.run();
+        });
+        assert_still(&found);
+        assert_eq!(window.get_by_label("Animation preview").rect(), preview);
+    }
+}
+
+#[test]
+fn unfolding_an_effect_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        let mut window = effects_at(size, &[Effect::Hue, Effect::Levels]);
+        let unfold = EffectText::UnfoldSettings {
+            name: crate::effects_panel::name(Effect::Hue),
+        }
+        .show()
+        .to_string();
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        window.get_by_role_and_label(Role::Button, &unfold).click();
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        // The rows under the unfolded one go down in the list, as asked; nothing else may move.
+        let levels = crate::effects_panel::name(Effect::Levels);
+        let found = moves_by(&before, &places(&window), |name, was, now| {
+            !name.contains(&levels) && apart(was, now)
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn changing_layer_or_frame_with_effects_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        let mut window = effects_at(size, &[Effect::Hue, Effect::Levels]);
+        let session = &mut window.state_mut().editor.session;
+        session.insert_frame(false).unwrap();
+        session.insert_layer().unwrap();
+        session.add_effect(Effect::Hue).unwrap();
+        session.set_frame(0);
+        window.run();
+        let found = change_moves(&mut window, |window| {
+            window.state_mut().editor.session.set_layer(0);
+            window.run();
+        });
+        assert_still(&found);
+        let found = change_moves(&mut window, |window| {
+            window.state_mut().editor.session.set_frame(1);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn hovering_an_effect_row_moves_nothing() {
+    use asciitect_core::effects::Effect;
+    for size in both_sizes() {
+        let mut window = effects_at(size, &[Effect::Hue, Effect::ReplaceGlyph]);
+        let unfold = EffectText::UnfoldSettings {
+            name: crate::effects_panel::name(Effect::Hue),
+        }
+        .show()
+        .to_string();
+        window.get_by_role_and_label(Role::Button, &unfold).click();
+        window.run();
+        assert_still(&hover_moves(&mut window));
     }
 }

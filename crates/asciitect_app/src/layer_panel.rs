@@ -1,21 +1,27 @@
-//! ROLE: The Layer section of the Animation tab: the pose of the current layer as rows of value
-//! fields (Position, Anchor, Scale, Rotation), each with the diamond that animates or freezes it.
+//! ROLE: The section at the foot of the Animation tab, in two tabs: Layer, the pose of the
+//! current layer as rows of value fields (Position, Anchor, Scale, Rotation, Opacity), each with
+//! the diamond that animates or freezes it; and Effects, its stack of live effects
+//! (`effects_panel`).
 //! INVARIANTS: Every control is always in its place, greyed on a locked layer, so that nothing
-//! moves when the layer, the frame or the animation changes; a whole drag of a field, or its
-//! typing, is one undo step; each field shows what its property shows at the current frame and
-//! writes through the session (a constant value, or the key at this frame while animated).
+//! moves when the layer, the frame, the tab or the animation changes: both tabs are as tall. A
+//! whole drag of a field, or its typing, is one undo step; each field shows what its property
+//! shows at the current frame and writes through the session (a constant value, or the key at
+//! this frame while animated).
 
 use std::ops::RangeInclusive;
 
-use asciitect_core::{CELLS, Motion, OPACITY, Property, ROTATION, SCALE, Session, Value};
+use asciitect_core::{
+    CELLS, MAX_EFFECTS, Motion, OPACITY, Property, ROTATION, SCALE, Session, Value,
+};
 use eframe::egui::{
     self, Align, Color32, DragValue, Label, Layout, Painter, Response, RichText, Sense, Shape,
     Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::editor::Editor;
-use crate::theme;
-use asciitect_text::{LayerProperty, LayerText, Phrase};
+use crate::effects_panel::EffectsPanel;
+use crate::{theme, widgets};
+use asciitect_text::{EffectText, LayerProperty, LayerText, Phrase};
 
 /// How wide the name of a row is, in points.
 const NAME_WIDTH: f32 = 62.0;
@@ -35,15 +41,39 @@ const ROWS: [(LayerProperty, Property); 5] = [
     (LayerProperty::Opacity, Property::Opacity),
 ];
 
-/// What the section keeps between frames: whether it is open.
+/// The tabs of the section.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SectionTab {
+    /// The pose of the current layer.
+    #[default]
+    Layer,
+    /// The stack of live effects of the current layer.
+    Effects,
+}
+
+/// What the section keeps between frames: whether it is open, on which tab, and what the
+/// Effects tab keeps.
 #[derive(Default)]
 pub struct LayerPanel {
     pub open: bool,
+    pub tab: SectionTab,
+    pub effects: EffectsPanel,
 }
 
 impl LayerPanel {
-    /// The section, at the foot of the column: the rows first when it is open, then the header
-    /// that opens it. The header is last, so that it keeps its place and the rows open upward.
+    /// Shows `tab`, opening the section; the tab already shown closes it.
+    fn choose(&mut self, tab: SectionTab) {
+        if self.open && self.tab == tab {
+            self.open = false;
+        } else {
+            self.open = true;
+            self.tab = tab;
+        }
+    }
+
+    /// The section, at the foot of the column: the open tab first, then the header that holds
+    /// the tabs. The header is last, so that it keeps its place and the tabs open upward; both
+    /// tabs are as tall as the five rows of Layer, so switching moves nothing.
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
         // WHY: compact rows, so that the five of them and the header fit in the column of the
         // smallest window, under the preview.
@@ -51,24 +81,57 @@ impl LayerPanel {
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().button_padding = vec2(4.0, 2.0);
         if self.open {
-            rows(ui, &mut editor.session);
+            let size = vec2(ui.available_width(), section_height(ui));
+            match self.tab {
+                SectionTab::Layer => {
+                    widgets::fixed_region(ui, size, |ui| rows(ui, &mut editor.session));
+                }
+                SectionTab::Effects => self.effects.show(ui, &mut editor.session, size),
+            }
         }
         ui.horizontal(|ui| {
             let (chevron, chevron_response) =
                 ui.allocate_exact_size(vec2(DIAMOND * 0.6, DIAMOND), Sense::click());
-            let label = ui.selectable_label(self.open, LayerText::Section.show());
+            let layer = ui.selectable_label(
+                self.open && self.tab == SectionTab::Layer,
+                LayerText::Section.show(),
+            );
+            let session = &editor.session;
+            let count = session
+                .doc()
+                .layers()
+                .get(session.layer())
+                .map_or(0, |layer| layer.motion.effects.len());
+            // WHY: as wide as the widest count, so that a count that changes moves nothing.
+            let counts: Vec<String> = (0..=MAX_EFFECTS)
+                .map(|count| EffectText::EffectsTab { count }.show().to_string())
+                .collect();
+            let effects = ui.add_sized(
+                widgets::button_size(ui, &counts),
+                egui::Button::selectable(
+                    self.open && self.tab == SectionTab::Effects,
+                    EffectText::EffectsTab { count }.show(),
+                ),
+            );
             paint_chevron(
                 ui,
                 chevron,
                 self.open,
-                label.hovered() || chevron_response.hovered(),
+                layer.hovered() || effects.hovered() || chevron_response.hovered(),
             );
-            if label.clicked() || chevron_response.clicked() {
+            if chevron_response.clicked() {
                 self.open = !self.open;
+            }
+            if layer.clicked() {
+                self.choose(SectionTab::Layer);
+            }
+            if effects.clicked() {
+                self.choose(SectionTab::Effects);
+            }
+            if chevron_response.clicked() || layer.clicked() || effects.clicked() {
                 // The rows come or go with the next frame.
                 ui.ctx().request_repaint();
             }
-            let session = &editor.session;
             if let Some(layer) = session.doc().layers().get(session.layer()) {
                 let name = layer.name.clone();
                 ui.add(
@@ -77,6 +140,12 @@ impl LayerPanel {
             }
         });
     }
+}
+
+/// The height of an open tab: that of the five rows of Layer, one under the other.
+fn section_height(ui: &Ui) -> f32 {
+    let rows = ROWS.len() as f32;
+    rows * ui.spacing().interact_size.y + (rows - 1.0) * ui.spacing().item_spacing.y
 }
 
 /// A small triangle: pointing right when the section is closed, down when it is open.
