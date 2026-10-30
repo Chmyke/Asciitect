@@ -1,24 +1,13 @@
 # Asciitect — mémoire pour les sessions Claude
 
-## À faire en priorité : vérifier sur le PC Windows ce que le cloud n'a pas pu voir
+## Chantiers décidés
 
-Les 31 questions du rapport de santé (`docs/sante/2026-10-cloud.md`) sont tranchées et
-appliquées. Le détail, décision par décision, est dans la **partie 9**.
+La vérification Windows du rapport de santé (`docs/sante/2026-10-cloud.md`, parties 6, 8.6 et
+9.5) et les listes « à regarder à l'œil » des lots livrés sont **faites et bonnes** (Mickaël,
+2026-10-30). Le 2026-10-30, il a demandé de faire tous les chantiers déjà décidés ci-dessous et
+dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-reprises.md`).
 
-Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
-
-**Au début de la prochaine session avec Mickaël :**
-
-1. Rappelle-lui la liste « À vérifier sur ton PC Windows ». Elle est répartie en trois
-   endroits : la partie 9.5 d'abord, puis les parties 6 et 8.6.
-2. Le premier point est de lancer `verify.ps1` sur `main`, puis `verify.ps1 -Installer`. P7
-   efface maintenant le verrou d'une session finie, et le test de l'installateur cherche ce
-   verrou pendant que le programme tourne.
-3. Passe les points un à un avec lui. Note chaque résultat dans le rapport, sous le point.
-4. Corrige ce qui échoue, test d'abord.
-5. Quand tout est vérifié, supprime cette section (ou tout ce fichier s'il ne reste rien
-   d'autre).
-6. À faire, 2026-10-16 (hors vérification Windows : à garder si la section part au point 5) :
+6. À faire, 2026-10-16 :
    traduction et choix de la langue. Règle Méthode du 2026-10-16 (module
    `langues-et-traduction`, pas encore redistribué). Plusieurs langues, au minimum anglais et
    français ; choix à l'installation (installeur ou Steam), sinon au premier lancement préréglé
@@ -32,7 +21,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    l'interface : Anglais seulement » (`docs/superpowers/specs/2026-10-02-asciitect-design.md:33`)
    et la mise de côté des traductions de l'installateur (même spec, ligne 495) ; vaut pour
    l'application, la version web et l'installateur.
-7. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+7. À faire, 2026-10-17,
    décision de Mickaël d'après le concurrent Thaum Painter
    (`research_notes/Audit concurrentiel éditeurs ASCII/thaum_painter.md`) :
    a. un petit lot d'outils, à cadrer, après la vérification Windows : masques de canaux
@@ -42,7 +31,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    b. un gros lot à part, après la première version publique : images intermédiaires entre
       deux images, chaque case passant par des glyphes de forme voisine, calculés sur la police
       du document.
-8. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+8. À faire, 2026-10-17,
    décisions de Mickaël (questions à choix) sur les cases plus hautes que larges. Constaté
    dans le code : une case a une largeur et une hauteur libres (`font.rs`, de 1 à 64) ; à
    l'écran et à l'export, elle garde ses vraies proportions ; les outils comptent en cases, sans
@@ -89,7 +78,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
       - Le « vidéo » de la ligne 56 de la spec reste ambigu. Il est rangé parmi les formats
         (`.ans`, `.xp`, HTML) et désigne sans doute un **export** vidéo (MP4). Celui-ci reste
         hors v1 ; seule l'entrée vidéo y passe. À corriger dans la spec avec 8b.
-9. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5),
+9. À faire, 2026-10-17,
    décisions de Mickaël (questions à choix) d'après la veille des reproches d'utilisateurs
    (`reports/Reproches utilisateurs ASCII et pixel art.md`, parties 4 et 5) :
    a. **Copie de secours en ligne** : le navigateur garde une copie du dessin (toutes les 10 s,
@@ -111,7 +100,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    AZERTY (avec 5d) ; police d'interface couvrant chaque langue, chemins accentués, canevas
    gauche-à-droite (avec la traduction) ; signature de l'installateur (dépense), banc Firefox,
    aide F1 complète, journal des versions public (avec 5c).
-10. Décidé le 2026-10-22 (hors vérification Windows : à garder si la section part au point 5),
+10. Décidé le 2026-10-22,
    décisions de Mickaël (questions à choix) après la découverte d'Ascii-Motion (Cameron Foxly,
    web, modèle After Effects : images clés, shaders, export en code ; ni GIF, ni police
    importée, ni retouche de glyphes, ni bureau). Positionnement de la v1 : « l'Aseprite du
@@ -121,7 +110,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    Ascii-Motion** (ni post, ni site) ; ne jamais annoncer ce qui n'est pas livré (Mac, Linux
    non publié, vidéo avant son lot).
 
-10. À faire, 2026-10-17 (hors vérification Windows : à garder si la section part au point 5) :
+10. À faire, 2026-10-17 :
    **polices fournies**, dix vraies polices pixel dans « Fonts… », sur le bureau et en ligne.
    Spec validée par Mickaël (`docs/superpowers/specs/2026-10-17-polices-fournies-design.md`),
    plan écrit (`docs/superpowers/plans/2026-10-17-polices-fournies.md`), recherche des licences
@@ -141,7 +130,7 @@ Un conteneur Linux ne peut ni lancer `verify.ps1`, ni l'installateur, ni Edge.
    `crates/asciitect_app/src/fonts.rs` (`lot5-sites` garde l'ancien panneau, avec
    `widgets::steady_modal`) ; garder le panneau de `main` et y reporter les aides de
    `widgets.rs` qui s'appliquent.
-11. Décidé le 2026-10-22 (hors vérification Windows : à garder si la section part au point 5),
+11. Décidé le 2026-10-22,
    décisions de Mickaël (questions à choix) après l'étude d'Ascii-Motion
    (`research_notes/Audit concurrentiel éditeurs ASCII/ascii_motion.md`). Positionnement : « l'Aseprite
    du texte, où la police est la matière » (glyphes retouchés en direct, GIF exact, bureau sans
