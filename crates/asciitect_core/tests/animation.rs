@@ -565,3 +565,76 @@ fn a_stale_copy_of_a_layer_with_the_same_flags_records_nothing() {
     assert_eq!(s.state_id(), state, "nothing recorded");
     assert_eq!(s.doc().layers()[0], moved, "the motion stays");
 }
+
+/// A session of `frames` frames whose only layer holds Hue with a key of its turn at frame 2.
+fn session_with_an_effect_key(frames: usize) -> Session {
+    use asciitect_core::LiveEffect;
+    use asciitect_core::effects::{Effect, ParamValue};
+    let mut font = Font::new(1, 1).unwrap();
+    font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+    let mut doc = Document::new(3, 2, font).unwrap();
+    for _ in 1..frames {
+        doc.add_frame(100);
+    }
+    let mut hue = LiveEffect::new(Effect::Hue);
+    assert!(hue.set(0, Some(2), ParamValue::Number(40)));
+    doc.layer_mut(0).unwrap().motion.effects.push(hue);
+    Session::new(doc)
+}
+
+fn effect_key_frames(s: &Session) -> Vec<usize> {
+    s.doc().layers()[0].motion.effects[0].params[0]
+        .keys
+        .iter()
+        .map(|key| key.frame)
+        .collect()
+}
+
+#[test]
+fn inserting_removing_moving_and_reversing_frames_shift_effect_keys() {
+    let mut s = session_with_an_effect_key(4);
+    let before = s.doc().clone();
+    // Inserted after frame 0: the key moves on.
+    s.set_frame(0);
+    s.insert_frame(false).unwrap();
+    assert_eq!(effect_key_frames(&s), [3]);
+    s.doc().validate().unwrap();
+    // Frame 1 (the new one) removed: back at 2.
+    s.set_frame(1);
+    s.delete_frame();
+    assert_eq!(effect_key_frames(&s), [2]);
+    s.doc().validate().unwrap();
+    // Frame 2 moved to the end: the key goes with it.
+    s.set_frame(2);
+    s.move_frame(3);
+    assert_eq!(effect_key_frames(&s), [3]);
+    s.doc().validate().unwrap();
+    // The frames reversed, one move at a time: the key ends on frame 0.
+    for to in 0..3 {
+        s.set_frame(3);
+        s.move_frame(to);
+    }
+    assert_eq!(effect_key_frames(&s), [0]);
+    s.doc().validate().unwrap();
+    // Every edit undone: the key is back.
+    while s.can_undo() {
+        s.undo();
+    }
+    assert_eq!(*s.doc(), before);
+    assert_eq!(effect_key_frames(&s), [2]);
+}
+
+#[test]
+fn shifted_motions_carry_a_stack_without_pose_keys() {
+    let mut s = session_with_an_effect_key(4);
+    assert!(!s.doc().layers()[0].motion.pose_animated());
+    s.set_frame(0);
+    s.delete_frame();
+    assert_eq!(effect_key_frames(&s), [1]);
+    // The key's own frame removed: the setting keeps its value.
+    s.set_frame(1);
+    s.delete_frame();
+    let track = &s.doc().layers()[0].motion.effects[0].params[0];
+    assert!(track.keys.is_empty());
+    assert_eq!(track.value, asciitect_core::effects::ParamValue::Number(40));
+}

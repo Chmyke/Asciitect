@@ -233,7 +233,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             let posing = doc.posing(layer, frame);
             let animated = std::iter::once(layer)
                 .chain(doc.ancestors(layer))
-                .any(|l| doc.layers()[l].motion.animated());
+                .any(|l| doc.layers()[l].motion.pose_animated());
             let elsewhere = animated && doc.block(layer, frame).is_some_and(|block| block.len > 1);
             let offset = (posing.is_translation() && !elsewhere).then_some(posing.offset());
             let (cols, rows) = (i64::from(doc.cols()), i64::from(doc.rows()));

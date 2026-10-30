@@ -469,6 +469,9 @@ impl Document {
                     for property in Property::ALL {
                         layer.motion.freeze(property, frame);
                     }
+                    for effect in &mut layer.motion.effects {
+                        effect.freeze_all(frame);
+                    }
                     layer
                 })
                 .collect(),

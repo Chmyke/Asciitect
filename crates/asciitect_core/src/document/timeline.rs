@@ -564,7 +564,7 @@ fn replace_motions(doc: &mut Document, motions: Motions) -> Motions {
     Some(Box::new(before))
 }
 
-/// The heap a motion holds: its box and its keys.
+/// The heap a motion holds: its box, its keys and its effects.
 fn motion_bytes(motion: &Motion) -> usize {
     std::mem::size_of::<Motion>()
         + std::mem::size_of_val(motion.position.keys.as_slice())
@@ -572,6 +572,12 @@ fn motion_bytes(motion: &Motion) -> usize {
         + std::mem::size_of_val(motion.scale.keys.as_slice())
         + std::mem::size_of_val(motion.rotation.keys.as_slice())
         + std::mem::size_of_val(motion.opacity.keys.as_slice())
+        + std::mem::size_of_val(motion.effects.as_slice())
+        + motion
+            .effects
+            .iter()
+            .map(crate::effects::LiveEffect::heap_bytes)
+            .sum::<usize>()
 }
 
 /// Gives the document `tags`; returns the tags it replaced.

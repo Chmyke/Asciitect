@@ -1,10 +1,13 @@
 //! ROLE: the animatable transform of a layer: five keyed tracks (position, anchor, scale,
-//! rotation, opacity) and the preset easing curves between their keys. No I/O, no UI.
+//! rotation, opacity), the preset easing curves between their keys, and the stack of live
+//! effects, whose settings are keyed the same way. No I/O, no UI.
 //!
 //! WHY integers everywhere: a `Layer` stays `Eq` and a file writes byte for byte; a curve is in
 //! thousandths, a scale in percent, a rotation in degrees, a position in whole cells.
 
 use std::ops::RangeInclusive;
+
+use crate::effects::{LiveEffect, MAX_EFFECTS};
 
 /// Percent; 100 leaves the layer at its size.
 pub const SCALE: RangeInclusive<i32> = 1..=1600;
@@ -207,7 +210,7 @@ pub struct Track<T> {
     pub keys: Vec<Key<T>>,
 }
 
-impl<T: Channels> Track<T> {
+impl<T: Copy> Track<T> {
     pub fn new(value: T) -> Self {
         Self {
             value,
@@ -227,23 +230,34 @@ impl<T: Channels> Track<T> {
             .map(|i| &self.keys[i])
     }
 
-    /// The value at a (possibly fractional) frame: held before the first key and after the last.
-    pub fn value_at(&self, frame: f64) -> [f64; 2] {
+    /// The value at a (possibly fractional) frame, each value read as `channels` gives it: held
+    /// before the first key and after the last, along the curves between.
+    pub(crate) fn blend(&self, frame: f64, channels: impl Fn(T) -> [f64; 2]) -> [f64; 2] {
         let (Some(first), Some(last)) = (self.keys.first(), self.keys.last()) else {
-            return self.value.channels();
+            return channels(self.value);
         };
         if frame <= first.frame as f64 {
-            return first.value.channels();
+            return channels(first.value);
         }
         if frame >= last.frame as f64 {
-            return last.value.channels();
+            return channels(last.value);
         }
         let next = self.keys.partition_point(|k| (k.frame as f64) <= frame);
         let (a, b) = (&self.keys[next - 1], &self.keys[next]);
         let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
         let p = a.ease.progress(t);
-        let (va, vb) = (a.value.channels(), b.value.channels());
+        let (va, vb) = (channels(a.value), channels(b.value));
         [va[0] + (vb[0] - va[0]) * p, va[1] + (vb[1] - va[1]) * p]
+    }
+
+    /// The value at `frame` without blending: that of the last key at or before it, that of the
+    /// first key before the first, the track's own value without keys.
+    pub fn held(&self, frame: usize) -> T {
+        let next = self.keys.partition_point(|k| k.frame <= frame);
+        match next.checked_sub(1) {
+            Some(at) => self.keys[at].value,
+            None => self.keys.first().map_or(self.value, |first| first.value),
+        }
     }
 
     /// Sets the key at `frame`, keeping its curve if it had one (Linear for a new key).
@@ -281,11 +295,6 @@ impl<T: Channels> Track<T> {
         self.keys = moved;
     }
 
-    /// The value shown at `frame`, rounded to whole units.
-    pub fn shown(&self, frame: usize) -> T {
-        T::rounded(self.value_at(frame as f64))
-    }
-
     /// Removes the key at `frame`. The last key leaves its value as the track's value: removing
     /// it moves nothing.
     pub fn remove_key(&mut self, frame: usize) -> Option<Key<T>> {
@@ -308,12 +317,6 @@ impl<T: Channels> Track<T> {
         }
     }
 
-    /// Makes the value shown at `frame` the track's value and drops every key.
-    pub fn freeze(&mut self, frame: usize) {
-        self.value = self.shown(frame);
-        self.keys.clear();
-    }
-
     /// Moves the key at `from` toward `to`, stopping next to the key it would reach: two keys
     /// never share a frame and never pass each other. Returns where it lands, `None` when there
     /// is no key at `from`.
@@ -333,14 +336,32 @@ impl<T: Channels> Track<T> {
 
     /// Whether the keys are sorted, one per frame, all before `frames`, and every value passes
     /// `fits`.
-    fn holds(&self, frames: usize, fits: impl Fn(Value) -> bool) -> bool {
-        fits(self.value.to_value())
+    pub(crate) fn holds(&self, frames: usize, fits: impl Fn(T) -> bool) -> bool {
+        fits(self.value)
             && self
                 .keys
                 .windows(2)
                 .all(|pair| pair[0].frame < pair[1].frame)
             && self.keys.last().is_none_or(|last| last.frame < frames)
-            && self.keys.iter().all(|k| fits(k.value.to_value()))
+            && self.keys.iter().all(|k| fits(k.value))
+    }
+}
+
+impl<T: Channels> Track<T> {
+    /// The value at a (possibly fractional) frame: held before the first key and after the last.
+    pub fn value_at(&self, frame: f64) -> [f64; 2] {
+        self.blend(frame, T::channels)
+    }
+
+    /// The value shown at `frame`, rounded to whole units.
+    pub fn shown(&self, frame: usize) -> T {
+        T::rounded(self.value_at(frame as f64))
+    }
+
+    /// Makes the value shown at `frame` the track's value and drops every key.
+    pub fn freeze(&mut self, frame: usize) {
+        self.value = self.shown(frame);
+        self.keys.clear();
     }
 }
 
@@ -423,6 +444,10 @@ pub struct Motion {
     pub rotation: Track<i32>,
     /// Percent.
     pub opacity: Track<i32>,
+    /// The live effects of the layer, applied from the first to the last (R5b). They ride in the
+    /// motion so that frame edits shift their keys, validation checks them, and an edit of them
+    /// is one `TimelineEdit::Motion`, which `LayerProperties` cannot undo.
+    pub effects: Vec<LiveEffect>,
 }
 
 impl Default for Motion {
@@ -433,6 +458,7 @@ impl Default for Motion {
             scale: Track::new(100),
             rotation: Track::new(0),
             opacity: Track::new(100),
+            effects: Vec::new(),
         }
     }
 }
@@ -528,10 +554,19 @@ impl Motion {
         self.scale.shift_frames(&remap);
         self.rotation.shift_frames(&remap);
         self.opacity.shift_frames(&remap);
+        for effect in &mut self.effects {
+            effect.shift_frames(&remap);
+        }
     }
 
-    /// Whether any property has keys.
+    /// Whether any property, or any setting of an effect, has keys.
     pub fn animated(&self) -> bool {
+        self.pose_animated() || self.effects.iter().any(LiveEffect::animated)
+    }
+
+    /// Whether any of the five properties has keys: whether the layer moves, turns or fades
+    /// from frame to frame, whatever its effects do.
+    pub fn pose_animated(&self) -> bool {
         Property::ALL.into_iter().any(|p| self.is_animated(p))
     }
 
@@ -581,10 +616,14 @@ impl Motion {
     /// Whether every track keeps its keys sorted, one per frame and before `frames`, and every
     /// value within its bounds: what an edit may put in a document of `frames` frames.
     pub fn fits(&self, frames: usize) -> bool {
-        Property::ALL.into_iter().all(|p| {
-            let fits = |v| bounded(p, v) == Some(v);
-            on_track!([&self] p, |t| t.holds(frames, fits))
-        })
+        let pose = Property::ALL.into_iter().all(|p| {
+            on_track!([&self] p, |t| t.holds(frames, |v| {
+                let v = v.to_value();
+                bounded(p, v) == Some(v)
+            }))
+        });
+        pose && self.effects.len() <= MAX_EFFECTS
+            && self.effects.iter().all(|effect| effect.fits(frames))
     }
 }
 

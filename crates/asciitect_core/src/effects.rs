@@ -10,6 +10,10 @@
 
 use asciitect_text::{EffectText, Lang, Phrase, ToolText, WorkshopText};
 
+mod live;
+
+pub use live::{LiveEffect, MAX_EFFECTS};
+
 use crate::nearest::{Nearest, from_oklch, oklch};
 use crate::oklab::{distance, pow};
 use crate::{Cell, ColorId, Font, GlyphId, Palette, Rgb};
