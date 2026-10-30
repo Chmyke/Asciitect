@@ -6,7 +6,7 @@
 
 use super::{Gesture, Session, Tool};
 use crate::history::Spot;
-use crate::{Ease, Key, Motion, Op, Property, Refused, TimelineEdit, Value};
+use crate::{Ease, Key, Motion, Op, Property, Refused, TimelineEdit, TrackId, Value};
 
 impl Session {
     /// Starts a run of motion changes that undoes as one step, e.g. while a value field is being
@@ -113,7 +113,7 @@ impl Session {
 
     /// The layer and track an undo or redo of a motion edit just went back to, for the timeline
     /// to unfold; `None` once taken.
-    pub fn take_track_to_show(&mut self) -> Option<(usize, Property)> {
+    pub fn take_track_to_show(&mut self) -> Option<(usize, TrackId)> {
         self.track_to_show.take()
     }
 
@@ -125,6 +125,21 @@ impl Session {
         layer: usize,
         frame: usize,
         property: Property,
+        edit: impl FnOnce(&mut Motion),
+    ) -> Result<(), Refused> {
+        let home = Spot::Key {
+            layer,
+            frame,
+            track: TrackId::Pose(property),
+        };
+        self.edit_motion_at(layer, home, edit)
+    }
+
+    /// `edit_motion`, undoing back to `home`: the edits of the live effects use it too.
+    pub(super) fn edit_motion_at(
+        &mut self,
+        layer: usize,
+        home: Spot,
         edit: impl FnOnce(&mut Motion),
     ) -> Result<(), Refused> {
         let Some(current) = self.doc.layers().get(layer) else {
@@ -143,11 +158,6 @@ impl Session {
             layer,
             value: Box::new(motion),
         });
-        let home = Spot::Key {
-            layer,
-            frame,
-            property,
-        };
         if self.in_motion_run() {
             // The run's own step: each edit joins it.
             self.history.set_home(home);
@@ -445,14 +455,17 @@ mod tests {
         let spot = Spot::Key {
             layer: 0,
             frame: 3,
-            property: Property::Anchor,
+            track: crate::TrackId::Pose(Property::Anchor),
         };
         assert_eq!(s.history.undo_spot(), Some(spot));
         s.set_layer(1);
         s.set_frame(0);
         s.undo();
         assert_eq!((s.layer(), s.frame()), (0, 3));
-        assert_eq!(s.take_track_to_show(), Some((0, Property::Anchor)));
+        assert_eq!(
+            s.take_track_to_show(),
+            Some((0, crate::TrackId::Pose(Property::Anchor)))
+        );
         assert_eq!(s.take_track_to_show(), None);
     }
 

@@ -95,12 +95,20 @@ pub(crate) enum Spot {
     Duration {
         frame: usize,
     },
-    /// A motion edit: the frame and property it was made at. Its edit holds only the layer's
-    /// whole motion, so the session notes this spot as the step's home.
+    /// A motion edit: the frame and track (a property, or a setting of a live effect) it was made
+    /// at. Its edit holds only the layer's whole motion, so the session notes this spot as the
+    /// step's home.
     Key {
         layer: usize,
         frame: usize,
-        property: crate::Property,
+        track: crate::TrackId,
+    },
+    /// An edit of a layer's stack of live effects as a whole (adding, removing, moving, turning
+    /// off, applying one): the frame it was made at and the effect it was about.
+    Effect {
+        layer: usize,
+        frame: usize,
+        effect: usize,
     },
 }
 

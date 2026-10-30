@@ -106,6 +106,18 @@ pub enum ErrorText {
     FilterGlyphMissing,
     /// A filter on a locked layer or a group.
     FilterLayerLocked,
+    /// A layer already holds the most live effects it may.
+    EffectLimit {
+        max: usize,
+    },
+    /// Apply on a locked layer, or on a group holding one.
+    ApplyLayerLocked,
+    /// Apply on an effect turned off.
+    ApplyEffectOff,
+    /// Apply on an effect that is not the first of its stack.
+    ApplyEffectNotFirst,
+    /// Apply on a group in which a layer or a group has an effect turned on.
+    ApplyGroupHasEffects,
     // Shared by export and render.
     NoSuchFrame,
     BadScale {
@@ -279,6 +291,14 @@ pub enum ErrorText {
     FileMotionFrame {
         frame: usize,
         frames: usize,
+    },
+    /// An `effect` line that is not `effect <id> <on|off>`.
+    FileEffectLine {
+        text: String,
+    },
+    /// A `param` line naming no setting of its effect, or a value it cannot read.
+    FileEffectParam {
+        text: String,
     },
     FileExpectedCel {
         layer: usize,

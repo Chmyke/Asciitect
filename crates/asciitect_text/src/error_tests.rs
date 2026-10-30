@@ -132,6 +132,26 @@ fn cases() -> Vec<(ErrorText, String)> {
             E::PosedLayer,
             "Layer turned or scaled: this tool needs it straight".into(),
         ),
+        (
+            E::EffectLimit { max: 8 },
+            "A layer holds 8 effects at most".into(),
+        ),
+        (
+            E::ApplyLayerLocked,
+            "A layer is locked: unlock it to apply the effect".into(),
+        ),
+        (
+            E::ApplyEffectOff,
+            "Effect turned off: turn it on to apply it".into(),
+        ),
+        (
+            E::ApplyEffectNotFirst,
+            "Only the first effect applies: move it to the top".into(),
+        ),
+        (
+            E::ApplyGroupHasEffects,
+            "A layer in the group has an effect on: apply or turn it off first".into(),
+        ),
         (E::NoSuchFrame, "no such frame".into()),
         (E::BadScale { max: 64 }, "scale must be 1 to 64".into()),
         (
@@ -481,6 +501,18 @@ fn cases() -> Vec<(ErrorText, String)> {
         (
             E::FileMotionFrame { frame: 9, frames: 4 },
             "a key on image 9, but the file has 4 images".into(),
+        ),
+        (
+            E::FileEffectLine {
+                text: "effect hue maybe".into(),
+            },
+            "\"effect hue maybe\" is not `effect <id> <on|off>`".into(),
+        ),
+        (
+            E::FileEffectParam {
+                text: "param 9 value 3".into(),
+            },
+            "\"param 9 value 3\" is not a setting this effect can take".into(),
         ),
         (
             E::FileExpectedCel { layer: 1, frame: 2 },

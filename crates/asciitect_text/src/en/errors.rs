@@ -67,6 +67,13 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::FilterLayerLocked => {
             "Layer locked or a group: pick an unlocked layer to apply a filter".into()
         }
+        E::EffectLimit { max } => format!("A layer holds {max} effects at most").into(),
+        E::ApplyLayerLocked => "A layer is locked: unlock it to apply the effect".into(),
+        E::ApplyEffectOff => "Effect turned off: turn it on to apply it".into(),
+        E::ApplyEffectNotFirst => "Only the first effect applies: move it to the top".into(),
+        E::ApplyGroupHasEffects => {
+            "A layer in the group has an effect on: apply or turn it off first".into()
+        }
         E::NoSuchFrame => "no such frame".into(),
         E::BadScale { max } => format!("scale must be 1 to {max}").into(),
         E::ExportTooLargeAtScaleOne => {
@@ -241,6 +248,12 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         }
         E::FileMotionFrame { frame, frames } => {
             format!("a key on image {frame}, but the file has {frames} images").into()
+        }
+        E::FileEffectLine { text } => {
+            format!("\"{text}\" is not `effect <id> <on|off>`").into()
+        }
+        E::FileEffectParam { text } => {
+            format!("\"{text}\" is not a setting this effect can take").into()
         }
         E::FileExpectedCel { layer, frame } => format!("expected `cel {layer} {frame}`").into(),
         E::FileCellCount { expected, found } => {

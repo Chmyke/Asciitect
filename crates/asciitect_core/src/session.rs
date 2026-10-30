@@ -3,6 +3,7 @@ mod big_text;
 mod blocks;
 mod colors;
 mod conversion;
+mod effects;
 mod filters;
 mod fonts;
 mod glyphs;
@@ -17,6 +18,7 @@ mod selection;
 mod text;
 
 pub use colors::Well;
+pub use effects::TrackId;
 pub use gradient::GradientSettings;
 pub use selection::PasteNotice;
 
@@ -350,6 +352,16 @@ pub enum Refused {
     FilterLayerLocked,
     /// A filter that names a glyph the drawing's font no longer has.
     GlyphMissing,
+    /// A layer that already holds `MAX_EFFECTS` live effects.
+    EffectLimit,
+    /// Apply on a locked layer, or on a group holding a locked layer.
+    ApplyLayerLocked,
+    /// Apply on an effect turned off.
+    ApplyEffectOff,
+    /// Apply on an effect that is not the first of its stack: the look would change.
+    ApplyEffectNotFirst,
+    /// Apply on a group in which a layer or a group has an effect on, which comes first.
+    ApplyGroupHasEffects,
 }
 
 impl Refused {
@@ -365,6 +377,13 @@ impl Refused {
             Self::PosedLayer => ErrorText::PosedLayer,
             Self::GlyphMissing => ErrorText::FilterGlyphMissing,
             Self::FilterLayerLocked => ErrorText::FilterLayerLocked,
+            Self::EffectLimit => ErrorText::EffectLimit {
+                max: crate::MAX_EFFECTS,
+            },
+            Self::ApplyLayerLocked => ErrorText::ApplyLayerLocked,
+            Self::ApplyEffectOff => ErrorText::ApplyEffectOff,
+            Self::ApplyEffectNotFirst => ErrorText::ApplyEffectNotFirst,
+            Self::ApplyGroupHasEffects => ErrorText::ApplyGroupHasEffects,
         }
     }
 }
@@ -454,7 +473,10 @@ pub struct Session {
     trial: Option<fonts::FontTrial>,
     gesture: Option<Gesture>,
     /// The track an undo or redo went back to, for the timeline to unfold: taken once.
-    track_to_show: Option<(usize, crate::Property)>,
+    track_to_show: Option<(usize, TrackId)>,
+    /// The layer and the effect of its stack an undo or redo of a stack edit just went back to,
+    /// for the Effects section to show; `None` once taken.
+    effect_to_show: Option<(usize, usize)>,
     /// An undo step of several edits is being recorded by `one_step`.
     in_step: bool,
     layer: usize,
@@ -564,6 +586,7 @@ impl Session {
             trial: None,
             gesture: None,
             track_to_show: None,
+            effect_to_show: None,
             in_step: false,
             layer: 0,
             frame: 0,
@@ -1543,11 +1566,20 @@ impl Session {
             Some(Spot::Key {
                 layer,
                 frame,
-                property,
+                track,
             }) => {
                 self.set_layer(layer);
                 self.set_frame(frame);
-                self.track_to_show = Some((layer, property));
+                self.track_to_show = Some((layer, track));
+            }
+            Some(Spot::Effect {
+                layer,
+                frame,
+                effect,
+            }) => {
+                self.set_layer(layer);
+                self.set_frame(frame);
+                self.effect_to_show = Some((layer, effect));
             }
             None => {}
         }

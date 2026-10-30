@@ -308,7 +308,11 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     if let Some(x) = scroll_to_show(&panel.grid, session.frame(), column) {
         area = area.horizontal_scroll_offset(x);
     }
-    let shown = reveal.and_then(|(layer, property)| {
+    let shown = reveal.and_then(|(layer, track)| {
+        // The tracks of the live effects get their own lines with R5b's Task 10.
+        let asciitect_core::TrackId::Pose(property) = track else {
+            return None;
+        };
         let row = lines
             .iter()
             .position(|l| *l == Line::Track(layer, property))?;
