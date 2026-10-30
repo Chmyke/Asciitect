@@ -34,6 +34,7 @@ pub enum Icon {
     BigLetters,
     BigPixels,
     Reference,
+    Filters,
     MoveTool,
     Keyboard,
     Swap,
@@ -78,7 +79,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 66] = [
+    pub const ALL: [Icon; 67] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -104,6 +105,7 @@ impl Icon {
         Self::BigLetters,
         Self::BigPixels,
         Self::Reference,
+        Self::Filters,
         Self::MoveTool,
         Self::Keyboard,
         Self::Swap,
@@ -826,6 +828,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 (10.0, 6.0),
             ]);
             painter.circle_stroke(at(4.5, -4.0), 2.0, stroke);
+        }
+        Icon::Filters => {
+            // Three sliders, their knobs at different places: settings to tune.
+            for (y, knob) in [(-6.0, -4.0), (0.0, 4.0), (6.0, -1.0)] {
+                line(&[(-10.0, y), (10.0, y)]);
+                painter.circle_filled(at(knob, y), 2.5, color);
+            }
         }
         Icon::MoveTool => {
             // A cross of two lines with an arrowhead at each end: a layer that goes any way.

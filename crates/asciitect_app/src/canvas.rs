@@ -510,6 +510,14 @@ fn paint(
         &mut surface.preview_sheet,
         &ground,
     );
+    crate::canvas_overlay::filter(
+        &paint_ui,
+        painter,
+        image,
+        editor,
+        &mut surface.preview_sheet,
+        &ground,
+    );
     // Over the onion skin and the brush preview, which it covers where it changes cells.
     if let Some(filled) = surface.shown {
         surface.floating.paint(

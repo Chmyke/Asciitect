@@ -2806,3 +2806,123 @@ fn the_big_pixels_panel_moves_nothing_as_the_pixel_character_changes() {
         assert_still(&found);
     }
 }
+
+/// Opens the list of the Filters button, then the filter called `name`.
+fn open_filter(window: &mut Window, name: &str) {
+    window
+        .get_by_role_and_label(Role::Button, &asciitect_text::EffectText::Filters.show())
+        .click();
+    window.run();
+    window.get_by_role_and_label(Role::Button, name).click();
+    window.run();
+}
+
+/// The left edge of the panel of the open filter.
+fn filter_panel_left(window: &Window) -> f32 {
+    window
+        .ctx
+        .memory(|memory| memory.area_rect(egui::Id::new("filters")))
+        .expect("the filter panel is drawn")
+        .left()
+}
+
+/// The panel of a filter opens over the right column: nothing left of it moves, in the frame of
+/// the click or after, the tools, the colors and the canvas among them.
+#[test]
+fn opening_a_filter_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        let column = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
+        window
+            .get_by_role_and_label(Role::Button, &asciitect_text::EffectText::Filters.show())
+            .click();
+        window.run();
+        window.get_by_role_and_label(Role::Button, "Levels").click();
+        let mut found = Vec::new();
+        for frame in 1..=FRAMES_LOOKED_AT {
+            window.step();
+            found.extend(
+                moves_by(&before, &places(&window), |_, was, now| {
+                    was.max.x <= column.left() && apart(was, now)
+                })
+                .into_iter()
+                .map(|moved| format!("{size:?}, frame {frame}: {moved}")),
+            );
+        }
+        assert!(window.state().editor.session.filter().is_some());
+        assert!(filter_panel_left(&window) <= column.left(), "at {size:?}");
+        for name in ["Canvas", "Pencil", &swatch_name(ColorId(1))] {
+            assert!(
+                before.values().any(|(seen, _)| seen.contains(name)),
+                "{name} is looked at"
+            );
+        }
+        assert_still(&found);
+    }
+}
+
+/// What `change` moved in the panel of the open filter, the pointer away before and after.
+fn filter_panel_moves(window: &mut Window, change: impl FnOnce(&mut Window)) -> Vec<String> {
+    send(window, [Event::PointerGone]);
+    let before = places(window);
+    change(window);
+    send(window, [Event::PointerGone]);
+    let left = filter_panel_left(window);
+    moves_by(&before, &places(window), |_, was, now| {
+        was.min.x >= left && apart(was, now)
+    })
+}
+
+/// The widget called `label` in the panel of the open filter, not the name written above a field.
+fn in_filter_panel<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
+    let left = filter_panel_left(window);
+    window
+        .query_all_by_label(label)
+        .find(|node| node.rect().left() >= left && node.accesskit_node().role() != Role::Label)
+        .unwrap_or_else(|| panic!("no {label} in the filter panel"))
+}
+
+#[test]
+fn changing_the_settings_of_a_filter_moves_nothing_in_its_panel() {
+    let all_frames = ToolText::FillAllFrames.show();
+    for size in both_sizes() {
+        let mut window = window_at(size);
+        open_filter(&mut window, "Hue / Saturation");
+        let mut found = filter_panel_moves(&mut window, |window| {
+            in_filter_panel(window, &asciitect_text::EffectText::Background.show()).click();
+            window.run();
+        });
+        found.extend(filter_panel_moves(&mut window, |window| {
+            in_filter_panel(window, &all_frames).click();
+            window.run();
+        }));
+        found.extend(filter_panel_moves(&mut window, |window| {
+            in_filter_panel(window, &ToolText::Hue.show()).focus();
+            window.run();
+            for _ in 0..3 {
+                window.key_press(Key::ArrowLeft);
+            }
+            window.run();
+        }));
+        window.key_press(Key::Escape);
+        window.run();
+        let mut window = window_at(size);
+        open_filter(&mut window, "Replace glyph");
+        let font = window.state().editor.session.doc().font.clone();
+        let hash = asciitect_app::glyphs::glyph_name(font.get(font.by_char('#').unwrap()).unwrap());
+        found.extend(filter_panel_moves(&mut window, |window| {
+            in_filter_panel(window, "From").click();
+            window.run();
+            window.get_by_label(&hash).click();
+            window.run();
+        }));
+        assert_still(
+            &found
+                .into_iter()
+                .map(|moved| format!("{size:?}: {moved}"))
+                .collect::<Vec<_>>(),
+        );
+    }
+}

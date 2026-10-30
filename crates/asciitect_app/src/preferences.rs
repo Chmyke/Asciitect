@@ -1,6 +1,7 @@
 //! What the editor remembers from one launch to the next: the window, the display toggles,
 //! the folder of the file dialogs, the export settings and those of the conversion workshop
-//! (`convert-*`, written by `workshop::Remembered`). Never anything of a document.
+//! (`convert-*`, written by `workshop::Remembered`) and of the filters (`filter-*`, written by
+//! `filters::Kept`). Never anything of a document.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -77,6 +78,8 @@ pub struct Preferences {
     pub export_loop: bool,
     /// Where the conversion workshop opens: its last settings, locks, seed and glyph choices.
     pub convert: Remembered,
+    /// The settings each filter was last left with (`filter-*`).
+    pub filters: crate::filters::Kept,
 }
 
 impl Default for Preferences {
@@ -107,6 +110,7 @@ impl Default for Preferences {
             export_scale: export.scale,
             export_loop: export.looping,
             convert: Remembered::default(),
+            filters: crate::filters::Kept::default(),
         }
     }
 }
@@ -162,6 +166,7 @@ impl Preferences {
         out.push_str(&format!("export-scale {}\n", self.export_scale)); // text-ok
         out.push_str(&format!("export-loop {}\n", flag(self.export_loop))); // text-ok
         self.convert.write(&mut out);
+        self.filters.write(&mut out);
         out
     }
 
@@ -208,6 +213,7 @@ impl Preferences {
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
                 "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),       // text-ok
                 key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
+                key if key.starts_with("filter-") => prefs.filters.read(key, value), // text-ok
                 _ => {}
             }
         }
@@ -687,6 +693,11 @@ mod tests {
                 favourite: vec!['█'],
                 ramp: Some(vec![' ', '.', ':', '#']),
             },
+            filters: {
+                let mut kept = crate::filters::Kept::default();
+                kept.read("filter-hue", "-30 0 0 1"); // text-ok: a line of the file
+                kept
+            },
         }
     }
 
@@ -736,7 +747,8 @@ mod tests {
         convert-lock-dither 0\n\
         convert-banned 41 20\n\
         convert-favourite 2588\n\
-        convert-ramp 20 2e 3a 23\n";
+        convert-ramp 20 2e 3a 23\n\
+        filter-hue -30 0 0 1\n";
 
     #[test]
     fn an_onion_span_out_of_bounds_or_missing_gives_one_and_one() {

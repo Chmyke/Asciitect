@@ -265,6 +265,19 @@ pub fn shade_cropped(painter: &Painter, image: Rect, kept: Rect) {
     }
 }
 
+/// How a cell shows: its glyph and the glyph's colour, and its background.
+type Look = (Option<(GlyphId, Rgb)>, Option<Rgb>);
+
+/// How `cell` shows with the palette of the drawing, a colour it lacks as nothing.
+fn look_of(session: &Session, cell: Cell) -> Look {
+    let palette = &session.doc().palette;
+    (
+        cell.ink
+            .and_then(|ink| palette.get(ink.fg).map(|rgb| (ink.glyph, rgb))),
+        cell.bg.and_then(|id| palette.get(id)),
+    )
+}
+
 /// Same top-to-bottom composition as Document::flatten_cell, with the active cell as `tool`
 /// would write it through the mask for the copy `reflection`, writing `glyph` instead of the
 /// brush glyph when there is one (a joined character of a box). Free brush colors can preview
@@ -277,7 +290,18 @@ fn brush_composite(
     y: i32,
     reflection: Reflection,
     glyph: Option<GlyphId>,
-) -> (Option<(GlyphId, Rgb)>, Option<Rgb>) {
+) -> Look {
+    // A cell the tool would not write, like one under a brush without a color, shows as it is.
+    let current = session
+        .painted_preview_with(tool, x, y, reflection, glyph)
+        .map(|look| (look.ink, look.bg));
+    composite(session, x, y, current)
+}
+
+/// Same top-to-bottom composition as Document::flatten_cell, with cell (`x`, `y`) of the
+/// current layer's drawing shown as `current` when there is one, and as it is otherwise. The
+/// cell shows at `on_screen`, where the other layers are read as posed.
+fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
     let doc = session.doc();
     let (frame, screen) = (session.frame(), on_screen(session, (x, y)));
     let mut ink = None;
@@ -303,20 +327,11 @@ fn brush_composite(
                 doc.placed_cell(&placed, frame, screen.0, screen.1)
             }
             .unwrap_or_default();
-            (
-                cell.ink
-                    .and_then(|i| doc.palette.get(i.fg).map(|rgb| (i.glyph, rgb))),
-                cell.bg.and_then(|id| doc.palette.get(id)),
-            )
+            look_of(session, cell)
         };
-        // A cell the tool would not write, like one under a brush without a color, shows as
-        // it is.
-        let (above, bg) = if layer == session.layer() {
-            session
-                .painted_preview_with(tool, x, y, reflection, glyph)
-                .map_or_else(stored, |look| (look.ink, look.bg))
-        } else {
-            stored()
+        let (above, bg) = match current {
+            Some(look) if layer == session.layer() => look,
+            _ => stored(),
         };
         ink = ink.or(above);
         if bg.is_some() {
@@ -324,6 +339,48 @@ fn brush_composite(
         }
     }
     (ink, None)
+}
+
+/// The open filter, shown on the drawing before it is written: the cells on screen that it
+/// changes, composed with the other layers as the gesture previews are. Nothing on a layer
+/// turned or scaled at this frame, whose cells the screen does not show one for one.
+pub fn filter(
+    ui: &Ui,
+    painter: &Painter,
+    image: Rect,
+    editor: &Editor,
+    sheet: &mut GlyphSheet,
+    ground: &Ground,
+) {
+    let session = &editor.session;
+    if session.filter().is_none() || !session.current_posing().is_translation() {
+        return;
+    }
+    let Some(visible) = visible_cells(session, image, painter.clip_rect()) else {
+        return;
+    };
+    let doc = session.doc();
+    let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
+    for ((x, y), cell) in session.filter_preview(visible) {
+        let (sx, sy) = on_screen(session, (x, y));
+        if sx < 0 || sy < 0 || sx >= doc.cols() as i32 || sy >= doc.rows() as i32 {
+            continue;
+        }
+        let rect = view::cells_rect(image, doc.cols(), doc.rows(), sx, sy, 1, 1);
+        if !rect.intersects(painter.clip_rect()) {
+            continue;
+        }
+        let (ink, bg) = composite(session, x, y, Some(look_of(session, cell)));
+        if let Some(rgb) = bg {
+            painter.rect_filled(rect, 0.0, color(rgb));
+        } else {
+            ground.paint(painter, rect);
+        }
+        if let Some((id, rgb)) = ink {
+            let place = glyph_box(rect, geometry);
+            glyphs::paint_glyph(ui, sheet, &doc.font, id, place, color(rgb));
+        }
+    }
 }
 
 #[cfg(test)]

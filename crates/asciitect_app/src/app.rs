@@ -189,12 +189,13 @@ impl App {
     }
 
     /// Whether a window over the editor takes the person's attention: a dialog, the font panel,
-    /// the new-glyph window or the conversion workshop. Playback stops and shortcuts wait while
-    /// one is open.
+    /// the panel of big letters or of a filter, the new-glyph window or the conversion workshop.
+    /// Playback stops and shortcuts wait while one is open.
     fn modal_open(&self) -> bool {
         self.dialog.is_some()
             || self.panels.fonts.is_open
             || self.panels.big_text.is_open()
+            || self.editor.session.filter().is_some()
             || self.panels.glyph_editor.new_open
             || self.panels.workshop.is_open
     }
@@ -231,6 +232,7 @@ impl App {
                 self.font_request(request);
             }
             self.panels.big_text.show(ui.ctx(), &mut self.editor);
+            self.panels.filters.show(ui.ctx(), &mut self.editor);
             if !self.panels.fonts.is_open {
                 self.panels.glyph_editor.modal(ui.ctx(), &mut self.editor);
             }

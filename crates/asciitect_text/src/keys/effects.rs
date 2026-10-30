@@ -26,6 +26,25 @@ pub enum EffectText {
     // Where a colour filter writes: the glyph's colour, the background, or both.
     Background,
     Both,
+    // The button, the list and the panel.
+    /// The button of the top bar that lists the filters.
+    Filters,
+    /// What the Filters button does.
+    FiltersTip,
+    /// Where the open filter writes: the selection of the current frame.
+    OnSelection,
+    /// Where the open filter writes: the whole current frame.
+    OnFrame,
+    /// Where the open filter writes: the selection, in every frame of the layer.
+    OnSelectionEveryFrame,
+    /// Where the open filter writes: every frame of the layer, whole.
+    OnLayer,
+    /// What All frames does in the panel of a filter.
+    AllFramesTip,
+    /// The tooltip of a colour setting.
+    ChooseColor,
+    /// The tooltip of a glyph setting.
+    ChooseGlyph,
 }
 
 impl Phrase for EffectText {

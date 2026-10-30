@@ -16,6 +16,7 @@ mod commands;
 mod failure;
 mod files;
 mod film;
+mod filters;
 mod font_change;
 mod font_library;
 mod free_selection;

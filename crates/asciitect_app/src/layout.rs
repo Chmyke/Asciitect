@@ -83,6 +83,7 @@ pub struct Panels {
     pub glyph_editor: crate::glyph_editor::GlyphEditor,
     pub fonts: crate::fonts::FontPanel,
     pub big_text: crate::big_text::BigTextPanel,
+    pub filters: crate::filters::FilterPanel,
     pub workshop: crate::workshop::Workshop,
     pub timeline_height: TimelineHeight,
 }
@@ -253,9 +254,13 @@ pub fn show(
         .exact_size(GLYPHS_WIDTH)
         .resizable(false)
         .show(ui, |ui| {
-            // The font panel and the panel of big letters lie over the column: the column keeps
-            // its width, so the drawing stays where it is, and shows nothing under the panel.
-            if panels.fonts.is_open || panels.big_text.is_open() {
+            // The font panel, the panel of big letters and that of a filter lie over the column:
+            // the column keeps its width, so the drawing stays where it is, and shows nothing
+            // under the panel.
+            if panels.fonts.is_open
+                || panels.big_text.is_open()
+                || editor.session.filter().is_some()
+            {
                 return;
             }
             ui.horizontal(|ui| {
@@ -272,6 +277,11 @@ pub fn show(
                     editor.session.finish_glyph_stroke();
                     panels.animation.active_tab = true;
                 }
+                // At the end of the row of the tabs, over the column its panels lie on: there is no
+                // room left in the top bar of the smallest window, nor in the strip over the canvas.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    panels.filters.button(ui);
+                });
             });
             if panels.animation.active_tab {
                 // The section goes in first, at the foot of the column, so that the preview
@@ -314,6 +324,7 @@ pub fn show(
     );
     panels.fonts.set_place(right_column);
     panels.big_text.set_place(right_column);
+    panels.filters.set_place(right_column);
     if open_fonts {
         panels.fonts.open(editor);
     }

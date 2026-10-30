@@ -50,6 +50,7 @@ impl App {
         self.editor.session.set_pixel_ink(prefs.pixel_ink);
         self.panels.big_text.set_font(&prefs.big_font);
         self.panels.workshop.remember(prefs.convert.clone());
+        self.panels.filters.remember(prefs.filters.clone());
         self.keeper = Keeper::new(prefs, store);
         self
     }
@@ -122,6 +123,7 @@ impl App {
                 .panels
                 .workshop
                 .remembered_now(&self.editor.session.doc().font),
+            filters: self.panels.filters.kept().clone(),
         }
     }
 

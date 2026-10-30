@@ -18,6 +18,7 @@ pub mod exchange;
 pub mod failure;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
+pub mod filters;
 pub mod fonts;
 pub mod frame;
 pub mod glyph_editor;

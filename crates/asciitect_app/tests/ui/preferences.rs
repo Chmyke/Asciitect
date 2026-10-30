@@ -728,3 +728,128 @@ fn an_unknown_figlet_font_comes_back_as_standard() {
         Some(eframe::egui::accesskit::Toggled::True)
     );
 }
+
+/// Opens the filter called `name` from the Filters button of the top bar.
+fn open_filter(window: &mut Window, name: &str) {
+    use asciitect_text::Phrase;
+    window
+        .get_by_role_and_label(Role::Button, &asciitect_text::EffectText::Filters.show())
+        .click();
+    window.run();
+    window.get_by_role_and_label(Role::Button, name).click();
+    window.run();
+}
+
+/// The settings of the open filter.
+fn filter_values(window: &Window) -> Vec<asciitect_core::effects::ParamValue> {
+    window
+        .state()
+        .editor
+        .session
+        .filter_settings()
+        .expect("a filter is open")
+        .values()
+        .to_vec()
+}
+
+#[test]
+fn the_settings_of_each_filter_are_written_and_come_back_at_the_next_launch() {
+    use asciitect_core::effects::ParamValue;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("preferences.txt");
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(Preferences::default(), Some(file.clone()));
+    let mut window = window_of(app);
+    open_filter(&mut window, "Hue / Saturation");
+    {
+        let session = &mut window.state_mut().editor.session;
+        assert!(session.set_filter_param(0, ParamValue::Number(-30)));
+        assert!(session.set_filter_param(3, ParamValue::Choice(1)));
+    }
+    window.run();
+    window.key_press(Key::Escape);
+    window.run();
+    open_filter(&mut window, "Replace glyph");
+    let font = window.state().editor.session.doc().font.clone();
+    {
+        let session = &mut window.state_mut().editor.session;
+        assert!(session.set_filter_param(1, ParamValue::Glyph(font.by_char('@'))));
+    }
+    window.run();
+    window.key_press(Key::Escape);
+    window.run();
+    wait_for_the_write(&mut window);
+    let text = std::fs::read_to_string(&file).unwrap();
+    for line in ["filter-hue -30 0 0 1\n", "filter-replace-glyph - 40\n"] {
+        assert!(text.contains(line), "{text}");
+    }
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let app = app.with_preferences(preferences::load(&file), Some(file));
+    let mut window = window_of(app);
+    open_filter(&mut window, "Hue / Saturation");
+    assert_eq!(
+        filter_values(&window),
+        [
+            ParamValue::Number(-30),
+            ParamValue::Number(0),
+            ParamValue::Number(0),
+            ParamValue::Choice(1)
+        ]
+    );
+    window.key_press(Key::Escape);
+    window.run();
+    open_filter(&mut window, "Replace glyph");
+    assert_eq!(
+        filter_values(&window),
+        [
+            ParamValue::Glyph(None),
+            ParamValue::Glyph(font.by_char('@'))
+        ]
+    );
+    // A filter never used starts at its defaults.
+    window.key_press(Key::Escape);
+    window.run();
+    open_filter(&mut window, "Levels");
+    assert_eq!(
+        filter_values(&window),
+        asciitect_core::effects::Effect::Levels
+            .decl()
+            .defaults()
+            .values()
+    );
+}
+
+#[test]
+fn a_filter_setting_out_of_range_or_unreadable_is_brought_back_at_launch() {
+    use asciitect_core::effects::ParamValue;
+    let prefs = Preferences::from_text(
+        "asciitect-preferences 1\nfilter-hue 500 -900 much 7\nfilter-replace-color 3 900000\n",
+    );
+    let mut app = App::new();
+    app.editor = Editor::blank(16, 8).unwrap();
+    let mut window = window_of(app.with_preferences(prefs, None));
+    open_filter(&mut window, "Hue / Saturation");
+    assert_eq!(
+        filter_values(&window),
+        [
+            ParamValue::Number(180),
+            ParamValue::Number(-100),
+            ParamValue::Number(0),
+            ParamValue::Choice(2)
+        ]
+    );
+    window.key_press(Key::Escape);
+    window.run();
+    open_filter(&mut window, "Replace color");
+    // A colour the palette lacks becomes its first one; the missing setting takes its default.
+    assert_eq!(
+        filter_values(&window),
+        [
+            ParamValue::Color(asciitect_core::ColorId(3)),
+            ParamValue::Color(asciitect_core::ColorId(0)),
+            ParamValue::Choice(2)
+        ]
+    );
+}

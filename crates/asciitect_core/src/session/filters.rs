@@ -311,7 +311,7 @@ struct Written<'a> {
 impl<'a> Written<'a> {
     /// The changes to `grid` over a scope of at most `reach` cells.
     fn new(grid: &'a Grid, reach: usize) -> Self {
-        let most = grid.cells().len() * size_of::<Cell>() / size_of::<CellChange>();
+        let most = size_of_val(grid.cells()) / size_of::<CellChange>();
         Self {
             grid,
             changes: Vec::new(),

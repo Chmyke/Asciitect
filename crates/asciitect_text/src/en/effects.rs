@@ -19,5 +19,17 @@ pub(crate) fn effects(t: &EffectText) -> Cow<'static, str> {
         E::To => "To".into(),
         E::Background => "Background".into(),
         E::Both => "Both".into(),
+        E::Filters => "Filters".into(),
+        E::FiltersTip => {
+            "Filters: change the colors or the glyphs of the drawing, seen on it before Apply"
+                .into()
+        }
+        E::OnSelection => "On the selection".into(),
+        E::OnFrame => "On this frame".into(),
+        E::OnSelectionEveryFrame => "On the selection, in every frame".into(),
+        E::OnLayer => "On every frame of the layer".into(),
+        E::AllFramesTip => "All frames: the filter reaches every frame of the layer".into(),
+        E::ChooseColor => "Choose a color of the palette".into(),
+        E::ChooseGlyph => "Choose a glyph of the font".into(),
     }
 }
