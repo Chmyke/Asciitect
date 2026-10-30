@@ -224,7 +224,7 @@ impl Session {
         // Only the cells of the shape are written; the rest of its box shows the drawing.
         let target = if floating.clip.holds(dx, dy) {
             let index = dy as usize * floating.clip.w as usize + dx as usize;
-            Some(floating.clip.cells[index]).filter(|cell| !cell.is_empty())
+            Some(self.shown_big_ink(floating.clip.cells[index])).filter(|cell| !cell.is_empty())
         } else {
             None
         };

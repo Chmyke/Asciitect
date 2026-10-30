@@ -241,7 +241,7 @@ fn render_piece(session: &Session, cells: CellRect, display: Display) -> (Image,
     // floating cells need.
     let font = session.selection_preview_font().clone();
     let mut shown = Document::new(cells.w, cells.h, font).expect("a rectangle of the canvas");
-    shown.palette = doc.palette.clone();
+    shown.palette = session.selection_preview_palette().into_owned();
     *shown
         .cel_mut(0, 0)
         .expect("a document has a layer and a frame") = grid;
@@ -261,7 +261,7 @@ mod tests {
     use super::*;
     use crate::frame::display;
     use crate::theme;
-    use asciitect_core::{CellGeometry, CellShape, ColorId, Rgb, Tool, Turn};
+    use asciitect_core::{CellGeometry, CellShape, ColorId, Rgb, TextShape, Tool, Turn, Well};
     use asciitect_io::default_font;
     use eframe::egui::{self, Mesh, Pos2, Shape, epaint};
     use std::sync::Arc;
@@ -719,6 +719,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn big_letters_show_a_free_brush_color_before_it_joins_the_palette() {
+        let free = Rgb::new(3, 251, 17);
+        let mut session = Session::new(Document::new(12, 6, default_font()).unwrap());
+        session.set_tool(Tool::Text);
+        session.set_text_shape(TextShape::Big);
+        session.set_free_color(Well::Glyph, free);
+        let colors = session.doc().palette.len();
+        paint_cell(&mut session, 2, 1);
+        session.preview_big_text(&["#".to_owned()]);
+        let frame = Stage::new().frame(&mut session, false);
+        let [(texture, _)] = frame.images().try_into().expect("one piece");
+        let lit = Color32::from_rgb(free.r, free.g, free.b);
+        assert!(frame.pixels(texture).contains(&lit), "the free color shows");
+        assert_eq!(session.doc().palette.len(), colors, "and waits for Place");
     }
 
     #[test]

@@ -206,6 +206,32 @@ fn a_free_colour_joins_the_palette_only_when_the_letters_are_placed() {
 }
 
 #[test]
+fn the_preview_shows_a_free_colour_before_it_joins_the_palette() {
+    let free = Rgb::new(1, 2, 3);
+    let mut s = session();
+    s.set_free_color(Well::Glyph, free);
+    let palette = s.doc().palette.clone();
+    s.pointer_down(1, 1);
+    s.pointer_up(1, 1);
+    s.preview_big_text(&lines(&["#"]));
+    let shown = s.selection_preview_at(1, 1).unwrap().ink.unwrap().fg;
+    assert_eq!(s.selection_preview_palette().get(shown), Some(free));
+    assert_eq!(s.doc().palette, palette, "the palette waits for Place");
+    s.cancel_big_text();
+    assert_eq!(s.doc().palette, palette);
+    assert_eq!(*s.selection_preview_palette(), palette);
+    s.pointer_down(1, 1);
+    s.pointer_up(1, 1);
+    s.preview_big_text(&lines(&["#"]));
+    let shown = s.selection_preview_at(1, 1).unwrap().ink.unwrap().fg;
+    s.place_big_text();
+    let placed = s.selection_preview_at(1, 1).unwrap().ink.unwrap().fg;
+    assert_eq!(placed, shown, "Place keeps what the preview showed");
+    assert_eq!(s.doc().palette.get(placed), Some(free));
+    assert_eq!(*s.selection_preview_palette(), s.doc().palette);
+}
+
+#[test]
 fn place_makes_a_paste_that_moves_and_sets_down_in_one_step() {
     let mut s = session();
     let before = s.doc().clone();

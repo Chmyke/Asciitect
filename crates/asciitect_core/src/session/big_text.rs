@@ -7,7 +7,8 @@
 
 use super::selection::lost_notice;
 use super::*;
-use crate::{big_pixels, read_text_art};
+use crate::{Palette, big_pixels, read_text_art};
+use std::borrow::Cow;
 
 /// What lights the pixels of big pixels when no character was chosen, or the font lacks it:
 /// the full block, else the hash.
@@ -98,6 +99,37 @@ impl Session {
         );
         let clip = Clip::of_text(art, &self.doc.font);
         self.float_preview(clip, corner);
+    }
+
+    /// The colors the floating cells of `selection_preview_at` refer to: the drawing's, and the
+    /// free glyph color of big letters being typed, which joins the palette only at Place.
+    pub fn selection_preview_palette(&self) -> Cow<'_, Palette> {
+        match self.pending_big_ink() {
+            Some((_, rgb)) => {
+                let mut palette = self.doc.palette.clone();
+                palette.push(rgb);
+                Cow::Owned(palette)
+            }
+            None => Cow::Borrowed(&self.doc.palette),
+        }
+    }
+
+    /// `cell` of the floating big letters as the preview shows it: in the free glyph color, by
+    /// the id Place will give it, while the color is not in the palette yet.
+    pub(super) fn shown_big_ink(&self, mut cell: Cell) -> Cell {
+        if let (Some((id, _)), Some(ink)) = (self.pending_big_ink(), &mut cell.ink) {
+            ink.fg = id;
+        }
+        cell
+    }
+
+    /// The free glyph color of the big letters floating, with the id Place will give it: the
+    /// next of the palette.
+    fn pending_big_ink(&self) -> Option<(ColorId, Rgb)> {
+        let rgb = self
+            .free_fg
+            .filter(|_| self.big_text.is_some() && self.floating.is_some())?;
+        Some((ColorId(self.doc.palette.len() as u32), rgb))
     }
 
     /// Makes the big letters shown a paste that floats, to move and set down as one: the tool
