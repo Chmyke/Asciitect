@@ -16,19 +16,20 @@ mod text;
 pub use colors::Well;
 pub use selection::PasteNotice;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use asciitect_text::ErrorText;
 
+use crate::boxes::{Sides, box_arms, joined, mirrored_sides};
 use crate::brush_tip::corrected_extent;
 use crate::cells::desktop_hint;
 use crate::history::Spot;
 use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
-    BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document, GlyphId,
-    History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb, TipShape,
-    check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
+    BoxStyle, BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document,
+    GlyphId, History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb,
+    TipShape, check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
     square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 
@@ -91,6 +92,20 @@ impl SelectShape {
     /// Every variant, in the order the interface offers them.
     pub const ALL: [SelectShape; 3] = [Self::Rect, Self::Lasso, Self::Wand];
 }
+
+/// What the Rectangle tool draws: a variant of the tool, not a tool of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RectShape {
+    /// The outline (or the whole box, with Filled) in the brush glyph.
+    #[default]
+    Plain,
+    /// A frame in the characters of the box style, joined with the frame lines already there.
+    Box,
+}
+
+/// A cell a gesture writes, the copy that writes it, and the glyph it writes instead of the
+/// brush glyph: the joined character of a box's frame, `None` elsewhere.
+pub type ShapeWrite = ((i32, i32), Reflection, Option<GlyphId>);
 
 /// How a new shape of the Select tool meets the selection already there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +226,9 @@ struct Drag {
     selection_before: Option<Region>,
     /// The variant of a Select gesture, read at the press.
     select_shape: SelectShape,
+    /// The style of a Rectangle gesture that draws a box, read at the press; `None` for any
+    /// other gesture.
+    box_style: Option<BoxStyle>,
     /// How a Select gesture's shape meets the selection before, read at the press.
     combine: Combine,
     /// The cells a lasso has gone through so far, in order; empty for any other gesture.
@@ -352,6 +370,11 @@ pub struct Session {
     square_shapes: bool,
     /// The variant of the Select tool. Not part of the document, not saved.
     select_shape: SelectShape,
+    /// The variant of the Rectangle tool. Not part of the document.
+    rect_shape: RectShape,
+    /// The style of the boxes; offered by the drawing's font whenever it offers any style (see
+    /// `fit_box_style`). Not part of the document.
+    box_style: BoxStyle,
     /// How the next Select gesture meets the selection (Shift, Alt), set by the interface.
     combine: Combine,
     /// What the next Move layer gesture changes, set by the interface (Shift, Ctrl).
@@ -447,7 +470,7 @@ impl Session {
             .font
             .by_char('#')
             .or_else(|| doc.font.glyphs().first().map(|g| g.id()));
-        Self {
+        let mut session = Self {
             doc,
             history: History::new(),
             tool: Tool::Pencil,
@@ -465,6 +488,8 @@ impl Session {
             filled: false,
             square_shapes: false,
             select_shape: SelectShape::default(),
+            rect_shape: RectShape::default(),
+            box_style: BoxStyle::default(),
             combine: Combine::default(),
             layer_handle: LayerHandle::default(),
             layer_pointer: None,
@@ -492,7 +517,9 @@ impl Session {
             frames_revision: 0,
             external_epoch: 0,
             unseen: vec![Dirty::All],
-        }
+        };
+        session.fit_box_style();
+        session
     }
 
     /// The document being edited.
@@ -681,6 +708,7 @@ impl Session {
             moving,
             selection_before: self.selection.clone(),
             select_shape: self.select_shape,
+            box_style: self.boxing(tool).then_some(self.box_style),
             combine,
             path: if lasso { vec![point] } else { Vec::new() },
             combined: None,
@@ -799,10 +827,16 @@ impl Session {
         // Released where the screen shows nothing of the drawing: where the drag last was.
         let point = source.map_or(drag.last, |(x, y)| clamp(x, y));
         match drag.tool {
-            Tool::Line | Tool::Rect | Tool::Ellipse => {
-                let writes = self.shape_writes(&drag, point);
-                self.paint_writes(&writes);
-            }
+            Tool::Line | Tool::Rect | Tool::Ellipse => match drag.box_style {
+                Some(style) => {
+                    let writes = self.box_writes(&drag, point, style);
+                    self.paint_box_writes(&writes);
+                }
+                None => {
+                    let writes = self.shape_writes(&drag, point);
+                    self.paint_writes(&writes);
+                }
+            },
             Tool::Select => {
                 if drag.moving {
                     self.offset_floating(point.0 - drag.last.0, point.1 - drag.last.1);
@@ -825,7 +859,28 @@ impl Session {
     /// line, rectangle or ellipse being dragged and of their reflections.
     pub fn preview(&self) -> Vec<((i32, i32), Reflection)> {
         self.drag()
-            .map_or_else(Vec::new, |drag| self.shape_writes(drag, drag.last))
+            .map_or_else(Vec::new, |drag| match drag.box_style {
+                Some(style) => self
+                    .box_writes(drag, drag.last, style)
+                    .into_iter()
+                    .map(|(cell, reflection, _)| (cell, reflection))
+                    .collect(),
+                None => self.shape_writes(drag, drag.last),
+            })
+    }
+
+    /// `preview` with the glyph each cell of a box's frame writes, joined with the drawing as
+    /// the release will join it: show it with `painted_preview_with`.
+    pub fn preview_cells(&self) -> Vec<ShapeWrite> {
+        self.drag()
+            .map_or_else(Vec::new, |drag| match drag.box_style {
+                Some(style) => self.box_writes(drag, drag.last, style),
+                None => self
+                    .shape_writes(drag, drag.last)
+                    .into_iter()
+                    .map(|(cell, reflection)| (cell, reflection, None))
+                    .collect(),
+            })
     }
 
     /// The footprint of the hovered cell and its reflections, as the stroke would write them:
@@ -861,6 +916,58 @@ impl Session {
             &mirror.copies(&cells),
             &mut BTreeSet::new(),
         )
+    }
+
+    /// The cells a box gesture of `style` writes once it reaches `end`, each with the copy that
+    /// writes it and, on the frame, the character it becomes: what the preview shows and the
+    /// release writes. The frame is worked out on the whole box, the drawing as it is before the
+    /// gesture: copies that meet join as two boxes drawn one after the other would, whatever
+    /// their order, and a cell some copy frames is a frame cell. With Filled, the inside takes
+    /// the brush. A character the font lacks is never written: such a cell is left out.
+    fn box_writes(&self, drag: &Drag, end: (i32, i32), style: BoxStyle) -> Vec<ShapeWrite> {
+        let end = self.shape_end(drag, end);
+        let frame = box_arms(drag.start, end);
+        let mut cells: Vec<(i32, i32)> = frame.iter().map(|&(cell, _)| cell).collect();
+        let (x0, x1) = (drag.start.0.min(end.0), drag.start.0.max(end.0));
+        let (y0, y1) = (drag.start.1.min(end.1), drag.start.1.max(end.1));
+        if self.filled && x1 - x0 >= 2 && y1 - y0 >= 2 {
+            let inside = filled_rect_within((x0 + 1, y0 + 1), (x1 - 1, y1 - 1), self.drawable());
+            cells.extend(inside);
+        }
+        let mirror = self.doc.mirror();
+        let mut arms: HashMap<(i32, i32), Sides> = HashMap::with_capacity(frame.len());
+        for reflection in mirror.reflections() {
+            for &(cell, sides) in &frame {
+                let turned = mirrored_sides(sides, reflection.turns());
+                arms.entry(mirror.reflect(reflection, cell))
+                    .and_modify(|all| *all = all.union(turned))
+                    .or_insert(turned);
+            }
+        }
+        // The drawing's own font: one being tried keeps its glyph numbers.
+        let font = self.drawing_font();
+        let grid = self.doc.cel(self.layer, self.frame);
+        let existing = |(x, y): (i32, i32)| {
+            let ink = grid?.get(x, y)?.ink?;
+            font.get(ink.glyph)?.ch()
+        };
+        let has = |ch: char| font.by_char(ch).is_some();
+        mirrored_writes(
+            mirror,
+            drag.start,
+            &mirror.copies(&cells),
+            &mut BTreeSet::new(),
+        )
+        .into_iter()
+        .filter_map(|(cell, reflection)| match arms.get(&cell) {
+            Some(&sides) => {
+                let ch = joined(existing(cell), sides, style, has);
+                font.by_char(ch)
+                    .map(|glyph| (cell, reflection, Some(glyph)))
+            }
+            None => Some((cell, reflection, None)),
+        })
+        .collect()
     }
 
     /// The columns and rows where a cell can land on the canvas, itself or by a reflection: the
@@ -942,6 +1049,67 @@ impl Session {
     /// it, as its preview shows.
     pub fn set_thickness(&mut self, thickness: u8) {
         self.thickness = thickness.clamp(MIN_SIZE, MAX_SIZE);
+    }
+
+    /// What the Rectangle tool draws.
+    pub fn rect_shape(&self) -> RectShape {
+        self.rect_shape
+    }
+
+    /// Makes the Rectangle tool draw `shape`, for both buttons. A box falls back on the plain
+    /// rectangle when the drawing's font offers no box style. A setting: it joins no undo step,
+    /// and a gesture in progress keeps what it began with.
+    pub fn set_rect_shape(&mut self, shape: RectShape) {
+        self.rect_shape = shape;
+        self.fit_box_style();
+    }
+
+    /// The style of the boxes.
+    pub fn box_style(&self) -> BoxStyle {
+        self.box_style
+    }
+
+    /// Makes the boxes draw in `style`. Returns false, changing nothing, when the drawing's font
+    /// lacks some of its characters (see `box_offered`).
+    pub fn set_box_style(&mut self, style: BoxStyle) -> bool {
+        let offered = self.box_offered(style).is_ok();
+        if offered {
+            self.box_style = style;
+        }
+        offered
+    }
+
+    /// Whether the drawing's font has every character of `style`: else the ones it lacks, in the
+    /// order of `style_chars`.
+    pub fn box_offered(&self, style: BoxStyle) -> Result<(), Vec<char>> {
+        let missing = crate::missing_chars(style, self.drawing_font());
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(missing)
+        }
+    }
+
+    /// Whether a gesture of `tool` draws a box: Rectangle, with the box variant.
+    pub fn boxing(&self, tool: Tool) -> bool {
+        tool == Tool::Rect && self.rect_shape == RectShape::Box
+    }
+
+    /// Keeps the box style one the drawing's font offers: a style it no longer offers falls back
+    /// on Single, else on ASCII, else the Rectangle tool on the plain rectangle, without a word.
+    /// Called whenever the drawing may have changed font; a style offered again does not come
+    /// back by itself.
+    fn fit_box_style(&mut self) {
+        if self.box_offered(self.box_style).is_ok() {
+            return;
+        }
+        match [BoxStyle::Single, BoxStyle::Ascii]
+            .into_iter()
+            .find(|&style| self.box_offered(style).is_ok())
+        {
+            Some(style) => self.box_style = style,
+            None => self.rect_shape = RectShape::Plain,
+        }
     }
 
     /// The channels the painting tools write.
@@ -1147,6 +1315,19 @@ impl Session {
         y: i32,
         reflection: Reflection,
     ) -> Option<Look<Rgb>> {
+        self.painted_preview_with(tool, x, y, reflection, None)
+    }
+
+    /// `painted_preview`, writing `glyph` instead of the brush glyph when there is one: the
+    /// joined character `preview_cells` gives a cell of a box's frame.
+    pub fn painted_preview_with(
+        &self,
+        tool: Tool,
+        x: i32,
+        y: i32,
+        reflection: Reflection,
+        glyph: Option<GlyphId>,
+    ) -> Option<Look<Rgb>> {
         let palette = &self.doc.palette;
         let target = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
         let shown = Look {
@@ -1163,7 +1344,7 @@ impl Session {
             Tool::Eraser => Some(self.mask.erase(shown)),
             Tool::Pencil | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Fill => {
                 let brush = Brush {
-                    glyph: self.reflected_glyph(self.brush.glyph, reflection),
+                    glyph: glyph.or_else(|| self.reflected_glyph(self.brush.glyph, reflection)),
                     fg: self.brush_rgb(Well::Glyph)?,
                     bg: self.brush_rgb(Well::Background),
                 };
@@ -1450,6 +1631,8 @@ impl Session {
     fn changed(&mut self, dirty: Dirty, previous: u64) {
         if self.history.state_id() != previous {
             self.revision += 1;
+            // The font may have lost a character of the box style.
+            self.fit_box_style();
         }
         self.mark(dirty);
     }
@@ -1609,6 +1792,49 @@ impl Session {
     fn paint_writes(&mut self, writes: &[((i32, i32), Reflection)]) {
         let rule = self.brush_rule(writes);
         if let Some(op) = self.mirrored_edit(self.frame, writes, rule) {
+            self.commit(op);
+        }
+    }
+
+    /// Paints the cells of a box's `writes` as one edit: the frame cells their joined glyph, the
+    /// inside the brush glyph turned for the copy that writes it, both with the brush colors
+    /// through the mask.
+    fn paint_box_writes(&mut self, writes: &[ShapeWrite]) {
+        let (framed, inside): (Vec<ShapeWrite>, Vec<ShapeWrite>) =
+            writes.iter().partition(|&&(_, _, glyph)| glyph.is_some());
+        // The free colors join the palette when a cell takes them; every frame cell has a glyph.
+        let frame_points: Vec<(i32, i32)> = framed.iter().map(|&(cell, _, _)| cell).collect();
+        let frame_glyph = framed.first().and_then(|&(_, _, glyph)| glyph);
+        self.resolve_brush(&frame_points, frame_glyph);
+        let inside: Vec<((i32, i32), Reflection)> = inside
+            .iter()
+            .map(|&(cell, reflection, _)| (cell, reflection))
+            .collect();
+        let rule = self.brush_rule(&inside);
+        let (mask, brush) = (self.mask, self.brush);
+        let op = {
+            let Some(grid) = self.doc.cel(self.layer, self.frame) else {
+                return;
+            };
+            self.cell_edit(
+                self.frame,
+                writes.iter().filter_map(|&((x, y), reflection, glyph)| {
+                    let target = grid.get(x, y)?;
+                    let cell = match glyph {
+                        Some(glyph) => painted(
+                            mask,
+                            Brush {
+                                glyph: Some(glyph),
+                                ..brush
+                            },
+                        )(target),
+                        None => rule(reflection, target),
+                    };
+                    Some((x, y, cell))
+                }),
+            )
+        };
+        if let Some(op) = op {
             self.commit(op);
         }
     }
