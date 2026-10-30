@@ -77,4 +77,33 @@
 
 ## État
 
-(à remplir à la fin du lot)
+2026-10-30 : lot fait sur la branche `r3e-grandes-lettres` (Tasks 1 à 4), relu par un relecteur
+indépendant, version 0.1.10.
+
+- **FIGlet** : `asciitect_io::figlet` (`FigFont::parse`, `bundled`, `render`, `FigError` par clés) ;
+  dix-huit polices (quinze de figlet 2.2.5, `cmatsuoka/figlet`, BSD-3 ; trois TOIlet de
+  `cacalabs/toilet`, WTFPL, non compressées), 307 735 octets, identiques à la source, URL, SHA-256
+  et licence dans `crates/asciitect_io/assets/CREDITS.md`, notices dans `assets/library/NOTICES.txt`
+  et `packaging/THIRD-PARTY-NOTICES.txt`. La disposition suit `figlet.c` 2.2.5 ligne à ligne
+  (vérifié par le relecteur).
+- **Rendus de référence** : `figlet` et `toilet` absents de la machine ; standard, slant et mini
+  (fusion universelle) recalculés à la main d'après `figlet.c` (`tests/figlet/hand/`), les quinze
+  autres en non-régression du premier rendu (`tests/figlet/first/`, `ASCIITECT_BLESS=1`). Un
+  contrôle par `pyfiglet` a été refusé (exécution de code venu de l'extérieur) : à faire si Mickaël
+  l'autorise.
+- **Police agrandie** : `asciitect_core::big_pixels`, groupement sur le côté long de la case
+  (rapport arrondi), pas carré compris.
+- **Session et interface** : `TextShape { Cells, Big, Pixels }`, touche `J` ; panneau `big_text.rs`
+  à droite, aperçu en direct par le collage de texte, Place puis pose, Échap et Cancel sans trace ;
+  préférences `text-shape`, `big-font`, `pixel-ink`.
+- **Relecture** : un défaut, corrigé (`f1957c1`) : une couleur libre s'affichait dans l'ancienne
+  couleur pendant l'aperçu ; la palette d'aperçu (`selection_preview_palette`) la montre sans la
+  faire entrer dans la palette.
+- **Banc Edge** : « big letters write "Hi" in the FIGlet font Standard » vert.
+- `verify.ps1` PASS (2 961 tests, banc Edge compris) ; wasm 9 007 737 octets, marge 3 575 175 sous
+  12 Mio.
+
+### À regarder à l'œil
+
+Le panneau des grandes lettres à 880x560 ; quelques polices FIGlet (script, bubble, future) ; Big
+pixels sur une police 8×16 ; une couleur libre pendant l'aperçu.
