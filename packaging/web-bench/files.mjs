@@ -151,7 +151,10 @@ const FILTER_APPLY = 'Apply button of the panel of a filter';
 // frame and Last frame; at the foot of the column, the Effects tab of the section, its Add effect
 // button and the entry Hue / Saturation of the list it opens; on the row of that effect, the triangle
 // that shows or hides its settings and its menu, with the entry Apply of that menu; and, settings
-// shown, the diamond of Hue and both ends of its slider (a click on an end gives that end's value).
+// shown, the diamond of Hue and the middle of its slider. The ends of the slider are not clicked: its
+// width is what the row leaves (it narrows when the stack's scroll bar takes its lane), so a click on
+// an end misses it at the first change. The slider is pressed in its middle and dragged far past an
+// end instead, which gives that end's value however wide the slider is.
 const COLOR_12 = 'swatch Color 12 of the palette of a new drawing (ea4f36, a red the hue turns)';
 const ANIMATION_TAB = 'Animation tab of the right column';
 const DUPLICATE_FRAME = 'Duplicate frame button of the timeline';
@@ -164,8 +167,7 @@ const HUE_SETTINGS = 'triangle of the row of Hue / Saturation that shows its set
 const HUE_MENU = 'menu button of the row of Hue / Saturation';
 const HUE_MENU_APPLY = 'Apply entry of the menu of the row of Hue / Saturation';
 const HUE_DIAMOND = 'diamond of the setting Hue';
-const HUE_LEAST = 'left end of the slider of Hue (-180)';
-const HUE_MOST = 'right end of the slider of Hue (180)';
+const HUE_SLIDER = 'middle of the slider of Hue (dragged past an end for -180 or 180)';
 const CLICKS = {
   [FONTS_BUTTON]: { x: 1045, y: 129 },
   [FONT_ROW]: { x: 1100, y: 136 },
@@ -198,8 +200,9 @@ const CLICKS = {
   [HUE_MENU]: { x: 1253, y: 473 },
   [HUE_MENU_APPLY]: { x: 1220, y: 583 },
   [HUE_DIAMOND]: { x: 1104, y: 493 },
-  [HUE_LEAST]: { x: 1126, y: 493 },
-  [HUE_MOST]: { x: 1182, y: 493 },
+  // The slider ran from 1125 to 1176 when measured: its middle stays inside it through a change of
+  // some twenty points of its width.
+  [HUE_SLIDER]: { x: 1150, y: 493 },
 };
 
 /**
@@ -1572,6 +1575,21 @@ export async function fileScenarios(kit) {
       await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
       await sleep(400);
     };
+    // Presses at `from` and lets go at `toX` on the same line, through frames of the page between.
+    const drag = async ({ x, y }, toX) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+      await sleep(200);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await sleep(100);
+      for (let i = 1; i <= 6; i++) {
+        await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + ((toX - x) * i) / 6, y, button: 'left', buttons: 1 });
+        await sleep(50);
+      }
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: toX, y, button: 'left', clickCount: 1 });
+      await sleep(400);
+    };
+    // Far past either end of the slider, still inside the page.
+    const [LEAST, MOST] = [VIEWPORT.width - 300, VIEWPORT.width - 1];
     const where = (...names) => `clicked at ${names.map((n) => JSON.stringify(CLICKS[n])).join(' then ')}: has the layout moved? read CLICKS again`;
     await at(CLICKS[COLOR_12]); // the white of a new drawing has no hue to turn
     await park(b); // no hovered cell: the paste goes to the top-left corner of the drawing
@@ -1596,9 +1614,9 @@ export async function fileScenarios(kit) {
     check('Effects, Add effect, Hue / Saturation and its settings change the picture', apart(laid, before), where(EFFECTS_TAB, ADD_EFFECT, HUE_ENTRY, HUE_SETTINGS));
     await at(CLICKS[LAST_FRAME]);
     await at(CLICKS[HUE_DIAMOND]);
-    await at(CLICKS[HUE_MOST]);
+    await drag(CLICKS[HUE_SLIDER], MOST);
     await at(CLICKS[FIRST_FRAME]);
-    await at(CLICKS[HUE_LEAST]);
+    await drag(CLICKS[HUE_SLIDER], LEAST);
     await at(CLICKS[HUE_SETTINGS]); // hides the settings again, so that the menu of the row opens
     await park(b);
     await ctrl(b, 's');
@@ -1610,7 +1628,7 @@ export async function fileScenarios(kit) {
     const liveText = readFileSync(live, 'utf8').replace(/\r/g, '');
     check('the file keeps Hue / Saturation and its two keys, -180 on the first frame and 180 on the last',
       /^effect hue on$/m.test(liveText) && /^param 0 key 0 -180 /m.test(liveText) && /^param 0 key 2 180 /m.test(liveText),
-      `${liveText.split('\n').filter((l) => /^(effect|param)/.test(l)).join(' | ')}; ${where(LAST_FRAME, HUE_DIAMOND, HUE_MOST, FIRST_FRAME, HUE_LEAST)}`);
+      `${liveText.split('\n').filter((l) => /^(effect|param)/.test(l)).join(' | ')}; ${where(LAST_FRAME, HUE_DIAMOND, HUE_SLIDER, FIRST_FRAME, HUE_SLIDER)}`);
     const rendered = (file, frame) => {
       const out = page.path(`${frame}-${Math.random().toString(16).slice(2)}.png`);
       ran(`asciitect-cli render --frame ${frame} ran`, run('render', file, out, '--frame', String(frame)));
