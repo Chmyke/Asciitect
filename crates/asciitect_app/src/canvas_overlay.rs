@@ -152,6 +152,7 @@ pub fn gesture(
             .map(|(cell, reflection)| (cell, reflection, None))
             .collect();
     }
+    let layers = shown_layers(session);
     for ((x, y), reflection, glyph) in points {
         let (sx, sy) = on_screen(session, (x, y));
         if sx < 0 || sy < 0 || sx >= doc.cols() as i32 || sy >= doc.rows() as i32 {
@@ -161,7 +162,7 @@ pub fn gesture(
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
-        let (ink, bg) = brush_composite(session, tool, x, y, reflection, glyph);
+        let (ink, bg) = brush_composite(session, &layers, tool, x, y, reflection, glyph);
         if let Some(rgb) = bg {
             painter.rect_filled(rect, 0.0, color(rgb));
         } else {
@@ -286,6 +287,7 @@ fn look_of(session: &Session, cell: Cell) -> Look {
 /// `on_screen`, where the other layers are read as posed.
 fn brush_composite(
     session: &Session,
+    layers: &[Placed],
     tool: Tool,
     x: i32,
     y: i32,
@@ -296,46 +298,51 @@ fn brush_composite(
     let current = session
         .painted_preview_with(tool, x, y, reflection, glyph)
         .map(|look| (look.ink, look.bg));
-    composite(session, x, y, current)
+    composite(session, layers, x, y, current)
 }
 
-/// Same top-to-bottom composition as Document::flatten_cell, with cell (`x`, `y`) of the
-/// current layer's drawing shown as `current` when there is one, and as it is otherwise. The
-/// cell shows at `on_screen`, where the other layers are read as posed. Every layer, the current
-/// one and its `current` look included, is seen through its live effects.
-fn composite(session: &Session, x: i32, y: i32, current: Option<Look>) -> Look {
+/// The layers the composites read at the current frame, top first, each placed with the poses
+/// and the live effects the screen shows it through: worked out once per paint, since a chain of
+/// effects costs a lookup per effect, not once per cell.
+fn shown_layers(session: &Session) -> Vec<Placed> {
+    let doc = session.doc();
+    let (frame, solo) = (session.frame(), session.solo());
+    (0..doc.layers().len())
+        .rev()
+        .filter(|&layer| {
+            // The layer in solo is the only one shown, whatever its eye says.
+            let shown = solo.map_or(doc.shown(layer), |solo| doc.subtree(solo).contains(&layer));
+            shown && doc.layers()[layer].group.is_none()
+        })
+        .map(|layer| doc.placed_layer_only(layer, frame, solo))
+        .collect()
+}
+
+/// Same top-to-bottom composition as Document::flatten_cell, over `layers` (`shown_layers`),
+/// with cell (`x`, `y`) of the current layer's drawing shown as `current` when there is one, and
+/// as it is otherwise. The cell shows at `on_screen`, where the other layers are read as posed.
+/// Every layer, the current one and its `current` look included, is seen through its live
+/// effects.
+fn composite(session: &Session, layers: &[Placed], x: i32, y: i32, current: Option<Look>) -> Look {
     let doc = session.doc();
     let (frame, screen) = (session.frame(), on_screen(session, (x, y)));
-    let effects = |layer| doc.effects_only(layer, frame, session.solo());
     let mut ink = None;
-    for (layer, info) in doc.layers().iter().enumerate().rev() {
-        // The layer in solo is the only one shown, whatever its eye says.
-        if session.solo().map_or(!doc.shown(layer), |solo| {
-            !doc.subtree(solo).contains(&layer)
-        }) || info.group.is_some()
-        {
-            continue;
-        }
+    for placed in layers {
+        let layer = placed.layer;
+        let chain = placed.effects.as_deref();
         let stored = || {
             let cell = if layer == session.layer() {
-                let chain = effects(layer);
                 doc.cel(layer, frame)
                     .and_then(|grid| grid.get(x, y))
                     .map(|cell| chain.map_or(cell, |chain| chain.apply(cell)))
             } else {
-                let placed = Placed {
-                    effects: effects(layer),
-                    ..doc.placed_layer(layer, frame)
-                };
-                doc.placed_cell(&placed, frame, screen.0, screen.1)
+                doc.placed_cell(placed, frame, screen.0, screen.1)
             }
             .unwrap_or_default();
             look_of(session, cell)
         };
         let (above, bg) = match current {
-            Some(look) if layer == session.layer() => {
-                seen(session, effects(layer).as_deref(), look)
-            }
+            Some(look) if layer == session.layer() => seen(session, chain, look),
             _ => stored(),
         };
         ink = ink.or(above);
@@ -389,6 +396,7 @@ pub fn filter(
     };
     let doc = session.doc();
     let geometry = CellGeometry::of(&doc.font, editor.shown_shape());
+    let layers = shown_layers(session);
     for ((x, y), cell) in session.filter_preview(visible) {
         let (sx, sy) = on_screen(session, (x, y));
         if sx < 0 || sy < 0 || sx >= doc.cols() as i32 || sy >= doc.rows() as i32 {
@@ -398,7 +406,7 @@ pub fn filter(
         if !rect.intersects(painter.clip_rect()) {
             continue;
         }
-        let (ink, bg) = composite(session, x, y, Some(look_of(session, cell)));
+        let (ink, bg) = composite(session, &layers, x, y, Some(look_of(session, cell)));
         if let Some(rgb) = bg {
             painter.rect_filled(rect, 0.0, color(rgb));
         } else {
@@ -717,9 +725,25 @@ mod tests {
         session.set_layer(1);
         session.brush.glyph = None;
         session.brush.bg = None;
-        let (ink, _) = brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None);
+        let (ink, _) = brush_composite(
+            &session,
+            &shown_layers(&session),
+            Tool::Pencil,
+            0,
+            0,
+            Reflection::Itself,
+            None,
+        );
         assert!(ink.is_some(), "the bottom layer shows under the moved cell");
-        let (ink, _) = brush_composite(&session, Tool::Pencil, 2, 0, Reflection::Itself, None);
+        let (ink, _) = brush_composite(
+            &session,
+            &shown_layers(&session),
+            Tool::Pencil,
+            2,
+            0,
+            Reflection::Itself,
+            None,
+        );
         assert!(ink.is_none());
     }
 
@@ -774,13 +798,29 @@ mod tests {
             .find(|(cell, _, _)| *cell == (2, 1))
             .expect("the crossing is in the preview");
         assert_eq!(glyph, Some(cross));
-        let (ink, _) = brush_composite(&session, Tool::Rect, 2, 1, reflection, glyph);
+        let (ink, _) = brush_composite(
+            &session,
+            &shown_layers(&session),
+            Tool::Rect,
+            2,
+            1,
+            reflection,
+            glyph,
+        );
         assert_eq!(
             ink.map(|(id, _)| id),
             Some(cross),
             "shown as the release writes it"
         );
-        let (ink, _) = brush_composite(&session, Tool::Rect, 2, 1, reflection, None);
+        let (ink, _) = brush_composite(
+            &session,
+            &shown_layers(&session),
+            Tool::Rect,
+            2,
+            1,
+            reflection,
+            None,
+        );
         assert_ne!(
             ink.map(|(id, _)| id),
             Some(cross),
@@ -817,7 +857,15 @@ mod tests {
         session.brush.glyph = None;
         session.clear_background();
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (
                 Some((glyph, session.doc().palette.get(ColorId(1)).unwrap())),
                 session.doc().palette.get(ColorId(2))
@@ -826,7 +874,15 @@ mod tests {
         let free = Rgb::new(1, 9, 7);
         session.set_free_color(Well::Background, free);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (None, Some(free))
         );
     }
@@ -850,11 +906,48 @@ mod tests {
     }
 
     #[test]
+    fn a_composite_reads_effects_placed_once_per_paint() {
+        use asciitect_core::effects::{Effect, ParamValue, chain_builds};
+        let mut session = over_a_colored_cell();
+        // A Replace color 2 -> 5 on each layer: the lower one shows 5 under the brush.
+        for layer in [0, 1] {
+            session.set_layer(layer);
+            session.add_effect(Effect::ReplaceColor).unwrap();
+            session
+                .set_effect_param(0, 0, ParamValue::Color(ColorId(2)))
+                .unwrap();
+            session
+                .set_effect_param(0, 1, ParamValue::Color(ColorId(5)))
+                .unwrap();
+        }
+        let before = chain_builds();
+        let layers = shown_layers(&session);
+        let looks: Vec<Look> = (0..100)
+            .map(|_| composite(&session, &layers, 0, 0, None))
+            .collect();
+        assert_eq!(
+            chain_builds() - before,
+            2,
+            "one chain per layer, not per cell"
+        );
+        assert_eq!(looks[0].1, session.doc().palette.get(ColorId(5)));
+    }
+
+    #[test]
     fn a_hidden_layer_does_not_show_under_the_brush() {
         let mut session = over_a_colored_cell();
         let below = session.doc().palette.get(ColorId(2));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None).1,
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            )
+            .1,
             below,
             "visible, it shows"
         );
@@ -864,7 +957,16 @@ mod tests {
         session.update_layer(lower);
         session.set_layer(1);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None).1,
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            )
+            .1,
             None
         );
     }
@@ -874,7 +976,15 @@ mod tests {
         let mut session = over_a_colored_cell();
         session.set_free_color(Well::Background, Rgb::new(1, 9, 7));
         assert_eq!(
-            brush_composite(&session, Tool::Eraser, 0, 0, Reflection::Itself, None),
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Eraser,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }
@@ -893,6 +1003,7 @@ mod tests {
         assert_eq!(
             brush_composite(
                 &session,
+                &shown_layers(&session),
                 preview_tool(&session),
                 2,
                 0,
@@ -935,7 +1046,15 @@ mod tests {
         let brush = session.brush_rgb(Well::Glyph).unwrap();
         assert_ne!(Some(brush), session.doc().palette.get(ColorId(1)));
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (Some((a, brush)), session.doc().palette.get(ColorId(2)))
         );
     }
@@ -947,7 +1066,15 @@ mod tests {
         session.brush.fg = ColorId(u32::MAX);
         assert_eq!(session.brush_rgb(Well::Glyph), None);
         assert_eq!(
-            brush_composite(&session, Tool::Pencil, 0, 0, Reflection::Itself, None),
+            brush_composite(
+                &session,
+                &shown_layers(&session),
+                Tool::Pencil,
+                0,
+                0,
+                Reflection::Itself,
+                None
+            ),
             (None, session.doc().palette.get(ColorId(2)))
         );
     }

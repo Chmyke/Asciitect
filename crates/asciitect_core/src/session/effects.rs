@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_paste_floating_in_solo_shows_through_the_layer_effects() {
+    fn a_paste_floating_shows_through_the_layer_effects_placed_once() {
         let mut s = session(1);
         s.doc
             .font
@@ -653,9 +653,27 @@ mod tests {
                 .map(|i| i.glyph)
         };
         assert_eq!(glyph(&s), Some(GlyphId(36)), "all layers shown");
-        s.toggle_solo(0);
-        assert_eq!(s.solo(), Some(0));
-        assert!(s.has_floating_selection());
+        // The canvas reads every cell of the piece: the layers are placed once for all.
+        for solo in [false, true] {
+            if solo {
+                s.toggle_solo(0);
+                assert_eq!(s.solo(), Some(0));
+                assert!(s.has_floating_selection());
+            }
+            let before = crate::effects::chain_builds();
+            let preview = s.selection_preview().unwrap();
+            let shown: Vec<_> = (0..4)
+                .flat_map(|y| (0..6).map(move |x| (x, y)))
+                .filter_map(|(x, y)| preview.at(x, y))
+                .collect();
+            assert_eq!(crate::effects::chain_builds() - before, 1, "{solo}");
+            assert_eq!(shown.len(), 1, "{solo}");
+            assert_eq!(
+                shown[0].ink.map(|ink| ink.glyph),
+                Some(GlyphId(36)),
+                "{solo}"
+            );
+        }
         assert_eq!(glyph(&s), Some(GlyphId(36)), "the layer in solo");
     }
 }

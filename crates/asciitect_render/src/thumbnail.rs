@@ -54,8 +54,10 @@ pub fn render_thumbnail(
             rgba,
         })
     };
-    if !doc.fades(frame) {
-        return sample(&|x, y| doc.flatten_cell(frame, x, y));
+    // Every layer placed once, live effects included, for all the pixels.
+    let composition = doc.evaluate(frame).ok_or(RenderError::NoSuchFrame)?;
+    if !composition.fades() {
+        return sample(&|x, y| doc.composed_cell(&composition, x, y));
     }
     // A faded layer: its stratum is sampled apart and faded over the ones below it, as the
     // full renderer does. The strata hold cells, not pixels.
@@ -263,6 +265,25 @@ mod tests {
         );
         let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
         assert_eq!((preview.width, preview.height), (201, 200));
+    }
+
+    #[test]
+    fn a_preview_builds_the_live_effects_once_per_layer_not_per_pixel() {
+        use asciitect_core::LiveEffect;
+        use asciitect_core::effects::{Effect, chain_builds};
+        let mut doc = drawing();
+        for layer in 0..2 {
+            doc.layer_mut(layer)
+                .unwrap()
+                .motion
+                .effects
+                .push(LiveEffect::new(Effect::ReplaceColor));
+        }
+        let before = chain_builds();
+        let preview = render_thumbnail(&doc, 0, (320, 200)).unwrap();
+        let built = chain_builds() - before;
+        assert_eq!(built, 2, "one chain per layer, for 6 by 4 pixels");
+        assert_eq!(Ok(preview), crate::render_frame(&doc, 0, 1));
     }
 
     #[test]

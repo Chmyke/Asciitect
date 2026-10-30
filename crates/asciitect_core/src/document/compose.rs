@@ -235,6 +235,13 @@ pub struct Composition {
     pub layers: Vec<Placed>,
 }
 
+impl Composition {
+    /// Whether a layer shown fades: then the frame is more than its flattened cells.
+    pub fn fades(&self) -> bool {
+        self.layers.iter().any(|placed| placed.opacity < 100)
+    }
+}
+
 impl Document {
     /// The pose of layer `layer` at frame `frame`: its motion there, position and anchor rounded
     /// to the nearest cell. The identity for a layer that does not exist or does not move.
@@ -309,13 +316,19 @@ impl Document {
     /// Layer `layer` at frame `frame` with its poses and effects, at full opacity and fading
     /// with nothing: how one layer is read alone (the onion skin, the canvas's own layer).
     pub fn placed_layer(&self, layer: usize, frame: usize) -> Placed {
+        self.placed_layer_only(layer, frame, None)
+    }
+
+    /// `placed_layer`, its effects as the screen shows them while `only` is in solo
+    /// (`effects_only`).
+    pub fn placed_layer_only(&self, layer: usize, frame: usize, only: Option<usize>) -> Placed {
         Placed {
             layer,
             posing: self.posing(layer, frame),
             opacity: 100,
             fading: None,
             fades_inside: false,
-            effects: self.effects_at(layer, frame),
+            effects: self.effects_only(layer, frame, only),
         }
     }
 

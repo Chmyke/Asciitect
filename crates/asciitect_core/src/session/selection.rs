@@ -1,10 +1,12 @@
 //! Selection, clipboard and temporary placement.
 
 use super::*;
+use crate::effects::Chain;
 use crate::history::Selections;
 use crate::shape::{flood_region, lasso_region, matching_region};
 use crate::turn::turned_glyph;
-use crate::{Font, FontError, TextArt, Turn, read_text_art};
+use crate::{Composition, Font, FontError, TextArt, Turn, read_text_art};
+use std::sync::Arc;
 
 pub(super) struct Floating {
     clip: Clip,
@@ -204,56 +206,28 @@ impl Session {
         self.floating.as_ref()?.source.clone()
     }
 
-    /// Composites one affected canvas cell without allocating or traversing the clip.
-    /// `None` means out of bounds or no change to this cell of the active layer.
-    /// A nonempty destination wins over source clearing; empty clip cells are transparent.
-    /// (`x`, `y`) is a cell of the screen: on a moved layer, the floating cells show moved too.
-    pub fn selection_preview_at(&self, x: i32, y: i32) -> Option<Cell> {
+    /// The floating selection as the canvas shows it, its layers and their live effects placed
+    /// once for all the cells read with `SelectionPreview::at`; `None` without one.
+    pub fn selection_preview(&self) -> Option<SelectionPreview<'_>> {
         let floating = self.floating.as_ref()?;
-        let on_canvas = (0..self.doc.cols() as i64).contains(&i64::from(x))
-            && (0..self.doc.rows() as i64).contains(&i64::from(y));
-        if !on_canvas {
-            return None;
-        }
-        // The cell of the drawing shown there, which the floating cells are placed in.
-        let screen = (x, y);
-        let (ox, oy) = self.shown_offset();
-        let (x, y) = (x.checked_sub(ox)?, y.checked_sub(oy)?);
-        let before = self.doc.cel(self.layer, self.frame)?.get(x, y)?;
-        let (dx, dy) = (x - floating.at.0, y - floating.at.1);
-        // Only the cells of the shape are written; the rest of its box shows the drawing.
-        let target = if floating.clip.holds(dx, dy) {
-            let index = dy as usize * floating.clip.w as usize + dx as usize;
-            Some(self.shown_big_ink(floating.clip.cells[index])).filter(|cell| !cell.is_empty())
-        } else {
-            None
+        let through = match self.solo() {
+            Some(solo) if solo == self.layer => {
+                Through::Solo(self.doc.effects_only(self.layer, self.frame, Some(solo)))
+            }
+            Some(_) => Through::Hidden,
+            None => Through::Layers(self.doc.evaluate(self.frame)?),
         };
-        let replacement = target.or_else(|| {
-            floating
-                .source
-                .as_ref()
-                .filter(|source| source.contains((x, y)))
-                .map(|_| Cell::EMPTY)
-        })?;
-        if replacement == before {
-            return None;
-        }
-        match self.solo() {
-            // Only the layer in solo is shown, through its effects: the others add nothing under
-            // the cell.
-            Some(solo) if solo == self.layer => Some(
-                self.doc
-                    .effects_only(self.layer, self.frame, Some(solo))
-                    .map_or(replacement, |chain| chain.apply(replacement)),
-            ),
-            Some(_) => None,
-            None => self.doc.compose_cell(
-                self.frame,
-                screen.0,
-                screen.1,
-                Some((self.layer, replacement)),
-            ),
-        }
+        Some(SelectionPreview {
+            session: self,
+            floating,
+            through,
+        })
+    }
+
+    /// `SelectionPreview::at` for one cell. It places every layer: for many cells, take the
+    /// `selection_preview` once.
+    pub fn selection_preview_at(&self, x: i32, y: i32) -> Option<Cell> {
+        self.selection_preview()?.at(x, y)
     }
 
     /// Switches the active tool, cancelling an unfinished selection gesture when the tool changes,
@@ -843,6 +817,78 @@ impl Session {
         self.begin_selection_move((bounds.x, bounds.y));
         self.offset_floating(dx, dy);
         self.commit_floating();
+    }
+}
+
+/// A floating selection ready to be shown cell by cell: see `Session::selection_preview`.
+pub struct SelectionPreview<'a> {
+    session: &'a Session,
+    floating: &'a Floating,
+    through: Through,
+}
+
+/// How the cells of the current layer reach the screen.
+enum Through {
+    /// Stacked with the visible layers of the frame, placed once.
+    Layers(Composition),
+    /// Alone, as the layer in solo, through its live effects.
+    Solo(Option<Arc<Chain>>),
+    /// Not at all: another layer is in solo.
+    Hidden,
+}
+
+impl SelectionPreview<'_> {
+    /// Composites one affected canvas cell without allocating or traversing the clip.
+    /// `None` means out of bounds or no change to this cell of the active layer.
+    /// A nonempty destination wins over source clearing; empty clip cells are transparent.
+    /// (`x`, `y`) is a cell of the screen: on a moved layer, the floating cells show moved too.
+    pub fn at(&self, x: i32, y: i32) -> Option<Cell> {
+        let (session, floating) = (self.session, self.floating);
+        let doc = &session.doc;
+        let on_canvas = (0..doc.cols() as i64).contains(&i64::from(x))
+            && (0..doc.rows() as i64).contains(&i64::from(y));
+        if !on_canvas {
+            return None;
+        }
+        // The cell of the drawing shown there, which the floating cells are placed in.
+        let screen = (x, y);
+        let (ox, oy) = session.shown_offset();
+        let (x, y) = (x.checked_sub(ox)?, y.checked_sub(oy)?);
+        let before = doc.cel(session.layer, session.frame)?.get(x, y)?;
+        let (dx, dy) = (x - floating.at.0, y - floating.at.1);
+        // Only the cells of the shape are written; the rest of its box shows the drawing.
+        let target = if floating.clip.holds(dx, dy) {
+            let index = dy as usize * floating.clip.w as usize + dx as usize;
+            Some(session.shown_big_ink(floating.clip.cells[index])).filter(|cell| !cell.is_empty())
+        } else {
+            None
+        };
+        let replacement = target.or_else(|| {
+            floating
+                .source
+                .as_ref()
+                .filter(|source| source.contains((x, y)))
+                .map(|_| Cell::EMPTY)
+        })?;
+        if replacement == before {
+            return None;
+        }
+        match &self.through {
+            // Only the layer in solo is shown, through its effects: the others add nothing under
+            // the cell.
+            Through::Solo(chain) => Some(
+                chain
+                    .as_deref()
+                    .map_or(replacement, |chain| chain.apply(replacement)),
+            ),
+            Through::Hidden => None,
+            Through::Layers(composition) => doc.compose_cell(
+                composition,
+                screen.0,
+                screen.1,
+                Some((session.layer, replacement)),
+            ),
+        }
     }
 }
 

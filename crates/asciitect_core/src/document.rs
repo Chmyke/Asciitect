@@ -669,21 +669,30 @@ impl Document {
         self.flatten_rect(frame, canvas)
     }
 
-    /// Merges one cell without allocating a grid, using the same layer order as `flatten`.
+    /// Merges one cell without allocating a grid, using the same layer order as `flatten`. It
+    /// places every layer, live effects included: for many cells, `evaluate` the frame once and
+    /// read each with `composed_cell`.
     pub fn flatten_cell(&self, frame: usize, x: i32, y: i32) -> Option<Cell> {
-        self.compose_cell(frame, x, y, None)
+        self.composed_cell(&self.evaluate(frame)?, x, y)
     }
 
-    /// `flatten_cell`, with `replace` standing for what the layer it names shows at that cell,
+    /// `flatten_cell` of the frame `composition` evaluates, which the caller places once for
+    /// all the cells it reads.
+    pub fn composed_cell(&self, composition: &Composition, x: i32, y: i32) -> Option<Cell> {
+        self.compose_cell(composition, x, y, None)
+    }
+
+    /// `composed_cell`, with `replace` standing for what the layer it names shows at that cell,
     /// once posed: how a preview shows cells that are not written yet. The cell goes through the
     /// layer's live effects, as the drawing's cells do.
     pub(crate) fn compose_cell(
         &self,
-        frame: usize,
+        composition: &Composition,
         x: i32,
         y: i32,
         replace: Option<(usize, Cell)>,
     ) -> Option<Cell> {
+        let frame = composition.frame;
         if frame >= self.frames.len()
             || x < 0
             || y < 0
@@ -693,7 +702,7 @@ impl Document {
             return None;
         }
         let geo = self.geometry();
-        stack(self.placed(frame).map(|placed| {
+        stack(composition.layers.iter().map(|placed| {
             match replace {
                 Some((replaced, cell)) if replaced == placed.layer => Some(
                     placed

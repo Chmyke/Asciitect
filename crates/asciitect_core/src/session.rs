@@ -20,7 +20,7 @@ mod text;
 pub use colors::Well;
 pub use effects::TrackId;
 pub use gradient::GradientSettings;
-pub use selection::PasteNotice;
+pub use selection::{PasteNotice, SelectionPreview};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;

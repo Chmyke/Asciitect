@@ -223,9 +223,14 @@ fn render_piece(session: &Session, cells: CellRect, display: Display) -> (Image,
     let doc = session.doc();
     let mut grid = Grid::new(cells.w, cells.h);
     let mut backing: Vec<CellRect> = Vec::new();
+    // The layers placed once for the piece, not once per cell.
+    let preview = session.selection_preview();
     for y in cells.y..cells.y + cells.h {
         for x in cells.x..cells.x + cells.w {
-            let Some(cell) = session.selection_preview_at(x as i32, y as i32) else {
+            let Some(cell) = preview
+                .as_ref()
+                .and_then(|preview| preview.at(x as i32, y as i32))
+            else {
                 continue;
             };
             grid.set((x - cells.x) as i32, (y - cells.y) as i32, cell);
