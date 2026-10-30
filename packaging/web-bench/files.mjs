@@ -1286,6 +1286,49 @@ export async function fileScenarios(kit) {
     check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
   });
 
+  // The box (K) joins its lines by itself: a second box drawn across the first makes a cross where
+  // their edges meet. The bench reads the cells through the saved file and asciitect-cli export-text.
+  await fileScenario('a box drawn across another joins their lines into crosses', {}, async (page) => {
+    const { b } = page;
+    /** A drag of the tool from (x0, y0) to (x1, y1), then the pointer rests away from the canvas. */
+    const drag = async (x0, y0, x1, y1) => {
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0, button: 'none' });
+      await sleep(300);
+      await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 10; i++) {
+        await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(x0 + ((x1 - x0) * i) / 10), y: Math.round(y0 + ((y1 - y0) * i) / 10), button: 'left', buttons: 1 });
+      }
+      await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 });
+      await park(b);
+    };
+    await letter(b, 'k');
+    await sleep(300);
+    // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: these boxes are a few cells apart
+    // everywhere. The right edge of the first crosses the top of the second, and the left edge of the
+    // second crosses the bottom of the first: two crosses, and each box keeps its four corners.
+    await drag(340, 285, 440, 365);
+    await drag(390, 320, 490, 400);
+    check('the two boxes put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    await ctrl(b, 's');
+    await typeText(b, 'boxes');
+    await enter(b);
+    const file = await page.download('boxes.asciitect');
+    check('Ctrl+S downloads boxes.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('boxes.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      const text = readFileSync(out, 'utf8');
+      const count = (ch) => text.split(ch).length - 1;
+      const drawn = text.split('\n').filter((l) => l.trim()).join('\n');
+      check('the two crossings are crosses', count('┼') === 2, `${count('┼')} crosses:\n${drawn}`);
+      const corners = ['┌', '┐', '└', '┘'].map(count);
+      check('each box keeps its four corners', corners.every((n) => n === 2), `${corners.join(' ')}`);
+      const tees = ['├', '┤', '┬', '┴'].map(count);
+      check('no tee where nothing ends on a line', tees.every((n) => n === 0), `${tees.join(' ')}`);
+    }
+    silent(b);
+  });
+
   // What backup.mjs takes from here: the same observed page, the same tables of buttons, the same pictures.
   return { WINDOWS, prepare, focusIn, still, seen, apart, within, park, ctrl, enter, silent };
 }

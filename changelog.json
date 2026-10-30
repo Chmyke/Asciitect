@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.8",
+    "date": "2026-10-30",
+    "items": [
+      {
+        "tag": "new",
+        "en": "The Rectangle tool grows a Box variant (K) that joins its lines into tees and crosses all by itself, and only offers the styles your font can actually draw.",
+        "fr": "L'outil Rectangle gagne une variante Box (K) qui raccorde ses traits en T et en croix toute seule, et ne propose que les styles que votre police sait vraiment dessiner."
+      },
+      {
+        "tag": "new",
+        "en": "Lines, rectangles and ellipses now come in more than one thickness, for when a hairline just will not do.",
+        "fr": "Lignes, rectangles et ellipses ont maintenant une épaisseur au choix, pour les jours où un trait fin ne suffit pas."
+      }
+    ]
+  },
+  {
     "version": "0.1.7",
     "date": "2026-10-30",
     "items": [

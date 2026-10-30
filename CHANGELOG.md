@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 · 2026-10-30
+
+- **New** · The Rectangle tool grows a Box variant (K) that joins its lines into tees and crosses all by itself, and only offers the styles your font can actually draw.
+- **New** · Lines, rectangles and ellipses now come in more than one thickness, for when a hairline just will not do.
+
 ## 0.1.7 · 2026-10-30
 
 - **New** · Every layer gets an Opacity you can animate, so a ghost can fade in, a light can flicker and a title can melt away, mixed for real with what lies below.
