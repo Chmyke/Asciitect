@@ -49,8 +49,9 @@ caractères. En plus, la ligne, le rectangle et l'ellipse gagnent une épaisseur
   boîte dans son dernier style. Comme Select, la variante vaut pour le bouton, donc pour les deux
   boutons de la souris quand Rectangle est aussi l'outil du clic droit.
 - Un style dont la police n'a pas tous les caractères est grisé dans le menu ; son info-bulle dit
-  « This font has no ┏ ┓ ┗ ┛ ━ ┃ … » (la liste des absents). Si la police du document change et
-  perd le style en force, la boîte se replie sur Single, sinon sur ASCII, sinon sur le Rectangle
+  « This font has no ┏ ┓ ┗ ┛ ━ ┃ … » (la liste des absents). Si la police du document perd le style
+  en force (changer de police garde tous les glyphes de l'ancienne : cela n'arrive qu'au lancement,
+  à un nouveau dessin, ou quand l'historique retire un glyphe), la boîte se replie sur Single, sinon sur ASCII, sinon sur le Rectangle
   ordinaire, sans message ; le menu montre pourquoi.
 - Tirer une boîte trace son cadre en caractères du style. **L'aperçu montre déjà les raccords**
   (règle de l'aperçu en direct), tels que le relâchement les écrira.

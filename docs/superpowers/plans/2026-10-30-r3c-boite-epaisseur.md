@@ -147,4 +147,38 @@
 
 ## État
 
-(à remplir à la fin du lot)
+2026-10-30 : lot fait sur la branche `r3c-boite` (Tasks 1 à 5), relu par un relecteur indépendant
+(branche entière, aucun défaut sûr), version 0.1.8.
+
+- **Cœur** : `thick_rect_cells`, `thick_ellipse_cells` ; module `boxes` (`BoxStyle`, `RectShape`,
+  `style_chars`, `missing_chars`, bras et raccords sur la table de `turn.rs`) ; dans `Session`,
+  `thickness`, `shape_tool`, `rect_shape`, `box_style`, `box_offered`, `boxing`, `preview_cells`,
+  `painted_preview_with`. 744 tests du cœur.
+- **Interface** : menu des variantes généralisé (`Variant`), six lignes pour Rectangle, chaque
+  style dessiné avec la police du document, grisé avec la liste des absents ; touche `K`
+  (`Action::BoxTool`) ; le groupe Brush suit l'outil gauche puis le droit (pointe, épaisseur, grisé
+  pour la boîte) ; aperçu de la boîte raccordé ; préférences `rect-shape`, `box-style`,
+  `shape-thickness`.
+- **Banc Edge** : scénario « a box drawn across another joins their lines into crosses » vert ;
+  wasm 8 601 614 octets, marge 3 981 298 sous 12 Mio.
+- **Écart à la spec** : changer la police du document ne fait jamais perdre de caractère
+  (`adapted()` garde tous les glyphes de l'ancienne), donc le repli du style ne joue qu'au
+  lancement, à un nouveau dessin, ou quand l'historique retire un glyphe (annuler un ajout). Le
+  test `font_change_falls_back` couvre ce chemin.
+- **Décisions des constructeurs** : variante et style lus à l'appui, épaisseur au relâchement ;
+  en symétrie, une case reçoit l'union des bras de toutes les copies ; `│` existant croisé par un
+  bord haut donne `┼` (son bras du haut est gardé) ; intérieur plein seulement dès 3×3 ; `[`, `]`
+  et la molette ne font rien quand la boîte est le sujet du groupe ; les réglages passent à un
+  nouveau dessin (`adopt_tool_settings`) ; le menu de Brush se ferme quand le groupe passe d'une
+  pointe à une épaisseur.
+- **Relecture** : signalé et corrigé, la réservation d'avance d'un trait épais (`widened`) ;
+  laissé tel quel, une boîte simple posée sur un arc `╭` le remplace par `┌` (le style du nouveau
+  trait l'emporte, conforme à la spec).
+- `verify.ps1` PASS (2 835 tests, banc Edge compris) au second passage ; le premier a échoué sur trois scénarios web de la copie de secours (« WebGL isn't supported », machine chargée), verts relancés seuls.
+
+### À regarder à l'œil
+
+Le menu de Rectangle (six lignes, petits cadres dans la police du dessin) à 880x560 et en grand ;
+un style grisé avec une police VGA et son info-bulle ; un tableau fait de boîtes qui se touchent ;
+l'épaisseur 20 sur une longue ligne (fluidité) ; le groupe Brush qui passe de la pointe à
+l'épaisseur sans que rien ne bouge.
