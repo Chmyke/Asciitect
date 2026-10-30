@@ -461,7 +461,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             })
         }
         // WHY: no cell refers to a color past the end of the palette, so neither edit changes
-        // a pixel of the grid.
+        // a cell of the grid; only a live effect, which picks among the entries, shows it.
         Op::AppendColors { colors } => {
             let len = doc.palette.len();
             for &rgb in &colors {
@@ -470,7 +470,7 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             Ok(Applied {
                 changed: !colors.is_empty(),
                 inverse: Op::TruncatePalette { len },
-                dirty: Dirty::None,
+                dirty: palette_dirty(doc, !colors.is_empty()),
             })
         }
         Op::TruncatePalette { len } => {
@@ -487,16 +487,42 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
             let colors = doc.palette.truncate(len);
             Ok(Applied {
                 changed: !colors.is_empty(),
+                dirty: palette_dirty(doc, !colors.is_empty()),
                 inverse: Op::AppendColors { colors },
-                dirty: Dirty::None,
             })
         }
     }
 }
 
+/// What a palette grown or cut redraws: everything when it `changed` and a live effect is on,
+/// since Hue and Levels take the nearest entry and Replace color needs its target in the palette.
+fn palette_dirty(doc: &Document, changed: bool) -> Dirty {
+    let live = doc
+        .layers()
+        .iter()
+        .any(|layer| layer.motion.effects.iter().any(|live| live.on));
+    if changed && live {
+        Dirty::All
+    } else {
+        Dirty::None
+    }
+}
+
 /// Every reference can affect rendering, including other frames and occluded layers.
 /// Scans every cell of every frame: price it once and carry it in `Op::SetGlyphPixels`.
+/// A glyph a live effect names (Replace glyph, source or target, constant or key) can show in
+/// cells that hold another: then everything.
 pub(crate) fn glyph_dirty(doc: &Document, id: GlyphId) -> Dirty {
+    let named = doc.layers().iter().any(|layer| {
+        layer
+            .motion
+            .effects
+            .iter()
+            .any(|live| live.on && live.glyphs().any(|glyph| glyph == id))
+    });
+    if named {
+        return Dirty::All;
+    }
     let mut dirty = Dirty::None;
     for grid in doc.cels() {
         for (index, cell) in grid.cells().iter().enumerate() {
@@ -663,6 +689,55 @@ mod tests {
             Some(&shown),
             "the scan is kept for the inverse"
         );
+    }
+
+    #[test]
+    fn a_glyph_a_live_replace_glyph_names_redraws_every_cell() {
+        // The flagship demo: retouch a glyph while an animation plays. A live Replace glyph
+        // 1 -> 2 shows glyph 2 where the cells hold glyph 1, which no scan of the cells finds.
+        use crate::effects::{Effect, LiveEffect, ParamValue};
+        let mut doc = doc();
+        doc.font.insert(GlyphId(2), Some('b'), vec![true]).unwrap();
+        doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1));
+        let mut replace = LiveEffect::new(Effect::ReplaceGlyph);
+        assert!(replace.set(0, None, ParamValue::Glyph(Some(GlyphId(1)))));
+        assert!(replace.set(1, Some(4), ParamValue::Glyph(Some(GlyphId(2)))));
+        doc.layer_mut(0).unwrap().motion.effects.push(replace);
+        let before = doc.flatten_cell(0, 2, 1);
+        let applied = apply(
+            &mut doc,
+            &Op::SetGlyphPixels {
+                id: GlyphId(2),
+                changes: vec![(0, false)],
+                footprint: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(before, doc.flatten_cell(0, 2, 1), "the cell still holds 1");
+        assert_eq!(applied.dirty, Dirty::All, "but it shows the glyph edited");
+    }
+
+    #[test]
+    fn a_palette_grown_or_cut_redraws_a_drawing_with_effects() {
+        // Hue and Levels take the nearest entry of the palette, Replace color checks that the
+        // palette holds its target: either changes what a cell shows when the palette does.
+        use crate::effects::{Effect, LiveEffect};
+        let mut doc = doc();
+        let grow = Op::AppendColors {
+            colors: vec![Rgb::new(1, 2, 3)],
+        };
+        let plain = apply(&mut doc, &grow).unwrap();
+        assert_eq!(plain.dirty, Dirty::None, "without effects, nothing to redraw");
+        apply(&mut doc, &plain.inverse).unwrap();
+        doc.layer_mut(0)
+            .unwrap()
+            .motion
+            .effects
+            .push(LiveEffect::new(Effect::Hue));
+        let grown = apply(&mut doc, &grow).unwrap();
+        assert_eq!(grown.dirty, Dirty::All);
+        let cut = apply(&mut doc, &grown.inverse).unwrap();
+        assert_eq!(cut.dirty, Dirty::All);
     }
 
     #[test]
