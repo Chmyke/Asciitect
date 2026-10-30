@@ -411,7 +411,7 @@ fn on_a_locked_layer_apply_is_greyed_and_says_why() {
     assert!(apply.accesskit_node().is_disabled());
     apply.hover();
     window.run_steps(60);
-    let reason = ErrorText::LayerLocked.to_string();
+    let reason = ErrorText::FilterLayerLocked.to_string();
     assert!(
         window.query_by_label_contains(&reason).is_some(),
         "the tooltip says {reason}"

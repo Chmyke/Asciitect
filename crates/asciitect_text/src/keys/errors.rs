@@ -104,6 +104,8 @@ pub enum ErrorText {
     PosedLayer,
     /// A filter names a glyph the drawing's font no longer has.
     FilterGlyphMissing,
+    /// A filter on a locked layer or a group.
+    FilterLayerLocked,
     // Shared by export and render.
     NoSuchFrame,
     BadScale {

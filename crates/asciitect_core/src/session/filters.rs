@@ -92,7 +92,7 @@ impl Session {
     pub fn filter_refusal(&self) -> Option<Refused> {
         let open = self.filter.as_ref()?;
         if self.locked() {
-            return Some(Refused::LayerLocked);
+            return Some(Refused::FilterLayerLocked);
         }
         let decl = open.settings.effect().decl();
         decl.missing_glyph(&open.settings, self.drawing_font())

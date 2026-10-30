@@ -125,6 +125,10 @@ fn cases() -> Vec<(ErrorText, String)> {
         ),
         (E::LayerLocked, "Layer locked: unlock it to type".into()),
         (
+            E::FilterLayerLocked,
+            "Layer locked or a group: pick an unlocked layer to apply a filter".into(),
+        ),
+        (
             E::PosedLayer,
             "Layer turned or scaled: this tool needs it straight".into(),
         ),

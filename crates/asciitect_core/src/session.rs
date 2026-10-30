@@ -346,6 +346,8 @@ pub enum Refused {
     LayerLocked,
     /// A tool that previews in screen cells, on a layer turned or scaled at this frame.
     PosedLayer,
+    /// A filter on a locked layer or a group.
+    FilterLayerLocked,
     /// A filter that names a glyph the drawing's font no longer has.
     GlyphMissing,
 }
@@ -362,6 +364,7 @@ impl Refused {
             Self::LayerLocked => ErrorText::LayerLocked,
             Self::PosedLayer => ErrorText::PosedLayer,
             Self::GlyphMissing => ErrorText::FilterGlyphMissing,
+            Self::FilterLayerLocked => ErrorText::FilterLayerLocked,
         }
     }
 }

@@ -618,8 +618,8 @@ mod session {
         let before = s.doc().clone();
         let revision = s.revision();
         open_replace_glyph(&mut s);
-        assert_eq!(s.filter_refusal(), Some(Refused::LayerLocked));
-        assert_eq!(s.apply_filter(), Err(Refused::LayerLocked));
+        assert_eq!(s.filter_refusal(), Some(Refused::FilterLayerLocked));
+        assert_eq!(s.apply_filter(), Err(Refused::FilterLayerLocked));
         assert_eq!(s.doc(), &before);
         assert_eq!(s.revision(), revision);
         assert_eq!(s.filter(), Some(Effect::ReplaceGlyph), "still open");

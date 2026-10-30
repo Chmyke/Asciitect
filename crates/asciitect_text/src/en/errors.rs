@@ -64,6 +64,9 @@ pub(crate) fn errors(t: &ErrorText) -> Cow<'static, str> {
         E::LayerLocked => "Layer locked: unlock it to type".into(),
         E::PosedLayer => "Layer turned or scaled: this tool needs it straight".into(),
         E::FilterGlyphMissing => "The font no longer has this glyph: pick another".into(),
+        E::FilterLayerLocked => {
+            "Layer locked or a group: pick an unlocked layer to apply a filter".into()
+        }
         E::NoSuchFrame => "no such frame".into(),
         E::BadScale { max } => format!("scale must be 1 to {max}").into(),
         E::ExportTooLargeAtScaleOne => {
