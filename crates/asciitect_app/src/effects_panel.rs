@@ -77,12 +77,14 @@ impl EffectsPanel {
         widgets::fixed_region(ui, size, |ui| {
             self.add_button(ui, session, &mut asked);
             let rest = (size.y - ROW - ui.spacing().item_spacing.y).max(0.0);
-            egui::ScrollArea::vertical()
+            let area = egui::ScrollArea::vertical()
                 .id_salt("effects-stack") // text-ok: the id of a scroll area
                 .max_height(rest)
                 .min_scrolled_height(rest)
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.stack(ui, session, &mut asked));
+                .auto_shrink([false, false]);
+            // WHY: a floating bar lies over the right of the rows, where the menu of each row is,
+            // and takes its clicks once unfolded settings make the stack scroll.
+            theme::scroll_in_lane(ui, area, |ui| self.stack(ui, session, &mut asked));
         });
         self.reveal = None;
         for asked in asked {

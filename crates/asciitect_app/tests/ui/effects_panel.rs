@@ -471,6 +471,38 @@ fn click_diamond(window: &mut Window, param: &str) {
 }
 
 #[test]
+fn the_menu_opens_while_the_settings_are_unfolded() {
+    for effect in [Effect::Hue, Effect::ReplaceColor, Effect::ReplaceGlyph] {
+        let mut window = effects_tab();
+        lay(&mut window, &[effect]);
+        // Unfolded, the settings make the stack scroll: its bar shows beside the menus.
+        unfold(&mut window, effect);
+        open_menu(&mut window, effect);
+        assert!(
+            query_menu_entry(&window, &EffectText::Remove.show()).is_some(),
+            "{effect:?}: the menu is open"
+        );
+        let remove = query_menu_entry(&window, &EffectText::Remove.show())
+            .unwrap()
+            .rect()
+            .center();
+        let primary = eframe::egui::PointerButton::Primary;
+        send(
+            &mut window,
+            [
+                Event::PointerMoved(remove),
+                button(remove, primary, true),
+                button(remove, primary, false),
+            ],
+        );
+        assert!(
+            stack(&window).is_empty(),
+            "{effect:?}: removed from the menu"
+        );
+    }
+}
+
+#[test]
 fn unfolded_rows_come_from_the_declaration() {
     let mut window = effects_tab();
     lay(&mut window, &[Effect::Hue, Effect::ReplaceGlyph]);
