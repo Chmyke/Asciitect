@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.9",
+    "date": "2026-10-30",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A new Gradient tool (D) lines up characters by how dark they really look in your own font, then dithers them so the shading glides instead of falling down a staircase.",
+        "fr": "Un nouvel outil Gradient (D) range les caractères selon leur vraie noirceur dans votre propre police, puis les trame pour que le dégradé glisse au lieu de descendre un escalier."
+      }
+    ]
+  },
+  {
     "version": "0.1.8",
     "date": "2026-10-30",
     "items": [

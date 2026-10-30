@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9 · 2026-10-30
+
+- **New** · A new Gradient tool (D) lines up characters by how dark they really look in your own font, then dithers them so the shading glides instead of falling down a staircase.
+
 ## 0.1.8 · 2026-10-30
 
 - **New** · The Rectangle tool grows a Box variant (K) that joins its lines into tees and crosses all by itself, and only offers the styles your font can actually draw.

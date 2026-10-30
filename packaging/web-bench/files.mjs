@@ -1329,6 +1329,46 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
+  // The gradient (D) ranks its characters by the ink they really have in the document's font. A drag
+  // on an empty drawing fills it all (the Fill zone of a blank page): the pressed cell and everything
+  // before it get the lightest character, the released cell and everything after it the darkest. The
+  // dither swing stays under half a rank, so the two ends are exact. The bench reads the cells through
+  // the saved file and asciitect-cli export-text.
+  await fileScenario('the gradient goes from the lightest character of the font to the darkest', {}, async (page) => {
+    const { b } = page;
+    // The default ramp as the default font ranks it: a space first, '#' last.
+    const RAMP = ' .-:=+%*@#';
+    await letter(b, 'd');
+    await sleep(300);
+    // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: this stroke starts a few cells in
+    // from the left edge and ends far from the right one.
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 340, y: 320, button: 'none' });
+    await sleep(300);
+    await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 340, y: 320, button: 'left', buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= 10; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 340 + i * 15, y: 320, button: 'left', buttons: 1 });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 490, y: 320, button: 'left', clickCount: 1 });
+    await park(b);
+    check('the gradient puts the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
+    await ctrl(b, 's');
+    await typeText(b, 'gradient');
+    await enter(b);
+    const file = await page.download('gradient.asciitect');
+    check('Ctrl+S downloads gradient.asciitect', !!file, JSON.stringify(page.downloads));
+    if (file) {
+      const out = page.path('gradient.txt');
+      ran('asciitect-cli export-text ran', run('export-text', file, out, '--frame', '0'));
+      const rows = readFileSync(out, 'utf8').replace(/\r/g, '').split('\n').filter((l) => l.length > 0);
+      const shown = rows.map((l) => `|${l}|`).join('\n');
+      check('the whole drawing is filled: 25 rows ending in #', rows.length === 25 && rows.every((l) => l.endsWith('#')), shown);
+      check('every row starts with the lightest character', rows.every((l) => l.slice(0, 3) === '   '), shown);
+      check('# is near the end and never near the start', rows.every((l) => !l.slice(0, 20).includes('#') && l.length >= 70 && l.slice(-5) === '#####'), shown);
+      const used = new Set(rows.join(''));
+      check('every cell holds a character of the ramp', [...used].every((ch) => RAMP.includes(ch)), [...used].join(''));
+      check('the stroke passes through the middle of the ramp', ['-', ':', '=', '+'].every((ch) => used.has(ch)), [...used].join(''));
+    }
+    silent(b);
+  });
+
   // What backup.mjs takes from here: the same observed page, the same tables of buttons, the same pictures.
   return { WINDOWS, prepare, focusIn, still, seen, apart, within, park, ctrl, enter, silent };
 }
