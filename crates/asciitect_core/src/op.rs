@@ -30,6 +30,17 @@ pub enum Op {
         frame: usize,
         changes: Vec<CellChange>,
     },
+    /// Replaces the whole drawing shown on `layer` at `frame` (every frame of its block) with
+    /// `grid`, of the canvas size. A filter that changes most of a drawing writes it this way.
+    ///
+    /// WHY: one `CellChange` weighs more than the `Cell` it holds, so a change of most of the
+    /// cells is lighter, and quicker to apply and undo, as the drawing itself: the step keeps
+    /// the old drawing and the document takes the new one, neither copied.
+    SetDrawing {
+        layer: usize,
+        frame: usize,
+        grid: Grid,
+    },
     /// Replaces a palette entry, recoloring every cell that refers to it.
     SetPaletteColor {
         id: ColorId,
@@ -105,6 +116,7 @@ impl Op {
             Self::SetCells { changes, .. } => {
                 changes.capacity() * std::mem::size_of::<CellChange>()
             }
+            Self::SetDrawing { grid, .. } => std::mem::size_of_val(grid.cells()),
             Self::SetPaletteColor { .. }
             | Self::SetCellShape { .. }
             | Self::SetMirror { .. }
@@ -261,6 +273,32 @@ pub fn apply_owned(doc: &mut Document, op: Op) -> Result<Applied, OpError> {
                     changes,
                 },
                 dirty,
+            })
+        }
+        Op::SetDrawing { layer, frame, grid } => {
+            let current = doc.cel(layer, frame).ok_or(OpError::NoSuchCel)?;
+            if grid.cols() != current.cols() || grid.rows() != current.rows() {
+                return Err(OpError::BadCanvas);
+            }
+            // A run of equal cells is checked once: a drawing a filter made is mostly runs.
+            let mut checked = None;
+            for &cell in grid.cells() {
+                if checked != Some(cell) {
+                    check_cell(doc, cell)?;
+                    checked = Some(cell);
+                }
+            }
+            let same = *current == grid;
+            let slot = doc.cel_mut(layer, frame).ok_or(OpError::NoSuchCel)?;
+            let previous = std::mem::replace(slot, grid);
+            Ok(Applied {
+                changed: !same,
+                inverse: Op::SetDrawing {
+                    layer,
+                    frame,
+                    grid: previous,
+                },
+                dirty: if same { Dirty::None } else { Dirty::All },
             })
         }
         Op::SetPaletteColor { id, rgb } => {
@@ -673,6 +711,71 @@ mod tests {
             previous,
             "the original allocation belongs to undo"
         );
+    }
+
+    #[test]
+    fn a_drawing_is_replaced_whole_and_its_inverse_brings_it_back() {
+        let mut font = crate::Font::new(1, 1).unwrap();
+        font.insert(GlyphId(1), Some('#'), vec![true]).unwrap();
+        let mut doc = Document::new(2, 2, font).unwrap();
+        doc.add_frame(100);
+        let before = doc.clone();
+        let mut grid = Grid::new(2, 2);
+        let ink = Some(crate::Ink {
+            glyph: GlyphId(1),
+            fg: ColorId(1),
+        });
+        grid.set(1, 0, Cell { ink, bg: None });
+        let incoming = grid.cells().as_ptr();
+        let op = Op::SetDrawing {
+            layer: 0,
+            frame: 1,
+            grid: grid.clone(),
+        };
+        let applied = apply_owned(&mut doc, op.clone()).unwrap();
+        assert!(applied.changed);
+        assert_eq!(applied.dirty, Dirty::All);
+        assert_eq!(doc.cel(0, 1), Some(&grid));
+        assert_eq!(
+            doc.cel(0, 0),
+            before.cel(0, 0),
+            "the other frame is left alone"
+        );
+        assert_eq!(
+            doc.cel(0, 1).unwrap().cells().as_ptr(),
+            incoming,
+            "moved, not copied"
+        );
+        assert_eq!(op.retained_bytes(), 4 * std::mem::size_of::<Cell>());
+        let again = apply(&mut doc, &op).unwrap();
+        assert!(!again.changed, "the same drawing changes nothing");
+        apply_owned(&mut doc, again.inverse).unwrap();
+        apply_owned(&mut doc, applied.inverse).unwrap();
+        assert_eq!(doc, before);
+        // A drawing of another size, a cell the font lacks, a frame that does not exist.
+        for (layer, frame, grid, error) in [
+            (0, 0, Grid::new(3, 2), OpError::BadCanvas),
+            (0, 2, Grid::new(2, 2), OpError::NoSuchCel),
+        ] {
+            let op = Op::SetDrawing { layer, frame, grid };
+            assert_eq!(apply(&mut doc, &op).unwrap_err(), error);
+        }
+        let mut unknown = Grid::new(2, 2);
+        let ink = Some(crate::Ink {
+            glyph: GlyphId(7),
+            fg: ColorId(1),
+        });
+        unknown.set(0, 0, Cell { ink, bg: None });
+        let op = Op::SetDrawing {
+            layer: 0,
+            frame: 0,
+            grid: unknown,
+        };
+        assert_eq!(
+            apply(&mut doc, &op).unwrap_err(),
+            OpError::UnknownGlyph(GlyphId(7))
+        );
+        assert_eq!(doc, before);
     }
 
     #[test]

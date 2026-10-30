@@ -384,3 +384,395 @@ fn no_filter_makes_a_colour_out_of_the_palette() {
         assert_eq!(run(Effect::Hue, &identity, &palette, one), one);
     }
 }
+
+// The filters in the session.
+
+mod session {
+    use std::time::Instant;
+
+    use asciitect_core::effects::{Effect, ParamValue};
+    use asciitect_core::{
+        Cell, CellRect, CellShape, ColorId, Document, DocumentParts, Frame, GlyphId, Grid, Layer,
+        Mirror, Refused, Region, Session,
+    };
+
+    use super::{HUE_120_OF_SIX, cell, font, six};
+
+    const COLS: u32 = 4;
+    const ROWS: u32 = 3;
+
+    const WHOLE: CellRect = CellRect {
+        x: 0,
+        y: 0,
+        w: COLS,
+        h: ROWS,
+    };
+
+    fn layer(name: &str) -> Layer {
+        Layer {
+            name: name.into(),
+            visible: true,
+            locked: false,
+            group: None,
+            depth: 0,
+            motion: Box::default(),
+        }
+    }
+
+    /// A grid of `cols` by `rows` with `glyph` in the colour `fg` on the background `fg` in every
+    /// cell.
+    fn full(cols: u32, rows: u32, glyph: u32, fg: u32) -> Grid {
+        let mut grid = Grid::new(cols, rows);
+        for y in 0..rows as i32 {
+            for x in 0..cols as i32 {
+                grid.set(x, y, cell(glyph, fg, Some(fg)));
+            }
+        }
+        grid
+    }
+
+    /// Two layers of four frames, glyph 1 in red on red everywhere. Layer 0 shows one drawing
+    /// in frames 0 and 1 (a block), and its own in frames 2 and 3; layer 1 one per frame.
+    fn drawing() -> Session {
+        drawing_with(|_| {})
+    }
+
+    /// `drawing`, changed by `prepare` before the session opens it.
+    fn drawing_with(prepare: impl FnOnce(&mut Document)) -> Session {
+        let cels = (0..7).map(|_| full(COLS, ROWS, 1, 0)).collect();
+        // `slots[frame * 2 + layer]`.
+        let slots = vec![0, 1, 0, 2, 3, 4, 5, 6];
+        let doc = Document::from_parts(DocumentParts {
+            cols: COLS,
+            rows: ROWS,
+            palette: six(),
+            font: font(),
+            cell_shape: CellShape::Native,
+            mirror: Mirror::OFF,
+            layers: vec![layer("bottom"), layer("top")],
+            frames: vec![Frame { duration_ms: 100 }; 4],
+            cels,
+            slots: Some(slots),
+            tags: Vec::new(),
+        })
+        .unwrap();
+        let mut doc = doc;
+        prepare(&mut doc);
+        Session::new(doc)
+    }
+
+    /// Opens Replace glyph, glyph 1 to glyph 2.
+    fn open_replace_glyph(s: &mut Session) {
+        s.open_filter(Effect::ReplaceGlyph);
+        assert!(s.set_filter_param(0, ParamValue::Glyph(Some(GlyphId(1)))));
+        assert!(s.set_filter_param(1, ParamValue::Glyph(Some(GlyphId(2)))));
+    }
+
+    fn cells(s: &Session, layer: usize, frame: usize) -> Vec<Cell> {
+        s.doc().cel(layer, frame).unwrap().cells().to_vec()
+    }
+
+    fn glyphs(s: &Session, layer: usize, frame: usize) -> Vec<u32> {
+        cells(s, layer, frame)
+            .iter()
+            .map(|c| c.ink.unwrap().glyph.0)
+            .collect()
+    }
+
+    #[test]
+    fn without_a_selection_the_filter_takes_the_current_frame_of_the_current_layer() {
+        let mut s = drawing();
+        s.set_layer(1);
+        s.set_frame(2);
+        open_replace_glyph(&mut s);
+        assert_eq!(s.apply_filter(), Ok(()));
+        assert_eq!(s.filter(), None, "Apply closes the filter");
+        assert_eq!(glyphs(&s, 1, 2), vec![2; 12]);
+        for (layer, frame) in [(1, 0), (1, 1), (1, 3), (0, 2)] {
+            assert_eq!(glyphs(&s, layer, frame), vec![1; 12], "{layer}, {frame}");
+        }
+    }
+
+    #[test]
+    fn a_selection_is_the_scope_and_all_frames_widens_it_to_the_layer() {
+        let mut s = drawing();
+        s.set_layer(1);
+        s.select_region(Region::rect(1, 1, 2, 1).unwrap());
+        open_replace_glyph(&mut s);
+        s.set_filter_all_frames(true);
+        assert!(s.filter_all_frames());
+        assert_eq!(s.apply_filter(), Ok(()));
+        let mut want = vec![1; 12];
+        want[5] = 2;
+        want[6] = 2;
+        for frame in 0..4 {
+            assert_eq!(glyphs(&s, 1, frame), want, "frame {frame}");
+            assert_eq!(glyphs(&s, 0, frame), vec![1; 12], "the other layer");
+        }
+    }
+
+    #[test]
+    fn all_frames_changes_a_shared_drawing_once_in_one_step() {
+        let mut s = drawing();
+        let before = s.doc().clone();
+        // A turn of the hue is not idempotent: twice on the shared drawing would show.
+        s.open_filter(Effect::Hue);
+        assert!(s.set_filter_param(0, ParamValue::Number(120)));
+        s.set_filter_all_frames(true);
+        s.set_frame(3);
+        assert_eq!(s.apply_filter(), Ok(()));
+        let once = cell(1, HUE_120_OF_SIX[0], Some(HUE_120_OF_SIX[0]));
+        for frame in 0..4 {
+            assert_eq!(cells(&s, 0, frame), vec![once; 12], "frame {frame}");
+        }
+        assert_eq!(s.doc().block(0, 0).map(|b| b.len), Some(2), "still shared");
+        assert_eq!(s.doc().cels().len(), before.cels().len());
+        let after = s.doc().clone();
+        s.set_frame(0);
+        s.undo();
+        assert_eq!(s.doc(), &before);
+        assert!(!s.can_undo(), "one step");
+        assert_eq!(
+            (s.layer(), s.frame()),
+            (0, 3),
+            "the step returns to its frame"
+        );
+        s.redo();
+        assert_eq!(s.doc(), &after);
+    }
+
+    #[test]
+    fn a_small_scope_and_a_whole_one_undo_alike() {
+        // A few cells are written as cells, a whole drawing as a drawing: both one step.
+        for selection in [Region::rect(0, 0, 1, 1), None] {
+            let mut s = drawing();
+            let before = s.doc().clone();
+            if let Some(region) = selection.clone() {
+                s.select_region(region);
+            }
+            s.open_filter(Effect::ReplaceColor);
+            assert!(s.set_filter_param(1, ParamValue::Color(ColorId(4))));
+            assert_eq!(s.apply_filter(), Ok(()));
+            let changed = cells(&s, 0, 0)
+                .iter()
+                .filter(|c| c.ink.unwrap().fg == ColorId(4))
+                .count();
+            assert_eq!(changed, if selection.is_some() { 1 } else { 12 });
+            s.undo();
+            assert_eq!(s.doc(), &before);
+            assert!(!s.can_undo());
+        }
+    }
+
+    #[test]
+    fn a_step_keeps_whichever_is_lighter_the_cells_or_the_drawing() {
+        // Over the whole drawing, the colour 3 becomes 5: in every cell, or in one.
+        let apply = |s: &mut Session| {
+            s.open_filter(Effect::ReplaceColor);
+            assert!(s.set_filter_param(0, ParamValue::Color(ColorId(3))));
+            assert!(s.set_filter_param(1, ParamValue::Color(ColorId(5))));
+            assert_eq!(s.apply_filter(), Ok(()));
+        };
+        let mut every = drawing_with(|doc| {
+            *doc.cel_mut(0, 0).unwrap() = full(COLS, ROWS, 1, 3);
+        });
+        apply(&mut every);
+        assert_eq!(cells(&every, 0, 0), vec![cell(1, 5, Some(5)); 12]);
+        let mut one = drawing_with(|doc| {
+            doc.cel_mut(0, 0).unwrap().set(2, 1, cell(1, 3, Some(3)));
+        });
+        let before = one.doc().clone();
+        apply(&mut one);
+        assert_eq!(cells(&one, 0, 0)[6], cell(1, 5, Some(5)));
+        // The same step but for what it keeps: the old drawing, or the old cell.
+        assert_eq!(
+            every.history_bytes() - one.history_bytes(),
+            12 * size_of::<Cell>() - size_of::<asciitect_core::CellChange>()
+        );
+        one.undo();
+        assert_eq!(one.doc(), &before);
+    }
+
+    #[test]
+    fn cancel_leaves_no_trace() {
+        let mut s = drawing();
+        let (before, revision, state) = (s.doc().clone(), s.revision(), s.state_id());
+        open_replace_glyph(&mut s);
+        assert_eq!(s.filter_preview(WHOLE).len(), 12);
+        s.cancel_filter();
+        assert_eq!(s.filter(), None);
+        assert!(s.filter_preview(WHOLE).is_empty());
+        assert_eq!(s.doc(), &before);
+        assert_eq!((s.revision(), s.state_id()), (revision, state));
+        assert!(!s.can_undo());
+        assert_eq!(s.apply_filter(), Ok(()), "nothing open: nothing to do");
+        assert_eq!(s.doc(), &before);
+    }
+
+    #[test]
+    fn a_locked_layer_refuses_the_filter() {
+        let mut s = drawing();
+        let mut locked = s.doc().layers()[0].clone();
+        locked.locked = true;
+        s.update_layer(locked);
+        let before = s.doc().clone();
+        let revision = s.revision();
+        open_replace_glyph(&mut s);
+        assert_eq!(s.filter_refusal(), Some(Refused::LayerLocked));
+        assert_eq!(s.apply_filter(), Err(Refused::LayerLocked));
+        assert_eq!(s.doc(), &before);
+        assert_eq!(s.revision(), revision);
+        assert_eq!(s.filter(), Some(Effect::ReplaceGlyph), "still open");
+        s.set_layer(1);
+        assert_eq!(s.filter_refusal(), None);
+    }
+
+    #[test]
+    fn the_filter_follows_the_current_layer_and_frame() {
+        let mut s = drawing();
+        open_replace_glyph(&mut s);
+        let corner = CellRect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        };
+        assert_eq!(
+            s.filter_preview(corner),
+            vec![((0, 0), cell(2, 0, Some(0)))]
+        );
+        s.set_layer(1);
+        s.set_frame(3);
+        s.select_region(Region::rect(0, 0, 1, 1).unwrap());
+        assert_eq!(s.filter_preview(WHOLE), vec![((0, 0), cell(2, 0, Some(0)))]);
+        assert_eq!(s.apply_filter(), Ok(()));
+        assert_eq!(glyphs(&s, 1, 3)[0], 2);
+        assert_eq!(glyphs(&s, 1, 3)[1..], [1; 11]);
+        for frame in 0..4 {
+            assert_eq!(glyphs(&s, 0, frame), vec![1; 12], "layer 0 untouched");
+        }
+    }
+
+    #[test]
+    fn a_glyph_the_font_has_lost_refuses_the_filter() {
+        let mut s = drawing();
+        let added = s.add_glyph(Some('%')).unwrap();
+        s.open_filter(Effect::ReplaceGlyph);
+        assert!(s.set_filter_param(0, ParamValue::Glyph(Some(GlyphId(1)))));
+        assert!(s.set_filter_param(1, ParamValue::Glyph(Some(added))));
+        // The glyph goes away with the step that added it, while the filter is open.
+        s.undo();
+        assert!(!s.drawing_font().contains(added));
+        let before = s.doc().clone();
+        assert_eq!(s.filter_refusal(), Some(Refused::GlyphMissing));
+        assert_eq!(s.apply_filter(), Err(Refused::GlyphMissing));
+        assert_eq!(s.doc(), &before);
+        assert!(s.filter_preview(WHOLE).is_empty(), "nothing to show either");
+    }
+
+    #[test]
+    fn the_preview_is_what_apply_writes_on_the_cells_shown() {
+        let mut s = drawing();
+        s.select_region(Region::from_cells([(0, 0), (1, 0), (2, 2), (3, 2)]).unwrap());
+        s.open_filter(Effect::Hue);
+        assert!(s.set_filter_param(0, ParamValue::Number(120)));
+        let visible = CellRect {
+            x: 1,
+            y: 0,
+            w: 2,
+            h: 3,
+        };
+        let before = cells(&s, 0, 0);
+        let preview = s.filter_preview(visible);
+        let shown: Vec<(i32, i32)> = preview.iter().map(|&(at, _)| at).collect();
+        assert_eq!(
+            shown,
+            [(1, 0), (2, 2)],
+            "inside the scope and the rectangle"
+        );
+        assert_eq!(s.apply_filter(), Ok(()));
+        let after = cells(&s, 0, 0);
+        for (at, value) in preview {
+            assert_eq!(after[(at.1 as u32 * COLS + at.0 as u32) as usize], value);
+        }
+        let changed = (0..12).filter(|&i| after[i] != before[i]).count();
+        assert_eq!(changed, 4);
+    }
+
+    #[test]
+    fn opening_a_filter_starts_from_its_defaults_and_settings_are_fitted() {
+        let mut s = drawing();
+        s.open_filter(Effect::Levels);
+        assert_eq!(s.filter(), Some(Effect::Levels));
+        assert_eq!(s.filter_settings(), Some(&Effect::Levels.decl().defaults()));
+        assert!(!s.set_filter_param(0, ParamValue::Number(999)));
+        assert!(!s.filter_all_frames());
+        let fitted = Effect::Levels.decl().fitted(&[ParamValue::Number(30)]);
+        assert!(s.set_filter_settings(fitted.clone()));
+        assert_eq!(s.filter_settings(), Some(&fitted));
+        assert!(
+            !s.set_filter_settings(Effect::Hue.decl().defaults()),
+            "the settings of another filter"
+        );
+        // A colour the palette lacks comes back to the first one.
+        s.open_filter(Effect::ReplaceColor);
+        let far = Effect::ReplaceColor
+            .decl()
+            .fitted(&[ParamValue::Color(ColorId(99))]);
+        assert!(s.set_filter_settings(far));
+        assert_eq!(
+            s.filter_settings().unwrap().get(0),
+            Some(ParamValue::Color(ColorId(0)))
+        );
+        assert!(!s.set_filter_param(0, ParamValue::Color(ColorId(99))));
+    }
+
+    /// The largest drawing the desktop allows, 50 frames of 1000 by 1000 cells, each its own
+    /// drawing, all turned at once.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "timed in release builds only")]
+    fn a_scope_of_fifty_million_cells_stays_usable() {
+        let (cols, rows, frames) = (1000, 1000, 50);
+        let cels = (0..frames).map(|_| full(cols, rows, 1, 0)).collect();
+        let doc = Document::from_parts(DocumentParts {
+            cols,
+            rows,
+            palette: six(),
+            font: font(),
+            cell_shape: CellShape::Native,
+            mirror: Mirror::OFF,
+            layers: vec![layer("only")],
+            frames: vec![Frame { duration_ms: 100 }; frames],
+            cels,
+            slots: None,
+            tags: Vec::new(),
+        })
+        .unwrap();
+        let mut s = Session::new(doc);
+        s.open_filter(Effect::Hue);
+        assert!(s.set_filter_param(0, ParamValue::Number(120)));
+        s.set_filter_all_frames(true);
+        let visible = CellRect {
+            x: 0,
+            y: 0,
+            w: 200,
+            h: 100,
+        };
+        let started = Instant::now();
+        assert_eq!(s.filter_preview(visible).len(), 20_000);
+        let preview = started.elapsed();
+        let started = Instant::now();
+        assert_eq!(s.apply_filter(), Ok(()));
+        let applied = started.elapsed();
+        let started = Instant::now();
+        s.undo();
+        let undone = started.elapsed();
+        eprintln!("50 M cells: preview {preview:?}, apply {applied:?}, undo {undone:?}");
+        assert!(preview.as_millis() < 50, "preview {preview:?}");
+        assert!(applied.as_secs_f64() < 2.0, "apply {applied:?}");
+        assert_eq!(
+            s.doc().cel(0, 49).unwrap().get(0, 0),
+            Some(cell(1, 0, Some(0)))
+        );
+    }
+}

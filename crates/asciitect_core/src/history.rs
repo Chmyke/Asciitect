@@ -121,10 +121,12 @@ impl Group {
 
     fn written_spot(&self) -> Option<Spot> {
         self.operations.iter().rev().find_map(|op| match op {
-            Op::SetCells { layer, frame, .. } => Some(Spot::Cel {
-                layer: *layer,
-                frame: *frame,
-            }),
+            Op::SetCells { layer, frame, .. } | Op::SetDrawing { layer, frame, .. } => {
+                Some(Spot::Cel {
+                    layer: *layer,
+                    frame: *frame,
+                })
+            }
             Op::Timeline(crate::TimelineEdit::Duration { index, .. }) => {
                 Some(Spot::Duration { frame: *index })
             }

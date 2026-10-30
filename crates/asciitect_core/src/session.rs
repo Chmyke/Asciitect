@@ -3,6 +3,7 @@ mod big_text;
 mod blocks;
 mod colors;
 mod conversion;
+mod filters;
 mod fonts;
 mod glyphs;
 mod gradient;
@@ -345,6 +346,8 @@ pub enum Refused {
     LayerLocked,
     /// A tool that previews in screen cells, on a layer turned or scaled at this frame.
     PosedLayer,
+    /// A filter that names a glyph the drawing's font no longer has.
+    GlyphMissing,
 }
 
 impl Refused {
@@ -358,6 +361,7 @@ impl Refused {
             },
             Self::LayerLocked => ErrorText::LayerLocked,
             Self::PosedLayer => ErrorText::PosedLayer,
+            Self::GlyphMissing => ErrorText::FilterGlyphMissing,
         }
     }
 }
@@ -433,6 +437,8 @@ pub struct Session {
     thickness: u8,
     /// The shape, dither and characters of the gradient. Not part of the document.
     gradient: GradientSettings,
+    /// The filter whose panel is open: nothing of it is in the document until Apply.
+    filter: Option<filters::OpenFilter>,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<EraseRefusal>,
@@ -547,6 +553,7 @@ impl Session {
             eraser_tip: BrushTip::default(),
             thickness: MIN_SIZE,
             gradient: GradientSettings::default(),
+            filter: None,
             erase_refused: None,
             cell_budget: MAX_CELLS,
             refused: None,
