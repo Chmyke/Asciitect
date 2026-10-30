@@ -100,4 +100,21 @@ Demande de Mickaël (2026-10-30) : faire tous les chantiers déjà décidés, à
 
 ## État
 
-- 2026-10-30 : plan écrit, code en cours.
+- 2026-10-30 : R4c fait (opacité animable, fondu par pixels, groupes, format 6, version 0.1.7),
+  relu par un relecteur indépendant (branche entière), `verify.ps1` PASS (2 766 tests, banc Edge
+  compris), wasm 8 560 858 octets (marge 4 022 054 sous 12 Mio), fusionné dans `main` en avance
+  rapide, pas poussé.
+- Ce que la relecture a corrigé : le verrou d'un groupe ne protégeait ni les images clés ni Move
+  layer de son contenu ; les boutons Delete, Up et Down de la barre restaient actifs pour un geste
+  refusé ; deux calques translucides dans un groupe translucide se fondaient ensemble ; les clés
+  d'opacité n'étaient pas comptées dans la mémoire d'annulation ; un dépôt pouvait tomber dans un
+  groupe fermé.
+- Écarts au plan : Up et Down font marcher le calque d'une ligne en entrant et sortant des groupes
+  (même placement que le glisser) ; le panneau Layer resserre ses lignes de 2 points pour loger
+  la cinquième (Opacity) dans la plus petite fenêtre ; le français des textes n'existe pas encore
+  dans `asciitect_text` (seul l'anglais est en place), les clés neuves sont donc en anglais seul.
+- Laissé : l'aperçu au survol du crayon traite un calque à 0 % comme opaque (sans effet sur le
+  dessin) ; Move layer sur un calque d'un groupe tourné tire dans les axes de l'écran.
+- À regarder à l'œil : un calque à 50 % sur un autre (écran, vignette, GIF) ; grouper, plier,
+  déplier, isoler un groupe ; glisser un calque dans un groupe et l'en sortir par la gauche ;
+  le panneau Layer à la plus petite fenêtre avec ses cinq lignes ; un groupe tourné.
