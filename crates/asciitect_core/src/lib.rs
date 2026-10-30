@@ -19,6 +19,8 @@ mod history;
 mod mask;
 mod mirror;
 mod motion;
+pub mod nearest;
+pub mod oklab;
 mod op;
 mod plain_text;
 mod reference;

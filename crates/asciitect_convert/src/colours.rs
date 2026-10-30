@@ -14,7 +14,7 @@ use asciitect_core::Rgb;
 use crate::adjust::Adjusted;
 use crate::adjust::ImageSettings;
 use crate::budget::Budget;
-use crate::math::{from_oklab, linear_to_srgb, srgb_to_linear, to_oklab};
+use crate::math::{from_oklab, linear_to_srgb};
 use crate::pick::Pick;
 #[cfg(any(test, feature = "testing"))]
 use crate::pick::pick_all;
@@ -711,15 +711,12 @@ fn fingerprint_of(rgb: &[Rgb]) -> u64 {
     (hash ^ rgb.len() as u64).wrapping_mul(PRIME)
 }
 
-/// The squared OKLab distance between two colours.
-pub(crate) fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-}
+/// The squared OKLab distance between two colours: the core's, which the filters use too.
+pub(crate) use asciitect_core::oklab::distance;
 
-/// The OKLab of an sRGB colour, through the sRGB table.
+/// The OKLab of an sRGB colour, through the sRGB table: the core's, which the filters use too.
 fn oklab_of(colour: Rgb) -> [f32; 3] {
-    to_oklab([colour.r, colour.g, colour.b].map(srgb_to_linear))
+    asciitect_core::nearest::oklab(colour)
 }
 
 #[cfg(test)]
@@ -908,6 +905,33 @@ mod tests {
         assert_eq!(colours.nearest(black, 99), vec![1, 3, 4, 2, 0]);
         assert_eq!(colours.nearest(black, 0), Vec::<u16>::new());
         assert_eq!(Colours::drawing(&[]).nearest(black, 3), Vec::<u16>::new());
+    }
+
+    #[test]
+    fn the_nearest_colour_of_the_core_is_the_nearest_of_the_conversion() {
+        use asciitect_core::{ColorId, Palette, nearest::nearest};
+        let palettes = [
+            vec![WHITE, BLACK, GREY, BLACK, Rgb::new(120, 120, 120)],
+            Palette::resurrect_64().colors().to_vec(),
+            Palette::vga_16().colors().to_vec(),
+        ];
+        for palette in palettes {
+            let colours = Colours::drawing(&palette);
+            let core = Palette::from_colors(palette.clone());
+            for r in (0..=255_u8).step_by(15) {
+                for g in (0..=255_u8).step_by(17) {
+                    for b in (0..=255_u8).step_by(51) {
+                        let rgb = Rgb::new(r, g, b);
+                        let want = colours.nearest(oklab_of(rgb), 1);
+                        let got = nearest(&core, rgb).map(|ColorId(id)| id as u16);
+                        assert_eq!(got.into_iter().collect::<Vec<_>>(), want, "{rgb:?}");
+                    }
+                }
+            }
+            for (place, &lab) in colours.lab().iter().enumerate() {
+                assert_eq!(lab, asciitect_core::nearest::oklab(palette[place]));
+            }
+        }
     }
 
     #[test]
