@@ -34,8 +34,9 @@ if (!program || !existsSync(cli)) {
 const allocator = /passStringToWasm0\(\w+, wasm\.(\w+), wasm\.\w+\)/.exec(readFileSync(join(site, program.glue), 'utf8'))?.[1];
 if (!allocator) { console.error('FAIL the glue of the program does not name its allocator'); process.exit(2); }
 // A hung browser must not hang verify.ps1. Its Edge is killed first: on Windows, ending node does
-// not end the browser it started.
-setTimeout(() => { console.error('FAIL the bench did not finish in 8 minutes'); abortAll(); process.exit(1); }, 480000).unref();
+// not end the browser it started. The bound only catches a hang: a full pass already takes about
+// 8 minutes (2026-10-30), so it sits well above that rather than tracking it.
+setTimeout(() => { console.error('FAIL the bench did not finish in 20 minutes'); abortAll(); process.exit(1); }, 1200000).unref();
 // The same when the bench is interrupted (Ctrl+C on verify.ps1) or ends for any other reason.
 // abort() is synchronous, so it can run inside an exit handler.
 process.on('exit', abortAll);
