@@ -172,6 +172,22 @@ impl Mirror {
         Reflection::ALL[columns | rows << 1]
     }
 
+    /// The copy that writes `cell` for a one-shot gesture pressed at `press`, `writes` telling
+    /// which copies reach it: its owner when it does, else the first that does in the order of
+    /// `Reflection` counted from the owner (see `mirrored_writes`). `None` when no copy does.
+    pub(crate) fn writer(
+        self,
+        press: (i32, i32),
+        cell: (i32, i32),
+        writes: impl Fn(Reflection) -> bool,
+    ) -> Option<Reflection> {
+        let owner = self.owner(press, cell);
+        Reflection::ALL
+            .into_iter()
+            .map(|relative| owner.then(relative))
+            .find(|&r| writes(r))
+    }
+
     /// The copies of `cells`, one per reflection, `Itself` first.
     pub(crate) fn copies(self, cells: &[(i32, i32)]) -> Vec<(Reflection, Vec<(i32, i32)>)> {
         self.reflections()
@@ -216,10 +232,8 @@ pub fn mirrored_writes(
             owned.insert(cell);
             writes.push((cell, owner));
         } else if !owned.contains(&cell) {
-            let writer = Reflection::ALL
-                .into_iter()
-                .map(|relative| owner.then(relative))
-                .find(|r| bits & 1 << r.index() != 0)
+            let writer = mirror
+                .writer(press, cell, |r| bits & 1 << r.index() != 0)
                 .expect("a cell comes from at least one copy");
             writes.push((cell, writer));
         }

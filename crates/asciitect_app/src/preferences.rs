@@ -293,11 +293,12 @@ fn tool_name(tool: Tool) -> &'static str {
         Tool::Eraser | Tool::Select | Tool::Text | Tool::Reference | Tool::MoveLayer => {
             "eraser" // text-ok
         }
-        Tool::Line => "line",       // text-ok
-        Tool::Rect => "rect",       // text-ok
-        Tool::Ellipse => "ellipse", // text-ok
-        Tool::Fill => "fill",       // text-ok
-        Tool::Picker => "picker",   // text-ok
+        Tool::Line => "line",         // text-ok
+        Tool::Rect => "rect",         // text-ok
+        Tool::Ellipse => "ellipse",   // text-ok
+        Tool::Fill => "fill",         // text-ok
+        Tool::Gradient => "gradient", // text-ok
+        Tool::Picker => "picker",     // text-ok
     }
 }
 
@@ -305,13 +306,14 @@ fn tool_name(tool: Tool) -> &'static str {
 /// included, none.
 fn tool_of(value: &str) -> Option<Tool> {
     match value {
-        "pencil" => Some(Tool::Pencil),   // text-ok
-        "eraser" => Some(Tool::Eraser),   // text-ok
-        "line" => Some(Tool::Line),       // text-ok
-        "rect" => Some(Tool::Rect),       // text-ok
-        "ellipse" => Some(Tool::Ellipse), // text-ok
-        "fill" => Some(Tool::Fill),       // text-ok
-        "picker" => Some(Tool::Picker),   // text-ok
+        "pencil" => Some(Tool::Pencil),     // text-ok
+        "eraser" => Some(Tool::Eraser),     // text-ok
+        "line" => Some(Tool::Line),         // text-ok
+        "rect" => Some(Tool::Rect),         // text-ok
+        "ellipse" => Some(Tool::Ellipse),   // text-ok
+        "fill" => Some(Tool::Fill),         // text-ok
+        "gradient" => Some(Tool::Gradient), // text-ok
+        "picker" => Some(Tool::Picker),     // text-ok
         _ => None,
     }
 }

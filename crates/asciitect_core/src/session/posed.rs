@@ -75,7 +75,12 @@ impl Session {
     /// cells, on a layer turned or scaled at this frame. Every Select shape outlines.
     pub(super) fn refuses_pose(&self, tool: Tool) -> bool {
         let previews = match tool {
-            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Text | Tool::Select => true,
+            Tool::Line
+            | Tool::Rect
+            | Tool::Ellipse
+            | Tool::Gradient
+            | Tool::Text
+            | Tool::Select => true,
             Tool::Pencil
             | Tool::Eraser
             | Tool::Fill

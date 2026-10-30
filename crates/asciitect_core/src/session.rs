@@ -4,6 +4,7 @@ mod colors;
 mod conversion;
 mod fonts;
 mod glyphs;
+mod gradient;
 mod groups;
 mod layer_drag;
 mod motion;
@@ -14,6 +15,7 @@ mod selection;
 mod text;
 
 pub use colors::Well;
+pub use gradient::GradientSettings;
 pub use selection::PasteNotice;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -51,6 +53,9 @@ pub enum Tool {
     Ellipse,
     /// Paints the brush over the identical cells connected by their sides to the pressed one.
     Fill,
+    /// Paints a ramp of characters, from light to full, along the drag over the selection, or
+    /// else over the cells the fill would paint from the pressed one.
+    Gradient,
     /// Takes the pressed cell's glyph and colors into the brush; an empty cell changes nothing.
     Picker,
     /// Drags out a selection, or moves it when the press is inside it or pasted cells are
@@ -140,7 +145,7 @@ pub struct FillMode {
 
 /// The tool settings that follow the person from one drawing to the next: they belong to the
 /// person, not to the document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolSettings {
     /// The tool of the right button.
     pub right_tool: Tool,
@@ -159,6 +164,8 @@ pub struct ToolSettings {
     /// What the Rectangle tool draws, and the style of its boxes.
     pub rect_shape: RectShape,
     pub box_style: BoxStyle,
+    /// The shape, dither and characters of the gradient.
+    pub gradient: GradientSettings,
 }
 
 /// What the painting tools write. `C` is the color type: palette indices in the document,
@@ -246,6 +253,9 @@ struct Drag {
     owned: BTreeSet<(i32, i32)>,
     /// Where a Move layer gesture started; `None` for any other gesture.
     grab: Option<layer_drag::Grab>,
+    /// The cells a Gradient gesture paints, fixed at the press; `None` for any other gesture,
+    /// and for a gradient that paints nothing. Boxed: the other gestures do without it.
+    zone: Option<Box<gradient::Zone>>,
 }
 
 /// Cells lifted or copied: the `w` by `h` box of a selection, row by row, and its shape.
@@ -393,6 +403,8 @@ pub struct Session {
     /// How thick Line, Rectangle and Ellipse draw, from `MIN_SIZE` to `MAX_SIZE`. Not part of
     /// the document.
     thickness: u8,
+    /// The shape, dither and characters of the gradient. Not part of the document.
+    gradient: GradientSettings,
     /// An eraser gesture or a backspace did nothing because only Color was on: the state of
     /// the session at that moment, which the notice lasts as long as.
     erase_refused: Option<EraseRefusal>,
@@ -503,6 +515,7 @@ impl Session {
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
             thickness: MIN_SIZE,
+            gradient: GradientSettings::default(),
             erase_refused: None,
             cell_budget: MAX_CELLS,
             refused: None,
@@ -721,6 +734,11 @@ impl Session {
             combined: None,
             owned: BTreeSet::new(),
             grab: (tool == Tool::MoveLayer).then(|| self.grab(point)),
+            zone: if tool == Tool::Gradient {
+                self.gradient_zone(point).map(Box::new)
+            } else {
+                None
+            },
         }));
         match tool {
             Tool::Pencil => self.stroke_brush(&[point]),
@@ -748,7 +766,12 @@ impl Session {
                     home_x: point.0,
                 });
             }
-            Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Reference | Tool::MoveLayer => {}
+            Tool::Line
+            | Tool::Rect
+            | Tool::Ellipse
+            | Tool::Gradient
+            | Tool::Reference
+            | Tool::MoveLayer => {}
         }
     }
 
@@ -858,6 +881,7 @@ impl Session {
                     self.finish_selection_shape(drag, point);
                 }
             }
+            Tool::Gradient => self.paint_gradient(&drag, point),
             _ => {}
         }
     }
@@ -1251,6 +1275,7 @@ impl Session {
             thickness: self.thickness,
             rect_shape: self.rect_shape,
             box_style: self.box_style,
+            gradient: self.gradient.clone(),
         }
     }
 
@@ -1266,6 +1291,9 @@ impl Session {
         self.set_thickness(settings.thickness);
         self.box_style = settings.box_style;
         self.set_rect_shape(settings.rect_shape);
+        self.set_gradient_shape(settings.gradient.shape);
+        self.set_gradient_dither(settings.gradient.dither);
+        self.set_gradient_chars(&settings.gradient.chars);
         self.erase_refused = None;
     }
 
@@ -1356,7 +1384,12 @@ impl Session {
         };
         match tool {
             Tool::Eraser => Some(self.mask.erase(shown)),
-            Tool::Pencil | Tool::Line | Tool::Rect | Tool::Ellipse | Tool::Fill => {
+            Tool::Pencil
+            | Tool::Line
+            | Tool::Rect
+            | Tool::Ellipse
+            | Tool::Fill
+            | Tool::Gradient => {
                 let brush = Brush {
                     glyph: glyph.or_else(|| self.reflected_glyph(self.brush.glyph, reflection)),
                     fg: self.brush_rgb(Well::Glyph)?,

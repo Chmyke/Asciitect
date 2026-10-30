@@ -2,7 +2,7 @@
 
 use asciitect_core::{
     BoxStyle, Brush, BrushTip, Button, Cell, Channel, ColorId, Document, FillMode, Font, GlyphId,
-    Ink, Mask, RectShape, Session, Tool, ToolSettings,
+    GradientSettings, Ink, Mask, RectShape, Session, Tool, ToolSettings,
 };
 
 const HASH: GlyphId = GlyphId(35);
@@ -271,11 +271,12 @@ fn tool_settings_carry_over_and_stay_valid() {
             thickness: 1,
             rect_shape: RectShape::Plain,
             box_style: BoxStyle::Single,
+            gradient: GradientSettings::default(),
         }
     );
 
     let mut to = session();
-    to.adopt_tool_settings(settings);
+    to.adopt_tool_settings(settings.clone());
     assert_eq!(to.tool_settings(), settings);
     assert_eq!(to.right_tool(), Tool::Fill);
     assert_eq!(to.mask(), settings.mask);
