@@ -441,8 +441,10 @@ fn erased(mask: Mask) -> impl Fn(Cell) -> Cell {
 /// `points` each widened by the `offsets` of a footprint, every cell once, in the order it first
 /// appears.
 fn widened(points: &[(i32, i32)], offsets: &[(i32, i32)]) -> Vec<(i32, i32)> {
-    let mut seen = std::collections::HashSet::with_capacity(points.len() * offsets.len());
-    let mut cells = Vec::with_capacity(points.len() * offsets.len());
+    // Neighbouring dabs mostly overlap: reserving `points * offsets` would ask tens of megabytes
+    // for a long thick line on every preview frame, for a fraction of them in use.
+    let mut seen = std::collections::HashSet::new();
+    let mut cells = Vec::new();
     for &(x, y) in points {
         for &(dx, dy) in offsets {
             let cell = (x + dx, y + dy);
