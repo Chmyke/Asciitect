@@ -30,9 +30,20 @@ export class Browser {
     const browser = new Browser(spawn(exe, args, { stdio: 'ignore' }), profile);
     try {
       const portFile = join(profile, 'DevToolsActivePort');
-      for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
-      if (!existsSync(portFile)) throw new Error('Edge did not open a debugging port');
-      const [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+      // The file can show before Edge has finished writing it, still locked (EBUSY) or with its
+      // first line only: it is read again until it holds the port and the path.
+      let port, path, lastError;
+      for (let i = 0; i < 100 && !(port && path); i++) {
+        if (existsSync(portFile)) {
+          try {
+            [port, path] = readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        if (!(port && path)) await sleep(100);
+      }
+      if (!(port && path)) throw new Error(`Edge did not open a debugging port${lastError ? `: ${lastError.message}` : ''}`);
       await browser.connect(`ws://127.0.0.1:${port}${path}`);
     } catch (error) {
       browser.abort(); // no Edge process and no profile folder may outlive a failed launch
