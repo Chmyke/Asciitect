@@ -380,10 +380,10 @@ impl Browser for WebBrowser {
             return;
         };
         let speak = Reflect::get(window.as_ref(), &JsValue::from_str(SPEAK_KEY)).ok();
-        if let Some(speak) = speak.and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
-            if let Err(error) = speak.call1(&JsValue::NULL, &JsValue::from_str(code)) {
-                log::warn!("The page could not change its language: {error:?}"); // text-ok
-            }
+        if let Some(speak) = speak.and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+            && let Err(error) = speak.call1(&JsValue::NULL, &JsValue::from_str(code))
+        {
+            log::warn!("The page could not change its language: {error:?}"); // text-ok
         }
     }
 

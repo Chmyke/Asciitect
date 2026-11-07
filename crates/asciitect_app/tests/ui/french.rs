@@ -141,7 +141,10 @@ fn french_cuts(open: impl Fn(&mut Window)) -> Vec<String> {
 }
 
 /// Every screen of the list, with what French cuts on it.
-fn all_cuts(screens: &[(&str, &dyn Fn(&mut Window))]) -> Vec<String> {
+/// A screen: its name, and how to open it on a fresh window.
+type Screen<'a> = (&'a str, &'a dyn Fn(&mut Window));
+
+fn all_cuts(screens: &[Screen]) -> Vec<String> {
     screens
         .iter()
         .flat_map(|(name, open)| {
@@ -220,7 +223,7 @@ fn no_french_text_is_cut_where_english_is_not() {
             "the workshop is open"
         );
     };
-    let screens: Vec<(&str, &dyn Fn(&mut Window))> = vec![
+    let screens: Vec<Screen> = vec![
         ("start", &|_: &mut Window| {}),
         ("pencil", &pencil),
         ("line", &line),
