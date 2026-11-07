@@ -50,9 +50,20 @@ if (-not ([string]$info.ProductVersion).StartsWith($version, [StringComparison]:
     throw "Setup version info mismatch: ProductVersion is '$($info.ProductVersion)'"
 }
 try {
-    foreach ($pass in 'First install', 'Install over itself') {
-        $p = Start-Process -FilePath $setup -ArgumentList ($silent + ('/DIR="' + $appDir + '"')) -PassThru -Wait
+    # First in French, then over itself in English: each pass leaves the code of its language
+    # beside the program (its first launch speaks it) and names the drawings' type in it.
+    $passes = @(
+        @{ Name = 'First install, in French'; Lang = 'french'; Code = 'fr'; Type = 'Dessin Asciitect' },
+        @{ Name = 'Install over itself, in English'; Lang = 'english'; Code = 'en'; Type = 'Asciitect drawing' }
+    )
+    foreach ($run in $passes) {
+        $pass = $run.Name
+        $p = Start-Process -FilePath $setup -ArgumentList ($silent + ('/DIR="' + $appDir + '"') + ('/LANG=' + $run.Lang)) -PassThru -Wait
         if ($p.ExitCode -ne 0) { throw "$pass failed: $($p.ExitCode)" }
+        $code = [IO.File]::ReadAllText((Join-Path $appDir 'language.txt')).Trim()
+        if ($code -cne $run.Code) { throw "$pass left the language '$code', expected '$($run.Code)'" }
+        $typeName = (Get-Item -LiteralPath "$classes\Asciitect.Drawing" -ErrorAction SilentlyContinue).GetValue('')
+        if ($typeName -cne $run.Type) { throw "$pass named the file type '$typeName', expected '$($run.Type)'" }
         # The entry Windows lists the program by, and the one the uninstaller is found through.
         $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
         if (-not $entry) { throw 'The uninstall entry is missing' }

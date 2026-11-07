@@ -99,11 +99,21 @@
   }
   </script>
   <script type="module">
-    // French when the browser's language starts with "fr", English otherwise. Done first, before the program loads.
+    // The language the program stored in its settings (its Settings panel), else French when the browser's language
+    // starts with "fr", English otherwise. Done first, before the program loads; the program calls asciitectSpeak
+    // when the person picks another language.
     const texts = JSON.parse(document.getElementById('texts').textContent);
-    const lang = (navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
-    document.documentElement.lang = lang;
-    for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = texts[lang][element.dataset.i18n];
+    const storedLanguage = () => {
+      try { return /^language (\w+)\s*$/m.exec(localStorage.getItem('asciitect-preferences') || '')?.[1]; } catch { return undefined; }
+    };
+    const speak = (code) => {
+      const lang = code in texts ? code : 'en';
+      document.documentElement.lang = lang;
+      for (const element of document.querySelectorAll('[data-i18n]')) element.textContent = texts[lang][element.dataset.i18n];
+    };
+    const stored = storedLanguage();
+    speak(stored ?? ((navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en'));
+    window.asciitectSpeak = speak;
     // Each panel that offers it carries its own Reload button.
     for (const button of document.querySelectorAll('.reload')) button.addEventListener('click', () => location.reload());
     // A browser can lack WebAssembly altogether (an old one, or one set up without it).

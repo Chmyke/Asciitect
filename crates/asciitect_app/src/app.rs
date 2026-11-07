@@ -534,6 +534,9 @@ impl App {
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());
+                if let Some(browser) = &self.browser {
+                    browser.speak(lang.code());
+                }
                 self.dialog = Some(Dialog::Settings);
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {

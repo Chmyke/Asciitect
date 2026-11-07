@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.13",
+    "date": "2026-11-07",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.",
+        "fr": "Asciitect parle maintenant français : il prend tout seul la langue de votre système, et la nouvelle roue des réglages vous laisse en changer quand vous voulez, sans redémarrer."
+      }
+    ]
+  },
+  {
     "version": "0.1.12",
     "date": "2026-10-30",
     "items": [

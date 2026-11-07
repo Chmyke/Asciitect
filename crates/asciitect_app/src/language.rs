@@ -74,16 +74,10 @@ pub fn system() -> Option<String> {
     locale_of_env(|name| std::env::var(name).ok())
 }
 
-/// The first locale of the browser's list, else its one language.
+/// The language of the browser, as the page (`index.html`) reads it for its own texts.
 #[cfg(target_arch = "wasm32")]
 pub fn system() -> Option<String> {
-    let navigator = web_sys::window()?.navigator();
-    navigator
-        .languages()
-        .get(0)
-        .as_string()
-        .filter(|code| !code.is_empty())
-        .or_else(|| navigator.language())
+    web_sys::window()?.navigator().language()
 }
 
 /// The locale the environment names, in the order POSIX reads them: `LC_ALL`, `LC_MESSAGES`,

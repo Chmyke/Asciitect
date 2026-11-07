@@ -551,6 +551,19 @@ await scenario('the banner speaks French when the browser does', { inject: [`Obj
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
 
+// The language picked in the program's Settings wins over the browser's, and a change of it reaches the page.
+await scenario('the page speaks the language stored in the settings, and follows a change', {
+  inject: [`try { localStorage.setItem('asciitect-preferences', 'asciitect-preferences 1\\nlanguage fr\\n'); } catch {}`],
+}, async (b) => {
+  await waitState(b, 'running');
+  await textsAre(b, 'fr');
+  await b.eval(`window.asciitectSpeak('en')`);
+  await textsAre(b, 'en');
+  await b.eval(`window.asciitectSpeak('de')`);
+  await textsAre(b, 'en');
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
+
 /**
  * Where the timeline is in the 1280 x 800 window of the bench, read on a capture of it: the number of
  * frame 1, and the entry "Duplicate frame" of the menu a right click on it opens.

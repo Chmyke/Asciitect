@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #error AppVersion is missing: build with packaging/build-installer.ps1
 #endif
 [Setup]
@@ -31,11 +31,25 @@ WizardStyle=modern
 ; No AppMutex: the program creates no mutex, so Setup would have nothing to look for. The
 ; [Code] section closes the running program itself, by its exact path. Restart Manager
 ; (CloseApplications) stays as a fallback.
+; The language dialog opens on the language of Windows; the program speaks the one chosen.
+ShowLanguageDialog=yes
+LanguageDetectionMethod=uilanguage
 CloseApplications=yes
 RestartApplications=no
 ChangesAssociations=yes
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+
+[CustomMessages]
+english.LanguageCode=en
+french.LanguageCode=fr
+english.LaunchAsciitect=Launch Asciitect
+french.LaunchAsciitect=Lancer Asciitect
+english.DrawingType=Asciitect drawing
+french.DrawingType=Dessin Asciitect
+english.RemovedNotice=Asciitect is removed. Your drawings are untouched. Its settings, font library and backups stay in %APPDATA%\Asciitect: delete that folder to remove them.
+french.RemovedNotice=Asciitect est désinstallé. Vos dessins sont intacts. Ses réglages, sa bibliothèque de polices et ses copies de secours restent dans %APPDATA%\Asciitect : supprimez ce dossier pour les effacer.
 [Files]
 Source: "..\target\release\asciitect.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
@@ -48,11 +62,15 @@ Root: HKCU; Subkey: "Software\Classes\.asciitect"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.asciitect\OpenWithProgids"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.asciitect"; ValueType: string; ValueName: ""; ValueData: "Asciitect.Drawing"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.asciitect\OpenWithProgids"; ValueType: string; ValueName: "Asciitect.Drawing"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing"; ValueType: string; ValueName: ""; ValueData: "Asciitect drawing"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing"; ValueType: string; ValueName: ""; ValueData: "{cm:DrawingType}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\asciitect.exe,0"
 Root: HKCU; Subkey: "Software\Classes\Asciitect.Drawing\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\asciitect.exe"" ""%1"""
+[UninstallDelete]
+; Written by [Code] after the files, so the uninstaller does not know it otherwise.
+Type: files; Name: "{app}\language.txt"
+
 [Run]
-Filename: "{app}\asciitect.exe"; Description: "Launch Asciitect"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\asciitect.exe"; Description: "{cm:LaunchAsciitect}"; Flags: nowait postinstall skipifsilent
 [Code]
 function GetTickCount: Cardinal;
   external 'GetTickCount@kernel32.dll stdcall';
@@ -132,6 +150,14 @@ begin
   end;
 end;
 
+{ The program reads the language chosen here from language.txt beside it, at its first launch
+  only: a language the person later picks in its Settings wins. }
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    SaveStringToFile(ExpandConstant('{app}\language.txt'), CustomMessage('LanguageCode'), False);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   CloseRunningAsciitect;
@@ -149,5 +175,5 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and not UninstallSilent then
-    MsgBox('Asciitect is removed. Your drawings are untouched. Its settings, font library and backups stay in %APPDATA%\Asciitect: delete that folder to remove them.', mbInformation, MB_OK);
+    MsgBox(CustomMessage('RemovedNotice'), mbInformation, MB_OK);
 end;

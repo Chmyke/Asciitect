@@ -239,6 +239,10 @@ pub trait Browser {
     /// Raises or lowers the browser's confirmation before the tab is closed, reloaded or left.
     fn warn_before_leaving(&self, warn: bool);
 
+    /// Tells the page the language the interface now speaks (`en`, `fr`), so that its own texts
+    /// (the banner, the screens of a failure) follow. Nothing to do where there is no page.
+    fn speak(&self, _code: &str) {}
+
     /// The copies that tabs now gone left behind, oldest first, as found when the page opened.
     /// Empty when there is none or the browser's storage cannot be read.
     fn earlier_backups(&self) -> Vec<EarlierBackup>;

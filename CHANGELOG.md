@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13 · 2026-11-07
+
+- **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.
+
 ## 0.1.12 · 2026-10-30
 
 - **New** · Effects come alive: stack hues, levels or a color or character swap on a layer or a whole group, change your mind whenever you like, and nothing is set in stone until you press Apply.

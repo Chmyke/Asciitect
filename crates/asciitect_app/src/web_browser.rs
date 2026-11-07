@@ -30,6 +30,9 @@ use crate::browser::{
 /// The one key under which the page's memory holds the text of the settings.
 const PREFERENCES_KEY: &str = "asciitect-preferences"; // text-ok
 
+/// The page's function that puts its own texts in a language (`index.html`).
+const SPEAK_KEY: &str = "asciitectSpeak"; // text-ok
+
 /// How long a download's address stays valid before the page lets go of it, in milliseconds.
 const DOWNLOAD_ADDRESS_LIFETIME: i32 = 60_000;
 
@@ -370,6 +373,16 @@ impl Browser for WebBrowser {
 
     fn warn_before_leaving(&self, warn: bool) {
         self.warn.set(warn);
+    }
+
+    fn speak(&self, code: &str) {
+        let Some(window) = web_sys::window() else { return };
+        let speak = Reflect::get(window.as_ref(), &JsValue::from_str(SPEAK_KEY)).ok();
+        if let Some(speak) = speak.and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
+            if let Err(error) = speak.call1(&JsValue::NULL, &JsValue::from_str(code)) {
+                log::warn!("The page could not change its language: {error:?}"); // text-ok
+            }
+        }
     }
 
     // The backup copy is the page's object; these seven relay to it. The copies of tabs now gone
