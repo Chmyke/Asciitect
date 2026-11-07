@@ -221,6 +221,7 @@ impl Preferences {
                 "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),       // text-ok
                 key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
                 key if key.starts_with("filter-") => prefs.filters.read(key, value), // text-ok
+                // text-ok: a key of the file
                 "language" if !value.trim().is_empty() => {
                     prefs.language = Some(value.trim().to_owned());
                 }

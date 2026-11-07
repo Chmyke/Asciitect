@@ -28,10 +28,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
             format!("Durée de chacune des {count} images sélectionnées").into()
         }
         T::DurationOfFrame => "Durée de l'image".into(),
-        T::Fps { value, decimals } => {
-            format!("{} i/s", rate(*value, *decimals).replace('.', ",")).into()
-        }
-        T::FpsBelowHundredth => "< 0,01 i/s".into(),
+        T::Fps { value, decimals } => format!("{} i/s", rate(*value, *decimals)).into(),
+        T::FpsBelowHundredth => "< 0.01 i/s".into(),
         T::Frames => "Images".into(),
         T::AddFrame => "Ajouter une image".into(),
         T::AddFrameTip => "Ajouter une image vide après celle-ci".into(),
