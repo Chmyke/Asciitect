@@ -4,109 +4,111 @@ use std::borrow::Cow;
 
 use crate::FontsText;
 
-/// `n` and the word, with an `s` unless there is exactly one.
+/// `n` and the word, with an `s` when there are more than one (French counts 0 and 1 as singular).
 fn counted(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+    format!("{n} {word}{}", if n > 1 { "s" } else { "" })
 }
 
 pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
     use FontsText as F;
     match t {
-        F::DefaultFontName => "My font".into(),
-        F::ReservedNameSuffix => " font".into(),
-        F::DocumentFont => "Document font".into(),
-        F::Fonts => "Fonts".into(),
-        F::MatchingNote => "Matching characters change throughout the drawing.\nUnmatched glyphs are kept and fitted to the new cell size.".into(),
+        F::DefaultFontName => "Ma police".into(),
+        F::ReservedNameSuffix => " police".into(),
+        F::DocumentFont => "Police du document".into(),
+        F::Fonts => "Polices".into(),
+        F::MatchingNote => "Les caractères correspondants changent dans tout le dessin.\nLes glyphes sans correspondance sont gardés et ajustés à la nouvelle taille de case.".into(),
         F::LacksCharacters { characters, cells } => format!(
-            "This font lacks {} of the drawing ({}).",
-            counted(*characters, "character"),
-            counted(*cells, "cell")
+            "Il manque à cette police {} du dessin ({}).",
+            counted(*characters, "caractère"),
+            counted(*cells, "case")
         )
         .into(),
-        F::AllCharactersPresent => "Every character of the drawing is in this font.".into(),
-        F::ReplaceLacking => "Replace them with the closest characters".into(),
+        F::AllCharactersPresent => "Tous les caractères du dessin sont dans cette police.".into(),
+        F::ReplaceLacking => "Les remplacer par les caractères les plus proches".into(),
         F::CouldNotStartConversion { error } => {
-            format!("Could not start font conversion: {error}").into()
+            format!("Impossible de lancer la conversion de la police : {error}").into()
         }
-        F::FontFileUnreadable => "The font file could not be read to the end.".into(),
-        F::ConversionUnfinished => "Font conversion could not finish.".into(),
-        F::Cell => "Cell".into(),
+        F::FontFileUnreadable => "Le fichier de police n'a pas pu être lu jusqu'au bout.".into(),
+        F::ConversionUnfinished => "La conversion de la police n'a pas pu aboutir.".into(),
+        F::Cell => "Case".into(),
         F::Pixels { value } => format!("{value} px").into(),
         F::PixelsSuffix => " px".into(),
         F::TypeSizePixels { value } => format!("{value:.2} px").into(),
-        F::ImportNote => "All supported printable characters are imported. Pixels outside the cell are clipped.".into(),
+        F::ImportNote => "Tous les caractères imprimables pris en charge sont importés. Les pixels hors de la case sont coupés.".into(),
         F::CouldNotStartReading { error } => {
-            format!("Could not start reading the font: {error}").into()
+            format!("Impossible de commencer la lecture de la police : {error}").into()
         }
-        F::ExportAsciifont => "Export .asciifont…".into(),
+        F::ExportAsciifont => "Exporter en .asciifont…".into(),
         F::LibraryRowSummary {
             width,
             height,
             glyphs,
         } => format!("{width}×{height} · {}", super::errors::grouped(*glyphs as u64)).into(),
-        F::ThisDrawing => "This drawing".into(),
-        F::BuiltIn => "Built-in".into(),
-        F::Yours => "Yours".into(),
-        F::NoneYetImport => "None yet. Import a font to keep it here.".into(),
-        F::Import => "Import…".into(),
-        F::Converting => "Converting…".into(),
-        F::FromFile { file } => format!("From {file}").into(),
-        F::Size => "Size".into(),
-        F::Ink => "Ink".into(),
-        F::Rename => "Rename".into(),
-        F::Delete => "Delete".into(),
-        F::KeepInMyFonts => "Keep in my fonts".into(),
-        F::RemoveFromList => "Remove from list".into(),
+        F::ThisDrawing => "Ce dessin".into(),
+        F::BuiltIn => "Fournies".into(),
+        F::Yours => "Les vôtres".into(),
+        F::NoneYetImport => "Aucune pour l'instant. Importez une police pour la garder ici.".into(),
+        F::Import => "Importer…".into(),
+        F::Converting => "Conversion…".into(),
+        F::FromFile { file } => format!("Depuis {file}").into(),
+        F::Size => "Taille".into(),
+        F::Ink => "Encre".into(),
+        F::Rename => "Renommer".into(),
+        F::Delete => "Supprimer".into(),
+        F::KeepInMyFonts => "Garder dans mes polices".into(),
+        F::RemoveFromList => "Retirer de la liste".into(),
         F::ConfirmDelete { name } => format!(
-            "Delete the font {name} from your fonts? Drawings that use it keep their copy."
+            "Supprimer la police {name} de vos polices ? Les dessins qui l'utilisent gardent leur copie."
         )
         .into(),
         F::CouldNotReadLibrary { error } => {
-            format!("Could not read the font library: {error}").into()
+            format!("Impossible de lire la bibliothèque de polices : {error}").into()
         }
         F::BadFontName => {
-            "Use a short font name with letters, numbers, spaces, dashes or underscores.".into()
+            "Choisissez un nom court, fait de lettres, chiffres, espaces, tirets ou soulignés.".into()
         }
-        F::ChooseDifferentName => "Choose a different name for this font.".into(),
-        F::FontNotInLibrary => "This font is no longer in the library.".into(),
-        F::NoGlyph => "No glyph".into(),
-        F::NoGlyphHint => "No glyph: paint backgrounds only".into(),
-        F::GlyphName { label } => format!("Glyph {label}").into(),
+        F::ChooseDifferentName => "Choisissez un autre nom pour cette police.".into(),
+        F::FontNotInLibrary => "Cette police n'est plus dans la bibliothèque.".into(),
+        F::NoGlyph => "Aucun glyphe".into(),
+        F::NoGlyphHint => "Aucun glyphe : peindre seulement les fonds".into(),
+        F::GlyphName { label } => format!("Glyphe {label}").into(),
         F::GlyphsHeading {
             count,
             width,
             height,
-        } => format!("Glyphs · {count} · {width}×{height}").into(),
-        F::GlyphWindowTitle => "Characters".into(),
-        F::TabRecent => "Recent".into(),
-        F::TabRecentNone => "No glyph used yet".into(),
-        F::TabLetters => "Letters".into(),
-        F::TabDigits => "Digits".into(),
-        F::TabPunctuation => "Punctuation".into(),
-        F::TabMath => "Math".into(),
-        F::TabArrows => "Arrows".into(),
-        F::TabLines => "Lines".into(),
-        F::TabBlocks => "Blocks".into(),
-        F::TabGeometric => "Geometric".into(),
+        } => format!("Glyphes · {count} · {width}×{height}").into(),
+        F::GlyphWindowTitle => "Caractères".into(),
+        F::TabRecent => "Récents".into(),
+        F::TabRecentNone => "Aucun glyphe utilisé pour l'instant".into(),
+        F::TabLetters => "Lettres".into(),
+        F::TabDigits => "Chiffres".into(),
+        F::TabPunctuation => "Ponctuation".into(),
+        F::TabMath => "Maths".into(),
+        F::TabArrows => "Flèches".into(),
+        F::TabLines => "Traits".into(),
+        F::TabBlocks => "Blocs".into(),
+        F::TabGeometric => "Formes".into(),
         F::TabBraille => "Braille".into(),
-        F::TabOther => "Other".into(),
-        F::TabMine => "Mine".into(),
-        F::TabAll => "All".into(),
-        F::GlyphEditor => "Glyph editor".into(),
-        F::NewGlyph => "New glyph".into(),
-        F::SelectGlyph => "Select a glyph to edit its pixels.".into(),
+        F::TabOther => "Autres".into(),
+        F::TabMine => "Les miens".into(),
+        F::TabAll => "Tous".into(),
+        F::GlyphEditor => "Éditeur de glyphe".into(),
+        F::NewGlyph => "Nouveau glyphe".into(),
+        F::SelectGlyph => "Choisissez un glyphe pour modifier ses pixels.".into(),
         F::GlyphCode { ch } => format!("{ch} · U+{:04X}", *ch as u32).into(),
-        F::GlyphUses { count } => format!("{count} uses").into(),
-        F::EditsUpdate => "Edits update every use in the drawing.".into(),
-        F::GlyphPixels => "Glyph pixels".into(),
-        F::DrawErase => "Left: draw · Right: erase".into(),
-        F::DuplicateGlyph => "Duplicate glyph".into(),
-        F::DuplicateGlyphHint => {
-            "Create an independent variant; the drawing keeps the original.".into()
+        F::GlyphUses { count } => {
+            format!("{count} utilisation{}", if *count > 1 { "s" } else { "" }).into()
         }
-        F::CharacterOptional => "Character (optional)".into(),
-        F::LeaveEmpty => "Leave empty for a drawing symbol without a keyboard character.".into(),
-        F::CreateGlyph => "Create glyph".into(),
-        F::UnusableCharacter => "Use one unassigned, printable character.".into(),
+        F::EditsUpdate => "Les retouches s'appliquent partout où il sert dans le dessin.".into(),
+        F::GlyphPixels => "Pixels du glyphe".into(),
+        F::DrawErase => "Gauche : dessiner · Droit : effacer".into(),
+        F::DuplicateGlyph => "Dupliquer le glyphe".into(),
+        F::DuplicateGlyphHint => {
+            "Crée une variante indépendante ; le dessin garde l'original.".into()
+        }
+        F::CharacterOptional => "Caractère (facultatif)".into(),
+        F::LeaveEmpty => "Laissez vide pour un symbole de dessin sans caractère du clavier.".into(),
+        F::CreateGlyph => "Créer le glyphe".into(),
+        F::UnusableCharacter => "Utilisez un seul caractère imprimable, encore non attribué.".into(),
     }
 }

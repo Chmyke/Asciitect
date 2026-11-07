@@ -4,46 +4,59 @@ use std::borrow::Cow;
 
 use crate::WorkshopText;
 
+/// The plural `s` of a French word: none for 0 and 1.
+fn s(n: u64) -> &'static str {
+    if n > 1 { "s" } else { "" }
+}
+
 pub(crate) fn workshop(t: &WorkshopText) -> Cow<'static, str> {
     use WorkshopText as T;
     match t {
-        T::Title => "Convert image".into(),
-        T::ClickHelp => "Click a cell to replace every cell of the same shade".into(),
-        T::Converting { done, total } => format!("Converting\u{2026} {done} / {total}").into(),
-        T::CellsShareShade { cells } => format!("{cells} cells share this shade").into(),
-        T::ImageOf { shown, images } => format!("Image {shown} of {images}").into(),
-        T::ResultLine { name, added } => format!(
-            "Result: a new layer \u{201c}{name}\u{201d}, {added} colours added to the palette"
-        )
-        .into(),
-        T::CompareHold => "Hold to compare with the image".into(),
-        T::Seed => "Seed".into(),
-        T::Shuffle => "Shuffle".into(),
-        T::LockTip => "Lock this section against Shuffle".into(),
-        T::LockSection { section } => format!("Lock {section}").into(),
-        T::NoBlocks => "This font has no block glyphs.".into(),
-        T::EditGlyphs => "Edit\u{2026}".into(),
-        T::SectionMethod => "METHOD".into(),
-        T::SectionSize => "SIZE".into(),
+        T::Title => "Convertir une image".into(),
+        T::ClickHelp => {
+            "Cliquez sur une case pour remplacer toutes les cases de la même nuance".into()
+        }
+        T::Converting { done, total } => format!("Conversion\u{2026} {done} / {total}").into(),
+        T::CellsShareShade { cells } => {
+            format!("{cells} case{} de cette nuance", s(*cells as u64)).into()
+        }
+        T::ImageOf { shown, images } => format!("Image {shown} sur {images}").into(),
+        T::ResultLine { name, added } => {
+            let p = s(*added as u64);
+            format!(
+                "Résultat : un nouveau calque « {name} », {added} couleur{} ajoutée{} à la palette",
+                p, p
+            )
+            .into()
+        }
+        T::CompareHold => "Maintenir pour comparer avec l'image".into(),
+        T::Seed => "Graine".into(),
+        T::Shuffle => "Mélanger".into(),
+        T::LockTip => "Protéger cette section de Mélanger".into(),
+        T::LockSection { section } => format!("Verrouiller {section}").into(),
+        T::NoBlocks => "Cette police n'a pas de glyphes de blocs.".into(),
+        T::EditGlyphs => "Modifier\u{2026}".into(),
+        T::SectionMethod => "MÉTHODE".into(),
+        T::SectionSize => "TAILLE".into(),
         T::SectionImage => "IMAGE".into(),
-        T::SectionGlyphs => "GLYPHS".into(),
-        T::SectionColours => "COLOURS".into(),
-        T::SectionDither => "DITHER".into(),
-        T::MethodShape => "Shape".into(),
-        T::MethodDensity => "Density".into(),
-        T::MethodEdges => "Edges".into(),
-        T::MethodBlocks => "Blocks".into(),
-        T::EdgeThreshold => "Edge threshold".into(),
-        T::Brightness => "Brightness".into(),
-        T::Contrast => "Contrast".into(),
+        T::SectionGlyphs => "GLYPHES".into(),
+        T::SectionColours => "COULEURS".into(),
+        T::SectionDither => "TRAMAGE".into(),
+        T::MethodShape => "Forme".into(),
+        T::MethodDensity => "Densité".into(),
+        T::MethodEdges => "Contours".into(),
+        T::MethodBlocks => "Blocs".into(),
+        T::EdgeThreshold => "Seuil des contours".into(),
+        T::Brightness => "Luminosité".into(),
+        T::Contrast => "Contraste".into(),
         T::Gamma => "Gamma".into(),
-        T::Sharpen => "Sharpen".into(),
-        T::DetailTexture => "Detail \u{2194} Texture".into(),
-        T::Count => "Count".into(),
-        T::Dither => "Dither".into(),
-        T::Variants => "Variants".into(),
-        T::DrawingPalette => "Drawing palette".into(),
-        T::FromImage => "From image".into(),
+        T::Sharpen => "Netteté".into(),
+        T::DetailTexture => "Détail \u{2194} Texture".into(),
+        T::Count => "Nombre".into(),
+        T::Dither => "Tramage".into(),
+        T::Variants => "Variantes".into(),
+        T::DrawingPalette => "Palette du dessin".into(),
+        T::FromImage => "De l'image".into(),
         T::SizeLine {
             cols,
             rows,
@@ -51,56 +64,66 @@ pub(crate) fn workshop(t: &WorkshopText) -> Cow<'static, str> {
             cell_w,
             cell_h,
         } => {
-            let pitch = if *square { "square" } else { "native" };
-            format!("{cols} \u{d7} {rows} cells \u{b7} pitch {pitch} {cell_w}\u{d7}{cell_h}").into()
+            let pitch = if *square { "carré" } else { "natif" };
+            format!("{cols} \u{d7} {rows} cases \u{b7} pas {pitch} {cell_w}\u{d7}{cell_h}").into()
         }
-        T::GlyphAllowed => "allowed".into(),
-        T::GlyphBanned => "banned".into(),
-        T::GlyphFavourite => "favourite".into(),
-        T::GlyphInRamp => "in the ramp".into(),
-        T::GlyphOutOfRamp => "out of the ramp".into(),
-        T::GlyphsInRamp { count } => format!("{count} glyphs in the ramp").into(),
+        T::GlyphAllowed => "autorisé".into(),
+        T::GlyphBanned => "banni".into(),
+        T::GlyphFavourite => "favori".into(),
+        T::GlyphInRamp => "dans la gamme".into(),
+        T::GlyphOutOfRamp => "hors de la gamme".into(),
+        T::GlyphsInRamp { count } => {
+            format!("{count} glyphe{} dans la gamme", s(*count as u64)).into()
+        }
         T::GlyphsSummary {
             allowed,
             banned,
             favourite,
-        } => {
-            format!("{allowed} allowed \u{b7} {banned} banned \u{b7} {favourite} favourite").into()
+        } => format!(
+            "{allowed} autorisé{} \u{b7} {banned} banni{} \u{b7} {favourite} favori{}",
+            s(*allowed as u64),
+            s(*banned as u64),
+            s(*favourite as u64)
+        )
+        .into(),
+        T::SelectedShade => "NUANCE CHOISIE".into(),
+        T::GlyphBestMatches => "GLYPHE \u{b7} MEILLEURS D'ABORD".into(),
+        T::ForegroundNearby => "ENCRE \u{b7} COULEURS VOISINES".into(),
+        T::BackgroundNearby => "FOND \u{b7} COULEURS VOISINES".into(),
+        T::Replacements => "REMPLACEMENTS".into(),
+        T::RulesNote => {
+            "Chacun s'annule seul. Ils restent valables quand les curseurs bougent.".into()
         }
-        T::SelectedShade => "SELECTED SHADE".into(),
-        T::GlyphBestMatches => "GLYPH \u{b7} BEST MATCHES FIRST".into(),
-        T::ForegroundNearby => "FOREGROUND \u{b7} NEARBY COLOURS".into(),
-        T::BackgroundNearby => "BACKGROUND \u{b7} NEARBY COLOURS".into(),
-        T::Replacements => "REPLACEMENTS".into(),
-        T::RulesNote => "Each one undoes on its own. They stay valid when sliders move.".into(),
-        T::ShadeOn { glyph, background } => {
-            format!("\u{201c}{glyph}\u{201d} on #{background}").into()
+        T::ShadeOn { glyph, background } => format!("« {glyph} » sur #{background}").into(),
+        T::ShadeInk { ink, cells } => {
+            format!("encre #{ink} \u{b7} {cells} case{}", s(*cells as u64)).into()
         }
-        T::ShadeInk { ink, cells } => format!("ink #{ink} \u{b7} {cells} cells").into(),
-        T::Empty => "Empty".into(),
+        T::Empty => "Vide".into(),
         T::GlyphTile { glyph, current } => {
-            let state = if *current { "current" } else { "replace" };
-            format!("Glyph {glyph} \u{b7} {state}").into()
+            let state = if *current { "actuel" } else { "remplacer" };
+            format!("Glyphe {glyph} \u{b7} {state}").into()
         }
         T::Swatch {
             background,
             hex,
             current,
         } => {
-            let side = if *background { "Background" } else { "Ink" };
-            let current = if *current { " \u{b7} current" } else { "" };
+            let side = if *background { "Fond" } else { "Encre" };
+            let current = if *current { " \u{b7} actuelle" } else { "" };
             format!("{side} #{hex}{current}").into()
         }
-        T::BanGlyph => "Ban glyph".into(),
-        T::FavouriteGlyph => "Favourite glyph".into(),
-        T::RuleCells { cells } => format!("{cells} cells").into(),
-        T::RemoveRule { place } => format!("Remove rule {place}").into(),
-        T::PastedImage => "Pasted image".into(),
+        T::BanGlyph => "Bannir le glyphe".into(),
+        T::FavouriteGlyph => "Glyphe favori".into(),
+        T::RuleCells { cells } => format!("{cells} case{}", s(u64::from(*cells))).into(),
+        T::RemoveRule { place } => format!("Retirer la règle {place}").into(),
+        T::PastedImage => "Image collée".into(),
         T::TooLarge { most } => {
-            format!("This drawing is too large to convert (at most {most} cells at this pitch).")
+            format!("Ce dessin est trop grand pour être converti (au plus {most} cases à ce pas).")
                 .into()
         }
-        T::CouldNotStart { error } => format!("Could not start the conversion: {error}").into(),
-        T::ConversionLost => "The conversion stopped unexpectedly.".into(),
+        T::CouldNotStart { error } => {
+            format!("Impossible de lancer la conversion : {error}").into()
+        }
+        T::ConversionLost => "La conversion s'est arrêtée de façon inattendue.".into(),
     }
 }

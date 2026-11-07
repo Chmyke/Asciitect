@@ -14,6 +14,50 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     // Symbols and names that do not translate.
     ("common.rs", "CommonText::CloseMark"), // the × of a close button
     ("common.rs", "CommonText::Ok"),        // « OK » is French too
+    // Words spelled the same in French.
+    ("bars.rs", "B::Animation"),
+    ("dialogs.rs", "D::Pause"),
+    ("dialogs.rs", "D::Timeline"),
+    ("effects.rs", "E::Saturation"),
+    ("errors.rs", "MirrorAxis::Horizontal"),
+    ("errors.rs", "MirrorAxis::Vertical"),
+    ("file.rs", "F::FilterImages"),
+    ("layer.rs", "LayerProperty::Position"),
+    ("layer.rs", "LayerProperty::Rotation"),
+    ("shortcuts.rs", "S::ActionEllipse"),
+    ("shortcuts.rs", "S::ActionLasso"),
+    ("shortcuts.rs", "S::ActionRect"),
+    ("tools.rs", "T::BoxDouble"),
+    ("tools.rs", "T::FillTouchingShort"),
+    ("tools.rs", "T::GradientRadial"),
+    ("tools.rs", "T::Visible"),
+    ("workshop.rs", "T::Gamma"),
+    ("workshop.rs", "T::SectionImage"),
+    // Names, units, formats and keys known to all.
+    ("dialogs.rs", "D::AppVersion"),
+    ("dialogs.rs", "D::ExportPixels"),
+    ("dialogs.rs", "D::FormatGif"),
+    ("dialogs.rs", "D::FormatPng"),
+    ("dialogs.rs", "D::FormatTxt"),
+    ("file.rs", "F::AppName"),
+    ("file.rs", "F::WindowTitle"),
+    ("fonts.rs", "F::GlyphCode"),
+    ("fonts.rs", "F::Pixels"),
+    ("fonts.rs", "F::PixelsSuffix"),
+    ("fonts.rs", "F::TabBraille"),
+    ("fonts.rs", "F::TypeSizePixels"),
+    ("layer.rs", "L::AxisField"),
+    ("layer.rs", "L::AxisX"),
+    ("layer.rs", "L::AxisY"),
+    ("shortcuts.rs", "S::ModCmd"),
+    ("shortcuts.rs", "S::ModCtrl"),
+    ("timeline.rs", "T::DurationSuffix"),
+    ("timeline.rs", "T::LongestDuration"),
+    ("timeline.rs", "T::SoloMark"),
+    ("tools.rs", "T::BoxAscii"),
+    ("tools.rs", "T::HexField"),
+    ("tools.rs", "T::SizeLabel"),
+    ("tools.rs", "T::SizePixels"),
 ];
 
 /// One arm of a table: the fields its pattern binds, the placeholders of its texts and its
@@ -126,7 +170,12 @@ fn placeholders(literals: &[String]) -> BTreeSet<String> {
     for lit in literals {
         let mut rest = lit.as_str();
         while let Some(open) = rest.find('{') {
+            let escape = rest[..open].ends_with("\\u");
             rest = &rest[open + 1..];
+            if escape {
+                // `\u{201c}`: a character written by its code, not a value.
+                continue;
+            }
             if rest.starts_with('{') {
                 rest = &rest[1..];
                 continue;

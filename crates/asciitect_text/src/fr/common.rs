@@ -6,11 +6,11 @@ use crate::CommonText;
 
 pub(crate) fn common(t: &CommonText) -> Cow<'static, str> {
     Cow::Borrowed(match t {
-        CommonText::Apply => "Apply",
-        CommonText::Cancel => "Cancel",
+        CommonText::Apply => "Appliquer",
+        CommonText::Cancel => "Annuler",
         CommonText::Ok => "OK",
-        CommonText::Close => "Close",
+        CommonText::Close => "Fermer",
         CommonText::CloseMark => "×",
-        CommonText::Name => "Name",
+        CommonText::Name => "Nom",
     })
 }

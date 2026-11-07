@@ -9,10 +9,10 @@ use crate::keys::LayerProperty;
 pub(crate) fn property(p: LayerProperty) -> &'static str {
     match p {
         LayerProperty::Position => "Position",
-        LayerProperty::Anchor => "Anchor",
-        LayerProperty::Scale => "Scale",
+        LayerProperty::Anchor => "Ancre",
+        LayerProperty::Scale => "Échelle",
         LayerProperty::Rotation => "Rotation",
-        LayerProperty::Opacity => "Opacity",
+        LayerProperty::Opacity => "Opacité",
     }
 }
 
@@ -20,13 +20,13 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
     use LayerText as L;
     Cow::Borrowed(match t {
         L::Current { name } => return Cow::Owned(name.clone()),
-        L::Animate(p) => return Cow::Owned(format!("Animate {}", property(*p))),
+        L::Animate(p) => return Cow::Owned(format!("Animer : {}", property(*p))),
         L::Freeze(p) => {
-            return Cow::Owned(format!("Stop animating {} (animated)", property(*p)));
+            return Cow::Owned(format!("Ne plus animer : {} (animé)", property(*p)));
         }
         L::FreezeKeyed(p) => {
             return Cow::Owned(format!(
-                "Stop animating {} (key at this frame)",
+                "Ne plus animer : {} (clé sur cette image)",
                 property(*p)
             ));
         }
@@ -34,17 +34,17 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
             return Cow::Owned(format!("{} {}", property(*p), if *y { "Y" } else { "X" }));
         }
         L::Property(p) => property(*p),
-        L::Section => "Layer",
+        L::Section => "Calque",
         L::AxisX => "X",
         L::AxisY => "Y",
         L::PercentSuffix => " %",
         L::DegreesSuffix => "°",
-        L::ToolMoveLayer => "Move layer",
-        L::GestureMove => "Move the layer",
-        L::GestureMoveHow => "Drag with Move layer",
-        L::GestureRotate => "Turn the layer",
-        L::GestureRotateHow => "Shift + drag with Move layer",
-        L::GestureScale => "Scale the layer",
-        L::GestureScaleHow => "Ctrl + drag with Move layer",
+        L::ToolMoveLayer => "Déplacer le calque",
+        L::GestureMove => "Déplacer le calque",
+        L::GestureMoveHow => "Glisser avec Déplacer le calque",
+        L::GestureRotate => "Tourner le calque",
+        L::GestureRotateHow => "Maj + glisser avec Déplacer le calque",
+        L::GestureScale => "Redimensionner le calque",
+        L::GestureScaleHow => "Ctrl + glisser avec Déplacer le calque",
     })
 }

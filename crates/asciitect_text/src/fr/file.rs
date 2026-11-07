@@ -9,87 +9,98 @@ pub(crate) fn file(t: &FileText) -> Cow<'static, str> {
     match t {
         F::AppName => "Asciitect".into(),
         F::WindowTitle { name } => format!("{name} - Asciitect").into(),
-        F::NotUtf8 => "stream did not contain valid UTF-8".into(),
-        F::EnterAName => "Enter a name.".into(),
-        F::NameForbiddenChars => "A name cannot contain any of these: \\ / : * ? \" < > |".into(),
-        F::NameReservedByWindows => "This name is reserved by Windows: choose another.".into(),
+        F::NotUtf8 => "le flux ne contenait pas d'UTF-8 valide".into(),
+        F::EnterAName => "Saisissez un nom.".into(),
+        F::NameForbiddenChars => {
+            "Un nom ne peut contenir aucun de ces caractères : \\ / : * ? \" < > |".into()
+        }
+        F::NameReservedByWindows => "Ce nom est réservé par Windows : choisissez-en un autre.".into(),
         F::NoFileDialog => {
-            "No file dialog could open. Install xdg-desktop-portal or zenity, then try again."
+            "Aucune fenêtre de fichiers n'a pu s'ouvrir. Installez xdg-desktop-portal ou zenity, puis réessayez."
                 .into()
         }
-        F::FilterProject => "Asciitect project".into(),
-        F::FilterPng => "PNG image".into(),
-        F::FilterGif => "GIF animation".into(),
-        F::FilterText => "Plain text".into(),
-        F::FilterFont => "Font".into(),
-        F::FilterAsciifont => "Asciitect font".into(),
+        F::FilterProject => "Projet Asciitect".into(),
+        F::FilterPng => "Image PNG".into(),
+        F::FilterGif => "Animation GIF".into(),
+        F::FilterText => "Texte brut".into(),
+        F::FilterFont => "Police".into(),
+        F::FilterAsciifont => "Police Asciitect".into(),
         F::FilterImages => "Images".into(),
-        F::RefusingOverwriteProject => "refusing to overwrite a project".into(),
-        F::RefusingOverwriteWithFont => "Refusing to overwrite a project with a font.".into(),
-        F::ProjectFile => "Project file".into(),
-        F::FontFile => "Font file".into(),
-        F::ImageFile => "Image file".into(),
-        F::FileTooLarge { noun, mib } => format!("{noun} exceeds the {mib} MiB limit.").into(),
-        F::BrowserCouldNotRead => "the browser could not read the file".into(),
+        F::RefusingOverwriteProject => "refus d'écraser un projet".into(),
+        F::RefusingOverwriteWithFont => "Refus d'écraser un projet avec une police.".into(),
+        F::ProjectFile => "Fichier de projet".into(),
+        F::FontFile => "Fichier de police".into(),
+        F::ImageFile => "Fichier image".into(),
+        F::FileTooLarge { noun, mib } => {
+            format!("{noun} trop volumineux : la limite est de {mib} Mio.").into()
+        }
+        F::BrowserCouldNotRead => "le navigateur n'a pas pu lire le fichier".into(),
         F::DownloadNotStarted { name } => {
-            format!("{name}: the browser could not start the download").into()
+            format!("{name} : le navigateur n'a pas pu lancer le téléchargement").into()
         }
-        F::UnsavedChanges => "Asciitect has unsaved changes.".into(),
-        F::BrowserKeepsNoBackup => "this browser keeps no backup".into(),
+        F::UnsavedChanges => "Asciitect a des modifications non enregistrées.".into(),
+        F::BrowserKeepsNoBackup => "ce navigateur ne garde aucune copie de secours".into(),
         F::BrowserBackupUnreadable { error } => {
-            format!("The browser's backup cannot be read: {error}").into()
+            format!("La copie de secours du navigateur est illisible : {error}").into()
         }
-        F::BackupGone => "This backup is no longer available.".into(),
-        F::CouldNotStartExport { error } => format!("Could not start the export: {error}").into(),
+        F::BackupGone => "Cette copie de secours n'est plus disponible.".into(),
+        F::CouldNotStartExport { error } => format!("Impossible de lancer l'export : {error}").into(),
         F::CouldNotStartReadingFile { name, error } => {
-            format!("Could not start reading {name}: {error}").into()
+            format!("Impossible de commencer la lecture de {name} : {error}").into()
         }
         F::CouldNotStartReadingImage { error } => {
-            format!("Could not start reading the image: {error}").into()
+            format!("Impossible de commencer la lecture de l'image : {error}").into()
         }
-        F::BackupFailed { problem } => format!("Automatic backup failed: {problem}").into(),
-        F::CouldNotRemoveBackup { error } => format!("Could not remove a backup: {error}").into(),
-        F::NotAnEarlierBackup => "not an earlier backup".into(),
-        F::InvalidBackupName => "invalid backup name".into(),
-        F::BackupGatePoisoned => "backup gate poisoned".into(),
-        F::BackupOwnerMissing => "backup owner missing".into(),
-        F::BackupDirectoryMissing => "backup directory missing".into(),
-        F::BackupWorkerPanicked => "backup worker panicked".into(),
-        F::SettingsFromNewerVersion => "the settings were written by a newer version".into(),
-        F::CannotStartTitle => "Asciitect can't start".into(),
-        F::StoppedTitle => "Asciitect stopped".into(),
+        F::BackupFailed { problem } => {
+            format!("La copie de secours automatique a échoué : {problem}").into()
+        }
+        F::CouldNotRemoveBackup { error } => {
+            format!("Impossible de supprimer une copie de secours : {error}").into()
+        }
+        F::NotAnEarlierBackup => "pas une copie de secours antérieure".into(),
+        F::InvalidBackupName => "nom de copie de secours invalide".into(),
+        F::BackupGatePoisoned => "verrou des copies de secours corrompu".into(),
+        F::BackupOwnerMissing => "propriétaire des copies de secours introuvable".into(),
+        F::BackupDirectoryMissing => "dossier des copies de secours introuvable".into(),
+        F::BackupWorkerPanicked => "la tâche des copies de secours a planté".into(),
+        F::SettingsFromNewerVersion => {
+            "les réglages ont été écrits par une version plus récente".into()
+        }
+        F::CannotStartTitle => "Asciitect ne peut pas démarrer".into(),
+        F::StoppedTitle => "Asciitect s'est arrêté".into(),
         F::WindowFailureOnLinux { details } => format!(
-            "Asciitect could not open its window.\n\
-             \u{2022} Start it inside a graphical session: WAYLAND_DISPLAY or DISPLAY must be \
-             set. Over SSH, use the computer's own screen, or forward the display with \
-             ssh -X.\n\
-             \u{2022} Check the graphics drivers: it needs OpenGL 2.0 or later. Install or \
-             update Mesa (the open-source drivers) or the driver of your graphics card.\n\n\
-             Details: {details}"
+            "Asciitect n'a pas pu ouvrir sa fenêtre.\n\
+             \u{2022} Lancez-le dans une session graphique : WAYLAND_DISPLAY ou DISPLAY doit être \
+             défini. Par SSH, utilisez l'écran de l'ordinateur lui-même, ou transférez l'affichage \
+             avec ssh -X.\n\
+             \u{2022} Vérifiez les pilotes graphiques : il faut OpenGL 2.0 ou plus récent. Installez \
+             ou mettez à jour Mesa (les pilotes libres) ou le pilote de votre carte graphique.\n\n\
+             Détails : {details}"
         )
         .into(),
         F::WindowFailureGraphics { details } => format!(
-            "Your computer could not open Asciitect's window: it needs a graphics driver \
-             with OpenGL 2.0 or later.\n\
-             \u{2022} Update your graphics card driver.\n\
-             \u{2022} If you are using Remote Desktop, start Asciitect on the computer itself.\n\n\
-             Details: {details}"
+            "Votre ordinateur n'a pas pu ouvrir la fenêtre d'Asciitect : il faut un pilote \
+             graphique avec OpenGL 2.0 ou plus récent.\n\
+             \u{2022} Mettez à jour le pilote de votre carte graphique.\n\
+             \u{2022} Si vous passez par le Bureau à distance, lancez Asciitect sur l'ordinateur \
+             lui-même.\n\n\
+             Détails : {details}"
         )
         .into(),
         F::CannotOpenWindow { details } => {
-            format!("Asciitect could not open its window.\n\nDetails: {details}").into()
+            format!("Asciitect n'a pas pu ouvrir sa fenêtre.\n\nDétails : {details}").into()
         }
         F::CouldNotStart { details } => {
-            format!("Asciitect could not start.\n\nDetails: {details}").into()
+            format!("Asciitect n'a pas pu démarrer.\n\nDétails : {details}").into()
         }
         F::StoppedInternalError { details } => format!(
-            "Asciitect stopped because of an internal error.\n\
-             If your drawing had unsaved changes, Asciitect will offer to recover them the next \
-             time it starts (the last few seconds may be missing).\n\n\
-             Details: {details}"
+            "Asciitect s'est arrêté à cause d'une erreur interne.\n\
+             Si votre dessin avait des modifications non enregistrées, Asciitect proposera de les \
+             récupérer au prochain démarrage (les dernières secondes peuvent manquer).\n\n\
+             Détails : {details}"
         )
         .into(),
-        F::UnknownError => "unknown error".into(),
-        F::PanicAt { text, location } => format!("{text} at {location}").into(),
+        F::UnknownError => "erreur inconnue".into(),
+        F::PanicAt { text, location } => format!("{text} à {location}").into(),
     }
 }
