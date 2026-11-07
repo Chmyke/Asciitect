@@ -19,6 +19,7 @@ mod files;
 mod film;
 mod filters;
 mod font_change;
+mod french;
 mod font_library;
 mod free_selection;
 mod gif_export;

@@ -24,7 +24,7 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         )
         .into(),
         F::AllCharactersPresent => "Tous les caractères du dessin sont dans cette police.".into(),
-        F::ReplaceLacking => "Les remplacer par les caractères les plus proches".into(),
+        F::ReplaceLacking => "Les remplacer par les plus proches".into(),
         F::CouldNotStartConversion { error } => {
             format!("Impossible de lancer la conversion de la police : {error}").into()
         }
