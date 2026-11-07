@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// One of the five things a layer's pose is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +48,7 @@ impl Phrase for LayerText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::layer(self),
+            Lang::Fr => fr::layer(self),
         }
     }
 }

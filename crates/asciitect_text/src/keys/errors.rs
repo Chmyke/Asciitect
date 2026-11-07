@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// The kind of a project or font file, as a message names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +353,7 @@ impl Phrase for ErrorText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::errors(self),
+            Lang::Fr => fr::errors(self),
         }
     }
 }

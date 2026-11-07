@@ -1,0 +1,50 @@
+//! French texts of the layer's pose.
+
+use std::borrow::Cow;
+
+use crate::LayerText;
+use crate::keys::LayerProperty;
+
+/// The name of a property, as its row and its track show it.
+pub(crate) fn property(p: LayerProperty) -> &'static str {
+    match p {
+        LayerProperty::Position => "Position",
+        LayerProperty::Anchor => "Anchor",
+        LayerProperty::Scale => "Scale",
+        LayerProperty::Rotation => "Rotation",
+        LayerProperty::Opacity => "Opacity",
+    }
+}
+
+pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
+    use LayerText as L;
+    Cow::Borrowed(match t {
+        L::Current { name } => return Cow::Owned(name.clone()),
+        L::Animate(p) => return Cow::Owned(format!("Animate {}", property(*p))),
+        L::Freeze(p) => {
+            return Cow::Owned(format!("Stop animating {} (animated)", property(*p)));
+        }
+        L::FreezeKeyed(p) => {
+            return Cow::Owned(format!(
+                "Stop animating {} (key at this frame)",
+                property(*p)
+            ));
+        }
+        L::AxisField { property: p, y } => {
+            return Cow::Owned(format!("{} {}", property(*p), if *y { "Y" } else { "X" }));
+        }
+        L::Property(p) => property(*p),
+        L::Section => "Layer",
+        L::AxisX => "X",
+        L::AxisY => "Y",
+        L::PercentSuffix => " %",
+        L::DegreesSuffix => "°",
+        L::ToolMoveLayer => "Move layer",
+        L::GestureMove => "Move the layer",
+        L::GestureMoveHow => "Drag with Move layer",
+        L::GestureRotate => "Turn the layer",
+        L::GestureRotateHow => "Shift + drag with Move layer",
+        L::GestureScale => "Scale the layer",
+        L::GestureScaleHow => "Ctrl + drag with Move layer",
+    })
+}

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the font panel, the glyph sheet or the glyph editor.
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +140,7 @@ impl Phrase for FontsText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::fonts(self),
+            Lang::Fr => fr::fonts(self),
         }
     }
 }

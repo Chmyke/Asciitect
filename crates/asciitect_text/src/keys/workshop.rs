@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the conversion workshop.
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +133,7 @@ impl Phrase for WorkshopText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::workshop(self),
+            Lang::Fr => fr::workshop(self),
         }
     }
 }

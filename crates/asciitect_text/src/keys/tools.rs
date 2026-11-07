@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the canvas and its tools.
 #[derive(Debug, Clone, PartialEq)]
@@ -249,6 +249,7 @@ impl Phrase for ToolText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::tools(self),
+            Lang::Fr => fr::tools(self),
         }
     }
 }

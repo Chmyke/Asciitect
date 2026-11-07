@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the effects: a filter's name, or a setting no other domain names already.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,7 @@ impl Phrase for EffectText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::effects(self),
+            Lang::Fr => fr::effects(self),
         }
     }
 }

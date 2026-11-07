@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of a modal dialog.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +98,7 @@ impl Phrase for DialogText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::dialogs(self),
+            Lang::Fr => fr::dialogs(self),
         }
     }
 }

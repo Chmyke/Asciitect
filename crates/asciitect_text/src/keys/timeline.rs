@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, LayerProperty, Phrase, en};
+use crate::{Lang, LayerProperty, Phrase, en, fr};
 
 /// One of the curves a key offers, in the order the menu lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,6 +200,7 @@ impl Phrase for TimelineText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::timeline(self),
+            Lang::Fr => fr::timeline(self),
         }
     }
 }

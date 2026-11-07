@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the files, the start-up, the recovery of work or the browser page.
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +110,7 @@ impl Phrase for FileText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::file(self),
+            Lang::Fr => fr::file(self),
         }
     }
 }

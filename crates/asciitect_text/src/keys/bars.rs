@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Lang, Phrase, en};
+use crate::{Lang, Phrase, en, fr};
 
 /// A text of the top bar, the status bar, the strip over the canvas or the right panel.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +54,7 @@ impl Phrase for BarText {
     fn in_lang(&self, lang: Lang) -> Cow<'static, str> {
         match lang {
             Lang::En => en::bars(self),
+            Lang::Fr => fr::bars(self),
         }
     }
 }
