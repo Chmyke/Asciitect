@@ -197,7 +197,12 @@ impl Session {
         // Next to the current layer, in its group if it has one.
         let value = Layer {
             depth: self.doc.layers()[self.layer].depth,
-            ..Layer::new(format!("Layer {}", self.doc.layers().len() + 1))
+            ..Layer::new(
+                asciitect_text::LayerText::DefaultLayer {
+                    n: self.doc.layers().len() + 1,
+                }
+                .to_string(),
+            )
         };
         // An empty frame is a block of one frame: drawing in one frame leaves the others alone.
         self.commit(self.empty_layer(index, value));

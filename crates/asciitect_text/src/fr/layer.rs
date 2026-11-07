@@ -19,6 +19,8 @@ pub(crate) fn property(p: LayerProperty) -> &'static str {
 pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
     use LayerText as L;
     Cow::Borrowed(match t {
+        L::DefaultLayer { n } => return Cow::Owned(format!("Calque {n}")),
+        L::DefaultGroup { n } => return Cow::Owned(format!("Groupe {n}")),
         L::Current { name } => return Cow::Owned(name.clone()),
         L::Animate(p) => return Cow::Owned(format!("Animer : {}", property(*p))),
         L::Freeze(p) => {

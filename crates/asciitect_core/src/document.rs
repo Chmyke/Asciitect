@@ -349,7 +349,7 @@ impl Document {
             cell_shape: CellShape::Native,
             mirror: Mirror::OFF,
             layers: vec![Layer {
-                name: "Layer 1".to_owned(),
+                name: asciitect_text::LayerText::DefaultLayer { n: 1 }.to_string(),
                 visible: true,
                 locked: false,
                 group: None,

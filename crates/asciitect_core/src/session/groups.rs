@@ -30,7 +30,12 @@ impl Session {
         let value = Layer {
             group: Some(Group { open: true }),
             depth,
-            ..Layer::new(format!("Group {}", self.doc.layers().len() + 1))
+            ..Layer::new(
+                asciitect_text::LayerText::DefaultGroup {
+                    n: self.doc.layers().len() + 1,
+                }
+                .to_string(),
+            )
         };
         let Op::Timeline(insert) = self.empty_layer(layer + 1, value) else {
             unreachable!("an empty layer is a timeline edit");
@@ -247,6 +252,21 @@ mod tests {
 
     fn names(s: &Session) -> Vec<&str> {
         s.doc().layers().iter().map(|l| l.name.as_str()).collect()
+    }
+
+    #[test]
+    fn default_names_speak_the_language_of_their_creation() {
+        use asciitect_text::{Lang, with_lang};
+        let mut s = with_lang(Lang::Fr, || {
+            let mut s = Session::new(Document::new(4, 2, Font::new(1, 1).unwrap()).unwrap());
+            s.group_layer().unwrap();
+            s
+        });
+        assert_eq!(names(&s), ["Calque 1", "Groupe 2"]);
+        // Once given, a name belongs to the drawing: another language leaves it as it is.
+        s.group_layer().unwrap();
+        assert_eq!(names(&s)[..2], ["Calque 1", "Groupe 2"]);
+        assert!(names(&s).contains(&"Group 3"), "{:?}", names(&s));
     }
 
     #[test]
