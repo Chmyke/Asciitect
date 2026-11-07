@@ -85,8 +85,15 @@ effacer la ligne.
 ### Ce qui ne se traduit pas
 
 - Les noms propres et noms de fonction connus de tous (« GIF », « PNG », « FIGlet », « Bayer »).
-- Les fichiers et leurs formats : aucun texte de langue n'entre dans un `.asciitect`, un export
-  ou les préférences hors du code de langue.
+- Les fichiers et leurs formats : le format ne change pas, aucune étiquette de langue n'y entre.
+  Seule exception, voulue : les noms donnés par défaut à la création (« Layer 1 », « Layer N »,
+  « Group N », dans `asciitect_core` et la session) prennent la langue courante au moment où ils
+  sont créés (« Calque 1 », « Groupe 2 »). Une fois créé, un nom appartient au dessin comme s'il
+  avait été tapé : il ne se retraduit pas si la langue change. Le cœur reçoit ces noms par une
+  clé, sans connaître la langue lui-même. (Choix du constructeur de la spec, 2026-11-07.)
+- `asciitect_cli` reste en anglais : outil de développeur, hors de la règle (application, web,
+  installeur). Il appelle `in_lang(Lang::En)` ou ne touche pas à la langue courante, qui vaut
+  l'anglais par défaut.
 - Les nombres gardent leur écriture actuelle dans ce lot (point décimal compris).
 - Le journal des versions est déjà bilingue ; il n'est pas touché, sauf l'entrée de la version.
 
@@ -103,7 +110,14 @@ effacer la ligne.
 - Les accords suivent les nombres (« 1 caractère », « 3 caractères ») comme l'anglais le fait
   déjà.
 - Mickaël relit à l'œil les écrans principaux en français : la liste figurera dans l'État du
-  plan.
+  plan. Le glossaire n'est pas un point d'arrêt avant la traduction : il est livré avec le lot,
+  et changer un terme ensuite reste un remplacement simple dans la table.
+
+## Mise en page
+
+Une seule mise en page pour toutes les langues. Quand un texte français ne tient pas et qu'aucun
+mot plus court ne convient, la zone s'agrandit pour les deux langues : l'anglais y gagne un peu
+d'air, rien de plus. Les tests « rien ne bouge » restent valables et tournent aussi en français.
 
 ## Contrôles automatiques (dans `verify.ps1`)
 
