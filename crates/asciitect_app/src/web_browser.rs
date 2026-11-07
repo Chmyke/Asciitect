@@ -376,7 +376,9 @@ impl Browser for WebBrowser {
     }
 
     fn speak(&self, code: &str) {
-        let Some(window) = web_sys::window() else { return };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
         let speak = Reflect::get(window.as_ref(), &JsValue::from_str(SPEAK_KEY)).ok();
         if let Some(speak) = speak.and_then(|f| f.dyn_into::<js_sys::Function>().ok()) {
             if let Err(error) = speak.call1(&JsValue::NULL, &JsValue::from_str(code)) {

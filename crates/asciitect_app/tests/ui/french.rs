@@ -11,9 +11,9 @@
 use std::collections::BTreeMap;
 
 use crate::common::*;
+use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
 use asciitect_app::shortcuts::Action;
-use asciitect_app::editor::Editor;
 use asciitect_core::{Document, Reference};
 use asciitect_text::{BarText, EffectText, Lang, LayerText, Phrase, ToolText, with_lang};
 use eframe::egui::accesskit::Role;
@@ -108,7 +108,14 @@ fn cut_texts(window: &Window) -> BTreeMap<Place, String> {
                 } else {
                     "hidden past the edge of its panel"
                 };
-                (at, format!("{:?} {label:?}: {how} ({:?} in {rect:?})", ak.role(), drawn.rect))
+                (
+                    at,
+                    format!(
+                        "{:?} {label:?}: {how} ({:?} in {rect:?})",
+                        ak.role(),
+                        drawn.rect
+                    ),
+                )
             })
         })
         .collect()
@@ -193,7 +200,9 @@ fn no_french_text_is_cut_where_english_is_not() {
         // A drawing with a reference picture, as the workshop converts it.
         let doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
         let (width, height) = (16 * doc.font.cell_w(), 8 * doc.font.cell_h());
-        let rgba = (0..width * height).flat_map(|i| [(i % 251) as u8, 90, 160, 255]).collect();
+        let rgba = (0..width * height)
+            .flat_map(|i| [(i % 251) as u8, 90, 160, 255])
+            .collect();
         let picture = asciitect_io::picture_from_rgba(width, height, rgba).unwrap();
         let reference = Reference::fitted(picture, width, height);
         window.state_mut().editor = Editor::new(doc.with_reference(Some(reference)).unwrap());
@@ -206,7 +215,10 @@ fn no_french_text_is_cut_where_english_is_not() {
             .get_by_role_and_label(Role::Button, &ToolText::ConvertReference.show())
             .click();
         window.run();
-        assert!(window.state().panels.workshop.is_open, "the workshop is open");
+        assert!(
+            window.state().panels.workshop.is_open,
+            "the workshop is open"
+        );
     };
     let screens: Vec<(&str, &dyn Fn(&mut Window))> = vec![
         ("start", &|_: &mut Window| {}),
@@ -251,8 +263,10 @@ fn the_measure_sees_the_texts_of_the_start_screen() {
     for clipped in &window.output().shapes {
         painted_texts(&clipped.shape, clipped.clip_rect, &mut painted);
     }
-    assert!(painted.iter().any(|p| p.text == "Grid"), "the bar's Grid is painted");
+    assert!(
+        painted.iter().any(|p| p.text == "Grid"),
+        "the bar's Grid is painted"
+    );
     let cut = cut_texts(&window);
     assert!(cut.is_empty(), "{cut:#?}");
 }
-

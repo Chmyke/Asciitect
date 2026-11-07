@@ -196,8 +196,12 @@ fn placeholders(literals: &[String]) -> BTreeSet<String> {
 fn fields(pattern: &str) -> (BTreeSet<String>, bool) {
     let mut out = BTreeSet::new();
     let mut rest_seen = false;
-    let Some(open) = pattern.find('{') else { return (out, false) };
-    let Some(close) = pattern[open..].find('}') else { return (out, false) };
+    let Some(open) = pattern.find('{') else {
+        return (out, false);
+    };
+    let Some(close) = pattern[open..].find('}') else {
+        return (out, false);
+    };
     for part in pattern[open + 1..open + close].split(',') {
         let part = part.trim();
         if part == ".." {
@@ -287,7 +291,10 @@ fn each_key_shows_the_same_values_in_both_languages() {
                 continue;
             };
             if english.fields != french.fields {
-                problems.push(format!("{name}: {key} binds {:?} / {:?}", english.fields, french.fields));
+                problems.push(format!(
+                    "{name}: {key} binds {:?} / {:?}",
+                    english.fields, french.fields
+                ));
             }
             if french.has_rest {
                 problems.push(format!("{name}: {key} hides fields behind `..` in French"));
@@ -315,7 +322,11 @@ fn each_key_has_a_french_text_of_its_own() {
         let fr = arms(&tables("fr").join(&name));
         for (key, english) in &en {
             let Some(french) = fr.get(key) else { continue };
-            let worded = |arm: &Arm| arm.literals.iter().any(|l| l.chars().any(char::is_alphabetic));
+            let worded = |arm: &Arm| {
+                arm.literals
+                    .iter()
+                    .any(|l| l.chars().any(char::is_alphabetic))
+            };
             if worded(english)
                 && english.literals == french.literals
                 && !same.contains(&(name.as_str(), key.as_str()))
@@ -328,7 +339,9 @@ fn each_key_has_a_french_text_of_its_own() {
         let fr = arms(&tables("fr").join(name));
         let en = arms(&tables("en").join(name));
         assert!(
-            fr.get(*key).zip(en.get(*key)).is_some_and(|(f, e)| f.literals == e.literals),
+            fr.get(*key)
+                .zip(en.get(*key))
+                .is_some_and(|(f, e)| f.literals == e.literals),
             "{name}: {key} is listed as the same in both but is not, or does not exist"
         );
     }

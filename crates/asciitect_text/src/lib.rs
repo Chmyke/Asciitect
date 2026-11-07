@@ -75,7 +75,11 @@ impl Lang {
     /// French for any French, English for everything else.
     pub fn from_locale(locale: &str) -> Lang {
         let lower = locale.trim().to_ascii_lowercase();
-        if lower.starts_with("fr") { Lang::Fr } else { Lang::En } // text-ok
+        if lower.starts_with("fr") {
+            Lang::Fr
+        } else {
+            Lang::En
+        } // text-ok
     }
 
     /// The name of the language in the language itself, whatever language is current: a list of

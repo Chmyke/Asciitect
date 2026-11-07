@@ -109,9 +109,9 @@ fn main() {
 mod web {
     use std::rc::Rc;
 
-    use asciitect_app::web_browser::WebBrowser;
     use asciitect_app::browser::Browser as _;
     use asciitect_app::preferences::Preferences;
+    use asciitect_app::web_browser::WebBrowser;
     use asciitect_app::{App, theme, web_keys};
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
