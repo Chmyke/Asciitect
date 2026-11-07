@@ -80,6 +80,8 @@ pub enum DialogText {
     SaveAsEllipsis,
     ReplaceName { name: String },
     FileAlreadyExists,
+    // Settings: the row of the language.
+    Language,
     // Help.
     Shortcuts,
     SearchShortcuts,

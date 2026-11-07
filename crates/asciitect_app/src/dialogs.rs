@@ -102,6 +102,8 @@ impl Default for ExportSettings {
 }
 
 pub enum Dialog {
+    /// The person's settings: the language of the interface.
+    Settings,
     NewDocument {
         cols: u32,
         rows: u32,
@@ -294,6 +296,8 @@ impl Dialog {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     Cancel,
+    /// Speaks this language from now on; the Settings panel stays open.
+    Language(asciitect_text::Lang),
     Create {
         cols: u32,
         rows: u32,
@@ -432,6 +436,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 confirm::replace_existing(ui, path, purpose)
             }
             Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
+            Dialog::Settings => settings(ui),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -765,6 +770,33 @@ pub fn shortcut_matches(query: &str, name: &str, keys: &str) -> bool {
     }
     let query = plain(query);
     plain(name).contains(&query) || plain(keys).contains(&query)
+}
+
+/// The Settings panel: one row, the language, each named in itself. A click speaks it at once.
+fn settings(ui: &mut Ui) -> Option<Answer> {
+    let mut answer = None;
+    ui.heading(crate::shortcuts::Action::Settings.label());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.label(DialogText::Language.show());
+        let current = asciitect_text::lang();
+        for lang in asciitect_text::Lang::ALL {
+            if ui
+                .selectable_label(lang == current, lang.native_name())
+                .clicked()
+                && lang != current
+            {
+                answer = Some(Answer::Language(lang));
+            }
+        }
+    });
+    ui.add_space(8.0);
+    ui.vertical_centered(|ui| {
+        if ui.button(CommonText::Close.show()).clicked() {
+            answer = Some(Answer::Cancel);
+        }
+    });
+    answer
 }
 
 fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Option<Answer> {

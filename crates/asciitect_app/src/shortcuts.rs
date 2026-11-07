@@ -52,6 +52,7 @@ pub enum Action {
     RotateRight,
     RotateLeft,
     Help,
+    Settings,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -87,7 +88,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 42] = [
+    pub const ALL: [Action; 43] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -130,6 +131,7 @@ impl Action {
         Self::RotateRight,
         Self::RotateLeft,
         Self::Help,
+        Self::Settings,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -178,6 +180,7 @@ impl Action {
             Self::RotateRight => ShortcutText::ActionRotateRight,
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
+            Self::Settings => ShortcutText::ActionSettings,
         };
         name.to_string()
     }
@@ -236,6 +239,7 @@ impl Action {
             Self::RotateRight => shift(Key::R),
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
+            Self::Settings => None,
         }
     }
 
@@ -806,7 +810,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 42);
+        assert_eq!(Action::ALL.len(), 43);
     }
 
     #[test]

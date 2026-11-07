@@ -46,6 +46,7 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionRotateRight => "Pivoter à droite",
         S::ActionRotateLeft => "Pivoter à gauche",
         S::ActionHelp => "Raccourcis et crédits",
+        S::ActionSettings => "Réglages",
         S::ModCmd => "Cmd+",
         S::ModCtrl => "Ctrl+",
         S::ModShift => "Maj+",

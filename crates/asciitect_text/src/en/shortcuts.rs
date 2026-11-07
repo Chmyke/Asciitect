@@ -46,6 +46,7 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionRotateRight => "Rotate right",
         S::ActionRotateLeft => "Rotate left",
         S::ActionHelp => "Shortcuts and credits",
+        S::ActionSettings => "Settings",
         S::ModCmd => "Cmd+",
         S::ModCtrl => "Ctrl+",
         S::ModShift => "Shift+",

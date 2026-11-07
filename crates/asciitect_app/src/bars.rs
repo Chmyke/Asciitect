@@ -146,6 +146,7 @@ pub fn top(
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
+                (Icon::Settings, Action::Settings),
                 (Icon::Keyboard, Action::Help),
                 (Icon::Fit, Action::ZoomFit),
                 (Icon::ZoomIn, Action::ZoomIn),
@@ -165,12 +166,12 @@ pub fn top(
     clicked
 }
 
-/// The width of the zoom group at the right end of the top bar, spacings included: the help, fit
-/// and zoom in buttons, the zoom, and the zoom out button.
+/// The width of the zoom group at the right end of the top bar, spacings included: the settings,
+/// help, fit and zoom in buttons, the zoom, and the zoom out button.
 fn zoom_group_width(ui: &Ui) -> f32 {
     let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
     let label = widgets::widest(ui, &zooms, TextStyle::Body).x;
-    4.0 * BUTTON_SIDE + label + 4.0 * ui.spacing().item_spacing.x
+    5.0 * BUTTON_SIDE + label + 5.0 * ui.spacing().item_spacing.x
 }
 
 /// The document name and, right after it, the mark of unsaved changes, in a place of `width`

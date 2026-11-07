@@ -72,6 +72,7 @@ pub(crate) fn dialogs(t: &DialogText) -> Cow<'static, str> {
         D::ReplaceName { name } => format!("Remplacer {name} ?").into(),
         D::FileAlreadyExists => "Un fichier de ce nom existe déjà dans ce dossier.".into(),
         D::Shortcuts => "Raccourcis".into(),
+        D::Language => "Langue".into(),
         D::SearchShortcuts => "Chercher un raccourci".into(),
         D::NoShortcutMatches => "Aucun raccourci ne correspond".into(),
         D::MouseRightButton => "Bouton droit sur le canevas".into(),

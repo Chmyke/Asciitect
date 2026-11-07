@@ -37,6 +37,7 @@ pub enum Icon {
     Filters,
     MoveTool,
     Keyboard,
+    Settings,
     Swap,
     Reset,
     FlipHorizontal,
@@ -498,6 +499,16 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 }
             }
             line(&[(-5.0, 5.0), (5.0, 5.0)]);
+        }
+        Icon::Settings => {
+            // A gear: a ring with eight teeth around a hole.
+            painter.circle_stroke(center, 4.5, stroke);
+            painter.circle_stroke(center, 1.8, stroke);
+            for step in 0..8 {
+                let angle = (step as f32 * 45.0_f32).to_radians();
+                let (sin, cos) = angle.sin_cos();
+                line(&[(5.0 * cos, 5.0 * sin), (8.0 * cos, 8.0 * sin)]);
+            }
         }
         Icon::Swap => {
             line(&[(-8.0, -3.0), (8.0, -3.0)]);

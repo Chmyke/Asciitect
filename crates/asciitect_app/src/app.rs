@@ -411,6 +411,7 @@ impl App {
                 ));
             }
             Action::Help => self.dialog = Some(Dialog::help()),
+            Action::Settings => self.dialog = Some(Dialog::Settings),
             _ => self.edit(action),
         }
     }
@@ -451,6 +452,7 @@ impl App {
             | Action::SaveAs
             | Action::Export
             | Action::Help
+            | Action::Settings
             | Action::Pencil
             | Action::Eraser
             | Action::Line
@@ -529,6 +531,11 @@ impl App {
     fn answer(&mut self, answer: Answer) {
         match answer {
             Answer::Cancel => {}
+            Answer::Language(lang) => {
+                asciitect_text::set_lang(lang);
+                self.language = Some(lang.code().to_owned());
+                self.dialog = Some(Dialog::Settings);
+            }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),
                 Err(error) => self.fail(error.to_string()),

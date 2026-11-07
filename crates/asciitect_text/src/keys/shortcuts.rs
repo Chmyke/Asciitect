@@ -48,6 +48,7 @@ pub enum ShortcutText {
     ActionRotateRight,
     ActionRotateLeft,
     ActionHelp,
+    ActionSettings,
     // Modifiers, written with the plus that joins them to the key.
     ModCmd,
     ModCtrl,
