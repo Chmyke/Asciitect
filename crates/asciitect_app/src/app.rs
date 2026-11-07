@@ -65,6 +65,9 @@ pub struct App {
     keeper: Keeper,
     /// What the export dialog opens with.
     pub export_settings: ExportSettings,
+    /// The code of the language of the interface as the preferences store it (`None` until
+    /// one is found).
+    pub language: Option<String>,
     /// The page this window lives in; `None` on the desktop.
     browser: Option<Rc<dyn Browser>>,
     /// Whether the browser was last told to ask before the tab goes.
@@ -102,6 +105,7 @@ impl Default for App {
             oversize: None,
             keeper: Keeper::new(Preferences::default(), None),
             export_settings: ExportSettings::default(),
+            language: None,
             browser: None,
             warned: false,
             awaiting: None,

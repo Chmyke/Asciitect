@@ -51,7 +51,16 @@ impl App {
         self.panels.big_text.set_font(&prefs.big_font);
         self.panels.workshop.remember(prefs.convert.clone());
         self.panels.filters.remember(prefs.filters.clone());
+        self.language = prefs.language.clone();
         self.keeper = Keeper::new(prefs, store);
+        self
+    }
+
+    /// Speaks `lang`, found by `language::start` at launch: when the preferences held no
+    /// language, it is stored with the next write of the settings, so that a later change of
+    /// the system moves nothing.
+    pub fn speaking(mut self, lang: asciitect_text::Lang) -> Self {
+        self.language.get_or_insert_with(|| lang.code().to_owned());
         self
     }
 
@@ -124,6 +133,7 @@ impl App {
                 .workshop
                 .remembered_now(&self.editor.session.doc().font),
             filters: self.panels.filters.kept().clone(),
+            language: self.language.clone(),
         }
     }
 

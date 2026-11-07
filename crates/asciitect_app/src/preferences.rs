@@ -80,6 +80,9 @@ pub struct Preferences {
     pub convert: Remembered,
     /// The settings each filter was last left with (`filter-*`).
     pub filters: crate::filters::Kept,
+    /// The code of the language of the interface, as stored: `None` until one is chosen or
+    /// found, and kept as written when a later version wrote a code this one does not know.
+    pub language: Option<String>,
 }
 
 impl Default for Preferences {
@@ -111,6 +114,7 @@ impl Default for Preferences {
             export_loop: export.looping,
             convert: Remembered::default(),
             filters: crate::filters::Kept::default(),
+            language: None,
         }
     }
 }
@@ -167,6 +171,9 @@ impl Preferences {
         out.push_str(&format!("export-loop {}\n", flag(self.export_loop))); // text-ok
         self.convert.write(&mut out);
         self.filters.write(&mut out);
+        if let Some(code) = &self.language {
+            out.push_str(&format!("language {code}\n")); // text-ok
+        }
         out
     }
 
@@ -214,6 +221,9 @@ impl Preferences {
                 "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),       // text-ok
                 key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
                 key if key.starts_with("filter-") => prefs.filters.read(key, value), // text-ok
+                "language" if !value.trim().is_empty() => {
+                    prefs.language = Some(value.trim().to_owned());
+                }
                 _ => {}
             }
         }
@@ -698,6 +708,7 @@ mod tests {
                 kept.read("filter-hue", "-30 0 0 1"); // text-ok: a line of the file
                 kept
             },
+            language: Some("fr".to_owned()),
         }
     }
 
@@ -748,7 +759,8 @@ mod tests {
         convert-banned 41 20\n\
         convert-favourite 2588\n\
         convert-ramp 20 2e 3a 23\n\
-        filter-hue -30 0 0 1\n";
+        filter-hue -30 0 0 1\n\
+        language fr\n";
 
     #[test]
     fn an_onion_span_out_of_bounds_or_missing_gives_one_and_one() {

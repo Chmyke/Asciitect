@@ -55,6 +55,8 @@ fn run(
     use asciitect_app::preferences;
     let file = preferences::file();
     let prefs = file.as_deref().map(preferences::load).unwrap_or_default();
+    // Before anything shows a text, the window title included.
+    let lang = asciitect_app::language::start(&prefs);
     // The test needs no window to look at.
     let viewport = asciitect_app::startup::viewport(prefs.window, hooks.hides_the_window());
     let options = eframe::NativeOptions {
@@ -72,7 +74,7 @@ fn run(
                 let mut app = asciitect_app::App::new();
                 // Before the preferences, which tell the picker the folder of the last run.
                 app.picker = Box::new(asciitect_app::files::NativePicker::with_parent(cc));
-                let app = app.with_preferences(prefs, file);
+                let app = app.with_preferences(prefs, file).speaking(lang);
                 // After the preferences: the folder of a drawing opened this way wins.
                 let app = match &document {
                     Some(path) => app.with_document(path),
@@ -108,6 +110,8 @@ mod web {
     use std::rc::Rc;
 
     use asciitect_app::web_browser::WebBrowser;
+    use asciitect_app::browser::Browser as _;
+    use asciitect_app::preferences::Preferences;
     use asciitect_app::{App, theme, web_keys};
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use eframe::{WebGlContextOption, WebOptions, WebRunner, egui};
@@ -153,8 +157,14 @@ mod web {
                     // The chooser, the downloads, the settings and the warning before leaving.
                     let browser = WebBrowser::new(creation.egui_ctx.clone())
                         .map_err(|error| format!("{error:?}"))?;
+                    // Before the editor is built: the first layer is named in this language.
+                    let stored = browser
+                        .read_preferences()
+                        .map(|text| Preferences::from_text(&text))
+                        .unwrap_or_default();
+                    let lang = asciitect_app::language::start(&stored);
                     Ok(Box::new(WebApp {
-                        app: App::new().with_browser(Rc::new(browser)),
+                        app: App::new().with_browser(Rc::new(browser)).speaking(lang),
                         tab_title: String::new(),
                         first_frame: true,
                     }))
