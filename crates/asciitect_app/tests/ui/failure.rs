@@ -26,6 +26,18 @@ struct Run {
 /// `%APPDATA%`), waits for it to end and reads the report it wrote.
 fn crash(mode: &str, appdata: &Path) -> Run {
     let report = appdata.join("report.txt");
+    // English whatever the language of the machine: the program speaks the one its settings
+    // name before the system's.
+    let data = asciitect_app::recovery::data_dir(|name| {
+        matches!(name, "APPDATA" | "XDG_DATA_HOME" | "HOME")
+            .then(|| appdata.to_string_lossy().into_owned())
+    })
+    .expect("a data folder for the test");
+    std::fs::create_dir_all(&data).unwrap();
+    let settings = data.join("preferences.txt");
+    if !settings.exists() {
+        std::fs::write(&settings, "asciitect-preferences 1\nlanguage en\n").unwrap();
+    }
     let mut child = Command::new(env!("CARGO_BIN_EXE_asciitect"))
         .env("APPDATA", appdata)
         .env("XDG_DATA_HOME", appdata)

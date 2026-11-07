@@ -58,6 +58,21 @@ fn the_settings_switch_the_language_at_once_and_remember_it() {
     window.get_by_role_and_label(Role::Button, "Close").click();
     window.run();
     assert!(window.query_by_label("Language").is_none());
+
+    // The gear took the place of the shortcuts button: the panel leads to them.
+    window
+        .get_by_role_and_label(Role::Button, &Action::Settings.label())
+        .click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::Button, &Action::Help.label())
+        .click();
+    window.run();
+    window.get_by_label("Search shortcuts");
+    assert!(window.query_by_label("Language").is_none());
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.state().dialog.is_none());
     send(&mut window, [Event::PointerGone]);
     set_lang(Lang::En);
 }

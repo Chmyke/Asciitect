@@ -36,7 +36,6 @@ pub enum Icon {
     Reference,
     Filters,
     MoveTool,
-    Keyboard,
     Settings,
     Swap,
     Reset,
@@ -110,7 +109,7 @@ impl Icon {
         Self::Reference,
         Self::Filters,
         Self::MoveTool,
-        Self::Keyboard,
+        Self::Settings,
         Self::Swap,
         Self::Reset,
         Self::FlipHorizontal,
@@ -489,16 +488,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(1.0, -6.0), (9.0, -6.0)]);
             line(&[(3.3, -7.7), (6.7, -4.3)]);
             line(&[(3.3, -4.3), (6.7, -7.7)]);
-        }
-        Icon::Keyboard => {
-            let body = Rect::from_center_size(center, vec2(22.0, 16.0));
-            painter.rect_stroke(body, 3.0, stroke, StrokeKind::Inside);
-            for x in [-6.0, -2.0, 2.0, 6.0] {
-                for y in [-3.0, 1.0] {
-                    painter.circle_filled(at(x, y), 0.8, color);
-                }
-            }
-            line(&[(-5.0, 5.0), (5.0, 5.0)]);
         }
         Icon::Settings => {
             // A gear: a ring with eight teeth around a hole.

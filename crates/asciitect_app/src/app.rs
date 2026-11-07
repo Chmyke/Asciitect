@@ -531,6 +531,7 @@ impl App {
     fn answer(&mut self, answer: Answer) {
         match answer {
             Answer::Cancel => {}
+            Answer::ShowHelp => self.dialog = Some(Dialog::help()),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());

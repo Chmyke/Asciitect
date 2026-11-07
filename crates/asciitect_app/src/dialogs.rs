@@ -298,6 +298,8 @@ pub enum Answer {
     Cancel,
     /// Speaks this language from now on; the Settings panel stays open.
     Language(asciitect_text::Lang),
+    /// Opens the list of shortcuts and the credits, from the Settings panel.
+    ShowHelp,
     Create {
         cols: u32,
         rows: u32,
@@ -772,7 +774,8 @@ pub fn shortcut_matches(query: &str, name: &str, keys: &str) -> bool {
     plain(name).contains(&query) || plain(keys).contains(&query)
 }
 
-/// The Settings panel: one row, the language, each named in itself. A click speaks it at once.
+/// The Settings panel: the language, each named in itself (a click speaks it at once), and the
+/// way to the shortcuts and credits, whose button the gear took the place of in the top bar.
 fn settings(ui: &mut Ui) -> Option<Answer> {
     let mut answer = None;
     ui.heading(crate::shortcuts::Action::Settings.label());
@@ -790,6 +793,15 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
             }
         }
     });
+    ui.add_space(4.0);
+    let help = crate::shortcuts::Action::Help;
+    if ui
+        .button(help.label())
+        .on_hover_text(Keyboard::of(ui.ctx()).tip(help))
+        .clicked()
+    {
+        answer = Some(Answer::ShowHelp);
+    }
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
         if ui.button(CommonText::Close.show()).clicked() {

@@ -21,6 +21,9 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    l'interface : Anglais seulement » (`docs/superpowers/specs/2026-10-02-asciitect-design.md:33`)
    et la mise de côté des traductions de l'installateur (même spec, ligne 495) ; vaut pour
    l'application, la version web et l'installateur.
+   **Fait le 2026-11-07** (version 0.1.13) : table française, panneau Settings (roue dentée,
+   décision A1), installeur et page web bilingues ; compte rendu dans l'« État » de
+   `docs/superpowers/plans/2026-11-07-traduction.md`.
 7. À faire, 2026-10-17,
    décision de Mickaël d'après le concurrent Thaum Painter
    (`research_notes/Audit concurrentiel éditeurs ASCII/thaum_painter.md`) :

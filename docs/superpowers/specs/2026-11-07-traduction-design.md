@@ -38,8 +38,11 @@ Par Mickaël, 2026-11-07 (question à choix, A1) :
 
 ### Panneau Settings
 
-- Roue dentée dans la barre du haut, à droite des bascules existantes ; info-bulle « Settings ».
-  Son ajout ne déplace rien au survol ni au clic (règle « rien ne bouge », tests `steady.rs`).
+- Roue dentée dans la barre du haut, **à la place du bouton clavier** (raccourcis et crédits) ;
+  info-bulle « Settings ». Le panneau porte un bouton « Shortcuts and credits » qui ouvre la liste
+  des raccourcis ; F1 l'ouvre toujours. (Mickaël, 2026-11-07, A1 : à 880 × 560 la barre n'avait
+  pas la place d'un bouton de plus sans réduire le nom du dessin à une ou deux lettres.)
+  Rien ne bouge au survol ni au clic (règle « rien ne bouge », tests `steady.rs`).
 - Le panneau est un petit panneau du même style que les autres (pas une fenêtre système), fermé
   par la croix ou Échap. Une seule ligne pour l'instant : « Language », suivie d'une liste.
 - Chaque langue s'écrit **dans sa propre langue**, quelle que soit la langue courante :

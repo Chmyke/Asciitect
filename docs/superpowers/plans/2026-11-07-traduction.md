@@ -112,3 +112,40 @@
 
 - [ ] `Cargo.toml` 0.1.13, `changelog.json` entry (en, fr), `node scripts/changelog.mjs write`.
 - [ ] `./verify.ps1` PASS (wasm size under 12 MiB noted). Write the « État » section of this plan with decisions, the list to check by eye in French, and update the roadmap's État. Merge into `main` fast-forward, run `verify.ps1` there.
+
+## État
+
+2026-11-07 : lot fait sur la branche `traduction`, exécuté par Claude (la table française par
+quatre agents en parallèle sur le glossaire), relu (aucun défaut confirmé), version 0.1.13.
+
+Fait : `Lang::Fr` et `with_lang` (langue propre au fil, pour les tests) ; table française
+complète, glossaire `docs/traduction/glossaire.md` ; test de parité lu dans les sources (mêmes
+clés, mêmes valeurs affichées, un texte français par clé sauf une liste de mots identiques
+justifiés) ; langue au lancement (préférences, puis `language.txt` de l'installeur, puis système,
+puis anglais), enregistrée au premier lancement ; panneau Settings (roue dentée à la place du
+bouton clavier, décision de Mickaël A1 ; le panneau mène aux raccourcis ; langue appliquée tout
+de suite) ; noms « Calque 1 », « Groupe 2 » dans la langue
+de création ; test « aucun texte français coupé » à 880 × 560 sur 24 écrans (textes peints
+mesurés : coupé par « … », débordant du widget ou du panneau, ou passé à la ligne), qui a fait
+raccourcir un libellé ; installeur bilingue (dialogue de langue, `language.txt`, messages
+traduits, testé dans les deux langues) ; page web qui lit la langue enregistrée et suit un
+changement fait dans Settings (banc Edge).
+
+Décisions prises seul, à revoir si besoin :
+- Séparateur des milliers en français : espace insécable (« 52 428 800 ») ; le point décimal
+  reste (« 12.5 i/s »), comme la spec le dit. Annuler : `grouped` de `fr/errors.rs`.
+- « fps » devient « i/s » ; « Shade » devient « nuance », « Ink » « encre », onglets de glyphes
+  « Traits », « Formes », polices « Fournies ».
+- Bouton « Discard changes » : « Ne pas enregistrer » (tournure habituelle en français).
+- Les mots-clés du format de fichier restent en anglais dans les messages d'erreur (ce sont des
+  mots écrits tels quels dans le fichier).
+- Settings est une action (sans raccourci) listée avec les raccourcis, nommée « Réglages ».
+- Les tests qui lancent le vrai programme (plantage) lui donnent des préférences en anglais : il
+  parle sinon la langue de Windows.
+
+À regarder à l'œil en français (réglage Settings, ou Windows en français) : la barre du haut et
+la roue dentée ; les options de chaque outil ; Typographer et Animation (onglets Layer et
+Effects) ; la timeline et son menu de bloc ; le panneau des polices ; l'atelier de conversion ;
+les fenêtres d'export, de nouveau dessin, de raccourcis ; les messages d'erreur d'un fichier
+abîmé ; l'installeur en français (dialogue de langue, page de fin, message de désinstallation) ;
+la version web avec un navigateur en français.
