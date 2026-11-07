@@ -116,7 +116,12 @@
 ## État
 
 2026-11-07 : lot fait sur la branche `traduction`, exécuté par Claude (la table française par
-quatre agents en parallèle sur le glossaire), relu (aucun défaut confirmé), version 0.1.13.
+quatre agents en parallèle sur le glossaire), relu (aucun défaut confirmé), version 0.1.13,
+`verify.ps1` PASS (3 119 tests, banc Edge compris), wasm 9 327 271 octets (marge 3 255 641 sous
+12 Mio), fusionné dans `main` en avance rapide, pas poussé. En passant : le banc Edge relit
+désormais le fichier de port d'Edge tant qu'il est en cours d'écriture (course préexistante,
+« EBUSY »), et le scénario « a text pasted from elsewhere » reste instable sous forte charge
+(5 sur 5 seul, 1 échec en suite complète).
 
 Fait : `Lang::Fr` et `with_lang` (langue propre au fil, pour les tests) ; table française
 complète, glossaire `docs/traduction/glossaire.md` ; test de parité lu dans les sources (mêmes
