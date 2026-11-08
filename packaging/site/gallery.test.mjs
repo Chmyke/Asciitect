@@ -26,7 +26,7 @@ test('the drawings of the gallery loop without a seam', () => {
   for (const draw of [aquarium, lighthouse, planet]) assert.ok(draw(null).frames.length > 1, draw.name);
 });
 
-// --- The gallery page (art/gallery, art/etudes, gallery-page.mjs) ----------------------------
+// --- The added gallery tiles (art/gallery, art/etudes, gallery-page.mjs) ----------------------------
 
 test('every piece of the gallery page has its drawing, its caption and no block glyph', async () => {
   const { pieces } = await import('./gallery-page.mjs');
@@ -34,7 +34,7 @@ test('every piece of the gallery page has its drawing, its caption and no block 
   const { readProject } = await import('./art/project-text.mjs');
   const fs = await import('node:fs');
   const list = await pieces();
-  assert.ok(list.length >= 40, `${list.length} pieces`);
+  assert.ok(list.length >= 10, `${list.length} pieces`);
   assert.deepEqual(Object.keys(CAPTIONS).sort(), list.map((p) => p.slug).sort(), 'captions and pieces differ');
   for (const p of list) {
     assert.ok(['painting', 'place', 'meme', 'character'].includes(p.category), `${p.slug}: family ${p.category}`);
@@ -47,7 +47,7 @@ test('every piece of the gallery page has its drawing, its caption and no block 
   }
 });
 
-test('the gallery page gets one tile per piece, between its markers, by family', async () => {
+test('the showcase gets one numbered tile per piece, between its markers, by family', async () => {
   const { END, START, fill } = await import('./gallery-page.mjs');
   const page = `<main>${START}\nold tiles\n${END}</main>`;
   const out = fill(page, [
@@ -55,9 +55,22 @@ test('the gallery page gets one tile per piece, between its markers, by family',
     { slug: 'b', title: 'The Kiss', category: 'painting', by: 'Klimt', alt: 'Gold', frames: 24 },
   ]);
   assert.ok(!out.includes('old tiles'));
-  assert.ok(out.indexOf('The Kiss · Klimt') < out.indexOf('Rogue'), 'paintings come first');
+  assert.ok(out.indexOf('08 · The Kiss · Klimt') < out.indexOf('09 · Rogue'), 'paintings come first');
   assert.match(out, /<span>12 frames<\/span>/);
-  assert.match(out, /src="\.\.\/assets\/gallery-a\.gif" width="512" height="288"/);
+  assert.match(out, /src="assets\/gallery-a\.gif" width="512" height="288"/);
   assert.match(out, /alt="The @ &amp; co"/);
   assert.throws(() => fill('<main></main>', []));
+});
+
+test('the frame count of a GIF is its number of images, extensions and color tables skipped', async () => {
+  const { gifFrames } = await import('./gallery-page.mjs');
+  const image = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, 0, 0, 0, 255, 255, 255, 2, 2, 0x44, 0x01, 0];
+  const gif = Uint8Array.from([
+    ...[...'GIF89a'].map((c) => c.charCodeAt(0)), 1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255,
+    0x21, 0xff, 11, ...[...'NETSCAPE2.0'].map((c) => c.charCodeAt(0)), 3, 1, 0, 0, 0,
+    0x21, 0xf9, 4, 0, 10, 0, 0, 0, ...image,
+    0x21, 0xf9, 4, 0, 10, 0, 0, 0, ...image,
+    0x3b,
+  ]);
+  assert.equal(gifFrames(gif), 2);
 });

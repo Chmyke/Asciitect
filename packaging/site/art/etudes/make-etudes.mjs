@@ -1,5 +1,5 @@
-// The pieces of the gallery page of the showcase, one module per picture (first drawn as studies
-// for Mickaël to choose from, 2026-11-08; the 47 kept are finished and published).
+// The pieces added to the gallery of the showcase, one module per picture (drawn first as 50
+// studies for Mickaël to choose from, 2026-11-08; he kept 17).
 //
 //   node make-etudes.mjs [--gallery] [slug ...]      (no slug: every piece)
 //

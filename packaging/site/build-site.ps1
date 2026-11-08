@@ -116,14 +116,11 @@ try {
         Copy-Item -Path (Join-Path $source '*') -Destination $assets -Force
     }
 
-    $galleryPage = Join-Path $target 'gallery/index.html'
-    if (Test-Path -LiteralPath $galleryPage) {
-        Write-Output '== Gallery page'
-        node (Join-Path $PSScriptRoot 'gallery-page.mjs') $galleryPage
-        if ($LASTEXITCODE -ne 0) { throw "gallery-page.mjs failed (exit code $LASTEXITCODE)." }
-    }
     $page = Join-Path $target 'index.html'
     if (Test-Path -LiteralPath $page) {
+        Write-Output '== Gallery tiles'
+        node (Join-Path $PSScriptRoot 'gallery-page.mjs') $page
+        if ($LASTEXITCODE -ne 0) { throw "gallery-page.mjs failed (exit code $LASTEXITCODE)." }
         Write-Output '== Stamp'
         node (Join-Path $PSScriptRoot 'stamp.mjs') $page (Join-Path $downloads $installerName) (Join-Path $downloads 'SHA256.txt')
         if ($LASTEXITCODE -ne 0) { throw "stamp.mjs failed (exit code $LASTEXITCODE)." }
