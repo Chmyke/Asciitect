@@ -17,7 +17,6 @@ pub enum Icon {
     Redo,
     ZoomIn,
     ZoomOut,
-    Fit,
     Pencil,
     Eraser,
     Line,
@@ -81,7 +80,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 67] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -90,7 +89,6 @@ impl Icon {
         Self::Redo,
         Self::ZoomIn,
         Self::ZoomOut,
-        Self::Fit,
         Self::Pencil,
         Self::Eraser,
         Self::Line,
@@ -349,12 +347,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             if icon == Icon::ZoomIn {
                 line(&[(-2.0, -5.0), (-2.0, 1.0)]);
             }
-        }
-        Icon::Fit => {
-            line(&[(-8.0, -4.0), (-8.0, -8.0), (-4.0, -8.0)]);
-            line(&[(4.0, -8.0), (8.0, -8.0), (8.0, -4.0)]);
-            line(&[(8.0, 4.0), (8.0, 8.0), (4.0, 8.0)]);
-            line(&[(-4.0, 8.0), (-8.0, 8.0), (-8.0, 4.0)]);
         }
         Icon::Pencil => {
             line(&[

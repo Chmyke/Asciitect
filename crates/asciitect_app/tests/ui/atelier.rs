@@ -43,10 +43,7 @@ fn the_grid_draws_lines_between_cells_large_enough_to_see_and_none_between_small
     assert_eq!(grid_lines(&window), 26);
     // Fitted, 250 columns are a quarter of their size: 2 points a cell.
     window.state_mut().editor = asciitect_app::editor::Editor::blank(250, 10).unwrap();
-    window
-        .get_by_role_and_label(Role::Button, "Fit to window")
-        .click();
-    window.run();
+    fit_to_window(&mut window);
     assert!(window.state().panels.surface.grid);
     assert_eq!(grid_lines(&window), 0);
 }
