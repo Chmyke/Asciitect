@@ -418,6 +418,13 @@ fn virtual_key(key: Key) -> Option<u16> {
         Key::Quote => 0xDE,
         Key::Backtick => 0xC0,
         Key::Tab => 0x09,
+        Key::Space => 0x20,
+        Key::Enter => 0x0D,
+        Key::Escape => 0x1B,
+        Key::ArrowLeft => 0x25,
+        Key::ArrowUp => 0x26,
+        Key::ArrowRight => 0x27,
+        Key::ArrowDown => 0x28,
         Key::Backspace => 0x08,
         Key::Delete => 0x2E,
         Key::Insert => 0x2D,
@@ -838,9 +845,7 @@ mod tests {
     #[test]
     fn every_key_of_the_shortcut_table_reaches_the_eyedropper() {
         for action in crate::shortcuts::Action::ALL {
-            if let Some(binding) = action.default_binding()
-                && binding.key != Key::Escape
-            {
+            if let Some(binding) = action.default_binding() {
                 assert!(virtual_key(binding.key).is_some(), "{action:?} {binding:?}");
             }
         }

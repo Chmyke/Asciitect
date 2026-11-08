@@ -1,11 +1,16 @@
 # Changelog
 
+## 0.1.16 · 2026-11-08
+
+- **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.
+- **New** · Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.
+- **New** · The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.
+- **New** · Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.
+
 ## 0.1.15 · 2026-11-08
 
 - **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
 - **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
-- **New** · The new eyedropper beside the hex field (Shift+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.
-- **New** · Shift+G sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.
 
 ## 0.1.14 · 2026-11-08
 

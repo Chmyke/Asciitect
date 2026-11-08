@@ -36,7 +36,7 @@ fn the_settings_switch_the_language_at_once_and_remember_it() {
     window.get_by_label("English");
     window.get_by_label("Grille");
     assert_eq!(window.state().language.as_deref(), Some("fr"));
-    assert_eq!(asciitect_text::BarText::Grid.show(), "Grille");
+    assert_eq!(asciitect_text::ShortcutText::ActionGrid.show(), "Grille");
 
     // Escape closes it; the gear's tooltip and the shortcut list name it in French.
     window.key_press(Key::Escape);

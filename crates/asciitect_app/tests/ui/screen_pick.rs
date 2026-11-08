@@ -69,7 +69,7 @@ fn the_keys_send_the_swatch_under_the_pointer_to_the_glyph_or_the_background() {
     shift(&mut window, Key::B);
     assert_eq!(brush(&window, Well::Background), Some(ColorId(5)));
     hover(&mut window, &swatch_name(ColorId(9)));
-    shift(&mut window, Key::G);
+    shift(&mut window, Key::C);
     assert_eq!(brush(&window, Well::Glyph), Some(ColorId(9)));
     assert_eq!(brush(&window, Well::Background), Some(ColorId(5)));
 }
@@ -100,7 +100,7 @@ fn a_color_picked_on_the_screen_goes_to_the_active_well_and_its_code_to_the_clip
             physical_key: None,
             pressed: true,
             repeat: false,
-            modifiers: Modifiers::SHIFT,
+            modifiers: Modifiers::CTRL | Modifiers::COMMAND,
         }],
     );
     assert_eq!(STARTED.with(Cell::get), before + 1);

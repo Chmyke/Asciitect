@@ -22,6 +22,8 @@ use crate::{
     browser::is_outline_font,
     editor::Editor,
     glyphs::GlyphSheet,
+    icons::{self, Icon},
+    shortcuts,
     view::View,
     widgets,
     work::{Pilot, Poll, Runner},
@@ -377,36 +379,28 @@ impl FontPanel {
             );
             let buttons = vec2(ui.available_width(), button_height(ui));
             widgets::fixed_row(ui, buttons, |ui| {
-                if ui
-                    .add_enabled(
-                        !self.busy(),
-                        egui::Button::new(FontsText::Import.to_string()),
-                    )
-                    .clicked()
-                {
+                let import = FontsText::Import.to_string();
+                let tip = shortcuts::tip(&import, &FontsText::WhatImport.show(), None);
+                if icons::button(ui, Icon::Import, &import, &tip, false, !self.busy()).clicked() {
                     request = Some(Request::Open);
                 }
                 let apply = CommonText::Apply.to_string();
                 let cancel = CommonText::Cancel.to_string();
-                let apply_size = widgets::button_size(ui, &[&apply]);
-                let cancel_size = widgets::button_size(ui, &[&cancel]);
                 // Apply and Cancel at the right, in the order Tab reaches them.
-                let room = ui.available_width()
-                    - apply_size.x
-                    - cancel_size.x
-                    - ui.spacing().item_spacing.x;
+                let room = ui.available_width() - 2.0 * icons::BUTTON - ui.spacing().item_spacing.x;
                 ui.add_space(room.max(0.0));
                 // Changed settings are about to give another font: what shows is not what
                 // Apply would keep.
                 let ready = self.preview.is_some() && !self.busy() && !self.settle.waiting();
-                if ui
-                    .add_enabled_ui(ready, |ui| {
-                        ui.add_sized(apply_size, egui::Button::new(apply))
-                            .on_hover_text(FontsText::MatchingNote.to_string())
-                    })
-                    .inner
-                    .clicked()
-                {
+                let enter = shortcuts::key_name(egui::Key::Enter);
+                let tip = format!(
+                    "{}\n{}",
+                    shortcuts::tip(&apply, &FontsText::WhatApplyFont.show(), Some(&enter)),
+                    FontsText::MatchingNote
+                );
+                // Enter applies, unless a field takes it: the name of a font being typed.
+                let entered = ready && crate::widgets::enter_answers(ui);
+                if icons::button(ui, Icon::Apply, &apply, &tip, false, ready).clicked() || entered {
                     let before = editor.session.drawing_font().clone();
                     match editor.session.finish_font_trial() {
                         Ok(()) => {
@@ -423,10 +417,9 @@ impl FontPanel {
                         }
                     }
                 }
-                if ui
-                    .add_sized(cancel_size, egui::Button::new(cancel))
-                    .clicked()
-                {
+                let esc = shortcuts::key_name(egui::Key::Escape);
+                let tip = shortcuts::tip(&cancel, &FontsText::WhatCancelFont.show(), Some(&esc));
+                if icons::button(ui, Icon::Cancel, &cancel, &tip, false, true).clicked() {
                     close = true;
                 }
             });
@@ -512,6 +505,16 @@ impl FontPanel {
                 characters > 0,
                 egui::Checkbox::new(&mut replace, FontsText::ReplaceLacking.to_string()),
             )
+            .on_hover_text(shortcuts::tip(
+                &FontsText::ReplaceLacking.show(),
+                &FontsText::WhatReplaceLacking.show(),
+                None,
+            ))
+            .on_disabled_hover_text(shortcuts::tip(
+                &FontsText::ReplaceLacking.show(),
+                &FontsText::WhatReplaceLacking.show(),
+                None,
+            ))
             .changed()
         });
         if changed && let Err(error) = editor.session.set_replace_lacking(replace) {
@@ -890,18 +893,16 @@ impl FontPanel {
         let (delete, cancel) = widgets::fixed_row(ui, buttons, |ui| {
             let delete = FontsText::Delete.to_string();
             let cancel = CommonText::Cancel.to_string();
-            let delete_size = widgets::button_size(ui, &[&delete]);
-            let cancel_size = widgets::button_size(ui, &[&cancel]);
-            // Where Apply and Cancel are, in the order Tab reaches them.
-            let room =
-                ui.available_width() - delete_size.x - cancel_size.x - ui.spacing().item_spacing.x;
+            // The same buttons as Apply and Cancel, in their places and in the order Tab
+            // reaches them: the pointer on Cancel stays on Cancel.
+            let room = ui.available_width() - 2.0 * icons::BUTTON - ui.spacing().item_spacing.x;
             ui.add_space(room.max(0.0));
-            (
-                ui.add_sized(delete_size, egui::Button::new(delete))
-                    .clicked(),
-                ui.add_sized(cancel_size, egui::Button::new(cancel))
-                    .clicked(),
-            )
+            let tip = shortcuts::tip(&delete, &FontsText::WhatDeleteFont.show(), None);
+            let delete = icons::button(ui, Icon::Trash, &delete, &tip, false, true).clicked();
+            let esc = shortcuts::key_name(egui::Key::Escape);
+            let tip = shortcuts::tip(&cancel, &FontsText::WhatKeepFont.show(), Some(&esc));
+            let cancel = icons::button(ui, Icon::Cancel, &cancel, &tip, false, true).clicked();
+            (delete, cancel)
         });
         if cancel {
             self.deleting = None;

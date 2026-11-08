@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(request.keys[0], Action::ColorToGlyph.binding());
         assert_eq!(request.hints.len(), 3, "{:?}", request.hints);
         assert!(
-            request.hints[1].starts_with("Shift+G"),
+            request.hints[1].starts_with("Shift+C"),
             "{:?}",
             request.hints
         );

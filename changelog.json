@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.1.16",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.",
+        "fr": "Les boutons ont fait régime : la plupart sont de simples icônes, et le survol de n'importe quel bouton dit ce qu'il fait et son raccourci, avec de nouvelles touches pour la timeline, les calques, la grille et plus encore."
+      },
+      {
+        "tag": "new",
+        "en": "Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.",
+        "fr": "Enregistrer ressemble enfin à une disquette plutôt qu'à un import, et la gomme comme le seau de peinture ont fait peau neuve, reconnaissables d'un coup d'œil."
+      },
+      {
+        "tag": "new",
+        "en": "The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.",
+        "fr": "La nouvelle pipette à côté du champ hexa (Ctrl+I) attrape n'importe quelle couleur de l'écran, même dans une autre fenêtre, avec une loupe pour viser le pixel exact ; son code file aussi dans le presse-papiers."
+      },
+      {
+        "tag": "new",
+        "en": "Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.",
+        "fr": "Maj+C envoie une couleur sur le glyphe et Maj+B sur le fond : la case sous la souris, celle que vous venez de cliquer, ou le pixel de la loupe."
+      }
+    ]
+  },
+  {
     "version": "0.1.15",
     "date": "2026-11-08",
     "items": [
@@ -12,16 +38,6 @@
         "tag": "new",
         "en": "The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.",
         "fr": "L'éditeur de glyphe se range à côté de son glyphe, et la planche des glyphes au-dessus gagne des rangées."
-      },
-      {
-        "tag": "new",
-        "en": "The new eyedropper beside the hex field (Shift+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.",
-        "fr": "La nouvelle pipette à côté du champ hexa (Maj+I) attrape n'importe quelle couleur de l'écran, même dans une autre fenêtre, avec une loupe pour viser le pixel exact ; son code file aussi dans le presse-papiers."
-      },
-      {
-        "tag": "new",
-        "en": "Shift+G sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.",
-        "fr": "Maj+G envoie une couleur sur le glyphe et Maj+B sur le fond : la case sous la souris, celle que vous venez de cliquer, ou le pixel de la loupe."
       }
     ]
   },

@@ -9,8 +9,9 @@ use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyph_window::GlyphWindow;
 use crate::glyphs::{self, GlyphSheet};
+use crate::icons::Icon;
 use crate::resize::ResizePanel;
-use crate::shortcuts::Action;
+use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
 
 /// Width of the tool column, in points: one 32-point button and its margins.
@@ -196,16 +197,22 @@ pub fn show(
                 return;
             }
             ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(!panels.animation.active_tab, BarText::Typographer.show())
-                    .clicked()
-                {
+                let tab = |ui: &mut Ui, on: bool, name: BarText, what: BarText| {
+                    let tip = shortcuts::tip(&name.show(), &what.show(), None);
+                    ui.selectable_label(on, name.show())
+                        .on_hover_text(tip)
+                        .clicked()
+                };
+                let animation = panels.animation.active_tab;
+                if tab(
+                    ui,
+                    !animation,
+                    BarText::Typographer,
+                    BarText::WhatTypographer,
+                ) {
                     panels.animation.active_tab = false;
                 }
-                if ui
-                    .selectable_label(panels.animation.active_tab, BarText::Animation.show())
-                    .clicked()
-                {
+                if tab(ui, animation, BarText::Animation, BarText::WhatAnimation) {
                     editor.session.finish_glyph_stroke();
                     panels.animation.active_tab = true;
                 }
@@ -232,8 +239,10 @@ pub fn show(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     // The Fonts button heads the sheet, on the line of the glyph count.
-                    let fonts =
-                        |ui: &mut Ui| open_fonts = ui.button(BarText::Fonts.show()).clicked();
+                    let fonts = |ui: &mut Ui| {
+                        open_fonts =
+                            bars::action_button(ui, Icon::Fonts, Action::Fonts, false, true)
+                    };
                     glyphs::show(
                         ui,
                         editor,

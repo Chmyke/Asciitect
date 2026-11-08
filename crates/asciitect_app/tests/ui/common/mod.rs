@@ -19,6 +19,7 @@ use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
+pub mod screens;
 
 pub type Window = Harness<'static, App>;
 

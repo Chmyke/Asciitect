@@ -49,7 +49,10 @@ fn v_selects_move_layer() {
     key(&mut window, Key::B);
     press(&mut window, "Move layer");
     assert_eq!(tool(&window), Tool::MoveLayer);
-    assert_eq!(Action::MoveLayerTool.tip(), "Move layer \u{b7} V");
+    assert_eq!(
+        Action::MoveLayerTool.tip(),
+        "Move layer: moves the whole layer (V)"
+    );
 }
 
 #[test]
@@ -292,12 +295,14 @@ fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
 
 #[test]
 fn space_on_a_focused_button_is_not_a_shortcut() {
-    // No action has Space by default, but a key can be given to any action (`rebind`).
+    // Space plays the animation by default; a key can be given to any action (`rebind`), here
+    // to one whose effect shows at once.
     let space = Binding {
         key: Key::Space,
         command: false,
         shift: false,
     };
+    assert_eq!(rebind(Action::PlayPause, None), Ok(()));
     assert_eq!(rebind(Action::Eraser, Some(space)), Ok(()));
     let mut window = window();
     key(&mut window, Key::Space);

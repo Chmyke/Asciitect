@@ -217,23 +217,24 @@ impl BigTextPanel {
             widgets::fixed_row(ui, row, |ui| {
                 let place_text = ToolText::BigPlace.to_string();
                 let cancel_text = CommonText::Cancel.to_string();
-                let place_size = widgets::button_size(ui, &[&place_text]);
-                let cancel_size = widgets::button_size(ui, &[&cancel_text]);
-                let room = ui.available_width()
-                    - place_size.x
-                    - cancel_size.x
-                    - ui.spacing().item_spacing.x;
+                let place_width =
+                    widgets::button_size(ui, &[&place_text]).x + crate::icons::labeled_extra(ui);
+                let room =
+                    ui.available_width() - place_width - buttons - ui.spacing().item_spacing.x;
                 ui.add_space(room.max(0.0));
-                if ui
-                    .add_sized(place_size, egui::Button::new(place_text))
-                    .on_hover_text(ToolText::BigPlaceTip.show())
-                    .clicked()
+                let enter = crate::shortcuts::key_name(egui::Key::Enter);
+                let what = ToolText::BigPlaceTip.show();
+                let tip = crate::shortcuts::tip(&place_text, &what, Some(&enter));
+                let icon = crate::icons::Icon::Apply;
+                if crate::icons::labeled_sized(ui, icon, &place_text, &tip, true, buttons).clicked()
                 {
                     place_it = true;
                 }
-                if ui
-                    .add_sized(cancel_size, egui::Button::new(cancel_text))
-                    .on_hover_text(ShortcutText::KeyEsc.show())
+                let esc = crate::shortcuts::key_name(egui::Key::Escape);
+                let what = ToolText::WhatBigCancel.show();
+                let tip = crate::shortcuts::tip(&cancel_text, &what, Some(&esc));
+                let icon = crate::icons::Icon::Cancel;
+                if crate::icons::button_sized(ui, icon, buttons, &cancel_text, &tip, false, true)
                     .clicked()
                 {
                     cancel = true;

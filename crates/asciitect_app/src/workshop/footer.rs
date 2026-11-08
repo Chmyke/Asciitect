@@ -4,13 +4,15 @@
 //! result, a progress or a picked shade comes or goes. Nothing is cut: a long name ends early
 //! with `…` on the source's line and wraps on the result's.
 
-use asciitect_text::{CommonText, WorkshopText};
+use asciitect_text::{CommonText, Phrase, WorkshopText};
 use eframe::egui::{self, Align, Label, Layout, Ui, Vec2};
 
 use super::job::Computer;
 use super::shade_panel::text_zone;
 use super::source::Picture;
 use super::{Asked, Open, layout};
+use crate::icons::{self, Icon};
+use crate::shortcuts;
 
 impl Open {
     /// The bottom of the shade column, in a bottom-up `ui`: Cancel and Apply, what the result
@@ -46,13 +48,18 @@ impl Open {
         let can_compare = self.picture.area.is_some() && !self.picture.frames.is_empty();
         let row = Vec2::new(ui.available_width(), layout::button_height(ui));
         ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-            if ui.button(CommonText::Cancel.to_string()).clicked() {
+            let cancel = CommonText::Cancel.to_string();
+            let esc = shortcuts::key_name(egui::Key::Escape);
+            let tip = shortcuts::tip(&cancel, &WorkshopText::WhatCancel.show(), Some(&esc));
+            if icons::button(ui, Icon::Cancel, &cancel, &tip, false, true).clicked() {
                 asked = Some(Asked::Cancel);
             }
-            if ui
-                .add_enabled(can_apply, egui::Button::new(CommonText::Apply.to_string()))
-                .clicked()
-            {
+            let apply = CommonText::Apply.to_string();
+            let enter = shortcuts::key_name(egui::Key::Enter);
+            let tip = shortcuts::tip(&apply, &WorkshopText::WhatApply.show(), Some(&enter));
+            // Enter applies too, unless a field of the settings takes it.
+            let entered = can_apply && crate::widgets::enter_answers(ui);
+            if icons::button(ui, Icon::Apply, &apply, &tip, false, can_apply).clicked() || entered {
                 asked = Some(Asked::Apply);
             }
         });
@@ -69,10 +76,9 @@ impl Open {
         text_zone(ui, &share, &share_template.to_string());
         let help = WorkshopText::ClickHelp.to_string();
         text_zone(ui, &help, &help);
-        let compare = ui.add_enabled(
-            can_compare,
-            egui::Button::new(WorkshopText::CompareHold.to_string()),
-        );
+        let name = WorkshopText::CompareHold.to_string();
+        let tip = shortcuts::tip(&name, &WorkshopText::WhatCompare.show(), None);
+        let compare = icons::labeled(ui, Icon::Compare, &name, &tip, can_compare);
         let held = compare.is_pointer_button_down_on();
         if held != self.comparing {
             self.comparing = held;
