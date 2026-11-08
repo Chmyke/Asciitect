@@ -56,6 +56,8 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         }
         T::SwatchName { id } => format!("Couleur {id}").into(),
         T::SwatchTip { hex } => format!("#{hex} · clic : peindre la couleur active · clic droit : fond · double-clic : modifier").into(),
+        T::ScreenPickHint { esc } => format!("Clic pour prélever \u{b7} {esc} pour annuler").into(),
+        T::ScreenPickToWell { key, well } => format!("{key} : {well}").into(),
         T::SaturationAndValue => "Saturation et valeur".into(),
         T::Hue => "Teinte".into(),
         T::BrushShape { name, size } => format!("Pinceau : {name}, taille {size}").into(),

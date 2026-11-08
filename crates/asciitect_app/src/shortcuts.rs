@@ -44,6 +44,9 @@ pub enum Action {
     ReferenceTool,
     MoveLayerTool,
     SwapColors,
+    ScreenPicker,
+    ColorToGlyph,
+    ColorToBackground,
     ToggleReference,
     SmallerBrush,
     LargerBrush,
@@ -88,7 +91,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 46] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -123,6 +126,9 @@ impl Action {
         Self::ReferenceTool,
         Self::MoveLayerTool,
         Self::SwapColors,
+        Self::ScreenPicker,
+        Self::ColorToGlyph,
+        Self::ColorToBackground,
         Self::ToggleReference,
         Self::SmallerBrush,
         Self::LargerBrush,
@@ -171,6 +177,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::MoveLayerTool => return LayerText::ToolMoveLayer.to_string(),
             Self::SwapColors => ShortcutText::ActionSwapColors,
+            Self::ScreenPicker => ShortcutText::ActionScreenPicker,
+            Self::ColorToGlyph => ShortcutText::ActionColorToGlyph,
+            Self::ColorToBackground => ShortcutText::ActionColorToBackground,
             Self::ToggleReference => ShortcutText::ActionToggleReference,
             // The brush stepper of the tool options says the same words.
             Self::SmallerBrush => return ToolText::BrushSmaller.to_string(),
@@ -231,6 +240,11 @@ impl Action {
             Self::ReferenceTool => plain(Key::P),
             Self::MoveLayerTool => plain(Key::V),
             Self::SwapColors => plain(Key::X),
+            // I picks in the drawing; with Shift, anywhere on the screen.
+            Self::ScreenPicker => shift(Key::I),
+            // G for glyph, B for background.
+            Self::ColorToGlyph => shift(Key::G),
+            Self::ColorToBackground => shift(Key::B),
             Self::ToggleReference => plain(Key::H),
             Self::SmallerBrush => plain(Key::OpenBracket),
             Self::LargerBrush => plain(Key::CloseBracket),

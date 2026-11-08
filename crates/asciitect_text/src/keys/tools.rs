@@ -61,6 +61,15 @@ pub enum ToolText {
     SwatchTip {
         hex: String,
     },
+    // The loupe of the screen eyedropper: how to pick, and the key that sends the color to a
+    // well, one line each.
+    ScreenPickHint {
+        esc: String,
+    },
+    ScreenPickToWell {
+        key: String,
+        well: String,
+    },
     // The color picker.
     SaturationAndValue,
     Hue,
