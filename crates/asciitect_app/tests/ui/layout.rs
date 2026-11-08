@@ -1,4 +1,4 @@
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{CommonText, Phrase, ToolText};
 use std::path::PathBuf;
 
 use crate::common::*;
@@ -58,10 +58,20 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
                 .get_by_label(&ToolText::MirrorTopBottom.show())
                 .rect();
             let canvas = window.get_by_label("Canvas").rect();
+            // The line right above the options: the turns, or the strip's Apply and Cancel when
+            // the width sends those to a line of their own.
+            let apply = window
+                .get_by_role_and_label(Role::Button, &CommonText::Apply.show())
+                .rect();
+            let above = [turn, apply]
+                .into_iter()
+                .map(|rect| rect.bottom())
+                .filter(|bottom| *bottom <= options.top())
+                .fold(f32::MIN, f32::max);
             assert!(
-                options.top() - turn.bottom() < turn.height(),
+                options.top() - above < turn.height(),
                 "{tool:?} at {size:?}: {} px between the bar and the tool options",
-                options.top() - turn.bottom()
+                options.top() - above
             );
             assert!(
                 canvas.top() - last_options.bottom() < turn.height(),

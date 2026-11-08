@@ -65,7 +65,8 @@ fn window_with(doc: Document) -> Window {
 }
 
 /// The button called `label`. The strip over the canvas has an Apply and a Cancel of its own:
-/// while the workshop is open, a name that two buttons have is the one in its two columns.
+/// while the workshop is open, a name that two buttons have is the one in its two columns, and
+/// in its right column when the strip's lies under the left one.
 fn workshop_button<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
     let editor = &window.state().editor;
     let (Some(left), Some(right)) = (editor.overlay_right, editor.overlay_left) else {
@@ -76,6 +77,11 @@ fn workshop_button<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node
         .collect();
     if found.len() > 1 {
         found.retain(|node| node.rect().right() <= left || node.rect().left() >= right);
+    }
+    // The strip's own Cancel and Apply can lie under the left column of a narrow window; the
+    // workshop's are in the right one.
+    if found.len() > 1 {
+        found.retain(|node| node.rect().left() >= right);
     }
     assert_eq!(found.len(), 1, "one button called {label} in the columns");
     found.remove(0)
