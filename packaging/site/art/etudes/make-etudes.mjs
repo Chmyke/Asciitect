@@ -1,8 +1,11 @@
-// Draft studies for the gallery: many candidate pictures, drawn quickly, for Mickaël to choose
-// from before the chosen ones are finished and join the showcase (make-art.mjs). They are not
-// on the page and not in verify.ps1.
+// The pieces added to the gallery of the showcase, one module per picture (drawn first as 50
+// studies for Mickaël to choose from, 2026-11-08; he kept 17).
 //
-//   node make-etudes.mjs [slug ...]      (no slug: every study)
+//   node make-etudes.mjs [--gallery] [slug ...]      (no slug: every piece)
+//
+// With --gallery, each project is also written to ../gallery/<slug>.asciitect, the committed
+// project that render-art.ps1 turns into assets/gallery-<slug>.gif and gallery-page.mjs lists
+// (with its caption from captions.mjs). Write there after any change to a piece.
 //
 // Each study is a module of this folder, <slug>.mjs, that exports
 //   meta = { title, category, rights, note }   category: painting | place | meme | character
@@ -29,8 +32,10 @@ function cli() {
   return found;
 }
 
-const studies = fs.readdirSync(HERE).filter((f) => f.endsWith('.mjs') && f !== 'make-etudes.mjs').map((f) => f.slice(0, -4)).sort();
-const wanted = process.argv.slice(2);
+const studies = fs.readdirSync(HERE).filter((f) => f.endsWith('.mjs') && f !== 'make-etudes.mjs' && f !== 'captions.mjs').map((f) => f.slice(0, -4)).sort();
+const publish = process.argv.includes('--gallery');
+const wanted = process.argv.slice(2).filter((a) => a !== '--gallery');
+const GALLERY = path.join(HERE, '../gallery');
 for (const slug of wanted) if (!studies.includes(slug)) throw new Error(`unknown study ${slug}; known: ${studies.join(', ')}`);
 fs.mkdirSync(OUT, { recursive: true });
 const exe = cli();
@@ -51,6 +56,7 @@ for (const slug of studies) {
   const project = mod.draw(FONT);
   const file = path.join(OUT, `${slug}.asciitect`);
   fs.writeFileSync(file, writeProject(project));
+  if (publish) fs.mkdirSync(GALLERY, { recursive: true }), fs.copyFileSync(file, path.join(GALLERY, `${slug}.asciitect`));
   execFileSync(exe, ['check', file], { stdio: 'pipe' });
   execFileSync(exe, ['export-gif', file, path.join(OUT, `${slug}.gif`), '--scale', '1'], { stdio: 'pipe' });
   execFileSync(exe, ['render', file, path.join(OUT, `${slug}.png`), '--scale', '2'], { stdio: 'pipe' });
