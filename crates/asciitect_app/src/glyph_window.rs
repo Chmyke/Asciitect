@@ -10,7 +10,7 @@ use asciitect_text::{CommonText, FontsText, Phrase};
 
 use crate::colors::ColorPanel;
 use crate::editor::Editor;
-use crate::glyphs::{self, GlyphSheet, GlyphTabs};
+use crate::glyphs::{self, GlyphSheet, GlyphTabs, NavKey, SheetNav};
 
 /// Width of the sheet inside the window, in points: eight tiles and the lane of the scroll bar.
 const SHEET_WIDTH: f32 = 290.0;
@@ -27,6 +27,7 @@ const GAP: f32 = 6.0;
 pub struct GlyphWindow {
     open: bool,
     tabs: GlyphTabs,
+    nav: SheetNav,
 }
 
 impl GlyphWindow {
@@ -37,6 +38,11 @@ impl GlyphWindow {
     /// The tab the window last showed.
     pub fn tab(&self) -> Option<glyphs::Tab> {
         self.tabs.selected()
+    }
+
+    /// Hands the window a key of the keyboard: the arrows move its highlight, Enter chooses.
+    pub fn key(&mut self, key: NavKey) {
+        self.nav.push(key);
     }
 
     /// Closes the window: a dialog or another window took the attention.
@@ -58,6 +64,7 @@ impl GlyphWindow {
         // The brush glyph button opens the window, and closes it when it is already open.
         if std::mem::take(&mut panel.open_glyph_window) {
             self.open = !self.open;
+            self.nav.reset();
         }
         let mut edit = false;
         if let (true, Some(button)) = (self.open, panel.glyph_button) {
@@ -109,7 +116,14 @@ impl GlyphWindow {
                     });
                     ui.allocate_ui(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT), |ui| {
                         ui.set_min_size(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT));
-                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs, |_| {});
+                        edit = glyphs::show(
+                            ui,
+                            editor,
+                            sheet,
+                            &mut self.tabs,
+                            Some(&mut self.nav),
+                            |_| {},
+                        );
                     });
                 });
             });

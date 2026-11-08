@@ -3075,3 +3075,30 @@ fn hovering_an_effect_row_moves_nothing() {
         assert_still(&hover_moves(&mut window));
     }
 }
+
+#[test]
+fn the_bubble_moves_nothing() {
+    for size in [vec2(MIN_WINDOW[0], MIN_WINDOW[1]), vec2(1280.0, 800.0)] {
+        let mut window = window_at(size);
+        let found = change_moves(&mut window, |window| {
+            window.key_press(Key::C);
+            window.run();
+            assert!(window.state().panels.glyph_bubble.is_open());
+            // A character with no glyph shows its message in the line kept for it.
+            send(window, [Event::Text("漢".into())]);
+            send(
+                window,
+                [Event::Key {
+                    key: Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}

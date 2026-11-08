@@ -469,14 +469,84 @@ impl Listing<'_> {
     }
 }
 
+/// A key that drives the sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavKey {
+    Left,
+    Right,
+    Up,
+    Down,
+    Enter,
+}
+
+/// A highlight on the sheet moved by the keys, for a sheet driven from the keyboard. The item
+/// numbers are those of the sheet: 0 is "No glyph", then the glyphs of the tab.
+#[derive(Default)]
+pub struct SheetNav {
+    pending: Vec<NavKey>,
+    at: Option<usize>,
+    top_row: usize,
+    scroll_to: bool,
+}
+
+impl SheetNav {
+    /// Queues a key for the next drawing of the sheet, which knows its columns.
+    pub fn push(&mut self, key: NavKey) {
+        self.pending.push(key);
+    }
+
+    /// Forgets the highlight: the next key starts from the glyph of the brush.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Runs the queued keys over a sheet of `count` items in `columns` columns, `rows_in_sight`
+    /// of them showing, starting from item `start` when there is no highlight yet. Returns the
+    /// item Enter chose, if it was pressed.
+    fn apply(
+        &mut self,
+        start: usize,
+        columns: usize,
+        count: usize,
+        rows_in_sight: usize,
+    ) -> Option<usize> {
+        let mut chosen = None;
+        for key in std::mem::take(&mut self.pending) {
+            let at = self.at.unwrap_or(start).min(count.saturating_sub(1));
+            let wanted = match key {
+                NavKey::Enter => {
+                    chosen = Some(at);
+                    self.at = Some(at);
+                    break;
+                }
+                NavKey::Left => at.checked_sub(1),
+                NavKey::Right => Some(at + 1),
+                NavKey::Up => at.checked_sub(columns),
+                NavKey::Down => Some(at + columns),
+            };
+            self.at = Some(wanted.filter(|&to| to < count).unwrap_or(at));
+            let row = self.at.unwrap_or(0) / columns;
+            if row < self.top_row {
+                self.top_row = row;
+            } else if row >= self.top_row + rows_in_sight {
+                self.top_row = row + 1 - rows_in_sight;
+            }
+            self.scroll_to = true;
+        }
+        chosen
+    }
+}
+
 /// The sheet under its tabs. A click on a glyph puts it on the brush; "No glyph" paints
-/// backgrounds only. Returns whether a glyph was double-clicked, which asks for it to be opened
-/// in the glyph editor.
+/// backgrounds only. With `nav`, the keys move a highlight over the tiles and Enter puts the
+/// highlighted one on the brush. Returns whether a glyph was double-clicked, which asks for it
+/// to be opened in the glyph editor.
 pub fn show(
     ui: &mut Ui,
     editor: &mut Editor,
     sheet: &mut GlyphSheet,
     tabs: &mut GlyphTabs,
+    mut nav: Option<&mut SheetNav>,
     lead: impl FnOnce(&mut Ui),
 ) -> bool {
     let font = &editor.session.doc().font;
@@ -546,79 +616,106 @@ pub fn show(
         let width = ui.available_width() - ui.spacing().scroll.allocated_width();
         let columns = ((width + GAP) / (size + GAP)).floor().max(1.0) as usize;
         let count = listing.len(font) + 1;
+        let mut scroll_to = None;
+        if let Some(nav) = nav.as_deref_mut() {
+            let start = (0..listing.len(font))
+                .find(|&n| {
+                    listing
+                        .index(font, n)
+                        .is_some_and(|index| Some(font.glyphs()[index].id()) == current)
+                })
+                .map_or(0, |n| n + 1);
+            let in_sight = (((ui.available_height() + GAP) / (size + GAP)).floor() as usize).max(1);
+            if let Some(item) = nav.apply(start, columns, count, in_sight) {
+                chosen = Some(match item.checked_sub(1) {
+                    None => None,
+                    Some(n) => listing
+                        .index(font, n)
+                        .map(|index| font.glyphs()[index].id()),
+                });
+            }
+            if std::mem::take(&mut nav.scroll_to) {
+                scroll_to = Some(nav.top_row as f32 * (size + GAP));
+            }
+        }
+        let highlight = nav.as_deref().and_then(|nav| nav.at);
         // The sheet keeps its height when every row fits, so a new glyph never moves the
         // glyph editor below it.
-        egui::ScrollArea::vertical()
+        let mut area = egui::ScrollArea::vertical()
             .max_height(ui.available_height())
-            .auto_shrink([true, false])
-            .show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
-                for row in rows {
-                    ui.horizontal(|ui| {
-                        for item in row * columns..((row + 1) * columns).min(count) {
-                            ui.push_id(item, |ui| {
-                                if item == 0 {
-                                    let (rect, response) = tile(
-                                        ui,
-                                        &FontsText::NoGlyph.to_string(),
-                                        current.is_none(),
-                                        size,
-                                    );
-                                    let mark = rect.shrink(size * 0.25);
-                                    ui.painter().line_segment(
-                                        [mark.left_bottom(), mark.right_top()],
-                                        (1.5, theme::DIM),
-                                    );
-                                    if response
-                                        .on_hover_text(FontsText::NoGlyphHint.to_string())
-                                        .clicked()
-                                    {
-                                        chosen = Some(None);
-                                    }
-                                } else if let Some(index) = listing.index(font, item - 1) {
-                                    let id = font.glyphs()[index].id();
-                                    let texture = sheet.glyph_texture(ui.ctx(), font, index);
-                                    let fallback;
-                                    let (name, label) =
-                                        if let Some(labels) = sheet.glyph_labels(index) {
-                                            labels
-                                        } else {
-                                            fallback = (
-                                                glyph_name(&font.glyphs()[index]),
-                                                glyph_label(&font.glyphs()[index]),
-                                            );
-                                            &fallback
-                                        };
-                                    let (rect, response) =
-                                        tile(ui, name, current == Some(id), size);
-                                    if let Some((texture, uv)) = texture {
-                                        paint_atlas_glyph(
-                                            ui,
-                                            texture,
-                                            font,
-                                            uv,
-                                            rect.shrink(PAD),
-                                            theme::TEXT,
-                                        );
-                                    } else {
-                                        ui.painter().text(
-                                            rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            label,
-                                            egui::FontId::monospace(11.0_f32.min(size * 0.8)),
-                                            theme::TEXT,
-                                        );
-                                    }
-                                    let response = response.on_hover_text(name);
-                                    if response.clicked() {
-                                        chosen = Some(Some(id));
-                                        opened |= response.double_clicked();
-                                    }
+            .auto_shrink([true, false]);
+        if let Some(offset) = scroll_to {
+            area = area.vertical_scroll_offset(offset);
+        }
+        area.show_rows(ui, size, count.div_ceil(columns), |ui, rows| {
+            for row in rows {
+                ui.horizontal(|ui| {
+                    for item in row * columns..((row + 1) * columns).min(count) {
+                        ui.push_id(item, |ui| {
+                            if item == 0 {
+                                let (rect, response) = tile(
+                                    ui,
+                                    &FontsText::NoGlyph.to_string(),
+                                    current.is_none(),
+                                    size,
+                                );
+                                mark_highlight(ui, rect, highlight == Some(item));
+                                let mark = rect.shrink(size * 0.25);
+                                ui.painter().line_segment(
+                                    [mark.left_bottom(), mark.right_top()],
+                                    (1.5, theme::DIM),
+                                );
+                                if response
+                                    .on_hover_text(FontsText::NoGlyphHint.to_string())
+                                    .clicked()
+                                {
+                                    chosen = Some(None);
                                 }
-                            });
-                        }
-                    });
-                }
-            });
+                            } else if let Some(index) = listing.index(font, item - 1) {
+                                let id = font.glyphs()[index].id();
+                                let texture = sheet.glyph_texture(ui.ctx(), font, index);
+                                let fallback;
+                                let (name, label) = if let Some(labels) = sheet.glyph_labels(index)
+                                {
+                                    labels
+                                } else {
+                                    fallback = (
+                                        glyph_name(&font.glyphs()[index]),
+                                        glyph_label(&font.glyphs()[index]),
+                                    );
+                                    &fallback
+                                };
+                                let (rect, response) = tile(ui, name, current == Some(id), size);
+                                mark_highlight(ui, rect, highlight == Some(item));
+                                if let Some((texture, uv)) = texture {
+                                    paint_atlas_glyph(
+                                        ui,
+                                        texture,
+                                        font,
+                                        uv,
+                                        rect.shrink(PAD),
+                                        theme::TEXT,
+                                    );
+                                } else {
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        label,
+                                        egui::FontId::monospace(11.0_f32.min(size * 0.8)),
+                                        theme::TEXT,
+                                    );
+                                }
+                                let response = response.on_hover_text(name);
+                                if response.clicked() {
+                                    chosen = Some(Some(id));
+                                    opened |= response.double_clicked();
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
     });
     if let Some(glyph) = chosen {
         editor.session.use_glyph(glyph);
@@ -681,6 +778,15 @@ fn zoom_row(
 }
 
 /// A square button; the selected one gets the accent outline.
+/// The outline of the tile the keys are on.
+fn mark_highlight(ui: &Ui, rect: Rect, on: bool) {
+    if on {
+        let corner = (rect.width() * 0.1).min(3.0);
+        ui.painter()
+            .rect_stroke(rect, corner, (1.5, theme::TEXT), StrokeKind::Inside);
+    }
+}
+
 fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));

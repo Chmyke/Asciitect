@@ -23,6 +23,7 @@ pub mod files;
 pub mod filters;
 pub mod fonts;
 pub mod frame;
+pub mod glyph_bubble;
 pub mod glyph_editor;
 pub mod glyph_window;
 pub mod glyphs;

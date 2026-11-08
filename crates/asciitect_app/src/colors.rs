@@ -61,6 +61,9 @@ pub struct ColorPanel {
     pub open_glyph_window: bool,
     /// Where the brush glyph button was last drawn: the character window opens beside it.
     pub glyph_button: Option<Rect>,
+    /// Where the brush block (glyph button, colors, buttons) was last drawn: the glyph bubble
+    /// sits above it.
+    pub brush_rect: Option<Rect>,
     /// The character window is open; its button is outlined while it is. Set by the window.
     pub glyph_window_open: bool,
     /// The color of the picker. Hue, saturation and value rather than RGB, so the hue stays
@@ -465,7 +468,7 @@ fn choose(session: &mut Session, panel: &mut ColorPanel, rgb: Rgb) {
 fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(BLOCK_GAP, BLOCK_GAP);
-        ui.horizontal(|ui| {
+        let block = ui.horizontal(|ui| {
             glyph_button(ui, editor, panel, sheet);
             ui.vertical(|ui| {
                 color_squares(ui, &editor.session, panel);
@@ -496,6 +499,7 @@ fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: 
                 }
             });
         });
+        panel.brush_rect = Some(block.response.rect);
     });
 }
 

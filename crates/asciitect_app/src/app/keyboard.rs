@@ -36,6 +36,7 @@ impl App {
             || self.panels.variant_menu.is_open()
             || self.panels.reference.open
             || self.panels.glyph_window.is_open()
+            || self.panels.glyph_bubble.is_open()
             || self.editor.handle_drag.is_some()
             || self.editor.axis_drag.is_some()
     }
@@ -51,9 +52,17 @@ impl App {
         }
         let widget_has_focus = ctx.memory(|memory| memory.focused()).is_some();
         let events = ctx.input(|i| i.events.clone());
+        if self.panels.glyph_bubble.is_open() {
+            self.bubble_keys(ctx, &events);
+            return;
+        }
+        let taken = self.glyph_window_keys(&events);
         let hits = Keyboard::of(ctx).hits(&events);
         let any_text = events.iter().any(|event| matches!(event, Event::Text(_)));
         for (at, event) in events.into_iter().enumerate() {
+            if taken.contains(&at) {
+                continue;
+            }
             let typing = self.editor.session.accepts_text();
             let hit = hits.iter().find(|hit| hit.event == at).copied();
             match event {
@@ -124,6 +133,54 @@ impl App {
                 _ => {}
             }
         }
+    }
+
+    /// The glyph bubble is open: it takes the frame's key and text events, so no shortcut
+    /// fires. Escape that closes it is not left for anything else to see.
+    fn bubble_keys(&mut self, ctx: &egui::Context, events: &[Event]) {
+        let font = self.editor.session.doc().font.clone();
+        let picked = self
+            .panels
+            .glyph_bubble
+            .keys(events, &font, crate::glyph_bubble::COLUMNS);
+        if let Some(id) = picked {
+            self.editor.session.use_glyph(Some(id));
+        }
+        if !self.panels.glyph_bubble.is_open() {
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape));
+        }
+    }
+
+    /// The character window is open: the arrows and Enter drive its sheet, and no shortcut
+    /// sees them. Returns the positions of the events it took.
+    fn glyph_window_keys(&mut self, events: &[Event]) -> Vec<usize> {
+        use crate::glyphs::NavKey;
+        let mut taken = Vec::new();
+        if !self.panels.glyph_window.is_open() {
+            return taken;
+        }
+        for (at, event) in events.iter().enumerate() {
+            if let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+                && modifiers.is_none()
+            {
+                let nav = match key {
+                    Key::ArrowLeft => NavKey::Left,
+                    Key::ArrowRight => NavKey::Right,
+                    Key::ArrowUp => NavKey::Up,
+                    Key::ArrowDown => NavKey::Down,
+                    Key::Enter => NavKey::Enter,
+                    _ => continue,
+                };
+                self.panels.glyph_window.key(nav);
+                taken.push(at);
+            }
+        }
+        taken
     }
 
     /// Does what an action asked by the keyboard asks, where the table does more than `perform`:

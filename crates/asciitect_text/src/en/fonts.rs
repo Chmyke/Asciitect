@@ -83,6 +83,8 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::FontNotInLibrary => "This font is no longer in the library.".into(),
         F::NoGlyph => "No glyph".into(),
         F::NoGlyphHint => "No glyph: paint backgrounds only".into(),
+        F::TypeAGlyph => "Type a glyph".into(),
+        F::NoGlyphForChar { c } => format!("No glyph for “{c}” in this font.").into(),
         F::GlyphName { label } => format!("Glyph {label}").into(),
         F::GlyphsHeading {
             count,

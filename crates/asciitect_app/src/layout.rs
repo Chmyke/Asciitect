@@ -67,6 +67,7 @@ pub struct Panels {
     pub glyph_sheet: GlyphSheet,
     pub glyph_tabs: glyphs::GlyphTabs,
     pub glyph_window: GlyphWindow,
+    pub glyph_bubble: crate::glyph_bubble::GlyphBubble,
     pub resize: ResizePanel,
     pub brush: crate::tool_options::BrushMenu,
     pub variant_menu: tools::VariantMenu,
@@ -248,6 +249,7 @@ pub fn show(
                         editor,
                         &mut panels.glyph_sheet,
                         &mut panels.glyph_tabs,
+                        None,
                         fonts,
                     );
                 },
@@ -298,6 +300,14 @@ pub fn show(
         &mut panels.colors,
     ) {
         panels.animation.active_tab = false;
+    }
+    if let Some(anchor) = panels.colors.brush_rect {
+        panels.glyph_bubble.show(
+            ui.ctx(),
+            anchor,
+            &editor.session.doc().font,
+            &mut panels.glyph_sheet,
+        );
     }
     asked
 }

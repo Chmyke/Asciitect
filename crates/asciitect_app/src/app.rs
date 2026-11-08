@@ -220,6 +220,7 @@ impl App {
         // A dialog or another window over the editor takes the Escape key: the character window goes.
         if self.modal_open() {
             self.panels.glyph_window.close();
+            self.panels.glyph_bubble.close();
         }
         let notice = self.notice.as_deref();
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
@@ -549,6 +550,10 @@ impl App {
                 }
             }
             Action::GlyphWindow => self.panels.colors.open_glyph_window(),
+            Action::PickGlyph => {
+                let current = self.editor.session.brush.glyph;
+                self.panels.glyph_bubble.open(current);
+            }
             // Files, help, tools, turns and the colors sent to a well are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
@@ -623,7 +628,6 @@ impl App {
             | Action::BackgroundColor8
             | Action::BackgroundColor9
             // Wired by the keyboard lot: the keys exist in the table, the actions come next.
-            | Action::PickGlyph
             | Action::CursorLeft
             | Action::CursorRight
             | Action::CursorUp

@@ -23,6 +23,7 @@ mod font_library;
 mod free_selection;
 mod french;
 mod gif_export;
+mod glyph_bubble;
 mod glyph_window;
 mod glyphs;
 mod gradient;
