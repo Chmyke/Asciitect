@@ -272,15 +272,26 @@ fn m_cycles_select_lasso_wand() {
 }
 
 #[test]
-fn u_cycles_the_rectangle_and_the_box() {
+fn u_cycles_the_rectangle_the_ellipse_and_the_box() {
     let mut window = window();
+    let tool = |window: &Window| window.state().editor.session.tool;
     let shape = |window: &Window| window.state().editor.session.rect_shape();
     key(&mut window, Key::U);
+    assert_eq!(tool(&window), Tool::Rect);
     assert_eq!(shape(&window), RectShape::Plain);
     key(&mut window, Key::U);
+    assert_eq!(tool(&window), Tool::Ellipse);
+    key(&mut window, Key::U);
+    assert_eq!(tool(&window), Tool::Rect);
     assert_eq!(shape(&window), RectShape::Box);
     key(&mut window, Key::U);
+    assert_eq!(tool(&window), Tool::Rect);
     assert_eq!(shape(&window), RectShape::Plain);
+    // O and K choose their own directly.
+    key(&mut window, Key::K);
+    assert_eq!(shape(&window), RectShape::Box);
+    key(&mut window, Key::O);
+    assert_eq!(tool(&window), Tool::Ellipse);
 }
 
 #[test]

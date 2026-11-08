@@ -124,7 +124,7 @@ T Text, J Big letters, (aucune) Big pixels, P Reference tool, V Move layer, **Ct
 ligne Line a disparu avec l'outil, sur `main`).
 **Variantes** : chaque groupe a une action de tête (M Sélection, U Rectangle, T Texte). Quand un
 outil du groupe est actif, la touche de tête passe à la variante suivante, en boucle (Sélection
-→ Lasso → Baguette ; Rectangle → Boîte ; Texte → Grandes lettres → Grands pixels). Les autres
+→ Lasso → Baguette ; Rectangle → Ellipse → Boîte ; Texte → Grandes lettres → Grands pixels). Les autres
 touches (Q, W, K, J) choisissent toujours leur outil directement ; la touche de tête, quand un
 autre groupe est actif, choisit l'outil de tête.
 

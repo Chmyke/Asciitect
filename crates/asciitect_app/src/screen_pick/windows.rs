@@ -23,8 +23,8 @@ use windows_sys::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
-    VK_UP,
+    GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NUMPAD0, VK_RETURN, VK_RIGHT,
+    VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
@@ -448,7 +448,11 @@ fn matches(binding: Binding, vk: u16, shift: bool, ctrl: bool) -> bool {
         Binding::Digit {
             digit,
             shift: with_shift,
-        } => vk == u16::from(b'0') + u16::from(digit) && with_shift == shift && !ctrl,
+        } => {
+            let top_row = u16::from(b'0') + u16::from(digit);
+            let keypad = VK_NUMPAD0 + u16::from(digit);
+            (vk == top_row || vk == keypad) && with_shift == shift && !ctrl
+        }
         // A typed sign depends on the layout: the loupe has no key for it.
         Binding::Char(_) => false,
     }
@@ -875,5 +879,14 @@ mod tests {
         assert!(matches(binding, u16::from(b'B'), true, false));
         assert!(!matches(binding, u16::from(b'B'), false, false));
         assert!(!matches(binding, u16::from(b'B'), true, true));
+        // A digit is heard on the top row and on the keypad; a sign never.
+        let three = Binding::Digit {
+            digit: 3,
+            shift: false,
+        };
+        assert!(matches(three, u16::from(b'3'), false, false));
+        assert!(matches(three, VK_NUMPAD0 + 3, false, false));
+        assert!(!matches(three, VK_NUMPAD0 + 4, false, false));
+        assert!(!matches(Binding::Char('<'), u16::from(b'<'), false, false));
     }
 }

@@ -411,6 +411,8 @@ impl App {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             let action = self.next_variant(action);
+            // A variant may be a tool of its own (the loop of U goes through the ellipse).
+            let tool = action.tool().unwrap_or(tool);
             if let Some(shape) = action.select_shape() {
                 self.editor.session.set_select_shape(shape);
             }
@@ -462,7 +464,7 @@ impl App {
     }
 
     /// The action to run for a press of `action`, a tool: pressing the key of Select, Rectangle
-    /// or Text while that tool is in use chooses its next variant, in a loop. The other actions
+    /// (then Ellipse, then Box) or Text while that tool is in use chooses its next variant, in a loop. The other actions
     /// (Lasso, Wand, Box, Big letters, Big pixels) always choose their own.
     fn next_variant(&self, action: Action) -> Action {
         use asciitect_core::{RectShape, SelectShape, TextShape, Tool};
@@ -476,8 +478,10 @@ impl App {
                 let all = SelectShape::ALL.map(Action::of_select_shape);
                 after(&all, Action::of_select_shape(session.select_shape()))
             }
+            // The order of the variants of the Shapes button: Rectangle, Ellipse, Box.
+            Action::Rect if session.tool == Tool::Ellipse => Action::BoxTool,
             Action::Rect if session.tool == Tool::Rect => match session.rect_shape() {
-                RectShape::Plain => Action::BoxTool,
+                RectShape::Plain => Action::Ellipse,
                 RectShape::Box => Action::Rect,
             },
             Action::Text if session.tool == Tool::Text => {

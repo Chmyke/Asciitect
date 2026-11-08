@@ -143,6 +143,13 @@ fn j_chooses_big_letters_and_the_text_button_offers_the_three_variants() {
         window.state().editor.session.text_shape(),
         TextShape::Pixels
     );
+    window.key_press(Key::T);
+    window.run();
+    assert_eq!(
+        window.state().editor.session.text_shape(),
+        TextShape::Cells,
+        "the loop returns"
+    );
 }
 
 #[test]
