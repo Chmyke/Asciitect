@@ -7,12 +7,15 @@
 
 mod action;
 mod binding;
+mod capture;
 mod table;
 #[cfg(test)]
 mod tests;
 
 pub use action::{Action, Group};
 pub use binding::{Binding, key_name};
+use binding::{classify, types_text};
+pub use capture::{Captured, Refusal, capture};
 pub use table::{
     Overrides, Taken, apply, assign, holder, in_the_way, is_default, overrides, reset,
     reset_bindings, take,
@@ -213,20 +216,15 @@ impl Keyboard {
         physical: Option<Key>,
         modifiers: Modifiers,
     ) -> Option<(Action, bool)> {
-        if modifiers.alt {
-            return None;
-        }
-        if !(modifiers.command || modifiers.ctrl)
-            && let Some(digit) = digit_of(physical.unwrap_or(key))
-        {
-            let pressed = Some(Binding::Digit {
-                digit,
-                shift: modifiers.shift,
-            });
+        if let Some(pressed @ Binding::Digit { .. }) = classify(key, physical, modifiers, None) {
+            let pressed = Some(pressed);
             return Action::ALL
                 .into_iter()
                 .find(|action| self.keys(*action).contains(&pressed))
                 .map(|action| (action, false));
+        }
+        if modifiers.alt {
+            return None;
         }
         if let Some(action) = self.resolve(key, modifiers) {
             return Some((action, false));
@@ -272,7 +270,8 @@ impl Keyboard {
                         shifted,
                         event: at,
                     });
-                    if !(modifiers.command || modifiers.ctrl) {
+                    // Only a press that types a character leaves a text event to swallow.
+                    if !(modifiers.command || modifiers.ctrl) && types_text(*key) {
                         swallow += 1;
                     }
                 }
@@ -352,11 +351,6 @@ pub fn describe(binding: Binding) -> String {
     Keyboard::DESKTOP.describe(binding)
 }
 
-/// The action bound to a key press on the desktop.
-pub fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
-    Keyboard::DESKTOP.resolve(key, modifiers)
-}
-
 /// Whether the browser must be kept from acting on this key press: the table owns the key and
 /// the browser has no business with it (F1 opens its help, Ctrl+E searches from the address bar).
 /// Ctrl+N and Ctrl+Shift+S are not in the page's table: the browser keeps them.
@@ -365,6 +359,10 @@ pub fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
 /// carry the text. A plain character key stays with it too: stopping its default action would
 /// also stop the text the browser derives from it, which a text field needs. `names_a_character`
 /// tells those keys (`"e"`) from the named ones (`"F1"`, `"Delete"`).
+///
+/// Only the keys of the table as the browser sees them count: the Shift variants the dispatch
+/// derives ("by eight" for the cursor keys) are not taken from the browser: it keeps its own
+/// meaning for them.
 pub fn belongs_to_page(key: Key, modifiers: Modifiers, names_a_character: bool) -> bool {
     match Keyboard::BROWSER.resolve(key, modifiers) {
         None | Some(Action::Cut | Action::Copy | Action::Paste) => false,

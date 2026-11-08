@@ -4,6 +4,10 @@ use eframe::egui::{Event, Key, Modifiers};
 use super::binding::{character, ctrl, ctrl_shift, digit, plain, shift};
 use super::*;
 
+fn resolve(key: Key, modifiers: Modifiers) -> Option<Action> {
+    Keyboard::DESKTOP.resolve(key, modifiers)
+}
+
 fn key_of(key: Key, command: bool, shift: bool) -> Binding {
     Binding::Key {
         key,
@@ -1079,4 +1083,52 @@ fn a_character_binding_never_takes_a_key_from_the_page() {
     assert!(!belongs_to_page(Key::Comma, Modifiers::NONE, true));
     assert!(!belongs_to_page(Key::Period, Modifiers::SHIFT, true));
     assert!(!belongs_to_page(Key::Num3, Modifiers::SHIFT, true));
+}
+
+#[test]
+fn a_keypad_navigation_key_with_numlock_off_is_the_key_not_the_digit() {
+    // egui reports the physical key of the keypad's 8 for ArrowUp when NumLock is off.
+    let press = |key, physical| {
+        vec![Event::Key {
+            key,
+            physical_key: Some(physical),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]
+    };
+    let hits = Keyboard::DESKTOP.hits(&press(Key::ArrowUp, Key::Num8));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].action, Action::CursorUp);
+    // With NumLock on, the same physical key is the digit.
+    let hits = Keyboard::DESKTOP.hits(&press(Key::Num8, Key::Num8));
+    assert_eq!(hits[0].action, Action::GlyphColor8);
+    for (key, physical, action) in [
+        (Key::Home, Key::Num7, Action::FirstFrame),
+        (Key::End, Key::Num1, Action::LastFrame),
+    ] {
+        let hits = Keyboard::DESKTOP.hits(&press(key, physical));
+        assert_eq!(hits[0].action, action, "{key:?}");
+    }
+}
+
+#[test]
+fn only_a_press_that_types_swallows_a_text_event() {
+    // An arrow types nothing: the "[" text of the same frame is still a sign of its own.
+    let events = [
+        Event::Key {
+            key: Key::ArrowUp,
+            physical_key: Some(Key::ArrowUp),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        Event::Text("[".to_owned()),
+    ];
+    let actions: Vec<_> = Keyboard::DESKTOP
+        .hits(&events)
+        .into_iter()
+        .map(|hit| hit.action)
+        .collect();
+    assert_eq!(actions, [Action::CursorUp, Action::SmallerBrush]);
 }
