@@ -13,7 +13,7 @@ export const meta = {
 
 const COLS = 64;
 const ROWS = 36;
-const FRAMES = 48;
+const FRAMES = 72;
 
 const CREAM = '#ece6d6';
 const CREAM_INK = '#d8d0bc';
@@ -41,17 +41,20 @@ const BLOCKS = [
 ];
 const CAR_GLYPHS = ['o', '0', '@', '¤', 'ø', '°', '*', '®'];
 
-// Cars: each runs along one street, at a whole number of laps per loop so the loop closes.
+// Cars: each runs along one street, one whole cell per frame. A street's loop is longer than
+// the street (36 or 72 cells, both dividing the loop of 72 frames): past its end a car is out of
+// sight, as if it had turned off, and comes back at the other end.
 function makeCars() {
   const r = rng(11);
   const cars = [];
   const add = (street, horizontal) => {
     const len = horizontal ? street.x1 - street.x0 + 1 : street.y1 - street.y0 + 1;
+    const lap = len > 36 ? 72 : 36;
     const n = Math.round(len / (horizontal ? 7 : 6));
     for (let i = 0; i < n; i++) {
       const [bg, fg] = CARS[Math.floor(r() * 3)];
       const size = horizontal && r() < 0.35 ? 2 : 1;
-      cars.push({ street, horizontal, len, p0: (i + r() * 0.6) * (len / n), laps: (r() < 0.5 ? 1 : -1), size, bg, fg, ch: CAR_GLYPHS[Math.floor(r() * CAR_GLYPHS.length)] });
+      cars.push({ street, horizontal, len, lap, p0: Math.round((i + r() * 0.6) * (lap / n)), dir: r() < 0.5 ? 1 : -1, size, bg, fg, ch: CAR_GLYPHS[Math.floor(r() * CAR_GLYPHS.length)] });
     }
   };
   STREETS_H.forEach((s) => add(s, true));
@@ -96,9 +99,10 @@ export function draw(font) {
   const frames = loop(FRAMES, (f) => {
     const cv = base.clone();
     for (const car of cars) {
-      const p = Math.round(car.p0 + (car.laps * car.len * f) / FRAMES);
+      const p = car.p0 + car.dir * f;
       for (let k = 0; k < car.size; k++) {
-        const along = (((p + k) % car.len) + car.len) % car.len;
+        const along = (((p + k) % car.lap) + car.lap) % car.lap;
+        if (along >= car.len) continue;
         const x = car.horizontal ? car.street.x0 + along : car.street.x;
         const y = car.horizontal ? car.street.y : car.street.y0 + along;
         cv.set(x, y, car.ch, car.fg, car.bg);

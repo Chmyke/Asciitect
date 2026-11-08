@@ -28,11 +28,15 @@ const DECK_INK = '#d8b678';
 const SIDE = '#5e4630';
 const SIDE_INK = '#8a6a48';
 const POST = '#3a2c20';
+const RAIL = '#2a1e14';
 const RAIN = '#e2e8ec';
 const RAIN_DIM = '#a6b2b8';
 
-/** The top of the bridge deck at column x: it rises from the bottom left to the right. */
-const deckY = (x) => 29.5 - x * 0.15;
+/** The top of the bridge deck at column x: it rises from the bottom left to the right in a
+ * gentle arc, bowed up in the middle. */
+const deckY = (x) => 30 - x * 0.13 - 2.2 * Math.sin((Math.PI * x) / 80);
+const PLANKS = 1.6; // the thickness of the deck, then of the beam under it, in cells
+const BEAM = 1;
 /** The far bank, a dark line of trees and roofs lost in the rain. */
 const bankTop = (x) => (x > 46 ? 99 : 10 - 1.8 * noise(x / 2.5, 0, 5) - (x < 14 ? 1 : 0));
 
@@ -128,16 +132,41 @@ export function draw(font) {
       }
     }
   }
-  // The bridge: posts down to the water, the deck with its edge drawn where it lies in the
-  // cell, the side below it, a rail above.
+  // The bridge: posts down to the water, then the deck and the beam under it. Each cell they
+  // cross takes the share of deck, beam and river it holds as its color (in quarters), and the
+  // three edges are drawn where they lie in the cell (¯ high, - middle, _ low, / where the arc
+  // climbs a row), so the arc runs smoothly instead of in steps.
+  const share = (a0, a1, y) => Math.max(0, Math.min(a1, y + 1) - Math.max(a0, y));
+  const q = (v) => Math.round(v * 4) / 4;
   for (let x = 0; x < COLS; x++) {
     const yt = deckY(x);
     const top = Math.floor(yt);
     for (let y = top + 3; y < ROWS; y++) if (x % 7 === 2 || x % 7 === 3) base.set(x, y, x % 7 === 2 ? '|' : y % 3 ? '¦' : '!', '#1a140e', POST);
     for (let y = top + 4; y < ROWS; y++) if (x % 14 === 9) base.set(x, y, (y + x) % 2 ? '\\' : '/', '#2e241a', null);
-    base.set(x, top, rule(yt).ch, DECK_INK, null);
-    base.set(x, top + 1, x % 3 ? '=' : '-', DECK_INK, DECK);
-    base.set(x, top + 2, x % 7 === 2 ? '|' : '_', SIDE_INK, SIDE);
+    const edges = [[yt, SIDE], [yt + PLANKS, SIDE_INK], [yt + PLANKS + BEAM, '#1a140e']];
+    for (let y = top; y <= Math.floor(yt + PLANKS + BEAM); y++) {
+      const river = base.get(x, y)?.bg ?? RIVER;
+      const deck = q(share(yt, yt + PLANKS, y));
+      const side = q(share(yt + PLANKS, yt + PLANKS + BEAM, y));
+      const bg = mix(mix(river, DECK, deck / Math.max(0.01, 1 - side)), SIDE, side);
+      // The edge in this cell, if any; where the arc climbs into the next row, a slash.
+      const edge = edges.find(([e]) => Math.floor(e) === y);
+      let ch;
+      let fg;
+      if (edge) {
+        const [e, ink] = edge;
+        const climbs = Math.floor(e + deckY(x + 1) - yt) < y;
+        ch = climbs ? '/' : rule(e).ch;
+        fg = ink;
+      } else if (deck >= side) {
+        ch = x % 3 ? '=' : '-';
+        fg = DECK_INK;
+      } else {
+        ch = x % 7 === 2 ? '|' : ':';
+        fg = SIDE_INK;
+      }
+      base.set(x, y, ch, fg, bg);
+    }
   }
 
   const frames = loop(FRAMES, (f) => {
@@ -150,14 +179,19 @@ export function draw(font) {
       const x = ((w.x0 + f) % FRAMES) - 8;
       const art = w.art[Math.floor(f / 2) % 2];
       const height = art.split('\n').length - 1;
-      const feet = Math.floor(deckY(x + 4)) - 1;
+      const feet = Math.floor(deckY(x + 4) - 0.6); // the row just above the planks
       place(cv, art, x, feet - height + 1, w.swap);
     }
-    // The rail, in front of the walkers' legs.
+    // The rail, in front of the walkers' legs: a handrail along the same arc, posts every six
+    // columns down to the planks.
     for (let x = 0; x < COLS; x++) {
-      const rail = rule(deckY(x) - 1.2);
-      if (x % 6 === 0) cv.set(x, rail.row, '|', '#7a5c3c', null);
-      else if (x % 6 === 3) cv.set(x, rail.row, rail.ch, '#7a5c3c', null);
+      const yr = deckY(x) - 1.3;
+      const rail = rule(yr);
+      const climbs = Math.floor(deckY(x + 1) - 1.3) < rail.row;
+      if (x % 6 === 0) {
+        for (let y = rail.row + 1; y < Math.floor(deckY(x)); y++) cv.set(x, y, '|', RAIL, null);
+        cv.set(x, rail.row, '+', RAIL, null);
+      } else cv.set(x, rail.row, climbs ? '/' : rail.ch, RAIL, null);
     }
     // Rain: two veils of fine oblique lines falling at different paces, a whole number of
     // periods per loop.

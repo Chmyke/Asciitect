@@ -9,7 +9,7 @@ export const meta = {
   title: 'A Trip to the Moon',
   category: 'character',
   rights: 'free',
-  note: "L'obus traverse les étoiles et se plante dans l'œil de la Lune, qui grimace en le gardant planté, puis se calme avant l'obus suivant.",
+  note: "L'obus traverse les étoiles et se plante dans l'œil de la Lune, qui grimace, puis l'obus retombe en s'effaçant et la grimace se détend avant l'obus suivant.",
 };
 
 const COLS = 64;
@@ -44,15 +44,36 @@ const FACE = {
     browR: '\\~~/',
     mouth: [' .-~^~^~-. ', "(  vvvvv  )", " '-.___.-' "],
   },
+  // On the way back to calm: the hit eye still screwed shut, the grimace letting go.
+  sore: {
+    eyeL: ['     ', ' >_< ', '     '],
+    eyeR: [' ___ ', '( @ )', " '-' "],
+    browL: '\\.-~',
+    browR: '~-./',
+    mouth: [' .-~~~-. ', "(  ~~~  )", " '-._.-' "].map((l) => ` ${l} `),
+  },
+  easing: {
+    eyeL: [' ___ ', '( - )', " '-' "],
+    eyeR: [' .-. ', '( @ )', " '-' "],
+    browL: '_.-~',
+    browR: '~-._',
+    mouth: ['\\  ~~~~~  /', " '-.___.-' "],
+  },
 };
 
-/** The shell, its nose at (x + 7, y). */
-function shell(cv, x, y) {
-  write(cv, x, y - 1, ' .----.', C.shellDark);
-  write(cv, x, y, '[|####=>', C.shell);
-  write(cv, x, y + 1, " '----'", C.shellDark);
-  cv.set(x + 7, y, '>', C.shellHi);
+/** The shell, its nose at (x + 7, y); `fade` from 0 (solid) to 1 (gone into the dark). */
+function shell(cv, x, y, fade = 0) {
+  write(cv, x, y - 1, ' .----.', mix(C.shellDark, BG, fade));
+  write(cv, x, y, '[|####=>', mix(C.shell, BG, fade));
+  write(cv, x, y + 1, " '----'", mix(C.shellDark, BG, fade));
+  cv.set(x + 7, y, '>', mix(C.shellHi, BG, fade));
 }
+
+// The story of a loop, by frame: the shell flies in, hits, stays stuck while the Moon winces,
+// then drops out and fades while the face eases back to calm.
+const FLY = [6, 20];
+const HIT = [20, 30];
+const DROP = [30, 36];
 
 function write(cv, x, y, text, color) {
   [...text].forEach((ch, i) => ch !== ' ' && cv.set(x + i, y, ch, color));
@@ -72,7 +93,8 @@ export function draw(font) {
       cv.set(s.x, s.y, ch, mix('#2c3448', s.kind > 0.85 ? C.star2 : C.star, 0.3 + 0.7 * b));
     }
     // The disk: lit from the upper left, darker to the lower right, a clearing around the face.
-    const hit = f >= 20 && f < 34;
+    const hit = f >= HIT[0] && f < HIT[1];
+    const drop = f >= DROP[0] && f < DROP[1];
     for (let y = 0; y < ROWS; y++) {
       for (let x = 0; x < COLS; x++) {
         const dx = (x - CX) / R;
@@ -102,19 +124,20 @@ export function draw(font) {
       if (s > 1.5) cv.set(x, y - 1, '_', C.crater);
     }
     // The face.
-    const look = hit ? FACE.wince : FACE.calm;
+    const look = hit ? FACE.wince : drop ? (f < DROP[0] + 3 ? FACE.sore : FACE.easing) : FACE.calm;
     stamp(cv, EYE_L[0] - 2, EYE_L[1] - 1, look.eyeL, C.face);
     stamp(cv, EYE_R[0] - 2, EYE_R[1] - 1, look.eyeR, C.face);
     write(cv, EYE_L[0] - 2, EYE_L[1] - 3, look.browL, C.line);
     write(cv, EYE_R[0] - 1, EYE_R[1] - 3, look.browR, C.line);
     // The nose and the cheeks.
     stamp(cv, CX - 1, CY - 1, ['  )', ' /', '(_,'], C.line);
-    write(cv, CX - 8, CY + 2, hit ? '@' : '*', C.cheek);
-    write(cv, CX + 7, CY + 2, hit ? '@' : '*', C.cheek);
+    const flushed = hit || (drop && f < DROP[0] + 3);
+    write(cv, CX - 8, CY + 2, flushed ? '@' : '*', C.cheek);
+    write(cv, CX + 7, CY + 2, flushed ? '@' : '*', C.cheek);
     stamp(cv, CX - 5, CY + 4, look.mouth, C.face);
     // The shell: in flight from the left, then stuck in the eye; flames at its tail.
-    if (f >= 6 && f < 20) {
-      const u = (f - 6) / 14;
+    if (f >= FLY[0] && f < FLY[1]) {
+      const u = (f - FLY[0]) / (FLY[1] - FLY[0]);
       const x = Math.round(-10 + (EYE_L[0] - 7 + 10) * u);
       const y = Math.round(4 + (EYE_L[1] - 4) * u * (2 - u));
       shell(cv, x, y);
@@ -138,7 +161,14 @@ export function draw(font) {
         }
       }
     }
-    return { ms: f >= 20 && f < 34 ? 120 : 100, cels: [cv] };
+    if (drop) {
+      // The shell works loose, tips down out of the eye and fades; a last tear follows it.
+      const s = f - DROP[0];
+      const [ex, ey] = EYE_L;
+      shell(cv, ex - 7 - s, ey + Math.round(s * s * 0.45), (s + 1) / (DROP[1] - DROP[0] + 1));
+      if (s < 3) cv.set(ex, ey + 1 + s * 2, ',', mix(C.tear, BG, s / 3));
+    }
+    return { ms: hit || drop ? 120 : 100, cels: [cv] };
   });
   return { cols: COLS, rows: ROWS, font, layers: [{ name: 'moon' }], frames };
 }
