@@ -32,8 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
     SetCursor, SetCursorPos, SetForegroundWindow, ShowWindow, TranslateMessage, WA_INACTIVE,
     WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use super::loupe::{self, Area, Layout, Shot, Texts};
@@ -86,8 +85,14 @@ impl Surface {
             if dc.is_null() {
                 return None;
             }
-            let bitmap =
-                CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let bitmap = CreateDIBSection(
+                dc,
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                std::ptr::null_mut(),
+                0,
+            );
             if bitmap.is_null() || bits.is_null() {
                 DeleteDC(dc);
                 return None;
@@ -678,7 +683,9 @@ mod tests {
     fn picture() -> Picture {
         let (width, height) = (300, 200);
         let pixels = (0..height)
-            .flat_map(|y: i32| (0..width).map(move |x: i32| ((x as u32) << 16) | ((y as u32) << 8) | 0x40))
+            .flat_map(|y: i32| {
+                (0..width).map(move |x: i32| ((x as u32) << 16) | ((y as u32) << 8) | 0x40)
+            })
             .collect();
         Picture::of(
             Shot {
@@ -712,7 +719,10 @@ mod tests {
         let picture = Picture::desktop().expect("the desktop can be read");
         let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
         assert_eq!(picture.shot.width, width);
-        assert_eq!(picture.shot.pixels.len() as i32, width * picture.shot.height);
+        assert_eq!(
+            picture.shot.pixels.len() as i32,
+            width * picture.shot.height
+        );
         assert!(picture.shot.pixels.iter().all(|p| p >> 24 == 0));
     }
 

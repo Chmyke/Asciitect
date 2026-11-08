@@ -7,6 +7,16 @@
         "tag": "new",
         "en": "The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.",
         "fr": "La planche des glyphes s'ouvre dézoomée autant que votre police reste lisible, donc bien plus de glyphes d'un coup ; les nouveaux boutons de zoom gardent votre choix jusqu'au prochain changement de police."
+      },
+      {
+        "tag": "new",
+        "en": "The new eyedropper beside the hex field (Shift+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.",
+        "fr": "La nouvelle pipette à côté du champ hexa (Maj+I) attrape n'importe quelle couleur de l'écran, même dans une autre fenêtre, avec une loupe pour viser le pixel exact ; son code file aussi dans le presse-papiers."
+      },
+      {
+        "tag": "new",
+        "en": "Shift+G sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.",
+        "fr": "Maj+G envoie une couleur sur le glyphe et Maj+B sur le fond : la case sous la souris, celle que vous venez de cliquer, ou le pixel de la loupe."
       }
     ]
   },

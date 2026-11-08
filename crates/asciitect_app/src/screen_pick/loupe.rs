@@ -55,7 +55,11 @@ impl Shot {
             return None;
         }
         let pixel = self.pixels[(y * self.width + x) as usize];
-        Some(Rgb::new((pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8))
+        Some(Rgb::new(
+            (pixel >> 16) as u8,
+            (pixel >> 8) as u8,
+            pixel as u8,
+        ))
     }
 }
 
@@ -230,7 +234,6 @@ pub fn paint(shot: &Shot, pointer: (i32, i32), layout: &Layout) -> Vec<u32> {
     pixels
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,7 +241,11 @@ mod tests {
     /// A picture whose every pixel tells where it is.
     fn shot(width: i32, height: i32) -> Shot {
         let pixels = (0..height)
-            .flat_map(|y| (0..width).map(move |x| ((x as u32 % 256) << 16) | ((y as u32 % 256) << 8) | ((x + y) as u32 % 256)))
+            .flat_map(|y| {
+                (0..width).map(move |x| {
+                    ((x as u32 % 256) << 16) | ((y as u32 % 256) << 8) | ((x + y) as u32 % 256)
+                })
+            })
             .collect();
         Shot {
             width,
@@ -282,7 +289,11 @@ mod tests {
             let center = shot.pixels[(pointer.1 * 400 + pointer.0) as usize];
             assert_eq!(pixel(middle.0, middle.1), center, "scale {scale}");
             let swatch = (layout.swatch.x + 1, layout.swatch.y + 1);
-            assert_eq!(pixel(swatch.0, swatch.1), center, "the swatch, scale {scale}");
+            assert_eq!(
+                pixel(swatch.0, swatch.1),
+                center,
+                "the swatch, scale {scale}"
+            );
             assert_eq!(picked(&shot, pointer), shot.rgb(120, 100).unwrap());
         }
     }
@@ -293,7 +304,10 @@ mod tests {
         for pointer in [(0, 0), (399, 0), (0, 299), (399, 299), (200, 150)] {
             let layout = layout(pointer, screen, 1.0, &texts());
             let b = layout.bounds;
-            assert!(b.x >= 0 && b.y >= 0 && b.x + b.w <= 400 && b.y + b.h <= 300, "{b:?}");
+            assert!(
+                b.x >= 0 && b.y >= 0 && b.x + b.w <= 400 && b.y + b.h <= 300,
+                "{b:?}"
+            );
             assert!(!b.contains(pointer.0, pointer.1), "{pointer:?} under {b:?}");
         }
     }
@@ -325,8 +339,14 @@ mod tests {
             layout.grid.x - layout.bounds.x + 2,
             layout.grid.y - layout.bounds.y + 2,
         );
-        assert_eq!(pixels[(top_left.1 * layout.bounds.w + top_left.0) as usize], 0x191919);
+        assert_eq!(
+            pixels[(top_left.1 * layout.bounds.w + top_left.0) as usize],
+            0x191919
+        );
         assert_eq!(picked(&shot, (-3, 99)), shot.rgb(0, 39).unwrap());
-        assert_eq!(super::super::color_code(Rgb::new(0xab, 0x0c, 0xff)), "#AB0CFF");
+        assert_eq!(
+            super::super::color_code(Rgb::new(0xab, 0x0c, 0xff)),
+            "#AB0CFF"
+        );
     }
 }

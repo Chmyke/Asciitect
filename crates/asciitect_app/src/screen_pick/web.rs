@@ -43,7 +43,10 @@ pub fn start(ctx: Context) -> Option<Receiver<Outcome>> {
             })
             .and_then(|hex| hex.as_string())
             .and_then(|hex| parse_hex(&hex))
-            .map_or(Outcome::Cancelled, |rgb| Outcome::Picked { rgb, well: None });
+            .map_or(Outcome::Cancelled, |rgb| Outcome::Picked {
+                rgb,
+                well: None,
+            });
         let _ = sender.send(outcome);
         ctx.request_repaint();
     });

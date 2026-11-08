@@ -57,7 +57,10 @@ impl Request {
             }
             .to_string(),
         ];
-        for (binding, well) in keys.iter().zip([ToolText::WellGlyph, ToolText::WellBackground]) {
+        for (binding, well) in keys
+            .iter()
+            .zip([ToolText::WellGlyph, ToolText::WellBackground])
+        {
             if let Some(binding) = binding {
                 hints.push(
                     ToolText::ScreenPickToWell {
@@ -172,8 +175,16 @@ mod tests {
         let request = Request::of(&ctx);
         assert_eq!(request.keys[0], Action::ColorToGlyph.binding());
         assert_eq!(request.hints.len(), 3, "{:?}", request.hints);
-        assert!(request.hints[1].starts_with("Shift+G"), "{:?}", request.hints);
-        assert!(request.hints[2].starts_with("Shift+B"), "{:?}", request.hints);
+        assert!(
+            request.hints[1].starts_with("Shift+G"),
+            "{:?}",
+            request.hints
+        );
+        assert!(
+            request.hints[2].starts_with("Shift+B"),
+            "{:?}",
+            request.hints
+        );
         crate::shortcuts::rebind(Action::ColorToBackground, None).unwrap();
         let request = Request::of(&ctx);
         crate::shortcuts::reset_bindings();
