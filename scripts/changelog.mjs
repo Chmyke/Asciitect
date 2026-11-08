@@ -155,7 +155,9 @@ export function renderRust(entries) {
     '',
     'use crate::release::{Release, ReleaseItem, ReleaseTag};',
     '',
-    '/// Every release, newest first.',
+    '/// Every release, newest first. Kept as written: `cargo fmt` must not make it differ from',
+    '/// what `check` compares it to.',
+    '#[rustfmt::skip]',
     'pub(crate) const RELEASES: &[Release] = &[',
   ];
   for (const entry of entries) {
