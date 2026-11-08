@@ -273,7 +273,10 @@ fn a_shift_variant_of_a_cursor_key_counts_as_taken() {
     click_slot(&mut window, "Pencil", 1);
     press_with(&mut window, Modifiers::SHIFT, Key::ArrowRight);
     assert_eq!(Action::Pencil.keys(), was);
-    window.get_by_role_and_label(Role::Label, "Shift+→ is the Shift variant of Cursor right.");
+    window.get_by_role_and_label(
+        Role::Label,
+        "Shift+→ comes with Cursor right (→). Using it here removes → from Cursor right.",
+    );
     window
         .get_by_role_and_label(Role::Button, "Use it here")
         .click();
@@ -479,4 +482,52 @@ fn a_page_refuses_the_keys_the_browser_keeps() {
             shift: false
         })
     );
+}
+
+#[test]
+fn a_key_and_its_shift_variant_held_by_two_actions_are_both_named_and_both_lost() {
+    use asciitect_app::shortcuts::take;
+    let mut window = window();
+    let f9 = plain(Key::F9).unwrap();
+    take(Action::Eraser, 0, f9);
+    take(Action::Fill, 0, f9.shifted().unwrap());
+    open(&mut window);
+    search(&mut window, "cursor left");
+    click_slot(&mut window, "Cursor left", 1);
+    press(&mut window, Key::F9);
+    window.get_by_role_and_label(Role::Label, "F9 is used by Eraser.");
+    window.get_by_role_and_label(Role::Label, "Shift+F9 is used by Fill.");
+    // Nothing is lost before the choice.
+    assert_eq!(Action::Eraser.keys()[0], Some(f9));
+    window
+        .get_by_role_and_label(Role::Button, "Use it here")
+        .click();
+    window.run();
+    assert_eq!(Action::CursorLeft.keys()[1], Some(f9));
+    assert_eq!(Action::Eraser.keys()[0], None);
+    assert_eq!(Action::Fill.keys()[0], None);
+}
+
+#[test]
+fn the_arrows_go_down_the_list_and_enter_changes_the_key_there() {
+    let mut window = window();
+    open(&mut window);
+    // The search field, the three filters, then the first slot.
+    for _ in 0..4 {
+        press(&mut window, Key::Tab);
+    }
+    for _ in 0..3 {
+        press(&mut window, Key::ArrowDown);
+    }
+    let actions: Vec<Action> = asciitect_app::shortcuts::Keyboard::DESKTOP
+        .actions()
+        .collect();
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::F9);
+    assert_eq!(actions[3].keys()[0], plain(Key::F9), "{:?}", actions[3]);
+    // And back up: the arrow keeps the column.
+    press(&mut window, Key::ArrowUp);
+    press(&mut window, Key::Enter);
+    press(&mut window, Key::F8);
+    assert_eq!(actions[2].keys()[0], plain(Key::F8), "{:?}", actions[2]);
 }

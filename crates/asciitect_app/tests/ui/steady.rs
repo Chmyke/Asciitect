@@ -3174,8 +3174,24 @@ fn the_question_of_reset_all_moves_nothing() {
 
 #[test]
 fn the_offer_of_a_taken_key_moves_nothing_above_it_nor_outside_the_list() {
-    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+    // G is the key of Fill; Shift+Right is the Shift variant of the key of Cursor right; F9 and
+    // Shift+F9 are held by two actions at once (the longest line).
+    for (size, press) in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])]
+        .into_iter()
+        .flat_map(|size| [Modifiers::NONE, Modifiers::SHIFT, Modifiers::ALT].map(|m| (size, m)))
+    {
+        asciitect_app::shortcuts::reset_bindings();
         let (mut window, _) = shortcut_editor(size);
+        if press == Modifiers::ALT {
+            let f9 = asciitect_app::shortcuts::Binding::Key {
+                key: Key::F9,
+                command: false,
+                shift: false,
+            };
+            asciitect_app::shortcuts::take(Action::Eraser, 0, f9);
+            asciitect_app::shortcuts::take(Action::Fill, 0, f9.shifted().unwrap());
+            window.run();
+        }
         send(&mut window, [Event::PointerGone]);
         let before = places(&window);
         let row = window
@@ -3192,10 +3208,18 @@ fn the_offer_of_a_taken_key_moves_nothing_above_it_nor_outside_the_list() {
             .get_by_role_and_label(Role::Button, "Pencil: Other key")
             .click();
         window.run();
-        // G is the key of Fill.
-        window.key_press(Key::G);
+        match press {
+            Modifiers::NONE => window.key_press(Key::G),
+            Modifiers::SHIFT => window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight),
+            _ => window.key_press(Key::F9),
+        }
         window.run();
-        window.get_by_role_and_label(Role::Button, "Use it here");
+        assert!(
+            window
+                .query_by_role_and_label(Role::Button, "Use it here")
+                .is_some(),
+            "no offer for {press:?} at {size:?}"
+        );
         send(&mut window, [Event::PointerGone]);
         let after = places(&window);
         // The rows under the line go down by its height (the list scrolls to hold them); the

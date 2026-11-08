@@ -253,6 +253,43 @@ fn the_shortcut_editor_is_cut_nowhere_in_french_at_the_smallest_window() {
                 window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
             }),
         ),
+        (
+            "editor offering a Shift variant",
+            Box::new(|window: &mut Window| {
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                window.key_press_modifiers(
+                    eframe::egui::Modifiers::SHIFT,
+                    eframe::egui::Key::ArrowRight,
+                );
+                window.run();
+                window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
+            }),
+        ),
+        (
+            "editor offering a key held twice",
+            Box::new(|window: &mut Window| {
+                use asciitect_app::shortcuts::{Action, Binding, take};
+                let f9 = Binding::Key {
+                    key: eframe::egui::Key::F9,
+                    command: false,
+                    shift: false,
+                };
+                take(Action::Eraser, 0, f9);
+                take(Action::Fill, 0, f9.shifted().unwrap());
+                open_editor(window);
+                window
+                    .get_by_role_and_label(Role::Button, &pencil_slot(1))
+                    .click();
+                window.run();
+                window.key_press(eframe::egui::Key::F9);
+                window.run();
+                window.get_by_role_and_label(Role::Button, &ShortcutText::UseItHere.show());
+            }),
+        ),
     ];
     let cuts = all_cuts(&screens);
     assert!(cuts.is_empty(), "{} cut:\n{}", cuts.len(), cuts.join("\n"));

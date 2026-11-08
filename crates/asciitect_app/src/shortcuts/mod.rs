@@ -14,7 +14,8 @@ mod tests;
 pub use action::{Action, Group};
 pub use binding::{Binding, key_name};
 pub use table::{
-    Overrides, Taken, apply, assign, holder, is_default, overrides, reset, reset_bindings, take,
+    Overrides, Taken, apply, assign, holder, in_the_way, is_default, overrides, reset,
+    reset_bindings, take,
 };
 
 use asciitect_text::ShortcutText;

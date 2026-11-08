@@ -17,8 +17,8 @@ use eframe::egui::{
 use crate::dialogs::{Answer, shortcut_matches};
 use crate::icons::{self, Icon};
 use crate::shortcuts::{
-    Action, Binding, Group, Keyboard, Taken, assign, digit_of, is_default, reset, reset_bindings,
-    take,
+    Action, Binding, Group, Keyboard, Taken, assign, digit_of, in_the_way, is_default, reset,
+    reset_bindings, take,
 };
 use crate::theme;
 use crate::widgets;
@@ -31,8 +31,10 @@ const LIST_HEIGHT: f32 = 320.0;
 const HEADER_HEIGHT: f32 = 26.0;
 /// The height of a row of an action, and of the title of a group, in points.
 const ROW_HEIGHT: f32 = 30.0;
-/// The height of the line that offers a taken key, in points.
-const CONFLICT_HEIGHT: f32 = 44.0;
+/// The lines that offer a taken key: a sentence for each holder of the key, then the buttons.
+const CONFLICT_LINE: f32 = 22.0;
+const CONFLICT_BUTTONS: f32 = 38.0;
+const CONFLICT_PAD: f32 = 6.0;
 /// The width of the column of icons, of each of the two columns of keys, and of the one of the
 /// button that restores an action, in points.
 const ICON_WIDTH: f32 = 30.0;
@@ -205,6 +207,32 @@ fn press(
     )
 }
 
+/// What a key taken from other actions costs them, one sentence for each holder: who holds the
+/// key and, for the Shift variant of a key, that using it removes that key from its action.
+pub fn conflict_sentences(keys: Keyboard, binding: Binding, blockers: &[Taken]) -> Vec<String> {
+    blockers
+        .iter()
+        .map(|taken| {
+            let action = taken.action.label();
+            // The key the holder has in its slot; what is taken is that key, or its Shift variant.
+            let held = taken.action.keys()[taken.slot].unwrap_or(binding);
+            if taken.derived {
+                ShortcutText::ShiftVariantTakes {
+                    key: keys.describe(held.shifted().unwrap_or(binding)),
+                    action,
+                    base: keys.describe(held),
+                }
+            } else {
+                ShortcutText::UsedBy {
+                    key: keys.describe(held),
+                    action,
+                }
+            }
+            .to_string()
+        })
+        .collect()
+}
+
 /// The state of the editor between two frames.
 #[derive(Debug)]
 pub struct ShortcutEditor {
@@ -214,7 +242,7 @@ pub struct ShortcutEditor {
     capture: Option<(Action, usize)>,
     /// A key another action holds: the slot it was meant for, the key and who holds it. Nothing
     /// changes until the person chooses.
-    conflict: Option<(Action, usize, Binding, Taken)>,
+    conflict: Option<(Action, usize, Binding, Vec<Taken>)>,
     /// "Reset all" asked, and not yet confirmed.
     confirm_reset: bool,
     refusal: Option<Refusal>,
@@ -316,8 +344,11 @@ impl ShortcutEditor {
                 Captured::Got(binding) => {
                     self.capture = None;
                     self.refusal = None;
-                    if let Err(taken) = assign(action, slot, Some(binding)) {
-                        self.conflict = Some((action, slot, binding, taken));
+                    let blockers = in_the_way(action, slot, binding);
+                    if blockers.is_empty() {
+                        let _ = assign(action, slot, Some(binding));
+                    } else {
+                        self.conflict = Some((action, slot, binding, blockers));
                         self.reveal = true;
                     }
                 }
@@ -397,6 +428,16 @@ impl ShortcutEditor {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut any = false;
+                // The rows in the order they are listed: the arrows go from one to the next.
+                let order: Vec<Action> = Group::ALL
+                    .into_iter()
+                    .flat_map(|group| {
+                        listed(keys)
+                            .filter(|action| action.group() == group)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|action| self.shows(keys, *action))
+                    .collect();
                 for group in Group::ALL {
                     let actions: Vec<Action> = listed(keys)
                         .filter(|action| action.group() == group && self.shows(keys, *action))
@@ -407,7 +448,7 @@ impl ShortcutEditor {
                     any = true;
                     group_title(ui, width, &group.label());
                     for action in actions {
-                        self.row(ui, keys, action, width);
+                        self.row(ui, keys, action, width, &order);
                     }
                 }
                 if !any {
@@ -442,7 +483,7 @@ impl ShortcutEditor {
         }
     }
 
-    fn row(&mut self, ui: &mut Ui, keys: Keyboard, action: Action, width: f32) {
+    fn row(&mut self, ui: &mut Ui, keys: Keyboard, action: Action, width: f32, order: &[Action]) {
         ui.push_id(action.id(), |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
             let columns = Columns::new(rect);
@@ -501,7 +542,38 @@ impl ShortcutEditor {
                 );
                 if self.refocus == Some(response.id) {
                     response.request_focus();
+                    response.scroll_to_me(None);
                     self.refocus = None;
+                }
+                // Up and down go to the same column of the row before or after, which the row
+                // then scrolls into view; egui's own move between widgets is not used.
+                if response.has_focus() && state != SlotState::Waiting {
+                    ui.memory_mut(|memory| {
+                        memory.set_focus_lock_filter(
+                            response.id,
+                            EventFilter {
+                                vertical_arrows: true,
+                                ..EventFilter::default()
+                            },
+                        );
+                    });
+                    let step = ui.input_mut(|input| {
+                        if input.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                            Some(1)
+                        } else if input.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                            Some(-1)
+                        } else {
+                            None
+                        }
+                    });
+                    let here = order.iter().position(|other| *other == action);
+                    if let (Some(step), Some(here)) = (step, here)
+                        && let Some(next) =
+                            here.checked_add_signed(step).and_then(|at| order.get(at))
+                    {
+                        self.refocus = Some(slot_id(*next, slot));
+                        ui.ctx().request_repaint();
+                    }
                 }
                 if response.clicked() {
                     response.request_focus();
@@ -554,32 +626,36 @@ impl ShortcutEditor {
                 self.conflict = None;
             }
         });
-        if let Some((target, slot, binding, taken)) = self.conflict
+        if let Some((target, slot, binding, blockers)) = self.conflict.clone()
             && target == action
         {
-            self.conflict_line(ui, keys, action, slot, binding, taken, width);
+            self.conflict_line(ui, keys, (action, slot), binding, &blockers, width);
         }
     }
 
-    /// The line under the row of a slot that was given a key another action holds.
-    #[allow(clippy::too_many_arguments)]
+    /// The lines under the row of a slot that was given a key other actions hold: one sentence
+    /// for each, then the choice.
     fn conflict_line(
         &mut self,
         ui: &mut Ui,
         keys: Keyboard,
-        action: Action,
-        slot: usize,
+        (action, slot): (Action, usize),
         binding: Binding,
-        taken: Taken,
+        blockers: &[Taken],
         width: f32,
     ) {
-        let (rect, _) = ui.allocate_exact_size(vec2(width, CONFLICT_HEIGHT), Sense::hover());
+        let sentences = conflict_sentences(keys, binding, blockers);
+        let height = 2.0 * CONFLICT_PAD + CONFLICT_LINE * sentences.len() as f32 + CONFLICT_BUTTONS;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let painter = ui.painter();
         painter.rect_filled(rect, CornerRadius::ZERO, CONFLICT_FILL);
         painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, theme::RED));
         // A warning sign: a triangle with its mark.
         let sign = Rect::from_center_size(
-            Pos2::new(rect.left() + 20.0 + ICON_WIDTH / 2.0, rect.center().y),
+            Pos2::new(
+                rect.left() + 20.0 + ICON_WIDTH / 2.0,
+                rect.top() + CONFLICT_PAD + CONFLICT_LINE / 2.0,
+            ),
             vec2(16.0, 14.0),
         );
         painter.add(Shape::closed_line(
@@ -593,30 +669,29 @@ impl ShortcutEditor {
             FontId::proportional(10.0),
             theme::RED,
         );
-        let key = keys.describe(binding);
-        let holder = taken.action.label();
-        let message = if taken.derived {
-            ShortcutText::ShiftVariantOf {
-                key,
-                action: holder,
-            }
-        } else {
-            ShortcutText::UsedBy {
-                key,
-                action: holder,
-            }
-        };
-        let columns = Columns::new(rect);
         let mut chosen = None;
+        let text_left = rect.left() + 20.0 + ICON_WIDTH + 4.0;
+        for (at, sentence) in sentences.iter().enumerate() {
+            let top = rect.top() + CONFLICT_PAD + CONFLICT_LINE * at as f32;
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_max(
+                        Pos2::new(text_left, top),
+                        Pos2::new(rect.right() - 8.0, top + CONFLICT_LINE),
+                    ))
+                    .layout(Layout::left_to_right(Align::Center)),
+                |ui| ui.label(sentence.as_str()),
+            );
+        }
         ui.scope_builder(
             UiBuilder::new()
-                .max_rect(columns.name.with_max_x(columns.keys[0].left() - 8.0))
-                .layout(Layout::left_to_right(Align::Center)),
-            |ui| ui.label(message.show()),
-        );
-        ui.scope_builder(
-            UiBuilder::new()
-                .max_rect(rect.shrink2(vec2(8.0, 0.0)))
+                .max_rect(Rect::from_min_max(
+                    Pos2::new(
+                        rect.left() + 8.0,
+                        rect.bottom() - CONFLICT_BUTTONS - CONFLICT_PAD,
+                    ),
+                    Pos2::new(rect.right() - 8.0, rect.bottom() - CONFLICT_PAD),
+                ))
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -996,6 +1071,35 @@ mod tests {
                 command: true,
                 shift: false
             })
+        );
+    }
+
+    #[test]
+    fn the_sentences_name_each_holder_and_what_it_loses() {
+        use crate::shortcuts::in_the_way;
+        // Shift+Right is the Shift variant of the key of Cursor right, which would lose Right.
+        let shift_right = Binding::Key {
+            key: Key::ArrowRight,
+            command: false,
+            shift: true,
+        };
+        let blockers = in_the_way(Action::Pencil, 1, shift_right);
+        assert_eq!(
+            conflict_sentences(PC, shift_right, &blockers),
+            ["Shift+→ comes with Cursor right (→). Using it here removes → from Cursor right."]
+        );
+        // A key and its Shift variant held by two actions: one sentence for each.
+        let f9 = Binding::Key {
+            key: Key::F9,
+            command: false,
+            shift: false,
+        };
+        crate::shortcuts::take(Action::Eraser, 0, f9);
+        crate::shortcuts::take(Action::Fill, 0, f9.shifted().unwrap());
+        let blockers = in_the_way(Action::CursorLeft, 1, f9);
+        assert_eq!(
+            conflict_sentences(PC, f9, &blockers),
+            ["F9 is used by Eraser.", "Shift+F9 is used by Fill."]
         );
     }
 

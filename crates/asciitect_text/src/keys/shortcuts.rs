@@ -220,10 +220,11 @@ pub enum ShortcutText {
         key: String,
         action: String,
     },
-    /// A key that is the Shift variant of the key of another action.
-    ShiftVariantOf {
+    /// A key that is the Shift variant of `base`, the key of another action, which loses it.
+    ShiftVariantTakes {
         key: String,
         action: String,
+        base: String,
     },
     // Modifiers, written with the plus that joins them to the key.
     ModCmd,

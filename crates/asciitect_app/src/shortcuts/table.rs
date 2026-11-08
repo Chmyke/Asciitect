@@ -75,7 +75,7 @@ pub fn holder(binding: Binding) -> Option<Taken> {
 /// The slots in the way of putting `binding` in `slot` of `action`: the one that holds it and,
 /// for an action that derives its Shift variant, the one that holds that variant. Not the slot
 /// itself.
-fn in_the_way(action: Action, slot: usize, binding: Binding) -> Vec<Taken> {
+pub fn in_the_way(action: Action, slot: usize, binding: Binding) -> Vec<Taken> {
     let mut found = Vec::new();
     let candidates = [
         Some(binding),

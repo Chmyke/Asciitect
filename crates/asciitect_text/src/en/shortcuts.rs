@@ -227,8 +227,11 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::KeyPageUp => "Page Up",
         S::KeyPageDown => "Page Down",
         S::UsedBy { key, action } => return format!("{key} is used by {action}.").into(),
-        S::ShiftVariantOf { key, action } => {
-            return format!("{key} is the Shift variant of {action}.").into();
+        S::ShiftVariantTakes { key, action, base } => {
+            return format!(
+                "{key} comes with {action} ({base}). Using it here removes {base} from {action}."
+            )
+            .into();
         }
         S::Tip { name, what, key } => {
             return format!("{name}: {what} ({key})").into();
