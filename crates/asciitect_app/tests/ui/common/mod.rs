@@ -12,21 +12,22 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::{frame, view};
 use asciitect_core::Font;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2,
+};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
+pub mod screens;
 
 pub type Window = Harness<'static, App>;
 
 /// The tools in the order of the tool column.
-pub const TOOLS: [Action; 12] = [
+pub const TOOLS: [Action; 10] = [
     Action::Pencil,
     Action::Eraser,
-    Action::Line,
     Action::Rect,
-    Action::Ellipse,
     Action::Fill,
     Action::Gradient,
     Action::Picker,
@@ -39,20 +40,23 @@ pub const TOOLS: [Action; 12] = [
 /// The variants of the Select button, in the order of its menu.
 pub const SELECT_VARIANTS: [Action; 3] = [Action::Select, Action::Lasso, Action::Wand];
 
-/// The actions of the Rectangle button: the plain rectangle and the box.
-pub const RECT_VARIANTS: [Action; 2] = [Action::Rect, Action::BoxTool];
+/// The actions of the Shapes button: the rectangle, the ellipse and the box.
+pub const SHAPE_VARIANTS: [Action; 3] = [Action::Rect, Action::Ellipse, Action::BoxTool];
 
 /// The variants of the Text button, in the order of its menu.
 pub const TEXT_VARIANTS: [Action; 3] = [Action::Text, Action::BigLetters, Action::BigPixels];
 
-/// The button of `tool` in the tool column. The Select, Rectangle and Text buttons are named after
+/// The button of `tool` in the tool column. The Select, Shapes and Text buttons are named after
 /// their current variant, whichever that is, and the row of that variant in an open menu may
 /// have the same name: the button is the one in the column, at the left of the menu.
 pub fn tool_button(window: &Window, tool: Action) -> Node<'_> {
-    let names: Vec<String> = if let Some(variants) =
-        [&SELECT_VARIANTS[..], &RECT_VARIANTS[..], &TEXT_VARIANTS[..]]
-            .into_iter()
-            .find(|variants| variants.contains(&tool))
+    let names: Vec<String> = if let Some(variants) = [
+        &SELECT_VARIANTS[..],
+        &SHAPE_VARIANTS[..],
+        &TEXT_VARIANTS[..],
+    ]
+    .into_iter()
+    .find(|variants| variants.contains(&tool))
     {
         variants.iter().map(|variant| variant.label()).collect()
     } else {
@@ -209,6 +213,12 @@ pub fn window_sized(mut app: App, size: Vec2) -> Window {
         .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
     window.run();
     window
+}
+
+/// Fits the drawing to the window with F, the default key of Fit to window, which has no button.
+pub fn fit_to_window(window: &mut Window) {
+    window.key_press(Key::F);
+    window.run();
 }
 
 /// Queues events, one frame each like a real mouse, and runs until the window is idle.

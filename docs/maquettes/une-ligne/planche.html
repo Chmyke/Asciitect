@@ -1,0 +1,178 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232c;--line:#283039;--text:#e6edf3;--dim:#8b98a5;--blue:#58a6ff;--red:#f85149;--amber:#d29922;--green:#3fb950}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#05070a;font:12px "Segoe UI",system-ui,sans-serif;color:var(--text);padding:18px;width:1240px}
+h1{font-size:18px;margin-bottom:4px}
+h2{font-size:14px;color:var(--blue);margin:18px 0 8px;border-bottom:1px solid var(--line);padding-bottom:3px}
+.lead{color:var(--dim);margin-bottom:6px;max-width:1180px;line-height:1.45}
+.row{display:flex;gap:14px;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px;width:296px}
+.card.wide{width:595px}
+.card h3{font-size:13px;margin-bottom:2px;display:flex;gap:6px;align-items:center}
+.tag{font-size:11px;padding:0 5px;border-radius:3px;border:1px solid var(--line);color:var(--dim)}
+.tag.reco{border-color:var(--green);color:var(--green)}
+.note{color:var(--dim);font-size:11px;line-height:1.4;margin-top:6px}
+.note b{color:var(--text);font-weight:600}
+.note .bad{color:var(--red)} .note .good{color:var(--green)} .note .warn{color:var(--amber)}
+/* the right column, 280 pt */
+.col{width:276px;background:var(--bg);border:1px solid var(--line);padding:6px;margin-top:6px}
+.zr{display:flex;align-items:center;gap:6px;height:22px;color:var(--dim)}
+.zr .sp{flex:1}
+.b{border:1px solid var(--line);background:var(--card2);border-radius:3px;padding:0 6px;height:18px;line-height:16px;color:var(--text);white-space:nowrap;font-size:12px}
+.b.on{background:#1f3a5c;border-color:var(--blue);color:#fff}
+.b.dis{color:#4a5560}
+.b.ic{width:18px;padding:0;text-align:center;font:13px "Cascadia Mono",Consolas,monospace}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;margin:3px 0}
+.sheet{display:grid;grid-template-columns:repeat(10,1fr);gap:2px;margin-top:3px}
+.sheet span{background:var(--card2);height:24px;display:flex;align-items:center;justify-content:center;font:14px "Cascadia Mono",Consolas,monospace}
+.pop{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:3px;width:120px;box-shadow:0 4px 14px #000a;z-index:2}
+.pop div{height:19px;line-height:19px;padding:0 6px;border-radius:3px}
+.pop .hl{background:#1f3a5c}
+.rel{position:relative}
+.key{display:inline-block;min-width:16px;padding:0 4px;height:15px;line-height:13px;text-align:center;border:1px solid #3a4553;border-bottom-width:2px;border-radius:3px;background:var(--card2);font:600 10px Consolas,monospace}
+/* timeline */
+.tl{background:var(--bg);border:1px solid var(--line);margin-top:6px;width:573px}
+.tr{display:flex;align-items:center;gap:6px;height:30px;padding:0 6px;border-bottom:1px solid var(--line);font-size:12px}
+.tr .f{border:1px solid var(--line);background:var(--card2);padding:0 6px;border-radius:3px;height:20px;line-height:18px}
+.tr .w{color:var(--dim)}
+.hd{display:flex;border-bottom:1px solid var(--line);margin-left:150px}
+.hd div{width:34px;text-align:center;border-right:1px solid #1c232c;height:40px;padding-top:4px}
+.hd div.short{height:24px}
+.hd div i{display:block;font-style:normal;font-size:10px;color:var(--dim);margin-top:1px}
+.hd div.cur{background:#0e1b29;border-top:3px solid var(--blue);color:var(--blue);padding-top:1px}
+.hd div i.hot{color:var(--amber)}
+.lay{display:flex;height:30px;border-bottom:1px solid #1c232c}
+.lay .n{width:150px;padding:6px;color:var(--dim)}
+.lay .c{width:34px;border-right:1px solid #1c232c;display:flex;align-items:center;justify-content:center}
+.lay .c b{width:8px;height:8px;border-radius:50%;background:var(--dim);display:block}
+.mark{color:var(--amber)}
+table{border-collapse:collapse;margin-top:6px}
+td,th{border:1px solid var(--line);padding:3px 8px;text-align:center}
+th{color:var(--dim);font-weight:600}
+td:first-child{text-align:left}
+</style></head><body>
+<h1>Gagner de la place, suite : les catégories de glyphes et la durée des images</h1>
+<p class="lead">Deux points restés ouverts du lot « gagner de la place ». Les maquettes sont à l'échelle de la colonne de droite (280 points) et de la timeline. La branche <b>mode-dessin</b> (timeline réduite en bande de calques) ne touche ni la barre de durée ni la ligne des numéros : on ne se marche pas dessus.</p>
+
+<h2>1. Les catégories de glyphes sur une seule ligne</h2>
+<p class="lead">Une police peut offrir jusqu'à 13 onglets (Recent, Letters, Digits, Punctuation, Math, Arrows, Lines, Blocks, Geometric, Braille, Other, Mine, All). La police de départ en a 7, qui prennent déjà deux lignes ; une police riche en prend trois.</p>
+<div class="row">
+
+<div class="card">
+<h3>Aujourd'hui <span class="tag">2 à 3 lignes</span></h3>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>95 glyphs</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b">Recent</span><span class="b on">Letters</span><span class="b">Digits</span><span class="b">Punctuation</span><span class="b">Math</span><span class="b">Other</span><span class="b">All</span></div>
+<div class="sheet"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span></div>
+</div>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>612 glyphs</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b">Recent</span><span class="b">Letters</span><span class="b">Digits</span><span class="b">Punctuation</span><span class="b">Math</span><span class="b">Arrows</span><span class="b">Lines</span><span class="b on">Blocks</span><span class="b">Geometric</span><span class="b">Braille</span><span class="b">Other</span><span class="b">Mine</span><span class="b">All</span></div>
+<div class="sheet"><span>█</span><span>▓</span><span>▒</span><span>░</span><span>▀</span><span>▄</span><span>▌</span><span>▐</span><span>▖</span><span>▗</span></div>
+</div>
+<p class="note">Police de départ en haut, police riche (Unifont, une police importée) en bas.</p>
+</div>
+
+<div class="card">
+<h3>A1. Onglets en glyphes <span class="tag reco">recommandé</span></h3>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>Letters, 52</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b ic">◷</span><span class="b ic on">A</span><span class="b ic">1</span><span class="b ic">?</span><span class="b ic">+</span><span class="b ic">&amp;</span><span class="b ic">▦</span></div>
+<div class="sheet"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span></div>
+</div>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>Blocks, 32</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b ic">◷</span><span class="b ic">A</span><span class="b ic">1</span><span class="b ic">?</span><span class="b ic">+</span><span class="b ic">→</span><span class="b ic">┼</span><span class="b ic on">█</span><span class="b ic">●</span><span class="b ic">⠿</span><span class="b ic">&amp;</span><span class="b ic">✎</span><span class="b ic">▦</span></div>
+<div class="sheet"><span>█</span><span>▓</span><span>▒</span><span>░</span><span>▀</span><span>▄</span><span>▌</span><span>▐</span><span>▖</span><span>▗</span></div>
+</div>
+<p class="note">Chaque onglet montre un glyphe type de sa catégorie ; l'info-bulle et le lecteur d'écran disent son nom. Le nom de l'onglet ouvert remplace le compte en tête (« Letters, 52 »). <span class="good">Une ligne même à 13 onglets</span>, pas de menu, rien qui bouge. <span class="warn">Il faut survoler pour lire le nom d'un onglet fermé</span> ; Recent, Other, Mine et All prennent un pictogramme.</p>
+</div>
+
+<div class="card">
+<h3>A2. Liste qui s'ouvre <span class="tag">menu</span></h3>
+<div class="col rel">
+<div class="zr"><span class="b">Fonts…</span><span>95 glyphs</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b">Recent</span><span class="b on" style="width:120px">Letters&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;▾</span><span class="b">All</span></div>
+<div class="pop" style="left:58px;top:50px"><div>Digits</div><div class="hl">Punctuation</div><div>Math</div><div>Other</div></div>
+<div class="sheet"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span></div>
+<div class="sheet"><span>K</span><span>L</span><span>M</span><span>N</span><span>O</span><span>P</span><span>Q</span><span>R</span><span>S</span><span>T</span></div>
+</div>
+<p class="note">Recent et All restent des boutons, les catégories de la police passent dans une liste. C'est un <b>menu</b> : touche réglable pour l'ouvrir (proposée <span class="key">Ctrl</span>+<span class="key">;</span>), flèches, Entrée, Échap, test au seul clavier. <span class="good">Les noms restent lisibles.</span> <span class="warn">Changer de catégorie coûte deux clics au lieu d'un</span>, et on ne voit plus d'un coup d'œil ce que la police offre.</p>
+</div>
+
+<div class="card">
+<h3>A3. Noms courts <span class="tag">sans menu</span></h3>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>95 glyphs</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b">Rec</span><span class="b on">Abc</span><span class="b">123</span><span class="b">.,;</span><span class="b">±÷</span><span class="b">Misc</span><span class="b">All</span></div>
+<div class="sheet"><span>A</span><span>B</span><span>C</span><span>D</span><span>E</span><span>F</span><span>G</span><span>H</span><span>I</span><span>J</span></div>
+</div>
+<div class="col">
+<div class="zr"><span class="b">Fonts…</span><span>612 glyphs</span><span class="sp"></span><span class="b ic">−</span>100%<span class="b ic">+</span></div>
+<div class="tabs"><span class="b">Rec</span><span class="b">Abc</span><span class="b">123</span><span class="b">.,;</span><span class="b">±÷</span><span class="b">→</span><span class="b">┼</span><span class="b on">█</span><span class="b">●</span><span class="b">⠿</span><span class="b">Misc</span><span class="b">Mine</span><span class="b">All</span></div>
+<div class="sheet"><span>█</span><span>▓</span><span>▒</span><span>░</span><span>▀</span><span>▄</span><span>▌</span><span>▐</span><span>▖</span><span>▗</span></div>
+</div>
+<p class="note">Abréviations et symboles mêlés. <span class="good">Une ligne pour la police de départ.</span> <span class="bad">Deux lignes dès qu'une police est riche</span>, et les abréviations se traduisent mal (« Rec », « Misc »).</p>
+</div>
+</div>
+
+<table>
+<tr><th></th><th>Place gagnée</th><th>Lisibilité</th><th>Rapidité</th><th>Pérennité (13 onglets, français)</th><th>Coût</th></tr>
+<tr><td><b>A1 onglets en glyphes</b></td><td>★★★</td><td>★★</td><td>★★★</td><td>★★★</td><td>★★★ petit</td></tr>
+<tr><td>A2 liste qui s'ouvre</td><td>★★★</td><td>★★★</td><td>★</td><td>★★★</td><td>★ menu, raccourci, test clavier</td></tr>
+<tr><td>A3 noms courts</td><td>★★</td><td>★</td><td>★★★</td><td>★</td><td>★★★ petit</td></tr>
+</table>
+
+<h2>2. La durée affichée trois fois dans la timeline</h2>
+<p class="lead">Aujourd'hui : « 120 ms » dans le champ, « 8.33 fps » à côté, et « 120 » sous chaque numéro d'image. Les maquettes montrent une animation de 8 images, dont la 5 et la 6 durent plus longtemps.</p>
+<div class="row">
+
+<div class="card wide">
+<h3>Aujourd'hui</h3>
+<div class="tl">
+<div class="tr"><span>▶ ⏭</span><span class="w">◷</span><span class="f">120 ms</span><span class="w">8.33 fps</span><span class="w">│ Frames</span><span>＋ ⧉ 🗑</span></div>
+<div class="hd"><div class="cur">1<i>120</i></div><div>2<i>120</i></div><div>3<i>120</i></div><div>4<i>120</i></div><div>5<i>400</i></div><div>6<i>400</i></div><div>7<i>120</i></div><div>8<i>120</i></div></div>
+<div class="lay"><div class="n">Layer 1</div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div></div>
+</div>
+</div>
+
+<div class="card wide">
+<h3>B1. Une seule unité, choisie dans les réglages ; sous l'image, seulement les changements <span class="tag reco">recommandé</span></h3>
+<div class="tl">
+<div class="tr"><span>▶ ⏭</span><span class="w">◷</span><span class="f">120 ms</span><span class="w">│ Frames</span><span>＋ ⧉ 🗑</span></div>
+<div class="hd"><div class="cur">1<i>120</i></div><div>2</div><div>3</div><div>4</div><div>5<i class="hot">400</i></div><div>6</div><div>7<i class="hot">120</i></div><div>8</div></div>
+<div class="lay"><div class="n">Layer 1</div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div></div>
+</div>
+<p class="note">Réglage <b>« Frame duration: milliseconds / frames per second »</b> dans la roue dentée (millisecondes par défaut, comme le fichier et l'export GIF). Le champ parle dans l'unité choisie (« 8.33 fps » se tape aussi en fps). Sous les numéros, la durée ne s'écrit qu'à l'image 1 et là où elle change ; une animation régulière n'affiche qu'un chiffre. La ligne garde sa hauteur : rien ne bouge quand on change une durée.</p>
+</div>
+
+<div class="card wide">
+<h3>B2. L'unité se bascule d'un clic sur le champ, sans passer par les réglages</h3>
+<div class="tl">
+<div class="tr"><span>▶ ⏭</span><span class="w">◷</span><span class="f">8.33 fps</span><span class="b" style="height:20px">ms ⇄ fps</span><span class="w">│ Frames</span><span>＋ ⧉ 🗑</span></div>
+<div class="hd"><div class="cur">1<i>8.33</i></div><div>2</div><div>3</div><div>4</div><div>5<i class="hot">2.5</i></div><div>6</div><div>7<i class="hot">8.33</i></div><div>8</div></div>
+<div class="lay"><div class="n">Layer 1</div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div></div>
+</div>
+<p class="note">Même affichage que B1, mais un petit bouton à côté du champ change l'unité, retenue ensuite. Plus visible, mais un bouton de plus dans la barre, ce qu'on cherche justement à vider.</p>
+</div>
+
+<div class="card wide">
+<h3>B3. On garde les deux unités en haut, on retire seulement la ligne sous les numéros</h3>
+<div class="tl">
+<div class="tr"><span>▶ ⏭</span><span class="w">◷</span><span class="f">120 ms</span><span class="w">8.33 fps</span><span class="w">│ Frames</span><span>＋ ⧉ 🗑</span></div>
+<div class="hd"><div class="cur short">1</div><div class="short">2</div><div class="short">3</div><div class="short">4</div><div class="short">5</div><div class="short">6</div><div class="short">7</div><div class="short">8</div></div>
+<div class="lay"><div class="n">Layer 1</div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div><div class="c"><b></b></div></div>
+</div>
+<p class="note">La ligne des numéros perd 16 points de haut. Mais on ne voit plus du tout qu'une image dure plus longtemps sans cliquer dessus : c'est ce que la timeline doit montrer d'un regard.</p>
+</div>
+</div>
+
+<table>
+<tr><th></th><th>Clarté</th><th>Place gagnée</th><th>Simplicité</th><th>Information gardée</th><th>Risque</th></tr>
+<tr><td><b>B1 réglage + changements seulement</b></td><td>★★★</td><td>★★</td><td>★★</td><td>★★★</td><td>★★★ faible</td></tr>
+<tr><td>B2 bascule sur place</td><td>★★</td><td>★</td><td>★★</td><td>★★★</td><td>★★★ faible</td></tr>
+<tr><td>B3 retirer la ligne</td><td>★★</td><td>★★★</td><td>★★★</td><td>★</td><td>★★ on perd le rythme</td></tr>
+</table>
+</body></html>

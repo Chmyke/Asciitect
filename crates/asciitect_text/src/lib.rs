@@ -11,12 +11,15 @@ use std::sync::atomic::{AtomicU8, Ordering};
 mod en;
 mod fr;
 mod keys;
+mod release;
+mod release_notes;
 
 pub use keys::{
     BarText, CommonText, DialogText, EffectText, ErrorText, FileText, FontsText, FormatKind,
     GifDefect, KeyCurve, LayerProperty, LayerText, MirrorAxis, ShortcutText, TimelineText,
     ToolText, WorkshopText,
 };
+pub use release::{Release, ReleaseItem, ReleaseTag, releases};
 
 #[cfg(test)]
 mod error_tests;

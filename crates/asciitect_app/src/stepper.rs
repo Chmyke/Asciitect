@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use crate::theme;
 use crate::widgets;
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::ToolText;
 
 /// How long a step button must be held before it repeats, in seconds.
 const FIRST_REPEAT: f64 = 0.4;
@@ -39,6 +39,7 @@ pub fn step_button(
     name: &str,
     grow: bool,
     why_not: Option<String>,
+    key: Option<String>,
     held: bool,
 ) -> (bool, bool) {
     let enabled = why_not.is_none();
@@ -85,10 +86,8 @@ pub fn step_button(
             painter.line_segment([center - vec2(0.0, 3.5), center + vec2(0.0, 3.5)], stroke);
         }
     }
-    let tip = match why_not {
-        Some(reason) => reason,
-        None => format!("{name} · {}", ToolText::HoldToRepeat.show()),
-    };
+    let what = why_not.unwrap_or_else(|| ToolText::HoldToRepeat.to_string());
+    let tip = crate::shortcuts::tip(name, &what, key.as_deref());
     let response = response.on_hover_text(tip);
     // A click that is not the end of a press this button saw begin: a quick tap, or the keyboard.
     let tapped = enabled && response.clicked() && (pointer_started || key_started);
@@ -243,6 +242,8 @@ pub struct Names {
     pub smallest: String,
     /// Why the larger button cannot act at the top of the range.
     pub largest: String,
+    /// The keys of the smaller and the larger button, if they have one.
+    pub keys: [Option<String>; 2],
 }
 
 /// The size of a stepper's `-` and `+` buttons, in points: narrow, so that they sit close either
@@ -272,6 +273,7 @@ pub fn show(
         &names.smaller,
         false,
         (value <= least).then(|| names.smallest.clone()),
+        names.keys[0].clone(),
         held == Some(false),
     );
     let typed = number_field(
@@ -288,6 +290,7 @@ pub fn show(
         &names.larger,
         true,
         (value >= most).then(|| names.largest.clone()),
+        names.keys[1].clone(),
         held == Some(true),
     );
     let which = |smaller: bool, larger: bool| {

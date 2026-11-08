@@ -5,7 +5,7 @@ use eframe::egui;
 
 use super::App;
 use crate::dialogs::ExportSettings;
-use crate::layout::TimelineHeight;
+use crate::layout::{LayersHeight, TimelineHeight};
 use crate::preferences::{self, Keeper, Preferences};
 
 impl App {
@@ -23,8 +23,9 @@ impl App {
             after: prefs.onion_after,
         };
         self.panels.animation.looping = prefs.looping;
-        self.panels.animation.active_tab = prefs.animation_tab;
+        self.panels.animation.duration_unit = prefs.duration_unit;
         self.panels.timeline_height = TimelineHeight(prefs.timeline_height);
+        self.panels.layers_height = LayersHeight(prefs.layers_height);
         self.export_settings = ExportSettings {
             format: prefs.export_format,
             scale: prefs.export_scale,
@@ -107,12 +108,16 @@ impl App {
             onion_before: self.panels.animation.onion_span.before,
             onion_after: self.panels.animation.onion_span.after,
             looping: self.panels.animation.looping,
-            animation_tab: self.panels.animation.active_tab,
-            // A collapsed window squeezes the panel: its height is not the person's choice.
+            // A collapsed window squeezes the band: its height is not the person's choice.
             timeline_height: if minimized {
                 self.keeper.seen().timeline_height
             } else {
                 self.panels.timeline_height.0
+            },
+            layers_height: if minimized {
+                self.keeper.seen().layers_height
+            } else {
+                self.panels.layers_height.0
             },
             right_tool: self.editor.session.right_tool(),
             pencil_tip: self.editor.session.tip(Tool::Pencil).unwrap_or_default(),
@@ -128,6 +133,7 @@ impl App {
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
             export_loop: self.export_settings.looping,
+            duration_unit: self.panels.animation.duration_unit,
             convert: self
                 .panels
                 .workshop

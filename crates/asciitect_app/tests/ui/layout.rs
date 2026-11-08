@@ -3,14 +3,13 @@ use std::path::PathBuf;
 
 use crate::common::*;
 use asciitect_app::App;
-use asciitect_app::NAME_WIDTH;
 use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
 use asciitect_app::layout::{MIN_CANVAS_WIDTH, MIN_WINDOW};
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{ColorId, SelectShape};
 use eframe::egui::accesskit::Role;
-use eframe::egui::{self, Key, Rect, vec2};
+use eframe::egui::{self, Rect, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 
 #[test]
@@ -34,22 +33,23 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     assert!(tools[0].right() <= swatch.left());
     assert!(swatch.right() <= canvas.left());
     assert!(canvas.right() <= glyph.left());
-    assert!(glyph.width() >= 24.0 && glyph.height() >= 24.0);
+    // Zoomed out by default, a glyph button is still the 8-pixel glyph and its room.
+    assert!(glyph.width() >= 12.0 && glyph.height() >= 12.0);
 }
 
-/// Above the canvas: the bar, then the line of the tool options, and no line of help; in the
-/// usual window and in the smallest one, where the bar takes two lines.
+/// Above the canvas: the top bar, then the line of the tool options, and no line of help; in the
+/// usual window and in the smallest one, where the options take two lines.
 #[test]
 fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         let mut window = window_at(size);
-        for tool in TOOLS {
+        // The ellipse shares the Shapes button with the rectangle: it has no button of its own.
+        for tool in TOOLS.into_iter().chain([Action::Ellipse]) {
             window.state_mut().perform(tool);
             window.run();
-            // The tallest buttons of the strip are the four turns, 32 points high: they end its
-            // last line.
+            // The buttons of the top bar are 32 points high: they end it.
             let turn = window
-                .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
+                .get_by_role_and_label(Role::Button, &Action::New.label())
                 .rect();
             // The Brush group comes first on the line.
             let options = brush_button(&window).rect();
@@ -79,10 +79,11 @@ fn the_smallest_window_keeps_a_usable_canvas() {
     let window = window_sized(app, vec2(MIN_WINDOW[0], MIN_WINDOW[1]));
     let canvas = window.get_by_label("Canvas").rect();
     assert!(canvas.width() >= MIN_CANVAS_WIDTH, "{}", canvas.width());
-    // The strip takes two lines here and the tool options two more (Brush and Writes, then Fill,
-    // Filled and Mirror): 97 points are left for the drawing, and the bound keeps 2 of them as a
-    // margin on purpose. Another line above the canvas, or a taller one, would eat into it.
-    assert!(canvas.height() >= 95.0, "{}", canvas.height());
+    // The tool options take two lines here (Brush and Writes, then Fill, Filled and Mirror):
+    // 182 points are left for the drawing (97 while a strip of the grid, the transparency and
+    // the turns took two lines more), and the bound keeps 2 of them as a margin on purpose.
+    // Another line above the canvas, or a taller one, would eat into it.
+    assert!(canvas.height() >= 180.0, "{}", canvas.height());
     let last_tool = window
         .get_by_role_and_label(Role::Button, &TOOLS[TOOLS.len() - 1].label())
         .rect();
@@ -166,7 +167,7 @@ fn the_gradient_menu_opens_whole_inside_the_smallest_window() {
 
 /// The tool column runs down to the status bar: at every size each tool is whole in the window,
 /// above the status bar and left of the timeline, and the smallest window has the room of the
-/// 12 tools (12 buttons of 32 points, 6 apart).
+/// 10 tools (10 buttons of 32 points, 6 apart).
 #[test]
 fn every_tool_button_is_whole_beside_the_timeline() {
     for size in [
@@ -174,30 +175,32 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         vec2(1024.0, 700.0),
         vec2(1280.0, 800.0),
     ] {
-        let mut window = window_at(size);
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
-        let (status, timeline) = (
-            panel_rect(&window, "status_bar"),
-            panel_rect(&window, "timeline"),
-        );
-        // The Select button is named after its variant: it is found whichever that is.
-        for shape in SelectShape::ALL {
-            window.state_mut().editor.session.set_select_shape(shape);
+        // The band folded to the layers, then the timeline open.
+        for (open, band) in [(false, "layers"), (true, "timeline")] {
+            let mut window = window_at(size);
+            window.state_mut().panels.animation.set_timeline_open(open);
             window.run();
-            for tool in TOOLS {
-                let rect = tool_button(&window, tool).rect();
-                assert!(
-                    screen.contains_rect(rect),
-                    "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
-                );
-                assert!(
-                    rect.bottom() <= status.top(),
-                    "{tool:?} at {size:?} reaches the status bar: {rect:?}"
-                );
-                assert!(
-                    !rect.intersects(timeline),
-                    "{tool:?} at {size:?} touches the timeline: {rect:?}"
-                );
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let (status, timeline) = (panel_rect(&window, "status_bar"), panel_rect(&window, band));
+            // The Select button is named after its variant: it is found whichever that is.
+            for shape in SelectShape::ALL {
+                window.state_mut().editor.session.set_select_shape(shape);
+                window.run();
+                for tool in TOOLS {
+                    let rect = tool_button(&window, tool).rect();
+                    assert!(
+                        screen.contains_rect(rect),
+                        "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
+                    );
+                    assert!(
+                        rect.bottom() <= status.top(),
+                        "{tool:?} at {size:?} reaches the status bar: {rect:?}"
+                    );
+                    assert!(
+                        !rect.intersects(timeline),
+                        "{tool:?} at {size:?} touches the {band}: {rect:?}"
+                    );
+                }
             }
         }
     }
@@ -207,107 +210,38 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         .rect();
     let room = panel_rect(&window, "status_bar").top() - first.top();
     assert!(
-        room >= 12.0 * 32.0 + 11.0 * 6.0,
+        room >= 10.0 * 32.0 + 9.0 * 6.0,
         "{room} points for the tool column"
     );
 }
 
-/// Where the name, the unsaved mark and the zoom out button of the top bar sit.
-struct TopBar {
-    name: Rect,
-    mark: Rect,
-    size: Rect,
-}
-
-/// The top bar of a window on a document saved as `name`, or on a new one for `None`, once a
-/// change makes its mark show; with it, where the zoom out button sat before that change.
-fn top_bar_under(name: Option<&str>) -> (TopBar, Rect) {
-    let mut window = window();
-    if let Some(name) = name {
-        window
-            .state_mut()
-            .editor
-            .mark_saved(PathBuf::from(format!("{name}.asciitect")));
-        window.run();
-    }
-    let size = |window: &Window| {
-        window
-            .get_by_role_and_label(Role::Button, "Zoom out")
-            .rect()
-    };
-    let before = size(&window);
-    click(&mut window, 1, 1);
-    let bar = TopBar {
-        name: text_of(&window, name.unwrap_or("Untitled")),
-        mark: text_of(&window, "*"),
-        size: size(&window),
-    };
-    (bar, before)
-}
-
+/// Asked by Mickael on 2026-11-08: the document name is the window's title, with its unsaved
+/// mark, and no longer takes room in the top bar.
 #[test]
-fn a_long_document_name_is_cut_and_moves_nothing() {
-    let long = "x".repeat(200);
-    let (castle, castle_before) = top_bar_under(Some("castle"));
-    let (cut, cut_before) = top_bar_under(Some(&long));
-    // The zoom buttons sit in one place, whatever the name and whether the mark shows.
-    for size in [castle_before, cut_before, cut.size] {
-        assert_eq!(size, castle.size);
-    }
-    // The name starts where its place starts, and the mark, which has its room even in the
-    // longest name, ends inside the place.
-    assert_eq!(cut.name.left(), castle.name.left());
-    assert!(cut.name.width() <= NAME_WIDTH, "{}", cut.name.width());
-    assert!(
-        cut.mark.right() <= cut.name.left() + NAME_WIDTH,
-        "the mark ends at {}, the place at {}",
-        cut.mark.right(),
-        cut.name.left() + NAME_WIDTH
-    );
-
+fn the_name_is_in_the_title_and_not_in_the_top_bar() {
     let mut window = window();
     window
         .state_mut()
         .editor
-        .mark_saved(PathBuf::from(format!("{long}.asciitect")));
+        .mark_saved(PathBuf::from("castle.asciitect"));
     window.run();
-    window.get_by_label(&long).hover();
-    // The tooltip waits for the pointer to rest.
-    window.run_steps(60);
-    let told = window
-        .query_all(By::new())
-        .filter(|node| {
-            node.accesskit_node().role() == Role::Label
-                && node.accesskit_node().value().as_deref() == Some(long.as_str())
-        })
-        .count();
-    assert_eq!(told, 2, "the name, and the tooltip that shows it whole");
+    click(&mut window, 1, 1);
+    assert_eq!(window.state().window_title(), "castle * - Asciitect");
+    assert!(window.query_by_label("castle").is_none());
+    assert!(window.query_by_label("*").is_none());
 }
 
-#[test]
-fn the_unsaved_mark_sits_right_after_a_short_name() {
-    let (castle, _) = top_bar_under(Some("castle"));
-    let (untitled, _) = top_bar_under(None);
-    for bar in [&castle, &untitled] {
-        let gap = bar.mark.left() - bar.name.right();
-        assert!(
-            (0.0..8.0).contains(&gap),
-            "{gap} points between the name and the mark"
-        );
-    }
-    assert_eq!(untitled.name.left(), castle.name.left());
-    assert_eq!(untitled.size, castle.size);
-}
-
-/// The version of the program, as the help shows it.
+/// The version of the program, as About shows it.
 const VERSION_LINE: &str = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
 
-/// The help lists many shortcuts and scrolls; the version stays in view, once, above Close.
+/// About lists many credits and scrolls; the version stays in view, once, above Close.
 #[test]
-fn the_version_shows_in_the_help_without_scrolling() {
+fn the_version_shows_in_about_without_scrolling() {
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         let mut window = window_at(size);
-        window.key_press(Key::F1);
+        window
+            .state_mut()
+            .perform(asciitect_app::shortcuts::Action::About);
         window.run();
         assert_eq!(
             window.query_all_by_label(VERSION_LINE).count(),

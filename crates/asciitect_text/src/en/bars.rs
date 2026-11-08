@@ -22,13 +22,12 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
             count => format!("{count} characters not in the font: left empty").into(),
         },
         B::CutTo { size } => format!("Cut to {size} × {size}").into(),
-        B::CanvasCells { cols, rows } => format!("{cols} × {rows} cells").into(),
         B::CroppedUndoRestores { undo } => format!("Cropped · {undo} restores").into(),
         B::Grid => "Grid".into(),
         B::Transparency => "Transparency".into(),
-        B::Typographer => "Typographer".into(),
-        B::Animation => "Animation".into(),
         B::Fonts => "Fonts…".into(),
+        B::WhatApplyPaste => "sets the floating paste down".into(),
+        B::WhatCancelPaste => "drops the floating paste".into(),
         B::Untitled => "Untitled".into(),
     }
 }

@@ -115,7 +115,6 @@ fn open_replaces_the_document() {
     let editor = &window.state().editor;
     assert_eq!(editor.session.doc(), other.session.doc());
     assert_eq!(editor.path.as_deref(), Some(path.as_path()));
-    window.get_by_label("4 × 3 cells");
 }
 
 #[test]
@@ -327,7 +326,7 @@ fn closing_while_a_dialog_is_open_closes_it_and_asks_about_the_changes() {
     for (key, open) in [
         (
             Key::F1,
-            (|d: &Dialog| matches!(d, Dialog::Help { .. })) as fn(&Dialog) -> bool,
+            (|d: &Dialog| matches!(d, Dialog::HelpMenu { .. })) as fn(&Dialog) -> bool,
         ),
         (Key::N, |d: &Dialog| matches!(d, Dialog::Unsaved { .. })),
     ] {

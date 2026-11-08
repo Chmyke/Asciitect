@@ -128,8 +128,6 @@ pub(super) fn replace_clip(limit: usize) -> Reel {
     let mut window = window_sized(app, SIZE);
     asciitect_app::theme::apply(&window.ctx);
     window.run();
-    window.get_by_label("Animation").click();
-    window.run();
     window.state_mut().editor.view.zoom_centered(2.0);
     window.run();
     assert_eq!(window.state().editor.view.zoom, 2.0);

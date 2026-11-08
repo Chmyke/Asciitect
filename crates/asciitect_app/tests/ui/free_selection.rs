@@ -227,26 +227,32 @@ fn the_tooltip_names_the_variant_then_the_two_others() {
     let mut window = window();
     assert_eq!(
         select_tooltip(&mut window),
-        format!("Rectangle selection · M\nClick again: Lasso · Q, Magic wand · W\n{never}")
+        format!(
+            "Rectangle selection: picks a rectangle of cells (M)\nClick again: Lasso (Q), Magic wand (W)\n{never}"
+        )
     );
     send(&mut window, [Event::PointerGone]);
     press(&mut window, Key::Q);
     assert_eq!(
         select_tooltip(&mut window),
-        format!("Lasso · Q\nClick again: Rectangle selection · M, Magic wand · W\n{never}")
+        format!(
+            "Lasso: picks the cells inside a free outline (Q)\nClick again: Rectangle selection (M), Magic wand (W)\n{never}"
+        )
     );
     send(&mut window, [Event::PointerGone]);
     press(&mut window, Key::W);
     assert_eq!(
         select_tooltip(&mut window),
-        format!("Magic wand · W\nClick again: Rectangle selection · M, Lasso · Q\n{never}")
+        format!(
+            "Magic wand: picks the like cells that touch (W)\nClick again: Rectangle selection (M), Lasso (Q)\n{never}"
+        )
     );
 }
 
 #[test]
 fn the_shortcuts_window_lists_the_three_variants_and_finds_them() {
     let mut window = window();
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
     for (name, key) in [
         ("Rectangle selection", "M"),
@@ -570,7 +576,7 @@ fn the_help_finds_shift_and_alt() {
         ),
     ] {
         let mut window = window();
-        window.state_mut().perform(Action::Help);
+        window.state_mut().perform(Action::Shortcuts);
         window.run();
         window.event(Event::Text(query.to_owned()));
         window.run();

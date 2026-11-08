@@ -1,41 +1,96 @@
 //! The bar of the timeline: playback, what the canvas shows, the duration of the frames and
 //! the actions on them, each an icon of a fixed size.
-use std::ops::RangeInclusive;
 
 use eframe::egui::{
     self, Popup, PopupCloseBehavior, RectAlign, RichText, Sense, Ui, UiBuilder, WidgetInfo, vec2,
 };
 
 use super::selection::FrameSelection;
-use super::{AnimationPanel, OnionSpan};
+use super::{AnimationPanel, OnionSpan, commands};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::shortcuts::{self, Action, Keyboard};
 use crate::{theme, widgets};
 use asciitect_text::{DialogText, Phrase, TimelineText};
 
-/// The widest frame rates shown beside the duration.
-fn widest_fps() -> [String; 3] {
+/// The one unit the timeline shows and takes the duration of a frame in. The document keeps
+/// milliseconds whatever the unit: frames per second are only how they are shown and typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DurationUnit {
+    #[default]
+    Milliseconds,
+    FramesPerSecond,
+}
+
+/// The widest durations the field shows, in either unit: the field keeps one width, so that
+/// changing the unit moves nothing after it.
+fn widest_durations() -> [String; 4] {
     [
-        fps_label(1000.0, 0),
-        fps_label(0.0123, 4),
+        TimelineText::LongestDuration.to_string(),
+        TimelineText::Fps {
+            value: 1000.0,
+            decimals: 0,
+        }
+        .to_string(),
+        TimelineText::Fps {
+            value: 0.0123,
+            decimals: 4,
+        }
+        .to_string(),
         TimelineText::FpsBelowHundredth.to_string(),
     ]
 }
 
-/// A frame rate of `value` frames per second, shown with `decimals` digits after the point.
-fn fps_label(value: f64, decimals: usize) -> String {
-    TimelineText::Fps { value, decimals }.to_string()
+/// How many digits after the point show `fps` with three significant digits at most.
+fn rate_decimals(fps: f64) -> usize {
+    (2 - fps.log10().floor() as i32).max(0) as usize
+}
+
+/// The frame rate of a frame of `ms` milliseconds.
+fn rate_of(ms: u32) -> f64 {
+    1000.0 / f64::from(ms.max(1))
+}
+
+/// The milliseconds a frame lasts at `fps` frames per second, one at least.
+fn ms_of(fps: f64) -> u32 {
+    (1000.0 / fps).round().clamp(1.0, f64::from(u32::MAX)) as u32
 }
 
 /// A frame of `ms` milliseconds as frames per second, with three significant digits at most
 /// and no useless zero: 100 ms is "10 fps", 80 ms "12.5 fps".
 pub fn fps_text(ms: u32) -> String {
-    let fps = 1000.0 / f64::from(ms.max(1));
+    let fps = rate_of(ms);
     if fps < 0.01 {
         return TimelineText::FpsBelowHundredth.to_string();
     }
-    let decimals = (2 - fps.log10().floor() as i32).max(0) as usize;
-    fps_label(fps, decimals)
+    TimelineText::Fps {
+        value: fps,
+        decimals: rate_decimals(fps),
+    }
+    .to_string()
+}
+
+/// A duration of `ms` milliseconds in `unit`, with the unit: a tooltip of a frame.
+pub fn duration_text(ms: u32, unit: DurationUnit) -> String {
+    match unit {
+        DurationUnit::Milliseconds => TimelineText::Milliseconds { ms }.to_string(),
+        DurationUnit::FramesPerSecond => fps_text(ms),
+    }
+}
+
+/// A duration of `ms` milliseconds in `unit`, the number alone: under a frame number.
+pub fn duration_number(ms: u32, unit: DurationUnit) -> String {
+    match unit {
+        DurationUnit::Milliseconds => ms.to_string(),
+        DurationUnit::FramesPerSecond => {
+            let value = rate_of(ms);
+            TimelineText::Rate {
+                value,
+                decimals: rate_decimals(value),
+            }
+            .to_string()
+        }
+    }
 }
 
 /// Shows the bar on one row, which never wraps: playback, display, duration, frames.
@@ -43,7 +98,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     widgets::row(ui, |ui| {
         playback(ui, editor, panel);
         ui.separator();
-        display(ui, panel);
+        display(ui, editor, panel);
         ui.separator();
         duration(ui, editor, panel);
         ui.separator();
@@ -51,8 +106,9 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     });
 }
 
-/// The frames the timeline acts on now: the current one, or the run picked with Shift.
-pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<usize> {
+/// The frames the timeline acts on now, sorted: the current one, or those picked with Shift or
+/// Ctrl.
+pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> Vec<usize> {
     let session = &editor.session;
     panel.selection.frames(
         session.frame(),
@@ -62,80 +118,94 @@ pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<
 }
 
 fn playback(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
-    let count = editor.session.doc().frames().len();
-    let current = editor.session.frame();
-    let first = TimelineText::FirstFrame.show();
-    if icons::button(ui, Icon::FirstFrame, &first, &first, false, true).clicked() {
-        go_to(editor, panel, 0);
-    }
-    let previous = TimelineText::PreviousFrame.show();
-    if icons::button(ui, Icon::PreviousFrame, &previous, &previous, false, true).clicked() {
-        go_to(editor, panel, (current + count - 1) % count);
-    }
-    let (icon, name) = if panel.playback.is_playing() {
-        (Icon::Pause, DialogText::Pause.show())
+    button(
+        ui,
+        editor,
+        panel,
+        Icon::FirstFrame,
+        Action::FirstFrame,
+        None,
+    );
+    button(
+        ui,
+        editor,
+        panel,
+        Icon::PreviousFrame,
+        Action::PreviousFrame,
+        None,
+    );
+    let (icon, name, what) = if panel.playback.is_playing() {
+        (Icon::Pause, DialogText::Pause, TimelineText::WhatPause)
     } else {
-        (Icon::Play, DialogText::Play.show())
+        (Icon::Play, DialogText::Play, TimelineText::WhatPlay)
     };
-    // One frame has nothing to play, and playing it would freeze the canvas for good: the
-    // button stays in its place, greyed, until a second frame comes.
-    if icons::button(ui, icon, &name, &name, false, count > 1).clicked() {
-        if panel.playback.is_playing() {
-            panel.playback.stop();
-        } else {
-            editor.session.finish_cel_edit();
-            panel.revision = editor.session.revision();
-            panel.selection = FrameSelection::single();
-            panel.playback.start(
-                ui.input(|i| i.time),
-                editor.session.frame(),
-                editor.session.doc().frames(),
-            );
-            ui.ctx().request_repaint();
-        }
+    let words = (name.show().into_owned(), what.show().into_owned());
+    if button_as(ui, editor, panel, icon, Action::PlayPause, words, false) {
+        ui.ctx().request_repaint();
     }
-    let next = TimelineText::NextFrame.show();
-    if icons::button(ui, Icon::NextFrame, &next, &next, false, true).clicked() {
-        go_to(editor, panel, (current + 1) % count);
-    }
-    let last = TimelineText::LastFrame.show();
-    if icons::button(ui, Icon::LastFrame, &last, &last, false, true).clicked() {
-        go_to(editor, panel, count - 1);
-    }
+    button(ui, editor, panel, Icon::NextFrame, Action::NextFrame, None);
+    button(ui, editor, panel, Icon::LastFrame, Action::LastFrame, None);
 }
 
-/// Makes `frame` the current frame, alone.
-fn go_to(editor: &mut Editor, panel: &mut AnimationPanel, frame: usize) {
-    panel.playback.stop();
-    panel.selection = FrameSelection::single();
-    editor.session.set_frame(frame);
+/// An icon of the bar for `action`: named after it, greyed when it cannot be done, and a click
+/// does it as its key would. `what`, when given, says what it does in other words than the
+/// action's own. Returns whether it was clicked.
+fn button(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    icon: Icon,
+    action: Action,
+    what: Option<TimelineText>,
+) -> bool {
+    let what = what.map_or_else(|| action.what(), |what| what.show().into_owned());
+    let selected = match action {
+        Action::LoopPlayback => panel.looping,
+        Action::OnionSkin => panel.onion,
+        _ => false,
+    };
+    button_as(
+        ui,
+        editor,
+        panel,
+        icon,
+        action,
+        (action.label(), what),
+        selected,
+    )
+}
+
+/// `button` with its own name and words, `(name, what)`.
+fn button_as(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    icon: Icon,
+    action: Action,
+    (name, what): (String, String),
+    selected: bool,
+) -> bool {
+    let enabled = commands::can(editor, panel, action) == Some(true);
+    let tip = Keyboard::of(ui.ctx()).tip_as(action, &name, &what);
+    let clicked = icons::button(ui, icon, &name, &tip, selected, enabled).clicked();
+    if clicked {
+        commands::act(editor, panel, action, ui.input(|i| i.time));
+    }
+    clicked
 }
 
 /// The switches of what the canvas shows while editing: looping playback and the onion skin,
 /// with the onion skin's span in a window that floats over the canvas.
-fn display(ui: &mut Ui, panel: &mut AnimationPanel) {
-    let loop_name = TimelineText::LoopPlayback.show();
-    let looping = icons::button(ui, Icon::Loop, &loop_name, &loop_name, panel.looping, true);
-    if looping.clicked() {
-        panel.looping = !panel.looping;
-    }
-    let onion = icons::button(
-        ui,
-        Icon::Onion,
-        &TimelineText::OnionSkin.show(),
-        &TimelineText::OnionSkinTip.show(),
-        panel.onion,
-        true,
-    );
-    if onion.clicked() {
-        panel.onion = !panel.onion;
-    }
+fn display(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
+    button(ui, editor, panel, Icon::Loop, Action::LoopPlayback, None);
+    button(ui, editor, panel, Icon::Onion, Action::OnionSkin, None);
+    let name = TimelineText::OnionSkinSettings.show();
     let settings = icons::button_sized(
         ui,
         Icon::Chevron,
         20.0,
-        &TimelineText::OnionSkinSettings.show(),
-        &TimelineText::OnionSkinSettingsTip.show(),
+        &name,
+        &shortcuts::tip(&name, &TimelineText::WhatOnionSkinSettings.show(), None),
         false,
         true,
     );
@@ -175,8 +245,8 @@ fn onion_settings(ui: &mut Ui, span: &mut OnionSpan) {
     });
 }
 
-/// The duration of the current frame, and the same as frames per second; a new one goes to
-/// every frame the timeline acts on, in one undo step.
+/// The duration of the current frame, in the unit of the settings; a new one goes to every
+/// frame the timeline acts on, in one undo step.
 fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let (clock, _) = ui.allocate_exact_size(vec2(22.0, 32.0), Sense::hover());
     icons::paint(ui.painter(), clock, Icon::Clock, theme::DIM);
@@ -185,19 +255,41 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     // As wide as the longest duration the timeline holds, shown or typed in: a longer one is
     // cut by the edges of its place rather than widening the field.
     let (place, _) = ui.allocate_exact_size(
-        widgets::button_size(ui, &[TimelineText::LongestDuration.show()]),
+        widgets::button_size(ui, &widest_durations()),
         Sense::hover(),
     );
     let mut field = ui.new_child(UiBuilder::new().max_rect(place).layout(
         egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
     ));
     field.set_clip_rect(place.intersect(ui.clip_rect()));
-    let response = field.add(
-        egui::DragValue::new(&mut ms)
-            .range(1..=u32::MAX)
-            .suffix(TimelineText::DurationSuffix.show()),
-    );
-    let count = picked.end() - picked.start() + 1;
+    let response = match panel.duration_unit {
+        DurationUnit::Milliseconds => field.add(
+            egui::DragValue::new(&mut ms)
+                .range(1..=u32::MAX)
+                .suffix(TimelineText::DurationSuffix.show()),
+        ),
+        DurationUnit::FramesPerSecond => {
+            let mut fps = rate_of(ms);
+            let response = field.add(
+                egui::DragValue::new(&mut fps)
+                    .range(0.001..=1000.0)
+                    .speed(0.05)
+                    .suffix(TimelineText::FpsSuffix.show())
+                    .custom_formatter(|value, _| {
+                        TimelineText::Rate {
+                            value,
+                            decimals: rate_decimals(value),
+                        }
+                        .to_string()
+                    }),
+            );
+            if response.changed() {
+                ms = ms_of(fps);
+            }
+            response
+        }
+    };
+    let count = picked.len();
     let response = if count > 1 {
         response.on_hover_text(TimelineText::DurationOfPicked { count }.show())
     } else {
@@ -217,7 +309,6 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     if response.drag_stopped() || response.lost_focus() {
         editor.session.finish_duration_edit();
     }
-    widgets::steady_label(ui, &fps_text(ms), &widest_fps());
 }
 
 /// The actions on the frames the timeline acts on.
@@ -225,72 +316,39 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     ui.label(RichText::new(TimelineText::Frames.show()).small().weak());
     let picked = picked(editor, panel);
     let count = editor.session.doc().frames().len();
-    let many = picked.end() > picked.start();
-    if icons::button(
+    let many = picked.len() > 1;
+    button(ui, editor, panel, Icon::AddFrame, Action::AddFrame, None);
+    let duplicate = many.then_some(TimelineText::WhatDuplicatePicked);
+    button(
         ui,
-        Icon::AddFrame,
-        &TimelineText::AddFrame.show(),
-        &TimelineText::AddFrameTip.show(),
-        false,
-        true,
-    )
-    .clicked()
-    {
-        add_frame(editor, panel);
-    }
-    let duplicate_tip = if many {
-        TimelineText::DuplicatePickedFramesTip
-    } else {
-        TimelineText::DuplicateFrameTip
-    };
-    if icons::button(
-        ui,
+        editor,
+        panel,
         Icon::DuplicateFrame,
-        &TimelineText::DuplicateFrame.show(),
-        &duplicate_tip.show(),
-        false,
-        true,
-    )
-    .clicked()
-    {
-        duplicate_frames(editor, panel);
-    }
-    let all = picked.end() - picked.start() + 1 == count;
-    let delete_tip = if all {
-        TimelineText::KeepsOneFrame
-    } else if many {
-        TimelineText::DeletePickedFramesTip
+        Action::DuplicateFrame,
+        duplicate,
+    );
+    let delete = if picked.len() == count {
+        Some(TimelineText::KeepsOneFrame)
     } else {
-        TimelineText::DeleteFrameTip
+        many.then_some(TimelineText::WhatDeletePicked)
     };
-    let delete = TimelineText::DeleteFrame.show();
-    if icons::button(ui, Icon::Trash, &delete, &delete_tip.show(), false, !all).clicked() {
-        delete_frames(editor, panel);
-    }
-    if icons::button(
+    button(ui, editor, panel, Icon::Trash, Action::DeleteFrame, delete);
+    button(
         ui,
+        editor,
+        panel,
         Icon::MoveFrameLeft,
-        &TimelineText::MoveFrameLeft.show(),
-        &TimelineText::MoveLeft.show(),
-        false,
-        *picked.start() > 0,
-    )
-    .clicked()
-    {
-        move_frames(editor, panel, false);
-    }
-    if icons::button(
+        Action::MoveFrameLeft,
+        None,
+    );
+    button(
         ui,
+        editor,
+        panel,
         Icon::MoveFrameRight,
-        &TimelineText::MoveFrameRight.show(),
-        &TimelineText::MoveRight.show(),
-        false,
-        picked.end() + 1 < count,
-    )
-    .clicked()
-    {
-        move_frames(editor, panel, true);
-    }
+        Action::MoveFrameRight,
+        None,
+    );
 }
 
 /// Adds an empty frame after the current one, which becomes current, alone.
@@ -301,21 +359,43 @@ pub(super) fn add_frame(editor: &mut Editor, panel: &mut AnimationPanel) {
     editor.session.insert_frame(false).ok();
 }
 
-/// Copies the frames the timeline acts on right after them; the copies are picked next.
+/// Copies the frames the timeline acts on, each run in a row right after itself; the copies
+/// are picked next.
 pub(super) fn duplicate_frames(editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
-    let (start, end) = (*picked.start(), *picked.end());
     panel.playback.stop();
-    if editor.session.duplicate_frames(picked).is_err() {
+    if editor
+        .session
+        .duplicate_frames(picked.iter().copied())
+        .is_err()
+    {
         // Refused past the cell budget: the notice says so, and the same frames stay picked.
         return;
     }
-    let first = end + 1;
-    panel.selection.set(
-        first..=first + (end - start),
-        first,
-        editor.session.frames_revision(),
-    );
+    let session = &editor.session;
+    panel
+        .selection
+        .set(copies(&picked), session.frame(), session.frames_revision());
+}
+
+/// Where the copies of `frames` (sorted, each once) are once each run in a row is copied right
+/// after itself, as `Session::duplicate_frames` does.
+fn copies(frames: &[usize]) -> Vec<usize> {
+    let mut copies = Vec::with_capacity(frames.len());
+    // How many frames the copies before have pushed right, and where the run in hand starts.
+    let mut pushed = 0;
+    let mut run = 0;
+    for (i, &frame) in frames.iter().enumerate() {
+        let last = frames.get(i + 1) != Some(&(frame + 1));
+        if last {
+            let length = i + 1 - run;
+            let end = frame + pushed;
+            copies.extend(end + 1..=end + length);
+            pushed += length;
+            run = i + 1;
+        }
+    }
+    copies
 }
 
 /// Deletes the frames the timeline acts on, unless they are all of them.
@@ -326,32 +406,61 @@ pub(super) fn delete_frames(editor: &mut Editor, panel: &mut AnimationPanel) {
     editor.session.delete_frames(picked);
 }
 
-/// Moves the frames the timeline acts on one place to the right, or to the left; they stay
-/// picked.
+/// Moves each frame the timeline acts on one place to the right, or to the left, the gaps
+/// between them kept; they stay picked.
 pub(super) fn move_frames(editor: &mut Editor, panel: &mut AnimationPanel, right: bool) {
     let picked = picked(editor, panel);
-    let (start, end) = (*picked.start(), *picked.end());
-    let to = if right {
-        start + 1
+    let count = editor.session.doc().frames().len();
+    let room = if right {
+        picked[picked.len() - 1] + 1 < count
     } else {
-        match start.checked_sub(1) {
-            Some(to) => to,
-            None => return,
-        }
+        picked[0] > 0
     };
+    if !room {
+        return;
+    }
     panel.playback.stop();
-    editor.session.move_frames(picked, to);
+    editor.session.shift_frames(picked.iter().copied(), right);
+    let moved = picked
+        .iter()
+        .map(|&frame| if right { frame + 1 } else { frame - 1 })
+        .collect();
     let session = &editor.session;
-    panel.selection.set(
-        to..=to + (end - start),
-        session.frame(),
-        session.frames_revision(),
-    );
+    panel
+        .selection
+        .set(moved, session.frame(), session.frames_revision());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_run_is_copied_right_after_itself() {
+        assert_eq!(copies(&[2, 3, 4]), [5, 6, 7]);
+        // 0 1 2 3 4 5 becomes 0 1 1' 2 3 4 3' 4' 5.
+        assert_eq!(copies(&[1, 3, 4]), [2, 6, 7]);
+        assert_eq!(copies(&[0, 5]), [1, 7]);
+    }
+
+    #[test]
+    fn a_rate_typed_comes_back_as_the_same_rate() {
+        for fps in [12.0, 8.33, 10.0, 25.0, 0.5] {
+            let ms = ms_of(fps);
+            assert_eq!(
+                duration_number(ms, DurationUnit::FramesPerSecond),
+                format!("{fps}"),
+                "{fps} fps is {ms} ms"
+            );
+        }
+        assert_eq!(ms_of(5000.0), 1, "never shorter than a millisecond");
+        assert_eq!(duration_number(120, DurationUnit::Milliseconds), "120");
+        assert_eq!(duration_text(120, DurationUnit::Milliseconds), "120 ms");
+        assert_eq!(
+            duration_text(120, DurationUnit::FramesPerSecond),
+            "8.33 fps"
+        );
+    }
 
     #[test]
     fn fps_has_three_significant_digits_at_most() {

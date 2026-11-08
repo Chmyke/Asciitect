@@ -9,6 +9,7 @@ mod settings;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use asciitect_core::Well;
 use asciitect_text::FileText;
 use eframe::egui::{self, Ui, ViewportCommand};
 
@@ -83,6 +84,8 @@ pub struct App {
     pub pilot: crate::work::Pilot,
     /// The rules of the browser's backup copy of the drawing; idle without a browser.
     online_backup: crate::browser::backup::OnlineBackup,
+    /// The program's page was asked for: the end of the frame opens it.
+    opening_website: bool,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -112,6 +115,7 @@ impl Default for App {
             converting: false,
             pilot: crate::work::Pilot::default(),
             online_backup: Default::default(),
+            opening_website: false,
         }
     }
 }
@@ -205,6 +209,7 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        crate::widgets::note_typing(ui.ctx());
         if self.modal_open() {
             self.panels.animation.playback.stop();
         }
@@ -222,6 +227,7 @@ impl App {
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
+        crate::colors::screen_pick(ui.ctx(), &mut self.editor.session, &mut self.panels.colors);
         // A dialog takes the place of the reference panel, which ends its drag, if any.
         if self.dialog.is_some() {
             self.panels.reference.open = false;
@@ -276,6 +282,9 @@ impl App {
                     }
                 }
             }
+        }
+        if std::mem::take(&mut self.opening_website) {
+            crate::help_menu::open_website(ui.ctx());
         }
         self.remember(ui.ctx());
         self.watch_leaving();
@@ -377,6 +386,26 @@ impl App {
             self.step_brush(step);
             return;
         }
+        // The timeline's own actions do what its buttons do, playing or not.
+        let animation = &mut self.panels.animation;
+        let now = animation.now;
+        if crate::animation::commands::act(&mut self.editor, animation, action, now) {
+            return;
+        }
+        // What the canvas shows and the panels that open: settings, not edits, which leave a
+        // playback running.
+        let surface = &mut self.panels.surface;
+        match action {
+            Action::Grid => surface.grid = !surface.grid,
+            Action::Transparency => surface.transparency = !surface.transparency,
+            Action::ReferencePanel => self.panels.reference.toggle(),
+            Action::Filters => self.panels.filters.toggle_list(),
+            _ => self.change(action),
+        }
+    }
+
+    /// The actions that stop a playback: the edits, the tools and the windows.
+    fn change(&mut self, action: Action) {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             if let Some(shape) = action.select_shape() {
@@ -410,8 +439,38 @@ impl App {
                     self.can_save_files(),
                 ));
             }
-            Action::Help => self.dialog = Some(Dialog::help()),
-            Action::Settings => self.dialog = Some(Dialog::Settings),
+            // The "?" button or its key toggles the menu.
+            Action::Help => {
+                self.dialog = match self.dialog {
+                    Some(Dialog::HelpMenu { .. }) => None,
+                    _ => Some(Dialog::HelpMenu {
+                        selected: 0,
+                        fresh: true,
+                    }),
+                }
+            }
+            Action::Settings => self.dialog = Some(self.settings_dialog()),
+            Action::ToggleTimeline => {
+                let open = self.panels.animation.timeline_open();
+                self.panels.animation.set_timeline_open(!open);
+            }
+            Action::Shortcuts => self.dialog = Some(Dialog::help()),
+            Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
+            Action::About => self.dialog = Some(Dialog::About),
+            Action::Website => self.opening_website = true,
+            Action::ScreenPicker => self.panels.colors.screen.request(),
+            Action::ColorToGlyph => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Glyph),
+            Action::ColorToBackground => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Background),
+            Action::Fonts => {
+                self.editor.session.finish_glyph_stroke();
+                self.panels.fonts.open(&mut self.editor);
+            }
             _ => self.edit(action),
         }
     }
@@ -440,8 +499,9 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
+            Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
-            // Files, help, tools and turns are handled by `perform`.
+            // Files, help, tools, turns and the colors sent to a well are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
             | Action::RotateRight
@@ -453,9 +513,16 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::ToggleTimeline
+            | Action::Shortcuts
+            | Action::WhatsNew
+            | Action::Website
+            | Action::About
+            | Action::ScreenPicker
+            | Action::ColorToGlyph
+            | Action::ColorToBackground
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse
@@ -471,7 +538,28 @@ impl App {
             | Action::ReferenceTool
             | Action::MoveLayerTool
             | Action::SmallerBrush
-            | Action::LargerBrush => {}
+            | Action::LargerBrush
+            | Action::Fonts
+            | Action::Grid
+            | Action::Transparency
+            | Action::ReferencePanel
+            | Action::Filters
+            | Action::PlayPause
+            | Action::PreviousFrame
+            | Action::NextFrame
+            | Action::FirstFrame
+            | Action::LastFrame
+            | Action::LoopPlayback
+            | Action::OnionSkin
+            | Action::AddFrame
+            | Action::DuplicateFrame
+            | Action::DeleteFrame
+            | Action::MoveFrameLeft
+            | Action::MoveFrameRight
+            | Action::AddLayer
+            | Action::DeleteLayer
+            | Action::MoveLayerUp
+            | Action::MoveLayerDown => {}
         }
     }
 
@@ -527,18 +615,30 @@ impl App {
         }
     }
 
+    /// The Settings panel, showing the choices as they are now.
+    fn settings_dialog(&self) -> Dialog {
+        Dialog::Settings {
+            unit: self.panels.animation.duration_unit,
+        }
+    }
+
     /// Acts on what was chosen in a dialog.
     fn answer(&mut self, answer: Answer) {
         match answer {
             Answer::Cancel => {}
             Answer::ShowHelp => self.dialog = Some(Dialog::help()),
+            Answer::Perform(action) => self.perform(action),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());
                 if let Some(browser) = &self.browser {
                     browser.speak(lang.code());
                 }
-                self.dialog = Some(Dialog::Settings);
+                self.dialog = Some(self.settings_dialog());
+            }
+            Answer::DurationUnit(unit) => {
+                self.panels.animation.duration_unit = unit;
+                self.dialog = Some(self.settings_dialog());
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),
@@ -873,5 +973,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+        // A page opens addresses itself; the desktop hands them to the system.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::help_menu::follow(ui.ctx());
     }
 }

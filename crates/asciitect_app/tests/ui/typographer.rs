@@ -399,23 +399,17 @@ fn nothing_of_the_typographer_column_can_be_clicked_under_the_panel() {
     let mut window = window();
     window.state_mut().picker = Box::new(FontPicker::default());
     let duplicate = window.get_by_label("Duplicate glyph").rect().center();
-    let animation = window.get_by_label("Animation").rect().center();
+    let layer = window.get_by_label("Layer").rect().center();
     let glyphs = window.state().editor.session.drawing_font().glyphs().len();
     window.get_by_label("Fonts…").click();
     window.run();
-    for gone in [
-        "Duplicate glyph",
-        "Animation",
-        "Typographer",
-        "Fonts…",
-        "Glyph pixels",
-    ] {
+    for gone in ["Duplicate glyph", "Layer", "Fonts…", "Glyph pixels"] {
         assert!(
             window.query_by_label(gone).is_none(),
             "{gone} under the panel"
         );
     }
-    for pos in [duplicate, animation] {
+    for pos in [duplicate, layer] {
         let place = window.state().panels.fonts.place();
         assert!(place.is_some_and(|place| place.contains(pos)));
         send(
@@ -432,7 +426,6 @@ fn nothing_of_the_typographer_column_can_be_clicked_under_the_panel() {
         window.state().editor.session.drawing_font().glyphs().len(),
         glyphs
     );
-    assert!(!window.state().panels.animation.active_tab);
 }
 
 #[test]

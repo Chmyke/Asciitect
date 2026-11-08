@@ -77,8 +77,6 @@ pub(super) fn koi_clip(limit: usize) -> Reel {
     asciitect_app::theme::apply(&window.ctx);
     window.run();
     assert_eq!(window.state().window_title(), "koi-pond - Asciitect");
-    window.get_by_label("Animation").click();
-    window.run();
     window.state_mut().editor.view.zoom_centered(2.0);
     window.run();
     assert_eq!(window.state().editor.view.zoom, 2.0);
@@ -137,8 +135,6 @@ pub(super) fn koi_clip(limit: usize) -> Reel {
         .find(Rgb::from_hex("8fe3cf").unwrap())
         .expect("the pond has its glint color");
     let glyph = glyph_name(doc.font.get(bubble).unwrap());
-    // The glyph sheet lives in the Typographer, behind the Animation tab.
-    press(&mut reel, &mut window, "Typographer");
     press(&mut reel, &mut window, &glyph);
     assert_eq!(window.state().editor.session.brush.glyph, Some(bubble));
     press(&mut reel, &mut window, &swatch_name(glint));

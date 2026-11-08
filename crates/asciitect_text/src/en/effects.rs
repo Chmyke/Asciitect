@@ -20,10 +20,6 @@ pub(crate) fn effects(t: &EffectText) -> Cow<'static, str> {
         E::Background => "Background".into(),
         E::Both => "Both".into(),
         E::Filters => "Filters".into(),
-        E::FiltersTip => {
-            "Filters: change the colors or the glyphs of the drawing, seen on it before Apply"
-                .into()
-        }
         E::OnSelection => "On the selection".into(),
         E::OnFrame => "On this frame".into(),
         E::OnSelectionEveryFrame => "On the selection, in every frame".into(),
@@ -34,10 +30,10 @@ pub(crate) fn effects(t: &EffectText) -> Cow<'static, str> {
         E::EffectsTab { count: 0 } => "Effects".into(),
         E::EffectsTab { count } => format!("Effects ({count})").into(),
         E::AddEffect => "Add effect".into(),
-        E::AddEffectTip => {
-            "Lay an effect on the layer: its cells stay as they are, the effect shows on them"
-                .into()
-        }
+        E::WhatApplyFilter => "writes the filter into the drawing".into(),
+        E::WhatCancelFilter => "gives the drawing back as it was".into(),
+        E::WhatEffectsTab => "the effects laid on the layer".into(),
+        E::WhatAddEffect => "lays an effect on the layer; its cells stay as they are".into(),
         E::NoEffects => "No effect on this layer".into(),
         E::ShowEffect { name } => format!("Show {name}").into(),
         E::HideEffect { name } => format!("Hide {name}").into(),

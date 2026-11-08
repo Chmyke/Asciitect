@@ -1,13 +1,39 @@
 use crate::common::*;
+use asciitect_app::animation::DurationUnit;
+use asciitect_app::shortcuts::Action;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{DialogText, Phrase};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
     TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
+
+// The tests of this file work the timeline: their windows open it, as the Animate button does.
+// A drawing of one frame shows it folded to the layers (`drawing_mode`).
+
+/// The window at its usual size on a blank 16 x 8 document, its timeline open.
+fn window() -> Window {
+    opened(crate::common::window())
+}
+
+/// The window showing `app`, its timeline open.
+fn window_of(app: App) -> Window {
+    opened(crate::common::window_of(app))
+}
+
+/// The window at `size` showing `app`, its timeline open.
+fn window_sized(app: App, size: eframe::egui::Vec2) -> Window {
+    opened(crate::common::window_sized(app, size))
+}
+
+fn opened(mut w: Window) -> Window {
+    w.state_mut().panels.animation.set_timeline_open(true);
+    w.run();
+    w
+}
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -29,19 +55,6 @@ fn timeline_builds_independent_poses_and_layers_with_undo() {
     w.state_mut().editor.session.undo();
     w.run();
     assert_eq!(w.state().editor.session.doc().layers().len(), 2);
-}
-
-#[test]
-fn animation_and_typographer_share_the_right_panel() {
-    let mut w = window();
-    assert!(w.query_by_label("Glyph pixels").is_some());
-    w.get_by_label("Animation").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_none());
-    assert!(w.query_by_label("Animation preview").is_some());
-    w.get_by_label("Typographer").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_some());
 }
 
 #[test]
@@ -88,13 +101,13 @@ fn picked_frames_hold_through_other_edits() {
     w.run();
     pick(&mut w, 2, 5);
     press(&mut w, "Layer 1 visible");
-    assert_eq!(picked(&w), 1..=4, "hiding a layer");
+    assert_eq!(picked(&w), [1, 2, 3, 4], "hiding a layer");
     press(&mut w, "Layer 1 visible");
     click(&mut w, 2, 2);
-    assert_eq!(picked(&w), 1..=4, "drawing on the canvas");
+    assert_eq!(picked(&w), [1, 2, 3, 4], "drawing on the canvas");
     w.state_mut().editor.session.undo();
     w.run();
-    assert_eq!(picked(&w), frame(&w)..=frame(&w), "an undo");
+    assert_eq!(picked(&w), [frame(&w)], "an undo");
 }
 
 #[test]
@@ -266,12 +279,12 @@ fn shift_click_selects_frames_in_a_row() {
             session.doc().frames().len(),
         )
     };
-    assert_eq!(selected(&w), 2..=7);
+    assert_eq!(selected(&w), [2, 3, 4, 5, 6, 7]);
     assert_eq!(frame(&w), 7);
     shift_click(&mut w, "Frame 6");
-    assert_eq!(selected(&w), 2..=5, "the start stays where it was");
+    assert_eq!(selected(&w), [2, 3, 4, 5], "the start stays where it was");
     press(&mut w, "Frame 9");
-    assert_eq!(selected(&w), 8..=8);
+    assert_eq!(selected(&w), [8]);
 }
 
 #[test]
@@ -302,7 +315,7 @@ fn undo_after_a_group_action_leaves_a_single_valid_frame() {
             session.frames_revision(),
             session.doc().frames().len()
         ),
-        current..=current
+        [current]
     );
 }
 
@@ -440,7 +453,6 @@ fn the_bar_of_the_timeline_stands_on_one_center_line() {
         (Role::Button, "Next frame"),
         (Role::Button, "Onion skin"),
         (Role::SpinButton, "100 ms"),
-        (Role::Label, "10 fps"),
         (Role::Button, "Move frame right"),
     ] {
         let y = middle(role, text);
@@ -480,7 +492,15 @@ fn pick(w: &mut Window, from: usize, to: usize) {
     w.run();
 }
 
-fn picked(w: &Window) -> std::ops::RangeInclusive<usize> {
+/// Adds frame `number`, numbered from 1, to the frames picked, or takes it out, as Ctrl + click
+/// does.
+fn ctrl_pick(w: &mut Window, number: usize) {
+    w.get_by_label(&format!("Frame {number}"))
+        .click_modifiers(Modifiers::COMMAND);
+    w.run();
+}
+
+fn picked(w: &Window) -> Vec<usize> {
     let session = &w.state().editor.session;
     w.state().panels.animation.selection.frames(
         session.frame(),
@@ -508,7 +528,11 @@ fn a_new_duration_applies_to_every_selected_frame() {
         doc.frames().iter().map(|f| f.duration_ms).collect()
     };
     assert_eq!(durations(&w), [100, 250, 250, 100]);
-    assert!(w.query_by_label("4 fps").is_some());
+    assert!(w.query_by_value("250 ms").is_some());
+    assert!(
+        w.query_by_label("4 fps").is_none(),
+        "one unit: no rate beside the milliseconds"
+    );
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(durations(&w), [100; 4], "one undo for the group");
@@ -525,17 +549,17 @@ fn group_actions_follow_the_selection() {
     pick(&mut w, 2, 3);
     press(&mut w, "Duplicate frame");
     assert_eq!(count(&w), 8);
-    assert_eq!(picked(&w), 3..=4);
+    assert_eq!(picked(&w), [3, 4]);
     assert_eq!(frame(&w), 3);
     press(&mut w, "Move frame left");
     assert_eq!(
         picked(&w),
-        2..=3,
+        [2, 3],
         "the group moved together and stays picked"
     );
     press(&mut w, "Delete frame");
     assert_eq!(count(&w), 6);
-    assert_eq!(picked(&w), frame(&w)..=frame(&w));
+    assert_eq!(picked(&w), [frame(&w)]);
 }
 
 #[test]
@@ -758,22 +782,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
-}
-
-#[test]
-fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
-    // 600 cells of 8 pixels: 4800 pixels wide, more than this screen's textures hold.
-    let mut app = App::new();
-    app.editor = asciitect_app::editor::Editor::blank(600, 10).unwrap();
-    let mut w = window_of(app);
-    w.input_mut().max_texture_side = Some(4096);
-    press(&mut w, "Animation");
-    assert!(w.query_by_label("Animation preview").is_some());
-    assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
-    let notes = w
-        .query_all_by_label(&ToolText::CannotDisplay.show())
-        .count();
-    assert_eq!(notes, 0);
 }
 
 #[test]
@@ -1068,7 +1076,7 @@ fn a_drop_outside_the_grid_changes_nothing() {
 fn the_help_lists_the_timeline_gestures() {
     let mut w = window();
     w.state_mut()
-        .perform(asciitect_app::shortcuts::Action::Help);
+        .perform(asciitect_app::shortcuts::Action::Shortcuts);
     w.run();
     for (what, how) in asciitect_app::animation::GESTURES {
         let (what, how) = (what.to_string(), how.to_string());
@@ -1996,4 +2004,137 @@ fn hiding_locking_or_soloing_a_layer_lets_the_animation_play_on() {
     // A real edit still stops it: what plays must be what is drawn.
     press(&mut w, "Add layer");
     assert!(!w.state().panels.animation.playback.is_playing());
+}
+
+#[test]
+fn ctrl_click_picks_frames_apart_and_takes_them_out() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 4);
+    ctrl_pick(&mut w, 6);
+    assert_eq!(picked(&w), [1, 3, 5]);
+    assert_eq!(frame(&w), 5, "the frame added last is current");
+    ctrl_pick(&mut w, 4);
+    assert_eq!(picked(&w), [1, 5], "a second Ctrl + click takes it out");
+    ctrl_pick(&mut w, 6);
+    assert_eq!(
+        picked(&w),
+        [1],
+        "the current frame out: the nearest left takes its place"
+    );
+    assert_eq!(frame(&w), 1);
+    ctrl_pick(&mut w, 2);
+    assert_eq!(picked(&w), [1], "the last frame stays picked");
+    ctrl_pick(&mut w, 5);
+    w.get_by_label("Frame 6").click_modifiers(Modifiers::SHIFT);
+    w.run();
+    assert_eq!(
+        picked(&w),
+        [4, 5],
+        "Shift extends from the frame added last"
+    );
+    press(&mut w, "Frame 1");
+    assert_eq!(picked(&w), [0], "a plain click picks one frame again");
+}
+
+#[test]
+fn actions_on_frames_apart_act_on_each_of_them() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 5);
+    press(&mut w, "Move frame right");
+    assert_eq!(
+        durations(&w),
+        [100, 300, 200, 400, 600, 500],
+        "the gap stays"
+    );
+    assert_eq!(picked(&w), [2, 5]);
+    press(&mut w, "Duplicate frame");
+    assert_eq!(
+        durations(&w),
+        [100, 300, 200, 200, 400, 600, 500, 500],
+        "each copy right after its frame"
+    );
+    assert_eq!(picked(&w), [3, 7], "the copies are picked");
+    press(&mut w, "Delete frame");
+    assert_eq!(durations(&w), [100, 300, 200, 400, 600, 500]);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        durations(&w).len(),
+        8,
+        "one undo gives back every frame deleted"
+    );
+}
+
+#[test]
+fn a_new_duration_applies_to_frames_apart() {
+    let mut w = frames_lasting(&[100, 100, 100, 100]);
+    press(&mut w, "Frame 1");
+    ctrl_pick(&mut w, 3);
+    w.get_by_value("100 ms").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("250".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(durations(&w), [250, 100, 250, 100]);
+}
+
+#[test]
+fn dragging_frames_apart_brings_them_side_by_side() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 5);
+    let from = w.get_by_label("Frame 5").rect().center();
+    let to = right_half(&w, "Frame 6");
+    hold_and_move(&mut w, PointerButton::Primary, from, to);
+    w.run();
+    assert!(w.query_by_label("Moving 2 frames").is_some());
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    w.run();
+    assert_eq!(durations(&w), [100, 300, 400, 600, 200, 500]);
+    assert_eq!(picked(&w), [4, 5], "they stay picked, side by side");
+    assert_eq!(frame(&w), 5, "the frame dragged stays current");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        durations(&w),
+        [100, 200, 300, 400, 500, 600],
+        "one undo step"
+    );
+}
+
+#[test]
+fn the_settings_choose_the_unit_durations_are_shown_and_typed_in() {
+    let mut w = window();
+    // A second frame opens the timeline and its duration field.
+    w.state_mut().editor.session.insert_frame(false).unwrap();
+    w.run();
+    w.state_mut().perform(Action::Settings);
+    w.run();
+    w.get_by_label(&DialogText::UnitFps.show()).click();
+    w.run();
+    assert_eq!(
+        w.state().panels.animation.duration_unit,
+        DurationUnit::FramesPerSecond
+    );
+    assert!(
+        w.query_by_label(&DialogText::UnitMilliseconds.show())
+            .is_some(),
+        "the Settings panel stays open"
+    );
+    w.key_press(Key::Escape);
+    w.run();
+    assert!(w.query_by_value("100 ms").is_none());
+    w.get_by_value("10 fps").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("12".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let session = &w.state().editor.session;
+    let ms = session.doc().frames()[session.frame()].duration_ms;
+    assert_eq!(ms, 83, "12 frames a second");
+    assert!(w.query_by_value("12 fps").is_some());
 }

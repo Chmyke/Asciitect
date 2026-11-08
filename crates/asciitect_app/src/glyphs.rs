@@ -12,24 +12,38 @@ use eframe::egui::{
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
-use asciitect_text::FontsText;
+use asciitect_text::{FontsText, Phrase};
 
-use crate::editor::Editor;
-use crate::theme;
+use crate::editor::{Editor, FontMark};
+use crate::{icons, theme, view, widgets};
 
 /// Each page stays small even when the device supports much larger textures.
 const ATLAS_COLUMNS: u32 = 16;
 const ATLAS_ROWS: u32 = 16;
 
-/// Side of a glyph button, in points.
-const TILE: u32 = 30;
+/// Room around a glyph inside its button, on each side, in points.
+const PAD: f32 = 2.0;
+
+/// The smallest glyph height, in points, the sheet still calls readable: its most zoomed out.
+const READABLE: f32 = 8.0;
+
+/// The largest glyph side, in points, the sheet zooms in to.
+const LARGEST: f32 = 64.0;
+
+/// Side of the zoom buttons of the sheet, in points: as small as an icon allows.
+const ZOOM_BUTTON: f32 = 22.0;
 
 /// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
 
-/// Height of a tab, in points.
-const TAB_HEIGHT: f32 = 18.0;
+/// Height of a tab, in points: room for a glyph of the font.
+const TAB_HEIGHT: f32 = 22.0;
+
+/// The widest a tab gets; narrower when the font offers more tabs than the row holds at this
+/// width, so that the tabs always take one row.
+const TAB_WIDTH: f32 = 22.0;
 
 /// The name of a glyph button: its character when it has one, else its id.
 pub fn glyph_name(glyph: &Glyph) -> String {
@@ -141,7 +155,6 @@ pub struct GlyphSheet {
     layout: Option<AtlasLayout>,
     pages: BTreeMap<usize, AtlasPage>,
     frame: u64,
-    heading: String,
 }
 
 impl GlyphSheet {
@@ -169,19 +182,6 @@ impl GlyphSheet {
                 .retain(|&index, page| page.refresh(cached, font, layout, index));
         }
         if changed {
-            if resized
-                || self
-                    .font
-                    .as_ref()
-                    .is_none_or(|cached| cached.glyphs().len() != font.glyphs().len())
-            {
-                self.heading = FontsText::GlyphsHeading {
-                    count: font.glyphs().len(),
-                    width: font.cell_w(),
-                    height: font.cell_h(),
-                }
-                .to_string();
-            }
             self.font = Some(font.clone());
         }
     }
@@ -300,6 +300,28 @@ fn paint_atlas_glyph(
     );
 }
 
+/// The zooms the sheet offers for cells of `cell` pixels, in screen pixels per glyph pixel. Whole
+/// numbers only: a glyph drawn smaller than its own pixels loses some of them. From the smallest
+/// that keeps a glyph `READABLE`, its default, to the largest that keeps it within `LARGEST`;
+/// always one at least.
+pub fn zoom_steps(cell: (u32, u32), pixels_per_point: f32) -> RangeInclusive<u32> {
+    let (w, h) = (cell.0 as f32, cell.1 as f32);
+    let smallest = ((READABLE * pixels_per_point / h - FIT_TOLERANCE).ceil() as u32).max(1);
+    let largest =
+        ((LARGEST * pixels_per_point / w.max(h) + FIT_TOLERANCE).floor() as u32).max(smallest);
+    smallest..=largest
+}
+
+/// The side, in points, of a glyph button at `zoom`: the glyph and its room. Square, so that the
+/// sheet lines up whatever the shape of the cells.
+pub fn tile_side(cell: (u32, u32), zoom: u32, pixels_per_point: f32) -> f32 {
+    cell.0.max(cell.1) as f32 * zoom as f32 / pixels_per_point + 2.0 * PAD
+}
+
+/// What a zoom of the sheet is kept for: the font as the editor marks it (a font applied, another
+/// document) and the size of its cells (an undone font).
+pub type FontKey = (FontMark, (u32, u32));
+
 /// One tab of the glyph sheet: the glyphs used lately, one category of the font, or every glyph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -332,11 +354,13 @@ impl Tab {
 /// The glyphs of a font by category, as `categories` gives them.
 type Categories = Vec<(GlyphCategory, Vec<GlyphId>)>;
 
-/// The tab a sheet shows, kept from one frame to the next. Each place that shows the sheet (the
-/// Typographer panel, the character window) has its own, so each remembers its own tab.
+/// The tab a sheet shows and its zoom, kept from one frame to the next. Each place that shows the
+/// sheet (the Typographer panel, the character window) has its own, so each remembers its own.
 #[derive(Default)]
 pub struct GlyphTabs {
     selected: Option<Tab>,
+    /// The zoom chosen, for the font it was chosen on; another font starts from the default.
+    zoom: Option<(FontKey, u32)>,
     /// The categories of the font, kept while its glyphs (ids and characters) are the same: a stroke
     /// in the glyph editor changes the font's data, not its categories.
     sorted: Option<(Vec<GlyphKey>, Categories)>,
@@ -349,6 +373,20 @@ impl GlyphTabs {
     /// The tab last shown; `None` until the sheet was drawn once.
     pub fn selected(&self) -> Option<Tab> {
         self.selected
+    }
+
+    /// The zoom to show `key` at: the one chosen for it, within `steps`, else the most zoomed out.
+    pub fn zoom(&self, key: FontKey, steps: &RangeInclusive<u32>) -> u32 {
+        self.zoom
+            .filter(|(kept, _)| *kept == key)
+            .map_or(*steps.start(), |(_, zoom)| {
+                zoom.clamp(*steps.start(), *steps.end())
+            })
+    }
+
+    /// Keeps `zoom` for `key` until another font comes.
+    pub fn set_zoom(&mut self, key: FontKey, zoom: u32) {
+        self.zoom = Some((key, zoom));
     }
 
     /// Whether the categories kept no longer describe `font`.
@@ -396,6 +434,151 @@ impl GlyphTabs {
         self.selected = Some(tab);
         tab
     }
+
+    /// The glyphs of a category, in the order the sheet shows them.
+    fn group(&self, kind: GlyphCategory) -> &[GlyphId] {
+        self.groups()
+            .iter()
+            .find(|(known, _)| *known == kind)
+            .map_or(&[][..], |(_, ids)| ids)
+    }
+
+    /// How many glyphs `tab` holds, `recent` being how many were used lately.
+    fn count(&self, tab: Tab, font: &Font, recent: usize) -> usize {
+        match tab {
+            Tab::Recent => recent,
+            Tab::Category(kind) => self.group(kind).len(),
+            Tab::All => font.glyphs().len(),
+        }
+    }
+}
+
+/// The glyph a category's tab shows, as its position in the font: the character that tells the
+/// category best when the font has it there, else its first glyph with ink, else its first.
+fn sample(kind: GlyphCategory, ids: &[GlyphId], font: &Font) -> Option<usize> {
+    let telling = match kind {
+        GlyphCategory::Letters => Some('A'),
+        GlyphCategory::Digits => Some('1'),
+        GlyphCategory::Punctuation => Some('?'),
+        GlyphCategory::Math => Some('+'),
+        GlyphCategory::Arrows => Some('→'),
+        GlyphCategory::Lines => Some('┼'),
+        GlyphCategory::Blocks => Some('█'),
+        GlyphCategory::Geometric => Some('●'),
+        GlyphCategory::Braille => Some('⠿'),
+        GlyphCategory::Other | GlyphCategory::Mine => None,
+    };
+    let glyphs = || ids.iter().filter_map(|&id| font.get(id));
+    let chosen = telling
+        .and_then(|ch| glyphs().find(|glyph| glyph.ch() == Some(ch)))
+        .or_else(|| glyphs().find(|glyph| glyph.bits().contains(&true)))
+        .or_else(|| glyphs().next())?;
+    font.glyph_index(chosen.id())
+}
+
+/// The row of tabs, always one row: each tab a glyph of its category drawn in the document's
+/// font (a clock for Recent, a grid for All), named by its tooltip and to assistive technology.
+/// Returns the tab shown, `tab` unless another was clicked.
+fn tab_row(
+    ui: &mut Ui,
+    sheet: &mut GlyphSheet,
+    font: &Font,
+    tabs: &mut GlyphTabs,
+    available: &[Tab],
+    tab: Tab,
+    recent: usize,
+) -> Tab {
+    let mut shown = tab;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let count = available.len() as f32;
+        let room = (ui.available_width() - GAP * (count - 1.0)) / count;
+        let size = vec2(room.min(TAB_WIDTH).floor(), TAB_HEIGHT);
+        for &candidate in available {
+            let enabled = candidate != Tab::Recent || recent > 0;
+            let response = tab_button(
+                ui,
+                sheet,
+                font,
+                tabs,
+                candidate,
+                candidate == tab,
+                enabled,
+                size,
+            );
+            let response = if enabled {
+                let name = candidate.name();
+                let count = tabs.count(candidate, font, recent);
+                response.on_hover_text(FontsText::TabTip { name, count }.to_string())
+            } else {
+                response.on_hover_text(FontsText::TabRecentNone.to_string())
+            };
+            if response.clicked() {
+                shown = candidate;
+                tabs.selected = Some(candidate);
+            }
+        }
+    });
+    shown
+}
+
+/// One tab of `size`, framed like a glyph of the sheet: lit when shown, its glyph or icon inside.
+#[allow(clippy::too_many_arguments)]
+fn tab_button(
+    ui: &mut Ui,
+    sheet: &mut GlyphSheet,
+    font: &Font,
+    tabs: &GlyphTabs,
+    tab: Tab,
+    selected: bool,
+    enabled: bool,
+    size: Vec2,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let name = tab.name();
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, selected, &name));
+    // A tab to assistive technology, so that a tab and a button of the same name (Blocks) are
+    // told apart.
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::Tab);
+    });
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let lit = selected || response.hovered() || response.has_focus();
+        painter.rect_filled(rect, 3.0, if lit { theme::CARD2 } else { theme::CARD });
+        if selected {
+            painter.rect_stroke(rect, 3.0, (1.5, theme::BLUE), StrokeKind::Inside);
+        }
+        let ink = if !enabled {
+            theme::LINE
+        } else if selected {
+            theme::TEXT
+        } else {
+            theme::DIM
+        };
+        let inside = rect.shrink(3.0);
+        match tab {
+            Tab::Recent => icons::paint(painter, inside, icons::Icon::Clock, ink),
+            Tab::All => icons::paint(painter, inside, icons::Icon::Grid, ink),
+            Tab::Category(kind) => {
+                if let Some(index) = sample(kind, tabs.group(kind), font)
+                    && let Some((texture, uv)) = sheet.glyph_texture(ui.ctx(), font, index)
+                {
+                    paint_atlas_glyph(ui, texture, font, uv, inside, ink);
+                }
+            }
+        }
+    }
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// What a tab shows: every glyph of the font, or some of them by id.
@@ -429,10 +612,14 @@ pub fn show(
     editor: &mut Editor,
     sheet: &mut GlyphSheet,
     tabs: &mut GlyphTabs,
+    lead: impl FnOnce(&mut Ui),
 ) -> bool {
     let font = &editor.session.doc().font;
     sheet.sync(ui.ctx(), font);
-    ui.weak(&sheet.heading);
+    let cell = (font.cell_w(), font.cell_h());
+    let ppp = ui.ctx().pixels_per_point();
+    let key = (editor.font_mark(), cell);
+    let steps = zoom_steps(cell, ppp);
     tabs.refresh(font);
     let recent = editor.session.recent_glyphs();
     let available = tabs.available();
@@ -443,43 +630,23 @@ pub fn show(
         .copied()
         .filter(|tab| *tab != Tab::Recent || !recent.is_empty())
         .collect();
-    let mut tab = tabs.resolve(&usable, font, current);
-    ui.horizontal_wrapped(|ui| {
-        // Tight tabs, so that the panel keeps room for its sheet and its editor.
-        let spacing = ui.spacing_mut();
-        spacing.item_spacing = vec2(GAP, GAP);
-        spacing.button_padding = vec2(4.0, 1.0);
-        spacing.interact_size.y = TAB_HEIGHT;
-        for &candidate in &available {
-            let none_yet = candidate == Tab::Recent && recent.is_empty();
-            let response = ui
-                .add_enabled(
-                    !none_yet,
-                    egui::Button::selectable(candidate == tab, candidate.name()),
-                )
-                .on_disabled_hover_text(FontsText::TabRecentNone.to_string());
-            // A tab to assistive technology, so that a tab and a button of the same name (Blocks)
-            // are told apart.
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_role(egui::accesskit::Role::Tab);
-            });
-            if response.clicked() {
-                tab = candidate;
-                tabs.selected = Some(tab);
-            }
-        }
-    });
+    let tab = tabs.resolve(&usable, font, current);
+    let heading = FontsText::GlyphsHeading {
+        tab: tab.name(),
+        count: tabs.count(tab, font, recent.len()),
+        width: font.cell_w(),
+        height: font.cell_h(),
+    }
+    .to_string();
+    let zoom = zoom_row(ui, lead, &heading, tabs.zoom(key, &steps), &steps);
+    tabs.set_zoom(key, zoom);
+    let tab = tab_row(ui, sheet, font, tabs, &available, tab, recent.len());
     let listing = match tab {
         Tab::All => Listing::All,
         Tab::Recent => Listing::Ids(Cow::Owned(recent)),
-        Tab::Category(kind) => Listing::Ids(Cow::Borrowed(
-            tabs.groups()
-                .iter()
-                .find(|(known, _)| *known == kind)
-                .map_or(&[][..], |(_, ids)| ids),
-        )),
+        Tab::Category(kind) => Listing::Ids(Cow::Borrowed(tabs.group(kind))),
     };
-    let size = TILE as f32;
+    let size = tile_side(cell, zoom, ppp);
     // `Some(None)` is a click on "No glyph".
     let mut chosen = None;
     let mut opened = false;
@@ -509,11 +676,9 @@ pub fn show(
                                         current.is_none(),
                                         size,
                                     );
+                                    let mark = rect.shrink(size * 0.25);
                                     ui.painter().line_segment(
-                                        [
-                                            rect.shrink(7.0).left_bottom(),
-                                            rect.shrink(7.0).right_top(),
-                                        ],
+                                        [mark.left_bottom(), mark.right_top()],
                                         (1.5, theme::DIM),
                                     );
                                     if response
@@ -544,7 +709,7 @@ pub fn show(
                                             texture,
                                             font,
                                             uv,
-                                            rect.shrink(3.0),
+                                            rect.shrink(PAD),
                                             theme::TEXT,
                                         );
                                     } else {
@@ -552,7 +717,7 @@ pub fn show(
                                             rect.center(),
                                             egui::Align2::CENTER_CENTER,
                                             label,
-                                            egui::FontId::monospace(11.0),
+                                            egui::FontId::monospace(11.0_f32.min(size * 0.8)),
                                             theme::TEXT,
                                         );
                                     }
@@ -574,6 +739,60 @@ pub fn show(
     opened
 }
 
+/// The heading of the sheet, with the zoom at the end of its row: smaller, the zoom, bigger.
+/// Returns the zoom, changed by a click.
+fn zoom_row(
+    ui: &mut Ui,
+    lead: impl FnOnce(&mut Ui),
+    heading: &str,
+    zoom: u32,
+    steps: &RangeInclusive<u32>,
+) -> u32 {
+    let mut zoom = zoom;
+    ui.horizontal(|ui| {
+        // `lead` goes first on the line, like the Fonts button of the right column.
+        lead(ui);
+        ui.weak(heading);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            let bigger = FontsText::SheetZoomIn.to_string();
+            let enabled = zoom < *steps.end();
+            if icons::button_sized(
+                ui,
+                icons::Icon::ZoomIn,
+                ZOOM_BUTTON,
+                &bigger,
+                &crate::shortcuts::tip(&bigger, &FontsText::WhatSheetZoomIn.show(), None),
+                false,
+                enabled,
+            )
+            .clicked()
+            {
+                zoom += 1;
+            }
+            // As wide as the widest zoom, so that the button left of it never moves.
+            let labels: Vec<String> = steps.clone().map(|z| view::zoom_label(z as f32)).collect();
+            widgets::steady_label(ui, &view::zoom_label(zoom as f32), &labels);
+            let smaller = FontsText::SheetZoomOut.to_string();
+            let enabled = zoom > *steps.start();
+            if icons::button_sized(
+                ui,
+                icons::Icon::ZoomOut,
+                ZOOM_BUTTON,
+                &smaller,
+                &crate::shortcuts::tip(&smaller, &FontsText::WhatSheetZoomOut.show(), None),
+                false,
+                enabled,
+            )
+            .clicked()
+            {
+                zoom -= 1;
+            }
+        });
+    });
+    zoom
+}
+
 /// A square button; the selected one gets the accent outline.
 fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Response) {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
@@ -585,9 +804,10 @@ fn tile(ui: &mut Ui, name: &str, selected: bool, size: f32) -> (Rect, egui::Resp
         } else {
             theme::CARD
         };
-        painter.rect_filled(rect, 3.0, fill);
+        let corner = (size * 0.1).min(3.0);
+        painter.rect_filled(rect, corner, fill);
         if selected {
-            painter.rect_stroke(rect, 3.0, (1.5, theme::BLUE), StrokeKind::Inside);
+            painter.rect_stroke(rect, corner, (1.5, theme::BLUE), StrokeKind::Inside);
         }
     }
     (rect, response.on_hover_cursor(CursorIcon::PointingHand))
@@ -814,6 +1034,51 @@ mod tests {
                 "scrolling must not retain every visited page"
             );
         }
+    }
+
+    #[test]
+    fn the_sheet_zooms_out_to_the_smallest_readable_glyph() {
+        // An 8-pixel glyph is readable as it is, on a screen of one pixel per point.
+        assert_eq!(zoom_steps((8, 8), 1.0), 1..=8);
+        // Twice as many pixels per point: twice its pixels, so that it keeps its size in points.
+        assert_eq!(zoom_steps((8, 8), 2.0), 2..=16);
+        // A tiny font is enlarged until it is readable; a tall one sets the smallest zoom.
+        assert_eq!(zoom_steps((4, 6), 1.0), 2..=10);
+        assert_eq!(zoom_steps((8, 16), 1.0), 1..=4);
+        // A font larger than the largest glyph still offers its own size.
+        assert_eq!(zoom_steps((64, 64), 1.0), 1..=1);
+        assert_eq!(zoom_steps((1, 1), 1.25), 10..=80);
+    }
+
+    #[test]
+    fn a_glyph_button_holds_its_glyph_at_the_zoom_and_its_room() {
+        assert_eq!(tile_side((8, 8), 1, 1.0), 12.0);
+        assert_eq!(tile_side((8, 16), 2, 1.0), 36.0);
+        assert_eq!(tile_side((8, 8), 2, 2.0), 12.0);
+        // Drawn in the button less its room, the glyph gets exactly the zoom asked.
+        let font = default_font();
+        for zoom in 1..=8 {
+            let side = tile_side((font.cell_w(), font.cell_h()), zoom, 1.25) - 2.0 * PAD;
+            let drawn = drawn_size(&font, vec2(side, side), 1.25);
+            assert!((drawn.y * 1.25 - (font.cell_h() * zoom) as f32).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn the_zoom_is_kept_for_its_font_only() {
+        let mark = crate::editor::Editor::blank(1, 1).unwrap().font_mark();
+        let other = crate::editor::Editor::blank(1, 1).unwrap().font_mark();
+        let steps = zoom_steps((8, 8), 1.0);
+        let mut tabs = GlyphTabs::default();
+        assert_eq!(tabs.zoom((mark, (8, 8)), &steps), 1);
+        tabs.set_zoom((mark, (8, 8)), 3);
+        assert_eq!(tabs.zoom((mark, (8, 8)), &steps), 3);
+        // Another document, or another font applied, or the same mark on cells of another size.
+        assert_eq!(tabs.zoom((other, (8, 8)), &steps), 1);
+        assert_eq!(tabs.zoom((mark, (8, 16)), &zoom_steps((8, 16), 1.0)), 1);
+        // A screen of more pixels per point keeps the zoom when it can.
+        assert_eq!(tabs.zoom((mark, (8, 8)), &zoom_steps((8, 8), 2.0)), 3);
+        assert_eq!(tabs.zoom((mark, (8, 8)), &(4..=16)), 4);
     }
 
     #[test]

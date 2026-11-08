@@ -22,6 +22,7 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
         L::DefaultLayer { n } => return Cow::Owned(format!("Layer {n}")),
         L::DefaultGroup { n } => return Cow::Owned(format!("Group {n}")),
         L::Current { name } => return Cow::Owned(name.clone()),
+        L::CurrentNamed { name } => return Cow::Owned(format!("Settings of {name}")),
         L::Animate(p) => return Cow::Owned(format!("Animate {}", property(*p))),
         L::Freeze(p) => {
             return Cow::Owned(format!("Stop animating {} (animated)", property(*p)));
@@ -37,6 +38,9 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
         }
         L::Property(p) => property(*p),
         L::Section => "Layer",
+        L::WhatSection => "the place, the size, the turn and the opacity of the layer",
+        L::WhatAnimate => "lets the value change from frame to frame",
+        L::WhatFreeze => "keeps one value for every frame",
         L::AxisX => "X",
         L::AxisY => "Y",
         L::PercentSuffix => " %",

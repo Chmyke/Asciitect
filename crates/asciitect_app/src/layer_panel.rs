@@ -20,7 +20,7 @@ use eframe::egui::{
 
 use crate::editor::Editor;
 use crate::effects_panel::EffectsPanel;
-use crate::{theme, widgets};
+use crate::{shortcuts, theme, widgets};
 use asciitect_text::{EffectText, LayerProperty, LayerText, Phrase};
 
 /// How wide the name of a row is, in points.
@@ -58,9 +58,17 @@ pub struct LayerPanel {
     pub open: bool,
     pub tab: SectionTab,
     pub effects: EffectsPanel,
+    /// How tall the open tab was when last shown, in points: nothing while the section is closed.
+    open_height: f32,
 }
 
 impl LayerPanel {
+    /// How tall the open tab was when last shown, above the header: the column lets what is
+    /// over the section keep its size as if the section were closed.
+    pub fn open_height(&self) -> f32 {
+        self.open_height
+    }
+
     /// Shows `tab`, opening the section; the tab already shown closes it.
     fn choose(&mut self, tab: SectionTab) {
         if self.open && self.tab == tab {
@@ -72,16 +80,18 @@ impl LayerPanel {
     }
 
     /// The section, at the foot of the column: the open tab first, then the header that holds
-    /// the tabs. The header is last, so that it keeps its place and the tabs open upward; both
+    /// the tabs, the name of the layer and `trailing` at its end. The header is last, so that it keeps its place and the tabs open upward; both
     /// tabs are as tall as the five rows of Layer, so switching moves nothing.
-    pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
+    pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor, trailing: impl FnOnce(&mut Ui)) {
         // WHY: compact rows, so that the five of them and the header fit in the column of the
         // smallest window, under the preview.
         ui.spacing_mut().interact_size.y = DIAMOND + 1.0;
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().button_padding = vec2(4.0, 2.0);
+        self.open_height = 0.0;
         if self.open {
             let size = vec2(ui.available_width(), section_height(ui));
+            self.open_height = size.y + ui.spacing().item_spacing.y;
             match self.tab {
                 SectionTab::Layer => {
                     widgets::fixed_region(ui, size, |ui| rows(ui, &mut editor.session));
@@ -92,10 +102,16 @@ impl LayerPanel {
         ui.horizontal(|ui| {
             let (chevron, chevron_response) =
                 ui.allocate_exact_size(vec2(DIAMOND * 0.6, DIAMOND), Sense::click());
-            let layer = ui.selectable_label(
-                self.open && self.tab == SectionTab::Layer,
-                LayerText::Section.show(),
-            );
+            let layer = ui
+                .selectable_label(
+                    self.open && self.tab == SectionTab::Layer,
+                    LayerText::Section.show(),
+                )
+                .on_hover_text(shortcuts::tip(
+                    &LayerText::Section.show(),
+                    &LayerText::WhatSection.show(),
+                    None,
+                ));
             let session = &editor.session;
             let count = session
                 .doc()
@@ -106,13 +122,19 @@ impl LayerPanel {
             let counts: Vec<String> = (0..=MAX_EFFECTS)
                 .map(|count| EffectText::EffectsTab { count }.show().to_string())
                 .collect();
-            let effects = ui.add_sized(
-                widgets::button_size(ui, &counts),
-                egui::Button::selectable(
-                    self.open && self.tab == SectionTab::Effects,
-                    EffectText::EffectsTab { count }.show(),
-                ),
-            );
+            let effects = ui
+                .add_sized(
+                    widgets::button_size(ui, &counts),
+                    egui::Button::selectable(
+                        self.open && self.tab == SectionTab::Effects,
+                        EffectText::EffectsTab { count }.show(),
+                    ),
+                )
+                .on_hover_text(shortcuts::tip(
+                    &EffectText::EffectsTab { count }.show(),
+                    &EffectText::WhatEffectsTab.show(),
+                    None,
+                ));
             paint_chevron(
                 ui,
                 chevron,
@@ -132,12 +154,25 @@ impl LayerPanel {
                 // The rows come or go with the next frame.
                 ui.ctx().request_repaint();
             }
-            if let Some(layer) = session.doc().layers().get(session.layer()) {
-                let name = layer.name.clone();
-                ui.add(
-                    Label::new(RichText::new(LayerText::Current { name }.show()).weak()).truncate(),
-                );
-            }
+            // `trailing` at the end of the header, the name of the layer in what is left.
+            let name = session
+                .doc()
+                .layers()
+                .get(session.layer())
+                .map(|layer| layer.name.clone());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                trailing(ui);
+                if let Some(name) = name {
+                    let spoken = LayerText::CurrentNamed { name: name.clone() }.show();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(LayerText::Current { name }.show()).weak())
+                                .truncate(),
+                        )
+                        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &spoken));
+                    });
+                }
+            });
         });
     }
 }
@@ -222,7 +257,12 @@ fn diamond(
     }
     .show()
     .to_string();
-    if diamond_button(ui, animated, keyed, &text).clicked() {
+    let what = if animated {
+        LayerText::WhatFreeze
+    } else {
+        LayerText::WhatAnimate
+    };
+    if diamond_button(ui, animated, keyed, &text, &what.show()).clicked() {
         // A locked layer is greyed, so this is not reached; the session refuses it anyway.
         let _ = session.set_animated(property, !animated);
     }
@@ -231,11 +271,17 @@ fn diamond(
 /// The diamond button of a row, called `text`: hollow when its value is a constant, lit when it
 /// is animated, filled when it has a key at this frame. The Effects tab draws those of the
 /// settings with it.
-pub(crate) fn diamond_button(ui: &mut Ui, animated: bool, keyed: bool, text: &str) -> Response {
+pub(crate) fn diamond_button(
+    ui: &mut Ui,
+    animated: bool,
+    keyed: bool,
+    text: &str,
+    what: &str,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(DIAMOND, DIAMOND), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
-    let response = response.on_hover_text(text);
+    let response = response.on_hover_text(shortcuts::tip(text, what, None));
     let color = if !enabled {
         theme::LINE
     } else if animated || response.hovered() {

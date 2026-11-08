@@ -23,7 +23,7 @@ fn tooltip_of(window: &mut Window, button: &str) -> String {
 }
 
 fn open_help(window: &mut Window) {
-    window.state_mut().perform(Action::Help);
+    window.state_mut().perform(Action::Shortcuts);
     window.run();
 }
 
@@ -31,9 +31,12 @@ fn open_help(window: &mut Window) {
 fn a_page_does_not_announce_ctrl_n_for_new_but_the_desktop_does() {
     let browser = FakeBrowser::new();
     let mut page = window_in_browser(&browser);
-    assert_eq!(tooltip_of(&mut page, "New"), "New");
+    assert_eq!(tooltip_of(&mut page, "New"), "New: starts a new drawing");
     let mut desktop = window();
-    assert_eq!(tooltip_of(&mut desktop, "New"), "New · Ctrl+N");
+    assert_eq!(
+        tooltip_of(&mut desktop, "New"),
+        "New: starts a new drawing (Ctrl+N)"
+    );
 }
 
 #[test]
@@ -85,7 +88,10 @@ fn on_a_mac_tooltips_and_help_say_cmd() {
     let mut window = window_in_browser(&browser);
     window.ctx.set_os(OperatingSystem::Mac);
     window.run();
-    assert_eq!(tooltip_of(&mut window, "Undo"), "Undo · Cmd+Z");
+    assert_eq!(
+        tooltip_of(&mut window, "Undo"),
+        "Undo: takes back the last change (Cmd+Z)"
+    );
     open_help(&mut window);
     window.get_by_label("Cmd+S");
     window.get_by_label("Cmd+E");

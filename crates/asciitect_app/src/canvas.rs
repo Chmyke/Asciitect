@@ -74,9 +74,48 @@ pub struct Surface {
     outline: crate::canvas_overlay::SelectionOutline,
     /// The picture laid under the cells.
     reference: crate::reference::ReferenceTexture,
+    /// Where the drawing stays while the canvas area takes another height.
+    anchor: Option<Anchor>,
 }
 
+/// The drawing held in place on screen: the centre of the canvas area and the pan when it was
+/// asked, and how many more frames it holds.
+#[derive(Clone, Copy)]
+struct Anchor {
+    center: egui::Pos2,
+    pan: Vec2,
+    frames: u8,
+}
+
+/// How many frames an anchor holds: the band takes its new height in the next frame, and egui
+/// may settle it over one more.
+const ANCHOR_FRAMES: u8 = 3;
+
 impl Surface {
+    /// Keeps the drawing where it is on screen while the canvas area takes another height, as
+    /// when the bottom band opens or folds: the canvas only grows or shrinks around it.
+    pub fn keep_drawing_in_place(&mut self, editor: &Editor) {
+        if let Some(area) = editor.canvas_area {
+            self.anchor = Some(Anchor {
+                center: area.center(),
+                pan: editor.view.pan,
+                frames: ANCHOR_FRAMES,
+            });
+        }
+    }
+
+    /// Moves the pan so that the drawing keeps the place the anchor holds in `area`.
+    fn hold_anchor(&mut self, editor: &mut Editor, area: egui::Rect) {
+        let Some(anchor) = &mut self.anchor else {
+            return;
+        };
+        editor.view.pan = anchor.pan - (area.center() - anchor.center);
+        anchor.frames -= 1;
+        if anchor.frames == 0 {
+            self.anchor = None;
+        }
+    }
+
     /// Brings the onion texture of `frame` in step with the document, filled and spanned as
     /// `onion` says: all of it after a change of either, else only the cells that changed.
     fn sync_onion(
@@ -192,20 +231,27 @@ impl Surface {
 
 /// Shows the canvas in the rest of `ui` and forwards gestures to the session, unless
 /// `editable` is false: a click that dismisses a panel must not also draw.
-pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
+/// Returns the canvas area and the rectangle the drawing takes in it, once it could be drawn.
+pub fn show(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    surface: &mut Surface,
+    editable: bool,
+) -> Option<(Rect, Rect)> {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
         crate::reference::let_go(ui, editor);
         // `ToolText::CannotDisplay`: one of its cels does not match the canvas, which no file read
         // gives (a canvas too large for one texture is shown reduced).
         ui.centered_and_justified(|ui| ui.label(ToolText::CannotDisplay.show()));
-        return;
+        return None;
     };
     // Not focusable (`Sense::drag()` would be): a canvas that Tab stopped on would hold the
     // focus, and with it Enter and the arrows, until something else took it.
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, ToolText::Canvas.show()));
     editor.canvas_area = Some(area);
+    surface.hold_anchor(editor, area);
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.
@@ -232,7 +278,17 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
     let mut hovered_axis = None;
-    if editable && !panning {
+    // A press on the bar by the selection is the bar's: no gesture starts under it, and one
+    // already going on goes on.
+    let under_bar = editor.session.gesture_button().is_none()
+        && editor.selection_bar.is_some_and(|bar| {
+            ui.input(|i| i.pointer.latest_pos())
+                .is_some_and(|pos| bar.contains(pos))
+        });
+    if under_bar {
+        editor.hover = None;
+    }
+    if editable && !panning && !under_bar {
         // The Reference tool takes the left button over the reference; the cells get the rest.
         if !crate::reference::gestures(ui, &response, editor, image) {
             gestures(ui, &response, editor, image);
@@ -271,6 +327,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
         mirror_axis::paint(&painter, editor, area, image, hovered_axis);
     }
+    Some((area, image))
 }
 
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
@@ -314,7 +371,7 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 
 /// What the help window tells of the canvas: what happens, then how. Keep it in step with
 /// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
-pub const GESTURES: [(ToolText, ToolText); 8] = [
+pub const GESTURES: [(ToolText, ToolText); 11] = [
     (ToolText::GestureZoom, ToolText::GestureZoomHow),
     (ToolText::GesturePan, ToolText::GesturePanHow),
     (
@@ -328,6 +385,18 @@ pub const GESTURES: [(ToolText, ToolText); 8] = [
     (
         ToolText::GestureRemoveFromSelection,
         ToolText::GestureRemoveFromSelectionHow,
+    ),
+    (
+        ToolText::GestureStraightLine,
+        ToolText::GestureStraightLineHow,
+    ),
+    (
+        ToolText::GestureStraightStroke,
+        ToolText::GestureStraightStrokeHow,
+    ),
+    (
+        ToolText::GestureSquareShape,
+        ToolText::GestureSquareShapeHow,
     ),
     (ToolText::GestureCancel, ToolText::GestureCancelHow),
     (ToolText::GestureNewLine, ToolText::GestureNewLineHow),
@@ -420,10 +489,12 @@ fn layer_handle(modifiers: Modifiers) -> LayerHandle {
 /// was not editable) ends the gesture where the pointer is; when the button is pressed again in
 /// the frame that finds it, the old gesture is cancelled instead, never stretched to the press.
 fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
-    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read; with Alt,
+    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read, and draws
+    // the pencil and the eraser straight, read at the press; with Alt,
     // it says how a Select gesture meets the selection, which the session reads at the press.
     let modifiers = ui.input(|i| i.modifiers);
     editor.session.set_square_shapes(modifiers.shift);
+    editor.session.set_straight_strokes(modifiers.shift);
     editor.session.set_combine(combine(modifiers));
     editor.session.set_layer_handle(layer_handle(modifiers));
     let pos: Option<Pos2> = response
@@ -959,7 +1030,9 @@ mod tests {
             ..egui::RawInput::default()
         };
         let frame = |editor: &mut Editor, surface: &mut Surface| {
-            let output = ctx.run_ui(input(), |ui| show(ui, editor, surface, true));
+            let output = ctx.run_ui(input(), |ui| {
+                show(ui, editor, surface, true);
+            });
             let wait = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             output.drop_without_applying_deltas();
             wait
@@ -1080,7 +1153,9 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
             ..egui::RawInput::default()
         };
-        let mut output = ctx.run_ui(input, |ui| show(ui, &mut editor, &mut surface, true));
+        let mut output = ctx.run_ui(input, |ui| {
+            show(ui, &mut editor, &mut surface, true);
+        });
         let meshes: Vec<_> = output
             .shapes
             .iter()

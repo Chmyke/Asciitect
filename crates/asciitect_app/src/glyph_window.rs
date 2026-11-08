@@ -89,22 +89,27 @@ impl GlyphWindow {
                     ui.horizontal(|ui| {
                         ui.strong(FontsText::GlyphWindowTitle.show());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let close = ui.small_button(CommonText::CloseMark.show());
-                            close.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::WidgetType::Button,
-                                    true,
-                                    CommonText::Close.show(),
-                                )
-                            });
-                            if close.on_hover_text(CommonText::Close.show()).clicked() {
+                            let name = CommonText::Close.show();
+                            let esc = crate::shortcuts::key_name(Key::Escape);
+                            let what = FontsText::WhatCloseGlyphWindow.show();
+                            let tip = crate::shortcuts::tip(&name, &what, Some(&esc));
+                            let close = crate::icons::button_sized(
+                                ui,
+                                crate::icons::Icon::Cancel,
+                                24.0,
+                                &name,
+                                &tip,
+                                false,
+                                true,
+                            );
+                            if close.clicked() {
                                 self.open = false;
                             }
                         });
                     });
                     ui.allocate_ui(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT), |ui| {
                         ui.set_min_size(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT));
-                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs);
+                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs, |_| {});
                     });
                 });
             });

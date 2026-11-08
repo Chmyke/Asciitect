@@ -7,7 +7,6 @@
 //! the cels scroll under them.
 use eframe::egui::text::TextWrapping;
 use std::collections::BTreeSet;
-use std::ops::RangeInclusive;
 
 use eframe::egui::{
     self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, PointerButton,
@@ -16,9 +15,10 @@ use eframe::egui::{
 };
 
 use super::selection::FrameSelection;
-use super::{AnimationPanel, transport};
+use super::{AnimationPanel, commands, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::shortcuts::{Action, Keyboard};
 use crate::theme;
 use asciitect_core::{Document, Property, Span, TimelineEdit, TrackId};
 use asciitect_text::{Phrase, TimelineText};
@@ -30,7 +30,8 @@ mod keys;
 /// switches, the eye, the padlock and the solo, each `TOGGLE_SIZE` wide with 2 between.
 const NAMES_WIDTH: f32 = 240.0 + TOGGLE_SIZE + 2.0;
 
-/// Height of the row of frame numbers, each over its duration.
+/// Height of the row of frame numbers, each over its duration when it starts a run of frames
+/// of one duration. The row keeps its height either way: a new duration moves nothing.
 const HEADER_HEIGHT: f32 = 40.0;
 
 /// Height of the row of a layer.
@@ -81,11 +82,11 @@ const EDGE: f32 = 24.0;
 /// How far the grid scrolls at each frame of the screen while a drag is at its edge.
 const EDGE_STEP: f32 = 8.0;
 
-/// Frames being dragged by their numbers: one, or the run they belong to, and the drawing's
-/// revision when the drag started: a drag outlived by a change to the drawing (an undo) lands
-/// nowhere.
+/// Frames being dragged by their numbers: one, or the frames picked it belongs to (sorted), and
+/// the drawing's revision when the drag started: a drag outlived by a change to the drawing (an
+/// undo) lands nowhere.
 struct FrameDrag {
-    frames: RangeInclusive<usize>,
+    frames: Vec<usize>,
     revision: u64,
 }
 
@@ -302,7 +303,12 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
         panel.grid.unfold(layer);
     }
     let session = &editor.session;
-    let frames = session.doc().frames().len();
+    // Folded, the grid is its column of layers: no frame has a column.
+    let frames = if panel.timeline_open() {
+        session.doc().frames().len()
+    } else {
+        0
+    };
     let layers = session.doc().layers().len();
     panel.grid.unfolded.retain(|&layer| layer < layers);
     let lines = lines(session.doc(), &panel.grid.unfolded);
@@ -407,8 +413,8 @@ fn column_width(ui: &Ui) -> f32 {
         .ceil()
 }
 
-/// The frames the timeline acts on now.
-fn picked(editor: &Editor, selection: &FrameSelection) -> std::ops::RangeInclusive<usize> {
+/// The frames the timeline acts on now, sorted.
+fn picked(editor: &Editor, selection: &FrameSelection) -> Vec<usize> {
     let session = &editor.session;
     selection.frames(
         session.frame(),
@@ -460,14 +466,7 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
 
 /// The ground of the cel of `layer` and `frame`: the tint of the current and picked ones, the
 /// lines between the cels.
-fn cel_ground(
-    ui: &Ui,
-    editor: &Editor,
-    picked: &RangeInclusive<usize>,
-    rect: Rect,
-    layer: usize,
-    frame: usize,
-) {
+fn cel_ground(ui: &Ui, editor: &Editor, picked: &[usize], rect: Rect, layer: usize, frame: usize) {
     let session = &editor.session;
     let current_layer = session.layer() == layer;
     let current_frame = session.frame() == frame;
@@ -992,6 +991,14 @@ fn name_field(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, rect
     commit_rename(editor, panel);
 }
 
+/// Whether frame `f` shows its duration under its number: the first frame does, then each one
+/// whose duration differs from the frame before it. A steady animation shows one number.
+fn starts_run(frames: &[asciitect_core::Frame], f: usize) -> bool {
+    f == 0
+        || frames.get(f - 1).map(|before| before.duration_ms)
+            != frames.get(f).map(|frame| frame.duration_ms)
+}
+
 fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Placement) {
     let picked = picked(editor, &panel.selection);
     let strip = Rect::from_min_size(place.view().min, vec2(place.view().width(), HEADER_HEIGHT));
@@ -1000,7 +1007,9 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         let rect = place.header(f);
         let session = &editor.session;
         let current = session.frame() == f;
-        let ms = session.doc().frames()[f].duration_ms;
+        let frames = session.doc().frames();
+        let ms = frames[f].duration_ms;
+        let unit = panel.duration_unit;
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         if current {
             painter.rect_filled(rect, 0.0, CURRENT_HEADER);
@@ -1021,13 +1030,15 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             TextStyle::Body.resolve(ui.style()),
             if current { theme::BLUE } else { theme::TEXT },
         );
-        painter.text(
-            egui::pos2(rect.center().x, rect.top() + 30.0),
-            Align2::CENTER_CENTER,
-            ms.to_string(),
-            TextStyle::Small.resolve(ui.style()),
-            theme::DIM,
-        );
+        if starts_run(frames, f) {
+            painter.text(
+                egui::pos2(rect.center().x, rect.top() + 30.0),
+                Align2::CENTER_CENTER,
+                super::transport::duration_number(ms, unit),
+                TextStyle::Small.resolve(ui.style()),
+                theme::DIM,
+            );
+        }
         let number = f + 1;
         let name = TimelineText::Frame { number }.to_string();
         let response = ui.interact(
@@ -1046,19 +1057,27 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
         if response.hovered() {
             hover_outline(ui, rect);
         }
-        let response = response.on_hover_text(TimelineText::FrameTip { number, ms }.show());
+        let duration = super::transport::duration_text(ms, unit);
+        let response = response.on_hover_text(TimelineText::FrameTip { number, duration }.show());
         if response.clicked() {
             panel.playback.stop();
             commit_rename(editor, panel);
             let session = &mut editor.session;
-            if ui.input(|i| i.modifiers.shift) {
+            let modifiers = ui.input(|i| i.modifiers);
+            let to = if modifiers.shift {
                 panel
                     .selection
                     .extend(session.frame(), f, session.frames_revision());
+                f
+            } else if modifiers.command {
+                panel
+                    .selection
+                    .toggle(session.frame(), f, session.frames_revision())
             } else {
                 panel.selection = FrameSelection::single();
-            }
-            session.set_frame(f);
+                f
+            };
+            session.set_frame(to);
         }
         let dragged = response.drag_started_by(PointerButton::Primary);
         if (dragged || response.secondary_clicked()) && !picked.contains(&f) {
@@ -1071,7 +1090,7 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             let frames = if picked.contains(&f) {
                 picked.clone()
             } else {
-                f..=f
+                vec![f]
             };
             let revision = editor.session.revision();
             DragAndDrop::set_payload(ui.ctx(), FrameDrag { frames, revision });
@@ -1119,54 +1138,38 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             let count = session.doc().layers().len();
             let locked = session.doc().locked_in(layer);
             let subtree = session.doc().subtree(layer);
-            let add = icons::button(
-                ui,
-                Icon::AddLayer,
-                &TimelineText::AddLayer.show(),
-                &TimelineText::AddLayerTip.show(),
-                false,
-                true,
-            );
-            let delete_tip = if subtree.len() == count {
-                TimelineText::KeepsOneLayer
-            } else if locked {
-                TimelineText::LayerIsLocked
+            let delete_reason = if subtree.len() == count {
+                Some(TimelineText::KeepsOneLayer)
             } else {
-                TimelineText::DeleteLayerTip
+                locked.then_some(TimelineText::LayerIsLocked)
             };
-            let delete = icons::button(
-                ui,
-                Icon::Trash,
-                &TimelineText::DeleteLayer.show(),
-                &delete_tip.show(),
-                false,
-                subtree.len() < count && !locked,
-            );
-            let up = icons::button(
-                ui,
-                Icon::MoveLayerUp,
-                &TimelineText::MoveLayerUp.show(),
-                &TimelineText::MoveLayerUpTip.show(),
-                false,
-                !locked && subtree.end < count,
-            );
-            let down = icons::button(
-                ui,
-                Icon::MoveLayerDown,
-                &TimelineText::MoveLayerDown.show(),
-                &TimelineText::MoveLayerDownTip.show(),
-                false,
-                !locked && subtree.start > 0,
-            );
-            if add.clicked() {
-                layer_action(editor, panel, LayerAction::Add);
-            } else if delete.clicked() {
-                layer_action(editor, panel, LayerAction::Delete);
-            } else if up.clicked() {
-                layer_action(editor, panel, LayerAction::Up);
-            } else if down.clicked() {
-                layer_action(editor, panel, LayerAction::Down);
+            let keyboard = Keyboard::of(ui.ctx());
+            for (icon, action, reason) in [
+                (Icon::AddLayer, Action::AddLayer, None),
+                (Icon::Trash, Action::DeleteLayer, delete_reason),
+                (Icon::MoveLayerUp, Action::MoveLayerUp, None),
+                (Icon::MoveLayerDown, Action::MoveLayerDown, None),
+            ] {
+                let enabled = commands::can(editor, panel, action) == Some(true);
+                let what = reason.map_or_else(|| action.what(), |r| r.show().into_owned());
+                let name = action.label();
+                let tip = keyboard.tip_as(action, &name, &what);
+                if icons::button(ui, icon, &name, &tip, false, enabled).clicked() {
+                    commands::act(editor, panel, action, ui.input(|i| i.time));
+                }
             }
+            // At the end of the corner, in the same place whether the timeline is open or not.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = panel.timeline_open();
+                let action = Action::ToggleTimeline;
+                let tip = keyboard.tip_as(action, &action.label(), &action.what());
+                let animate = ui
+                    .add(egui::Button::selectable(open, TimelineText::Animate.show()))
+                    .on_hover_text(tip);
+                if animate.clicked() {
+                    panel.set_timeline_open(!open);
+                }
+            });
         },
     );
 }
@@ -1191,7 +1194,7 @@ fn hover_outline(ui: &Ui, rect: Rect) {
 
 /// What the layer icons and the layer menu do to the current layer.
 #[derive(Clone, Copy)]
-enum LayerAction {
+pub(super) enum LayerAction {
     Add,
     Delete,
     Up,
@@ -1203,7 +1206,7 @@ enum LayerAction {
     Ungroup,
 }
 
-fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
+pub(super) fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
     panel.playback.stop();
     commit_rename(editor, panel);
     let session = &mut editor.session;
@@ -1260,7 +1263,7 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
 fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = transport::picked(editor, panel);
     let count = editor.session.doc().frames().len();
-    let all = picked.end() - picked.start() + 1 == count;
+    let all = picked.len() == count;
     if ui.button(TimelineText::AddFrame.show()).clicked() {
         transport::add_frame(editor, panel);
         ui.close();
@@ -1278,7 +1281,7 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     }
     if ui
         .add_enabled(
-            *picked.start() > 0,
+            picked[0] > 0,
             egui::Button::new(TimelineText::MoveFrameLeft.show()),
         )
         .clicked()
@@ -1288,7 +1291,7 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     }
     if ui
         .add_enabled(
-            picked.end() + 1 < count,
+            picked[picked.len() - 1] + 1 < count,
             egui::Button::new(TimelineText::MoveFrameRight.show()),
         )
         .clicked()
@@ -1435,27 +1438,30 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
 }
 
 /// What shows that `frames` are being dragged: their columns veiled and outlined where they
-/// still are, a grabbing hand, and a label by the pointer telling how many move.
+/// still are, each run in a row as one, a grabbing hand, and a label by the pointer telling how
+/// many move.
 fn lifted(
     ctx: &egui::Context,
     painter: &egui::Painter,
     place: &Placement,
-    frames: &RangeInclusive<usize>,
+    frames: &[usize],
     pointer: egui::Pos2,
 ) {
     ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
     let view = place.view();
-    let left = place.header(*frames.start()).left();
-    let right = place.header(*frames.end()).right();
-    let columns = Rect::from_x_y_ranges(left..=right, view.y_range());
-    painter.rect_filled(columns, 0.0, LIFTED);
-    painter.rect_stroke(
-        columns.shrink(1.0),
-        0.0,
-        Stroke::new(1.0, theme::BLUE),
-        egui::StrokeKind::Inside,
-    );
-    let count = frames.end() - frames.start() + 1;
+    for run in frames.chunk_by(|a, b| a + 1 == *b) {
+        let left = place.header(run[0]).left();
+        let right = place.header(run[run.len() - 1]).right();
+        let columns = Rect::from_x_y_ranges(left..=right, view.y_range());
+        painter.rect_filled(columns, 0.0, LIFTED);
+        painter.rect_stroke(
+            columns.shrink(1.0),
+            0.0,
+            Stroke::new(1.0, theme::BLUE),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let count = frames.len();
     egui::Area::new(Id::new("timeline-frame-drag"))
         .order(Order::Tooltip)
         .fixed_pos(pointer + DRAG_LABEL_OFFSET)
@@ -1480,37 +1486,29 @@ fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
     ui.ctx().request_repaint();
 }
 
-/// Where the first of `frames` lands when they are dropped in the gap before frame `gap`, or
-/// none for a gap inside them or at their ends, where nothing would move.
-fn frame_landing(frames: &RangeInclusive<usize>, gap: usize) -> Option<usize> {
-    let (start, end) = (*frames.start(), *frames.end());
-    if gap < start {
-        Some(gap)
-    } else if gap > end + 1 {
-        Some(gap - (end - start + 1))
-    } else {
-        None
-    }
+/// Where the first of `frames` (sorted, each once) lands when they are dropped in the gap
+/// before frame `gap`, the others following it; none where nothing would move: a gap inside or
+/// at the ends of frames in a row. Frames apart always move, brought side by side.
+fn frame_landing(frames: &[usize], gap: usize) -> Option<usize> {
+    let to = gap - frames.partition_point(|&frame| frame < gap);
+    let (first, last) = (frames[0], frames[frames.len() - 1]);
+    let in_a_row = last - first + 1 == frames.len();
+    (!(in_a_row && to == first)).then_some(to)
 }
 
-/// Moves `frames` to the gap before frame `gap`; a gap inside them or at their ends changes
-/// nothing. The frames stay picked and the current one stays current.
-fn drop_frames(
-    editor: &mut Editor,
-    panel: &mut AnimationPanel,
-    frames: RangeInclusive<usize>,
-    gap: usize,
-) {
+/// Moves `frames` to the gap before frame `gap`, side by side; a gap where nothing would move
+/// changes nothing. The frames stay picked and the current one stays current.
+fn drop_frames(editor: &mut Editor, panel: &mut AnimationPanel, frames: Vec<usize>, gap: usize) {
     let Some(to) = frame_landing(&frames, gap) else {
         return;
     };
-    let length = frames.end() - frames.start() + 1;
+    let length = frames.len();
     panel.playback.stop();
     editor.session.move_frames(frames, to);
     let session = &editor.session;
     if length > 1 {
         panel.selection.set(
-            to..=to + length - 1,
+            (to..to + length).collect(),
             session.frame(),
             session.frames_revision(),
         );
@@ -1553,9 +1551,19 @@ fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to:
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, dimmed, frame_landing, lines};
-    use asciitect_core::{Document, Font, Group, Property, TrackId};
+    use super::{Line, dimmed, frame_landing, lines, starts_run};
+    use asciitect_core::{Document, Font, Frame, Group, Property, TrackId};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn a_duration_shows_where_a_run_of_one_duration_starts() {
+        let frames: Vec<Frame> = [120, 120, 400, 400, 120]
+            .into_iter()
+            .map(|duration_ms| Frame { duration_ms })
+            .collect();
+        let shown: Vec<bool> = (0..frames.len()).map(|f| starts_run(&frames, f)).collect();
+        assert_eq!(shown, [true, false, true, false, true]);
+    }
 
     fn two() -> Document {
         let mut doc = Document::new(2, 2, Font::new(1, 1).unwrap()).unwrap();
@@ -1566,7 +1574,7 @@ mod tests {
     #[test]
     fn frames_land_only_where_they_would_move() {
         // Frames 3 to 5 (indices 2..=4) of a drawing.
-        let frames = 2..=4;
+        let frames = [2, 3, 4];
         assert_eq!(frame_landing(&frames, 0), Some(0));
         assert_eq!(frame_landing(&frames, 1), Some(1));
         for gap in 2..=5 {
@@ -1574,6 +1582,17 @@ mod tests {
         }
         assert_eq!(frame_landing(&frames, 6), Some(3));
         assert_eq!(frame_landing(&frames, 8), Some(5));
+    }
+
+    #[test]
+    fn frames_apart_land_side_by_side_at_any_gap() {
+        // Frames 2 and 5 (indices 1 and 4) of a drawing of 6.
+        let frames = [1, 4];
+        assert_eq!(frame_landing(&frames, 0), Some(0));
+        assert_eq!(frame_landing(&frames, 1), Some(1), "just before the first");
+        assert_eq!(frame_landing(&frames, 3), Some(2));
+        assert_eq!(frame_landing(&frames, 5), Some(3), "just after the last");
+        assert_eq!(frame_landing(&frames, 6), Some(4));
     }
 
     #[test]

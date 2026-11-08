@@ -15,7 +15,6 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("common.rs", "CommonText::CloseMark"), // the × of a close button
     ("common.rs", "CommonText::Ok"),        // « OK » is French too
     // Words spelled the same in French.
-    ("bars.rs", "B::Animation"),
     ("dialogs.rs", "D::Pause"),
     ("dialogs.rs", "D::Timeline"),
     ("effects.rs", "E::Saturation"),
@@ -35,6 +34,7 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("workshop.rs", "T::SectionImage"),
     // Names, units, formats and keys known to all.
     ("dialogs.rs", "D::AppVersion"),
+    ("dialogs.rs", "D::ReleaseTitle"),
     ("dialogs.rs", "D::ExportPixels"),
     ("dialogs.rs", "D::FormatGif"),
     ("dialogs.rs", "D::FormatPng"),
@@ -51,7 +51,15 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("layer.rs", "L::AxisY"),
     ("shortcuts.rs", "S::ModCmd"),
     ("shortcuts.rs", "S::ModCtrl"),
+    ("shortcuts.rs", "S::KeyPair"), // two keys and a slash
+    ("shortcuts.rs", "S::NameKey"), // a name and its key
+    ("shortcuts.rs", "S::KeyLeft"),
+    ("shortcuts.rs", "S::KeyRight"),
+    ("shortcuts.rs", "S::KeyUp"),
+    ("shortcuts.rs", "S::KeyDown"),
     ("timeline.rs", "T::DurationSuffix"),
+    ("timeline.rs", "T::Milliseconds"), // a number and its unit
+    ("timeline.rs", "T::Rate"),         // a number alone
     ("timeline.rs", "T::LongestDuration"),
     ("timeline.rs", "T::SoloMark"),
     ("tools.rs", "T::BoxAscii"),
@@ -355,7 +363,7 @@ fn the_reader_sees_the_arms_it_should() {
     let cut = &bars["B::CutTo"];
     assert_eq!(cut.fields, BTreeSet::from(["size".to_owned()]));
     assert_eq!(cut.placeholders, BTreeSet::from(["size".to_owned()]));
-    assert!(bars.contains_key("B::Grid"));
+    assert!(bars.contains_key("B::Fonts"));
     let count = &bars["B::CharactersNotInFont"];
     assert_eq!(count.placeholders, BTreeSet::from(["count".to_owned()]));
 }

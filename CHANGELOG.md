@@ -1,9 +1,47 @@
 # Changelog
 
-## 0.1.13 · 2026-11-08
+## 0.1.21 · 2026-11-08
+
+- **New** · Hide or lock a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.
+
+## 0.1.20 · 2026-11-08
+
+- **New** · The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.
+- **New** · The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.
+
+## 0.1.19 · 2026-11-08
+
+- **New** · When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.
+- **New** · The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.
+
+## 0.1.18 · 2026-11-08
+
+- **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
+
+## 0.1.17 · 2026-11-08
+
+- **New** · Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.
+- **New** · A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.
+- **New** · The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.
+- **New** · Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.
+
+## 0.1.16 · 2026-11-08
+
+- **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.
+- **New** · Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.
+
+## 0.1.15 · 2026-11-08
+
+- **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
+- **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
+
+## 0.1.14 · 2026-11-08
+
+- **New** · The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.
+
+## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.
-- **New** · Hide, lock or solo a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.
 
 ## 0.1.12 · 2026-10-30
 

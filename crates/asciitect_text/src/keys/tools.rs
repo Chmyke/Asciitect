@@ -22,6 +22,12 @@ pub enum ToolText {
     GestureAddToSelectionHow,
     GestureRemoveFromSelection,
     GestureRemoveFromSelectionHow,
+    GestureStraightLine,
+    GestureStraightLineHow,
+    GestureStraightStroke,
+    GestureStraightStrokeHow,
+    GestureSquareShape,
+    GestureSquareShapeHow,
     GestureCancel,
     GestureCancelHow,
     GestureNewLine,
@@ -29,7 +35,6 @@ pub enum ToolText {
     GestureStopTyping,
     GestureStopTypingHow,
     // The color column.
-    Colors,
     Glyph,
     WellGlyph,
     WellBackground,
@@ -37,19 +42,11 @@ pub enum ToolText {
         name: String,
     },
     NoBackground,
-    TransparentBackground,
     BrushGlyph,
-    BrushGlyphTip,
     ResetColors,
-    ResetColorsTip,
-    ColorsReadout {
-        glyph: String,
-        background: Option<String>,
-    },
     HexField,
     AddColor,
     EditSwatch,
-    EditSwatchTip,
     EditDone,
     EditBanner,
     EditBannerUsage {
@@ -60,6 +57,15 @@ pub enum ToolText {
     },
     SwatchTip {
         hex: String,
+    },
+    // The loupe of the screen eyedropper: how to pick, and the key that sends the color to a
+    // well, one line each.
+    ScreenPickHint {
+        esc: String,
+    },
+    ScreenPickToWell {
+        key: String,
+        well: String,
     },
     // The color picker.
     SaturationAndValue,
@@ -79,7 +85,7 @@ pub enum ToolText {
     BrushSmallest,
     BrushLargest,
     TipBrushGreyed,
-    // The same group for Line, Rectangle and Ellipse: their thickness.
+    // The same group for Rectangle and Ellipse: their thickness.
     Thickness {
         size: u8,
     },
@@ -154,6 +160,8 @@ pub enum ToolText {
     // The tool buttons and the right-click tool.
     RightBadge,
     RightTipSet,
+    /// The lines of the tooltips of the pencil and the eraser that tell how Shift draws straight.
+    StraightTip,
     RightTipIs,
     RightTipNever,
     /// The line of the tooltip of a button with variants that names all the others, each with
@@ -162,6 +170,8 @@ pub enum ToolText {
         others: Vec<String>,
     },
     RightBadgeLetter,
+    /// The accessible name of the bar that floats by the selection.
+    SelectionBar,
     // The panel of big letters and big pixels, variants of the Text button.
     BigTextField,
     BigTextHint,
@@ -181,6 +191,24 @@ pub enum ToolText {
     AddRow,
     RemoveRow,
     HoldToRepeat,
+    WhatBigCancel,
+    WhatImportImage,
+    WhatPasteImage,
+    WhatRemoveReference,
+    WhatConvertReference,
+    WhatConvertImage,
+    WhatConvertPasted,
+    WhatBrushMenu,
+    WhatThicknessMenu,
+    WhatGradientMenu,
+    WhatMirrorLeftRight,
+    WhatMirrorTopBottom,
+    WhatAddColor,
+    WhatNoBackground,
+    WhatBrushGlyph,
+    WhatEditSwatch,
+    WhatEditDone,
+    WhatEditCancel,
     ColumnsField,
     RowsField,
     SizeCells,
@@ -226,7 +254,6 @@ pub enum ToolText {
     MirrorAxisTopBottom,
     // The reference image and the conversions.
     ReferenceImage,
-    ReferenceTip,
     Convert,
     ConvertReference,
     ConvertImage,

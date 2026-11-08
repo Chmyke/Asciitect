@@ -2,7 +2,7 @@ use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::colors::swatch_name;
 use asciitect_app::editor::Editor;
-use asciitect_app::layout::MIN_WINDOW;
+use asciitect_app::layout::{MIN_WINDOW, TOOLS_WIDTH};
 use asciitect_app::picker::{Hsv, SQUARE_HEIGHT, STRIP_HEIGHT};
 use asciitect_app::shortcuts::Action;
 use asciitect_app::theme;
@@ -278,7 +278,7 @@ fn the_hex_field_takes_pasted_codes_and_flags_the_rest() {
 #[test]
 fn typing_in_the_hex_field_does_not_fire_shortcuts() {
     let mut window = window();
-    press(&mut window, &Action::Line.label());
+    press(&mut window, &Action::Picker.label());
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
@@ -288,7 +288,7 @@ fn typing_in_the_hex_field_does_not_fire_shortcuts() {
         window.run();
     }
     send(&mut window, [Event::Text("fedcba".into())]);
-    assert_eq!(window.state().editor.session.tool, Tool::Line);
+    assert_eq!(window.state().editor.session.tool, Tool::Picker);
     assert_eq!(
         shown(&window, Well::Glyph),
         Some(Rgb::new(0xfe, 0xdc, 0xba))
@@ -589,9 +589,9 @@ fn the_glyph_sheet_puts_a_glyph_on_the_brush() {
     );
 }
 
-/// Whether `rect` lies within the color column: from its heading to the canvas.
+/// Whether `rect` lies within the color column: from the tool column to the canvas.
 fn in_color_column(window: &Window, rect: Rect) -> bool {
-    let left = window.get_by_label("Colors").rect().left();
+    let left = TOOLS_WIDTH;
     let right = window.get_by_label("Canvas").rect().left();
     (left..right).contains(&rect.center().x)
 }
@@ -673,8 +673,8 @@ fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
     let text = ak.label().or_else(|| ak.value()).unwrap_or_default();
     assert!(text.contains("1 cell uses this swatch"), "{text}");
     assert!(
-        told.rect().top() > window.get_by_label("Add frame").rect().bottom(),
-        "in the status bar, under the timeline: {:?}",
+        told.rect().top() > window.get_by_label("Add layer").rect().bottom(),
+        "in the status bar, under the band of the layers: {:?}",
         told.rect()
     );
     press(&mut window, &ToolText::EditDone.show());
@@ -805,27 +805,15 @@ fn the_squares_show_their_colors_and_the_active_one_is_outlined() {
 }
 
 #[test]
-fn the_reading_line_names_both_colors() {
+fn a_click_on_a_swatch_sets_the_glyph_and_a_right_click_the_background() {
     let mut window = window();
+    let brush = |window: &Window, well| window.state().editor.session.brush_rgb(well);
     press(&mut window, &swatch_name(ColorId(4)));
-    let hex = color(&window, 4).to_hex().to_uppercase();
-    let read = |window: &Window| -> String {
-        window
-            .get_by_label_contains("\u{b7} Background")
-            .accesskit_node()
-            .value()
-            .unwrap_or_default()
-    };
-    assert_eq!(
-        read(&window),
-        format!("Glyph #{hex} \u{b7} Background transparent")
-    );
+    assert_eq!(brush(&window, Well::Glyph), Some(color(&window, 4)));
+    assert_eq!(brush(&window, Well::Background), None, "transparent");
     right_click(&mut window, &swatch_name(ColorId(12)));
-    let back = color(&window, 12).to_hex().to_uppercase();
-    assert_eq!(
-        read(&window),
-        format!("Glyph #{hex} \u{b7} Background #{back}")
-    );
+    assert_eq!(brush(&window, Well::Glyph), Some(color(&window, 4)));
+    assert_eq!(brush(&window, Well::Background), Some(color(&window, 12)));
 }
 
 #[test]

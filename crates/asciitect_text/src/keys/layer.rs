@@ -29,7 +29,12 @@ pub enum LayerText {
     GestureScaleHow,
     // The Layer panel: its section, the layer it shows, then a row and its diamond.
     Section,
+    WhatSection,
+    WhatAnimate,
+    WhatFreeze,
     Current { name: String },
+    // What a screen reader says of that name: the timeline names the layer too.
+    CurrentNamed { name: String },
     // The names a new layer and a new group get, numbered, in the language of their creation.
     DefaultLayer { n: usize },
     DefaultGroup { n: usize },

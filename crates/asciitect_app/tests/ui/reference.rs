@@ -134,7 +134,7 @@ fn h_hides_and_shows_the_reference_as_one_undo_step() {
     );
     assert_eq!(
         Action::ToggleReference.tip(),
-        "Show or hide the reference · H"
+        "Show or hide the reference: the image traced over (H)"
     );
 }
 
@@ -149,7 +149,10 @@ fn p_and_the_ninth_tool_button_choose_the_reference_tool() {
         .click();
     window.run();
     assert_eq!(window.state().editor.session.tool, Tool::Reference);
-    assert_eq!(Action::ReferenceTool.tip(), "Reference tool · P");
+    assert_eq!(
+        Action::ReferenceTool.tip(),
+        "Reference tool: moves and scales the reference image (P)"
+    );
 }
 
 #[test]
@@ -1045,7 +1048,7 @@ fn the_importing_dialog_is_painted_before_the_image_is_read() {
             .ctx
             .all_styles_mut(|style| style.animation_time = fade);
         if after_another {
-            window.state_mut().perform(Action::Help);
+            window.state_mut().perform(Action::Shortcuts);
             window.run();
             press(&mut window, "Close");
             assert!(window.state().dialog.is_none());
@@ -1255,7 +1258,7 @@ fn the_popup_moves_nothing_when_a_reference_arrives() {
             Action::Export,
             Action::Undo,
             Action::Redo,
-            Action::ZoomFit,
+            Action::ZoomIn,
         ]
         .iter()
         .map(|action| {
@@ -1478,7 +1481,7 @@ fn the_visible_box_says_it_does_what_h_does() {
     import(&mut window);
     open_panel(&mut window);
     let tip = Action::ToggleReference.tip();
-    assert_eq!(tip, "Show or hide the reference · H");
+    assert_eq!(tip, "Show or hide the reference: the image traced over (H)");
     assert!(window.query_by_label(&tip).is_none(), "no tooltip yet");
     visible_box(&window).hover();
     window.run_steps(60);

@@ -130,7 +130,10 @@ fn the_gradient_button_stands_after_fill_and_d_chooses_it() {
     let gradient = tool_button(&window, Action::Gradient).rect();
     let picker = tool_button(&window, Action::Picker).rect();
     assert!(fill.bottom() <= gradient.top() && gradient.bottom() <= picker.top());
-    assert_eq!(Action::Gradient.tip(), "Gradient · D");
+    assert_eq!(
+        Action::Gradient.tip(),
+        "Gradient: paints a ramp of glyphs (D)"
+    );
     press(&mut window, Key::D);
     assert_eq!(session(&window).tool, Tool::Gradient);
     press(&mut window, Key::B);

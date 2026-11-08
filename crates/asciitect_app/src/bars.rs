@@ -2,8 +2,9 @@
 
 use asciitect_core::{Channel, FillMode, MAX_CANVAS, Mask, PasteNotice, Tool};
 use asciitect_text::{BarText, Phrase};
-use eframe::egui::{self, TextStyle, Ui, vec2};
+use eframe::egui::{self, TextStyle, Ui};
 
+use crate::canvas::Surface;
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
 use crate::reference_panel::ReferencePanel;
@@ -15,9 +16,9 @@ use crate::{theme, view, widgets};
 /// Side of the buttons of the top bar, in points.
 const BUTTON_SIDE: f32 = 32.0;
 
-/// The room the top bar keeps for the document name, in points: a longer name is cut to fit, a
-/// shorter one leaves the rest empty, so the widgets after the name never move with it.
-pub const NAME_WIDTH: f32 = 220.0;
+/// Side of the buttons of the status bar, in points: smaller than the top bar's, so that the bar
+/// stays a thin line under the drawing.
+const STATUS_BUTTON: f32 = 20.0;
 
 /// What the status bar says about a pasted text: the characters the font lacks, which became
 /// empty cells, and the cut at the largest canvas, joined by ` · `; or that there was nothing to
@@ -108,8 +109,9 @@ const FILES: [(Icon, Action); 4] = [
     (Icon::Export, Action::Export),
 ];
 
-/// Files, undo and redo, the reference image, the document name and size, then the zoom on the
-/// right. Returns the clicked action.
+/// Files, undo and redo, the reference image and the size, then the settings and the help on the right. The
+/// document name is the window's title (the tab's in a page), with its unsaved mark. Returns the
+/// clicked action.
 pub fn top(
     ui: &mut Ui,
     editor: &mut Editor,
@@ -138,136 +140,164 @@ pub fn top(
         reference.button(ui);
         ui.separator();
         size_bar::show(ui, editor, panel);
-        // The name takes what the zoom group leaves, up to its place (the bar is built to leave it
-        // room at the smallest window): the last of the left side, so that only a narrower window
-        // moves it.
-        let room = ui.available_width() - zoom_group_width(ui) - ui.spacing().item_spacing.x;
-        document_name(ui, editor, room.clamp(0.0, NAME_WIDTH));
-        // Right to left: the first button added is the rightmost.
+        // Right to left: the help menu's button is the rightmost, the settings before it.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
+                (Icon::Help, Action::Help),
                 (Icon::Settings, Action::Settings),
-                (Icon::Fit, Action::ZoomFit),
-                (Icon::ZoomIn, Action::ZoomIn),
             ] {
-                if action_button(ui, icon, action, false, true) {
+                let tip = Keyboard::of(ui.ctx()).tip(action);
+                let response =
+                    icons::button_sized(ui, icon, BUTTON_SIDE, &action.label(), &tip, false, true);
+                if action == Action::Help {
+                    crate::help_menu::remember_anchor(ui.ctx(), response.rect);
+                }
+                if response.clicked() {
                     clicked = Some(action);
                 }
-            }
-            // As wide as the widest zoom, so the button left of it never moves.
-            let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
-            widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
-            if action_button(ui, Icon::ZoomOut, Action::ZoomOut, false, true) {
-                clicked = Some(Action::ZoomOut);
             }
         });
     });
     clicked
 }
 
-/// The width of the zoom group at the right end of the top bar, spacings included: the settings
-/// (which also lead to the shortcuts), fit and zoom in buttons, the zoom, and the zoom out button.
-fn zoom_group_width(ui: &Ui) -> f32 {
+/// The width of the view group at the right end of the status bar, spacings included: the grid
+/// and the transparency, a separator, the zoom out button, the zoom and the zoom in button.
+fn view_group_width(ui: &Ui) -> f32 {
     let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
     let label = widgets::widest(ui, &zooms, TextStyle::Body).x;
-    4.0 * BUTTON_SIDE + label + 4.0 * ui.spacing().item_spacing.x
+    let gap = ui.spacing().item_spacing.x;
+    4.0 * STATUS_BUTTON + label + 6.0 * gap + SEPARATOR_ROOM
 }
 
-/// The document name and, right after it, the mark of unsaved changes, in a place of `width`
-/// (`NAME_WIDTH` at most) that they keep whatever they are, so that the widgets after it never
-/// move. A name too long for the place is cut with "…" (it shows whole on hover), so that the
-/// mark has its room, shown or not.
-fn document_name(ui: &mut Ui, editor: &Editor, width: f32) {
-    let mark_room = widgets::widest(ui, &["*"], TextStyle::Body).x + ui.spacing().item_spacing.x;
-    let place = vec2(width, ui.spacing().interact_size.y);
-    widgets::fixed_row(ui, place, |ui| {
-        ui.scope(|ui| {
-            ui.set_max_width((width - mark_room).max(0.0));
-            ui.add(egui::Label::new(egui::RichText::new(editor.name()).strong()).truncate());
-        });
-        ui.add_visible(
-            editor.is_modified(),
-            egui::Label::new(egui::RichText::new("*").strong()),
-        );
-    });
-}
+/// The room a separator takes in a row, in points: egui's default spacing.
+const SEPARATOR_ROOM: f32 = 6.0;
 
-/// Canvas size, the cell under the pointer, what the settings change (see `reminders`), a
-/// crop, a swatch being edited, and a problem worth knowing, if any.
-///
-/// The size and the cell have a place of their own, as wide as the largest they can be, so that
-/// the pointer coming and going, or a bigger canvas, never moves what follows. The separator
-/// before the cell keeps its room while there is no cell to show.
-pub fn status(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
-    ui.horizontal(|ui| {
-        let doc = editor.session.doc();
-        widgets::steady_label_left(
+/// The view of the drawing at the right end of the status bar, as Photoshop and Aseprite keep it
+/// under the document: the grid and the transparency, on or off, then the zoom. Returns the zoom
+/// asked for.
+fn view_group(ui: &mut Ui, editor: &Editor, surface: &mut Surface) -> Option<Action> {
+    let mut clicked = None;
+    // Right to left: the first widget added is the rightmost.
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if action_button_sized(ui, Icon::ZoomIn, STATUS_BUTTON, Action::ZoomIn, false, true) {
+            clicked = Some(Action::ZoomIn);
+        }
+        // As wide as the widest zoom, so the button left of it never moves.
+        let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
+        widgets::steady_label(ui, &view::zoom_label(editor.view.zoom), &zooms);
+        if action_button_sized(
             ui,
-            egui::RichText::new(
-                BarText::CanvasCells {
-                    cols: doc.cols(),
-                    rows: doc.rows(),
-                }
-                .to_string(),
-            )
-            .weak(),
-            &[BarText::CanvasCells {
-                cols: MAX_CANVAS,
-                rows: MAX_CANVAS,
-            }
-            .to_string()],
-        );
-        // The place holds numbers up to the size of the largest canvas; a pointer far in the
-        // margin of a zoomed-out one reads none, rather than numbers that would not fit.
-        let hovered = editor
-            .hover
-            .filter(|(x, y)| x.unsigned_abs() <= MAX_CANVAS && y.unsigned_abs() <= MAX_CANVAS);
-        ui.add_visible(hovered.is_some(), egui::Separator::default());
-        let cell = hovered.map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
-        widgets::steady_label_left(
-            ui,
-            egui::RichText::new(cell).weak(),
-            &[format!("-{MAX_CANVAS}, -{MAX_CANVAS}")],
-        );
-        let session = &editor.session;
-        for text in reminders(
-            session.mask(),
-            session.fill,
-            session.tool,
-            session.right_tool(),
-            session.erased_nothing(),
+            Icon::ZoomOut,
+            STATUS_BUTTON,
+            Action::ZoomOut,
+            false,
+            true,
         ) {
-            ui.separator();
-            ui.weak(text.show());
+            clicked = Some(Action::ZoomOut);
         }
-        if editor.crop_notice() {
-            ui.separator();
-            let keys = Keyboard::of(ui.ctx());
-            let undo = keys
-                .binding(Action::Undo)
-                .map(|binding| keys.describe(binding))
-                .unwrap_or_default();
-            ui.weak(BarText::CroppedUndoRestores { undo }.to_string());
+        ui.add(egui::Separator::default().spacing(SEPARATOR_ROOM));
+        let keyboard = Keyboard::of(ui.ctx());
+        for (icon, name, action, on) in [
+            (
+                Icon::Checker,
+                BarText::Transparency,
+                Action::Transparency,
+                &mut surface.transparency,
+            ),
+            (Icon::Grid, BarText::Grid, Action::Grid, &mut surface.grid),
+        ] {
+            let name = name.show();
+            let tip = keyboard.tip_as(action, &name, &action.what());
+            if icons::toggle_sized(ui, icon, STATUS_BUTTON, &name, &tip, *on) {
+                *on = !*on;
+            }
         }
-        if let Some(editing) = editing {
-            ui.separator();
-            ui.colored_label(theme::AMBER, editing);
-        }
-        if editor.session.erased_nothing() {
-            ui.separator();
-            ui.weak(BarText::ErasesNothing.show());
-        }
-        let pasted = session.paste_notice().map(paste_notice_text);
-        if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
-            ui.separator();
-            ui.weak(pasted);
-        }
-        if let Some(notice) = notice {
-            ui.separator();
-            ui.colored_label(theme::RED, notice);
-        }
-        crate::refusals::show(ui, &editor.session);
     });
+    clicked
+}
+
+/// The cell under the pointer, what the settings change (see `reminders`), a crop, a swatch
+/// being edited and a problem worth knowing, if any; then, at the right end, the view of the
+/// drawing (see `view_group`). The size of the drawing is in the top bar alone.
+///
+/// The cell has a place of its own, as wide as the largest it can be, so that the pointer coming
+/// and going never moves what follows. Returns the zoom asked for.
+pub fn status(
+    ui: &mut Ui,
+    editor: &Editor,
+    surface: &mut Surface,
+    editing: Option<&str>,
+    notice: Option<&str>,
+) -> Option<Action> {
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        // The messages take what the view group leaves, and are cut at its edge rather than
+        // pushing it: it stays in one place.
+        let room = ui.available_width() - view_group_width(ui) - ui.spacing().item_spacing.x;
+        ui.scope(|ui| {
+            ui.set_max_width(room.max(0.0));
+            let mut clip = ui.clip_rect();
+            clip.max.x = clip.max.x.min(ui.max_rect().left() + room.max(0.0));
+            ui.set_clip_rect(clip);
+            messages(ui, editor, editing, notice);
+        });
+        clicked = view_group(ui, editor, surface);
+    });
+    clicked
+}
+
+/// The left side of the status bar: the cell under the pointer, then the messages.
+fn messages(ui: &mut Ui, editor: &Editor, editing: Option<&str>, notice: Option<&str>) {
+    // The place holds numbers up to the size of the largest canvas; a pointer far in the
+    // margin of a zoomed-out one reads none, rather than numbers that would not fit.
+    let hovered = editor
+        .hover
+        .filter(|(x, y)| x.unsigned_abs() <= MAX_CANVAS && y.unsigned_abs() <= MAX_CANVAS);
+    let cell = hovered.map_or_else(String::new, |(x, y)| format!("{x}, {y}"));
+    widgets::steady_label_left(
+        ui,
+        egui::RichText::new(cell).weak(),
+        &[format!("-{MAX_CANVAS}, -{MAX_CANVAS}")],
+    );
+    let session = &editor.session;
+    for text in reminders(
+        session.mask(),
+        session.fill,
+        session.tool,
+        session.right_tool(),
+        session.erased_nothing(),
+    ) {
+        ui.separator();
+        ui.weak(text.show());
+    }
+    if editor.crop_notice() {
+        ui.separator();
+        let keys = Keyboard::of(ui.ctx());
+        let undo = keys
+            .binding(Action::Undo)
+            .map(|binding| keys.describe(binding))
+            .unwrap_or_default();
+        ui.weak(BarText::CroppedUndoRestores { undo }.to_string());
+    }
+    if let Some(editing) = editing {
+        ui.separator();
+        ui.colored_label(theme::AMBER, editing);
+    }
+    if editor.session.erased_nothing() {
+        ui.separator();
+        ui.weak(BarText::ErasesNothing.show());
+    }
+    let pasted = session.paste_notice().map(paste_notice_text);
+    if let Some(pasted) = pasted.filter(|text| !text.is_empty()) {
+        ui.separator();
+        ui.weak(pasted);
+    }
+    if let Some(notice) = notice {
+        ui.separator();
+        ui.colored_label(theme::RED, notice);
+    }
+    crate::refusals::show(ui, &editor.session);
 }
 
 #[cfg(test)]

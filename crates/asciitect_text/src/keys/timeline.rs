@@ -34,9 +34,7 @@ pub enum TimelineText {
     LastFrame,
     LoopPlayback,
     OnionSkin,
-    OnionSkinTip,
     OnionSkinSettings,
-    OnionSkinSettingsTip,
     OnionBefore,
     OnionAfter,
     OnionFramesBefore,
@@ -53,25 +51,34 @@ pub enum TimelineText {
         decimals: usize,
     },
     FpsBelowHundredth,
+    /// A frame rate alone, as `Fps` writes it without its unit: under a frame number.
+    Rate {
+        value: f64,
+        decimals: usize,
+    },
+    /// What follows a frame rate typed in the duration field.
+    FpsSuffix,
+    /// A duration in milliseconds, with its unit.
+    Milliseconds {
+        ms: u32,
+    },
     // The actions on the frames, in the bar and in the menu of a frame number.
     Frames,
     AddFrame,
-    AddFrameTip,
     DuplicateFrame,
-    DuplicatePickedFramesTip,
-    DuplicateFrameTip,
     DeleteFrame,
     KeepsOneFrame,
-    DeletePickedFramesTip,
-    DeleteFrameTip,
+    WhatPlay,
+    WhatPause,
+    WhatOnionSkinSettings,
+    WhatDuplicatePicked,
+    WhatDeletePicked,
     MoveFrameLeft,
     // The label that follows the pointer while frames are dragged by their numbers.
     MovingFrames {
         count: usize,
     },
-    MoveLeft,
     MoveFrameRight,
-    MoveRight,
     // The grid of cels, the frame numbers and the layers.
     CelName {
         layer: usize,
@@ -110,21 +117,18 @@ pub enum TimelineText {
     Frame {
         number: usize,
     },
+    /// The tooltip of a frame number: `duration` in the unit of the settings, with it.
     FrameTip {
         number: usize,
-        ms: u32,
+        duration: String,
     },
     Layers,
     AddLayer,
-    AddLayerTip,
     KeepsOneLayer,
     LayerIsLocked,
-    DeleteLayerTip,
     DeleteLayer,
     MoveLayerUp,
-    MoveLayerUpTip,
     MoveLayerDown,
-    MoveLayerDownTip,
     RenameLayer,
     // Groups: the menu entries, and the triangle of a group row that shows or hides its layers.
     GroupLayer,
@@ -182,16 +186,13 @@ pub enum TimelineText {
     DeleteKey,
     CopyKey,
     PasteKey,
-    // The preview.
-    Preview,
-    PixelsOneToOne,
-    PixelsReduced {
-        step: u32,
-    },
-    AnimationPreview,
+    // The button at the end of the corner that opens the timeline or folds it to the layers.
+    Animate,
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,
     GestureSelectFramesHow,
+    GesturePickFrames,
+    GesturePickFramesHow,
     GestureRenameLayer,
     GestureRenameLayerHow,
     GestureMove,

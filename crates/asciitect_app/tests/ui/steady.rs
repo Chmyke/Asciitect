@@ -34,9 +34,13 @@ const POINTED: [Role; 8] = [
 /// Where every widget of the window sits, with a name to tell which one moved: its role,
 /// then its label or value, `""` when it has neither.
 fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
+    // The bar by the selection follows the selection, as it is meant to: it lies over the
+    // canvas and moves nothing else.
+    let bar = window.state().editor.selection_bar;
     window
         .query_all(By::new())
         .filter(|node| node.accesskit_node().bounding_box().is_some())
+        .filter(|node| !bar.is_some_and(|bar| bar.expand(1.0).contains_rect(node.rect())))
         .map(|node| {
             let ak = node.accesskit_node();
             let name = ak.label().or_else(|| ak.value()).unwrap_or_default();
@@ -214,9 +218,9 @@ fn hovering_a_button_of_the_window_moves_nothing() {
 }
 
 #[test]
-fn hovering_a_button_of_the_animation_tab_moves_nothing() {
+fn hovering_a_button_of_the_open_timeline_moves_nothing() {
     let mut window = window();
-    window.get_by_label("Animation").click();
+    window.state_mut().perform(Action::ToggleTimeline);
     window.run();
     assert_still(&hover_moves(&mut window));
 }
@@ -328,6 +332,10 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program does, or the handles lie off the canvas.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
             window.run();
@@ -427,6 +435,9 @@ fn drawing_moves_nothing() {
 #[test]
 fn adding_a_second_frame_moves_nothing() {
     let mut window = window();
+    // The timeline open: from a folded band, a second frame opens it, which is meant to move.
+    window.state_mut().perform(Action::ToggleTimeline);
+    window.run();
     assert!(window.get_by_label("Play").accesskit_node().is_disabled());
     let found = change_moves(&mut window, |window| {
         window
@@ -459,6 +470,8 @@ fn putting_a_layer_in_solo_moves_nothing() {
 #[test]
 fn playing_moves_nothing() {
     let mut window = window();
+    window.state_mut().perform(Action::ToggleTimeline);
+    window.run();
     window
         .get_by_role_and_label(Role::Button, "Add frame")
         .click();
@@ -482,7 +495,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
         window.run();
         hover_moves_except(&mut window, &behind)
     }
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         let found = sweep(|window| window.state_mut().perform(action));
         assert!(
             found.is_empty(),
@@ -899,6 +912,10 @@ fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
 fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program, which has its look from the start, does.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         send(&mut window, [Event::PointerGone]);
         let before = places(&window);
         let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
@@ -1239,7 +1256,7 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         found
     }
     let mut found = Vec::new();
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         found.extend(
             still(window(), |window| window.state_mut().perform(action))
                 .into_iter()
@@ -1584,16 +1601,15 @@ fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
             .unwrap();
         window.run();
     });
-    window.get_by_label("1024 × 1024 cells");
+    assert_eq!(window.state().editor.session.doc().cols(), 1024);
     assert_still(&found);
 }
 
 #[test]
-fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
+fn the_coordinates_start_at_the_left_of_their_place() {
     let mut window = window();
     // A place is as wide as the widest text it can hold, which fills it: a text that starts where
     // that one starts is at the left of its place, whatever its length.
-    let count = text_of(&window, "16 × 8 cells").left();
     let mut cells = Vec::new();
     for (x, y) in [(5, 5), (12, 5)] {
         let at = cell_center(&window, x, y);
@@ -1601,35 +1617,29 @@ fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
         cells.push(text_of(&window, &format!("{x}, {y}")).left());
     }
     assert!(cells.iter().all(|left| *left == cells[0]), "{cells:?}");
-    window
-        .state_mut()
-        .editor
-        .resize(1024, 1024, Anchor::CENTER)
-        .unwrap();
-    window.run();
-    assert_eq!(text_of(&window, "1024 × 1024 cells").left(), count);
 }
 
-/// How many vertical lines the last frame drew level with the text of `label`, to its right: the
-/// separators of its bar.
-fn separators_after(window: &Window, label: &str) -> usize {
-    let row = text_of(window, label);
+/// How many vertical lines the last frame drew between the messages of the status bar: left of
+/// its view group, level with it.
+fn message_separators(window: &Window) -> usize {
+    let view = window.get_by_label("Grid").rect();
     vertical_lines(window)
         .into_iter()
-        .filter(|&(x, top, bottom)| x > row.right() && row.y_range().contains((top + bottom) / 2.0))
+        .filter(|&(x, top, bottom)| {
+            x < view.left() - 4.0 && view.y_range().contains((top + bottom) / 2.0)
+        })
         .count()
 }
 
 #[test]
-fn the_separator_before_the_coordinates_shows_only_with_them() {
+fn the_coordinates_come_first_with_no_separator() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    assert_eq!(message_separators(&window), 0);
     let at = cell_center(&window, 5, 5);
     send(&mut window, [Event::PointerMoved(at)]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 1);
-    send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    window.get_by_label("5, 5");
+    assert_eq!(message_separators(&window), 0);
 }
 
 /// The cell under the pointer is shown while both its numbers fit the place the status bar keeps
@@ -1653,7 +1663,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         .get_by_label(&BarText::WritesGlyphOnly.to_string())
         .rect();
     // The reminder has a separator of its own.
-    let alone = separators_after(&window, "16 × 8 cells");
+    let alone = message_separators(&window);
     let center = window.get_by_label("Canvas").rect().center();
 
     send(
@@ -1673,11 +1683,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_none(),
         "no coordinates"
     );
-    assert_eq!(
-        separators_after(&window, "16 × 8 cells"),
-        alone,
-        "no cell to show"
-    );
+    assert_eq!(message_separators(&window), alone, "no cell to show");
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1693,7 +1699,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_some(),
         "coordinates"
     );
-    assert_eq!(separators_after(&window, "16 × 8 cells"), alone + 1);
+    assert_eq!(message_separators(&window), alone);
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1707,10 +1713,10 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
 fn a_clean_paste_adds_no_separator_to_the_status_bar() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    let before = separators_after(&window, "16 × 8 cells");
+    let before = message_separators(&window);
     send(&mut window, [Event::Paste("/".to_owned())]);
     assert!(window.state().editor.session.has_floating_selection());
-    assert_eq!(separators_after(&window, "16 × 8 cells"), before);
+    assert_eq!(message_separators(&window), before);
 }
 
 /// Two quick clicks on the swatch called `label`.
@@ -1846,9 +1852,8 @@ fn a_drag_in_progress_moves_nothing() {
 #[test]
 fn hovering_the_timeline_moves_nothing() {
     for size in both_sizes() {
+        // Three frames: the timeline opens with them.
         let mut window = three_by_three(size);
-        window.get_by_label("Animation").click();
-        window.run();
         assert_still(&hover_moves(&mut window));
     }
 }
@@ -1908,7 +1913,7 @@ fn hovering_and_dragging_a_block_moves_nothing() {
 }
 
 #[test]
-fn a_huge_duration_moves_nothing() {
+fn a_huge_duration_or_another_unit_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);
         let found = change_moves(&mut window, |window| {
@@ -1920,7 +1925,13 @@ fn a_huge_duration_moves_nothing() {
             window.run();
         });
         assert_still(&found);
-        assert!(window.query_by_label("< 0.01 fps").is_some());
+        assert!(window.query_by_value("4000000000 ms").is_some());
+        let found = change_moves(&mut window, |window| {
+            window.state_mut().panels.animation.duration_unit =
+                asciitect_app::animation::DurationUnit::FramesPerSecond;
+            window.run();
+        });
+        assert_still(&found);
     }
 }
 
@@ -2070,16 +2081,16 @@ fn three_sizes() -> [eframe::egui::Vec2; 3] {
 fn choosing_the_tool_the_brush_group_follows_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        // Pencil, Line (greyed group), Eraser, Picker (greyed), Pencil again, and the right
-        // button taking the eraser while the left is a Line.
-        for tool in [Action::Line, Action::Eraser, Action::Picker, Action::Pencil] {
+        // Pencil, Rectangle (greyed group), Eraser, Picker (greyed), Pencil again, and the right
+        // button taking the eraser while the left is a Rectangle.
+        for tool in [Action::Rect, Action::Eraser, Action::Picker, Action::Pencil] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(tool);
                 window.run();
             });
             assert_still(&found);
         }
-        window.state_mut().perform(Action::Line);
+        window.state_mut().perform(Action::Rect);
         window.run();
         for right in [Tool::Picker, Tool::Eraser] {
             let found = change_moves(&mut window, |window| {
@@ -2380,18 +2391,10 @@ fn opening_choosing_and_closing_the_select_menu_moves_nothing() {
     }
 }
 
-/// The window on the Animation tab, at `size`, with the Layer section closed.
-fn animation_tab_at(size: egui::Vec2) -> Window {
-    let mut window = window_at(size);
-    window.get_by_label("Animation").click();
-    window.run();
-    window
-}
-
 #[test]
 fn hovering_a_field_or_a_diamond_of_the_layer_panel_moves_nothing() {
     for size in both_sizes() {
-        let mut window = animation_tab_at(size);
+        let mut window = window_at(size);
         window.get_by_label("Layer").click();
         window.run();
         assert_still(&hover_moves(&mut window));
@@ -2399,23 +2402,30 @@ fn hovering_a_field_or_a_diamond_of_the_layer_panel_moves_nothing() {
 }
 
 #[test]
-fn opening_the_layer_section_leaves_the_preview_where_it_was() {
+fn opening_the_layer_section_leaves_the_glyph_sheet_where_it_was() {
     for size in both_sizes() {
-        let mut window = animation_tab_at(size);
-        let preview = window.get_by_label("Animation preview").rect().min;
-        let found = change_moves(&mut window, |window| {
-            window.get_by_label("Layer").click();
-            window.run();
-        });
-        assert_still(&found);
-        assert_eq!(window.get_by_label("Animation preview").rect().min, preview);
+        let mut window = window_at(size);
+        let fonts = window.get_by_label(&Action::Fonts.label()).rect();
+        glyph_tab(&mut window, "Letters");
+        let glyph = window.get_by_label("Glyph A").rect();
+        let editor = window.get_by_label("Glyph pixels").rect();
+        window.get_by_label("Layer").click();
+        window.run();
+        assert_eq!(window.get_by_label(&Action::Fonts.label()).rect(), fonts);
+        assert_eq!(window.get_by_label("Glyph A").rect(), glyph, "{size:?}");
+        // The glyph editor keeps its place too: an open section only shortens its room.
+        assert_eq!(
+            window.get_by_label("Glyph pixels").rect(),
+            editor,
+            "{size:?}"
+        );
     }
 }
 
 #[test]
 fn the_layer_section_reads_at_the_smallest_window() {
     let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
-    let mut window = animation_tab_at(size);
+    let mut window = window_at(size);
     window.get_by_label("Layer").click();
     window.run();
     let screen = Rect::from_min_size(Pos2::ZERO, size);
@@ -2449,70 +2459,13 @@ fn the_layer_section_reads_at_the_smallest_window() {
             );
         }
     }
-    let preview = window.get_by_label("Animation preview").rect();
+    // The open rows lie under the glyph sheet, never over it.
     let first_row = window
         .get_by_role_and_label(Role::SpinButton, &names[0])
         .rect();
-    // WHY 48: the preview keeps room for a few rows of its picture to be told apart; the column of
-    // the smallest window is about 220 points tall and the open rows take most of it.
-    let room = first_row.top() - preview.top();
-    assert!(room >= PREVIEW_FLOOR, "the preview keeps {room} points");
-}
-
-/// The least height, in points, that the preview keeps at the smallest window with the Layer
-/// section open.
-const PREVIEW_FLOOR: f32 = 48.0;
-
-/// What the preview paints, as it shows on screen: the union of its shapes, each cut by its clip.
-fn preview_painted(window: &Window) -> Rect {
-    let preview = window.get_by_label("Animation preview").rect();
-    window
-        .output()
-        .shapes
-        .iter()
-        .filter_map(|clipped| {
-            let bounds = clipped.shape.visual_bounding_rect();
-            (bounds.is_positive() && preview.expand(0.5).contains_rect(bounds))
-                .then(|| bounds.intersect(clipped.clip_rect))
-        })
-        .filter(|shown| shown.is_positive())
-        .reduce(|a, b| a.union(b))
-        .expect("the preview paints")
-}
-
-#[test]
-fn the_preview_stays_over_the_first_row_of_either_tab_at_the_smallest_window() {
-    let size = vec2(MIN_WINDOW[0], MIN_WINDOW[1]);
-    let position = LayerText::AxisField {
-        property: LayerProperty::Position,
-        y: false,
-    }
-    .show()
-    .to_string();
-    let add = EffectText::AddEffect.show().to_string();
-    for (tab, first) in [
-        (
-            LayerText::Section.show().to_string(),
-            (Role::SpinButton, position),
-        ),
-        (
-            EffectText::EffectsTab { count: 0 }.show().to_string(),
-            (Role::Button, add),
-        ),
-    ] {
-        let mut window = animation_tab_at(size);
-        window.get_by_label(&tab).click();
-        window.run();
-        let first_row = window.get_by_role_and_label(first.0, &first.1).rect();
-        let painted = preview_painted(&window);
-        assert!(
-            painted.bottom() <= first_row.top() + 0.5,
-            "{tab}: the preview paints down to {}, over {} at {}",
-            painted.bottom(),
-            first.1,
-            first_row.top()
-        );
-    }
+    glyph_tab(&mut window, "Letters");
+    let sheet = window.get_by_label("Glyph A").rect();
+    assert!(sheet.bottom() <= first_row.top(), "{sheet:?} {first_row:?}");
 }
 
 #[test]
@@ -2626,7 +2579,7 @@ fn switching_plain_and_box_and_tip_and_thickness_moves_nothing() {
         let brush = brush_button(&window).rect();
         let column = tool_button(&window, Action::Rect).rect();
         for action in [
-            Action::Line,
+            Action::Ellipse,
             Action::BoxTool,
             Action::Rect,
             Action::Pencil,
@@ -2659,7 +2612,7 @@ fn turning_the_brush_group_to_the_gradient_and_back_moves_nothing() {
             Action::Gradient,
             Action::Pencil,
             Action::Gradient,
-            Action::Line,
+            Action::Rect,
         ] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(action);
@@ -2992,7 +2945,6 @@ fn switching_section_tabs_moves_nothing() {
     use asciitect_core::effects::Effect;
     for size in both_sizes() {
         let mut window = effects_at(size, &[Effect::Hue, Effect::Levels]);
-        let preview = window.get_by_label("Animation preview").rect();
         let found = change_moves(&mut window, |window| {
             window.get_by_label(&LayerText::Section.show()).click();
             window.run();
@@ -3003,7 +2955,6 @@ fn switching_section_tabs_moves_nothing() {
             window.run();
         });
         assert_still(&found);
-        assert_eq!(window.get_by_label("Animation preview").rect(), preview);
     }
 }
 
