@@ -136,9 +136,13 @@ fn j_chooses_big_letters_and_the_text_button_offers_the_three_variants() {
             "no row for {name}"
         );
     }
+    // T, the lead key of the group in use, steps to the next variant.
     window.key_press(Key::T);
     window.run();
-    assert_eq!(window.state().editor.session.text_shape(), TextShape::Cells);
+    assert_eq!(
+        window.state().editor.session.text_shape(),
+        TextShape::Pixels
+    );
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! The tool buttons: a click picks the tool, a right-click makes it the right-click tool. The
-//! Select, Rectangle and Text buttons hold variants: each shows the one in force, and a click on it
-//! while it is the tool opens a menu of all of them. The variants of Rectangle are the plain
-//! rectangle and the five styles of box, each row showing a small frame in the drawing's font,
-//! greyed when that font lacks some of the style's characters.
+//! Select, Shapes and Text buttons hold variants: each shows the one in force, and a click on it
+//! while it is the tool opens a menu of all of them. The variants of Shapes are the rectangle,
+//! the ellipse and the five styles of box, each box row showing a small frame in the drawing's
+//! font, greyed when that font lacks some of the style's characters. Straight lines have no
+//! button: Shift draws them with the pencil and the eraser.
 
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Id, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Sense,
@@ -22,12 +23,10 @@ const BADGE_SIZE: f32 = 12.0;
 /// Distance from the badge's center to the right and bottom edges of its button, in points.
 const BADGE_INSET: f32 = 7.0;
 
-const TOOLS: [(Icon, Action); 12] = [
+const TOOLS: [(Icon, Action); 10] = [
     (Icon::Pencil, Action::Pencil),
     (Icon::Eraser, Action::Eraser),
-    (Icon::Line, Action::Line),
     (Icon::Rect, Action::Rect),
-    (Icon::Ellipse, Action::Ellipse),
     (Icon::Fill, Action::Fill),
     (Icon::Gradient, Action::Gradient),
     (Icon::Picker, Action::Picker),
@@ -41,7 +40,7 @@ const TOOLS: [(Icon, Action); 12] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
     /// A variant an action of its own chooses, shown with its icon: the three of Select, the
-    /// plain rectangle and the three of Text.
+    /// rectangle and the ellipse of Shapes, and the three of Text.
     Action(Icon, Action),
     /// A style of box: the Box action chooses it, in the last style chosen.
     Box(BoxStyle),
@@ -72,10 +71,11 @@ const SELECT_VARIANTS: [Variant; 3] = [
     Variant::Action(Icon::Wand, Action::Wand),
 ];
 
-/// The variants of the Rectangle button, in the order of its menu: the plain rectangle, then
-/// the styles of box.
-const RECT_VARIANTS: [Variant; 6] = [
+/// The variants of the Shapes button, in the order of its menu: the rectangle, the ellipse,
+/// then the styles of box.
+const SHAPE_VARIANTS: [Variant; 7] = [
     Variant::Action(Icon::Rect, Action::Rect),
+    Variant::Action(Icon::Ellipse, Action::Ellipse),
     Variant::Box(BoxStyle::Single),
     Variant::Box(BoxStyle::Double),
     Variant::Box(BoxStyle::Heavy),
@@ -131,22 +131,42 @@ const MENU_KEY_GAP: f32 = 16.0;
 /// The room between the button and its menu, in points.
 const MENU_OFFSET: f32 = 4.0;
 
-/// The variants that share the button of `action`, when it has some: the Select, Rectangle and
+/// The variants that share the button of `action`, when it has some: the Select, Shapes and
 /// Text buttons hold variants.
 pub fn variants(action: Action) -> Option<&'static [Variant]> {
-    [&SELECT_VARIANTS[..], &RECT_VARIANTS[..], &TEXT_VARIANTS[..]]
-        .into_iter()
-        .find(|variants| variants.iter().any(|variant| variant.action() == action))
+    [
+        &SELECT_VARIANTS[..],
+        &SHAPE_VARIANTS[..],
+        &TEXT_VARIANTS[..],
+    ]
+    .into_iter()
+    .find(|variants| variants.iter().any(|variant| variant.action() == action))
 }
 
-/// The variant in force on the button of `action` in `session`, when it holds some.
-fn in_force(action: Action, session: &Session) -> Option<Variant> {
+/// Whether `tool` is one of the Shapes button: Rectangle (with its boxes) or Ellipse.
+fn is_shape(tool: Tool) -> bool {
+    matches!(tool, Tool::Rect | Tool::Ellipse)
+}
+
+/// The shape tool the Shapes button stands for: the left tool when it is one, else the right
+/// tool when it is one, else `last`, the one it stood for before.
+fn shape_in_force(session: &Session, last: Tool) -> Tool {
+    [session.tool, session.right_tool()]
+        .into_iter()
+        .find(|&tool| is_shape(tool))
+        .unwrap_or(last)
+}
+
+/// The variant in force on the button of `action` in `session`, when it holds some; `shape` is
+/// the shape tool the Shapes button stands for (see `shape_in_force`).
+fn in_force(action: Action, session: &Session, shape: Tool) -> Option<Variant> {
     let variants = variants(action)?;
     let wanted = match action.tool() {
-        Some(Tool::Rect) if session.rect_shape() == RectShape::Box => {
+        Some(tool) if is_shape(tool) && shape == Tool::Ellipse => Action::Ellipse,
+        Some(tool) if is_shape(tool) && session.rect_shape() == RectShape::Box => {
             return Some(Variant::Box(session.box_style()));
         }
-        Some(Tool::Rect) => Action::Rect,
+        Some(tool) if is_shape(tool) => Action::Rect,
         Some(Tool::Text) => Action::of_text_shape(session.text_shape()),
         _ => Action::of_select_shape(session.select_shape()),
     };
@@ -182,6 +202,9 @@ pub fn tool_tip(
         _ => ToolText::RightTipSet,
     };
     let mut tip = keys.tip(action);
+    if matches!(action.tool(), Some(Tool::Pencil | Tool::Eraser)) {
+        tip = format!("{tip}\n{}", ToolText::StraightTip);
+    }
     let others: Vec<String> = variants(action)
         .unwrap_or_default()
         .iter()
@@ -201,11 +224,23 @@ pub fn tool_tip(
 }
 
 /// What the menus of the buttons with variants keep between frames.
-#[derive(Default)]
 pub struct VariantMenu {
     open: bool,
     /// The glyphs of the drawing's font that the frames of the box styles are drawn with.
     sheet: GlyphSheet,
+    /// The shape tool the Shapes button stood for last: it keeps showing it while neither
+    /// button holds a shape tool.
+    shape: Tool,
+}
+
+impl Default for VariantMenu {
+    fn default() -> Self {
+        Self {
+            open: false,
+            sheet: GlyphSheet::default(),
+            shape: Tool::Rect,
+        }
+    }
 }
 
 impl VariantMenu {
@@ -456,12 +491,13 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, menu: &mut VariantMenu) -> Option<
     let mut clicked = None;
     let keys = Keyboard::of(ui.ctx());
     menu.open = false;
+    menu.shape = shape_in_force(&editor.session, menu.shape);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (icon, action) in TOOLS {
-            let Some(tool) = action.tool() else { continue };
-            let current = in_force(action, &editor.session);
+            let current = in_force(action, &editor.session, menu.shape);
             let (icon, action) = shown(icon, action, current);
+            let Some(tool) = action.tool() else { continue };
             let tip = tool_tip(keys, action, current, editor.session.right_tool());
             let selected = tool == editor.session.tool;
             let response = icons::button(ui, icon, &action.label(), &tip, selected, true);
@@ -497,7 +533,8 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, menu: &mut VariantMenu) -> Option<
             if response.secondary_clicked() {
                 editor.session.set_right_tool(tool);
             }
-            if tool == editor.session.right_tool() {
+            let right = editor.session.right_tool();
+            if tool == right || (is_shape(tool) && is_shape(right)) {
                 badge(ui, response.rect);
             }
         }
@@ -517,11 +554,13 @@ mod tests {
         let tip = |action, right| tool_tip(Keyboard::DESKTOP, action, None, right);
         assert_eq!(
             tip(Action::Pencil, Tool::Eraser),
-            "Pencil: paints the brush cell by cell (B)\nRight-click: set as right-click tool"
+            "Pencil: paints the brush cell by cell (B)\nShift+click: straight line from the last \
+             point\nShift+drag: across or down only\nRight-click: set as right-click tool"
         );
         assert_eq!(
             tip(Action::Eraser, Tool::Eraser),
-            "Eraser: empties the cells it passes over (E)\nThis is the right-click tool"
+            "Eraser: empties the cells it passes over (E)\nShift+click: straight line from the last \
+             point\nShift+drag: across or down only\nThis is the right-click tool"
         );
         for action in [
             Action::Select,
@@ -558,13 +597,13 @@ mod tests {
         let plain = Some(Variant::Action(Icon::Rect, Action::Rect));
         assert_eq!(
             tip(Action::Rect, plain),
-            "Rectangle: draws a rectangle (U)\nClick again: Single box, Double box, Heavy box, Rounded box, ASCII box\n\
+            "Rectangle: draws a rectangle (U)\nClick again: Ellipse (O), Single box, Double box, Heavy box, Rounded box, ASCII box\n\
              Right-click: set as right-click tool"
         );
         let double = Some(Variant::Box(BoxStyle::Double));
         assert_eq!(
             tip(Action::BoxTool, double),
-            "Box: draws a frame in box-drawing glyphs (K)\nClick again: Rectangle (U), Single box, Heavy box, Rounded box, ASCII box\n\
+            "Box: draws a frame in box-drawing glyphs (K)\nClick again: Rectangle (U), Ellipse (O), Single box, Heavy box, Rounded box, ASCII box\n\
              Right-click: set as right-click tool"
         );
     }
@@ -585,7 +624,7 @@ mod tests {
     }
 
     #[test]
-    fn select_rectangle_and_text_hold_variants_and_their_buttons_show_the_current_one() {
+    fn select_shapes_and_text_hold_variants_and_their_buttons_show_the_current_one() {
         for (_, action) in TOOLS {
             assert_eq!(
                 variants(action).is_some(),
@@ -598,16 +637,26 @@ mod tests {
         assert_eq!(rows, ["Text", "Big letters", "Big pixels"]);
         assert_eq!(variants(Action::Select), Some(&SELECT_VARIANTS[..]));
         assert_eq!(variants(Action::Wand), Some(&SELECT_VARIANTS[..]));
-        assert_eq!(variants(Action::BoxTool), Some(&RECT_VARIANTS[..]));
-        let rows: Vec<String> = RECT_VARIANTS.iter().map(|v| v.name()).collect();
+        assert_eq!(variants(Action::BoxTool), Some(&SHAPE_VARIANTS[..]));
+        assert_eq!(variants(Action::Ellipse), Some(&SHAPE_VARIANTS[..]));
+        let rows: Vec<String> = SHAPE_VARIANTS.iter().map(|v| v.name()).collect();
         assert_eq!(
             rows,
-            ["Rectangle", "Single", "Double", "Heavy", "Rounded", "ASCII"]
+            [
+                "Rectangle",
+                "Ellipse",
+                "Single",
+                "Double",
+                "Heavy",
+                "Rounded",
+                "ASCII"
+            ]
         );
         let doc = asciitect_core::Document::new(4, 4, asciitect_io::default_font()).unwrap();
         let mut session = Session::new(doc);
-        let look =
-            |action, session: &Session| shown(Icon::Select, action, in_force(action, session));
+        let look = |action, session: &Session| {
+            shown(Icon::Select, action, in_force(action, session, Tool::Rect))
+        };
         for (shape, seen) in [
             (SelectShape::Rect, (Icon::Select, Action::Select)),
             (SelectShape::Lasso, (Icon::Lasso, Action::Lasso)),
@@ -619,24 +668,38 @@ mod tests {
                 shown(
                     Icon::Pencil,
                     Action::Pencil,
-                    in_force(Action::Pencil, &session)
+                    in_force(Action::Pencil, &session, Tool::Rect)
                 ),
                 (Icon::Pencil, Action::Pencil)
             );
         }
         assert_eq!(
-            shown(Icon::Rect, Action::Rect, in_force(Action::Rect, &session)),
+            shown(
+                Icon::Rect,
+                Action::Rect,
+                in_force(Action::Rect, &session, Tool::Rect)
+            ),
             (Icon::Rect, Action::Rect)
         );
         session.set_rect_shape(RectShape::Box);
         assert!(session.set_box_style(BoxStyle::Heavy));
         assert_eq!(
-            in_force(Action::Rect, &session),
+            in_force(Action::Rect, &session, Tool::Rect),
             Some(Variant::Box(BoxStyle::Heavy))
         );
         assert_eq!(
-            shown(Icon::Rect, Action::Rect, in_force(Action::Rect, &session)),
+            shown(
+                Icon::Rect,
+                Action::Rect,
+                in_force(Action::Rect, &session, Tool::Rect)
+            ),
             (Icon::Box, Action::BoxTool)
+        );
+        // The Shapes button shows the ellipse while it is the shape tool in force.
+        let ellipse = in_force(Action::Rect, &session, Tool::Ellipse);
+        assert_eq!(
+            shown(Icon::Rect, Action::Rect, ellipse),
+            (Icon::Ellipse, Action::Ellipse)
         );
         for (shape, seen) in [
             (TextShape::Big, (Icon::BigLetters, Action::BigLetters)),
@@ -645,10 +708,31 @@ mod tests {
         ] {
             session.set_text_shape(shape);
             assert_eq!(
-                shown(Icon::Text, Action::Text, in_force(Action::Text, &session)),
+                shown(
+                    Icon::Text,
+                    Action::Text,
+                    in_force(Action::Text, &session, Tool::Rect)
+                ),
                 seen
             );
         }
+    }
+
+    #[test]
+    fn the_shapes_button_stands_for_the_shape_tool_of_either_button_else_the_last_one() {
+        let doc = asciitect_core::Document::new(4, 4, asciitect_io::default_font()).unwrap();
+        let mut session = Session::new(doc);
+        session.tool = Tool::Pencil;
+        session.set_right_tool(Tool::Eraser);
+        assert_eq!(shape_in_force(&session, Tool::Ellipse), Tool::Ellipse);
+        session.set_right_tool(Tool::Rect);
+        assert_eq!(shape_in_force(&session, Tool::Ellipse), Tool::Rect);
+        session.tool = Tool::Ellipse;
+        assert_eq!(
+            shape_in_force(&session, Tool::Rect),
+            Tool::Ellipse,
+            "the left one first"
+        );
     }
 
     #[test]

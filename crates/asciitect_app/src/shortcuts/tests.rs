@@ -98,7 +98,7 @@ fn no_two_default_keys_collide() {
 #[test]
 fn the_new_actions_come_with_the_keys_of_the_scheme() {
     assert_eq!(Action::PickGlyph.default_keys(), [plain(Key::C), None]);
-    assert_eq!(Action::GlyphWindow.default_keys(), [shift(Key::C), None]);
+    assert_eq!(Action::GlyphWindow.default_keys(), [shift(Key::K), None]);
     for (index, action) in Action::GLYPH_COLORS.into_iter().enumerate() {
         let n = index as u8 + 1;
         assert_eq!(action.default_keys(), [digit(n, false), None], "{action:?}");
@@ -139,7 +139,7 @@ fn the_new_actions_come_with_the_keys_of_the_scheme() {
         Action::LayerBelow.default_keys(),
         [plain(Key::PageDown), None]
     );
-    assert_eq!(Action::ToggleGrid.default_keys(), [ctrl(Key::G), None]);
+    assert_eq!(Action::ToggleGrid.default_keys(), [shift(Key::G), None]);
     assert_eq!(Action::CustomizeShortcuts.default_keys(), [None, None]);
     assert_eq!(Action::SmallerBrush.default_keys(), [character('['), None]);
     assert_eq!(Action::LargerBrush.default_keys(), [character(']'), None]);
@@ -334,7 +334,6 @@ fn every_tool_has_an_action() {
     for tool in [
         Tool::Pencil,
         Tool::Eraser,
-        Tool::Line,
         Tool::Rect,
         Tool::Ellipse,
         Tool::Fill,
@@ -355,7 +354,10 @@ fn modifiers_must_match_exactly() {
     assert_eq!(resolve(Key::Z, Modifiers::NONE), None);
     assert_eq!(resolve(Key::B, Modifiers::NONE), Some(Action::Pencil));
     assert_eq!(resolve(Key::B, Modifiers::COMMAND), None);
-    assert_eq!(resolve(Key::B, Modifiers::SHIFT), None);
+    assert_eq!(
+        resolve(Key::B, Modifiers::SHIFT),
+        Some(Action::ColorToBackground)
+    );
     assert_eq!(resolve(Key::B, Modifiers::ALT), None);
     assert_eq!(resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
     let shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -597,8 +599,8 @@ fn the_turns_take_shift_and_leave_the_plain_letters_alone() {
         assert_eq!(resolve(key, Modifiers::SHIFT), Some(action), "{key:?}");
         assert_eq!(action.turn(), Some(turn), "{action:?}");
     }
-    // Shift+L turns, L alone is the Line tool, and R alone is nothing.
-    assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
+    // Shift+L turns; L and R alone is nothing.
+    assert_eq!(resolve(Key::L, Modifiers::NONE), None);
     assert_eq!(resolve(Key::R, Modifiers::NONE), None);
     // H alone shows or hides the reference.
     assert_eq!(
@@ -623,7 +625,6 @@ fn the_turns_take_shift_and_leave_the_plain_letters_alone() {
         "Rotate left: turns the selection a quarter counterclockwise (Shift+L)"
     );
     assert_eq!(Action::Copy.turn(), None);
-    assert_eq!(Action::Line.turn(), None);
     // A page leaves a Shift+letter to the browser, like every plain character.
     assert!(!belongs_to_page(Key::H, Modifiers::SHIFT, true));
 }

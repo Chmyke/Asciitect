@@ -213,22 +213,22 @@ fn page_up_down_change_the_current_layer() {
 }
 
 #[test]
-fn ctrl_g_toggles_the_grid() {
+fn shift_g_toggles_the_grid() {
     let mut window = window();
     let before = window.state().panels.surface.grid;
-    window.key_press_modifiers(Modifiers::COMMAND, Key::G);
+    window.key_press_modifiers(Modifiers::SHIFT, Key::G);
     window.run();
     assert_eq!(window.state().panels.surface.grid, !before);
 }
 
 #[test]
-fn shift_c_opens_the_glyph_window() {
+fn shift_k_opens_the_glyph_window() {
     let mut window = window();
     assert!(!window.state().panels.colors.glyph_window_open);
-    shifted(&mut window, Key::C);
+    shifted(&mut window, Key::K);
     assert!(window.state().panels.colors.glyph_window_open);
     // It opens, never closes.
-    shifted(&mut window, Key::C);
+    shifted(&mut window, Key::K);
     assert!(window.state().panels.colors.glyph_window_open);
 }
 

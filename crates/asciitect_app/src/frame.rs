@@ -228,7 +228,7 @@ mod tests {
         assert_eq!((screen.width, screen.height), (48, 32));
         stroke(&mut s, (1, 1), (4, 2));
         refresh(&mut s, &mut screen);
-        s.tool = Tool::Line;
+        s.tool = Tool::Pencil;
         s.brush.bg = Some(ColorId(1));
         stroke(&mut s, (0, 3), (5, 0));
         refresh(&mut s, &mut screen);
@@ -394,7 +394,7 @@ mod tests {
         let reduced = |s: &Session| render_reduced(s.doc(), 0, whole, shape, 3).unwrap().2;
         let mut screen = reduced(&session);
         session.take_dirty();
-        session.tool = Tool::Line;
+        session.tool = Tool::Pencil;
         stroke(&mut session, (0, 0), (40, 22));
         stroke(&mut session, (5, 20), (6, 20));
         let dirty = session.take_dirty();
@@ -437,7 +437,7 @@ mod tests {
         let mut session = Session::new(Document::new(1024, 1024, font).unwrap());
         let mut screen = render_frame(session.doc(), 0, 1).unwrap();
         session.take_dirty();
-        session.tool = Tool::Line;
+        session.tool = Tool::Pencil;
         stroke(&mut session, (0, 0), (1023, 1023));
         let dirty = session.take_dirty();
         let update = update_for(session.doc(), CellShape::Native, 0, dirty, 1).unwrap();

@@ -118,9 +118,10 @@ Entrée, Espace, flèches). La bulle « C » (§6) prend les caractères tant qu
 
 Nouveau en gras. Tout est modifiable dans l'éditeur, sauf ce qui est marqué « fixe ».
 
-**Tools** (une lettre, comme aujourd'hui) : B Pencil, E Eraser, L Line, U Rectangle, K Box,
+**Tools** (une lettre, comme aujourd'hui) : B Pencil, E Eraser, U Rectangle, K Box,
 O Ellipse, G Fill, D Gradient, I Color picker, M Rectangle selection, Q Lasso, W Magic wand,
-T Text, J Big letters, (aucune) Big pixels, P Reference tool, V Move layer.
+T Text, J Big letters, (aucune) Big pixels, P Reference tool, V Move layer, **Ctrl+I pipette d'écran** (la
+ligne Line a disparu avec l'outil, sur `main`).
 **Variantes** : chaque groupe a une action de tête (M Sélection, U Rectangle, T Texte). Quand un
 outil du groupe est actif, la touche de tête passe à la variante suivante, en boucle (Sélection
 → Lasso → Baguette ; Rectangle → Boîte ; Texte → Grandes lettres → Grands pixels). Les autres
@@ -128,8 +129,10 @@ touches (Q, W, K, J) choisissent toujours leur outil directement ; la touche de 
 autre groupe est actif, choisit l'outil de tête.
 
 **Glyph and color** :
-- **C : choisir un glyphe en le tapant** (§6) ; **Maj+C : fenêtre des glyphes** (déjà là à la
+- **C : choisir un glyphe en le tapant** (§6) ; **Maj+K : fenêtre des glyphes** (déjà là à la
   souris), qui devient entièrement navigable au clavier (flèches, Entrée choisit, Échap ferme).
+- **Maj+C et Maj+B : envoyer la couleur de la pipette d'écran au glyphe ou au fond** (actions
+  `color-to-glyph` et `color-to-background`, venues de `main`).
 - **1 à 9 : couleur 1 à 9 de la palette pour le glyphe ; Maj+1 à 9 : pour le fond** (18 actions,
   chacune modifiable ; la fenêtre les montre sur deux lignes « 1…9 » et « Shift+1…9 »).
 - **Maj+0 : pas de fond** (fond transparent).
@@ -160,7 +163,7 @@ animation) arrive avec le chantier 12a, qui ajoute son action à la table : ce l
 (deuxième touche de Refaire). Couper, copier, coller sont dans Selection seulement.
 
 **View** : `=` et `-` zoom (**deuxième touche : `+` et `-` du pavé numérique**, car sur AZERTY
-`-` est sur la touche 6, prise par la couleur 6), F ajuster, **Ctrl+G grille** (et non `#` comme
+`-` est sur la touche 6, prise par la couleur 6), F ajuster, **Maj+G grille** (et non `#` comme
 sur la planche : sur QWERTY, `#` est Maj+3, pris par le fond 3), H référence, F1 raccourcis, **`?`
 raccourcis** (deuxième touche), **Ctrl+, réglages** (l'action Settings existe sans touche).
 Quand le chantier 14 sera livré, F1 ouvrira le menu d'aide et `?` restera sur les raccourcis :
@@ -303,7 +306,8 @@ Rattachée à `verify.ps1` :
 | `,` `.` et `< >` s'arrêtent aux bouts | pas de saut surprise de la dernière image à la première | boucler |
 | Touche de tête du groupe actif = variante suivante | répond à la question R3b sans touche de plus | une touche dédiée |
 | Une pression = une action : touche, puis position des chiffres, puis caractère | sinon Maj+3 ferait fond 3 et `#` à la fois | une autre priorité |
-| Grille sur Ctrl+G au lieu de `#` ; zoom arrière aussi au pavé numérique | conséquences de la ligne précédente sur QWERTY et AZERTY | garder `#` et renoncer à Maj+3 pour le fond 3 |
+| Grille sur Maj+G au lieu de `#` ; zoom arrière aussi au pavé numérique | conséquences de la ligne précédente sur QWERTY et AZERTY | garder `#` et renoncer à Maj+3 pour le fond 3 |
+| Fenêtre des glyphes sur Maj+K, grille sur Maj+G, pipette d'écran Ctrl+I, couleur vers glyphe/fond Maj+C/Maj+B | suivent la décision A1 de Mickaël sur `main` (commit dd9482c) ; Maj+T reste la transparence | d'autres lettres |
 | Les touches de contexte (sélection, texte, collage) suivent la table | changer une touche la change partout | garder flèches et Entrée fixes dans ces contextes |
 | Curseur de case qui part de la souris et s'efface quand elle bouge | passage souris ↔ clavier sans saut | curseur toujours visible |
 | Outils d'un coup (Remplissage, Pipette, Baguette) agissent à la première Entrée | une Entrée de moins | presser puis relâcher pour tous |

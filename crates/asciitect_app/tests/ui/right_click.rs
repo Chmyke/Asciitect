@@ -63,7 +63,7 @@ fn tapped_twice(
 #[test]
 fn a_tap_of_the_other_button_does_not_end_the_gesture() {
     let mut window = window();
-    window.state_mut().editor.session.tool = Tool::Line;
+    window.state_mut().editor.session.tool = Tool::Rect;
     let at = |window: &Window, x| cell_center(window, x, 1);
     let (start, end) = (at(&window, 1), at(&window, 5));
     let taps = [at(&window, 3), at(&window, 4)];
@@ -80,7 +80,7 @@ fn a_tap_of_the_other_button_does_not_end_the_gesture() {
     }
     window.state_mut().editor.session.undo();
     window.run();
-    assert_eq!(painted(&window), 0, "the line is one step");
+    assert_eq!(painted(&window), 0, "the rectangle is one step");
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn a_tap_of_the_left_button_does_not_end_a_right_gesture() {
 #[test]
 fn after_escape_a_right_press_with_the_left_button_held_starts_no_left_gesture() {
     let mut window = window();
-    window.state_mut().editor.session.tool = Tool::Line;
+    window.state_mut().editor.session.tool = Tool::Rect;
     let (start, middle) = (cell_center(&window, 1, 1), cell_center(&window, 4, 1));
     let escape = |pressed| Event::Key {
         key: Key::Escape,
@@ -135,7 +135,11 @@ fn after_escape_a_right_press_with_the_left_button_held_starts_no_left_gesture()
             button(start, PointerButton::Primary, false),
         ],
     );
-    assert_eq!(painted(&window), 0, "the cancelled line stays cancelled");
+    assert_eq!(
+        painted(&window),
+        0,
+        "the cancelled rectangle stays cancelled"
+    );
     assert_eq!(window.state().editor.session.gesture_button(), None);
 }
 

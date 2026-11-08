@@ -9,6 +9,7 @@ mod settings;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use asciitect_core::Well;
 use asciitect_text::FileText;
 use eframe::egui::{self, Ui, ViewportCommand};
 
@@ -26,7 +27,7 @@ use crate::recovery::Autosave;
 use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
 use crate::workshop::WorkshopSource;
-use asciitect_core::{Channel, ColorId, Well};
+use asciitect_core::{Channel, ColorId};
 
 /// An export the export dialog asked for.
 enum Output {
@@ -224,6 +225,7 @@ impl App {
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
+        crate::colors::screen_pick(ui.ctx(), &mut self.editor.session, &mut self.panels.colors);
         // A dialog takes the place of the reference panel, which ends its drag, if any.
         if self.dialog.is_some() {
             self.panels.reference.open = false;
@@ -442,6 +444,15 @@ impl App {
             }
             Action::Help => self.dialog = Some(Dialog::help()),
             Action::Settings => self.dialog = Some(Dialog::Settings),
+            Action::ScreenPicker => self.panels.colors.screen.request(),
+            Action::ColorToGlyph => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Glyph),
+            Action::ColorToBackground => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Background),
             Action::Fonts => {
                 self.editor.session.finish_glyph_stroke();
                 self.panels.fonts.open(&mut self.editor);
@@ -534,7 +545,7 @@ impl App {
                 }
             }
             Action::GlyphWindow => self.panels.colors.open_glyph_window(),
-            // Files, help, tools and turns are handled by `perform`.
+            // Files, help, tools, turns and the colors sent to a well are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
             | Action::RotateRight
@@ -546,9 +557,11 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::ScreenPicker
+            | Action::ColorToGlyph
+            | Action::ColorToBackground
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse

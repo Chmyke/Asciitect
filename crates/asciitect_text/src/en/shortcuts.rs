@@ -25,7 +25,6 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionZoomFit => "Fit to window",
         S::ActionPencil => "Pencil",
         S::ActionEraser => "Eraser",
-        S::ActionLine => "Line",
         S::ActionRect => "Rectangle",
         S::ActionBox => "Box",
         S::ActionEllipse => "Ellipse",
@@ -40,6 +39,9 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionBigPixels => "Big pixels",
         S::ActionReferenceTool => "Reference tool",
         S::ActionSwapColors => "Swap colors",
+        S::ActionScreenPicker => "Pick a color from the screen",
+        S::ActionColorToGlyph => "Send the color to the glyph",
+        S::ActionColorToBackground => "Send the color to the background",
         S::ActionToggleReference => "Show or hide the reference",
         S::ActionFlipHorizontal => "Flip horizontally",
         S::ActionFlipVertical => "Flip vertically",
@@ -105,7 +107,6 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::WhatZoomFit => "shows the whole drawing in the window",
         S::WhatPencil => "paints the brush cell by cell",
         S::WhatEraser => "empties the cells it passes over",
-        S::WhatLine => "draws a straight line",
         S::WhatRect => "draws a rectangle",
         S::WhatBoxTool => "draws a frame in box-drawing glyphs",
         S::WhatEllipse => "draws an ellipse",
@@ -121,6 +122,13 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::WhatReferenceTool => "moves and scales the reference image",
         S::WhatMoveLayerTool => "moves the whole layer",
         S::WhatSwapColors => "swaps the glyph color and the background",
+        S::WhatScreenPicker => "takes a color anywhere on the screen, with a loupe",
+        S::WhatColorToGlyph => {
+            "the swatch under the mouse, or the last color chosen, colors the glyph"
+        }
+        S::WhatColorToBackground => {
+            "the swatch under the mouse, or the last color chosen, fills the background"
+        }
         S::WhatToggleReference => "the image traced over",
         S::WhatSmallerBrush => "shrinks the brush or the line by one",
         S::WhatLargerBrush => "grows the brush or the line by one",

@@ -91,13 +91,7 @@ fn every_writing_tool_respects_the_mask() {
     for mask in masks() {
         let painted = Cell::from(mask.paint(Look::from(original()), brush()));
         let erased = Cell::from(mask.erase(Look::from(original())));
-        for tool in [
-            Tool::Pencil,
-            Tool::Line,
-            Tool::Rect,
-            Tool::Ellipse,
-            Tool::Fill,
-        ] {
+        for tool in [Tool::Pencil, Tool::Rect, Tool::Ellipse, Tool::Fill] {
             for filled in [false, true] {
                 let mut s = session_with(mask);
                 s.filled = filled;
@@ -148,7 +142,7 @@ fn the_preview_shows_what_will_be_written() {
             let written = screen_look(&s, cell_at(&s, TARGET));
             assert_eq!(shown, Some(written), "{tool:?} under {mask:?}");
         }
-        for tool in [Tool::Line, Tool::Rect, Tool::Ellipse] {
+        for tool in [Tool::Rect, Tool::Ellipse] {
             for filled in [false, true] {
                 let mut s = ready();
                 s.filled = filled;
@@ -457,13 +451,7 @@ fn reflections_write_through_the_mask() {
             }
             s
         };
-        for tool in [
-            Tool::Pencil,
-            Tool::Line,
-            Tool::Rect,
-            Tool::Ellipse,
-            Tool::Fill,
-        ] {
+        for tool in [Tool::Pencil, Tool::Rect, Tool::Ellipse, Tool::Fill] {
             let mut s = mirrored();
             s.set_tool(tool);
             click(&mut s, TARGET);
@@ -504,7 +492,7 @@ fn the_preview_shows_what_will_be_written_with_the_mirror() {
                 .collect();
             assert_eq!(shown, written, "{tool:?} under {mask:?}");
         }
-        for tool in [Tool::Line, Tool::Rect, Tool::Ellipse] {
+        for tool in [Tool::Rect, Tool::Ellipse] {
             for filled in [false, true] {
                 let mut s = ready();
                 s.filled = filled;

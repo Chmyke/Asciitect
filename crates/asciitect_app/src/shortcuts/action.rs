@@ -39,7 +39,6 @@ impl Group {
 pub enum Action {
     Pencil,
     Eraser,
-    Line,
     Rect,
     BoxTool,
     Ellipse,
@@ -54,6 +53,7 @@ pub enum Action {
     BigPixels,
     ReferenceTool,
     MoveLayerTool,
+    ScreenPicker,
     PickGlyph,
     GlyphWindow,
     GlyphColor1,
@@ -78,6 +78,8 @@ pub enum Action {
     PreviousColor,
     NextColor,
     SwapColors,
+    ColorToGlyph,
+    ColorToBackground,
     ResetColors,
     WriteGlyph,
     WriteColor,
@@ -139,10 +141,9 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 99] = [
+    pub const ALL: [Action; 101] = [
         Self::Pencil,
         Self::Eraser,
-        Self::Line,
         Self::Rect,
         Self::BoxTool,
         Self::Ellipse,
@@ -157,6 +158,7 @@ impl Action {
         Self::BigPixels,
         Self::ReferenceTool,
         Self::MoveLayerTool,
+        Self::ScreenPicker,
         Self::PickGlyph,
         Self::GlyphWindow,
         Self::GlyphColor1,
@@ -181,6 +183,8 @@ impl Action {
         Self::PreviousColor,
         Self::NextColor,
         Self::SwapColors,
+        Self::ColorToGlyph,
+        Self::ColorToBackground,
         Self::ResetColors,
         Self::WriteGlyph,
         Self::WriteColor,
@@ -273,7 +277,6 @@ impl Action {
         match self {
             Self::Pencil => "pencil",                          // text-ok
             Self::Eraser => "eraser",                          // text-ok
-            Self::Line => "line",                              // text-ok
             Self::Rect => "rect",                              // text-ok
             Self::BoxTool => "box",                            // text-ok
             Self::Ellipse => "ellipse",                        // text-ok
@@ -312,6 +315,9 @@ impl Action {
             Self::PreviousColor => "previous-color",           // text-ok
             Self::NextColor => "next-color",                   // text-ok
             Self::SwapColors => "swap-colors",                 // text-ok
+            Self::ScreenPicker => "screen-picker",             // text-ok
+            Self::ColorToGlyph => "color-to-glyph",            // text-ok
+            Self::ColorToBackground => "color-to-background",  // text-ok
             Self::ResetColors => "reset-colors",               // text-ok
             Self::WriteGlyph => "write-glyph",                 // text-ok
             Self::WriteColor => "write-color",                 // text-ok
@@ -383,7 +389,6 @@ impl Action {
         match self {
             Self::Pencil
             | Self::Eraser
-            | Self::Line
             | Self::Rect
             | Self::BoxTool
             | Self::Ellipse
@@ -397,6 +402,7 @@ impl Action {
             | Self::BigLetters
             | Self::BigPixels
             | Self::ReferenceTool
+            | Self::ScreenPicker
             | Self::MoveLayerTool => Group::Tools,
             Self::PickGlyph
             | Self::GlyphWindow
@@ -422,6 +428,8 @@ impl Action {
             | Self::PreviousColor
             | Self::NextColor
             | Self::SwapColors
+            | Self::ColorToGlyph
+            | Self::ColorToBackground
             | Self::ResetColors
             | Self::WriteGlyph
             | Self::WriteColor
@@ -488,7 +496,6 @@ impl Action {
         match self {
             Self::Pencil => Some(Icon::Pencil),
             Self::Eraser => Some(Icon::Eraser),
-            Self::Line => Some(Icon::Line),
             Self::Rect => Some(Icon::Rect),
             Self::BoxTool => Some(Icon::Box),
             Self::Ellipse => Some(Icon::Ellipse),
@@ -504,6 +511,7 @@ impl Action {
             Self::ReferenceTool => Some(Icon::Reference),
             Self::MoveLayerTool => Some(Icon::MoveTool),
             Self::SwapColors => Some(Icon::Swap),
+            Self::ScreenPicker => Some(Icon::Picker),
             Self::ResetColors => Some(Icon::Reset),
             Self::Paste => Some(Icon::Paste),
             Self::FlipHorizontal => Some(Icon::FlipHorizontal),
@@ -550,7 +558,6 @@ impl Action {
         let name = match self {
             Self::Pencil => ShortcutText::ActionPencil,
             Self::Eraser => ShortcutText::ActionEraser,
-            Self::Line => ShortcutText::ActionLine,
             Self::Rect => ShortcutText::ActionRect,
             Self::BoxTool => ShortcutText::ActionBox,
             Self::Ellipse => ShortcutText::ActionEllipse,
@@ -589,6 +596,9 @@ impl Action {
             Self::PreviousColor => ShortcutText::ActionPreviousColor,
             Self::NextColor => ShortcutText::ActionNextColor,
             Self::SwapColors => ShortcutText::ActionSwapColors,
+            Self::ScreenPicker => ShortcutText::ActionScreenPicker,
+            Self::ColorToGlyph => ShortcutText::ActionColorToGlyph,
+            Self::ColorToBackground => ShortcutText::ActionColorToBackground,
             Self::ResetColors => ShortcutText::ActionResetColors,
             Self::WriteGlyph => ShortcutText::ActionWriteGlyph,
             Self::WriteColor => ShortcutText::ActionWriteColor,
@@ -656,7 +666,6 @@ impl Action {
         match self {
             Self::Pencil => ShortcutText::WhatPencil,
             Self::Eraser => ShortcutText::WhatEraser,
-            Self::Line => ShortcutText::WhatLine,
             Self::Rect => ShortcutText::WhatRect,
             Self::BoxTool => ShortcutText::WhatBoxTool,
             Self::Ellipse => ShortcutText::WhatEllipse,
@@ -695,6 +704,9 @@ impl Action {
             Self::PreviousColor => ShortcutText::WhatPreviousColor,
             Self::NextColor => ShortcutText::WhatNextColor,
             Self::SwapColors => ShortcutText::WhatSwapColors,
+            Self::ScreenPicker => ShortcutText::WhatScreenPicker,
+            Self::ColorToGlyph => ShortcutText::WhatColorToGlyph,
+            Self::ColorToBackground => ShortcutText::WhatColorToBackground,
             Self::ResetColors => ShortcutText::WhatResetColors,
             Self::WriteGlyph => ShortcutText::WhatWriteGlyph,
             Self::WriteColor => ShortcutText::WhatWriteColor,
@@ -762,7 +774,6 @@ impl Action {
         match self {
             Self::Pencil => [plain(Key::B), None],
             Self::Eraser => [plain(Key::E), None],
-            Self::Line => [plain(Key::L), None],
             Self::Rect => [plain(Key::U), None],
             Self::BoxTool => [plain(Key::K), None],
             Self::Ellipse => [plain(Key::O), None],
@@ -778,7 +789,7 @@ impl Action {
             Self::ReferenceTool => [plain(Key::P), None],
             Self::MoveLayerTool => [plain(Key::V), None],
             Self::PickGlyph => [plain(Key::C), None],
-            Self::GlyphWindow => [shift(Key::C), None],
+            Self::GlyphWindow => [shift(Key::K), None],
             Self::GlyphColor1 => [digit(1, false), None],
             Self::GlyphColor2 => [digit(2, false), None],
             Self::GlyphColor3 => [digit(3, false), None],
@@ -801,6 +812,9 @@ impl Action {
             Self::PreviousColor => [character('<'), None],
             Self::NextColor => [character('>'), None],
             Self::SwapColors => [plain(Key::X), None],
+            Self::ScreenPicker => [ctrl(Key::I), None],
+            Self::ColorToGlyph => [shift(Key::C), None],
+            Self::ColorToBackground => [shift(Key::B), None],
             Self::ResetColors => [shift(Key::X), None],
             Self::WriteGlyph => [plain(Key::F2), None],
             Self::WriteColor => [plain(Key::F3), None],
@@ -850,7 +864,7 @@ impl Action {
             Self::ZoomIn => [plain(Key::Equals), character('+')],
             Self::ZoomOut => [plain(Key::Minus), None],
             Self::ZoomFit => [plain(Key::F), None],
-            Self::ToggleGrid => [ctrl(Key::G), None],
+            Self::ToggleGrid => [shift(Key::G), None],
             Self::Transparency => [shift(Key::T), None],
             Self::ToggleReference => [plain(Key::H), None],
             Self::ReferencePanel => [shift(Key::I), None],
@@ -887,7 +901,6 @@ impl Action {
         match self {
             Self::Pencil => Some(Tool::Pencil),
             Self::Eraser => Some(Tool::Eraser),
-            Self::Line => Some(Tool::Line),
             Self::Rect | Self::BoxTool => Some(Tool::Rect),
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
