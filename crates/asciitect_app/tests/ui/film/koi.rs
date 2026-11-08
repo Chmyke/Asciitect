@@ -57,7 +57,10 @@ fn ahead_of_koi(window: &Window, frame: usize) -> [(i32, i32); 2] {
             (ex + dx / norm * d).round() as i32,
             (ey + dy / norm * d).round() as i32,
         );
-        let free = |grid: &asciitect_core::Grid| grid.get(x, y).is_some_and(|c| c == asciitect_core::Cell::EMPTY);
+        let free = |grid: &asciitect_core::Grid| {
+            grid.get(x, y)
+                .is_some_and(|c| c == asciitect_core::Cell::EMPTY)
+        };
         assert!(free(koi) && free(pads), "open water at {x}, {y}");
         (x, y)
     };
@@ -146,7 +149,11 @@ pub(super) fn koi_clip(limit: usize) -> Reel {
         reel.click(&mut window, "draw a bubble");
         let doc = window.state().editor.session.doc();
         let ink = doc.cel(KOI_1, frame).unwrap().get(x, y).unwrap().ink;
-        assert_eq!(ink.map(|ink| ink.glyph), Some(bubble), "a bubble at {x}, {y}");
+        assert_eq!(
+            ink.map(|ink| ink.glyph),
+            Some(bubble),
+            "a bubble at {x}, {y}"
+        );
     }
     reel.frame(&mut window, "hold @900");
 
@@ -186,7 +193,11 @@ pub(super) fn koi_clip(limit: usize) -> Reel {
             for y in 0..doc.rows() as i32 {
                 for x in 0..doc.cols() as i32 {
                     let drawn = layer == KOI_1 && f == frame && spots.contains(&(x, y));
-                    assert_eq!(now.get(x, y) != was.get(x, y), drawn, "layer {layer} frame {f} at {x}, {y}");
+                    assert_eq!(
+                        now.get(x, y) != was.get(x, y),
+                        drawn,
+                        "layer {layer} frame {f} at {x}, {y}"
+                    );
                 }
             }
         }

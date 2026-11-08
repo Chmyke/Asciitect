@@ -158,7 +158,14 @@ pub(super) fn replace_clip(limit: usize) -> Reel {
     pick_glyph(&mut reel, &mut window, "To", '*');
     let doc = window.state().editor.session.doc();
     let (bar, star) = (doc.font.by_char('|'), doc.font.by_char('*'));
-    let settings = window.state().editor.session.filter_settings().expect("a filter is open").values().to_vec();
+    let settings = window
+        .state()
+        .editor
+        .session
+        .filter_settings()
+        .expect("a filter is open")
+        .values()
+        .to_vec();
     assert_eq!(settings, [ParamValue::Glyph(bar), ParamValue::Glyph(star)]);
     reel.frame(&mut window, "hold @1400");
 
@@ -175,12 +182,22 @@ pub(super) fn replace_clip(limit: usize) -> Reel {
 
     // Every drop of every frame is a snowflake, in the same place and color; nothing else moved.
     let doc = window.state().editor.session.doc();
-    let (bar, star) = (doc.font.by_char('|').unwrap(), doc.font.by_char('*').unwrap());
+    let (bar, star) = (
+        doc.font.by_char('|').unwrap(),
+        doc.font.by_char('*').unwrap(),
+    );
     for f in 0..doc.frames().len() {
         for layer in 0..RAIN_LAYER {
-            assert_eq!(doc.cel(layer, f), original.cel(layer, f), "layer {layer} of frame {f}");
+            assert_eq!(
+                doc.cel(layer, f),
+                original.cel(layer, f),
+                "layer {layer} of frame {f}"
+            );
         }
-        let (now, was) = (doc.cel(RAIN_LAYER, f).unwrap(), original.cel(RAIN_LAYER, f).unwrap());
+        let (now, was) = (
+            doc.cel(RAIN_LAYER, f).unwrap(),
+            original.cel(RAIN_LAYER, f).unwrap(),
+        );
         for y in 0..doc.rows() as i32 {
             for x in 0..doc.cols() as i32 {
                 let (now, was) = (now.get(x, y).unwrap(), was.get(x, y).unwrap());
