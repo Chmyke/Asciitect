@@ -176,7 +176,7 @@ const CLICKS = {
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 889, y: 89 },
-  [SLASH_GLYPH]: { x: 1203, y: 220 },
+  [SLASH_GLYPH]: { x: 1216, y: 220 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
