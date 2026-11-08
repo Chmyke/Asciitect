@@ -176,7 +176,8 @@ const CLICKS = {
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 889, y: 89 },
-  [SLASH_GLYPH]: { x: 1216, y: 220 },
+  // The tabs of the glyph sheet take one row since 0.1.19: the sheet starts 16 points higher.
+  [SLASH_GLYPH]: { x: 1216, y: 204 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 291, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
@@ -191,7 +192,8 @@ const CLICKS = {
   [FILTER_APPLY]: { x: 1211, y: 729 },
   [COLOR_12]: { x: 145, y: 118 },
   [ANIMATION_TAB]: { x: 1166, y: 85 },
-  [DUPLICATE_FRAME]: { x: 643, y: 585 },
+  // One unit of duration since 0.1.19: no frame rate beside the field, the frame buttons 62 points left.
+  [DUPLICATE_FRAME]: { x: 581, y: 585 },
   [FIRST_FRAME]: { x: 70, y: 585 },
   [LAST_FRAME]: { x: 225, y: 585 },
   [EFFECTS_TAB]: { x: 1124, y: 553 },
