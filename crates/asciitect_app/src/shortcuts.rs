@@ -564,7 +564,7 @@ mod tests {
         // A key another action has is refused; none at all is allowed.
         assert_eq!(rebind(Action::Help, ctrl(Key::S)), Err(Action::Save));
         assert_eq!(rebind(Action::Help, None), Ok(()));
-        assert_eq!(Action::Help.tip(), "Shortcuts and credits");
+        assert_eq!(Action::Help.tip(), "Help");
         reset_bindings();
         assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
     }
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(mac.tip(Action::Undo), "Undo · Cmd+Z");
         assert_eq!(mac.tip(Action::SaveAs), "Save as · Cmd+Shift+S");
         assert_eq!(mac.tip(Action::Pencil), "Pencil · B", "no Ctrl to rename");
-        assert_eq!(mac.tip(Action::Help), "Shortcuts and credits · F1");
+        assert_eq!(mac.tip(Action::Help), "Help · F1");
         let page = Keyboard {
             browser: true,
             mac: true,
@@ -825,7 +825,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 43);
+        assert_eq!(Action::ALL.len(), 47);
     }
 
     #[test]

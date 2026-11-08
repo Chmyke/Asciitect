@@ -1107,14 +1107,14 @@ mod tests {
     }
 
     #[test]
-    fn the_help_tells_the_version_once() {
+    fn about_tells_the_version_once() {
         let page = Harness::builder()
             .with_size(egui::vec2(800.0, 700.0))
             .build_ui_state(
                 |ui, dialog: &mut Dialog| {
                     show(ui.ctx(), dialog);
                 },
-                Dialog::help(),
+                Dialog::About,
             );
         let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
         assert_eq!(page.query_all_by_label(version).count(), 1);
