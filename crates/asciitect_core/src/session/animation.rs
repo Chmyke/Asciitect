@@ -10,6 +10,13 @@ impl Session {
     /// Closes the edits in progress, cancels any pointer or selection gesture, ends text entry and
     /// drops the selection.
     pub fn finish_cel_edit(&mut self) {
+        self.settle_cel_edit();
+        self.set_selection(None);
+    }
+
+    /// `finish_cel_edit` without dropping the selection: a floating paste or a moving selection
+    /// is cancelled, the selection at rest stays as it is.
+    pub(super) fn settle_cel_edit(&mut self) {
         self.finish_duration_edit();
         self.finish_block_edit();
         self.finish_motion_edit();
@@ -18,7 +25,6 @@ impl Session {
         self.cancel_selection_gesture();
         self.cancel_pointer_gesture();
         self.end_text();
-        self.set_selection(None);
     }
 
     /// Inserts a frame with the current duration after the current one and makes it current;
