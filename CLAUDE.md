@@ -163,9 +163,12 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
       garder la gomme par défaut.
    b. **Clic droit sur la palette, la planche des glyphes ou à la pipette : remplit le jeu
       droit** (dans le carré actif), au lieu de régler le fond comme aujourd'hui.
-   À cadrer à part (sort des préférences enregistrées en « gomme », format, tests). Toucher au
-   bloc du pinceau (`colors.rs`, `glyphs.rs`) seulement quand les changements en cours d'une
-   autre session y sont commités.
+   c. **Forme de chaque jeu : piste A1** (décision de Mickaël, 2026-11-08, sur planche
+      `docs/maquettes/bloc-pinceau/planche.png`) : deux carrés superposés, le carré avant est
+      l'aperçu (vrai glyphe, vraie couleur, vrai fond, proportions réelles de la case) ; détail
+      dans la section 3.3 de `docs/superpowers/specs/2026-11-08-deux-jeux-de-pinceau-design.md`.
+   À cadrer à part (sort des préférences enregistrées en « gomme », format, tests). L'aperçu aux
+   vraies proportions est déjà dans `main` (`432d5fd`, `colors::brush_cell`).
 
 12. Décidé le 2026-11-08,
    décisions de Mickaël (questions à choix, A1 partout) après l'audit de la timeline et de
