@@ -349,6 +349,18 @@ fn take_over_from_keys(ui: &Ui, response: &Response, editor: &mut Editor) {
     if (moved || pressed) && editor.key_cursor.pressed.is_none() {
         editor.key_cursor.hide();
     }
+    // The text caret is the cell cursor: it leads while text is being entered.
+    if editor.session.accepts_text()
+        && let Some(caret) = editor.session.text_cursor()
+    {
+        editor.key_cursor.at = Some(crate::canvas_overlay::on_screen(
+            &editor.session,
+            (caret.x, caret.y),
+        ));
+    }
+    // The drawing may have become smaller since the cursor was put (resize, undo, open).
+    let (cols, rows) = (editor.session.doc().cols(), editor.session.doc().rows());
+    editor.key_cursor.clamp(cols, rows);
     if let Some(at) = editor.key_cursor.at {
         editor.hover = Some(at);
     }
@@ -667,7 +679,8 @@ fn paint(
         let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
     }
-    if let Some((x, y)) = editor.key_cursor.at {
+    // While text is entered the caret, drawn above, is the cell cursor.
+    if let Some((x, y)) = editor.key_cursor.at.filter(|_| !session.accepts_text()) {
         let rect = cells(x, y, 1, 1);
         painter.rect_stroke(rect, 0.0, Stroke::new(2.0, theme::BLUE), StrokeKind::Inside);
     }

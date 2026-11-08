@@ -145,3 +145,58 @@ fn the_view_follows_the_cursor() {
     let cell = cell_rect(&window, 15, 4);
     assert!(area.contains_rect(cell), "{cell:?} is outside {area:?}");
 }
+
+#[test]
+fn the_text_caret_is_the_cell_cursor() {
+    let mut window = with_tool(Tool::Text);
+    cursor_at(&mut window, 1, 1);
+    key(&mut window, Key::Enter);
+    assert!(window.state().editor.session.accepts_text());
+    assert_eq!(window.state().editor.key_cursor.at, Some((1, 1)));
+    key(&mut window, Key::ArrowRight);
+    key(&mut window, Key::ArrowRight);
+    key(&mut window, Key::ArrowDown);
+    let editor = &window.state().editor;
+    let caret = editor.session.text_cursor().expect("a caret");
+    assert_eq!((caret.x, caret.y), (3, 2));
+    assert_eq!(
+        editor.key_cursor.at,
+        Some((3, 2)),
+        "one cursor: it follows the caret"
+    );
+}
+
+#[test]
+fn arrows_extend_a_held_press_on_a_selection_instead_of_nudging_it() {
+    let mut window = with_tool(Tool::Select);
+    drag(&mut window, &[(2, 2), (4, 3)]);
+    let bounds = |window: &Window| window.state().editor.session.selection().unwrap().bounds();
+    let before = bounds(&window);
+    // A press inside the selection holds it to move it.
+    window.state_mut().editor.key_cursor.at = Some((3, 2));
+    window.run();
+    key(&mut window, Key::Enter);
+    assert!(window.state().editor.key_cursor.pressed.is_some());
+    key(&mut window, Key::ArrowRight);
+    assert_eq!(window.state().editor.key_cursor.at, Some((4, 2)));
+    assert_eq!(
+        bounds(&window).x,
+        before.x,
+        "the arrow went to the gesture, it did not nudge the selection"
+    );
+}
+
+#[test]
+fn the_cursor_comes_back_into_a_smaller_drawing() {
+    let mut window = window();
+    window.state_mut().editor.key_cursor.at = Some((14, 7));
+    window.run();
+    window
+        .state_mut()
+        .editor
+        .session
+        .resize_canvas(8, 4, asciitect_core::Anchor::TOP_LEFT)
+        .unwrap();
+    window.run();
+    assert_eq!(window.state().editor.key_cursor.at, Some((7, 3)));
+}

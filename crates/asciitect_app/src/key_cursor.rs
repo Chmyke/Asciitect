@@ -34,8 +34,17 @@ impl KeyCursor {
             Some((x, y)) => (x + dx * by, y + dy * by),
             None => hover.unwrap_or(center),
         };
-        let clamp = |value: i32, count: u32| value.clamp(0, count.max(1) as i32 - 1);
-        self.at = Some((clamp(next.0, cols), clamp(next.1, rows)));
+        self.at = Some(next);
+        self.clamp(cols, rows);
+    }
+
+    /// Brings the cursor back inside a drawing of `cols` x `rows` cells, after the drawing has
+    /// become smaller (a resize, its undo, another file).
+    pub fn clamp(&mut self, cols: u32, rows: u32) {
+        if let Some((x, y)) = self.at {
+            let clamp = |value: i32, count: u32| value.clamp(0, count.max(1) as i32 - 1);
+            self.at = Some((clamp(x, cols), clamp(y, rows)));
+        }
     }
 
     /// Enter (Left) or Shift+Enter (Right) at the cursor. One-shot tools (Fill, Picker, Select
@@ -125,6 +134,21 @@ mod tests {
         cursor.at = Some((15, 7));
         cursor.step(None, (0, 0), 1, 1, false, 16, 8);
         assert_eq!(cursor.at, Some((15, 7)));
+    }
+
+    #[test]
+    fn clamp_brings_the_cursor_back_into_a_smaller_drawing() {
+        let mut cursor = KeyCursor {
+            at: Some((30, 20)),
+            pressed: None,
+        };
+        cursor.clamp(16, 8);
+        assert_eq!(cursor.at, Some((15, 7)));
+        cursor.clamp(40, 40);
+        assert_eq!(cursor.at, Some((15, 7)), "a bigger drawing moves nothing");
+        let mut hidden = KeyCursor::default();
+        hidden.clamp(4, 4);
+        assert_eq!(hidden.at, None);
     }
 
     #[test]

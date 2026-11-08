@@ -121,7 +121,9 @@ impl App {
                             Key::Home => session.text_home(),
                             Key::End => session.text_end(),
                             // A key that types its own character writes it: the caret moves
-                            // only by a press with no text, such as an arrow.
+                            // only by a press with no text, such as an arrow. (A page that
+                            // sends no text events for a printable key rebound to a cursor
+                            // action moves the caret there too: that is the rebound key.)
                             _ => {
                                 if let Some(hit) = hit
                                     && !any_text
@@ -197,7 +199,9 @@ impl App {
         } = hit;
         if let Some((dx, dy)) = cursor_step(action) {
             let session = &self.editor.session;
+            // A key press held on the selection is a gesture the arrows extend, not a nudge.
             if session.tool == asciitect_core::Tool::Select
+                && self.editor.key_cursor.pressed.is_none()
                 && (session.selection().is_some() || session.has_floating_selection())
             {
                 let by = if shifted { NUDGE_BY_EIGHT } else { 1 };
@@ -244,7 +248,7 @@ impl App {
     /// button, or the right one when `shifted`. With no cursor yet, it is put where a first
     /// step would put it.
     fn key_press(&mut self, shifted: bool) {
-        if self.editor.key_cursor.at.is_none() && self.editor.key_cursor.pressed.is_none() {
+        if self.editor.key_cursor.at.is_none() && true {
             self.key_cursor_step(0, 0, false);
         }
         let button = if shifted {
