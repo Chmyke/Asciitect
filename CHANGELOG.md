@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.1.14 · 2026-11-08
+## 0.1.15 · 2026-11-08
 
 - **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
+
+## 0.1.14 · 2026-11-08
+
+- **New** · The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.
 
 ## 0.1.13 · 2026-11-07
 

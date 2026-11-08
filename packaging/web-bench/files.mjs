@@ -110,7 +110,8 @@ const WINDOWS = {
  * bar and the tab row above the button, the spacing and font of the theme. The Mirror toggle also
  * moves with the layout of the tool options row (its groups, their widths and where the row breaks; the
  * Brush button, first of the row, pushed every other group to the right), and the slash with the glyph
- * list of the side panel (the glyphs before it and how many fit a row).
+ * list of the side panel (the glyphs before it, how many fit a row, and the zoom of the sheet, which
+ * opens at its smallest: 12-point buttons for the 8-pixel font).
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
@@ -175,7 +176,7 @@ const CLICKS = {
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 891, y: 133 },
-  [SLASH_GLYPH]: { x: 1215, y: 273 },
+  [SLASH_GLYPH]: { x: 1210, y: 242 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },

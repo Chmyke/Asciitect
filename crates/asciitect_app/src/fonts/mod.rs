@@ -407,8 +407,14 @@ impl FontPanel {
                     .inner
                     .clicked()
                 {
+                    let before = editor.session.drawing_font().clone();
                     match editor.session.finish_font_trial() {
-                        Ok(()) => applied = true,
+                        Ok(()) => {
+                            applied = true;
+                            if editor.session.doc().font != before {
+                                editor.font_applied();
+                            }
+                        }
                         Err(error) => {
                             // The drawing has its own font back: the trial starts again.
                             editor.session.begin_font_trial();

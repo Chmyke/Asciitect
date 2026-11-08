@@ -8,13 +8,24 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.14",
+        version: "0.1.15",
         date: "2026-11-08",
         items: &[
             ReleaseItem {
                 tag: Some(ReleaseTag::New),
                 en: "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
                 fr: "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.14",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.",
+                fr: "La planche des glyphes s'ouvre dézoomée autant que votre police reste lisible, donc bien plus de glyphes d'un coup ; les nouveaux boutons de zoom gardent votre choix jusqu'au prochain changement de police.",
             },
         ],
     },
