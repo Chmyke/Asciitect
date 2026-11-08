@@ -1,7 +1,7 @@
 //! Picking a glyph by typing it after C, and the character window driven by the keyboard alone.
 
 use crate::common::*;
-use asciitect_text::{FontsText, Phrase};
+use asciitect_text::{CommonText, FontsText, Phrase};
 use eframe::egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 
@@ -142,20 +142,70 @@ fn the_glyph_window_works_by_keyboard_only() {
     assert!(!window.state().panels.glyph_window.is_open());
 }
 
-#[test]
-fn enter_on_the_focused_close_button_only_closes_the_window() {
-    use asciitect_text::CommonText;
+/// Opens the window by its key and moves its highlight one row down, off the brush glyph.
+fn window_with_highlight_moved() -> Window {
     let mut window = window();
-    let before = window.state().editor.session.brush.glyph;
     window.key_press_modifiers(Modifiers::SHIFT, Key::K);
     window.run();
     assert!(window.state().panels.glyph_window.is_open());
+    key(&mut window, Key::ArrowDown);
+    assert!(window.state().panels.glyph_window.highlight().is_some());
+    window
+}
+
+/// Presses Tab until the close button of the window has the focus.
+fn tab_to_close_button(window: &mut Window) {
     let name = CommonText::Close.show();
-    let mut closes: Vec<_> = window.query_all_by_label(&name).collect();
-    closes.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
-    closes.first().expect("the close button").focus();
-    window.run();
+    for _ in 0..300 {
+        key(window, Key::Tab);
+        if window
+            .query_all_by_label(&name)
+            .any(|node| node.is_focused())
+        {
+            return;
+        }
+    }
+    panic!("Tab never reached the close button");
+}
+
+#[test]
+fn enter_on_the_focused_close_button_only_closes_the_window() {
+    let mut window = window_with_highlight_moved();
+    let before = window.state().editor.session.brush.glyph;
+    let moved = window.state().panels.glyph_window.highlight();
+    tab_to_close_button(&mut window);
+    assert_eq!(window.state().panels.glyph_window.highlight(), moved);
     key(&mut window, Key::Enter);
     assert!(!window.state().panels.glyph_window.is_open());
     assert_eq!(window.state().editor.session.brush.glyph, before);
+}
+
+#[test]
+fn the_keys_of_a_focused_widget_do_not_reach_the_canvas_cursor() {
+    let mut window = window_with_highlight_moved();
+    tab_to_close_button(&mut window);
+    key(&mut window, Key::ArrowRight);
+    assert!(window.state().editor.key_cursor.at.is_none());
+    key(&mut window, Key::Enter);
+    assert!(window.state().editor.key_cursor.at.is_none());
+    assert_eq!(window.state().editor.session.gesture_button(), None);
+}
+
+#[test]
+fn after_a_click_in_the_window_it_still_takes_the_arrows() {
+    let mut window = window_with_highlight_moved();
+    let moved = window.state().panels.glyph_window.highlight();
+    // A click on a tab of the window: the window stays open.
+    let mut tabs: Vec<_> = window.query_all_by_label("Digits").collect();
+    tabs.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    tabs.first().expect("the Digits tab").click();
+    window.run();
+    assert!(window.state().panels.glyph_window.is_open());
+    let before = window.state().panels.glyph_window.highlight();
+    key(&mut window, Key::ArrowRight);
+    assert_ne!(
+        window.state().panels.glyph_window.highlight(),
+        before,
+        "{moved:?}"
+    );
 }

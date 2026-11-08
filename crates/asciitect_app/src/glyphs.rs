@@ -490,6 +490,11 @@ pub struct SheetNav {
 }
 
 impl SheetNav {
+    /// The highlighted item, once a key has moved it.
+    pub fn at(&self) -> Option<usize> {
+        self.at
+    }
+
     /// Queues a key for the next drawing of the sheet, which knows its columns.
     pub fn push(&mut self, key: NavKey) {
         self.pending.push(key);

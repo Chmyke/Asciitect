@@ -40,6 +40,11 @@ impl GlyphWindow {
         self.tabs.selected()
     }
 
+    /// The item of the sheet the keys have highlighted, if any.
+    pub fn highlight(&self) -> Option<usize> {
+        self.nav.at()
+    }
+
     /// Hands the window a key of the keyboard: the arrows move its highlight, Enter chooses.
     pub fn key(&mut self, key: NavKey) {
         self.nav.push(key);
