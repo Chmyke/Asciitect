@@ -235,7 +235,7 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    Maj+O, A, `#` grille, Ctrl+Maj+Z, Ctrl+, réglages, `?` raccourcis, lettre d'outil répétée =
    variante suivante. **Schéma validé et lot cadré le 2026-11-08** : un seul lot (A2, contre ma
    reco de trois morceaux) ; spec `docs/superpowers/specs/2026-11-08-tout-au-clavier-design.md`
-   (relue par un constructeur ; grille passée de `#` à Ctrl+G, choix listés en section 12).
+   (relue par un constructeur ; grille passée de `#` à Maj+G, choix listés en section 12).
    **Codé le 2026-11-08** sur la branche `tout-au-clavier` (version 0.1.21), compte rendu dans
    l'« État » de `docs/superpowers/plans/2026-11-08-tout-au-clavier.md`.
 
