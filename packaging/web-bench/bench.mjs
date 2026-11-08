@@ -740,6 +740,66 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
   check('Alt opened no browser tab', tabs.length === 0, JSON.stringify(tabs));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });
+// A key changed in the shortcut editor, reached with the keyboard alone, is the one the page knows
+// after a reload: the preferences are kept by the browser. The bench cannot read the tool, so it reads
+// the picture: the pencil is the tool at the start, U chooses another one (the picture changes), and
+// the new key brings the pencil back (the first picture again).
+await scenario('a changed shortcut survives a reload', {}, async (b) => {
+  await waitState(b, 'running');
+  await sleep(500);
+  const focusOn = async (wanted) => {
+    let now;
+    for (let i = 0; i < 50; i++) {
+      now = await b.eval(`(() => { const a = document.activeElement; return a ? (a.id || a.tagName) : ''; })()`);
+      if (now === wanted) break;
+      await sleep(100);
+    }
+    return now;
+  };
+  // F1 opens the help menu, Enter chooses the list of shortcuts, three Tabs (Close, Mouse, Customize...) and Enter open the editor.
+  await press(b, 'F1', 'F1', 112);
+  await settled(b);
+  await press(b, 'Enter', 'Enter', 13);
+  check('the sheet has the focus in its search field', (await focusOn('INPUT')) === 'INPUT');
+  for (let i = 0; i < 3; i++) { await press(b, 'Tab', 'Tab', 9); await sleep(150); }
+  await press(b, 'Enter', 'Enter', 13);
+  await settled(b);
+  // The editor opens on its search field: Pencil alone is listed, then the search, three filters and the slot are four Tabs.
+  for (const ch of 'pencil') { await letter(b, ch); await sleep(60); }
+  await settled(b);
+  for (let i = 0; i < 4; i++) { await press(b, 'Tab', 'Tab', 9); await sleep(150); }
+  await press(b, 'Enter', 'Enter', 13);
+  await sleep(200);
+  await letter(b, 'y');
+  await settled(b);
+  await press(b, 'Escape', 'Escape', 27);
+  // The program keeps its settings a second after the last change: the reload waits until the browser holds the new key.
+  let kept = '';
+  for (let i = 0; i < 50 && !kept.includes('shortcut pencil'); i++) { await sleep(100); kept = (await b.eval(`localStorage.getItem('asciitect-preferences') ?? ''`)) ?? ''; }
+  check('the browser keeps the new key of the pencil', kept.includes('shortcut pencil'), kept.slice(-120));
+  const canvasFocus = await focusOn('asciitect_canvas');
+  check('closing the editor gives the focus back to the canvas', canvasFocus === 'asciitect_canvas', canvasFocus);
+  const tabs = await strays(b);
+  check('no Tab key left the page', tabs.length === 0, JSON.stringify(tabs));
+  const loaded = b.waitFor('Page.loadEventFired', 15000).then(() => 'loaded', () => 'no load');
+  await b.send('Page.reload');
+  check('the page loads again with no confirmation (nothing was drawn)', (await loaded) === 'loaded');
+  await waitState(b, 'running');
+  await sleep(500);
+  const pencil = await settled(b);
+  await letter(b, 'u');
+  const other = await settled(b);
+  check('U chooses another tool (the picture changes)', other !== pencil);
+  await letter(b, 'y');
+  const again = await settled(b);
+  check('Y, set before the reload, chooses the pencil again (the first picture is back)', again === pencil);
+  await letter(b, 'u');
+  await settled(b);
+  await letter(b, 'b');
+  const old = await settled(b);
+  check('B, the key it replaced, no longer does', old === other);
+  check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
+});
 await backupScenarios({ scenario, check, stroke, titleBecomes, waitState, main, panels, MEMORY_KEPT, program, allocator, ...files });
 
 main.close(); withoutProgram.close(); withoutGlue.close(); withBrokenProgram.close();

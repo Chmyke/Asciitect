@@ -38,6 +38,7 @@ mod layouts;
 mod masks;
 mod mirror;
 mod move_layer;
+mod no_mouse;
 mod onion;
 mod paste_text;
 mod playback;

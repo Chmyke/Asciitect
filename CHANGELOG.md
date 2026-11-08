@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.21 · 2026-11-08
+
+- **New** · Everything works from the keyboard now: arrows move a cell cursor, Enter draws, C then a typed character picks a glyph, and number keys pick colours and Shift+number the backgrounds.
+- **New** · Every shortcut can be changed, with two keys per action; if a key is already taken, Asciitect tells you who has it and offers to take it over.
+- **New** · The shortcuts window is now one big sheet that shows everything at once, with a search field and a Customize button.
+
 ## 0.1.20 · 2026-11-08
 
 - **New** · The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.
