@@ -39,12 +39,13 @@ pub enum BarText {
         undo: String,
     },
     // The strip over the canvas.
-    Grid,
-    Transparency,
     // The right panel.
     Typographer,
     Animation,
-    Fonts,
+    WhatTypographer,
+    WhatAnimation,
+    WhatApplyPaste,
+    WhatCancelPaste,
     // The drawing.
     /// The name of a drawing that has no file yet.
     Untitled,

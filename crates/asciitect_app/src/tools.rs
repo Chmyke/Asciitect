@@ -187,7 +187,7 @@ pub fn tool_tip(
         .iter()
         .filter(|variant| Some(**variant) != current)
         .map(|variant| match variant {
-            Variant::Action(_, action) => keys.tip(*action),
+            Variant::Action(_, action) => keys.named(*action),
             Variant::Box(style) => ToolText::BoxStyleNamed {
                 name: style_name(*style).to_string(),
             }
@@ -517,11 +517,11 @@ mod tests {
         let tip = |action, right| tool_tip(Keyboard::DESKTOP, action, None, right);
         assert_eq!(
             tip(Action::Pencil, Tool::Eraser),
-            "Pencil · B\nRight-click: set as right-click tool"
+            "Pencil: paints the brush cell by cell (B)\nRight-click: set as right-click tool"
         );
         assert_eq!(
             tip(Action::Eraser, Tool::Eraser),
-            "Eraser · E\nThis is the right-click tool"
+            "Eraser: empties the cells it passes over (E)\nThis is the right-click tool"
         );
         for action in [
             Action::Select,
@@ -536,7 +536,7 @@ mod tests {
         }
         assert_eq!(
             tip(Action::ReferenceTool, Tool::Eraser),
-            "Reference tool · P\nSelect, Text, Reference and Move layer cannot be the right-click tool"
+            "Reference tool: moves and scales the reference image (P)\nSelect, Text, Reference and Move layer cannot be the right-click tool"
         );
         let (what, does) = &crate::dialogs::MOUSE_HELP[1];
         assert_eq!(what.to_string(), "Right-click on a tool");
@@ -552,19 +552,19 @@ mod tests {
         let lasso = Some(Variant::Action(Icon::Lasso, Action::Lasso));
         assert_eq!(
             tip(Action::Lasso, lasso),
-            "Lasso · Q\nClick again: Rectangle selection · M, Magic wand · W\n\
+            "Lasso: picks the cells inside a free outline (Q)\nClick again: Rectangle selection (M), Magic wand (W)\n\
              Select, Text, Reference and Move layer cannot be the right-click tool"
         );
         let plain = Some(Variant::Action(Icon::Rect, Action::Rect));
         assert_eq!(
             tip(Action::Rect, plain),
-            "Rectangle · U\nClick again: Single box, Double box, Heavy box, Rounded box, ASCII box\n\
+            "Rectangle: draws a rectangle (U)\nClick again: Single box, Double box, Heavy box, Rounded box, ASCII box\n\
              Right-click: set as right-click tool"
         );
         let double = Some(Variant::Box(BoxStyle::Double));
         assert_eq!(
             tip(Action::BoxTool, double),
-            "Box · K\nClick again: Rectangle · U, Single box, Heavy box, Rounded box, ASCII box\n\
+            "Box: draws a frame in box-drawing glyphs (K)\nClick again: Rectangle (U), Single box, Heavy box, Rounded box, ASCII box\n\
              Right-click: set as right-click tool"
         );
     }

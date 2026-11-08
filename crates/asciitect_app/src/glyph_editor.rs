@@ -5,9 +5,10 @@ use eframe::egui::{
     self, PointerButton, Rect, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use asciitect_text::{CommonText, FontsText};
+use asciitect_text::{CommonText, FontsText, Phrase};
 
-use crate::{editor::Editor, theme, widgets};
+use crate::icons::{self, Icon};
+use crate::{editor::Editor, shortcuts, theme, widgets};
 
 #[derive(Default)]
 pub struct GlyphEditor {
@@ -104,7 +105,9 @@ impl GlyphEditor {
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
         ui.horizontal(|ui| {
             ui.strong(FontsText::GlyphEditor.to_string());
-            if ui.small_button(FontsText::NewGlyph.to_string()).clicked() {
+            let name = FontsText::NewGlyph.to_string();
+            let tip = shortcuts::tip(&name, &FontsText::WhatNewGlyph.show(), None);
+            if icons::labeled(ui, Icon::Plus, &name, &tip, true).clicked() {
                 editor.session.finish_glyph_stroke();
                 self.character.clear();
                 self.error = None;
@@ -202,11 +205,9 @@ impl GlyphEditor {
                 .rect_stroke(cell, 0.0, (1.5, theme::BLUE), StrokeKind::Inside);
         }
         ui.weak(FontsText::DrawErase.to_string());
-        if ui
-            .button(FontsText::DuplicateGlyph.to_string())
-            .on_hover_text(FontsText::DuplicateGlyphHint.to_string())
-            .clicked()
-        {
+        let name = FontsText::DuplicateGlyph.to_string();
+        let tip = shortcuts::tip(&name, &FontsText::WhatDuplicateGlyph.show(), None);
+        if icons::labeled(ui, Icon::DuplicateFrame, &name, &tip, true).clicked() {
             match editor.session.duplicate_glyph(id) {
                 Ok(id) => editor.session.use_glyph(Some(id)),
                 Err(error) => self.error = Some(error.to_string()),

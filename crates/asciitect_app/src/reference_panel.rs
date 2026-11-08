@@ -11,12 +11,12 @@ use std::sync::Arc;
 use asciitect_core::{Placement, Session};
 use asciitect_io::{AnimationFrame, ImageError, Imported, Job, Progress, Step};
 use eframe::egui::{
-    self, Button, Checkbox, Id, LayerId, Popup, PopupCloseBehavior, Rect, Response, Slider, Ui,
+    self, Checkbox, Id, LayerId, Popup, PopupCloseBehavior, Rect, Response, Slider, Ui,
 };
 
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
-use crate::shortcuts::{Action, Keyboard};
+use crate::shortcuts::{self, Action, Keyboard};
 use asciitect_text::{ErrorText, Phrase, ToolText};
 
 /// What the window says when an image cannot be read: `name`, the file's, then why, as for a
@@ -88,7 +88,11 @@ impl ReferencePanel {
             ui,
             Icon::Reference,
             &ToolText::ReferenceImage.show(),
-            &ToolText::ReferenceTip.show(),
+            &Keyboard::of(ui.ctx()).tip_as(
+                Action::ReferencePanel,
+                &ToolText::ReferenceImage.show(),
+                &Action::ReferencePanel.what(),
+            ),
             self.open,
             true,
         );
@@ -96,6 +100,11 @@ impl ReferencePanel {
             self.open = !self.open;
         }
         self.anchor = Some((response.rect, response.layer_id));
+    }
+
+    /// Opens the panel, or closes it: what a click on the button does.
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
     }
 
     /// The popup under the button; its opacity drag is one reference gesture. Returns what it asks
@@ -123,15 +132,36 @@ impl ReferencePanel {
     }
 }
 
+/// A Convert button: its icon and its words, and what it does.
+fn convert(ui: &mut Ui, name: ToolText, what: ToolText, enabled: bool) -> bool {
+    let name = name.show();
+    let tip = shortcuts::tip(&name, &what.show(), None);
+    icons::labeled(ui, Icon::Convert, &name, &tip, enabled).clicked()
+}
+
 /// The panel's controls, top to bottom. Returns what the person asked the window for.
 fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<ReferenceRequest> {
     let mut request = None;
     ui.horizontal(|ui| {
-        if ui.button(ToolText::ImportImage.show()).clicked() {
-            request = Some(ReferenceRequest::Import);
-        }
-        if ui.button(ToolText::PasteImage.show()).clicked() {
-            request = Some(ReferenceRequest::Paste);
+        for (icon, name, what, asked) in [
+            (
+                Icon::Import,
+                ToolText::ImportImage,
+                ToolText::WhatImportImage,
+                ReferenceRequest::Import,
+            ),
+            (
+                Icon::Paste,
+                ToolText::PasteImage,
+                ToolText::WhatPasteImage,
+                ReferenceRequest::Paste,
+            ),
+        ] {
+            let name = name.show();
+            let tip = shortcuts::tip(&name, &what.show(), None);
+            if icons::button(ui, icon, &name, &tip, false, true).clicked() {
+                request = Some(asked);
+            }
         }
     });
     ui.separator();
@@ -166,24 +196,30 @@ fn controls(ui: &mut Ui, editor: &mut Editor, slide: &mut Slide) -> Option<Refer
     {
         editor.session.toggle_reference();
     }
-    if ui
-        .add_enabled(enabled, Button::new(ToolText::RemoveReference.show()))
-        .clicked()
-    {
+    let remove = ToolText::RemoveReference.show();
+    let tip = shortcuts::tip(&remove, &ToolText::WhatRemoveReference.show(), None);
+    if icons::button(ui, Icon::Trash, &remove, &tip, false, enabled).clicked() {
         editor.session.remove_reference();
     }
     ui.separator();
     ui.strong(ToolText::Convert.show());
-    if ui
-        .add_enabled(enabled, Button::new(ToolText::ConvertReference.show()))
-        .clicked()
-    {
+    if convert(
+        ui,
+        ToolText::ConvertReference,
+        ToolText::WhatConvertReference,
+        enabled,
+    ) {
         request = Some(ReferenceRequest::ConvertReference);
     }
-    if ui.button(ToolText::ConvertImage.show()).clicked() {
+    if convert(ui, ToolText::ConvertImage, ToolText::WhatConvertImage, true) {
         request = Some(ReferenceRequest::ConvertImage);
     }
-    if ui.button(ToolText::ConvertPasted.show()).clicked() {
+    if convert(
+        ui,
+        ToolText::ConvertPasted,
+        ToolText::WhatConvertPasted,
+        true,
+    ) {
         request = Some(ReferenceRequest::ConvertPasted);
     }
     request

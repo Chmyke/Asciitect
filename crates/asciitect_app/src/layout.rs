@@ -1,7 +1,7 @@
 //! Where the panels go around the canvas. What the top bar and the tools ask for goes back to
 //! `app` as an `Action`; the other panels act on the session themselves.
 
-use asciitect_text::{BarText, CommonText, Phrase, ShortcutText};
+use asciitect_text::{BarText, CommonText, Phrase};
 use eframe::egui::{self, Ui};
 
 use crate::canvas::{self, Surface};
@@ -11,7 +11,7 @@ use crate::glyph_window::GlyphWindow;
 use crate::glyphs::{self, GlyphSheet};
 use crate::icons::{self, Icon};
 use crate::resize::ResizePanel;
-use crate::shortcuts::Action;
+use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
 
 /// Width of the tool column, in points: one 32-point button and its margins.
@@ -91,25 +91,21 @@ pub struct Panels {
 /// The width of the vertical line between two groups of the strip, in points.
 const SEPARATOR_WIDTH: f32 = 6.0;
 
-/// The label of the button that lays a floating paste, and the key that does the same.
-const APPLY: (CommonText, ShortcutText) = (CommonText::Apply, ShortcutText::KeyEnter);
-
-/// The label of the button that drops a floating paste, and the key that does the same.
-const CANCEL: (CommonText, ShortcutText) = (CommonText::Cancel, ShortcutText::KeyEsc);
-
-/// How wide a button that reads `text` is, framed, in points.
-fn button_width(ui: &Ui, text: &str) -> f32 {
-    let font = ui
-        .style()
-        .override_font_id
-        .clone()
-        .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()));
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER);
-    // Exact: egui's frame margin is integral (Margin is i8) and so is the padding of the theme.
-    galley.size().x + 2.0 * ui.spacing().button_padding.x
-}
+/// The buttons that lay and drop a floating paste: icon, name, what it does and its key.
+const PLACING: [(Icon, CommonText, BarText, egui::Key); 2] = [
+    (
+        Icon::Apply,
+        CommonText::Apply,
+        BarText::WhatApplyPaste,
+        egui::Key::Enter,
+    ),
+    (
+        Icon::Cancel,
+        CommonText::Cancel,
+        BarText::WhatCancelPaste,
+        egui::Key::Escape,
+    ),
+];
 
 /// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
 /// the first line are taken; a group is preceded by a separator, except at the start of a line.
@@ -151,13 +147,22 @@ fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool)
         // framed: where a widget ended up, framed or not, never moves a group to another line.
         let gap = ui.spacing().item_spacing.x;
         let turns = TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap;
-        let (grid, transparency) = (BarText::Grid.show(), BarText::Transparency.show());
-        let placing = button_width(ui, &APPLY.0.show()) + gap + button_width(ui, &CANCEL.0.show());
-        let toggles = button_width(ui, &grid) + gap + button_width(ui, &transparency);
+        let pair = 2.0 * icons::BUTTON + gap;
         let [turns_new_line, placing_new_line] =
-            group_breaks(ui.available_width(), gap, toggles, [turns, placing]);
-        ui.toggle_value(&mut surface.grid, grid);
-        ui.toggle_value(&mut surface.transparency, transparency);
+            group_breaks(ui.available_width(), gap, pair, [turns, pair]);
+        if bars::action_button(ui, Icon::Grid, Action::Grid, surface.grid, true) {
+            surface.grid = !surface.grid;
+        }
+        let transparency = surface.transparency;
+        if bars::action_button(
+            ui,
+            Icon::Transparency,
+            Action::Transparency,
+            transparency,
+            true,
+        ) {
+            surface.transparency = !surface.transparency;
+        }
         begin_group(ui, turns_new_line);
         let turnable = editor.session.can_turn_selection() && !playing;
         for (icon, action) in TURNS {
@@ -167,21 +172,17 @@ fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool)
         }
         begin_group(ui, placing_new_line);
         let floating = editor.session.has_floating_selection();
-        let apply = ui.add_enabled(floating, egui::Button::new(APPLY.0.show()));
-        if apply
-            .on_hover_text(APPLY.1.show())
-            .on_disabled_hover_text(APPLY.1.show())
-            .clicked()
-        {
-            editor.session.commit_floating();
-        }
-        let cancel = ui.add_enabled(floating, egui::Button::new(CANCEL.0.show()));
-        if cancel
-            .on_hover_text(CANCEL.1.show())
-            .on_disabled_hover_text(CANCEL.1.show())
-            .clicked()
-        {
-            editor.session.cancel_selection_gesture();
+        for (icon, name, what, key) in PLACING {
+            let name = name.show();
+            let key = shortcuts::key_name(key);
+            let tip = shortcuts::tip(&name, &what.show(), Some(&key));
+            if icons::button(ui, icon, &name, &tip, false, floating).clicked() {
+                if icon == Icon::Apply {
+                    editor.session.commit_floating();
+                } else {
+                    editor.session.cancel_selection_gesture();
+                }
+            }
         }
     });
     asked
@@ -264,16 +265,22 @@ pub fn show(
                 return;
             }
             ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(!panels.animation.active_tab, BarText::Typographer.show())
-                    .clicked()
-                {
+                let tab = |ui: &mut Ui, on: bool, name: BarText, what: BarText| {
+                    let tip = shortcuts::tip(&name.show(), &what.show(), None);
+                    ui.selectable_label(on, name.show())
+                        .on_hover_text(tip)
+                        .clicked()
+                };
+                let animation = panels.animation.active_tab;
+                if tab(
+                    ui,
+                    !animation,
+                    BarText::Typographer,
+                    BarText::WhatTypographer,
+                ) {
                     panels.animation.active_tab = false;
                 }
-                if ui
-                    .selectable_label(panels.animation.active_tab, BarText::Animation.show())
-                    .clicked()
-                {
+                if tab(ui, animation, BarText::Animation, BarText::WhatAnimation) {
                     editor.session.finish_glyph_stroke();
                     panels.animation.active_tab = true;
                 }
@@ -295,7 +302,7 @@ pub fn show(
                 return;
             }
             ui.horizontal(|ui| {
-                if ui.button(BarText::Fonts.show()).clicked() {
+                if bars::action_button(ui, Icon::Fonts, Action::Fonts, false, true) {
                     editor.session.finish_glyph_stroke();
                     open_fonts = true;
                 }

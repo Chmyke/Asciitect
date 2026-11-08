@@ -24,11 +24,12 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
         B::CutTo { size } => format!("Rogné à {size} × {size}").into(),
         B::CanvasCells { cols, rows } => format!("{cols} × {rows} cases").into(),
         B::CroppedUndoRestores { undo } => format!("Rogné · {undo} pour revenir").into(),
-        B::Grid => "Grille".into(),
-        B::Transparency => "Transparence".into(),
         B::Typographer => "Typographe".into(),
         B::Animation => "Animation".into(),
-        B::Fonts => "Polices…".into(),
+        B::WhatTypographer => "glyphes, couleurs et polices".into(),
+        B::WhatAnimation => "la timeline, ses calques et leurs effets".into(),
+        B::WhatApplyPaste => "pose le collage flottant".into(),
+        B::WhatCancelPaste => "abandonne le collage flottant".into(),
         B::Untitled => "Sans titre".into(),
     }
 }

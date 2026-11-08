@@ -11,14 +11,15 @@ use std::collections::BTreeMap;
 
 use asciitect_convert::{Candidate, Colours, GlyphChoices, Ranked, Rule, Shade};
 use asciitect_core::{Font, GlyphId, Rgb};
-use asciitect_text::WorkshopText;
+use asciitect_text::{Phrase, WorkshopText};
 use eframe::egui::{
-    self, Align, Button, Color32, CursorIcon, Label, Layout, Rect, Response, RichText, Sense,
-    StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
+    self, Align, Color32, CursorIcon, Label, Layout, Rect, Response, RichText, Sense, StrokeKind,
+    Ui, UiBuilder, Vec2, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::glyphs::{self, GlyphSheet as Atlas};
-use crate::theme;
+use crate::icons::{self, Icon};
+use crate::{shortcuts, theme};
 
 /// The glyph tiles: the glyph of the shade, then those that may replace it.
 pub const TILES: usize = 8;
@@ -458,20 +459,27 @@ fn choice_buttons(ui: &mut Ui, seen: &Seen) -> Option<Action> {
     let glyph = seen.picked.and_then(|picked| picked.shade.glyph);
     let banned = glyph.is_some_and(|id| seen.glyphs.is_banned(id));
     let favourite = glyph.is_some_and(|id| seen.glyphs.is_favourite(id));
-    let width = (ui.available_width() - GAP) / 2.0;
-    let height = ui.spacing().interact_size.y;
     let mut action = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
-        let ban = ui.add_enabled(
+        let tip = |name: WorkshopText, what: WorkshopText| {
+            shortcuts::tip(&name.show(), &what.show(), None)
+        };
+        let ban = icons::button(
+            ui,
+            Icon::Ban,
+            &WorkshopText::BanGlyph.show(),
+            &tip(WorkshopText::BanGlyph, WorkshopText::WhatBan),
+            banned,
             glyph.is_some(),
-            Button::selectable(banned, WorkshopText::BanGlyph.to_string())
-                .min_size(vec2(width, height)),
         );
-        let favour = ui.add_enabled(
+        let favour = icons::button(
+            ui,
+            Icon::Favourite,
+            &WorkshopText::FavouriteGlyph.show(),
+            &tip(WorkshopText::FavouriteGlyph, WorkshopText::WhatFavourite),
+            favourite,
             glyph.is_some(),
-            Button::selectable(favourite, WorkshopText::FavouriteGlyph.to_string())
-                .min_size(vec2(width, height)),
         );
         if let Some(id) = glyph {
             if ban.clicked() {

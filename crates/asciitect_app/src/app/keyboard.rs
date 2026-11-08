@@ -132,7 +132,7 @@ impl App {
                     modifiers,
                     ..
                 } => {
-                    if widget_has_focus && focused_widget_owns(key) {
+                    if widget_has_focus && !modifiers.command && focused_widget_owns(key) {
                         continue;
                     }
                     if key == Key::Escape && self.escape_is_taken() {

@@ -52,14 +52,15 @@ pub(super) fn block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
         shape: shape.show().into_owned(),
     }
     .show();
+    let tip = crate::shortcuts::tip(&name, &ToolText::WhatGradientMenu.show(), None);
     let tip = if session.gradient_ramp().steps.len() < 2 {
         format!(
-            "{name}
+            "{tip}
 {}",
             ToolText::GradientTooFew.show()
         )
     } else {
-        name.to_string()
+        tip
     };
     let size = vec2(brush_width(ui), toggle_height(ui));
     let button = menu_button(ui, size, &name, &tip, |painter, rect, ink| {
@@ -99,6 +100,7 @@ fn dither_row(ui: &mut Ui, session: &mut Session, stepper: &mut StepperState) {
             field: ToolText::GradientDitherField.to_string(),
             smallest: ToolText::DitherNone.to_string(),
             largest: ToolText::DitherFull.to_string(),
+            keys: [None, None],
         };
         let value = u32::from(session.gradient_dither());
         if let Some(asked) = stepper::show(ui, stepper, value, &(0..=100), DITHER_DIGITS, &names) {

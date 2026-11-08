@@ -7,9 +7,10 @@ use eframe::egui::{
 };
 
 use super::selection::FrameSelection;
-use super::{AnimationPanel, OnionSpan};
+use super::{AnimationPanel, OnionSpan, commands};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::shortcuts::{self, Action, Keyboard};
 use crate::{theme, widgets};
 use asciitect_text::{DialogText, Phrase, TimelineText};
 
@@ -43,7 +44,7 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     widgets::row(ui, |ui| {
         playback(ui, editor, panel);
         ui.separator();
-        display(ui, panel);
+        display(ui, editor, panel);
         ui.separator();
         duration(ui, editor, panel);
         ui.separator();
@@ -62,80 +63,94 @@ pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<
 }
 
 fn playback(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
-    let count = editor.session.doc().frames().len();
-    let current = editor.session.frame();
-    let first = TimelineText::FirstFrame.show();
-    if icons::button(ui, Icon::FirstFrame, &first, &first, false, true).clicked() {
-        go_to(editor, panel, 0);
-    }
-    let previous = TimelineText::PreviousFrame.show();
-    if icons::button(ui, Icon::PreviousFrame, &previous, &previous, false, true).clicked() {
-        go_to(editor, panel, (current + count - 1) % count);
-    }
-    let (icon, name) = if panel.playback.is_playing() {
-        (Icon::Pause, DialogText::Pause.show())
+    button(
+        ui,
+        editor,
+        panel,
+        Icon::FirstFrame,
+        Action::FirstFrame,
+        None,
+    );
+    button(
+        ui,
+        editor,
+        panel,
+        Icon::PreviousFrame,
+        Action::PreviousFrame,
+        None,
+    );
+    let (icon, name, what) = if panel.playback.is_playing() {
+        (Icon::Pause, DialogText::Pause, TimelineText::WhatPause)
     } else {
-        (Icon::Play, DialogText::Play.show())
+        (Icon::Play, DialogText::Play, TimelineText::WhatPlay)
     };
-    // One frame has nothing to play, and playing it would freeze the canvas for good: the
-    // button stays in its place, greyed, until a second frame comes.
-    if icons::button(ui, icon, &name, &name, false, count > 1).clicked() {
-        if panel.playback.is_playing() {
-            panel.playback.stop();
-        } else {
-            editor.session.finish_cel_edit();
-            panel.revision = editor.session.revision();
-            panel.selection = FrameSelection::single();
-            panel.playback.start(
-                ui.input(|i| i.time),
-                editor.session.frame(),
-                editor.session.doc().frames(),
-            );
-            ui.ctx().request_repaint();
-        }
+    let words = (name.show().into_owned(), what.show().into_owned());
+    if button_as(ui, editor, panel, icon, Action::PlayPause, words, false) {
+        ui.ctx().request_repaint();
     }
-    let next = TimelineText::NextFrame.show();
-    if icons::button(ui, Icon::NextFrame, &next, &next, false, true).clicked() {
-        go_to(editor, panel, (current + 1) % count);
-    }
-    let last = TimelineText::LastFrame.show();
-    if icons::button(ui, Icon::LastFrame, &last, &last, false, true).clicked() {
-        go_to(editor, panel, count - 1);
-    }
+    button(ui, editor, panel, Icon::NextFrame, Action::NextFrame, None);
+    button(ui, editor, panel, Icon::LastFrame, Action::LastFrame, None);
 }
 
-/// Makes `frame` the current frame, alone.
-fn go_to(editor: &mut Editor, panel: &mut AnimationPanel, frame: usize) {
-    panel.playback.stop();
-    panel.selection = FrameSelection::single();
-    editor.session.set_frame(frame);
+/// An icon of the bar for `action`: named after it, greyed when it cannot be done, and a click
+/// does it as its key would. `what`, when given, says what it does in other words than the
+/// action's own. Returns whether it was clicked.
+fn button(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    icon: Icon,
+    action: Action,
+    what: Option<TimelineText>,
+) -> bool {
+    let what = what.map_or_else(|| action.what(), |what| what.show().into_owned());
+    let selected = match action {
+        Action::LoopPlayback => panel.looping,
+        Action::OnionSkin => panel.onion,
+        _ => false,
+    };
+    button_as(
+        ui,
+        editor,
+        panel,
+        icon,
+        action,
+        (action.label(), what),
+        selected,
+    )
+}
+
+/// `button` with its own name and words, `(name, what)`.
+fn button_as(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    panel: &mut AnimationPanel,
+    icon: Icon,
+    action: Action,
+    (name, what): (String, String),
+    selected: bool,
+) -> bool {
+    let enabled = commands::can(editor, panel, action) == Some(true);
+    let tip = Keyboard::of(ui.ctx()).tip_as(action, &name, &what);
+    let clicked = icons::button(ui, icon, &name, &tip, selected, enabled).clicked();
+    if clicked {
+        commands::act(editor, panel, action, ui.input(|i| i.time));
+    }
+    clicked
 }
 
 /// The switches of what the canvas shows while editing: looping playback and the onion skin,
 /// with the onion skin's span in a window that floats over the canvas.
-fn display(ui: &mut Ui, panel: &mut AnimationPanel) {
-    let loop_name = TimelineText::LoopPlayback.show();
-    let looping = icons::button(ui, Icon::Loop, &loop_name, &loop_name, panel.looping, true);
-    if looping.clicked() {
-        panel.looping = !panel.looping;
-    }
-    let onion = icons::button(
-        ui,
-        Icon::Onion,
-        &TimelineText::OnionSkin.show(),
-        &TimelineText::OnionSkinTip.show(),
-        panel.onion,
-        true,
-    );
-    if onion.clicked() {
-        panel.onion = !panel.onion;
-    }
+fn display(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
+    button(ui, editor, panel, Icon::Loop, Action::LoopPlayback, None);
+    button(ui, editor, panel, Icon::Onion, Action::OnionSkin, None);
+    let name = TimelineText::OnionSkinSettings.show();
     let settings = icons::button_sized(
         ui,
         Icon::Chevron,
         20.0,
-        &TimelineText::OnionSkinSettings.show(),
-        &TimelineText::OnionSkinSettingsTip.show(),
+        &name,
+        &shortcuts::tip(&name, &TimelineText::WhatOnionSkinSettings.show(), None),
         false,
         true,
     );
@@ -226,71 +241,38 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
     let count = editor.session.doc().frames().len();
     let many = picked.end() > picked.start();
-    if icons::button(
+    button(ui, editor, panel, Icon::AddFrame, Action::AddFrame, None);
+    let duplicate = many.then_some(TimelineText::WhatDuplicatePicked);
+    button(
         ui,
-        Icon::AddFrame,
-        &TimelineText::AddFrame.show(),
-        &TimelineText::AddFrameTip.show(),
-        false,
-        true,
-    )
-    .clicked()
-    {
-        add_frame(editor, panel);
-    }
-    let duplicate_tip = if many {
-        TimelineText::DuplicatePickedFramesTip
-    } else {
-        TimelineText::DuplicateFrameTip
-    };
-    if icons::button(
-        ui,
+        editor,
+        panel,
         Icon::DuplicateFrame,
-        &TimelineText::DuplicateFrame.show(),
-        &duplicate_tip.show(),
-        false,
-        true,
-    )
-    .clicked()
-    {
-        duplicate_frames(editor, panel);
-    }
-    let all = picked.end() - picked.start() + 1 == count;
-    let delete_tip = if all {
-        TimelineText::KeepsOneFrame
-    } else if many {
-        TimelineText::DeletePickedFramesTip
+        Action::DuplicateFrame,
+        duplicate,
+    );
+    let delete = if picked.end() - picked.start() + 1 == count {
+        Some(TimelineText::KeepsOneFrame)
     } else {
-        TimelineText::DeleteFrameTip
+        many.then_some(TimelineText::WhatDeletePicked)
     };
-    let delete = TimelineText::DeleteFrame.show();
-    if icons::button(ui, Icon::Trash, &delete, &delete_tip.show(), false, !all).clicked() {
-        delete_frames(editor, panel);
-    }
-    if icons::button(
+    button(ui, editor, panel, Icon::Trash, Action::DeleteFrame, delete);
+    button(
         ui,
+        editor,
+        panel,
         Icon::MoveFrameLeft,
-        &TimelineText::MoveFrameLeft.show(),
-        &TimelineText::MoveLeft.show(),
-        false,
-        *picked.start() > 0,
-    )
-    .clicked()
-    {
-        move_frames(editor, panel, false);
-    }
-    if icons::button(
+        Action::MoveFrameLeft,
+        None,
+    );
+    button(
         ui,
+        editor,
+        panel,
         Icon::MoveFrameRight,
-        &TimelineText::MoveFrameRight.show(),
-        &TimelineText::MoveRight.show(),
-        false,
-        picked.end() + 1 < count,
-    )
-    .clicked()
-    {
-        move_frames(editor, panel, true);
-    }
+        Action::MoveFrameRight,
+        None,
+    );
 }
 
 /// Adds an empty frame after the current one, which becomes current, alone.

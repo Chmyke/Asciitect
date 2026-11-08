@@ -31,7 +31,20 @@ pub enum WorkshopText {
     // The settings column: the seed and the dice.
     Seed,
     Shuffle,
-    LockTip,
+    WhatApply,
+    WhatCancel,
+    WhatCompare,
+    WhatEditGlyphs,
+    WhatShuffle,
+    WhatShape,
+    WhatDensity,
+    WhatEdges,
+    WhatBlocks,
+    WhatDrawingPalette,
+    WhatFromImage,
+    WhatLock,
+    WhatBan,
+    WhatFavourite,
     /// The lock of a section; `section` is the key of its heading.
     LockSection {
         section: Box<WorkshopText>,

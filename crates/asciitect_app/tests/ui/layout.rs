@@ -1,4 +1,4 @@
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{CommonText, Phrase, ToolText};
 use std::path::PathBuf;
 
 use crate::common::*;
@@ -46,11 +46,16 @@ fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
         for tool in TOOLS {
             window.state_mut().perform(tool);
             window.run();
-            // The tallest buttons of the strip are the four turns, 32 points high: they end its
-            // last line.
-            let turn = window
+            // The buttons of the strip are icons, 32 points high, the four turns among them;
+            // Apply and Cancel end its last line.
+            let line = window
                 .get_by_role_and_label(Role::Button, &Action::FlipHorizontal.label())
+                .rect()
+                .height();
+            let cancel = window
+                .get_by_role_and_label(Role::Button, &CommonText::Cancel.show())
                 .rect();
+            let turn = egui::Rect::from_min_size(cancel.min, vec2(cancel.width(), line));
             // The Brush group comes first on the line.
             let options = brush_button(&window).rect();
             // Where the line of the options breaks, the last groups make another one.

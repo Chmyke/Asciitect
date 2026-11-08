@@ -7,7 +7,7 @@
 
 use asciitect_convert::{ColourSource, Method, Settings};
 use asciitect_core::{CellGeometry, CellShape, Document};
-use asciitect_text::WorkshopText;
+use asciitect_text::{Phrase, WorkshopText};
 use eframe::egui::{
     self, Button, DragValue, Label, Rect, Response, RichText, Sense, Slider, Ui, Vec2, WidgetInfo,
     WidgetType, emath::Numeric, vec2,
@@ -16,7 +16,8 @@ use eframe::egui::{
 use super::Tuning;
 use super::glyph_sheet::Sheet;
 use super::layout::button_height;
-use crate::theme;
+use crate::icons::{self, Icon};
+use crate::{shortcuts, theme};
 
 /// The names before a slider or a field: the column of names is as wide as the widest, so
 /// that none is cut.
@@ -38,11 +39,27 @@ const WIDEST_VALUE: &str = "-100";
 const LOCK: f32 = 18.0;
 
 /// The methods, in the order of their buttons.
-const METHODS: [(Method, WorkshopText); 4] = [
-    (Method::Shape, WorkshopText::MethodShape),
-    (Method::Density, WorkshopText::MethodDensity),
-    (Method::Edges, WorkshopText::MethodEdges),
-    (Method::Blocks, WorkshopText::MethodBlocks),
+const METHODS: [(Method, WorkshopText, WorkshopText); 4] = [
+    (
+        Method::Shape,
+        WorkshopText::MethodShape,
+        WorkshopText::WhatShape,
+    ),
+    (
+        Method::Density,
+        WorkshopText::MethodDensity,
+        WorkshopText::WhatDensity,
+    ),
+    (
+        Method::Edges,
+        WorkshopText::MethodEdges,
+        WorkshopText::WhatEdges,
+    ),
+    (
+        Method::Blocks,
+        WorkshopText::MethodBlocks,
+        WorkshopText::WhatBlocks,
+    ),
 ];
 
 /// What a frame of the column did to the tuning.
@@ -147,7 +164,9 @@ impl SettingsPanel {
         // width, and its length never moves the button.
         let heading = section(ui, &WorkshopText::SectionGlyphs, None);
         let edit = at_the_right(ui, heading, |ui| {
-            ui.button(WorkshopText::EditGlyphs.to_string())
+            let name = WorkshopText::EditGlyphs.to_string();
+            let tip = shortcuts::tip(&name, &WorkshopText::WhatEditGlyphs.show(), None);
+            icons::labeled(ui, Icon::Pencil, &name, &tip, true)
         });
         let density = settings.method == Method::Density;
         line(ui, self.sheet.summary(&doc.font, recipe, density));
@@ -208,7 +227,9 @@ impl SettingsPanel {
             if field.changed() {
                 shuffled = true;
             }
-            if ui.button(WorkshopText::Shuffle.to_string()).clicked() {
+            let name = WorkshopText::Shuffle.to_string();
+            let tip = shortcuts::tip(&name, &WorkshopText::WhatShuffle.show(), None);
+            if icons::labeled(ui, Icon::Shuffle, &name, &tip, true).clicked() {
                 seed = next_seed(settings.seed, ui.input(|input| input.time));
                 shuffled = true;
             }
@@ -226,13 +247,15 @@ impl SettingsPanel {
         let spacing = ui.spacing().item_spacing.x;
         let width = (ui.available_width() - 3.0 * spacing) / 4.0;
         ui.horizontal(|ui| {
-            for (method, name) in METHODS {
+            for (method, name, what) in METHODS {
                 let enabled = method != Method::Blocks || self.has_blocks;
+                let tip = shortcuts::tip(&name.show(), &what.show(), None);
                 let button = Button::new(name.to_string()).selected(settings.method == method);
                 let response = ui
                     .add_enabled_ui(enabled, |ui| ui.add_sized(vec2(width, height), button))
                     .inner
-                    .on_disabled_hover_text(WorkshopText::NoBlocks.to_string());
+                    .on_hover_text(&tip)
+                    .on_disabled_hover_text(format!("{tip}\n{}", WorkshopText::NoBlocks));
                 if response.clicked() && settings.method != method {
                     settings.method = method;
                     edited.changed = true;
@@ -250,13 +273,23 @@ fn colours(ui: &mut Ui, settings: &mut Settings, kept: &mut u8, edited: &mut Edi
     let width = (ui.available_width() - spacing) / 2.0;
     let from_image = matches!(settings.colours, ColourSource::FromImage(_));
     ui.horizontal(|ui| {
-        for (source, name) in [
-            (ColourSource::Drawing, WorkshopText::DrawingPalette),
-            (ColourSource::FromImage(*kept), WorkshopText::FromImage),
+        for (source, name, what) in [
+            (
+                ColourSource::Drawing,
+                WorkshopText::DrawingPalette,
+                WorkshopText::WhatDrawingPalette,
+            ),
+            (
+                ColourSource::FromImage(*kept),
+                WorkshopText::FromImage,
+                WorkshopText::WhatFromImage,
+            ),
         ] {
             let selected = from_image == matches!(source, ColourSource::FromImage(_));
+            let tip = shortcuts::tip(&name.show(), &what.show(), None);
             let button = Button::new(name.to_string()).selected(selected);
-            if ui.add_sized(vec2(width, height), button).clicked() && !selected {
+            let response = ui.add_sized(vec2(width, height), button).on_hover_text(tip);
+            if response.clicked() && !selected {
                 settings.colours = source;
                 edited.changed = true;
             }
@@ -376,7 +409,7 @@ fn lock_button(ui: &mut Ui, rect: Rect, section: &WorkshopText, locked: &mut boo
         theme::DIM
     };
     paint_lock(ui, rect, *locked, color);
-    response.on_hover_text(WorkshopText::LockTip.to_string());
+    response.on_hover_text(shortcuts::tip(&label, &WorkshopText::WhatLock.show(), None));
 }
 
 /// A padlock in lines, its shackle open when it is not `locked`.

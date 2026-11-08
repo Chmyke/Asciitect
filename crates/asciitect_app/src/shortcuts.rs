@@ -53,6 +53,28 @@ pub enum Action {
     RotateLeft,
     Help,
     Settings,
+    PlayPause,
+    PreviousFrame,
+    NextFrame,
+    FirstFrame,
+    LastFrame,
+    LoopPlayback,
+    OnionSkin,
+    AddFrame,
+    DuplicateFrame,
+    DeleteFrame,
+    MoveFrameLeft,
+    MoveFrameRight,
+    AddLayer,
+    DeleteLayer,
+    MoveLayerUp,
+    MoveLayerDown,
+    Grid,
+    Transparency,
+    Fonts,
+    ReferencePanel,
+    Filters,
+    ResetColors,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -79,6 +101,14 @@ const fn ctrl(key: Key) -> Option<Binding> {
     })
 }
 
+const fn ctrl_shift(key: Key) -> Option<Binding> {
+    Some(Binding {
+        key,
+        command: true,
+        shift: true,
+    })
+}
+
 const fn shift(key: Key) -> Option<Binding> {
     Some(Binding {
         key,
@@ -88,7 +118,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 65] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -132,6 +162,28 @@ impl Action {
         Self::RotateLeft,
         Self::Help,
         Self::Settings,
+        Self::PlayPause,
+        Self::PreviousFrame,
+        Self::NextFrame,
+        Self::FirstFrame,
+        Self::LastFrame,
+        Self::LoopPlayback,
+        Self::OnionSkin,
+        Self::AddFrame,
+        Self::DuplicateFrame,
+        Self::DeleteFrame,
+        Self::MoveFrameLeft,
+        Self::MoveFrameRight,
+        Self::AddLayer,
+        Self::DeleteLayer,
+        Self::MoveLayerUp,
+        Self::MoveLayerDown,
+        Self::Grid,
+        Self::Transparency,
+        Self::Fonts,
+        Self::ReferencePanel,
+        Self::Filters,
+        Self::ResetColors,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -181,8 +233,102 @@ impl Action {
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::PlayPause => ShortcutText::ActionPlayPause,
+            Self::PreviousFrame => ShortcutText::ActionPreviousFrame,
+            Self::NextFrame => ShortcutText::ActionNextFrame,
+            Self::FirstFrame => ShortcutText::ActionFirstFrame,
+            Self::LastFrame => ShortcutText::ActionLastFrame,
+            Self::LoopPlayback => ShortcutText::ActionLoopPlayback,
+            Self::OnionSkin => ShortcutText::ActionOnionSkin,
+            Self::AddFrame => ShortcutText::ActionAddFrame,
+            Self::DuplicateFrame => ShortcutText::ActionDuplicateFrame,
+            Self::DeleteFrame => ShortcutText::ActionDeleteFrame,
+            Self::MoveFrameLeft => ShortcutText::ActionMoveFrameLeft,
+            Self::MoveFrameRight => ShortcutText::ActionMoveFrameRight,
+            Self::AddLayer => ShortcutText::ActionAddLayer,
+            Self::DeleteLayer => ShortcutText::ActionDeleteLayer,
+            Self::MoveLayerUp => ShortcutText::ActionMoveLayerUp,
+            Self::MoveLayerDown => ShortcutText::ActionMoveLayerDown,
+            Self::Grid => ShortcutText::ActionGrid,
+            Self::Transparency => ShortcutText::ActionTransparency,
+            Self::Fonts => ShortcutText::ActionFonts,
+            Self::ReferencePanel => ShortcutText::ActionReferencePanel,
+            Self::Filters => ShortcutText::ActionFilters,
+            Self::ResetColors => ShortcutText::ActionResetColors,
         };
         name.to_string()
+    }
+
+    /// What the action does, as a tooltip says it after the name.
+    pub fn what(self) -> String {
+        match self {
+            Self::New => ShortcutText::WhatNew,
+            Self::Open => ShortcutText::WhatOpen,
+            Self::Save => ShortcutText::WhatSave,
+            Self::SaveAs => ShortcutText::WhatSaveAs,
+            Self::Export => ShortcutText::WhatExport,
+            Self::Undo => ShortcutText::WhatUndo,
+            Self::Redo => ShortcutText::WhatRedo,
+            Self::Cut => ShortcutText::WhatCut,
+            Self::Copy => ShortcutText::WhatCopy,
+            Self::Paste => ShortcutText::WhatPaste,
+            Self::Delete => ShortcutText::WhatDelete,
+            Self::SelectAll => ShortcutText::WhatSelectAll,
+            Self::Deselect => ShortcutText::WhatDeselect,
+            Self::ZoomIn => ShortcutText::WhatZoomIn,
+            Self::ZoomOut => ShortcutText::WhatZoomOut,
+            Self::ZoomFit => ShortcutText::WhatZoomFit,
+            Self::Pencil => ShortcutText::WhatPencil,
+            Self::Eraser => ShortcutText::WhatEraser,
+            Self::Line => ShortcutText::WhatLine,
+            Self::Rect => ShortcutText::WhatRect,
+            Self::BoxTool => ShortcutText::WhatBoxTool,
+            Self::Ellipse => ShortcutText::WhatEllipse,
+            Self::Fill => ShortcutText::WhatFill,
+            Self::Gradient => ShortcutText::WhatGradient,
+            Self::Picker => ShortcutText::WhatPicker,
+            Self::Select => ShortcutText::WhatSelect,
+            Self::Lasso => ShortcutText::WhatLasso,
+            Self::Wand => ShortcutText::WhatWand,
+            Self::Text => ShortcutText::WhatText,
+            Self::BigLetters => ShortcutText::WhatBigLetters,
+            Self::BigPixels => ShortcutText::WhatBigPixels,
+            Self::ReferenceTool => ShortcutText::WhatReferenceTool,
+            Self::MoveLayerTool => ShortcutText::WhatMoveLayerTool,
+            Self::SwapColors => ShortcutText::WhatSwapColors,
+            Self::ToggleReference => ShortcutText::WhatToggleReference,
+            Self::SmallerBrush => ShortcutText::WhatSmallerBrush,
+            Self::LargerBrush => ShortcutText::WhatLargerBrush,
+            Self::FlipHorizontal => ShortcutText::WhatFlipHorizontal,
+            Self::FlipVertical => ShortcutText::WhatFlipVertical,
+            Self::RotateRight => ShortcutText::WhatRotateRight,
+            Self::RotateLeft => ShortcutText::WhatRotateLeft,
+            Self::Help => ShortcutText::WhatHelp,
+            Self::Settings => ShortcutText::WhatSettings,
+            Self::PlayPause => ShortcutText::WhatPlayPause,
+            Self::PreviousFrame => ShortcutText::WhatPreviousFrame,
+            Self::NextFrame => ShortcutText::WhatNextFrame,
+            Self::FirstFrame => ShortcutText::WhatFirstFrame,
+            Self::LastFrame => ShortcutText::WhatLastFrame,
+            Self::LoopPlayback => ShortcutText::WhatLoopPlayback,
+            Self::OnionSkin => ShortcutText::WhatOnionSkin,
+            Self::AddFrame => ShortcutText::WhatAddFrame,
+            Self::DuplicateFrame => ShortcutText::WhatDuplicateFrame,
+            Self::DeleteFrame => ShortcutText::WhatDeleteFrame,
+            Self::MoveFrameLeft => ShortcutText::WhatMoveFrameLeft,
+            Self::MoveFrameRight => ShortcutText::WhatMoveFrameRight,
+            Self::AddLayer => ShortcutText::WhatAddLayer,
+            Self::DeleteLayer => ShortcutText::WhatDeleteLayer,
+            Self::MoveLayerUp => ShortcutText::WhatMoveLayerUp,
+            Self::MoveLayerDown => ShortcutText::WhatMoveLayerDown,
+            Self::Grid => ShortcutText::WhatGrid,
+            Self::Transparency => ShortcutText::WhatTransparency,
+            Self::Fonts => ShortcutText::WhatFonts,
+            Self::ReferencePanel => ShortcutText::WhatReferencePanel,
+            Self::Filters => ShortcutText::WhatFilters,
+            Self::ResetColors => ShortcutText::WhatResetColors,
+        }
+        .to_string()
     }
 
     /// The key of the action in the table in force (see `rebind`).
@@ -239,7 +385,29 @@ impl Action {
             Self::RotateRight => shift(Key::R),
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
-            Self::Settings => None,
+            Self::Settings => ctrl(Key::Comma),
+            Self::PlayPause => plain(Key::Space),
+            Self::PreviousFrame => ctrl(Key::ArrowLeft),
+            Self::NextFrame => ctrl(Key::ArrowRight),
+            Self::FirstFrame => plain(Key::Home),
+            Self::LastFrame => plain(Key::End),
+            Self::LoopPlayback => shift(Key::Space),
+            Self::OnionSkin => shift(Key::O),
+            Self::AddFrame => plain(Key::N),
+            Self::DuplicateFrame => shift(Key::D),
+            Self::DeleteFrame => shift(Key::Delete),
+            Self::MoveFrameLeft => ctrl_shift(Key::ArrowLeft),
+            Self::MoveFrameRight => ctrl_shift(Key::ArrowRight),
+            Self::AddLayer => ctrl_shift(Key::N),
+            Self::DeleteLayer => ctrl_shift(Key::Delete),
+            Self::MoveLayerUp => ctrl(Key::CloseBracket),
+            Self::MoveLayerDown => ctrl(Key::OpenBracket),
+            Self::Grid => shift(Key::G),
+            Self::Transparency => shift(Key::T),
+            Self::Fonts => ctrl(Key::T),
+            Self::ReferencePanel => shift(Key::I),
+            Self::Filters => shift(Key::F),
+            Self::ResetColors => shift(Key::X),
         }
     }
 
@@ -332,7 +500,7 @@ impl Action {
         }
     }
 
-    /// "Label · Shortcut" on the desktop, or just the label when the action has no key.
+    /// "Label: what it does (Shortcut)" on the desktop, without the key when it has none.
     pub fn tip(self) -> String {
         Keyboard::DESKTOP.tip(self)
     }
@@ -349,6 +517,16 @@ pub struct Keyboard {
     /// The command key is written Cmd, not Ctrl.
     pub mac: bool,
 }
+
+/// The actions whose key a browser keeps for itself, whatever the page does: Ctrl+N opens a
+/// window, Ctrl+T a tab, Ctrl+Shift+N a private window, Ctrl+Shift+Delete its history. A page
+/// gives them no key.
+const BROWSER_KEEPS: [Action; 4] = [
+    Action::New,
+    Action::Fonts,
+    Action::AddLayer,
+    Action::DeleteLayer,
+];
 
 /// Where `Keyboard::publish` leaves the page flag in the context.
 fn page_flag() -> Id {
@@ -397,7 +575,7 @@ impl Keyboard {
 
     /// The key of `action` here; `None` when it has none.
     pub fn binding(self, action: Action) -> Option<Binding> {
-        if !self.offers(action) || (self.browser && action == Action::New) {
+        if !self.offers(action) || (self.browser && BROWSER_KEEPS.contains(&action)) {
             return None;
         }
         action.binding()
@@ -419,16 +597,39 @@ impl Keyboard {
         if binding.shift {
             text.push_str(&ShortcutText::ModShift.to_string());
         }
-        text.push_str(binding.key.symbol_or_name());
+        text.push_str(&key_name(binding.key));
         text
     }
 
-    /// "Label · Shortcut", or just the label when the action has no key here.
+    /// "Label: what it does (Shortcut)", without the key when the action has none here.
     pub fn tip(self, action: Action) -> String {
+        self.tip_as(action, &action.label(), &action.what())
+    }
+
+    /// How the keys of two actions that do the two halves of a thing are written: "[ / ]".
+    pub fn pair(self, first: Action, second: Action) -> Option<String> {
+        let first = self.describe(self.binding(first)?);
+        let second = self.describe(self.binding(second)?);
+        Some(ShortcutText::KeyPair { first, second }.to_string())
+    }
+
+    /// The name of `action` and its key, "Lasso (Q)", or the name alone when it has none here.
+    pub fn named(self, action: Action) -> String {
         match self.binding(action) {
-            Some(binding) => format!("{} · {}", action.label(), self.describe(binding)),
+            Some(binding) => ShortcutText::NameKey {
+                name: action.label(),
+                key: self.describe(binding),
+            }
+            .to_string(),
             None => action.label(),
         }
+    }
+
+    /// The tooltip of a button that says `name` and `what` in its own words for `action`, with
+    /// the key of the action: Play and Pause share one key, say.
+    pub fn tip_as(self, action: Action, name: &str, what: &str) -> String {
+        let key = self.binding(action).map(|binding| self.describe(binding));
+        tip(name, what, key.as_deref())
     }
 
     /// The action bound to a key press here. Ctrl and Shift must match exactly; Alt never
@@ -456,6 +657,41 @@ impl Keyboard {
             }
         })
     }
+}
+
+/// A tooltip: "Name: what it does (Key)", without the key when there is none. Every button
+/// says it this way, an action of the table or not (Enter for Apply, Esc for Cancel).
+pub fn tip(name: &str, what: &str, key: Option<&str>) -> String {
+    let (name, what) = (name.to_owned(), what.to_owned());
+    match key {
+        Some(key) => ShortcutText::Tip {
+            name,
+            what,
+            key: key.to_owned(),
+        },
+        None => ShortcutText::TipNoKey { name, what },
+    }
+    .to_string()
+}
+
+/// How a key is written: in words in the language for the named keys a tooltip shows, the
+/// arrows as arrows, else egui's own symbol or name ("F1", "=").
+pub fn key_name(key: Key) -> String {
+    let named = match key {
+        Key::Enter => ShortcutText::KeyEnter,
+        Key::Escape => ShortcutText::KeyEsc,
+        Key::Space => ShortcutText::KeySpace,
+        Key::Home => ShortcutText::KeyHome,
+        Key::End => ShortcutText::KeyEnd,
+        Key::Delete => ShortcutText::KeyDelete,
+        Key::ArrowLeft => ShortcutText::KeyLeft,
+        Key::ArrowRight => ShortcutText::KeyRight,
+        Key::ArrowUp => ShortcutText::KeyUp,
+        Key::ArrowDown => ShortcutText::KeyDown,
+        // text-ok: egui names the other keys ("F1", "=")
+        _ => return key.symbol_or_name().to_owned(),
+    };
+    named.to_string()
 }
 
 /// The keys the actions come with, in `Action::ALL` order.
@@ -543,13 +779,19 @@ mod tests {
         assert_eq!(rebind(Action::Help, f2), Ok(()));
         assert_eq!(resolve(Key::F2, Modifiers::NONE), Some(Action::Help));
         assert_eq!(resolve(Key::F1, Modifiers::NONE), None);
-        assert_eq!(Action::Help.tip(), "Shortcuts and credits · F2");
+        assert_eq!(
+            Action::Help.tip(),
+            "Shortcuts and credits: every key and the credits (F2)"
+        );
         assert!(belongs_to_page(Key::F2, Modifiers::NONE, false));
         assert!(!belongs_to_page(Key::F1, Modifiers::NONE, false));
         // A key another action has is refused; none at all is allowed.
         assert_eq!(rebind(Action::Help, ctrl(Key::S)), Err(Action::Save));
         assert_eq!(rebind(Action::Help, None), Ok(()));
-        assert_eq!(Action::Help.tip(), "Shortcuts and credits");
+        assert_eq!(
+            Action::Help.tip(),
+            "Shortcuts and credits: every key and the credits"
+        );
         reset_bindings();
         assert_eq!(resolve(Key::F1, Modifiers::NONE), Some(Action::Help));
     }
@@ -648,17 +890,29 @@ mod tests {
 
     #[test]
     fn tooltips_name_the_action_and_its_key() {
-        assert_eq!(Action::Undo.tip(), "Undo · Ctrl+Z");
-        assert_eq!(Action::Pencil.tip(), "Pencil · B");
-        assert_eq!(Action::Ellipse.tip(), "Ellipse · O");
-        assert_eq!(Action::ZoomIn.tip(), "Zoom in · =");
+        assert_eq!(
+            Action::Undo.tip(),
+            "Undo: takes back the last change (Ctrl+Z)"
+        );
+        assert_eq!(
+            Action::Pencil.tip(),
+            "Pencil: paints the brush cell by cell (B)"
+        );
+        assert_eq!(Action::Ellipse.tip(), "Ellipse: draws an ellipse (O)");
+        assert_eq!(
+            Action::ZoomIn.tip(),
+            "Zoom in: shows the drawing bigger (=)"
+        );
         let save_as = Binding {
             key: Key::S,
             command: true,
             shift: true,
         };
         assert_eq!(describe(save_as), "Ctrl+Shift+S");
-        assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
+        assert_eq!(
+            Action::SaveAs.tip(),
+            "Save as: writes the drawing to a new file (Ctrl+Shift+S)"
+        );
     }
 
     #[test]
@@ -703,15 +957,18 @@ mod tests {
             Keyboard::DESKTOP.resolve(Key::N, Modifiers::COMMAND),
             Some(Action::New)
         );
-        assert_eq!(Action::New.tip(), "New · Ctrl+N");
-        assert_eq!(Action::SaveAs.tip(), "Save as · Ctrl+Shift+S");
+        assert_eq!(Action::New.tip(), "New: starts a new drawing (Ctrl+N)");
+        assert_eq!(
+            Action::SaveAs.tip(),
+            "Save as: writes the drawing to a new file (Ctrl+Shift+S)"
+        );
     }
 
     #[test]
     fn in_a_page_new_has_no_key_and_save_as_does_not_exist() {
         let page = Keyboard::BROWSER;
         assert_eq!(page.binding(Action::New), None);
-        assert_eq!(page.tip(Action::New), "New");
+        assert_eq!(page.tip(Action::New), "New: starts a new drawing");
         assert!(!page.offers(Action::SaveAs));
         assert_eq!(page.binding(Action::SaveAs), None);
         assert!(!page.actions().any(|action| action == Action::SaveAs));
@@ -724,7 +981,10 @@ mod tests {
             None
         );
         assert_eq!(page.resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
-        assert_eq!(page.tip(Action::Save), "Save · Ctrl+S");
+        assert_eq!(
+            page.tip(Action::Save),
+            "Save: writes the drawing to its file (Ctrl+S)"
+        );
         // No two actions of the page share a key.
         let keys: Vec<Binding> = page.actions().filter_map(|a| page.binding(a)).collect();
         for (index, key) in keys.iter().enumerate() {
@@ -738,16 +998,32 @@ mod tests {
             browser: false,
             mac: true,
         };
-        assert_eq!(mac.tip(Action::Undo), "Undo · Cmd+Z");
-        assert_eq!(mac.tip(Action::SaveAs), "Save as · Cmd+Shift+S");
-        assert_eq!(mac.tip(Action::Pencil), "Pencil · B", "no Ctrl to rename");
-        assert_eq!(mac.tip(Action::Help), "Shortcuts and credits · F1");
+        assert_eq!(
+            mac.tip(Action::Undo),
+            "Undo: takes back the last change (Cmd+Z)"
+        );
+        assert_eq!(
+            mac.tip(Action::SaveAs),
+            "Save as: writes the drawing to a new file (Cmd+Shift+S)"
+        );
+        assert_eq!(
+            mac.tip(Action::Pencil),
+            "Pencil: paints the brush cell by cell (B)",
+            "no Ctrl to rename"
+        );
+        assert_eq!(
+            mac.tip(Action::Help),
+            "Shortcuts and credits: every key and the credits (F1)"
+        );
         let page = Keyboard {
             browser: true,
             mac: true,
         };
-        assert_eq!(page.tip(Action::Export), "Export… · Cmd+E");
-        assert_eq!(page.tip(Action::New), "New");
+        assert_eq!(
+            page.tip(Action::Export),
+            "Export…: makes a PNG, a GIF or a text file of the drawing (Cmd+E)"
+        );
+        assert_eq!(page.tip(Action::New), "New: starts a new drawing");
     }
 
     #[test]
@@ -770,10 +1046,22 @@ mod tests {
             Some(Action::ToggleReference)
         );
         assert_eq!(resolve(Key::H, Modifiers::COMMAND | Modifiers::SHIFT), None);
-        assert_eq!(Action::FlipHorizontal.tip(), "Flip horizontally · Shift+H");
-        assert_eq!(Action::FlipVertical.tip(), "Flip vertically · Shift+V");
-        assert_eq!(Action::RotateRight.tip(), "Rotate right · Shift+R");
-        assert_eq!(Action::RotateLeft.tip(), "Rotate left · Shift+L");
+        assert_eq!(
+            Action::FlipHorizontal.tip(),
+            "Flip horizontally: mirrors the selection left to right (Shift+H)"
+        );
+        assert_eq!(
+            Action::FlipVertical.tip(),
+            "Flip vertically: mirrors the selection top to bottom (Shift+V)"
+        );
+        assert_eq!(
+            Action::RotateRight.tip(),
+            "Rotate right: turns the selection a quarter clockwise (Shift+R)"
+        );
+        assert_eq!(
+            Action::RotateLeft.tip(),
+            "Rotate left: turns the selection a quarter counterclockwise (Shift+L)"
+        );
         assert_eq!(Action::Copy.turn(), None);
         assert_eq!(Action::Line.turn(), None);
         // A page leaves a Shift+letter to the browser, like every plain character.
@@ -790,12 +1078,22 @@ mod tests {
             resolve(Key::CloseBracket, Modifiers::NONE),
             Some(Action::LargerBrush)
         );
-        assert_eq!(resolve(Key::OpenBracket, Modifiers::COMMAND), None);
+        // With Ctrl, the brackets move the layer: never the brush.
+        assert_eq!(
+            resolve(Key::OpenBracket, Modifiers::COMMAND),
+            Some(Action::MoveLayerDown)
+        );
         assert_eq!(Action::SmallerBrush.brush_step(), Some(-1));
         assert_eq!(Action::LargerBrush.brush_step(), Some(1));
         assert_eq!(Action::Pencil.brush_step(), None);
-        assert_eq!(Action::SmallerBrush.tip(), "Smaller brush · [");
-        assert_eq!(Action::LargerBrush.tip(), "Larger brush · ]");
+        assert_eq!(
+            Action::SmallerBrush.tip(),
+            "Smaller brush: shrinks the brush or the line by one ([)"
+        );
+        assert_eq!(
+            Action::LargerBrush.tip(),
+            "Larger brush: grows the brush or the line by one (])"
+        );
         // A page leaves a plain character to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::OpenBracket, Modifiers::NONE, true));
     }
@@ -810,7 +1108,6 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 43);
     }
 
     #[test]
@@ -820,10 +1117,20 @@ mod tests {
                 Key::M,
                 Action::Select,
                 SelectShape::Rect,
-                "Rectangle selection · M",
+                "Rectangle selection: picks a rectangle of cells (M)",
             ),
-            (Key::Q, Action::Lasso, SelectShape::Lasso, "Lasso · Q"),
-            (Key::W, Action::Wand, SelectShape::Wand, "Magic wand · W"),
+            (
+                Key::Q,
+                Action::Lasso,
+                SelectShape::Lasso,
+                "Lasso: picks the cells inside a free outline (Q)",
+            ),
+            (
+                Key::W,
+                Action::Wand,
+                SelectShape::Wand,
+                "Magic wand: picks the like cells that touch (W)",
+            ),
         ] {
             assert_eq!(resolve(key, Modifiers::NONE), Some(action), "{key:?}");
             assert_eq!(action.tool(), Some(Tool::Select), "{action:?}");
@@ -854,7 +1161,10 @@ mod tests {
             assert_eq!(action.rect_shape(), Some(shape), "{action:?}");
         }
         assert_eq!(Action::Ellipse.rect_shape(), None);
-        assert_eq!(Action::BoxTool.tip(), "Box · K");
+        assert_eq!(
+            Action::BoxTool.tip(),
+            "Box: draws a frame in box-drawing glyphs (K)"
+        );
         // A page leaves the plain letter to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::K, Modifiers::NONE, true));
     }
@@ -873,8 +1183,14 @@ mod tests {
             assert_eq!(Action::of_text_shape(shape), action);
         }
         assert_eq!(Action::Pencil.text_shape(), None);
-        assert_eq!(Action::BigLetters.tip(), "Big letters · J");
-        assert_eq!(Action::BigPixels.tip(), "Big pixels");
+        assert_eq!(
+            Action::BigLetters.tip(),
+            "Big letters: writes big letters in a FIGlet font (J)"
+        );
+        assert_eq!(
+            Action::BigPixels.tip(),
+            "Big pixels: writes big letters made of blocks"
+        );
         // The three stand together, in the order of the menu, where Text stood.
         let position = |action| Action::ALL.iter().position(|a| *a == action).unwrap();
         assert_eq!(position(Action::Text) + 1, position(Action::BigLetters));
@@ -891,7 +1207,10 @@ mod tests {
         assert_eq!(resolve(Key::D, Modifiers::NONE), Some(Action::Gradient));
         assert_eq!(resolve(Key::D, Modifiers::COMMAND), None);
         assert_eq!(Action::Gradient.tool(), Some(Tool::Gradient));
-        assert_eq!(Action::Gradient.tip(), "Gradient · D");
+        assert_eq!(
+            Action::Gradient.tip(),
+            "Gradient: paints a ramp of glyphs (D)"
+        );
         // A page leaves the plain letter to the browser, which a text field needs.
         assert!(!belongs_to_page(Key::D, Modifiers::NONE, true));
     }

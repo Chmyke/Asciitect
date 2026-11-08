@@ -40,6 +40,9 @@ fn app_with(cells: &[(i32, i32, char)]) -> App {
 fn themed(app: App, size: [f32; 2]) -> Window {
     let mut window = window_sized(app, vec2(size[0], size[1]));
     asciitect_app::theme::apply(&window.ctx);
+    // The harness fitted the drawing in its first frame, under egui's look: fit it again under
+    // the program's, as the program, which has its look from the start, does.
+    window.state_mut().editor.fit_pending = true;
     window.run();
     window
 }
@@ -97,10 +100,22 @@ fn tooltip_of(window: &mut Window, button: &str) -> String {
 fn a_greyed_button_still_says_its_key() {
     let mut window = window_of(app_with(&[(0, 0, '/')]));
     for (label, tip) in [
-        ("Flip horizontally", "Flip horizontally · Shift+H"),
-        ("Flip vertically", "Flip vertically · Shift+V"),
-        ("Rotate right", "Rotate right · Shift+R"),
-        ("Rotate left", "Rotate left · Shift+L"),
+        (
+            "Flip horizontally",
+            "Flip horizontally: mirrors the selection left to right (Shift+H)",
+        ),
+        (
+            "Flip vertically",
+            "Flip vertically: mirrors the selection top to bottom (Shift+V)",
+        ),
+        (
+            "Rotate right",
+            "Rotate right: turns the selection a quarter clockwise (Shift+R)",
+        ),
+        (
+            "Rotate left",
+            "Rotate left: turns the selection a quarter counterclockwise (Shift+L)",
+        ),
     ] {
         assert!(disabled(&window, label), "{label} starts greyed");
         assert_eq!(tooltip_of(&mut window, label), tip);
@@ -117,7 +132,10 @@ fn shows_tip(window: &mut Window, button: &str, tip: &str) -> bool {
 #[test]
 fn apply_and_cancel_say_their_key_greyed_or_not() {
     let mut window = window_of(app_with(&[(0, 0, '/')]));
-    for (button, tip) in [("Apply", "Enter"), ("Cancel", "Esc")] {
+    for (button, tip) in [
+        ("Apply", "Apply: sets the floating paste down (Enter)"),
+        ("Cancel", "Cancel: drops the floating paste (Esc)"),
+    ] {
         assert!(!shows_tip(&mut window, "Grid", tip), "no {tip} tip yet");
         assert!(disabled(&window, button));
         assert!(shows_tip(&mut window, button, tip), "{button} greyed");
@@ -127,7 +145,10 @@ fn apply_and_cancel_say_their_key_greyed_or_not() {
     window.state_mut().perform(Action::Paste);
     window.run();
     assert!(floating(&window));
-    for (button, tip) in [("Apply", "Enter"), ("Cancel", "Esc")] {
+    for (button, tip) in [
+        ("Apply", "Apply: sets the floating paste down (Enter)"),
+        ("Cancel", "Cancel: drops the floating paste (Esc)"),
+    ] {
         assert!(!shows_tip(&mut window, "Grid", tip), "no {tip} tip yet");
         assert!(!disabled(&window, button));
         assert!(shows_tip(&mut window, button, tip), "{button} live");
@@ -308,22 +329,24 @@ fn top_of(window: &Window, label: &str) -> f32 {
 }
 
 #[test]
-fn at_the_narrowest_size_the_four_buttons_wrap_together_with_apply_and_cancel() {
+fn at_the_narrowest_size_apply_and_cancel_wrap_together_under_the_four_buttons() {
     let window = themed(App::default(), NARROW);
     let grid = top_of(&window, "Grid");
     assert!(same_line(grid, top_of(&window, "Transparency")));
-    let turns = top_of(&window, "Flip horizontally");
-    assert!(
-        turns > grid + 8.0,
-        "the group wraps whole: Grid at y {grid}, Flip horizontally at y {turns}"
-    );
-    for label in BUTTONS.into_iter().chain(["Apply", "Cancel"]) {
+    for label in BUTTONS {
         let top = top_of(&window, label);
-        assert!(
-            same_line(top, turns),
-            "{label} at y {top}, not at y {turns}"
-        );
+        assert!(same_line(top, grid), "{label} at y {top}, not at y {grid}");
     }
+    let apply = top_of(&window, "Apply");
+    assert!(
+        apply > grid + 8.0,
+        "the group wraps whole: Grid at y {grid}, Apply at y {apply}"
+    );
+    let cancel = top_of(&window, "Cancel");
+    assert!(
+        same_line(cancel, apply),
+        "Cancel at y {cancel}, not at y {apply}"
+    );
 }
 
 /// The vertical line segments of the last frame, flattened: (x, top, bottom).

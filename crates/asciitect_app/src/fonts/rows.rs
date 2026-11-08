@@ -1,7 +1,7 @@
 //! A row of the font list: the font's name written with the font itself, and what it holds.
 
 use asciitect_core::Font;
-use asciitect_text::FontsText;
+use asciitect_text::{FontsText, Phrase, ShortcutText};
 use eframe::egui::{
     self, Align2, CursorIcon, FontId, Rect, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
     WidgetType, emath::GuiRounding, pos2, vec2,
@@ -152,7 +152,6 @@ pub(super) fn library_row(
         info.current_text_value = aside.clone();
         info
     });
-    let mut cut = false;
     if ui.is_rect_visible(rect) {
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
@@ -216,8 +215,8 @@ pub(super) fn library_row(
                 let boxes = name_boxes(cell, name, left, rect.center().y, pixels_per_point);
                 let step = cell.x;
                 let ellipsis = text_width(ui, ELLIPSIS, &body);
-                let (shown, was_cut) = letters_that_fit(boxes.len(), step, room, ellipsis);
-                cut = was_cut;
+                // The tooltip names the font whole: a name cut here is read there.
+                let (shown, cut) = letters_that_fit(boxes.len(), step, room, ellipsis);
                 for (ch, at) in name.chars().zip(&boxes).take(shown) {
                     if let Some(id) = font.by_char(ch) {
                         glyphs::paint_glyph(ui, sheet, font, id, *at, crate::theme::TEXT);
@@ -235,8 +234,7 @@ pub(super) fn library_row(
                 }
             }
             (font, _) => {
-                let (text, was_cut) = cut_text(ui, name, &body, room);
-                cut = was_cut;
+                let (text, _) = cut_text(ui, name, &body, room);
                 let color = if font.is_some() {
                     crate::theme::TEXT
                 } else {
@@ -252,12 +250,16 @@ pub(super) fn library_row(
             }
         }
     }
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    if cut {
-        response.on_hover_text(name)
-    } else {
-        response
+    // The arrows go through the list, as a click does.
+    let keys = ShortcutText::KeyPair {
+        first: crate::shortcuts::key_name(egui::Key::ArrowUp),
+        second: crate::shortcuts::key_name(egui::Key::ArrowDown),
     }
+    .to_string();
+    let what = FontsText::WhatTryFont.show();
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(crate::shortcuts::tip(name, &what, Some(&keys)))
 }
 
 /// The side of the spinner of a busy row: the height of its small text.
@@ -488,12 +490,10 @@ mod tests {
             "painted {painted:?} out of {row:?}"
         );
         assert!(letters > 0 && letters < 60, "{letters} letters drawn");
-        // The tooltip gives the whole name: it is read once in the row, once in the tooltip.
+        // The tooltip gives the whole name, what a click does and the keys of the list.
         let harness = hovered_row(name, Some(huge_font()), width);
-        assert_eq!(harness.query_all_by_label(name).count(), 2);
-        // A name that fits has no tooltip.
-        let harness = hovered_row("AA", Some(huge_font()), width);
-        assert_eq!(harness.query_all_by_label("AA").count(), 1);
+        let tip = format!("{name}: tries this font on the drawing (↑ / ↓)");
+        assert_eq!(harness.query_all_by_label(&tip).count(), 1);
     }
 
     #[test]
@@ -530,7 +530,8 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let name: &'static str = "An unreadable font with a name far too long for its row"; // text-ok: a name
         let harness = hovered_row(name, None, 120.0);
-        assert_eq!(harness.query_all_by_label(name).count(), 2);
+        let tip = format!("{name}: tries this font on the drawing (↑ / ↓)");
+        assert_eq!(harness.query_all_by_label(&tip).count(), 1);
     }
 
     #[test]

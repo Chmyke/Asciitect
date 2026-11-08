@@ -328,6 +328,10 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program does, or the handles lie off the canvas.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
             window.run();
@@ -899,6 +903,10 @@ fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
 fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program, which has its look from the start, does.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         send(&mut window, [Event::PointerGone]);
         let before = places(&window);
         let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
