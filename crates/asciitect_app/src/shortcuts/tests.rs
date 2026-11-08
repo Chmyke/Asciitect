@@ -858,3 +858,94 @@ fn the_page_takes_a_key_from_the_browser_exactly_when_its_own_table_owns_it() {
         }
     }
 }
+
+#[test]
+fn binding_text_round_trips() {
+    let digit = |digit, shift| Binding::Digit { digit, shift };
+    for binding in [
+        bound(plain(Key::F2)),
+        bound(plain(Key::PageUp)),
+        bound(ctrl(Key::S)),
+        bound(ctrl_shift(Key::S)),
+        bound(shift(Key::ArrowLeft)),
+        bound(plain(Key::Equals)),
+        digit(3, false),
+        digit(0, true),
+        Binding::Char('#'),
+        Binding::Char('|'),
+        Binding::Char('+'),
+        Binding::Char(':'),
+    ] {
+        let text = binding.to_text();
+        assert_eq!(Binding::from_text(&text), Some(binding), "{text}");
+    }
+    assert_eq!(bound(ctrl_shift(Key::S)).to_text(), "ctrl+shift+s");
+    assert_eq!(bound(plain(Key::PageUp)).to_text(), "pageup");
+    assert_eq!(digit(3, true).to_text(), "shift+digit:3");
+    assert_eq!(Binding::Char('#').to_text(), "char:#");
+    for bad in [
+        "",
+        "??",
+        "digit:10",
+        "digit:x",
+        "digit:03",
+        "ctrl+digit:3",
+        "char:",
+        "char:ab",
+    ] {
+        assert_eq!(Binding::from_text(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn every_key_round_trips_through_its_text() {
+    for key in Key::ALL.iter().copied() {
+        let binding = key_of(key, false, false);
+        assert_eq!(
+            Binding::from_text(&binding.to_text()),
+            Some(binding),
+            "{key:?}"
+        );
+    }
+}
+
+#[test]
+fn reset_of_swapped_slots_gives_the_defaults() {
+    let [first, second] = Action::Redo.default_keys();
+    assert_eq!(assign(Action::Redo, 0, None), Ok(()));
+    assert_eq!(assign(Action::Redo, 1, first), Ok(()));
+    assert_eq!(assign(Action::Redo, 0, second), Ok(()));
+    assert_eq!(Action::Redo.keys(), [second, first]);
+    reset(Action::Redo);
+    assert_eq!(Action::Redo.keys(), [first, second]);
+    reset_bindings();
+}
+
+#[test]
+fn apply_gives_back_what_overrides_took() {
+    assert_eq!(
+        assign(Action::ToggleGrid, 0, Some(bound(plain(Key::F9)))),
+        Ok(())
+    );
+    take(Action::Pencil, 0, bound(plain(Key::G)));
+    let changed = overrides();
+    assert!(changed.0.iter().any(|(action, _)| *action == Action::Fill));
+    reset_bindings();
+    assert!(overrides().0.is_empty());
+    apply(&changed);
+    assert_eq!(overrides(), changed);
+    reset_bindings();
+}
+
+#[test]
+fn apply_lets_two_actions_swap_their_keys() {
+    let (b, g) = (bound(plain(Key::B)), bound(plain(Key::G)));
+    let swapped = Overrides(vec![
+        (Action::Pencil, [Some(g), None]),
+        (Action::Fill, [Some(b), None]),
+    ]);
+    apply(&swapped);
+    assert_eq!(Action::Pencil.keys()[0], Some(g));
+    assert_eq!(Action::Fill.keys()[0], Some(b));
+    reset_bindings();
+}

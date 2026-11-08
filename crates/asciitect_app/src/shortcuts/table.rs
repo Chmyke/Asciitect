@@ -116,8 +116,11 @@ pub fn take(action: Action, slot: usize, binding: Binding) {
 /// Gives `action` the keys it comes with. A default key that another action holds now stays
 /// with that action, and the slot is left empty.
 pub fn reset(action: Action) {
-    for (slot, key) in action.default_keys().into_iter().enumerate() {
+    // Both slots are emptied first: a swapped pair would otherwise be in the way of itself.
+    for slot in 0..2 {
         set(action, slot, None);
+    }
+    for (slot, key) in action.default_keys().into_iter().enumerate() {
         if let Some(key) = key
             && in_the_way(action, slot, key).is_empty()
         {
@@ -134,4 +137,41 @@ pub fn reset_bindings() {
 /// Whether `action` has the keys it comes with.
 pub fn is_default(action: Action) -> bool {
     keys(action) == action.default_keys()
+}
+
+/// The actions whose keys differ from the ones they come with, as stored in the preferences.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Overrides(pub Vec<(Action, [Option<Binding>; 2])>);
+
+/// The actions whose keys are not the ones they come with, in `Action::ALL` order.
+pub fn overrides() -> Overrides {
+    Overrides(
+        Action::ALL
+            .into_iter()
+            .filter(|action| !is_default(*action))
+            .map(|action| (action, keys(action)))
+            .collect(),
+    )
+}
+
+/// Puts the table in the state `overrides` describe: the defaults, then each line in order. A
+/// line with a key another action holds is skipped (its action keeps the keys it comes with
+/// where free), so that the table never holds a key twice.
+pub fn apply(overrides: &Overrides) {
+    reset_bindings();
+    // Emptied first, so that two actions that swapped their keys can both be given them.
+    for (action, _) in &overrides.0 {
+        for slot in 0..2 {
+            set(*action, slot, None);
+        }
+    }
+    for (action, slots) in &overrides.0 {
+        let fits = slots
+            .iter()
+            .enumerate()
+            .all(|(slot, binding)| assign(*action, slot, *binding).is_ok());
+        if !fits {
+            reset(*action);
+        }
+    }
 }

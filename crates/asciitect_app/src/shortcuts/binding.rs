@@ -41,6 +41,67 @@ impl Binding {
     }
 }
 
+// The forms of the preferences file.
+const CTRL: &str = "ctrl+"; // text-ok
+const SHIFT: &str = "shift+"; // text-ok
+const DIGIT: &str = "digit:"; // text-ok
+const CHAR: &str = "char:"; // text-ok
+
+impl Binding {
+    /// How the binding is stored in the preferences: "ctrl+shift+s", "f2", "digit:3",
+    /// "shift+digit:3", "char:#".
+    pub fn to_text(self) -> String {
+        match self {
+            Self::Key {
+                key,
+                command,
+                shift,
+            } => {
+                let command = if command { CTRL } else { "" }; // text-ok
+                let shift = if shift { SHIFT } else { "" }; // text-ok
+                format!("{command}{shift}{}", key.name().to_lowercase())
+            }
+            Self::Digit { digit, shift } => {
+                let shift = if shift { SHIFT } else { "" }; // text-ok
+                format!("{shift}{DIGIT}{digit}")
+            }
+            Self::Char(sign) => format!("{CHAR}{sign}"),
+        }
+    }
+
+    /// The binding a stored text stands for; `None` for a text that names no key.
+    pub fn from_text(text: &str) -> Option<Binding> {
+        if let Some(sign) = text.strip_prefix(CHAR) {
+            let mut chars = sign.chars();
+            let sign = chars.next().filter(|_| chars.next().is_none())?;
+            return Some(Self::Char(sign));
+        }
+        let (command, rest) = match text.strip_prefix(CTRL) {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (shift, rest) = match rest.strip_prefix(SHIFT) {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        if let Some(digit) = rest.strip_prefix(DIGIT) {
+            let digit = digit.parse::<u8>().ok().filter(|digit| *digit <= 9)?;
+            // A digit is written as its own number, without a sign or a leading zero.
+            return (!command && digit.to_string() == rest[DIGIT.len()..])
+                .then_some(Self::Digit { digit, shift });
+        }
+        let key = Key::ALL
+            .iter()
+            .copied()
+            .find(|key| key.name().to_lowercase() == rest)?;
+        Some(Self::Key {
+            key,
+            command,
+            shift,
+        })
+    }
+}
+
 pub(super) const fn plain(key: Key) -> Option<Binding> {
     Some(Binding::Key {
         key,
