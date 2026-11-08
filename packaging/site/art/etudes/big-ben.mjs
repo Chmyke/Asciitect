@@ -13,7 +13,7 @@ export const meta = {
 
 const COLS = 64;
 const ROWS = 36;
-const FRAMES = 120;
+const FRAMES = 160; // the most a loop of 10 s holds at 60 ms: the minute hand turns 27 degrees a frame
 const CX = 17; // the clock: center cell
 const CY = 14;
 const R = 5.6;
@@ -110,20 +110,30 @@ function clock(cv, t, day) {
     cv.set(x, y, h % 3 === 0 ? (h % 6 === 0 ? '|' : '-') : '.', ink);
   }
   // Hands: the hour hand once round, the minute hand twelve times.
-  const hand = (turns, len, heavy) => {
+  // A hand is a clean digital line: one cell per step along its major axis, never two side by
+  // side, so a slanted hand stays one stroke wide.
+  const hand = (turns, len, heavy, color) => {
     const a = turns * TAU - Math.PI / 2;
-    for (let r = 0.8; r <= len; r += 0.25) {
-      const x = Math.round(CX + Math.cos(a) * r);
-      const y = Math.round(CY + Math.sin(a) * r);
-      const s = Math.abs(Math.sin(a));
-      const c = Math.abs(Math.cos(a));
-      let ch = s > 0.92 ? '|' : c > 0.92 ? (heavy ? '=' : '-') : Math.cos(a) * Math.sin(a) > 0 ? '\\' : '/';
-      if (r > len - 0.3 && !heavy) ch = c > 0.92 ? (Math.cos(a) > 0 ? '>' : '<') : s > 0.92 ? (Math.sin(a) > 0 ? 'v' : '^') : ch;
-      cv.set(x, y, ch, heavy ? '#000000' : '#3a2a10');
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    const s = Math.abs(uy);
+    const c = Math.abs(ux);
+    const major = Math.max(c, s);
+    const n = Math.round(len * major);
+    for (let i = 1; i <= n; i++) {
+      const x = Math.round(CX + (ux / major) * i);
+      const y = Math.round(CY + (uy / major) * i);
+      let ch = s > 0.92 ? '|' : c > 0.92 ? (heavy ? '=' : '-') : ux * uy > 0 ? '\\' : '/';
+      if (i === n && !heavy) ch = c > 0.92 ? (ux > 0 ? '>' : '<') : s > 0.92 ? (uy > 0 ? 'v' : '^') : ch;
+      cv.set(x, y, ch, color);
     }
   };
-  hand(t * 12, R - 1.2, false);
-  hand(t + 2 / 12, 3, true);
+  // Twelve turns a loop is fast (27 degrees a frame): the minute hand is also drawn faintly half a
+  // frame behind, so its sweep reads as one smooth motion.
+  const minute = t * 12;
+  hand(minute - 6 / FRAMES, R - 1.2, false, mix(face, '#3a2a10', 0.4));
+  hand(minute, R - 1.2, false, '#3a2a10');
+  hand(t + 2 / 12, 3, true, '#000000');
   cv.set(CX, CY, 'o', '#000000');
 }
 
@@ -192,7 +202,7 @@ function bus(cv, t, f) {
 
 function gulls(cv, t, f) {
   [[0, 0], [9, 2], [20, -1]].forEach(([dx, dy], i) => {
-    const x = Math.round(COLS + 4 - ((t * (COLS + 30) + dx * 1.7) % (COLS + 30)));
+    const x = Math.round(COLS + 4 - ((t * (COLS + 16) + dx * 1.7) % (COLS + 16)));
     const y = Math.round(4 + dy + i + Math.sin(TAU * t * 3 + i) * 0.7);
     const c = cv.get(x, y);
     if (c && x > CX + 8) cv.set(x, y, (f + i * 2) % 4 < 2 ? 'v' : '-', '#f4f4f0');
@@ -213,6 +223,6 @@ function scene(t, f) {
 }
 
 export function draw(font) {
-  const frames = loop(FRAMES, (f) => ({ ms: 70, cels: [scene((f % FRAMES) / FRAMES, f % FRAMES)] }));
+  const frames = loop(FRAMES, (f) => ({ ms: 60, cels: [scene((f % FRAMES) / FRAMES, f % FRAMES)] }));
   return { cols: COLS, rows: ROWS, font, layers: [{ name: 'Big Ben' }], frames };
 }
