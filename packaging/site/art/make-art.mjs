@@ -19,7 +19,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { slime } from './animations.mjs';
 import { campfire } from './campfire.mjs';
 import { PIECES as CLASSICS, build } from './classics.mjs';
 import { aquarium, lighthouse, planet } from './gallery-glyphs.mjs';
@@ -170,7 +169,6 @@ const PROJECTS = {
   aquarium: () => aquarium(FONT),
   lighthouse: () => lighthouse(FONT),
   planet: () => planet(FONT),
-  layers: () => slime(FONT),
   'koi-timelapse': () => koiTimelapse(FONT),
   'koi-pond': () => koiPond(FONT),
   rain: () => rainyCabin(FONT),

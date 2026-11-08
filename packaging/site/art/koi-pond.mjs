@@ -5,6 +5,7 @@
 // Like the timelapse, every cell carries a character a shade apart from its background, never
 // a block (check-glyph-art.mjs --on-color).
 import { C, LEAF, WATER, hash, noise, ray, shade } from './koi.mjs';
+import { loop } from './glyph-kit.mjs';
 import { Canvas } from './project-text.mjs';
 
 const W = 48;
@@ -242,7 +243,7 @@ function koi(k, f, below) {
 
 /** The pond: water at the bottom, the koi, the lily pads on top of them. */
 export function koiPond(font) {
-  const frames = Array.from({ length: FRAMES }, (_, f) => {
+  const frames = loop(FRAMES, (f) => {
     const below = water(f);
     return { ms: MS, cels: [below, koi(KOI[1], f, below), koi(KOI[0], f, below), pads(f)] };
   });

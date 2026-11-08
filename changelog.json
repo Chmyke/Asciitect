@@ -1,12 +1,17 @@
 [
   {
     "version": "0.1.13",
-    "date": "2026-11-07",
+    "date": "2026-11-08",
     "items": [
       {
         "tag": "new",
         "en": "Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.",
         "fr": "Asciitect parle maintenant français : il prend tout seul la langue de votre système, et la nouvelle roue des réglages vous laisse en changer quand vous voulez, sans redémarrer."
+      },
+      {
+        "tag": "new",
+        "en": "Hide, lock or solo a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.",
+        "fr": "Masquez, verrouillez ou isolez un calque pendant que l'animation tourne : elle continue sans broncher, de quoi regarder sous les nénuphars sans relancer la lecture."
       }
     ]
   },

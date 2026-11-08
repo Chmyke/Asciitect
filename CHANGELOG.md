@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.13 · 2026-11-07
+## 0.1.13 · 2026-11-08
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.
+- **New** · Hide, lock or solo a layer while your animation plays: it keeps right on playing, so you can peek under the lily pads without hitting Play again.
 
 ## 0.1.12 · 2026-10-30
 

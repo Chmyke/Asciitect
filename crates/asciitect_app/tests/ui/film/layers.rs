@@ -1,8 +1,7 @@
-//! The layers clips: an animation plays while the eyes of its layers are clicked, one layer
-//! hidden after another from the top, then shown again in the reverse order. Three drawings are
-//! filmed so that the best can be chosen: the koi pond (lily pads, then each koi), the cabin
-//! under the rain (rain, cabin, pines) and the slime (face, slime, floor). At the end every
-//! layer shows again and the drawing is the file's.
+//! The layers clip: the koi pond plays while the eyes of its layers are clicked, the lily pads,
+//! then each koi hidden in turn, then shown again in the reverse order. At the end every layer
+//! shows again and the drawing is the file's. (A cabin and the slime were filmed the same way
+//! on 2026-11-08; Mickael chose the koi.)
 
 use super::*;
 use asciitect_app::layout::TimelineHeight;
@@ -10,7 +9,7 @@ use eframe::egui::Vec2;
 
 const SIZE: Vec2 = Vec2::new(1280.0, 880.0);
 
-/// A drawing to film, the names of its layers bottom first, and how many of the top layers are
+/// The drawing to film, the names of its layers bottom first, and how many of the top layers are
 /// hidden in turn.
 pub(super) struct Show {
     clip: &'static str,
@@ -20,24 +19,10 @@ pub(super) struct Show {
 }
 
 pub(super) const KOI: Show = Show {
-    clip: "layers-koi",
+    clip: "layers-film",
     project: "../../packaging/site/art/koi-pond.asciitect",
     layers: &["Water", "Koi 2", "Koi 1", "Lily pads"],
     hidden: 3,
-};
-
-pub(super) const CABIN: Show = Show {
-    clip: "layers-cabin",
-    project: "../../packaging/site/art/rain.asciitect",
-    layers: &["Night", "Pines", "Cabin", "Rain"],
-    hidden: 3,
-};
-
-pub(super) const SLIME: Show = Show {
-    clip: "layers-slime",
-    project: "../../packaging/site/art/layers.asciitect",
-    layers: &["Floor", "Slime", "Face"],
-    hidden: 2,
 };
 
 /// The images of a clip filmed while the animation plays: each image stays until the next one,
@@ -172,14 +157,10 @@ pub(super) fn layers_clip(show: &Show, limit: usize) -> Reel {
 #[test]
 #[ignore = "films the layers: needs a graphics adapter and ASCIITECT_FILM_OUT"]
 fn film_the_layers() {
-    for show in [KOI, CABIN, SLIME] {
-        layers_clip(&show, usize::MAX).save(&out_dir().join(show.clip));
-    }
+    layers_clip(&KOI, usize::MAX).save(&out_dir().join(KOI.clip));
 }
 
 #[test]
-fn the_layers_clips_hide_the_top_layers_and_show_them_again() {
-    for show in [KOI, CABIN, SLIME] {
-        assert!(layers_clip(&show, 0).images.is_empty());
-    }
+fn the_layers_clip_hides_the_top_layers_and_shows_them_again() {
+    assert!(layers_clip(&KOI, 0).images.is_empty());
 }

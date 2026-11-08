@@ -2,6 +2,7 @@
 // layers: night, pines, cabin and rain each on a layer. The rain is one glyph, so that
 // replacing `|` with `*` on every frame turns the rain into snow. Every cell carries a character a shade apart from its background
 // (check-glyph-art.mjs --on-color).
+import { loop } from './glyph-kit.mjs';
 import { Canvas } from './project-text.mjs';
 
 const W = 48;
@@ -110,6 +111,6 @@ function rain(f) {
 
 export function rainyCabin(font) {
   const still = scene();
-  const frames = Array.from({ length: FRAMES }, (_, f) => ({ ms: 80, cels: [...still.map((cv) => cv.clone()), rain(f)] }));
+  const frames = loop(FRAMES, (f) => ({ ms: 80, cels: [...still.map((cv) => cv.clone()), rain(f)] }));
   return { cols: W, rows: H, font, layers: [{ name: 'Night' }, { name: 'Pines' }, { name: 'Cabin' }, { name: 'Rain' }], frames };
 }

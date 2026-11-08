@@ -13,7 +13,8 @@ use eframe::egui::{self, Rect, Vec2};
 use egui_kittest::kittest::NodeT;
 
 const RAIN: &str = "../../packaging/site/art/rain.asciitect";
-const SIZE: Vec2 = Vec2::new(1280.0, 834.0);
+/// As the koi clips: the four rows of layers show under a canvas that keeps its 2x.
+const SIZE: Vec2 = Vec2::new(1280.0, 880.0);
 const RAIN_LAYER: usize = 3;
 
 /// Where the filter panel lies, once drawn.
@@ -123,7 +124,7 @@ pub(super) fn replace_clip(limit: usize) -> Reel {
     let mut app = App::new();
     app.editor = Editor::open(&repo(RAIN)).expect("the project opens");
     app.editor.mark_saved(PathBuf::from("cabin.asciitect"));
-    app.panels.timeline_height = TimelineHeight(150.0);
+    app.panels.timeline_height = TimelineHeight(215.0);
     let mut window = window_sized(app, SIZE);
     asciitect_app::theme::apply(&window.ctx);
     window.run();

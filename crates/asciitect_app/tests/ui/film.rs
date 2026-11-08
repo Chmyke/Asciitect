@@ -6,9 +6,11 @@
 //! to `$ASCIITECT_FILM_OUT/<clip>/`: `fNN.png` and `frames.log`, one line per image, whose tag
 //! tells `make_gif.py` how long the image stays (`hold`, `settled`, `down`, or `@<ms>`) and
 //! which image is the poster (`poster`, else the first `settled`).
-//! `film_is_deterministic` proves that filming twice gives the same bytes. The third clip, the
-//! creation timelapse, is in `film/timelapse.rs`; the fourth, a glyph redrawn while the drawing
-//! follows, in `film/glyph.rs`.
+//! `film_is_deterministic` proves that filming twice gives the same bytes. The first clip,
+//! drawing a stroke, is here; the others each have their file in `film/`: the creation
+//! timelapse, a glyph redrawn while the drawing follows (`glyph`), the koi pond walked frame by
+//! frame (`koi`, filmed as `frames`), the Replace glyph filter (`replace`) and the layers hidden
+//! while the koi swim (`layers`).
 
 use std::path::{Path, PathBuf};
 
@@ -25,9 +27,8 @@ mod layers;
 mod replace;
 mod timelapse;
 
-/// The document shown in both clips of the editor, and the animation of the second clip.
+/// The document shown in the first clip.
 const CAMPFIRE: &str = "../../packaging/site/art/campfire.asciitect";
-const ANIMATION: &str = "../../packaging/site/art/layers.asciitect";
 
 /// Milliseconds of simulated time per frame of the window, which steps at 60 frames a second.
 const STEP_MS: f64 = 1000.0 / 60.0;
@@ -248,76 +249,6 @@ fn editor_clip(reel_limit: usize) -> Reel {
     reel
 }
 
-/// The second clip: walk the timeline, show the onion skin, play the animation twice.
-fn frames_clip(reel_limit: usize) -> Reel {
-    let mut window = film_window(ANIMATION);
-    window.get_by_label("Animation").click();
-    window.run();
-    // Twice the zoom that fitting leaves, so that the characters read: the drawing then just
-    // fills the canvas.
-    window.state_mut().editor.view.zoom_centered(2.0);
-    window.run();
-    assert!(window.state().editor.view.zoom >= 2.0);
-    let frames = window.state().editor.session.doc().frames().len();
-    assert!(frames >= 3, "the animation has frames to walk");
-
-    let mut reel = Reel::limited(center_of(&window, Role::Button, "Play"), reel_limit);
-    reel.frame(&mut window, "start (settled)");
-    reel.frame(&mut window, "hold");
-
-    // The frames one by one, by their cells of the timeline.
-    for number in 2..=frames {
-        let to = window
-            .get_by_label(&format!("Frame {number}"))
-            .rect()
-            .center();
-        reel.glide(&mut window, to, 4, &format!("to frame {number}"));
-        reel.click(&mut window, &format!("pick frame {number}"));
-        assert_eq!(window.state().editor.session.frame(), number - 1);
-    }
-
-    // The onion skin on the last frame, then on the first.
-    let onion = window.get_by_label("Onion skin").rect().center();
-    reel.glide(&mut window, onion, 4, "to onion skin");
-    reel.click(&mut window, "toggle onion skin");
-    reel.frame(&mut window, "hold");
-    press_button(&mut reel, &mut window, "Previous frame");
-    press_button(&mut reel, &mut window, "Previous frame");
-    reel.frame(&mut window, "hold");
-
-    // Two full turns of the animation: an image each time the frame changes, kept as long as
-    // the frame lasts on screen.
-    let to = center_of(&window, Role::Button, "Play");
-    reel.glide(&mut window, to, 4, "to Play");
-    reel.click_unsettled(&mut window, "press Play");
-    let length = window.state().editor.session.doc().frames().len();
-    let mut shown = window.state().editor.session.frame();
-    let mut since = 0.0;
-    let mut changes = 0;
-    while changes < 2 * length {
-        window.step();
-        since += STEP_MS;
-        let now = window.state().editor.session.frame();
-        if now != shown {
-            // The previous image stays until now.
-            if let Some(last) = reel.tags.last_mut() {
-                *last = format!("play @{}", since.round());
-            }
-            shown = now;
-            changes += 1;
-            since = 0.0;
-            reel.frame(&mut window, "play");
-        }
-        assert!(since < 5000.0, "the animation keeps playing");
-    }
-    assert!(window.state().editor.session.frame() < length);
-    let to = center_of(&window, Role::Button, "Pause");
-    reel.glide(&mut window, to, 3, "to Pause");
-    reel.click(&mut window, "pick Pause");
-    reel.frame(&mut window, "hold @1000");
-    reel
-}
-
 #[test]
 #[ignore = "films the editor: needs a graphics adapter and ASCIITECT_FILM_OUT"]
 fn film_the_editor() {
@@ -325,17 +256,10 @@ fn film_the_editor() {
 }
 
 #[test]
-#[ignore = "films the timeline: needs a graphics adapter and ASCIITECT_FILM_OUT"]
-fn film_the_frames() {
-    frames_clip(usize::MAX).save(&out_dir().join("frames"));
-}
-
-#[test]
 #[ignore = "renders off screen: needs a graphics adapter"]
 fn film_is_deterministic() {
     for clip in [
         editor_clip,
-        frames_clip,
         timelapse::timelapse_clip,
         glyph::glyph_clip,
         koi::koi_clip,

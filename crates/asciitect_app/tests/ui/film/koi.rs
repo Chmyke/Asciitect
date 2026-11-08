@@ -197,7 +197,8 @@ pub(super) fn koi_clip(limit: usize) -> Reel {
 #[test]
 #[ignore = "films the koi pond: needs a graphics adapter and ASCIITECT_FILM_OUT"]
 fn film_the_koi() {
-    koi_clip(usize::MAX).save(&out_dir().join("koi"));
+    // It takes the place of the timeline clip of the page, `frames.gif`.
+    koi_clip(usize::MAX).save(&out_dir().join("frames"));
 }
 
 #[test]
