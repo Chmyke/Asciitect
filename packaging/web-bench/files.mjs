@@ -110,7 +110,8 @@ const WINDOWS = {
  * bar and the tab row above the button, the spacing and font of the theme. The Mirror toggle also
  * moves with the layout of the tool options row (its groups, their widths and where the row breaks; the
  * Brush button, first of the row, pushed every other group to the right), and the slash with the glyph
- * list of the side panel (the glyphs before it and how many fit a row).
+ * list of the side panel (the glyphs before it, how many fit a row, and the zoom of the sheet, which
+ * opens at its smallest: 12-point buttons for the 8-pixel font).
  */
 const VIEWPORT = { width: 1280, height: 800 };
 const FONTS_BUTTON = 'Fonts button of the side panel';
@@ -174,20 +175,20 @@ const CLICKS = {
   [FONT_EXPORT]: { x: 1150, y: 153 },
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
-  [MIRROR_TOGGLE]: { x: 891, y: 133 },
-  [SLASH_GLYPH]: { x: 1215, y: 273 },
+  [MIRROR_TOGGLE]: { x: 889, y: 89 },
+  [SLASH_GLYPH]: { x: 1216, y: 220 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
-  [IMPORT_IMAGE]: { x: 326, y: 87 },
+  [IMPORT_IMAGE]: { x: 291, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
   [CONTRAST]: { x: 360, y: 505 },
-  [APPLY]: { x: 919, y: 774 },
+  [APPLY]: { x: 871, y: 774 },
   [FILTERS_BUTTON]: { x: 1255, y: 85 },
   [REPLACE_GLYPH]: { x: 1205, y: 254 },
   [FILTER_FROM]: { x: 1030, y: 149 },
   [FROM_HASH]: { x: 1105, y: 181 },
   [FILTER_TO]: { x: 1030, y: 216 },
   [TO_AT]: { x: 1027, y: 351 },
-  [FILTER_APPLY]: { x: 1162, y: 741 },
+  [FILTER_APPLY]: { x: 1211, y: 729 },
   [COLOR_12]: { x: 145, y: 118 },
   [ANIMATION_TAB]: { x: 1166, y: 85 },
   [DUPLICATE_FRAME]: { x: 643, y: 585 },
@@ -346,12 +347,13 @@ export async function fileScenarios(kit) {
    * (halved: the pictures are 640 pixels wide), after one import of Abel-Regular on the animation
    * drawing. The panel is the right column; layout changes in the panel move them (read them again).
    * SETTINGS: the file, the cell, the size and the ink of an import, under the list (blank before one).
-   * YOURS_ROW_2 and YOURS_ROW_3: the second and third rows' places under the title "Yours", nine rows
-   * of pixels each, inside the list (the first row, at full y 482 to 508, holds the first import).
+   * YOURS_ROW_2 and YOURS_ROW_3: the second and third rows' places under the title "Yours", seven rows
+   * of pixels each, one row (15 pixels) apart, inside the list (the first row, at full y 480 to 507,
+   * holds the first import; the bottom edge of the list, at full y 558, is just under the third place).
    */
   const SETTINGS = { x0: 500, x1: 640, y0: 284, y1: 316 };
-  const YOURS_ROW_2 = { x0: 505, x1: 630, y0: 257, y1: 266 };
-  const YOURS_ROW_3 = { x0: 505, x1: 630, y0: 271, y1: 280 };
+  const YOURS_ROW_2 = { x0: 505, x1: 630, y0: 256, y1: 263 };
+  const YOURS_ROW_3 = { x0: 505, x1: 630, y0: 271, y1: 278 };
   const regionOf = (r) => (pic) => Buffer.concat(Array.from({ length: r.y1 - r.y0 }, (_, row) => pic.subarray(((r.y0 + row) * 640 + r.x0) * 3, ((r.y0 + row) * 640 + r.x1) * 3)));
   const settingsOf = regionOf(SETTINGS);
   const canvasOf = (pic) => Buffer.concat(Array.from({ length: CANVAS.y1 - CANVAS.y0 }, (_, row) => pic.subarray(((CANVAS.y0 + row) * 640 + CANVAS.x0) * 3, ((CANVAS.y0 + row) * 640 + CANVAS.x1) * 3)));
@@ -1283,14 +1285,14 @@ export async function fileScenarios(kit) {
     // The toggle at half scale: the part of the picture that shows whether it is lit.
     const toggle = (pic) => {
       const rows = [];
-      for (let y = 58; y < 76; y++) rows.push(pic.subarray((y * 640 + 436) * 3, (y * 640 + 454) * 3));
+      for (let y = 36; y < 54; y++) rows.push(pic.subarray((y * 640 + 436) * 3, (y * 640 + 454) * 3));
       return Buffer.concat(rows);
     };
     await park(b);
     const off = toggle((await still(b))[0]);
     await at(CLICKS[MIRROR_TOGGLE].x, CLICKS[MIRROR_TOGGLE].y);
     await at(CLICKS[SLASH_GLYPH].x, CLICKS[SLASH_GLYPH].y);
-    await at(373, 311); // column 10, row 5 of the canvas
+    await at(373, 287); // column 10, row 5 of the canvas (its top-left corner is at 289, 244)
     await park(b);
     const lit = toggle((await still(b))[0]);
     check('the Mirror left-right toggle lights up (its picture changes)', !off.equals(lit));
@@ -1391,8 +1393,8 @@ export async function fileScenarios(kit) {
     // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: these boxes are a few cells apart
     // everywhere. The right edge of the first crosses the top of the second, and the left edge of the
     // second crosses the bottom of the first: two crosses, and each box keeps its four corners.
-    await drag(340, 285, 440, 365);
-    await drag(390, 320, 490, 400);
+    await drag(340, 261, 440, 341);
+    await drag(390, 296, 490, 376);
     check('the two boxes put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     await ctrl(b, 's');
     await typeText(b, 'boxes');

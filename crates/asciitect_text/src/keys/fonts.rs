@@ -58,6 +58,18 @@ pub enum FontsText {
     NoneYetImport,
     /// The button that opens a font file of any kind.
     Import,
+    WhatSheetZoomIn,
+    WhatSheetZoomOut,
+    WhatCloseGlyphWindow,
+    WhatImport,
+    WhatApplyFont,
+    WhatCancelFont,
+    WhatTryFont,
+    WhatReplaceLacking,
+    WhatNewGlyph,
+    WhatDuplicateGlyph,
+    WhatDeleteFont,
+    WhatKeepFont,
     /// In the row of a font being read or converted, in place of its cell and glyphs.
     Converting,
     /// The title of the settings of a font converted from `file`.
@@ -96,6 +108,9 @@ pub enum FontsText {
         width: u32,
         height: u32,
     },
+    /// The buttons that zoom the glyph sheet in and out.
+    SheetZoomIn,
+    SheetZoomOut,
     /// The title of the floating character window.
     GlyphWindowTitle,
     // Tabs of the glyph sheet and the character window.
@@ -115,7 +130,6 @@ pub enum FontsText {
     TabMine,
     TabAll,
     // Glyph editor.
-    GlyphEditor,
     NewGlyph,
     SelectGlyph,
     /// A glyph's character and its code point.

@@ -11,7 +11,7 @@
 
 use asciitect_core::effects::{Effect, Param, ParamValue, Settings, registry};
 use asciitect_core::{ColorId, Font, Session};
-use asciitect_text::{CommonText, EffectText, Phrase, ShortcutText, ToolText};
+use asciitect_text::{CommonText, EffectText, Phrase, ToolText};
 use eframe::egui::{
     self, Align2, Color32, LayerId, Popup, PopupCloseBehavior, Rect, Stroke, TextStyle, Ui, Vec2,
     vec2,
@@ -21,6 +21,7 @@ use crate::editor::Editor;
 use crate::effect_fields::Fields;
 use crate::fonts::{PANEL_BORDER, PANEL_MARGIN};
 use crate::icons::{self, Icon};
+use crate::shortcuts::{self, Action, Keyboard};
 use crate::widgets;
 
 /// The prefix of the preference lines of the filters, before the filter's identifier.
@@ -227,7 +228,7 @@ impl FilterPanel {
             Icon::Filters,
             side,
             &EffectText::Filters.show(),
-            &EffectText::FiltersTip.show(),
+            &Keyboard::of(ui.ctx()).tip(Action::Filters),
             self.list_open,
             true,
         );
@@ -235,6 +236,11 @@ impl FilterPanel {
             self.list_open = !self.list_open;
         }
         self.anchor = Some((response.rect, response.layer_id));
+    }
+
+    /// Opens the list of the filters, or closes it: what a click on the button does.
+    pub fn toggle_list(&mut self) {
+        self.list_open = !self.list_open;
     }
 
     /// Opens `effect` on the drawing at the settings it was last left with.
@@ -338,29 +344,25 @@ impl FilterPanel {
             ui.add_space(rest);
             let row = vec2(ui.available_width(), buttons);
             widgets::fixed_row(ui, row, |ui| {
-                let apply_text = CommonText::Apply.to_string();
-                let cancel_text = CommonText::Cancel.to_string();
-                let apply_size = widgets::button_size(ui, &[&apply_text]);
-                let cancel_size = widgets::button_size(ui, &[&cancel_text]);
-                let room = ui.available_width()
-                    - apply_size.x
-                    - cancel_size.x
-                    - ui.spacing().item_spacing.x;
+                let room = ui.available_width() - 2.0 * icons::BUTTON - ui.spacing().item_spacing.x;
                 ui.add_space(room.max(0.0));
                 let refusal = session.filter_refusal();
-                let reason = refusal.map(|refusal| refusal.to_string());
-                let button = ui.add_enabled_ui(refusal.is_none(), |ui| {
-                    ui.add_sized(apply_size, egui::Button::new(apply_text))
-                });
-                let mut button = button.inner;
-                if let Some(reason) = reason {
-                    button = button.on_disabled_hover_text(reason);
-                }
-                apply = button.clicked();
-                cancel = ui
-                    .add_sized(cancel_size, egui::Button::new(cancel_text))
-                    .on_hover_text(ShortcutText::KeyEsc.show())
-                    .clicked();
+                let what = refusal.map_or_else(
+                    || EffectText::WhatApplyFilter.to_string(),
+                    |refusal| refusal.to_string(),
+                );
+                let name = CommonText::Apply.to_string();
+                let enter = shortcuts::key_name(egui::Key::Enter);
+                let tip = shortcuts::tip(&name, &what, Some(&enter));
+                // Enter applies too, unless a field of the settings takes it.
+                let entered = refusal.is_none() && crate::widgets::enter_answers(ui);
+                apply = icons::button(ui, Icon::Apply, &name, &tip, false, refusal.is_none())
+                    .clicked()
+                    || entered;
+                let name = CommonText::Cancel.to_string();
+                let esc = shortcuts::key_name(egui::Key::Escape);
+                let tip = shortcuts::tip(&name, &EffectText::WhatCancelFilter.show(), Some(&esc));
+                cancel = icons::button(ui, Icon::Cancel, &name, &tip, false, true).clicked();
             });
         });
         let escape = response.is_top_modal

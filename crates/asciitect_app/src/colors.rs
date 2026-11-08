@@ -12,8 +12,9 @@ use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::icons::{self, Icon};
 use crate::picker::{self, Hsv};
-use crate::shortcuts::Action;
+use crate::shortcuts::{self, Action};
 use crate::theme;
+use crate::widgets;
 use asciitect_text::{CommonText, Phrase, ToolText};
 
 /// Side of a palette block, in points.
@@ -44,9 +45,6 @@ const SMALL_BUTTON: f32 = 26.0;
 
 /// Gap between the parts of the brush block, in points.
 const BLOCK_GAP: f32 = 4.0;
-
-/// Lines the color reading keeps, so a longer or shorter text never moves what lies below.
-const READING_LINES: f32 = 2.0;
 
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
@@ -103,7 +101,6 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         let editing_now = editor.session.palette_edit();
         let reveal = editing_now.is_some() && editing_now != panel.edit_seen;
         panel.edit_seen = editing_now;
-        ui.weak(ToolText::Colors.show());
         palette(ui, &mut editor.session, panel);
         brush_block(ui, editor, panel, sheet);
         let edit_top = ui.cursor().min;
@@ -225,36 +222,52 @@ fn add_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::AddColor.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::AddColor.show(),
+            &ToolText::WhatAddColor.show(),
+            None,
+        ))
 }
 
 /// The button that starts editing the swatch of the active well. While a swatch is edited, the
 /// buttons that end it take its row, so the picker below stays where it is; the status bar
 /// tells what the edit does (`edit_status`). Escape cancels it.
 fn edit_row(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
-    ui.horizontal(|ui| {
+    // One height for the button that starts the edit and for the icons that end it: the picker
+    // under them stays where it is.
+    let height = (ui.text_style_height(&egui::TextStyle::Button)
+        + 2.0 * ui.spacing().button_padding.y)
+        .ceil()
+        .max(icons::BUTTON);
+    widgets::fixed_row(ui, vec2(ui.available_width(), height), |ui| {
         if session.palette_edit().is_some() {
-            if ui.button(ToolText::EditDone.show()).clicked() {
+            let enter = Some(shortcuts::key_name(Key::Enter));
+            let esc = Some(shortcuts::key_name(Key::Escape));
+            let done = ToolText::EditDone.show();
+            let tip = shortcuts::tip(&done, &ToolText::WhatEditDone.show(), enter.as_deref());
+            if icons::button(ui, Icon::Apply, &done, &tip, false, true).clicked() {
                 session.finish_palette_edit();
             }
-            if ui.button(CommonText::Cancel.show()).clicked() {
+            let cancel = CommonText::Cancel.show();
+            let tip = shortcuts::tip(&cancel, &ToolText::WhatEditCancel.show(), esc.as_deref());
+            if icons::button(ui, Icon::Cancel, &cancel, &tip, false, true).clicked() {
                 session.cancel_palette_edit();
             }
             return;
         }
         let entry = session.brush_entry(panel.active);
-        if ui
-            .add_enabled(
-                entry.is_some(),
-                egui::Button::new(ToolText::EditSwatch.show()),
-            )
-            .on_hover_text(ToolText::EditSwatchTip.show())
-            .clicked()
+        let name = ToolText::EditSwatch.show();
+        let tip = shortcuts::tip(&name, &ToolText::WhatEditSwatch.show(), None);
+        if icons::labeled(ui, Icon::Pencil, &name, &tip, entry.is_some()).clicked()
             && let Some(id) = entry
         {
             session.begin_palette_edit(id);
         }
     });
+    // Enter in the hex field of the picker is the field's.
+    if session.palette_edit().is_some() && crate::widgets::enter_answers(ui) {
+        session.finish_palette_edit();
+    }
     if session.palette_edit().is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
         session.cancel_palette_edit();
     }
@@ -365,21 +378,18 @@ fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: 
                 ) {
                     editor.session.swap_brush_colors();
                 }
-                let reset = icons::button_sized(
+                if action_button_sized(
                     ui,
                     Icon::Reset,
                     SMALL_BUTTON,
-                    &ToolText::ResetColors.show(),
-                    &ToolText::ResetColorsTip.show(),
+                    Action::ResetColors,
                     false,
                     true,
-                );
-                if reset.clicked() {
+                ) {
                     editor.session.reset_brush_colors();
                 }
             });
         });
-        reading(ui, &editor.session);
     });
 }
 
@@ -417,7 +427,11 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
     }
     if response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::BrushGlyphTip.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::BrushGlyph.show(),
+            &ToolText::WhatBrushGlyph.show(),
+            None,
+        ))
         .clicked()
     {
         panel.open_glyph_window = true;
@@ -522,29 +536,6 @@ fn square_response(ui: &mut Ui, rect: Rect, well: Well) -> Response {
     response
 }
 
-/// "Glyph #FFD166 · Background #7A1F2B" (or "transparent"), in a box of a fixed height.
-fn reading(ui: &mut Ui, session: &Session) {
-    let hex = |well| {
-        session
-            .brush_rgb(well)
-            .map(|rgb| rgb.to_hex().to_uppercase())
-    };
-    let text = ToolText::ColorsReadout {
-        glyph: hex(Well::Glyph).unwrap_or_default(),
-        background: hex(Well::Background),
-    }
-    .to_string();
-    let font = TextStyle::Small.resolve(ui.style());
-    let wrap = ui.available_width();
-    let galley = ui.painter().layout(text.clone(), font, theme::DIM, wrap);
-    let line = galley.rows.first().map_or(12.0, |row| row.height());
-    let (rect, response) = ui.allocate_exact_size(vec2(wrap, line * READING_LINES), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
-    if ui.is_rect_visible(rect) {
-        ui.painter().galley(rect.min, galley, theme::DIM);
-    }
-}
-
 /// The block that makes the brush background transparent.
 fn no_background_block(ui: &mut Ui) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(BLOCK, BLOCK), Sense::click());
@@ -562,7 +553,11 @@ fn no_background_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::TransparentBackground.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::NoBackground.show(),
+            &ToolText::WhatNoBackground.show(),
+            None,
+        ))
 }
 
 /// A crossed square: no color.

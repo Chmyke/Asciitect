@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232c;--line:#283039;--text:#e6edf3;--dim:#8b98a5;--blue:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:#06080b;color:var(--text);font:12px "Segoe UI",sans-serif;padding:14px;display:flex;gap:18px}
+.plan{width:300px}.title{font:600 15px "Segoe UI";margin:0 0 2px}.sub{color:var(--dim);font-size:11.5px;min-height:46px;margin-bottom:6px;line-height:1.35}
+.col{width:280px;height:740px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.row{display:flex;align-items:center;gap:6px;margin-bottom:5px}.sel{color:var(--text);background:var(--card2);padding:2px 6px;border-radius:3px}.lab{color:var(--dim);padding:2px 6px}
+.btn{background:var(--card2);border:1px solid var(--line);border-radius:3px;padding:2px 8px}.weak{color:var(--dim)}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;margin:3px 0}.tabs span{padding:1px 4px;border-radius:3px;color:var(--dim);font-size:11px}.tabs .on{background:var(--card2);color:var(--text)}
+.sheet{display:grid;gap:2px;align-content:start;overflow:hidden;position:relative;padding-right:8px}
+.t{background:var(--card);border-radius:2px;display:flex;align-items:center;justify-content:center;font-family:Consolas,"Segoe UI Symbol",monospace;font-variant-emoji:text;color:var(--text);overflow:hidden}
+.t.on{outline:1.5px solid var(--blue);outline-offset:-1.5px;background:var(--card2)}
+.bar{position:absolute;right:1px;top:0;width:4px;border-radius:2px;background:#3a4450}
+.zoom{margin-left:auto;display:flex;align-items:center;gap:3px}.zoom b{display:inline-block;width:18px;height:16px;line-height:14px;text-align:center;background:var(--card2);border:1px solid var(--line);border-radius:3px;font-weight:400}
+.ed{border-top:1px solid var(--line);margin-top:6px;padding-top:6px}
+.pix{display:grid;grid-template-columns:repeat(8,1fr);gap:1px;background:#0a0d11;margin:6px 0}.pix i{aspect-ratio:1;background:#2b333d}.pix i.k{background:#cfd6dd}
+.note{position:absolute;background:#58a6ff22;border:1px dashed var(--blue);color:var(--blue);font-size:11px;padding:1px 5px;border-radius:3px}
+.drop{background:var(--card2);border:1px solid var(--line);border-radius:3px;padding:1px 6px}
+.stars{color:#d29922}
+</style></head><body>
+<script>
+// A CP437-like set of 351 glyphs.
+const base=" ☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→←∟↔▲▼!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~⌂ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
+const extra="◢◣◤◥◆◇◈◉◊○●◐◑◒◓◔◕◖◗◘◙◚◛◜◝◞◟◠◡◦◧◨◩◪◫◬◭◮◯▁▂▃▅▆▇▉▊▋▍▎▏▕▖▗▘▙▚▛▜▝▞▟■□▢▣▤▥▦▧▨▩▪▫▬▭▮▯▰▱▲△▴▵▶▷▸▹►▻▼▽▾▿◀◁◂◃◄◅⇐⇑⇒⇓⇔⇕⇖⇗⇘⇙⇦⇧⇨⇩✓✗✚✦✧★☆♠♡♢♣♤♧";
+const G=[...(base+extra)].slice(0,351);
+function sheet(tile,w,h,selected){
+  const cols=Math.floor((w-8+2)/(tile+2));
+  const rows=Math.floor((h+2)/(tile+2));
+  const shown=Math.min(cols*rows,352);
+  let s=`<div class="sheet" style="grid-template-columns:repeat(${cols},${tile}px);height:${h}px">`;
+  for(let i=0;i<shown;i++){const ch=i==0?'∅':G[i-1]; s+=`<div class="t${i==selected?' on':''}" style="width:${tile}px;height:${tile}px;font-size:${Math.round(tile*0.72)}px">${ch.replace('<','&lt;')}</div>`}
+  const total=Math.ceil(352/cols); const frac=Math.min(1,rows/total);
+  if(frac<1) s+=`<div class="bar" style="height:${Math.round(h*frac)}px"></div>`;
+  s+='</div>';
+  return {html:s,shown:Math.min(shown,352)-1,frac};
+}
+const pix="0011110001100110011001100111111001100110011001100110011000000000";
+function editor(px){let p='<div class="pix" style="width:'+px+'px">';for(const c of pix)p+='<i class="'+(c=='1'?'k':'')+'"></i>';return p+'</div>'}
+function head(){return `<div class="row"><span class="sel">Typographe</span><span class="lab">Animation</span><span style="margin-left:auto" class="weak">⚙</span></div>`}
+const tabsFull=`<div class="tabs"><span>Récents</span><span>Lettres</span><span>Chiffres</span><span class="on">Ponctuation</span><span>Maths</span><span>Traits</span><span>Blocs</span><span>Autres</span><span>Tous</span></div>`;
+function edFull(){return `<div class="ed"><div class="row"><b>Éditeur de glyphe</b><span class="btn" style="font-size:11px;padding:0 5px">Nouveau glyphe</span></div><div class="row"><span>« A » U+0041</span><span class="weak">12 utilisations</span></div><div class="weak" style="font-size:11px">Les retouches s'appliquent partout où il sert.</div>${editor(176)}<div class="weak" style="font-size:11px">Gauche : dessiner · Droit : effacer</div><div class="btn" style="display:inline-block;margin-top:5px">Dupliquer le glyphe</div></div>`}
+const plans=[
+ {t:"Actuel",st:"",s:"Cases de 30 px, 8 colonnes. La police 8×8 de 351 glyphes défile sur 44 lignes.",build(){const sh=sheet(30,272,232,34);return {html:head()+`<div class="row"><span class="btn">Polices…</span></div><div class="weak">Glyphes · 351 · 8×8</div>`+tabsFull+sh.html+edFull(),sh}}},
+ {t:"A1 · Zoom + éditeur repliable",st:"★★★",s:"Zoom (− +) sur la planche, onglets en une ligne déroulante, éditeur replié en une ligne. Toute la police tient, sans ascenseur.",build(){const sh=sheet(12,272,560,34);return {html:head()+`<div class="row"><span class="btn">Polices…</span></div><div class="row"><span class="weak">Glyphes · 351 · 8×8</span><span class="zoom"><b>−</b><span class="weak">1×</span><b>+</b></span></div><div class="row"><span class="drop">Tous ▾</span><span class="weak" style="font-size:11px">9 catégories</span></div>`+sh.html+`<div class="ed"><div class="row"><span class="weak">▸</span><b>Éditeur de glyphe</b><span class="weak">« A »</span><span class="weak" style="margin-left:auto">clic pour ouvrir</span></div></div>`,sh}}},
+ {t:"A2 · Zoom seul",st:"★★",s:"Même disposition qu'aujourd'hui, avec un zoom (− +) sur la planche. Dézoomée, presque toute la police tient ; l'éditeur reste ouvert.",build(){const sh=sheet(12,272,232,34);return {html:head()+`<div class="row"><span class="btn">Polices…</span></div><div class="row"><span class="weak">Glyphes · 351 · 8×8</span><span class="zoom"><b>−</b><span class="weak">1×</span><b>+</b></span></div>`+tabsFull+sh.html+edFull(),sh}}},
+ {t:"A3 · Zoom + séparation à tirer",st:"★",s:"Zoom (− +), et une poignée entre planche et éditeur qu'on tire pour donner plus de place à l'un ou à l'autre.",build(){const sh=sheet(12,272,330,34);return {html:head()+`<div class="row"><span class="btn">Polices…</span></div><div class="row"><span class="weak">Glyphes · 351 · 8×8</span><span class="zoom"><b>−</b><span class="weak">1×</span><b>+</b></span></div>`+tabsFull+sh.html+`<div style="height:7px;margin-top:4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:repeating-linear-gradient(90deg,transparent 0 3px,#3a4450 3px 5px);width:40px;align-self:center"></div>`+edFull().replace('class="ed"','class="ed" style="border:0"'),sh}}},
+];
+for(const p of plans){const b=p.build();const shown=b.sh.frac>=1?"toute la police visible":b.sh.shown+" glyphes visibles sur 351";
+ document.body.insertAdjacentHTML('beforeend',`<div class="plan"><div class="title">${p.t} <span class="stars">${p.st}</span></div><div class="sub">${p.s}<br><b style="color:var(--text)">${shown}</b></div><div class="col">${b.html}</div></div>`)}
+</script></body></html>

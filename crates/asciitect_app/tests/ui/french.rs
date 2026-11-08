@@ -10,12 +10,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::common::screens::{Screen, screens};
 use crate::common::*;
-use asciitect_app::editor::Editor;
 use asciitect_app::layout::MIN_WINDOW;
-use asciitect_app::shortcuts::Action;
-use asciitect_core::{Document, Reference};
-use asciitect_text::{BarText, EffectText, Lang, LayerText, Phrase, ToolText, with_lang};
+use asciitect_text::{Lang, with_lang};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Rect, Shape, vec2};
 use egui_kittest::kittest::{By, NodeT, Queryable};
@@ -91,7 +89,10 @@ fn cut_texts(window: &Window) -> BTreeMap<Place, String> {
             let past = drawn.rect.min.x < rect.min.x - 1.0
                 || drawn.rect.max.x > rect.max.x + 1.0
                 || drawn.rect.max.y > rect.max.y + 1.0;
-            let hidden = !drawn.clip.expand(1.0).contains_rect(drawn.rect);
+            // Cut across, by the side of its panel: a row of a scrolling column that the bottom
+            // edge cuts is no text too long, the column scrolls to it.
+            let hidden = drawn.rect.min.x < drawn.clip.min.x - 1.0
+                || drawn.rect.max.x > drawn.clip.max.x + 1.0;
             let wrapped = drawn.rows > label.lines().count().max(1);
             (drawn.elided || past || hidden || wrapped).then(|| {
                 let at = (
@@ -141,9 +142,6 @@ fn french_cuts(open: impl Fn(&mut Window)) -> Vec<String> {
 }
 
 /// Every screen of the list, with what French cuts on it.
-/// A screen: its name, and how to open it on a fresh window.
-type Screen<'a> = (&'a str, &'a dyn Fn(&mut Window));
-
 fn all_cuts(screens: &[Screen]) -> Vec<String> {
     screens
         .iter()
@@ -155,100 +153,9 @@ fn all_cuts(screens: &[Screen]) -> Vec<String> {
         .collect()
 }
 
-fn press_label(window: &mut Window, label: &str) {
-    window.get_by_label(label).click();
-    window.run();
-}
-
-fn animation_tab(window: &mut Window) {
-    press_label(window, &BarText::Animation.show());
-}
-
 #[test]
 fn no_french_text_is_cut_where_english_is_not() {
-    let tool = |action: Action| move |window: &mut Window| window.state_mut().perform(action);
-    let pencil = tool(Action::Pencil);
-    let rect = tool(Action::Rect);
-    let ellipse = tool(Action::Ellipse);
-    let boxes = tool(Action::BoxTool);
-    let fill = tool(Action::Fill);
-    let gradient = tool(Action::Gradient);
-    let select = tool(Action::Select);
-    let wand = tool(Action::Wand);
-    let text = tool(Action::Text);
-    let big_letters = tool(Action::BigLetters);
-    let big_pixels = tool(Action::BigPixels);
-    let reference = tool(Action::ReferenceTool);
-    let move_layer = tool(Action::MoveLayerTool);
-    let help = tool(Action::Help);
-    let settings = tool(Action::Settings);
-    let new = tool(Action::New);
-    let export = tool(Action::Export);
-    let effects = |window: &mut Window| {
-        animation_tab(window);
-        press_label(window, &EffectText::EffectsTab { count: 0 }.show());
-    };
-    let filters = |window: &mut Window| {
-        window
-            .get_by_role_and_label(Role::Button, &EffectText::Filters.show())
-            .click();
-        window.run();
-    };
-    let fonts = |window: &mut Window| press_label(window, &BarText::Fonts.show());
-    let layer = |window: &mut Window| {
-        animation_tab(window);
-        press_label(window, &LayerText::Section.show());
-    };
-    let workshop = |window: &mut Window| {
-        // A drawing with a reference picture, as the workshop converts it.
-        let doc = Document::new(16, 8, asciitect_io::default_font()).unwrap();
-        let (width, height) = (16 * doc.font.cell_w(), 8 * doc.font.cell_h());
-        let rgba = (0..width * height)
-            .flat_map(|i| [(i % 251) as u8, 90, 160, 255])
-            .collect();
-        let picture = asciitect_io::picture_from_rgba(width, height, rgba).unwrap();
-        let reference = Reference::fitted(picture, width, height);
-        window.state_mut().editor = Editor::new(doc.with_reference(Some(reference)).unwrap());
-        window.run();
-        window
-            .get_by_role_and_label(Role::Button, &ToolText::ReferenceImage.show())
-            .click();
-        window.run();
-        window
-            .get_by_role_and_label(Role::Button, &ToolText::ConvertReference.show())
-            .click();
-        window.run();
-        assert!(
-            window.state().panels.workshop.is_open,
-            "the workshop is open"
-        );
-    };
-    let screens: Vec<Screen> = vec![
-        ("start", &|_: &mut Window| {}),
-        ("pencil", &pencil),
-        ("rectangle", &rect),
-        ("ellipse", &ellipse),
-        ("box", &boxes),
-        ("fill", &fill),
-        ("gradient", &gradient),
-        ("select", &select),
-        ("wand", &wand),
-        ("text", &text),
-        ("big letters", &big_letters),
-        ("big pixels", &big_pixels),
-        ("reference", &reference),
-        ("move layer", &move_layer),
-        ("animation", &animation_tab),
-        ("layer", &layer),
-        ("effects", &effects),
-        ("filters", &filters),
-        ("fonts", &fonts),
-        ("workshop", &workshop),
-        ("shortcuts", &help),
-        ("settings", &settings),
-        ("new document", &new),
-        ("export", &export),
-    ];
+    let screens = screens();
     let cuts = all_cuts(&screens);
     assert!(cuts.is_empty(), "{} cut:\n{}", cuts.len(), cuts.join("\n"));
 }
@@ -267,8 +174,8 @@ fn the_measure_sees_the_texts_of_the_start_screen() {
         painted_texts(&clipped.shape, clipped.clip_rect, &mut painted);
     }
     assert!(
-        painted.iter().any(|p| p.text == "Grid"),
-        "the bar's Grid is painted"
+        painted.iter().any(|p| p.text == "Typographer"),
+        "the tab Typographer is painted"
     );
     let cut = cut_texts(&window);
     assert!(cut.is_empty(), "{cut:#?}");

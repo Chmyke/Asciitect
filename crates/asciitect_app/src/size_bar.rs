@@ -189,6 +189,7 @@ fn step_button(ui: &mut Ui, step: Step, why_not: Option<ToolText>, held: bool) -
         &step.name().show(),
         step.grow,
         why_not.map(|reason| reason.to_string()),
+        None,
         held,
     )
 }

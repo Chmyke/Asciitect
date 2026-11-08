@@ -12,11 +12,14 @@ use asciitect_app::shortcuts::Action;
 use asciitect_app::{frame, view};
 use asciitect_core::Font;
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect, Shape, Vec2, vec2,
+};
 use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, Node};
 
 pub mod fake_browser;
+pub mod screens;
 
 pub type Window = Harness<'static, App>;
 
@@ -210,6 +213,12 @@ pub fn window_sized(mut app: App, size: Vec2) -> Window {
         .all_styles_mut(|style| style.visuals.text_cursor.blink = false);
     window.run();
     window
+}
+
+/// Fits the drawing to the window with F, the default key of Fit to window, which has no button.
+pub fn fit_to_window(window: &mut Window) {
+    window.key_press(Key::F);
+    window.run();
 }
 
 /// Queues events, one frame each like a real mouse, and runs until the window is idle.

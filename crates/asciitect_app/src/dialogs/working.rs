@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use asciitect_io::{PngJob, ProjectJob};
-use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
+use asciitect_text::{DialogText, Phrase, ToolText};
 use eframe::egui::{self, Ui};
 
 use super::Answer;
@@ -79,7 +79,7 @@ pub(super) fn show(ui: &mut Ui, work: &mut Work) -> Option<Answer> {
     ui.add(egui::ProgressBar::new(fraction).show_percentage());
     // WHY: read before the work is polled, so that a Cancel pressed wins even in the frame in
     // which the work ends: nothing it made is then used.
-    if ui.button(CommonText::Cancel.show()).clicked() {
+    if super::cancel_button(ui) {
         return Some(Answer::Cancel);
     }
     match work {

@@ -34,9 +34,13 @@ const POINTED: [Role; 8] = [
 /// Where every widget of the window sits, with a name to tell which one moved: its role,
 /// then its label or value, `""` when it has neither.
 fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
+    // The bar by the selection follows the selection, as it is meant to: it lies over the
+    // canvas and moves nothing else.
+    let bar = window.state().editor.selection_bar;
     window
         .query_all(By::new())
         .filter(|node| node.accesskit_node().bounding_box().is_some())
+        .filter(|node| !bar.is_some_and(|bar| bar.expand(1.0).contains_rect(node.rect())))
         .map(|node| {
             let ak = node.accesskit_node();
             let name = ak.label().or_else(|| ak.value()).unwrap_or_default();
@@ -328,6 +332,10 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program does, or the handles lie off the canvas.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
             window.run();
@@ -899,6 +907,10 @@ fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
 fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program, which has its look from the start, does.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         send(&mut window, [Event::PointerGone]);
         let before = places(&window);
         let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
@@ -1584,16 +1596,15 @@ fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
             .unwrap();
         window.run();
     });
-    window.get_by_label("1024 × 1024 cells");
+    assert_eq!(window.state().editor.session.doc().cols(), 1024);
     assert_still(&found);
 }
 
 #[test]
-fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
+fn the_coordinates_start_at_the_left_of_their_place() {
     let mut window = window();
     // A place is as wide as the widest text it can hold, which fills it: a text that starts where
     // that one starts is at the left of its place, whatever its length.
-    let count = text_of(&window, "16 × 8 cells").left();
     let mut cells = Vec::new();
     for (x, y) in [(5, 5), (12, 5)] {
         let at = cell_center(&window, x, y);
@@ -1601,35 +1612,29 @@ fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
         cells.push(text_of(&window, &format!("{x}, {y}")).left());
     }
     assert!(cells.iter().all(|left| *left == cells[0]), "{cells:?}");
-    window
-        .state_mut()
-        .editor
-        .resize(1024, 1024, Anchor::CENTER)
-        .unwrap();
-    window.run();
-    assert_eq!(text_of(&window, "1024 × 1024 cells").left(), count);
 }
 
-/// How many vertical lines the last frame drew level with the text of `label`, to its right: the
-/// separators of its bar.
-fn separators_after(window: &Window, label: &str) -> usize {
-    let row = text_of(window, label);
+/// How many vertical lines the last frame drew between the messages of the status bar: left of
+/// its view group, level with it.
+fn message_separators(window: &Window) -> usize {
+    let view = window.get_by_label("Grid").rect();
     vertical_lines(window)
         .into_iter()
-        .filter(|&(x, top, bottom)| x > row.right() && row.y_range().contains((top + bottom) / 2.0))
+        .filter(|&(x, top, bottom)| {
+            x < view.left() - 4.0 && view.y_range().contains((top + bottom) / 2.0)
+        })
         .count()
 }
 
 #[test]
-fn the_separator_before_the_coordinates_shows_only_with_them() {
+fn the_coordinates_come_first_with_no_separator() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    assert_eq!(message_separators(&window), 0);
     let at = cell_center(&window, 5, 5);
     send(&mut window, [Event::PointerMoved(at)]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 1);
-    send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    window.get_by_label("5, 5");
+    assert_eq!(message_separators(&window), 0);
 }
 
 /// The cell under the pointer is shown while both its numbers fit the place the status bar keeps
@@ -1653,7 +1658,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         .get_by_label(&BarText::WritesGlyphOnly.to_string())
         .rect();
     // The reminder has a separator of its own.
-    let alone = separators_after(&window, "16 × 8 cells");
+    let alone = message_separators(&window);
     let center = window.get_by_label("Canvas").rect().center();
 
     send(
@@ -1673,11 +1678,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_none(),
         "no coordinates"
     );
-    assert_eq!(
-        separators_after(&window, "16 × 8 cells"),
-        alone,
-        "no cell to show"
-    );
+    assert_eq!(message_separators(&window), alone, "no cell to show");
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1693,7 +1694,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_some(),
         "coordinates"
     );
-    assert_eq!(separators_after(&window, "16 × 8 cells"), alone + 1);
+    assert_eq!(message_separators(&window), alone);
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1707,10 +1708,10 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
 fn a_clean_paste_adds_no_separator_to_the_status_bar() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    let before = separators_after(&window, "16 × 8 cells");
+    let before = message_separators(&window);
     send(&mut window, [Event::Paste("/".to_owned())]);
     assert!(window.state().editor.session.has_floating_selection());
-    assert_eq!(separators_after(&window, "16 × 8 cells"), before);
+    assert_eq!(message_separators(&window), before);
 }
 
 /// Two quick clicks on the swatch called `label`.
@@ -2464,7 +2465,9 @@ fn the_layer_section_reads_at_the_smallest_window() {
 const PREVIEW_FLOOR: f32 = 48.0;
 
 /// What the preview paints, as it shows on screen: the union of its shapes, each cut by its clip.
-fn preview_painted(window: &Window) -> Rect {
+/// What the preview paints, leaving out what lies in `beside`: the small strokes of a button whose
+/// icon falls inside the preview's place are that button's, not the preview's.
+fn preview_painted_beside(window: &Window, beside: Rect) -> Rect {
     let preview = window.get_by_label("Animation preview").rect();
     window
         .output()
@@ -2472,8 +2475,10 @@ fn preview_painted(window: &Window) -> Rect {
         .iter()
         .filter_map(|clipped| {
             let bounds = clipped.shape.visual_bounding_rect();
-            (bounds.is_positive() && preview.expand(0.5).contains_rect(bounds))
-                .then(|| bounds.intersect(clipped.clip_rect))
+            (bounds.is_positive()
+                && preview.expand(0.5).contains_rect(bounds)
+                && !beside.expand(0.5).contains_rect(bounds))
+            .then(|| bounds.intersect(clipped.clip_rect))
         })
         .filter(|shown| shown.is_positive())
         .reduce(|a, b| a.union(b))
@@ -2504,7 +2509,7 @@ fn the_preview_stays_over_the_first_row_of_either_tab_at_the_smallest_window() {
         window.get_by_label(&tab).click();
         window.run();
         let first_row = window.get_by_role_and_label(first.0, &first.1).rect();
-        let painted = preview_painted(&window);
+        let painted = preview_painted_beside(&window, first_row);
         assert!(
             painted.bottom() <= first_row.top() + 0.5,
             "{tab}: the preview paints down to {}, over {} at {}",
