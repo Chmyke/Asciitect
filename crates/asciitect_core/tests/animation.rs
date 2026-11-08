@@ -18,7 +18,7 @@ fn undo_structure_cancels_the_gesture_before_retargeting_the_active_cel() {
         } else {
             s.insert_frame(false).unwrap();
         }
-        s.set_tool(asciitect_core::Tool::Line);
+        s.set_tool(asciitect_core::Tool::Rect);
         s.pointer_down(0, 0);
         s.undo();
         s.pointer_up(2, 1);

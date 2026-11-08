@@ -49,30 +49,32 @@ fn v_selects_move_layer() {
     key(&mut window, Key::B);
     press(&mut window, "Move layer");
     assert_eq!(tool(&window), Tool::MoveLayer);
-    assert_eq!(Action::MoveLayerTool.tip(), "Move layer \u{b7} V");
+    assert_eq!(
+        Action::MoveLayerTool.tip(),
+        "Move layer: moves the whole layer (V)"
+    );
 }
 
 #[test]
-fn the_ellipse_tool_is_chosen_by_its_button_and_by_o() {
+fn the_ellipse_tool_is_chosen_from_the_shapes_menu_and_by_o() {
     let mut window = window();
+    let top = |window: &Window, label: &str| {
+        let rect = window.get_by_role_and_label(Role::Button, label).rect();
+        (rect.top(), rect.left())
+    };
+    let rectangle = top(&window, "Rectangle");
+    // The first click chooses the rectangle, the second opens the menu of the Shapes button.
+    press(&mut window, "Rectangle");
+    press(&mut window, "Rectangle");
     press(&mut window, "Ellipse");
     assert_eq!(tool(&window), Tool::Ellipse);
     key(&mut window, Key::B);
     key(&mut window, Key::O);
     assert_eq!(tool(&window), Tool::Ellipse);
-    let top = |window: &Window, label: &str| {
-        let rect = window.get_by_role_and_label(Role::Button, label).rect();
-        (rect.top(), rect.left())
-    };
-    let (rectangle, ellipse, fill) = (
-        top(&window, "Rectangle"),
-        top(&window, "Ellipse"),
-        top(&window, "Fill"),
-    );
-    assert!(
-        rectangle < ellipse && ellipse < fill,
-        "{rectangle:?} {ellipse:?} {fill:?}"
-    );
+    // The Shapes button now reads Ellipse, in the place of the rectangle, above Fill.
+    let (ellipse, fill) = (top(&window, "Ellipse"), top(&window, "Fill"));
+    assert_eq!(ellipse, rectangle);
+    assert!(ellipse < fill, "{ellipse:?} {fill:?}");
 }
 
 #[test]
@@ -292,12 +294,14 @@ fn enter_on_a_focused_button_does_not_apply_a_floating_selection() {
 
 #[test]
 fn space_on_a_focused_button_is_not_a_shortcut() {
-    // No action has Space by default, but a key can be given to any action (`rebind`).
+    // Space plays the animation by default; a key can be given to any action (`rebind`), here
+    // to one whose effect shows at once.
     let space = Binding {
         key: Key::Space,
         command: false,
         shift: false,
     };
+    assert_eq!(rebind(Action::PlayPause, None), Ok(()));
     assert_eq!(rebind(Action::Eraser, Some(space)), Ok(()));
     let mut window = window();
     key(&mut window, Key::Space);

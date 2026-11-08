@@ -26,6 +26,8 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
         B::Grid => "Grid".into(),
         B::Transparency => "Transparency".into(),
         B::Fonts => "Fonts…".into(),
+        B::WhatApplyPaste => "sets the floating paste down".into(),
+        B::WhatCancelPaste => "drops the floating paste".into(),
         B::Untitled => "Untitled".into(),
     }
 }

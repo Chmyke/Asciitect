@@ -38,6 +38,9 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
         }
         L::Property(p) => property(*p),
         L::Section => "Calque",
+        L::WhatSection => "la place, la taille, l'angle et l'opacité du calque",
+        L::WhatAnimate => "laisse la valeur changer d'une image à l'autre",
+        L::WhatFreeze => "garde une seule valeur pour toutes les images",
         L::AxisX => "X",
         L::AxisY => "Y",
         L::PercentSuffix => " %",

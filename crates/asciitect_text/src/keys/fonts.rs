@@ -58,6 +58,18 @@ pub enum FontsText {
     NoneYetImport,
     /// The button that opens a font file of any kind.
     Import,
+    WhatSheetZoomIn,
+    WhatSheetZoomOut,
+    WhatCloseGlyphWindow,
+    WhatImport,
+    WhatApplyFont,
+    WhatCancelFont,
+    WhatTryFont,
+    WhatReplaceLacking,
+    WhatNewGlyph,
+    WhatDuplicateGlyph,
+    WhatDeleteFont,
+    WhatKeepFont,
     /// In the row of a font being read or converted, in place of its cell and glyphs.
     Converting,
     /// The title of the settings of a font converted from `file`.

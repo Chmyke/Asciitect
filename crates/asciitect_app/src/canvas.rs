@@ -371,7 +371,7 @@ fn wheel_steps(events: &[Event], rest: &mut f32) -> i64 {
 
 /// What the help window tells of the canvas: what happens, then how. Keep it in step with
 /// `zoom_and_pan` and with the keys `app::keyboard` gives a gesture or the text being typed.
-pub const GESTURES: [(ToolText, ToolText); 8] = [
+pub const GESTURES: [(ToolText, ToolText); 11] = [
     (ToolText::GestureZoom, ToolText::GestureZoomHow),
     (ToolText::GesturePan, ToolText::GesturePanHow),
     (
@@ -385,6 +385,18 @@ pub const GESTURES: [(ToolText, ToolText); 8] = [
     (
         ToolText::GestureRemoveFromSelection,
         ToolText::GestureRemoveFromSelectionHow,
+    ),
+    (
+        ToolText::GestureStraightLine,
+        ToolText::GestureStraightLineHow,
+    ),
+    (
+        ToolText::GestureStraightStroke,
+        ToolText::GestureStraightStrokeHow,
+    ),
+    (
+        ToolText::GestureSquareShape,
+        ToolText::GestureSquareShapeHow,
     ),
     (ToolText::GestureCancel, ToolText::GestureCancelHow),
     (ToolText::GestureNewLine, ToolText::GestureNewLineHow),
@@ -477,10 +489,12 @@ fn layer_handle(modifiers: Modifiers) -> LayerHandle {
 /// was not editable) ends the gesture where the pointer is; when the button is pressed again in
 /// the frame that finds it, the old gesture is cancelled instead, never stretched to the press.
 fn gestures(ui: &Ui, response: &Response, editor: &mut Editor, image: Rect) {
-    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read; with Alt,
+    // Shift squares a Rectangle or an Ellipse on screen, whenever the drag is read, and draws
+    // the pencil and the eraser straight, read at the press; with Alt,
     // it says how a Select gesture meets the selection, which the session reads at the press.
     let modifiers = ui.input(|i| i.modifiers);
     editor.session.set_square_shapes(modifiers.shift);
+    editor.session.set_straight_strokes(modifiers.shift);
     editor.session.set_combine(combine(modifiers));
     editor.session.set_layer_handle(layer_handle(modifiers));
     let pos: Option<Pos2> = response

@@ -1,7 +1,6 @@
 //! Where the panels go around the canvas. What the top bar and the tools ask for goes back to
 //! `app` as an `Action`; the other panels act on the session themselves.
 
-use asciitect_text::{BarText, Phrase};
 use eframe::egui::{self, Ui};
 
 use crate::canvas::{self, Surface};
@@ -9,6 +8,7 @@ use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyph_window::GlyphWindow;
 use crate::glyphs::{self, GlyphSheet};
+use crate::icons::Icon;
 use crate::resize::ResizePanel;
 use crate::shortcuts::Action;
 use crate::{bars, tools};
@@ -253,8 +253,10 @@ pub fn show(
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     // The Fonts button heads the sheet, on the line of the glyph count.
-                    let fonts =
-                        |ui: &mut Ui| open_fonts = ui.button(BarText::Fonts.show()).clicked();
+                    let fonts = |ui: &mut Ui| {
+                        open_fonts =
+                            bars::action_button(ui, Icon::Fonts, Action::Fonts, false, true)
+                    };
                     glyphs::show(
                         ui,
                         editor,

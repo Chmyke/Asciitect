@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.1.16",
+    "version": "0.1.18",
     "date": "2026-11-08",
     "items": [
       {
@@ -12,6 +12,38 @@
         "tag": "new",
         "en": "The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.",
         "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages du calque, les effets et les filtres rangés dans une section à son pied."
+      }
+    ]
+  },
+  {
+    "version": "0.1.17",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.",
+        "fr": "Gardez Maj enfoncée avec le crayon ou la gomme : un clic trace un trait droit depuis votre dernier point, et un glisser reste bien à l'horizontale ou à la verticale, comme dans votre logiciel de dessin préféré."
+      },
+      {
+        "tag": "new",
+        "en": "A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.",
+        "fr": "Une barre d'outils plus légère : rectangle, ellipse et cadres partagent maintenant un seul bouton (recliquez pour choisir), et l'outil Ligne prend sa retraite, Maj fait son travail."
+      }
+    ]
+  },
+  {
+    "version": "0.1.16",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.",
+        "fr": "Les boutons ont fait régime : la plupart sont de simples icônes, et le survol de n'importe quel bouton dit ce qu'il fait et son raccourci, avec de nouvelles touches pour la timeline, les calques, la grille et plus encore."
+      },
+      {
+        "tag": "new",
+        "en": "Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.",
+        "fr": "Enregistrer ressemble enfin à une disquette plutôt qu'à un import, et la gomme comme le seau de peinture ont fait peau neuve, reconnaissables d'un coup d'œil."
       }
     ]
   },

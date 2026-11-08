@@ -205,6 +205,7 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        crate::widgets::note_typing(ui.ctx());
         if self.modal_open() {
             self.panels.animation.playback.stop();
         }
@@ -377,6 +378,26 @@ impl App {
             self.step_brush(step);
             return;
         }
+        // The timeline's own actions do what its buttons do, playing or not.
+        let animation = &mut self.panels.animation;
+        let now = animation.now;
+        if crate::animation::commands::act(&mut self.editor, animation, action, now) {
+            return;
+        }
+        // What the canvas shows and the panels that open: settings, not edits, which leave a
+        // playback running.
+        let surface = &mut self.panels.surface;
+        match action {
+            Action::Grid => surface.grid = !surface.grid,
+            Action::Transparency => surface.transparency = !surface.transparency,
+            Action::ReferencePanel => self.panels.reference.toggle(),
+            Action::Filters => self.panels.filters.toggle_list(),
+            _ => self.change(action),
+        }
+    }
+
+    /// The actions that stop a playback: the edits, the tools and the windows.
+    fn change(&mut self, action: Action) {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             if let Some(shape) = action.select_shape() {
@@ -416,6 +437,10 @@ impl App {
                 let open = self.panels.animation.timeline_open();
                 self.panels.animation.set_timeline_open(!open);
             }
+            Action::Fonts => {
+                self.editor.session.finish_glyph_stroke();
+                self.panels.fonts.open(&mut self.editor);
+            }
             _ => self.edit(action),
         }
     }
@@ -444,6 +469,7 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
+            Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
             // Files, help, tools and turns are handled by `perform`.
             Action::FlipHorizontal
@@ -460,7 +486,6 @@ impl App {
             | Action::ToggleTimeline
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse
@@ -476,7 +501,28 @@ impl App {
             | Action::ReferenceTool
             | Action::MoveLayerTool
             | Action::SmallerBrush
-            | Action::LargerBrush => {}
+            | Action::LargerBrush
+            | Action::Fonts
+            | Action::Grid
+            | Action::Transparency
+            | Action::ReferencePanel
+            | Action::Filters
+            | Action::PlayPause
+            | Action::PreviousFrame
+            | Action::NextFrame
+            | Action::FirstFrame
+            | Action::LastFrame
+            | Action::LoopPlayback
+            | Action::OnionSkin
+            | Action::AddFrame
+            | Action::DuplicateFrame
+            | Action::DeleteFrame
+            | Action::MoveFrameLeft
+            | Action::MoveFrameRight
+            | Action::AddLayer
+            | Action::DeleteLayer
+            | Action::MoveLayerUp
+            | Action::MoveLayerDown => {}
         }
     }
 

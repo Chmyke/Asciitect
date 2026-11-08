@@ -38,6 +38,9 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
         }
         L::Property(p) => property(*p),
         L::Section => "Layer",
+        L::WhatSection => "the place, the size, the turn and the opacity of the layer",
+        L::WhatAnimate => "lets the value change from frame to frame",
+        L::WhatFreeze => "keeps one value for every frame",
         L::AxisX => "X",
         L::AxisY => "Y",
         L::PercentSuffix => " %",

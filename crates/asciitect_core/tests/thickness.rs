@@ -1,4 +1,4 @@
-//! The thickness of Line, Rectangle and Ellipse: counted like a square tip, one by default, a
+//! The thickness of Rectangle and Ellipse: counted like a square tip, one by default, a
 //! setting outside the history.
 
 use std::collections::BTreeSet;
@@ -68,7 +68,7 @@ fn extent(t: u32, w: u32, h: u32) -> (u32, u32) {
 
 #[test]
 fn the_thickness_is_one_by_default_and_kept_in_bounds() {
-    let mut s = drawing(4, 4, 8, 8, Tool::Line);
+    let mut s = drawing(4, 4, 8, 8, Tool::Rect);
     assert_eq!(s.thickness(), 1);
     s.set_thickness(0);
     assert_eq!(s.thickness(), 1);
@@ -131,13 +131,15 @@ fn rect_and_ellipse_follow_the_thickness_on_both_cell_shapes() {
 }
 
 #[test]
-fn a_thick_line_is_a_round_tip_along_the_line() {
+fn a_straight_pencil_stroke_is_its_round_tip_along_the_line() {
     for (w, h) in [(8, 8), (8, 16)] {
         for t in [1u8, 2, 3, 20] {
-            let mut s = drawing(30, 20, w, h, Tool::Line);
-            s.set_thickness(t);
+            let mut s = drawing(30, 20, w, h, Tool::Pencil);
+            assert!(s.set_tip(Tool::Pencil, BrushTip::new(TipShape::Round, t)));
             let (a, b) = ((2, 3), (25, 14));
-            drag(&mut s, a, b);
+            drag(&mut s, a, a);
+            s.set_straight_strokes(true);
+            drag(&mut s, b, b);
             let tip = footprint(BrushTip::new(TipShape::Round, t), s.doc().geometry());
             let expected = line_cells(a, b)
                 .into_iter()
@@ -166,7 +168,7 @@ fn filled_ignores_thickness() {
 fn thickness_one_changes_nothing() {
     let (a, b) = ((1, 1), (7, 5));
     for mirrored in [false, true] {
-        for tool in [Tool::Rect, Tool::Ellipse, Tool::Line] {
+        for tool in [Tool::Rect, Tool::Ellipse] {
             let mut s = drawing(20, 8, 8, 16, tool);
             if mirrored {
                 assert!(s.set_mirror(Mirror::OFF.with_vertical(true, 20)));
@@ -175,8 +177,7 @@ fn thickness_one_changes_nothing() {
             drag(&mut s, a, b);
             let cells = match tool {
                 Tool::Rect => rect_cells(a, b),
-                Tool::Ellipse => ellipse_cells(a, b),
-                _ => line_cells(a, b),
+                _ => ellipse_cells(a, b),
             };
             let reflected: Vec<_> = if mirrored {
                 cells.iter().map(|&(x, y)| (19 - x, y)).collect()
@@ -191,7 +192,7 @@ fn thickness_one_changes_nothing() {
 
 #[test]
 fn a_thick_shape_is_mirrored_whole() {
-    for tool in [Tool::Rect, Tool::Ellipse, Tool::Line] {
+    for tool in [Tool::Rect, Tool::Ellipse] {
         let mut s = drawing(24, 10, 8, 8, tool);
         assert!(s.set_mirror(Mirror::OFF.with_vertical(true, 24)));
         s.set_thickness(3);
@@ -219,7 +220,7 @@ fn thickness_is_not_an_undo_step() {
 
 #[test]
 fn a_shape_in_progress_takes_the_thickness_and_previews_what_it_writes() {
-    for tool in [Tool::Rect, Tool::Ellipse, Tool::Line] {
+    for tool in [Tool::Rect, Tool::Ellipse] {
         let mut s = drawing(20, 14, 8, 16, tool);
         assert!(s.set_mirror(Mirror::OFF.with_vertical(true, 20)));
         s.pointer_down(1, 1);
@@ -234,10 +235,10 @@ fn a_shape_in_progress_takes_the_thickness_and_previews_what_it_writes() {
 
 #[test]
 fn the_shape_tool_is_the_subject_of_the_brush_group() {
-    let mut s = drawing(4, 4, 8, 8, Tool::Line);
+    let mut s = drawing(4, 4, 8, 8, Tool::Rect);
     s.set_right_tool(Tool::Eraser);
-    assert_eq!(s.shape_tool(), Some(Tool::Line));
-    for tool in [Tool::Rect, Tool::Ellipse] {
+    assert_eq!(s.shape_tool(), Some(Tool::Rect));
+    for tool in [Tool::Ellipse, Tool::Rect] {
         s.set_tool(tool);
         assert_eq!(s.shape_tool(), Some(tool));
     }

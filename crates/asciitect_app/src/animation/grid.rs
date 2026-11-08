@@ -15,9 +15,10 @@ use eframe::egui::{
 };
 
 use super::selection::FrameSelection;
-use super::{AnimationPanel, transport};
+use super::{AnimationPanel, commands, transport};
 use crate::editor::Editor;
 use crate::icons::{self, Icon};
+use crate::shortcuts::{Action, Keyboard};
 use crate::theme;
 use asciitect_core::{Document, Property, Span, TimelineEdit, TrackId};
 use asciitect_text::{Phrase, TimelineText};
@@ -1118,50 +1119,31 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
             let count = session.doc().layers().len();
             let locked = session.doc().locked_in(layer);
             let subtree = session.doc().subtree(layer);
-            let add = icons::button(
-                ui,
-                Icon::AddLayer,
-                &TimelineText::AddLayer.show(),
-                &TimelineText::AddLayerTip.show(),
-                false,
-                true,
-            );
-            let delete_tip = if subtree.len() == count {
-                TimelineText::KeepsOneLayer
-            } else if locked {
-                TimelineText::LayerIsLocked
+            let delete_reason = if subtree.len() == count {
+                Some(TimelineText::KeepsOneLayer)
             } else {
-                TimelineText::DeleteLayerTip
+                locked.then_some(TimelineText::LayerIsLocked)
             };
-            let delete = icons::button(
-                ui,
-                Icon::Trash,
-                &TimelineText::DeleteLayer.show(),
-                &delete_tip.show(),
-                false,
-                subtree.len() < count && !locked,
-            );
-            let up = icons::button(
-                ui,
-                Icon::MoveLayerUp,
-                &TimelineText::MoveLayerUp.show(),
-                &TimelineText::MoveLayerUpTip.show(),
-                false,
-                !locked && subtree.end < count,
-            );
-            let down = icons::button(
-                ui,
-                Icon::MoveLayerDown,
-                &TimelineText::MoveLayerDown.show(),
-                &TimelineText::MoveLayerDownTip.show(),
-                false,
-                !locked && subtree.start > 0,
-            );
+            let keyboard = Keyboard::of(ui.ctx());
+            for (icon, action, reason) in [
+                (Icon::AddLayer, Action::AddLayer, None),
+                (Icon::Trash, Action::DeleteLayer, delete_reason),
+                (Icon::MoveLayerUp, Action::MoveLayerUp, None),
+                (Icon::MoveLayerDown, Action::MoveLayerDown, None),
+            ] {
+                let enabled = commands::can(editor, panel, action) == Some(true);
+                let what = reason.map_or_else(|| action.what(), |r| r.show().into_owned());
+                let name = action.label();
+                let tip = keyboard.tip_as(action, &name, &what);
+                if icons::button(ui, icon, &name, &tip, false, enabled).clicked() {
+                    commands::act(editor, panel, action, ui.input(|i| i.time));
+                }
+            }
             // At the end of the corner, in the same place whether the timeline is open or not.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let open = panel.timeline_open();
-                let tip = crate::shortcuts::Keyboard::of(ui.ctx())
-                    .tip(crate::shortcuts::Action::ToggleTimeline);
+                let action = Action::ToggleTimeline;
+                let tip = keyboard.tip_as(action, &action.label(), &action.what());
                 let animate = ui
                     .add(egui::Button::selectable(open, TimelineText::Animate.show()))
                     .on_hover_text(tip);
@@ -1169,15 +1151,6 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                     panel.set_timeline_open(!open);
                 }
             });
-            if add.clicked() {
-                layer_action(editor, panel, LayerAction::Add);
-            } else if delete.clicked() {
-                layer_action(editor, panel, LayerAction::Delete);
-            } else if up.clicked() {
-                layer_action(editor, panel, LayerAction::Up);
-            } else if down.clicked() {
-                layer_action(editor, panel, LayerAction::Down);
-            }
         },
     );
 }
@@ -1202,7 +1175,7 @@ fn hover_outline(ui: &Ui, rect: Rect) {
 
 /// What the layer icons and the layer menu do to the current layer.
 #[derive(Clone, Copy)]
-enum LayerAction {
+pub(super) enum LayerAction {
     Add,
     Delete,
     Up,
@@ -1214,7 +1187,7 @@ enum LayerAction {
     Ungroup,
 }
 
-fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
+pub(super) fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAction) {
     panel.playback.stop();
     commit_rename(editor, panel);
     let session = &mut editor.session;

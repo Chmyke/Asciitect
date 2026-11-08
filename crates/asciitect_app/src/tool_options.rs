@@ -1,5 +1,5 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
-//! pencil and the eraser, the thickness of Line, Rectangle and Ellipse or the shape, dither and
+//! pencil and the eraser, the thickness of Rectangle and Ellipse or the shape, dither and
 //! ramp of the gradient, what the tools write, how far Fill reaches, whether Rectangle and
 //! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
 //! Filled greyed while their tools are on neither mouse button (the Magic wand and the gradient,
@@ -15,6 +15,7 @@ use eframe::egui::{
 use std::borrow::Cow;
 
 use crate::icons::{self, Icon};
+use crate::shortcuts::{self, Action, Keyboard};
 use crate::stepper::{self, StepperState};
 use crate::{layout, theme, widgets};
 use asciitect_text::{Phrase, ToolText};
@@ -45,7 +46,7 @@ enum Face {
 pub enum BrushSubject {
     /// The tip of the pencil or of the eraser.
     Tip(Tool),
-    /// The thickness of Line, Rectangle and Ellipse.
+    /// The thickness of Rectangle and Ellipse.
     Thickness,
     /// The box, whose lines are one cell thick: the group is greyed.
     Box,
@@ -56,7 +57,7 @@ pub enum BrushSubject {
 }
 
 /// What the Brush group is about, and so what the size keys and the wheel over it change: the
-/// left tool when it is the pencil, the eraser, Line, Rectangle, Ellipse or Gradient, else the
+/// left tool when it is the pencil, the eraser, Rectangle, Ellipse or Gradient, else the
 /// right tool when it is one of them.
 ///
 /// WHY: one place for the three, not a group for the gradient: the line has no room for
@@ -272,7 +273,7 @@ fn brush_menu_drawn(menu: &mut BrushMenu, open: bool) {
     }
 }
 
-/// The Brush button for Line, Rectangle and Ellipse: an icon of thickness and the thickness,
+/// The Brush button for Rectangle and Ellipse: an icon of thickness and the thickness,
 /// and the menu it opens, with the stepper alone (a thickness has no shape). The box draws one
 /// cell thick: the group, greyed then, says 1. The wheel over the closed button changes it.
 fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
@@ -283,7 +284,13 @@ fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
         MIN_SIZE
     };
     let name = ToolText::Thickness { size }.show();
-    let button = brush_button(ui, Icon::Thickness, size, &name);
+    let button = brush_button(
+        ui,
+        Icon::Thickness,
+        size,
+        &name,
+        ToolText::WhatThicknessMenu,
+    );
     let popup = brush_popup(ui, &button, menu, Face::Thickness);
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
     if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(size), &range) {
@@ -296,6 +303,7 @@ fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {
             field: ToolText::ThicknessField.to_string(),
             smallest: ToolText::ThicknessThinnest.to_string(),
             largest: ToolText::ThicknessThickest.to_string(),
+            keys: brush_keys(ui),
         };
         ui.horizontal(|ui| {
             if let Some(asked) = stepper::show(
@@ -327,7 +335,7 @@ fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Too
         size: tip.size,
     }
     .show();
-    let button = brush_button(ui, current.0, tip.size, &name);
+    let button = brush_button(ui, current.0, tip.size, &name, ToolText::WhatBrushMenu);
     let popup = brush_popup(ui, &button, menu, Face::Tip);
     let wheel = button.hovered() && ui.is_enabled() && !popup.is_open();
     if let Some(asked) = stepper::wheel(ui, &mut menu.stepper, wheel, u32::from(tip.size), &range) {
@@ -346,6 +354,7 @@ fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Too
             field: ToolText::BrushSizeField.to_string(),
             smallest: ToolText::BrushSmallest.to_string(),
             largest: ToolText::BrushLargest.to_string(),
+            keys: brush_keys(ui),
         };
         let tip = session.tip(tool).unwrap_or(tip);
         ui.horizontal(|ui| {
@@ -366,10 +375,11 @@ fn tip_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu, tool: Too
 
 /// The Brush button: the icon of the shape and the size, lit while its menu is open. `name`
 /// is its accessible name and its tooltip.
-fn brush_button(ui: &mut Ui, icon: Icon, size: u8, name: &str) -> Response {
+fn brush_button(ui: &mut Ui, icon: Icon, size: u8, name: &str, what: ToolText) -> Response {
     let font = TextStyle::Body.resolve(ui.style());
     let button = vec2(brush_width(ui), toggle_height(ui));
-    menu_button(ui, button, name, name, |painter, rect, ink| {
+    let tip = brush_tip(ui, name, what);
+    menu_button(ui, button, name, &tip, |painter, rect, ink| {
         let slot = egui::Rect::from_min_size(
             rect.min + vec2(BRUSH_PAD, 0.0),
             vec2(BRUSH_ICON, rect.height()),
@@ -411,6 +421,19 @@ fn menu_button(
     response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(tip)
+}
+
+/// The keys of the smaller and the larger step of the brush, `[` and `]`.
+fn brush_keys(ui: &Ui) -> [Option<String>; 2] {
+    let keyboard = Keyboard::of(ui.ctx());
+    [Action::SmallerBrush, Action::LargerBrush]
+        .map(|action| keyboard.binding(action).map(|key| keyboard.describe(key)))
+}
+
+/// The tooltip of the Brush button: its name, what its menu holds and the keys of the size.
+fn brush_tip(ui: &Ui, name: &str, what: ToolText) -> String {
+    let keys = Keyboard::of(ui.ctx()).pair(Action::SmallerBrush, Action::LargerBrush);
+    shortcuts::tip(name, &what.show(), keys.as_deref())
 }
 
 /// The icon and the name of a tip shape.
@@ -523,7 +546,11 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
         ui,
         Icon::MirrorLeftRight,
         &ToolText::MirrorLeftRight.show(),
-        &ToolText::MirrorLeftRight.show(),
+        &shortcuts::tip(
+            &ToolText::MirrorLeftRight.show(),
+            &ToolText::WhatMirrorLeftRight.show(),
+            None,
+        ),
         mirror.vertical.is_some(),
         size,
     );
@@ -535,7 +562,11 @@ fn mirror_block(ui: &mut Ui, session: &mut Session) {
         ui,
         Icon::MirrorTopBottom,
         &ToolText::MirrorTopBottom.show(),
-        &ToolText::MirrorTopBottom.show(),
+        &shortcuts::tip(
+            &ToolText::MirrorTopBottom.show(),
+            &ToolText::WhatMirrorTopBottom.show(),
+            None,
+        ),
         mirror.horizontal.is_some(),
         size,
     );

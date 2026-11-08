@@ -6,7 +6,7 @@ use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
-use asciitect_text::{BarText, DialogText, LayerText, Phrase, TimelineText};
+use asciitect_text::{DialogText, LayerText, Phrase, TimelineText};
 use eframe::egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 
@@ -46,7 +46,7 @@ fn a_drawing_of_one_frame_shows_its_layers_and_the_typographer_without_the_timel
             .query_by_label(&TimelineText::AddLayer.show())
             .is_some()
     );
-    assert!(window.query_by_label(&BarText::Fonts.show()).is_some());
+    assert!(window.query_by_label(&Action::Fonts.label()).is_some());
     assert!(window.query_by_label(&LayerText::Section.show()).is_some());
 }
 

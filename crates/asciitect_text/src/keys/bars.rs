@@ -38,6 +38,8 @@ pub enum BarText {
     Transparency,
     // The right panel.
     Fonts,
+    WhatApplyPaste,
+    WhatCancelPaste,
     // The drawing.
     /// The name of a drawing that has no file yet.
     Untitled,

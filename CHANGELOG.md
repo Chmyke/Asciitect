@@ -1,9 +1,19 @@
 # Changelog
 
-## 0.1.16 · 2026-11-08
+## 0.1.18 · 2026-11-08
 
 - **New** · When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.
 - **New** · The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.
+
+## 0.1.17 · 2026-11-08
+
+- **New** · Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.
+- **New** · A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.
+
+## 0.1.16 · 2026-11-08
+
+- **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.
+- **New** · Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.
 
 ## 0.1.15 · 2026-11-08
 

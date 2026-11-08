@@ -31,7 +31,6 @@ pub enum EffectText {
     /// The button of the top bar that lists the filters.
     Filters,
     /// What the Filters button does.
-    FiltersTip,
     /// Where the open filter writes: the selection of the current frame.
     OnSelection,
     /// Where the open filter writes: the whole current frame.
@@ -52,7 +51,10 @@ pub enum EffectText {
     },
     /// The button that lists the effects to lay on the layer, and what it does.
     AddEffect,
-    AddEffectTip,
+    WhatApplyFilter,
+    WhatCancelFilter,
+    WhatEffectsTab,
+    WhatAddEffect,
     /// What the section shows of a layer without effects.
     NoEffects,
     // A row of the stack, named after its effect: its eye, the button that unfolds its settings,

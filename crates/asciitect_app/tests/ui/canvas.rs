@@ -60,9 +60,9 @@ fn a_press_and_release_in_the_same_frame_still_paints() {
 }
 
 #[test]
-fn the_line_tool_previews_while_dragging_and_draws_on_release() {
+fn a_shape_previews_while_dragging_and_draws_on_release() {
     let mut window = window();
-    window.state_mut().editor.session.tool = Tool::Line;
+    window.state_mut().editor.session.tool = Tool::Rect;
     let (from, to) = (cell_center(&window, 1, 1), cell_center(&window, 5, 1));
     send(
         &mut window,
@@ -94,9 +94,9 @@ fn beyond_the_corner(window: &Window, cells: f32) -> Pos2 {
 }
 
 #[test]
-fn a_line_released_beyond_the_edge_ends_on_the_last_cell() {
+fn a_shape_released_beyond_the_edge_ends_on_the_last_cell() {
     let mut window = window();
-    window.state_mut().editor.session.tool = Tool::Line;
+    window.state_mut().editor.session.tool = Tool::Rect;
     let from = cell_center(&window, 12, 2);
     let last = cell_center(&window, 15, 2);
     let to = pos2(last.x + (last.x - from.x), last.y);

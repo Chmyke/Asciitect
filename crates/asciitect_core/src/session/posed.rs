@@ -3,7 +3,7 @@
 //! pose that is more than a move.
 //! WHY: the drawing is edited as drawn (spec 4.4): the tools work in its cells, and only the
 //! pointer goes through the inverse pose. On a move, every tool works and the interface shifts
-//! its previews by the move; Line, Rectangle, Ellipse, Select and Text would preview in screen
+//! its previews by the move; Rectangle, Ellipse, Select and Text would preview in screen
 //! cells what lands elsewhere on a turned or scaled layer, so they refuse it (plan R4b, gap 5).
 
 use super::Session;
@@ -75,12 +75,7 @@ impl Session {
     /// cells, on a layer turned or scaled at this frame. Every Select shape outlines.
     pub(super) fn refuses_pose(&self, tool: Tool) -> bool {
         let previews = match tool {
-            Tool::Line
-            | Tool::Rect
-            | Tool::Ellipse
-            | Tool::Gradient
-            | Tool::Text
-            | Tool::Select => true,
+            Tool::Rect | Tool::Ellipse | Tool::Gradient | Tool::Text | Tool::Select => true,
             Tool::Pencil
             | Tool::Eraser
             | Tool::Fill
@@ -298,10 +293,10 @@ mod tests {
         s.tool = Tool::Fill;
         click(&mut s, 7, 2);
         assert_eq!(drawn(&s), [(1, 1), (2, 1)]);
-        // A line on a move takes its ends anywhere, as on a layer that does not move: one
+        // A shape on a move takes its corners anywhere, as on a layer that does not move: one
         // released in the margin runs on through the drawing.
         let mut s = moved(6, 4, (3, 1));
-        s.tool = Tool::Line;
+        s.tool = Tool::Rect;
         drag(&mut s, (3, 1), (9, 1));
         assert_eq!(drawn(&s), [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)]);
     }
@@ -331,13 +326,7 @@ mod tests {
     #[test]
     fn shape_select_and_text_refuse_a_turned_layer() {
         let mut s = posed(session(8, 8), Property::Rotation, Value::Number(90));
-        let refusing = [
-            Tool::Line,
-            Tool::Rect,
-            Tool::Ellipse,
-            Tool::Select,
-            Tool::Text,
-        ];
+        let refusing = [Tool::Rect, Tool::Ellipse, Tool::Select, Tool::Text];
         for tool in refusing {
             s.tool = tool;
             s.pointer_down(2, 2);
@@ -356,7 +345,7 @@ mod tests {
         assert!(s.gesture_tool().is_none());
         // A whole turn is no turn.
         let mut s = posed(session(8, 8), Property::Rotation, Value::Number(360));
-        s.tool = Tool::Line;
+        s.tool = Tool::Rect;
         drag(&mut s, (0, 0), (2, 0));
         assert_eq!(drawn(&s), [(0, 0), (1, 0), (2, 0)]);
         assert_eq!(s.refused(), None);
@@ -365,7 +354,7 @@ mod tests {
     #[test]
     fn shape_tools_work_on_a_translated_layer() {
         let mut s = moved(6, 4, (2, 1));
-        s.tool = Tool::Line;
+        s.tool = Tool::Rect;
         s.pointer_down(2, 1);
         s.pointer_drag(4, 1);
         let preview: Vec<_> = s.preview().into_iter().map(|(cell, _)| cell).collect();

@@ -278,7 +278,7 @@ fn the_hex_field_takes_pasted_codes_and_flags_the_rest() {
 #[test]
 fn typing_in_the_hex_field_does_not_fire_shortcuts() {
     let mut window = window();
-    press(&mut window, &Action::Line.label());
+    press(&mut window, &Action::Picker.label());
     window.get_by_role(Role::TextInput).click();
     window.run();
     window.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::A);
@@ -288,7 +288,7 @@ fn typing_in_the_hex_field_does_not_fire_shortcuts() {
         window.run();
     }
     send(&mut window, [Event::Text("fedcba".into())]);
-    assert_eq!(window.state().editor.session.tool, Tool::Line);
+    assert_eq!(window.state().editor.session.tool, Tool::Picker);
     assert_eq!(
         shown(&window, Well::Glyph),
         Some(Rgb::new(0xfe, 0xdc, 0xba))

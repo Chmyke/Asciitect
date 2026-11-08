@@ -26,6 +26,8 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
         B::Grid => "Grille".into(),
         B::Transparency => "Transparence".into(),
         B::Fonts => "Polices…".into(),
+        B::WhatApplyPaste => "pose le collage flottant".into(),
+        B::WhatCancelPaste => "abandonne le collage flottant".into(),
         B::Untitled => "Sans titre".into(),
     }
 }
