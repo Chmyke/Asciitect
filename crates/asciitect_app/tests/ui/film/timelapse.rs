@@ -25,8 +25,8 @@ use egui_kittest::kittest::NodeT;
 
 const SCRIPT: &str = "../../packaging/site/art/koi-timelapse.asciitect";
 
-/// How long an image of a pass stays, in milliseconds: about fourteen images a second.
-const IMAGE_MS: u32 = 70;
+/// How long an image of a pass stays, in milliseconds: twenty-five images a second.
+const IMAGE_MS: u32 = 40;
 
 /// What picking a tool or a brush weighs against one painted cell, to spread the images.
 const PICK_COST: f64 = 8.0;

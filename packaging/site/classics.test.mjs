@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { PIECES } from './art/classics.mjs';
+import { PIECES, frameOf } from './art/classics.mjs';
 import { glyphs, lines, paint } from './art/glyph-paint.mjs';
 import { glyphBits, readFontFile, readProject } from './art/project-text.mjs';
 
@@ -58,5 +58,14 @@ test('every famous picture is a project of the gallery drawn in glyphs, not in b
       assert.equal(blocks, 0, `${name} frame ${f}: ${blocks} block glyphs`);
       assert.ok(glyphed >= cells.length / 2, `${name} frame ${f}: only ${glyphed} of ${cells.length} cells hold a glyph`);
     });
+  }
+});
+
+test('every famous picture loops without a seam: the frame after the last is the first', () => {
+  for (const [name, make] of Object.entries(PIECES)) {
+    const piece = make();
+    const [first, after] = [0, piece.frames].map((f) => frameOf(piece, FONT, f).cels[0].cells);
+    const seam = first.filter((k, i) => JSON.stringify(k) !== JSON.stringify(after[i])).length;
+    assert.equal(seam, 0, `${name}: ${seam} cells jump when the loop starts over`);
   }
 });
