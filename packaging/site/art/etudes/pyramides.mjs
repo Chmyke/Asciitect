@@ -125,24 +125,25 @@ const SPHINX = art(String.raw`
   /  '    .     '    .    \______
  (____________________________)___)`);
 
+// A camel walking right: the hump, the dip, the long neck up to the head, two pairs of long legs.
+const CAMEL_BODY = String.raw`
+         ___
+       _/   \_        __
+     _/       \_    _/o \_
+  .-'           \__/  ,--'
+ /                  /
+ \_    ______     _/
+   \  /      \   /`;
 const CAMEL = [
-  art(String.raw`
-         ,_
-   _    / o)
- _/ \__/ /'
-/       /
-\_  ___/
-  ||  ||
-  ||  ||`),
-  art(String.raw`
-         ,_
-   _    / o)
- _/ \__/ /'
-/       /
-\_  ___/
-  /|  /|
- / | / |`),
+  art(CAMEL_BODY + String.raw`
+    ||        ||
+    ||        ||`),
+  art(CAMEL_BODY + String.raw`
+    /|        /|
+   / |       / |`),
 ];
+/** The cells inside the outline of a camel, row by row: the [first, last] columns to fill. */
+const CAMEL_FILL = [[], [[9, 11]], [[7, 13], [22, 23]], [[5, 15], [20, 21]], [[2, 19]], [[2, 18]], [[4, 5], [14, 16]]];
 
 function frame(t) {
   const regionAt = (x, y) => {
@@ -160,7 +161,7 @@ function frame(t) {
       if (capped) return { ch: ramp(" .", hash(cx, cy)), fg: P.litInk, bg: lit ? P.cap : P.lit };
       // Courses of stone: a line every row, broken here and there.
       const r = hash(cx, cy);
-      const ch = lit ? ramp("___--=.'", r) : ramp("___--=:.;", r);
+      const ch = lit ? ramp("___--=.'¯,", r) : ramp("___--=:.;`", r);
       return { ch, fg: lit ? P.litInk : P.shadeInk, bg: lit ? P.lit : P.shade };
     },
   });
@@ -168,10 +169,21 @@ function frame(t) {
     sky: {
       z: 0,
       fill: (cx, cy) => {
-        const bg = mix(P.skyTop, P.skyLow, Math.round((cy / HORIZON) * 12) / 12);
+        // A gradient drawn in characters: five bands of color, and in each band the glyphs of
+        // the next one, sparse at its top and denser down to where it begins.
+        const BANDS = 8;
+        const v = Math.min(0.999, (cy + 0.5) / HORIZON) * BANDS;
+        const band = Math.floor(v);
+        const bg = mix(P.skyTop, P.skyLow, band / BANDS);
+        const next = mix(P.skyTop, P.skyLow, (band + 1) / BANDS);
         // Heat shimmer over the horizon.
         if (cy >= HORIZON - 2 && Math.sin(cx * 0.8 + TAU * t * 4) > 0.6) return { ch: '~', fg: P.glow, bg };
-        return { ch: ' ', bg };
+        // High thin wisps, drifting left one whole width a loop.
+        const wisp = Math.sin((cx + 64 * t) * (TAU / 64) * 2 + cy * 1.7) + Math.sin((cx + 64 * t) * (TAU / 64) * 3 - cy);
+        if (cy > 2 && cy < 9 && wisp > 1.6) return { ch: wisp > 1.85 ? '=' : '-', fg: mix(bg, '#ffffff', 0.3), bg };
+        const k = v - band + (hash(cy, cx) - 0.5) * 0.5;
+        const ch = k < 0.3 ? ' ' : k < 0.5 ? '.' : k < 0.65 ? '·' : k < 0.8 ? ',' : k < 0.95 ? ':' : "'";
+        return { ch, fg: next, bg };
       },
     },
     sand: {
@@ -192,6 +204,11 @@ function frame(t) {
   const cel = cells(64, 36, regionAt, styles);
   // The sun, shimmering.
   const pulse = Math.round(t * FRAMES) % 4 < 2;
+  // A halo round it, its sparks turning a quarter of the way twice a loop.
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU + (pulse ? 0 : TAU / 24);
+    cel.set(Math.round(58 + Math.cos(a) * 4.2), Math.round(2 + Math.sin(a) * 2.4), i % 3 ? '°' : '*', P.glow);
+  }
   stamp(cel, 56, 1, pulse ? ['\\ | /', '- O -', '/ | \\'] : [' \\|/ ', '--O--', ' /|\\ '], P.sun);
   // Blowing sand: streaks running right, one whole width every half loop.
   for (let i = 0; i < 26; i++) {
@@ -216,20 +233,20 @@ function frame(t) {
       cel.set(SX + col, SY + row, chars[col], chars[col] === ' ' ? null : head && chars[col] === '|' ? P.litInk : row === SPHINX.length - 1 ? P.lit : P.sphinxInk, bg);
     }
   });
-  // The caravan: three camels, one cell a frame, round the width and the margin once a loop.
-  for (let i = 0; i < 3; i++) {
-    const x = Math.round(fract(t + i * 0.2) * FRAMES) - 14;
+  // The caravan: two camels, one cell a frame, round the width and the margin once a loop.
+  for (let i = 0; i < 2; i++) {
+    const x = Math.round(fract(t + i * 0.5) * FRAMES) - 27; // 40 cells apart
     const gait = CAMEL[((Math.round(t * FRAMES) >> 1) + i) % 2];
-    // The body filled in, the legs left thin.
-    gait.forEach((line, row) => {
-      const chars = [...line];
-      const first = chars.findIndex((c) => c !== ' ');
-      const last = chars.length - 1 - [...chars].reverse().findIndex((c) => c !== ' ');
-      for (let col = first; col <= last && row >= 2 && row <= 4; col++) cel.set(x + col, 29 + row, null, null, P.camelBody);
+    // The body and the neck filled with a coat of short strokes, no block of color: the outline
+    // draws the shape, the legs stay thin.
+    CAMEL_FILL.forEach((spans, row) => {
+      for (const [c0, c1] of spans) {
+        for (let col = c0; col <= c1; col++) cel.set(x + col, 27 + row, ramp(":;:,':;%", hash(col, row)), mix(P.camel, P.camelBody, 0.35));
+      }
     });
-    stamp(cel, x, 29, gait, P.camel);
-    // A rider on the first camel, in a white robe.
-    if (i === 0) stamp(cel, x + 3, 27, ['o', '|>'], P.rider);
+    stamp(cel, x, 27, gait, (ch) => (ch === 'o' ? P.rider : P.camel));
+    // A rider on the first camel, in a white robe, sitting on the hump.
+    if (i === 0) stamp(cel, x + 9, 26, [' o', '/|>'], P.rider);
   }
   return cel;
 }

@@ -13,7 +13,15 @@ export const meta = {
 
 const COLS = 64;
 const ROWS = 36;
-const FRAMES = 48;
+const FRAMES = 90;
+// The story, in frames: the print fades in on the Flyer at rest on its rail, it rolls and lifts
+// off, flies, lands on the sand far from the rail and slides to a stop, and the print fades out.
+// The loop starts in the air (the first frame is the picture of the study).
+const FADE_IN = 6;
+const LIFT_OFF = 20;
+const TOUCH_DOWN = 68;
+const STOP = 80;
+const START = 40;
 const GROUND = 28; // the sand under the plane
 const PLANE_X = 10;
 
@@ -36,9 +44,30 @@ const vignette = (x, y) => (x === 0 || y === 0 || x === COLS - 1 ? 0.25 : 0);
 /** Top row of the sand at a column: the flat beach of the launch. */
 const sand = () => GROUND;
 
-function scene(t, f) {
+/** How far the ground has slid by story frame s: speeding up on the rail, one cell a frame in
+ * the air, slowing down on the sand. */
+function travel(s) {
+  const roll = (k) => (k * k) / (2 * (LIFT_OFF - FADE_IN)); // from 0 up to 1 cell a frame
+  const rolled = roll(LIFT_OFF - FADE_IN);
+  if (s <= FADE_IN) return 0;
+  if (s <= LIFT_OFF) return roll(s - FADE_IN);
+  if (s <= TOUCH_DOWN) return rolled + (s - LIFT_OFF);
+  const k = Math.min(s, STOP) - TOUCH_DOWN;
+  const span = STOP - TOUCH_DOWN;
+  return rolled + (TOUCH_DOWN - LIFT_OFF) + k - (k * k) / (2 * span);
+}
+
+/** How far the print has faded to blank paper at story frame s, in quarters. */
+function fade(s) {
+  const v = s < FADE_IN ? 1 - s / FADE_IN : s > STOP ? (s - STOP) / (FRAMES - STOP) : 0;
+  return Math.round(clamp(v, 0, 1) * 4) / 4;
+}
+
+function scene(f) {
+  const s = (f + START) % FRAMES;
+  const t = f / FRAMES; // only for what turns round the loop: clouds, sand
   const cv = new Canvas(COLS, ROWS);
-  const scroll = Math.round(t * COLS);
+  const scroll = Math.round(travel(s));
   // Sky, with the far dune of Kill Devil Hills standing still on the left.
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
@@ -66,29 +95,35 @@ function scene(t, f) {
       else cv.set(x, y, '.', mix(bg, INK, 0.08), bg);
     }
   }
-  // The launching rail: a fixed piece of the ground, under the plane at the start and the end.
+  // The launching rail: a fixed piece of the ground under the plane at rest; it slides away
+  // to the left as the plane rolls and never comes back (the plane lands far from it).
   for (let g = 8; g < 46; g++) {
-    const x = wrap(g - scroll);
+    const x = g - scroll;
+    if (x < 0 || x >= COLS) continue;
     const y = sand(x, scroll) - 1;
     const c = cv.get(x, y);
     cv.set(x, y, g % 4 === 0 ? '#' : '=', INK, c.bg);
   }
 
-  // Altitude: up from the rail and back, once per loop; a little bob in the air.
-  const lift = (1 - Math.cos(TAU * t)) / 2;
-  const alt = Math.round(lift * 9 + Math.sin(TAU * t * 3) * 0.6 * lift);
-  flyer(cv, PLANE_X, GROUND - 7 - alt, f);
+  // Altitude: up from the rail after the roll, down on the sand before the slide; a little bob.
+  const air = clamp((s - LIFT_OFF) / (TOUCH_DOWN - LIFT_OFF), 0, 1);
+  const lift = Math.sin(Math.PI * air) ** 0.7;
+  const alt = Math.round(lift * 7 + Math.sin(TAU * air * 3) * 0.5 * lift);
+  // On the rail the skids ride a row up; past the touch down they rest on the sand.
+  const rest = s >= TOUCH_DOWN ? -1 : 0;
+  flyer(cv, PLANE_X, GROUND - 7 - alt - rest, f);
 
-  // The man running along by the wing, falling behind as the plane climbs, catching up as it lands.
-  const rx = Math.round(45 - lift * 18);
-  runner(cv, rx, sand(rx, scroll) - 3, f);
+  // The man running in the foreground beside the wing on the roll, falling behind and out of
+  // the picture once the plane flies faster than he runs.
+  const rx = Math.round(30 - Math.max(0, travel(s) - travel(LIFT_OFF - 6)) * 0.7);
+  if (s > FADE_IN - 3) runner(cv, rx, GROUND + 1, f);
 
   // Sand blown back by the propellers and the wind, while the plane is low.
   for (let k = 0; k < 14; k++) {
     const x = Math.round(wrap(hash(k, 0, 9) * COLS - t * COLS * 3));
     const y = GROUND - 1 - Math.floor(hash(k, 1, 9) * 3);
     const c = cv.get(x, y);
-    if (c && lift < 0.6) cv.set(x, y, k % 3 ? '.' : ',', mix(c.bg, INK, 0.5));
+    if (c && lift < 0.6 && travel(s + 1) > travel(s)) cv.set(x, y, k % 3 ? '.' : ',', mix(c.bg, INK, 0.5));
   }
 
   // Low clouds drifting back, one width per loop.
@@ -98,6 +133,16 @@ function scene(t, f) {
       const c = cv.get(x, cy);
       cv.set(x, cy, dx === 0 ? '(' : dx === w - 1 ? ')' : '~-~=-~'[dx % 6], mix(c.bg, INK, 0.25), mix(c.bg, '#f6eedc', 0.5));
       if (dx > 1 && dx < w - 2) cv.set(x, cy - 1, dx % 3 ? '_' : '.', mix(c.bg, INK, 0.2));
+    }
+  }
+  // The fade of the film: everything but the caption goes to blank paper and comes back.
+  const k = fade(s);
+  if (k > 0) {
+    for (const c of cv.cells) {
+      c.bg = mix(c.bg ?? PAPER, PAPER, k);
+      if (c.fg) c.fg = mix(c.fg, PAPER, k);
+      if (k === 1) c.g = '.'.codePointAt(0);
+      if (k === 1) c.fg = mix(PAPER, INK, 0.08);
     }
   }
   // The caption of the print.
@@ -186,6 +231,6 @@ function runner(cv, x, y, f) {
 }
 
 export function draw(font) {
-  const frames = loop(FRAMES, (f) => ({ ms: 120, cels: [scene((f % FRAMES) / FRAMES, f % FRAMES)] }));
+  const frames = loop(FRAMES, (f) => ({ ms: 100, cels: [scene(f % FRAMES)] }));
   return { cols: COLS, rows: ROWS, font, layers: [{ name: 'Flyer' }], frames };
 }

@@ -54,6 +54,13 @@ try {
         & $Cli $r[1] $project (Join-Path $Out $r[2]) --scale $r[3]
         if ($LASTEXITCODE -ne 0) { throw "asciitect-cli $($r[1]) failed on $($r[0]).asciitect." }
     }
+    # The pieces of the gallery page (art/gallery, drawn by art/etudes/<slug>.mjs), each at 1:1.
+    foreach ($project in Get-ChildItem -LiteralPath (Join-Path $art 'gallery') -Filter '*.asciitect') {
+        & $Cli check $project.FullName
+        if ($LASTEXITCODE -ne 0) { throw "asciitect-cli check refused gallery/$($project.Name)." }
+        & $Cli export-gif $project.FullName (Join-Path $Out "gallery-$($project.BaseName).gif") --scale 1
+        if ($LASTEXITCODE -ne 0) { throw "asciitect-cli export-gif failed on gallery/$($project.Name)." }
+    }
     node (Join-Path $art 'check-glyph-art.mjs') @($glyphArt | ForEach-Object { Join-Path $art "$_.asciitect" })
     if ($LASTEXITCODE -ne 0) { throw 'A piece meant to be drawn with characters uses cell backgrounds or block glyphs.' }
     node (Join-Path $art 'check-glyph-art.mjs') --on-color @($glyphOnColor | ForEach-Object { Join-Path $art "$_.asciitect" })

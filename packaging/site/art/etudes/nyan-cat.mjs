@@ -50,18 +50,18 @@ const HEAD = art(String.raw`
  \_______/
 `);
 
+// The tail: a grey stub with a dark rim, raised and lowered in turn.
 const TAILS = [
-  art(String.raw`
-_.-~
-`),
-  art(String.raw`
--~-_
-`),
+  [" .--.", "(__.-'"],
+  [" ___", "(___'-.", "        "],
 ];
 
-const LEGS = [
-  ["  ''  ''", "         ''   ''"],
-  [" ''  ''", "          ''   ''"],
+// The four paws paddle: each leg leans back, stands, leans forward, stands, its paw following.
+const POSES = [
+  { ch: '/', dx: -1 },
+  { ch: '|', dx: 0 },
+  { ch: '\\', dx: 1 },
+  { ch: '|', dx: 0 },
 ];
 
 const text = (cv, x, y, s, fg) => [...s].forEach((ch, i) => ch !== ' ' && cv.set(x + i, y, ch, fg));
@@ -113,14 +113,19 @@ export function draw(font) {
     });
     // Pink frosting between the sprinkles, inside the crust.
     for (let y = 1; y < BODY.length - 1; y++) for (let x = 2; x < BODY[y].length - 2; x++) if (!cv.get(bx + x, by + y).g || BODY[y][x] === ' ') cv.set(bx + x, by + y, (x + y) % 2 ? '·' : ' ', '#d86aa8');
-    // Legs paddle, the tail wags.
-    const leg = LEGS[Math.floor(f / 2) % 2];
-    text(cv, bx, by + BODY.length, leg[0], '#a8a8b4');
-    text(cv, bx, by + BODY.length, leg[1], '#a8a8b4');
-    const tail = TAILS[Math.floor(f / 2) % 2];
-    const ty = by + 4 + (Math.floor(f / 2) % 2);
-    for (let x = 0; x < 4; x++) cv.set(bx - 4 + x, ty, ' ');
-    stamp(cv, bx - 4, ty, tail, '#c8c8d4');
+    // Legs paddle, two pairs in opposite step; the tail wags.
+    const step = Math.floor(f / 2);
+    [[2, 0], [6, 1], [17, 2], [21, 3]].forEach(([lx, phase]) => {
+      const pose = POSES[(step + phase) % 4];
+      const x = bx + lx;
+      const y = by + BODY.length;
+      cv.set(x, y, pose.ch, '#a8a8b4');
+      cv.set(x + pose.dx, y + 1, 'o', '#8c8c98');
+    });
+    const tail = TAILS[step % 2];
+    const ty = by + 2 + (step % 2) * 2;
+    for (let y = -1; y <= 2; y++) for (let x = -7; x < 0; x++) cv.set(bx + x, ty + y, ' ');
+    stamp(cv, bx - 6, ty, tail, (ch) => (ch === '(' ? '#d8d8e4' : '#a8a8b4'));
     // The head, over the front of the body.
     const hx = bx + 15, hy = by + 3;
     for (let y = 2; y < HEAD.length; y++) for (let x = 0; x < 11; x++) cv.set(hx + x, hy + y, ' ');

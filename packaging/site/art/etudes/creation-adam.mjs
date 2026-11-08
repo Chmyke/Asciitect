@@ -23,26 +23,33 @@ const FILL = { skin: ['#b88660', '#d8a47a', '#8a5a3c'], robe: ['#a8506a', '#c878
 const GROUND = { skin: ['#5a3e2c', '#6e4c36', '#3e2a1e'], robe: ['#5a2438', '#702e46', '#3e1828'] };
 const SPARK =['#fff8d0', '#ffe070', '#f0a830'];
 
-// Capsules in cells: [ax, ay, bx, by, ra, rb, kind], painted in this order.
+// Arms and palms are capsules in cells: [ax, ay, bx, by, ra, rb, kind], painted in this order.
 const ADAM = [
-  [-8, 21.5, 11, 18.2, 4.4, 3.6, 'skin'],
-  [10, 18, 18.5, 17.6, 3.5, 3, 'skin'],
-  [19, 21.2, 22.2, 23.4, 0.9, 0.8, 'skin'],
-  [19.8, 19.8, 24, 22.2, 1, 0.9, 'skin'],
-  [20.2, 18.2, 25.6, 20.4, 1.05, 0.95, 'skin'],
-  [20.2, 16.4, 28.6, 17.4, 1.1, 0.95, 'skin'],
-  [15.5, 15, 20.8, 14.6, 1.05, 0.9, 'skin'],
+  [-8, 21.5, 10.5, 18.4, 3.4, 2.6, 'skin'],
+  [10, 18.2, 16.8, 17.6, 2.4, 2.1, 'skin'],
 ];
 const GOD = [
   [74, 4, 56, 10, 6, 5, 'robe'],
-  [56, 10.5, 46.5, 13.2, 3.4, 3, 'skin'],
+  [56, 10.5, 47, 13.2, 2.8, 2.4, 'skin'],
   [62, 6, 54, 10, 6, 5.6, 'robe'],
-  [46.5, 13.4, 42, 14, 3.3, 3, 'skin'],
-  [43.6, 19.2, 40.4, 20.2, 0.85, 0.8, 'skin'],
-  [43, 17.6, 38.8, 18.6, 0.95, 0.9, 'skin'],
-  [42.4, 15.8, 37.4, 16.6, 1.05, 0.95, 'skin'],
-  [42, 13.6, 35, 13.9, 1.1, 0.95, 'skin'],
-  [44.5, 11.4, 39.6, 11.2, 1, 0.9, 'skin'],
+  [47, 13.4, 43, 14.4, 2.4, 2.2, 'skin'],
+];
+// Fingers are thin: a curve from the knuckle to the tip, [base, bend, tip], drawn as its two
+// contours, so a finger is a single row of cells. The two forefingers reach out to each other:
+// Adam's droops a little at the tip, God's is straight.
+const ADAM_FINGERS = [
+  { pts: [[16.6, 15.6], [19.4, 14.2], [21.8, 14.9]], w: 0.8 }, // thumb
+  { pts: [[18.2, 16.4], [24, 16], [29.6, 17]], w: 0.8 }, // forefinger
+  { pts: [[18.6, 17.7], [22, 18], [24.5, 19.2]], w: 0.75 }, // the others fan out under it, relaxed
+  { pts: [[18.2, 18.9], [21, 19.3], [23, 20.4]], w: 0.75 },
+  { pts: [[17.4, 19.9], [19.5, 20.3], [21, 21.3]], w: 0.7 },
+];
+const GOD_FINGERS = [
+  { pts: [[44.6, 12.2], [41.8, 11.2], [39.8, 11.9]], w: 0.8 }, // thumb
+  { pts: [[42.6, 13.6], [38, 13.5], [33.4, 13.9]], w: 0.8 }, // forefinger
+  { pts: [[42.8, 15], [39.6, 15.3], [37.6, 16.3]], w: 0.75 }, // the others bent a little
+  { pts: [[43.2, 16.2], [41, 16.6], [39.4, 17.5]], w: 0.75 },
+  { pts: [[43.8, 17.3], [42.2, 17.7], [41, 18.5]], w: 0.7 },
 ];
 
 /** Signed distance from (x, y) to the edge of a capsule (negative inside), and its radius there. */
@@ -112,6 +119,52 @@ function hand(cv, shapes, dx, dy) {
   }
 }
 
+/** The point at u in [0, 1] of the curve through [base, bend, tip]. */
+function bezier([a, b, c], u) {
+  const v = 1 - u;
+  return [v * v * a[0] + 2 * v * u * b[0] + u * u * c[0], v * v * a[1] + 2 * v * u * b[1] + u * u * c[1]];
+}
+
+/**
+ * Draws a finger moved by (dx, dy): its two contours, half its width on each side of the curve,
+ * traced in ¯ - _; a cell where both pass gets an = (the finger seen as a single stroke). Where
+ * the finger slants, its two contours would make a double slash: one is enough. The finger is
+ * line art, open on the ground under it (the palm, or the dark), the tip a round ( or ).
+ */
+function finger(cv, { pts, w }, dx, dy) {
+  const moved = pts.map(([x, y]) => [x + dx, y + dy]);
+  const N = 80;
+  const axis = Array.from({ length: N + 1 }, (_, i) => bezier(moved, i / N));
+  const side = (sgn) => axis.map(([x, y], i) => {
+    const [ax, ay] = axis[Math.max(0, i - 1)];
+    const [bx, by] = axis[Math.min(N, i + 1)];
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    return [x - ((by - ay) / len) * (w / 2) * sgn, y + ((bx - ax) / len) * (w / 2) * sgn];
+  });
+  const cells = new Map();
+  const flat = (c) => '¯-_'.includes(c);
+  for (const [n, run] of [side(1), side(-1)].entries()) {
+    for (const traced of trace(run)) {
+      const { x, y, i } = traced;
+      let { ch } = traced;
+      // Where the curve turns, trace puts a dot or a tick, too faint for a finger: a slash.
+      if (ch === "'" || ch === '.') {
+        const [ax, ay] = run[Math.max(0, i - 2)];
+        const [bx, by] = run[Math.min(run.length - 1, i + 2)];
+        ch = (by - ay) / (bx - ax || 1e-9) > 0 ? '\\' : '/';
+      }
+      if (n === 1 && !flat(ch)) continue;
+      const key = `${x},${y}`;
+      const prev = cells.get(key);
+      cells.set(key, { x, y, ch: prev && prev.ch !== ch && flat(prev.ch) && flat(ch) ? '=' : prev ? prev.ch : ch });
+    }
+  }
+  for (const { x, y, ch } of cells.values()) if (cv.inside(x, y)) cv.set(x, y, ch, LINE.skin, null);
+  const [tx, ty] = axis[N];
+  const [px] = axis[N - 8];
+  if (cv.inside(Math.floor(tx), Math.floor(ty))) cv.set(Math.floor(tx), Math.floor(ty), tx > px ? ')' : '(', LINE.skin, null);
+}
+
 export function draw(font) {
   const back = new Canvas(COLS, ROWS, BG);
   // Behind God, a rose cloud; under Adam, the slope of the earth.
@@ -131,7 +184,9 @@ export function draw(font) {
     const close = c0 * c0 * (3 - 2 * c0);
     const reach = 4.5 * (1 - close);
     hand(cv, ADAM, -reach, reach * 0.25);
+    for (const k of ADAM_FINGERS) finger(cv, k, -reach, reach * 0.25);
     hand(cv, GOD, reach, -reach * 0.15);
+    for (const k of GOD_FINGERS) finger(cv, k, reach, -reach * 0.15);
     // The spark between the fingertips, when they are nearly touching.
     if (close > 0.93) {
       const gx = 31;

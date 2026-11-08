@@ -3,7 +3,7 @@
 // The clouds are a sum of waves whose period is the width of the picture; they move by a whole
 // period per loop, so the loop has no seam.
 import { Canvas } from '../project-text.mjs';
-import { BG, TAU, loop, mix, rng, trace } from '../glyph-kit.mjs';
+import { BG, TAU, clamp, loop, mix, pick, rng, trace } from '../glyph-kit.mjs';
 
 export const meta = {
   title: 'Bat-Signal',
@@ -21,7 +21,7 @@ const CX = 22;
 const CY = 9;
 const RX = 18;
 const RY = 8;
-const LAMP = [51, 25];
+const LAMP = [51, 28];
 
 // Half of the bat, the last column is the middle; mirrored into the other half.
 const HALF = [
@@ -46,7 +46,7 @@ const BAT_Y = CY - 6;
 const isBat = (x, y) => BAT[y - BAT_Y]?.[x - BAT_X] === '#';
 
 const P = {
-  cloud: '#334155', cloudHi: '#64748b', lit: '#fef3c7', litLo: '#d4a017', beam: '#d6b85a', beamEdge: '#e8d27a',
+  cloud: '#334155', cloudHi: '#64748b', cloudTop: '#8b9bb4', far: '#2a3445', farLit: '#5b6b85', beamHi: '#fff1b0', lit: '#fef3c7', litLo: '#d4a017', beam: '#d6b85a', beamEdge: '#e8d27a',
   star: '#475569', wall: '#4b5563', roof: '#6b7280', window: '#fbbf24', windowDim: '#78590f', lamp: '#e5e7eb',
 };
 
@@ -59,7 +59,21 @@ function cloud(x, y, s) {
   return a * 0.55 + band * 0.75 - 0.25;
 }
 
-const CLOUD_RAMP = ['.', ',', '-', '~', '='];
+// Each density of cloud has a few characters, chosen by place so that the texture drifts with
+// the cloud instead of forming rows.
+const CLOUD_RAMP = [['.', '·', '`'], [':', '·', '.'], ['~', ':', '-'], ['~', '=', '-']];
+const BEAM_RAMP = ['.', '·', '`', ':', "'", '-', '~', '=', '+'];
+// How wide the beam has grown when it reaches the oval, on each side of its axis.
+const BEAM_REACH = 11;
+
+// Few shades, so that a frame keeps within the 256 colors of a GIF.
+const steps = (v) => Math.round(v * 8) / 8;
+
+const hash = (x, y, f) => {
+  let h = Math.imul(x * 374761393 + y * 668265263 + f * 2147483647, 1274126177) >>> 0;
+  h ^= h >>> 13;
+  return (Math.imul(h, 1103515245) >>> 0) / 4294967296;
+};
 const LIT_RAMP = ['-', '=', '+', '=', '*', '#'];
 
 function text(cv, x, y, s, fg) {
@@ -69,7 +83,7 @@ function text(cv, x, y, s, fg) {
 // The skyline: [x, width, top row, roof kind].
 const TOWERS = [
   [0, 7, 24, 'flat'], [7, 6, 22, 'spire'], [13, 9, 25, 'tank'], [22, 5, 23, 'flat'], [27, 8, 21, 'gothic'],
-  [35, 9, 24, 'flat'], [44, 13, 26, 'lamp'], [57, 4, 22, 'spire'], [61, 3, 23, 'flat'],
+  [35, 9, 24, 'flat'], [44, 13, 29, 'lamp'], [57, 4, 22, 'spire'], [61, 3, 23, 'flat'],
 ];
 
 function frame(f) {
@@ -84,64 +98,26 @@ function frame(f) {
     cv.set(x, y, tw ? '+' : '.', tw ? '#94a3b8' : P.star);
   }
 
-  // The beam: dust inside the cone, edges traced.
-  const [lx, ly] = LAMP;
-  const left = [CX - 6, CY + RY - 0.5];
-  const right = [CX + RX - 2, CY - 5];
-  const inBeam = (x, y) => {
-    const cross = (a, b) => (b[0] - lx) * (y - ly) - (b[1] - ly) * (x - lx);
-    return cross(0, left) < 0 && cross(0, right) > 0 && y < ly;
-  };
-  const dust = rng(300 + t);
-  for (let y = 0; y < ly; y++) {
-    for (let x = 0; x < COLS; x++) {
-      if (!inBeam(x, y)) continue;
-      const d = dust();
-      const k = Math.hypot(x - lx, y - ly) / 40;
-      if (d < 0.3) cv.set(x, y, d < 0.06 ? "'" : d < 0.1 ? '.' : '`', mix(P.beam, BG, 0.25 + k * 0.5));
-    }
-  }
-  for (const end of [left, right]) {
-    const pts = Array.from({ length: 200 }, (_, i) => [lx + (end[0] - lx) * (i / 199), ly + (end[1] - ly) * (i / 199)]);
-    for (const c of trace(pts)) cv.set(c.x, c.y, c.ch, mix(P.beamEdge, BG, 0.55 * (1 - c.i / 199)));
-  }
-
-  // Clouds over the sky, lit inside the oval.
-  for (let y = 0; y < 22; y++) {
-    for (let x = 0; x < COLS; x++) {
-      const d = cloud(x, y, s);
-      const e = ((x - CX) / RX) ** 2 + ((y - CY) / RY) ** 2;
-      if (e <= 1) {
-        if (isBat(x, y)) {
-          // The bat is the shadow: only the darkest cloud shows there.
-          if (d > 0.45) cv.set(x, y, '.', '#1f2937');
-          else cv.set(x, y, ' ');
-          continue;
-        }
-        const k = Math.max(0, Math.min(LIT_RAMP.length - 1, Math.floor((d + 0.4) * 3)));
-        cv.set(x, y, LIT_RAMP[k], mix(P.lit, P.litLo, 0.15 + 0.5 * e + (k % 2) * 0.1));
-        continue;
+  // A farther skyline behind, darker, its windows few and dim.
+  const far = rng(23);
+  for (let x = 0; x < COLS; ) {
+    const w = 3 + Math.floor(far() * 5);
+    const top = 18 + Math.floor(far() * 4);
+    const mast = far() < 0.3;
+    for (let i = 0; i < w && x + i < COLS; i++) {
+      const xx = x + i;
+      cv.set(xx, top, i === 0 ? '.' : i === w - 1 ? '.' : '_', P.far);
+      for (let y = top + 1; y < 27; y++) {
+        const k = far();
+        if (i === 0 || i === w - 1) cv.set(xx, y, '¦', P.far);
+        else if (k < 0.12) cv.set(xx, y, '·', P.farLit);
       }
-      if (d < 0.15) continue;
-      const k = Math.min(CLOUD_RAMP.length - 1, Math.floor((d - 0.15) * 5));
-      const glow = Math.max(0, 1 - (e - 1) * 1.6);
-      cv.set(x, y, CLOUD_RAMP[k], mix(k > 2 ? P.cloudHi : P.cloud, P.litLo, glow * 0.6));
     }
-  }
-  // The rim of the oval: the inside cells that touch the outside.
-  const out = (x, y) => ((x - CX) / RX) ** 2 + ((y - CY) / RY) ** 2 > 1;
-  for (let y = 0; y < 22; y++) {
-    for (let x = 0; x < COLS; x++) {
-      if (out(x, y) || isBat(x, y)) continue;
-      const side = out(x - 1, y) || out(x + 1, y);
-      const cap = out(x, y - 1) || out(x, y + 1);
-      if (!side && !cap) continue;
-      const ch = cap && !side ? (y < CY ? '_' : '¯') : x < CX ? (cap ? (y < CY ? '.' : "'") : '(') : cap ? (y < CY ? '.' : "'") : ')';
-      cv.set(x, y, ch, P.litLo);
-    }
+    if (mast) cv.set(x + Math.floor(w / 2), top - 1, '¡', P.far);
+    x += w;
   }
 
-  // The roofs.
+  // The roofs, under the beam: the light hangs in the air in front of them.
   const lights = rng(5);
   for (const [x0, w, top, kind] of TOWERS) {
     for (let y = top; y < ROWS; y++) {
@@ -153,10 +129,12 @@ function frame(f) {
           const win = (y - top) % 2 === 0 && (x - x0) % 2 === 0;
           const on = lights();
           const phase = Math.floor(lights() * N);
-          if (!win) cv.set(x, y, ' ');
-          else if (on < 0.3) cv.set(x, y, "'", P.windowDim);
-          else if (on < 0.4) cv.set(x, y, (t + phase) % N < N / 2 ? '"' : "'", (t + phase) % N < N / 2 ? P.window : P.windowDim);
-          else if (on < 0.48) cv.set(x, y, ':', P.window);
+          if (!win) cv.set(x, y, (y - top) % 2 === 1 && on < 0.08 ? '-' : ' ', '#1e293b');
+          else if (on < 0.22) cv.set(x, y, "'", P.windowDim);
+          else if (on < 0.32) cv.set(x, y, (t + phase) % N < N / 2 ? '"' : "'", (t + phase) % N < N / 2 ? P.window : P.windowDim);
+          else if (on < 0.4) cv.set(x, y, ':', P.window);
+          else if (on < 0.45) cv.set(x, y, '=', '#fcd9a0');
+          else if (on < 0.5) cv.set(x, y, '¤', '#93c5fd');
           else cv.set(x, y, '.', '#334155');
         }
       }
@@ -173,12 +151,116 @@ function frame(f) {
       text(cv, x0 + 2, top - 2, '/  \\', P.roof);
       text(cv, mid - 1, top + 2, '(o)', '#fde68a');
     }
+    if (kind === 'flat' && w >= 7) {
+      // A fire escape zigzags down the front.
+      for (let y = top + 2; y < ROWS - 1; y++) {
+        const k = (y - top) % 4;
+        text(cv, x0 + 1, y, k === 0 ? '=====' : k === 1 ? '  / ' : k === 2 ? ' /  ' : '/   ', P.wall);
+      }
+    }
     if (kind === 'tank') {
       text(cv, x0 + 2, top - 3, '.---.', P.roof);
       text(cv, x0 + 2, top - 2, '|___|', P.roof);
       text(cv, x0 + 2, top - 1, '/   \\', P.wall);
     }
   }
+  // The beam: a cone of dusty light from the lamp to the oval, brightest along its axis and near
+  // the lamp; the dust drifts up it, two whole waves per loop.
+  const [lx, ly] = LAMP;
+  const ax = CX - lx;
+  const ay = CY - ly;
+  const len = Math.hypot(ax, ay);
+  const [ux, uy] = [ax / len, ay / len];
+  const [nx, ny] = [-uy, ux];
+  const reach = (s) => 0.8 + s * BEAM_REACH;
+  const glow = new Float32Array(COLS * ROWS);
+  for (let y = 0; y < ly; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const px = x - lx;
+      const py = y - ly;
+      const s = (px * ux + py * uy) / len;
+      if (s <= 0.02 || s > 1.2) continue;
+      const across = px * nx + py * ny;
+      const d = Math.abs(across) / reach(s);
+      if (d > 1) continue;
+      const along = s * len;
+      const drift = Math.sin(along * 0.8 - TAU * 2 * (t / N) + across * 1.3) * 0.5 + Math.sin(along * 0.31 + across * 0.7 - TAU * (t / N)) * 0.5;
+      let v = (1 - d * d) * (0.85 - 0.35 * s) + 0.22 * drift;
+      if (s > 1) v *= (1.2 - s) / 0.2;
+      glow[y * COLS + x] = clamp(v, 0, 1);
+      // Dust, not a wall of light: fewer specks toward the edges and in the dim waves.
+      const speck = hash(x, y, t);
+      if (speck > 0.35 + 0.7 * v && speck < 0.96) continue;
+      const ch = speck > 0.985 ? '°' : speck > 0.96 ? '*' : pick(BEAM_RAMP, clamp(v * 0.95, 0, 0.999));
+      cv.set(x, y, ch, mix(BG, P.beamHi, steps(0.3 + 0.7 * clamp(v + (speck > 0.96 ? 0.35 : 0), 0, 1))));
+    }
+  }
+  // Its two edges, faint, from the lamp to either side of the oval.
+  for (const side of [-1, 1]) {
+    const w = reach(1);
+    const end = [CX + nx * w * side, CY + ny * w * side];
+    const pts = Array.from({ length: 240 }, (_, i) => [lx + (end[0] - lx) * (i / 239), ly + (end[1] - ly) * (i / 239)]);
+    for (const c of trace(pts)) {
+      if (((c.x - CX) / RX) ** 2 + ((c.y - CY) / RY) ** 2 < 1.1) continue;
+      cv.set(c.x, c.y, c.ch, mix(P.beamEdge, BG, steps(0.2 + 0.55 * (c.i / 239))));
+    }
+  }
+
+  // Clouds over the sky: outlined billows, moonlit on top, lit gold where the beam crosses them
+  // and inside the oval.
+  const thick = (x, y) => cloud(x, y, s) >= 0.15;
+  for (let y = 0; y < 22; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const d = cloud(x, y, s);
+      const e = ((x - CX) / RX) ** 2 + ((y - CY) / RY) ** 2;
+      if (e <= 1) {
+        if (isBat(x, y)) {
+          // The bat is the shadow: only the darkest cloud shows there.
+          if (d > 0.45) cv.set(x, y, '.', '#1f2937');
+          else cv.set(x, y, ' ');
+          continue;
+        }
+        const k = Math.max(0, Math.min(LIT_RAMP.length - 1, Math.floor((d + 0.4) * 3)));
+        cv.set(x, y, LIT_RAMP[k], mix(P.lit, P.litLo, steps(0.15 + 0.5 * e + (k % 2) * 0.1)));
+        continue;
+      }
+      if (d < 0.15) continue;
+      const top = !thick(x, y - 1);
+      const bottom = !thick(x, y + 1);
+      const left = !thick(x - 1, y);
+      const right = !thick(x + 1, y);
+      let ch;
+      let fg;
+      if (top) [ch, fg] = [left ? '.' : right ? '.' : d > 0.35 ? '~' : '-', P.cloudTop];
+      else if (bottom) [ch, fg] = [left ? "'" : right ? '`' : '_', P.cloud];
+      else if (left && d > 0.4) [ch, fg] = ['(', P.cloudHi];
+      else {
+        const set = pick(CLOUD_RAMP, clamp((d - 0.15) * 1.6, 0, 0.999));
+        [ch, fg] = [set[Math.floor(hash((x + s) % COLS, y, 0) * set.length)], d > 0.5 ? P.cloudHi : P.cloud];
+      }
+      const lit = Math.max(glow[y * COLS + x] * 0.9, Math.max(0, 1 - (e - 1) * 1.6) * 0.6);
+      cv.set(x, y, ch, mix(fg, P.litLo, steps(lit)));
+    }
+  }
+  // The rim of the oval: the inside cells that touch the outside.
+  const out = (x, y) => ((x - CX) / RX) ** 2 + ((y - CY) / RY) ** 2 > 1;
+  for (let y = 0; y < 22; y++) {
+    for (let x = 0; x < COLS; x++) {
+      if (out(x, y) || isBat(x, y)) continue;
+      const side = out(x - 1, y) || out(x + 1, y);
+      const cap = out(x, y - 1) || out(x, y + 1);
+      if (!side && !cap) continue;
+      const ch = cap && !side ? (y < CY ? '_' : '¯') : x < CX ? (cap ? (y < CY ? '.' : "'") : '(') : cap ? (y < CY ? '.' : "'") : ')';
+      cv.set(x, y, ch, P.litLo);
+    }
+  }
+
+  // The street at their feet, a car's lights running along it, one length of the picture per loop.
+  for (let x = 0; x < COLS; x++) cv.set(x, ROWS - 1, x % 6 === 0 ? '.' : '_', '#374151');
+  const car = (t * 2) % COLS;
+  cv.set(car, ROWS - 1, '¬', '#f8fafc');
+  cv.set((car + COLS - 3) % COLS, ROWS - 1, '=', '#ef4444');
+
   // The searchlight on its roof, aimed up the beam.
   text(cv, lx - 3, ly - 1, '\\\\', P.lamp);
   text(cv, lx - 2, ly, '(@)', '#fffbeb');

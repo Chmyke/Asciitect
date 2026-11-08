@@ -12,7 +12,7 @@ export const meta = {
 
 const P = {
   paper: '#cdb58a', grain: '#b8a074', line: '#5e4528', ink: '#1e130a', coat: '#3a2816', sheen: '#9a7a4e',
-  far: '#6e5434', track: '#8c7350', rake: '#6e5838', dust: '#e8d8b4', label: '#2e1f10', rider: '#4a3a2a',
+  far: '#6e5434', silk: '#a8875a', silkInk: '#f0e2c0', track: '#8c7350', rake: '#6e5838', dust: '#e8d8b4', label: '#2e1f10', rider: '#4a3a2a',
 };
 const FRAMES = 12;
 const GROUND = 246;
@@ -113,11 +113,15 @@ function leg(top, p, front) {
   } else {
     const s = (p - stance) / (1 - stance);
     a = (-30 + 58 * smooth(0, 1, s)) * deg;
-    flex = Math.sin(Math.PI * Math.min(1, s * 1.25)) * (front ? 95 : 60) * deg;
+    // The knee folds the cannon back under the forearm, never up to the horizontal.
+    flex = Math.sin(Math.PI * Math.min(1, s * 1.25)) * (front ? 62 : 50) * deg;
   }
   const knee = step(top, 46, a + (front ? 0 : -12 * deg));
-  const hoof = step(knee, 46, front ? a - flex : a + 14 * deg - flex);
-  return [[top, knee, 8.5], [knee, hoof, 5.5], [hoof, step(hoof, 5, a - flex + 90 * deg), 4]];
+  // The cannon hangs from the knee: folded back, but never further than 45 degrees (fore) or 60
+  // (hind) from the vertical, so that no leg lies flat.
+  const cannon = Math.max(front ? a - flex : a + 14 * deg - flex, (front ? -45 : -60) * deg);
+  const hoof = step(knee, 46, cannon);
+  return [[top, knee, 8.5], [knee, hoof, 5.5], [hoof, step(hoof, 5, cannon + 90 * deg), 4]];
 }
 
 /** The capsules of horse and rider at time t. */
@@ -206,18 +210,19 @@ function frame(t) {
     horse: {
       z: 3,
       edge: P.ink,
-      solid: true,
       fill: (cx, cy) => {
-        // Light from above: a sheen along the back, belly and legs in shadow.
+        // Light from above: a light sheen along the back, the rest of the coat bare.
         const light = smooth(21, 12, cy) * 0.8 + 0.3 * hash(cx, cy) - 0.1;
-        return { ch: ramp(".,:;-=+*", light), fg: mix(P.far, P.dust, light * 0.7), bg: P.coat };
+        const ch = light > 0.72 ? '-' : light > 0.55 ? ':' : light > 0.4 ? '.' : light > 0.3 && hash(cy, cx) < 0.3 ? "'" : ' ';
+        return { ch, fg: mix(P.far, P.dust, light * 0.7), bg: P.coat };
       },
     },
+    // The jockey in light silks, outlined, so that he stands out against the dark coat.
     rider: {
       z: 4,
       edge: P.ink,
       solid: true,
-      fill: (cx, cy) => ({ ch: ramp('.:=+', hash(cx, cy)), fg: P.sheen, bg: P.rider }),
+      fill: (cx, cy) => ({ ch: ramp(".:'", hash(cx, cy)), fg: P.silkInk, bg: P.silk }),
     },
   };
   const cel = cells(64, 36, regionAt, styles);

@@ -145,13 +145,34 @@ export function draw(font) {
       for (let x = a; x <= b; x++) cv.set(dx + x, dy + y, ' ');
     }
     stamp(cv, dx, dy, DOG, dogColor);
-    // The paw on the mug, on the table.
-    stamp(cv, 25, 24, ['c[_]', '    '], (ch) => (ch === 'c' ? '#e8b04a' : '#e6e1d6'));
-    text(cv, 29, 25, '\\', '#e8b04a');
+    // The mug, lifted in the paw at the end of a blue sleeve that comes from the shoulder.
+    // Each line has its paint below it: m mug, c coffee, p paw, s sleeve.
+    const MUG = [
+      '  _____      ',
+      '  mmmmm      ',
+      ' |~~~~~|     ',
+      ' mcccccm     ',
+      'c|    (((    ',
+      'mm    ppp    ',
+      ' |    (((\\   ',
+      ' m    pppsk  ',
+      " '----'\\  \\  ",
+      ' mmmmmms  s  ',
+      '        \\  \\ ',
+      '        s  s ',
+      '         \\__\\',
+      '         ssss',
+    ];
+    const MUG_PAINT = { m: '#e6e1d6', c: '#7a4a22', p: '#e8b04a', s: '#5aa0c8', k: '#5aa0c8' };
+    for (let r = 0; r < MUG.length; r += 2) {
+      [...MUG[r]].forEach((ch, x) => {
+        if (ch !== ' ') cv.set(19 + x, 19 + r / 2, ch, MUG_PAINT[MUG[r + 1][x]]);
+      });
+    }
     // Steam: one sway per loop.
     for (let k = 0; k < 3; k++) {
-      const sx = 26 + Math.round(Math.sin(TAU * (f / N) + k * 1.4) * 0.8);
-      cv.set(sx, 23 - k, k === 1 ? ')' : '(', '#9aa4ae');
+      const sx = 23 + Math.round(Math.sin(TAU * (f / N) + k * 1.4) * 0.8);
+      cv.set(sx, 18 - k, k === 1 ? ')' : '(', '#9aa4ae');
     }
 
     // The speech bubble.

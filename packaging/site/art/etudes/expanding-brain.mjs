@@ -19,6 +19,8 @@ const DIV = 38;
 const TOPS = [0, 9, 18, 27];
 const ON = [4, 16, 28, 40];
 const OFF = 58;
+// The loop starts with all four panels lit, so that its first image shows the meme.
+const START = 52;
 
 const LINES = ['Drawing with pixels', 'Drawing with blocks', 'Drawing with glyphs', 'Redrawing the glyphs themselves'];
 
@@ -75,7 +77,7 @@ function rayGlyph(a) {
 
 export function draw(font) {
   const frames = loop(F, (f) => {
-    const t = f % F;
+    const t = (f + START) % F;
     const cv = new Canvas(W, H, BG);
     // The grid of the meme.
     for (let y = 0; y < H; y++) cv.set(DIV, y, '│', '#3d4654');

@@ -139,23 +139,30 @@ function frame(f) {
   line(cv, [CX + 6, 15], hands[1], P.skin);
   hands.forEach(([x, y]) => cv.set(Math.round(x), Math.round(y) + 1, 'w', P.skin));
 
-  // The head: pale curls round a face that is only hinted.
-  const curls = ['@', '&', 'o', '%', 'c', 'e', '6', '9'];
-  const hr = rng(9);
-  for (let y = 2; y <= 7; y++) {
-    for (let x = CX - 4; x <= CX + 4; x++) {
-      const e = ((x - CX) / 4.2) ** 2 + ((y - 4.4) / 2.6) ** 2;
-      const c = curls[Math.floor(hr() * curls.length)];
-      if (e > 1) continue;
-      if (Math.abs(x - CX) <= 1 && y >= 5) continue; // the face
-      cv.set(x, y, c, (x + y + Math.floor(t / 8)) % 3 ? P.hair : P.hairDeep);
-    }
+  // The head, no portrait: a crown of blonde curls round an open face, eyes half shut under
+  // arched brows, the beauty mark, a red mouth open in a laugh. Each line has its paint below
+  // it: h hair, d deep hair, b brow, e eye, s skin, m mark, l lips.
+  const HEAD = [
+    '  .@o@o@.  ', '  hdhdhdh  ',
+    ' @6~   ~9@ ', ' hhb   bhh ',
+    '@o -   - o@', 'dh e   e hd',
+    '@6(  , .)9@', 'dhs  s mshd',
+    ' @ \\ o / @ ', ' d s l s d ',
+    '    `-´    ', '    sss    ',
+  ];
+  const HEAD_PAINT = { h: P.hair, d: P.hairDeep, b: P.hairDeep, e: '#8b5e3c', s: P.skin, m: '#a0522d', l: P.lips };
+  // The curls stir with the draught, one curl at a time, a whole turn of them per loop.
+  const stir = Math.floor(u * 8);
+  for (let r = 0; r < HEAD.length; r += 2) {
+    [...HEAD[r]].forEach((ch, i) => {
+      if (ch === ' ') return;
+      const paint = HEAD[r + 1][i];
+      const curl = (paint === 'h' || paint === 'd') && (i + r) % 8 === stir;
+      cv.set(CX - 5 + i, 2 + r / 2, curl ? (ch === '@' ? 'o' : '@') : ch, HEAD_PAINT[paint]);
+    });
   }
-  text(cv, CX - 1, 5, '^ ^', P.skinShade);
-  cv.set(CX, 6, 'o', P.lips);
-  cv.set(CX, 7, '¯', P.skinShade);
   cv.set(CX, 8, '|', P.skin);
-  // A strand lifted by the draught.
+  // A curl lifted by the draught.
   cv.set(CX + 6, 3 + (t % 16 < 8 ? 0 : 1), '~', P.hair);
   return { ms: 90, cels: [cv] };
 }

@@ -24,6 +24,9 @@ const TYPED = MESSAGE.join('').length;
 const BUTTONS = TYPE_FROM + TYPED + 3;
 const CLICK = BUTTONS + 22;
 const GONE = CLICK + 7;
+// The loop starts with the offer typed and both buttons out, so that its first image shows
+// the paperclip at work.
+const START = BUTTONS + 8;
 
 // The paperclip: an outer loop of wire, an inner one, the end of the wire inside.
 const CLIP = art(String.raw`
@@ -90,7 +93,7 @@ function face(t) {
 
 export function draw(font) {
   const frames = loop(F, (f) => {
-    const t = f % F;
+    const t = (f + START) % F;
     const cv = new Canvas(W, H, BG);
     // The drawing in progress and its caret.
     CAT.forEach((line, row) => {

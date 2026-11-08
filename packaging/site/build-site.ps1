@@ -116,6 +116,12 @@ try {
         Copy-Item -Path (Join-Path $source '*') -Destination $assets -Force
     }
 
+    $galleryPage = Join-Path $target 'gallery/index.html'
+    if (Test-Path -LiteralPath $galleryPage) {
+        Write-Output '== Gallery page'
+        node (Join-Path $PSScriptRoot 'gallery-page.mjs') $galleryPage
+        if ($LASTEXITCODE -ne 0) { throw "gallery-page.mjs failed (exit code $LASTEXITCODE)." }
+    }
     $page = Join-Path $target 'index.html'
     if (Test-Path -LiteralPath $page) {
         Write-Output '== Stamp'

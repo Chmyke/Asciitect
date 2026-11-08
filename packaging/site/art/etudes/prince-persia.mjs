@@ -1,5 +1,5 @@
-// Prince of Persia, from memory: a small runner in white crosses a corridor of the palace, his
-// limbs swung by a smooth cycle and drawn as strokes; the torches on the wall flicker. He runs
+// Prince of Persia, from memory: the prince in turban, ample shirt and baggy trousers crosses a
+// corridor of the palace, his limbs swung by a smooth cycle; the torches on the wall flicker. He runs
 // a whole number of strides across a whole number of widths, so the loop has no seam.
 import { Canvas } from '../project-text.mjs';
 import { BG, TAU, loop, mix, rng } from '../glyph-kit.mjs';
@@ -8,7 +8,7 @@ export const meta = {
   title: 'Prince of Persia',
   category: 'character',
   rights: 'protected',
-  note: 'Le petit coureur traverse le couloir du palais sur un cycle de course souple (bras et jambes en traits), les torches vacillent.',
+  note: 'Le prince en turban, chemise ample et pantalon bouffant traverse le couloir du palais sur un cycle de course souple, sa ceinture flotte, les torches vacillent.',
 };
 
 const COLS = 64;
@@ -19,8 +19,9 @@ const SPAN = 72; // the runner wraps over this width (the picture and a margin)
 const SPEED = SPAN / N;
 const FLOOR = 27;
 const P = {
-  stone: '#a8906a', stoneDim: '#6b5a42', mortar: '#2c241a', pillar: '#d6c4a1', pillarDim: '#8c7a5c',
-  shirt: '#f1f5f9', pants: '#e2e8f0', skin: '#e7b98f', hair: '#3b2a1a', sash: '#3b82f6',
+  stone: '#a8906a', stoneDim: '#6b5a42', mortar: '#1c1711', pillar: '#9c8a68', pillarDim: '#5e5040',
+  shirt: '#f1f5f9', shirtFold: '#b8c2d0', pants: '#e2e8f0', pantsFold: '#9aa6b8', skin: '#e7b98f', hair: '#3b2a1a',
+  sash: '#3b82f6', turban: '#fff7e6', turbanDim: '#c9bfa8', jewel: '#ef4444', slipper: '#d97706',
   flame: ['#fef3c7', '#fde047', '#f59e0b', '#ea580c', '#9a3412'], iron: '#57534e',
 };
 
@@ -53,44 +54,77 @@ function line(cv, a, b, color) {
   }
 }
 
-/** The runner at phase phi (one stride per turn), hip at (hx, hy). */
+/**
+ * The runner at phase phi (one stride per turn), hip at (hx, hy): a white turban, an ample
+ * shirt that billows at the back, a blue sash whose end flies behind, puffed trousers gathered
+ * at the ankle, pointed slippers. The limbs keep the smooth cycle of strokes; the cloth is
+ * built round them.
+ */
 function runner(cv, hx, hy, phi) {
   const lean = 12 * DEG;
-  const neck = polar([hx, hy], -4.6, -lean); // up and a little forward
+  const neck = polar([hx, hy], -6.2, -lean); // up and a little forward
   const shoulder = [neck[0] - 0.1, neck[1] + 0.8];
-  const leg = (p, color) => {
+  const leg = (p, near) => {
+    const color = near ? P.pants : mix(P.pants, BG, 0.5);
+    const fold = near ? P.pantsFold : mix(P.pantsFold, BG, 0.5);
     const thigh = 40 * DEG * Math.sin(p);
     const flex = (10 + 80 * Math.max(0, Math.cos(p))) * DEG;
-    const knee = polar([hx, hy], 3.6, thigh);
-    const ankle = polar(knee, 3.6, thigh - flex);
+    const knee = polar([hx, hy], 4.8, thigh);
+    const ankle = polar(knee, 4.8, thigh - flex);
+    // The trouser leg: a full stroke with a fold beside it down to below the knee, where it
+    // balloons, then gathers at the ankle.
+    line(cv, [hx + 1, hy], [knee[0] + 1, knee[1]], fold);
     line(cv, [hx, hy], knee, color);
     line(cv, knee, ankle, color);
-    cv.set(Math.round(ankle[0]) + 1, Math.round(ankle[1]), '_', color);
+    const puff = [knee[0] + (ankle[0] - knee[0]) * 0.6, knee[1] + (ankle[1] - knee[1]) * 0.6];
+    line(cv, [knee[0] - 1, knee[1]], [puff[0] - 1, puff[1]], fold);
+    const [ax, ay] = [Math.round(ankle[0]), Math.round(ankle[1])];
+    cv.set(ax, ay, 'v', fold);
+    cv.set(ax + 1, ay, '>', near ? P.slipper : mix(P.slipper, BG, 0.5));
   };
-  const arm = (p, color) => {
+  const arm = (p, near) => {
+    const color = near ? P.shirt : mix(P.shirt, BG, 0.5);
     const upper = -42 * DEG * Math.sin(p);
-    const elbow = polar(shoulder, 2.2, upper);
-    const hand = polar(elbow, 2, upper + 95 * DEG);
+    const elbow = polar(shoulder, 3, upper);
+    const hand = polar(elbow, 2.7, upper + 95 * DEG);
+    // A wide sleeve to the elbow, then the forearm and the hand.
     line(cv, shoulder, elbow, color);
-    line(cv, elbow, hand, color);
+    line(cv, [shoulder[0] - 0.8, shoulder[1] + 0.4], [elbow[0] - 0.8, elbow[1]], mix(color, BG, 0.3));
+    line(cv, elbow, hand, near ? P.skin : mix(P.skin, BG, 0.5));
   };
-  // Far limbs first, in a dimmer white, then the body, then the near limbs.
-  leg(phi + Math.PI, mix(P.pants, BG, 0.45));
-  arm(phi, mix(P.shirt, BG, 0.45));
-  line(cv, [hx, hy - 0.5], neck, P.shirt);
-  line(cv, [hx + 1, hy - 0.5], [neck[0] + 1, neck[1] + 1], mix(P.shirt, BG, 0.2));
-  leg(phi, P.pants);
-  arm(phi + Math.PI, P.shirt);
-  // Sash at the waist, head and hair.
-  cv.set(Math.round(hx), Math.round(hy) - 1, '=', P.sash);
-  cv.set(Math.round(hx) + 1, Math.round(hy) - 1, '=', P.sash);
+  // Far limbs first, dimmer, then the body, then the near limbs.
+  leg(phi + Math.PI, false);
+  arm(phi, false);
+  // The shirt: from the shoulders to the sash, fuller in the middle, its back fluttering.
+  const top = Math.round(neck[1]) + 1;
+  const waist = Math.round(hy) - 1;
+  for (let y = top; y < waist; y++) {
+    const k = (y - neck[1]) / (hy - neck[1]);
+    const cx = Math.round(neck[0] + (hx - neck[0]) * k);
+    const full = k > 0.25 && k < 0.85 ? 1 : 0;
+    const flap = Math.sin(phi * 2 + y) > 0.3 ? 1 : 0;
+    for (let x = cx - 1 - full - flap; x <= cx + 1; x++) cv.set(x, y, ' ');
+    cv.set(cx - 1 - full - flap, y, flap ? '{' : '(', P.shirtFold);
+    if (full) cv.set(cx - 1 - flap, y, (y + Math.round(phi)) % 2 ? ':' : '.', P.shirtFold);
+    cv.set(cx, y, y === top ? 'v' : ':', P.shirtFold);
+    cv.set(cx + 1, y, ')', P.shirt);
+  }
+  // The sash, its end streaming back in two waves per stride.
+  const sx = Math.round(hx);
+  text(cv, sx - 1, waist, '===', P.sash);
+  for (let i = 1; i <= 3; i++) cv.set(sx - 1 - i, waist + (Math.sin(phi * 2 - i) > 0.4 ? 1 : 0), i === 3 ? '`' : '~', P.sash);
+  leg(phi, true);
+  arm(phi + Math.PI, true);
+  // The head in profile under its turban.
   const hxh = Math.round(neck[0] + 0.5);
-  const hyh = Math.round(neck[1]) - 1;
-  cv.set(hxh, hyh, 'o', P.skin);
-  cv.set(hxh + 1, hyh, ')', P.skin);
+  const hyh = Math.round(neck[1]);
+  text(cv, hxh - 1, hyh - 2, '.--.', P.turban);
+  text(cv, hxh - 1, hyh - 1, '(~~@', P.turban);
+  cv.set(hxh + 2, hyh - 1, '@', P.jewel);
   cv.set(hxh - 1, hyh, '(', P.hair);
-  cv.set(hxh, hyh - 1, '_', P.hair);
-  cv.set(hxh - 1, hyh - 1, ',', P.hair);
+  cv.set(hxh, hyh, "'", P.skin);
+  cv.set(hxh + 1, hyh, '>', P.skin);
+  cv.set(hxh - 2, hyh - 1, Math.sin(phi * 2) > 0 ? '~' : '-', P.turbanDim);
 }
 
 function torch(cv, x, y, t, seed) {
@@ -120,7 +154,7 @@ function frame(f) {
       const off = course % 2 ? 4 : 0;
       const glow = Math.max(...torches.map(([tx, ty]) => Math.max(0, 1 - Math.hypot(x - tx, (y - ty) * 1.6) / 11)));
       const flick = glow * (0.85 + 0.15 * Math.sin(TAU * (t / N) * 6 + x));
-      const base = mix(P.mortar, P.stoneDim, flick);
+      const base = mix(P.mortar, P.stoneDim, flick * 0.55);
       if (joint) cv.set(x, y, (x + off) % 8 === 0 ? '|' : '_', base);
       else if ((x + off) % 8 === 0) cv.set(x, y, '|', base);
       else if ((x * 7 + y * 13) % 17 === 0) cv.set(x, y, '.', base);
@@ -160,7 +194,7 @@ function frame(f) {
   const x = ((31 + SPEED * t) % SPAN + SPAN) % SPAN - 4;
   const phi = TAU * (t / STRIDE + 0.25); // the poster frame shows a full stride
   const bob = 0.5 * Math.abs(Math.cos(phi));
-  runner(cv, x, FLOOR - 8 - bob, phi);
+  runner(cv, x, FLOOR - 10 - bob, phi);
   return { ms: 70, cels: [cv] };
 }
 
