@@ -69,6 +69,12 @@ const CURRENT_HEADER: Color32 = Color32::from_rgba_premultiplied(14, 27, 41, 41)
 /// The current cel: where the current frame's column and the current layer's row cross.
 const CURRENT_BOTH: Color32 = Color32::from_rgb(36, 46, 60);
 
+/// The veil over the columns of frames being dragged: lifted from where they are.
+const LIFTED: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 110);
+
+/// How far the label of a drag of frames sits from the pointer, in points.
+const DRAG_LABEL_OFFSET: Vec2 = vec2(14.0, 18.0);
+
 /// How near an edge of the view a drag makes the grid scroll, in points.
 const EDGE: f32 = 24.0;
 
@@ -1368,17 +1374,36 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             return;
         }
         let cels = Rect::from_x_y_ranges(view.left() + NAMES_WIDTH..=view.right(), view.y_range());
+        lifted(
+            &ctx,
+            &painter.with_clip_rect(cels),
+            place,
+            &drag.frames,
+            pointer,
+        );
         if !cels.contains(pointer) {
             return;
         }
         scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
         let gap = ((pointer.x - place.origin.x - NAMES_WIDTH) / place.column)
             .round()
-            .clamp(0.0, place.frames as f32);
-        let x = place.origin.x + NAMES_WIDTH + gap * place.column;
-        painter.vline(x, view.y_range(), line);
+            .clamp(0.0, place.frames as f32) as usize;
+        // Only a gap where the frames would move gets the line: elsewhere, nothing would change.
+        if frame_landing(&drag.frames, gap).is_some() {
+            let x = place.origin.x + NAMES_WIDTH + gap as f32 * place.column;
+            painter.vline(x, view.y_range(), line);
+            for (y, dir) in [(view.top(), 1.0), (view.bottom(), -1.0)] {
+                let tip = egui::pos2(x, y + dir * 6.0);
+                let base = [egui::pos2(x - 5.0, y), egui::pos2(x + 5.0, y)];
+                painter.add(egui::Shape::convex_polygon(
+                    vec![base[0], base[1], tip],
+                    theme::BLUE,
+                    Stroke::NONE,
+                ));
+            }
+        }
         if released {
-            drop_frames(editor, panel, drag.frames.clone(), gap as usize);
+            drop_frames(editor, panel, drag.frames.clone(), gap);
         }
     } else if let Some(drag) = DragAndDrop::payload::<LayerDrag>(&ctx) {
         if drag.revision != revision {
@@ -1409,6 +1434,39 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
     }
 }
 
+/// What shows that `frames` are being dragged: their columns veiled and outlined where they
+/// still are, a grabbing hand, and a label by the pointer telling how many move.
+fn lifted(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    place: &Placement,
+    frames: &RangeInclusive<usize>,
+    pointer: egui::Pos2,
+) {
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    let view = place.view();
+    let left = place.header(*frames.start()).left();
+    let right = place.header(*frames.end()).right();
+    let columns = Rect::from_x_y_ranges(left..=right, view.y_range());
+    painter.rect_filled(columns, 0.0, LIFTED);
+    painter.rect_stroke(
+        columns.shrink(1.0),
+        0.0,
+        Stroke::new(1.0, theme::BLUE),
+        egui::StrokeKind::Inside,
+    );
+    let count = frames.end() - frames.start() + 1;
+    egui::Area::new(Id::new("timeline-frame-drag"))
+        .order(Order::Tooltip)
+        .fixed_pos(pointer + DRAG_LABEL_OFFSET)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(TimelineText::MovingFrames { count }.show());
+            });
+        });
+}
+
 /// Scrolls the grid along `axis` while the pointer at `at` is near an end of `span`.
 fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
     let step = if at < span.min + EDGE {
@@ -1422,6 +1480,19 @@ fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
     ui.ctx().request_repaint();
 }
 
+/// Where the first of `frames` lands when they are dropped in the gap before frame `gap`, or
+/// none for a gap inside them or at their ends, where nothing would move.
+fn frame_landing(frames: &RangeInclusive<usize>, gap: usize) -> Option<usize> {
+    let (start, end) = (*frames.start(), *frames.end());
+    if gap < start {
+        Some(gap)
+    } else if gap > end + 1 {
+        Some(gap - (end - start + 1))
+    } else {
+        None
+    }
+}
+
 /// Moves `frames` to the gap before frame `gap`; a gap inside them or at their ends changes
 /// nothing. The frames stay picked and the current one stays current.
 fn drop_frames(
@@ -1430,15 +1501,10 @@ fn drop_frames(
     frames: RangeInclusive<usize>,
     gap: usize,
 ) {
-    let (start, end) = (*frames.start(), *frames.end());
-    let length = end - start + 1;
-    let to = if gap <= start {
-        gap
-    } else if gap > end + 1 {
-        gap - length
-    } else {
+    let Some(to) = frame_landing(&frames, gap) else {
         return;
     };
+    let length = frames.end() - frames.start() + 1;
     panel.playback.stop();
     editor.session.move_frames(frames, to);
     let session = &editor.session;
@@ -1487,7 +1553,7 @@ fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to:
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, dimmed, lines};
+    use super::{Line, dimmed, frame_landing, lines};
     use asciitect_core::{Document, Font, Group, Property, TrackId};
     use std::collections::BTreeSet;
 
@@ -1495,6 +1561,19 @@ mod tests {
         let mut doc = Document::new(2, 2, Font::new(1, 1).unwrap()).unwrap();
         doc.add_layer("top");
         doc
+    }
+
+    #[test]
+    fn frames_land_only_where_they_would_move() {
+        // Frames 3 to 5 (indices 2..=4) of a drawing.
+        let frames = 2..=4;
+        assert_eq!(frame_landing(&frames, 0), Some(0));
+        assert_eq!(frame_landing(&frames, 1), Some(1));
+        for gap in 2..=5 {
+            assert_eq!(frame_landing(&frames, gap), None, "gap {gap}");
+        }
+        assert_eq!(frame_landing(&frames, 6), Some(3));
+        assert_eq!(frame_landing(&frames, 8), Some(5));
     }
 
     #[test]

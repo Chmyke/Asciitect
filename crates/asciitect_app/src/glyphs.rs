@@ -270,10 +270,16 @@ const FIT_TOLERANCE: f32 = 1e-3;
 /// screen pixels per glyph pixel when there is room for one, shrunk to fit otherwise.
 pub fn drawn_size(font: &Font, within: Vec2, pixels_per_point: f32) -> Vec2 {
     let (cell_w, cell_h) = (font.cell_w() as f32, font.cell_h() as f32);
-    let fit = (within.x / cell_w).min(within.y / cell_h) * pixels_per_point;
-    let whole = (fit + FIT_TOLERANCE).floor();
-    let scale = if whole >= 1.0 { whole } else { fit };
+    let scale = screen_scale(vec2(cell_w, cell_h), within, pixels_per_point);
     vec2(cell_w * scale, cell_h * scale) / pixels_per_point
+}
+
+/// Screen pixels per image pixel at which an image of `pixels` fits in a box of `within`
+/// points: a whole number when there is room for one, shrunk to fit otherwise.
+pub fn screen_scale(pixels: Vec2, within: Vec2, pixels_per_point: f32) -> f32 {
+    let fit = (within.x / pixels.x).min(within.y / pixels.y) * pixels_per_point;
+    let whole = (fit + FIT_TOLERANCE).floor();
+    if whole >= 1.0 { whole } else { fit }
 }
 
 /// Paints the atlas region `uv` centered in `rect`.
