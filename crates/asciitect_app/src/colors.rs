@@ -1,7 +1,7 @@
 //! The color column: the document palette, the brush block (its glyph button and its two color
 //! squares) and the color picker.
 
-use asciitect_core::{ColorId, Rgb, Session, Well};
+use asciitect_core::{CellGeometry, ColorId, Rgb, Session, Well};
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Rect, Response, Sense, Stroke, StrokeKind, TextEdit,
     TextStyle, Ui, WidgetInfo, WidgetType, vec2,
@@ -398,8 +398,8 @@ fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: 
     });
 }
 
-/// What the brush paints: the glyph in its color on its background (a checkerboard when it has
-/// none). A click raises `ColorPanel::open_glyph_window`.
+/// What the brush paints: one cell as the image will hold it, in its exact proportions, the glyph
+/// in its color on its background (a checkerboard when it has none). A click raises `ColorPanel::open_glyph_window`.
 fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mut GlyphSheet) {
     let (rect, response) = ui.allocate_exact_size(vec2(GLYPH_BUTTON, GLYPH_BUTTON), Sense::click());
     response
@@ -407,16 +407,20 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
     panel.glyph_button = Some(rect);
     if ui.is_rect_visible(rect) {
         let session = &editor.session;
+        let doc = session.doc();
+        let geometry = CellGeometry::of(&doc.font, doc.cell_shape());
+        let (cell, glyph) = brush_cell(geometry, rect.shrink(4.0), ui.ctx().pixels_per_point());
         let painter = ui.painter();
+        painter.rect_filled(rect, 0.0, theme::CARD);
         match session.brush_rgb(Well::Background) {
             Some(rgb) => {
-                painter.rect_filled(rect, 0.0, to_color(rgb));
+                painter.rect_filled(cell, 0.0, to_color(rgb));
             }
-            None => checkerboard(painter, rect),
+            None => checkerboard(painter, cell),
         }
         if let Some(id) = session.brush.glyph {
             let tint = session.brush_rgb(Well::Glyph).map_or(theme::TEXT, to_color);
-            glyphs::paint_glyph(ui, sheet, &session.doc().font, id, rect.shrink(4.0), tint);
+            glyphs::paint_glyph(ui, sheet, &doc.font, id, glyph, tint);
         }
         let outline = if response.hovered() || panel.glyph_window_open {
             theme::BLUE
@@ -437,6 +441,20 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
     {
         panel.open_glyph_window = true;
     }
+}
+
+/// Where the brush preview puts one cell of the drawing in `within`, and its glyph in that cell:
+/// the cell keeps the proportions it has in the image (padding of a square cell included), drawn
+/// at whole screen pixels per image pixel when there is room, centered.
+fn brush_cell(geometry: CellGeometry, within: Rect, pixels_per_point: f32) -> (Rect, Rect) {
+    let pixels = vec2(geometry.cell_w as f32, geometry.cell_h as f32);
+    let point = glyphs::screen_scale(pixels, within.size(), pixels_per_point) / pixels_per_point;
+    let cell = Rect::from_center_size(within.center(), pixels * point);
+    let glyph = Rect::from_min_size(
+        cell.min + vec2(geometry.glyph_x as f32, geometry.glyph_y as f32) * point,
+        vec2(geometry.glyph_w as f32, geometry.glyph_h as f32) * point,
+    );
+    (cell, glyph)
 }
 
 /// A 2 x 2 checkerboard: what a transparent background looks like.
@@ -591,6 +609,28 @@ mod tests {
     fn the_palette_keeps_the_rows_of_the_default_palette() {
         let blocks = asciitect_core::Palette::resurrect_64().len() + 1;
         assert_eq!(PALETTE_ROWS, blocks.div_ceil(COLUMNS));
+    }
+
+    #[test]
+    fn the_brush_preview_keeps_the_proportions_of_a_cell_of_the_image() {
+        use asciitect_core::CellShape;
+        let within = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(56.0, 56.0));
+        // A 12 x 24 glyph: the cell is twice as tall as wide, never padded into a square.
+        let tall = CellGeometry::new(12, 24, CellShape::Native);
+        let (cell, glyph) = brush_cell(tall, within, 1.0);
+        assert_eq!(cell.size(), vec2(24.0, 48.0));
+        assert_eq!(cell.center(), within.center());
+        assert_eq!(glyph, cell);
+        // Same at a fractional display scale: the ratio holds whatever the pixels per point.
+        let (cell, _) = brush_cell(tall, within, 1.25);
+        assert!((cell.height() / cell.width() - 2.0).abs() < 1e-4);
+        assert!(within.contains_rect(cell));
+        // Square cells: the cell is square and the glyph sits in its middle, as in the image.
+        let square = CellGeometry::new(12, 24, CellShape::Square);
+        let (cell, glyph) = brush_cell(square, within, 1.0);
+        assert_eq!(cell.size(), vec2(48.0, 48.0));
+        assert_eq!(glyph.size(), vec2(24.0, 48.0));
+        assert_eq!(glyph.center(), cell.center());
     }
 
     #[test]

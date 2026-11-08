@@ -184,6 +184,8 @@ pub enum TimelineText {
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,
     GestureSelectFramesHow,
+    GesturePickFrames,
+    GesturePickFramesHow,
     GestureRenameLayer,
     GestureRenameLayerHow,
     GestureMove,

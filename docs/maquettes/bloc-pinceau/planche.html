@@ -1,0 +1,99 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232c;--line:#283039;--text:#e6edf3;--dim:#8b98a5;--blue:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:#06080b;color:var(--text);font:13px "Segoe UI",sans-serif;padding:18px}
+h1{font:600 18px "Segoe UI";margin:0 0 4px}
+.lead{color:var(--dim);margin:0 0 14px;font-size:12.5px}
+.grid{display:grid;grid-template-columns:repeat(3,400px);gap:18px}
+.card{background:#0a0d12;border:1px solid var(--line);border-radius:6px;padding:12px}
+.card h2{font:600 15px "Segoe UI";margin:0 0 2px}
+.stars{color:#d29922;font-size:13px}
+.how{color:var(--dim);font-size:12px;line-height:1.4;margin:6px 0 0;min-height:68px}
+.how b{color:var(--text);font-weight:600}
+.stage{zoom:2;width:169px;background:var(--bg);border:1px solid var(--line);padding:6px 6px 4px;margin:8px auto 0}
+.pal{display:grid;grid-template-columns:repeat(8,18px);margin-bottom:8px}
+.pal i{height:18px}
+.blk{display:flex;gap:4px;align-items:flex-start;position:relative}
+.cellbox{width:64px;height:64px;background:var(--card);display:flex;align-items:center;justify-content:center;outline:1px solid var(--line)}
+.sq{position:absolute;width:26px;height:26px}
+.ico{width:22px;height:22px;background:var(--card2);border:1px solid var(--line);border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text)}
+.ico.s{width:16px;height:16px;font-size:10px}
+.read{color:var(--dim);font-size:9.5px;line-height:1.35;margin-top:4px}
+.btn{display:inline-block;background:var(--card2);border:1px solid var(--line);border-radius:3px;padding:1px 6px;font-size:10px;margin-top:6px}
+.h{position:absolute;right:-1px;font-size:8px;color:var(--blue)}
+.ruler{color:var(--blue);font-size:11px;text-align:center;margin-top:6px}
+.cross{background:linear-gradient(to top right,var(--card) calc(50% - 1px),var(--dim) 50%,var(--card) calc(50% + 1px))}
+.chk{background:conic-gradient(var(--card) 25%,var(--card2) 0 50%,var(--card) 0 75%,var(--card2) 0) 0 0/8px 8px}
+.chip{display:flex;align-items:center;gap:4px;padding:2px 4px;border-radius:3px;font-size:9.5px;color:var(--dim);border:1px solid transparent}
+.chip.on{border-color:var(--blue);color:var(--text);background:var(--card2)}
+.dot{width:12px;height:12px;border-radius:2px;outline:1px solid var(--line)}
+.ring{outline:2px solid var(--blue);outline-offset:-2px}
+.tag{position:absolute;font-size:7.5px;color:var(--dim)}
+</style></head><body>
+<h1>Bloc du pinceau : l'actuel et cinq pistes</h1>
+<p class="lead">Glyphe 12 × 24 de la police du document, couleur #FFD166 sur fond #7A1F2B. Chaque maquette est à l'échelle 2 de la colonne réelle (169 pt). La hauteur indiquée compte le bloc et sa lecture des couleurs.</p>
+<div class="grid" id="g"></div>
+<script>
+const FG='#FFD166',BG='#7A1F2B';
+// A 6 x 12 "A", doubled to 12 x 24.
+const A=["000000","001100","010010","100001","100001","100001","111111","100001","100001","100001","100001","000000"];
+function glyph(px,fg,bg,square){ // px = screen points per glyph pixel
+  const w=12*px,h=24*px; let s='';
+  for(let y=0;y<24;y++)for(let x=0;x<12;x++){const on=A[y>>1][x>>1]=='1'; if(on)s+=`<i style="position:absolute;left:${x*px}px;top:${y*px}px;width:${px}px;height:${px}px;background:${fg}"></i>`}
+  const cw=square?h:w;
+  return `<div style="position:relative;width:${cw}px;height:${h}px;background:${bg}"><div style="position:absolute;left:${(cw-w)/2}px;top:0;width:${w}px;height:${h}px">${s}</div></div>`;
+}
+const palette=['#000','#1d2b53','#7e2553','#008751','#ab5236','#5f574f','#c2c3c7','#fff1e8','#ff004d','#ffa300','#ffec27','#00e436','#29adff','#83769c','#ff77a8','#ffccaa'];
+const pal=`<div class="pal">${palette.map(c=>`<i style="background:${c}"></i>`).join('')}</div>`;
+const tail=`<div class="btn">Edit swatch</div>`;
+const reading=`<div class="read">Glyph #FFD166 · Background<br>#7A1F2B</div>`;
+const cards=[];
+
+// 0. Current
+cards.push({t:'Actuel',st:'',how:'Trois pièces côte à côte : l\'aperçu (64 pt, carré, qui trompe sur les proportions), les deux carrés de couleur avec le bloc « sans fond », puis échange et remise à zéro. Lecture des couleurs sur deux lignes en dessous.',h:'≈ 104 pt',
+ html:`<div class="blk"><div class="cellbox" style="background:${BG}">${glyph(2,FG,BG,true).replace(`width:48px;height:48px;background:${BG}`,`width:56px;height:48px;background:${BG}`)}</div>
+ <div style="position:relative;width:42px;height:64px"><div class="sq" style="left:16px;top:16px;background:${BG};outline:1px solid var(--line)"></div><div class="sq ring" style="left:0;top:0;background:${FG}"></div><div class="cross" style="position:absolute;left:0;top:46px;width:18px;height:18px;outline:1px solid var(--line)"></div></div>
+ <div style="display:flex;flex-direction:column;gap:4px"><div class="ico">⇄</div><div class="ico">↺</div></div></div>${reading}`});
+
+// A. Superposition
+cards.push({t:'A1 · Deux carrés, le glyphe dedans',st:'★★★',how:'La piste d\'Ascii-Motion, poussée plus loin : le carré avant <b>est</b> l\'aperçu, le vrai glyphe dans sa vraie couleur sur le vrai fond, à ses vraies proportions. Clic sur un carré : il devient la couleur active. Clic sur le glyphe déjà actif, ou double-clic : fenêtre des caractères. Échange et remise à zéro aux coins, comme Photoshop.',h:'≈ 76 pt',
+ html:`<div class="blk" style="height:62px"><div style="position:relative;width:70px;height:62px">
+   <div class="sq" style="left:26px;top:20px;width:42px;height:42px;background:${BG};outline:1px solid var(--line)"></div>
+   <div class="sq ring" style="left:0;top:0;width:42px;height:42px;background:var(--card);display:flex;align-items:center;justify-content:center;outline:2px solid var(--blue)">${glyph(1.5,FG,BG,false)}</div>
+   <div style="position:absolute;left:52px;top:0;font-size:10px;color:var(--dim)">⇄</div>
+   <div style="position:absolute;left:0;top:48px;font-size:9px;color:var(--dim)">↺</div></div>
+   <div style="margin-left:6px;font-size:9.5px;color:var(--dim);line-height:1.5;padding-top:4px">Glyph<br><span style="color:var(--text)">#FFD166</span><br>Back.<br><span style="color:var(--text)">#7A1F2B</span></div></div>`});
+
+// B. Cell + chips
+cards.push({t:'A2 · La case, et deux pastilles',st:'★★',how:'Une seule case aux vraies proportions, cliquable pour choisir le caractère. Dessous, deux pastilles nommées avec leur code : « Glyphe » et « Fond » ; celle qui est active est encadrée. L\'échange est entre les deux. Rien n\'est caché, tout est écrit.',h:'≈ 84 pt',
+ html:`<div class="blk"><div class="cellbox" style="width:52px;height:64px">${glyph(2,FG,BG,false)}</div>
+ <div style="display:flex;flex-direction:column;gap:3px;flex:1">
+  <div class="chip on"><span class="dot" style="background:${FG}"></span>Glyph<span style="margin-left:auto">#FFD166</span></div>
+  <div style="text-align:center;font-size:9px;color:var(--dim);line-height:9px">⇅</div>
+  <div class="chip"><span class="dot" style="background:${BG}"></span>Back<span style="margin-left:auto">#7A1F2B</span></div>
+  <div style="display:flex;gap:4px;margin-top:2px"><div class="ico s cross"></div><div class="ico s">↺</div></div></div></div>`});
+
+// C. Cell with badges
+cards.push({t:'A4 · La case et ses deux badges',st:'★',how:'La case au centre, aux vraies proportions. Deux petits carrés de couleur mordent sur ses coins : en haut à gauche le glyphe, en bas à droite le fond. Clic sur la case : caractère ; clic sur un badge : couleur active. Très compact, mais les badges sont petits (18 pt).',h:'≈ 72 pt',
+ html:`<div class="blk"><div style="position:relative;width:76px;height:70px"><div style="position:absolute;left:12px;top:4px">${glyph(2,FG,BG,false).replace('position:relative','position:relative;outline:1px solid var(--line)')}</div>
+ <div class="sq ring" style="left:2px;top:0;width:18px;height:18px;background:${FG}"></div>
+ <div class="sq" style="left:28px;top:44px;width:18px;height:18px;background:${BG};outline:1px solid var(--dim)"></div></div>
+ <div style="display:flex;flex-direction:column;gap:4px"><div class="ico">⇄</div><div class="ico">↺</div><div class="ico cross"></div></div></div>
+ <div class="read">Glyph #FFD166 · Background #7A1F2B</div>`});
+
+// D. Split cell
+cards.push({t:'A5 · Une case coupée en deux zones',st:'★',how:'Une seule pièce : la case est le bouton. Sa moitié gauche règle le glyphe, la droite le fond ; un trait de survol montre laquelle est visée. Le caractère se choisit par un petit ▾ en coin. Le plus économe, mais les zones ne se devinent pas : à éviter selon moi.',h:'≈ 68 pt',
+ html:`<div class="blk"><div style="position:relative">${glyph(2,FG,BG,false)}<div style="position:absolute;inset:0;border-right:1px dashed #fff8;width:12px"></div><div class="tag" style="left:-16px;top:-11px">glyphe</div><div class="tag" style="left:14px;top:-11px">fond</div><div class="ico s" style="position:absolute;right:-8px;bottom:-4px">▾</div></div>
+ <div style="display:flex;flex-direction:column;gap:4px;margin-left:12px"><div class="ico">⇄</div><div class="ico">↺</div></div></div><div class="read" style="margin-top:6px">Glyph #FFD166 · Background #7A1F2B</div>`});
+
+// E. Horizontal strip
+cards.push({t:'A3 · Une ligne, deux puits',st:'★★',how:'Tout tient sur une ligne : la case aux vraies proportions, puis deux puits de couleur pleins, chacun avec son code dessous. Le fond transparent se choisit dans le puits du fond (clic droit ou petit damier). Moins « icône » que A1, mais lisible d\'un coup d\'œil.',h:'≈ 70 pt',
+ html:`<div class="blk" style="align-items:flex-end"><div class="cellbox" style="width:36px;height:52px;background:var(--card)">${glyph(2,FG,BG,false)}</div>
+ <div style="text-align:center"><div class="ring" style="width:40px;height:30px;background:${FG}"></div><div style="font-size:8.5px;color:var(--dim);margin-top:2px">#FFD166</div></div>
+ <div style="font-size:10px;color:var(--dim);padding-bottom:16px">⇄</div>
+ <div style="text-align:center"><div style="width:40px;height:30px;background:${BG};outline:1px solid var(--line);position:relative"><div class="chk" style="position:absolute;right:0;bottom:0;width:10px;height:10px"></div></div><div style="font-size:8.5px;color:var(--dim);margin-top:2px">#7A1F2B</div></div></div>`});
+
+const order=['Actuel','A1','A2','A3','A4','A5'];cards.sort((a,b)=>order.indexOf(a.t.split(' ')[0])-order.indexOf(b.t.split(' ')[0]));
+const g=document.getElementById('g');
+for(const c of cards){g.insertAdjacentHTML('beforeend',`<div class="card"><h2>${c.t} <span class="stars">${c.st}</span></h2><div class="how">${c.how}</div><div class="stage">${pal}${c.html}${tail}</div><div class="ruler">Hauteur du bloc : ${c.h}</div></div>`)}
+</script></body></html>

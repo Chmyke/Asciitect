@@ -87,6 +87,8 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
             width,
             height,
         } => format!("Glyphs · {count} · {width}×{height}").into(),
+        F::SheetZoomIn => "Bigger glyphs".into(),
+        F::SheetZoomOut => "Smaller glyphs".into(),
         F::GlyphWindowTitle => "Characters".into(),
         F::TabRecent => "Recent".into(),
         F::TabRecentNone => "No glyph used yet".into(),

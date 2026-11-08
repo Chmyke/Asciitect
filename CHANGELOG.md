@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 · 2026-11-08
+
+- **New** · The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.
+
 ## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.

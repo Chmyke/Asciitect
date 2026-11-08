@@ -15,10 +15,14 @@ pub use selection::FrameSelection;
 
 /// What the help window tells of the timeline: the gestures no icon shows, then how. Keep it
 /// in step with `grid`.
-pub const GESTURES: [(TimelineText, TimelineText); 4] = [
+pub const GESTURES: [(TimelineText, TimelineText); 5] = [
     (
         TimelineText::GestureSelectFrames,
         TimelineText::GestureSelectFramesHow,
+    ),
+    (
+        TimelineText::GesturePickFrames,
+        TimelineText::GesturePickFramesHow,
     ),
     (
         TimelineText::GestureRenameLayer,
@@ -41,7 +45,7 @@ pub struct AnimationPanel {
     revision: u64,
     /// The time of the last frame, where a playback asked for by a key starts.
     pub now: f64,
-    /// The frames the timeline acts on: the current one, or a run picked with Shift.
+    /// The frames the timeline acts on: the current one, or those picked with Shift or Ctrl.
     pub selection: FrameSelection,
     grid: grid::GridState,
 }

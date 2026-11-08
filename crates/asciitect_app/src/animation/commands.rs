@@ -27,9 +27,9 @@ pub fn can(editor: &Editor, panel: &AnimationPanel, action: Action) -> Option<bo
         | Action::AddFrame
         | Action::DuplicateFrame
         | Action::AddLayer => true,
-        Action::DeleteFrame => picked.end() - picked.start() + 1 < count,
-        Action::MoveFrameLeft => *picked.start() > 0,
-        Action::MoveFrameRight => picked.end() + 1 < count,
+        Action::DeleteFrame => picked.len() < count,
+        Action::MoveFrameLeft => picked.first().is_some_and(|first| *first > 0),
+        Action::MoveFrameRight => picked.last().is_some_and(|last| last + 1 < count),
         Action::DeleteLayer => subtree.len() < layers && !locked,
         Action::MoveLayerUp => !locked && subtree.end < layers,
         Action::MoveLayerDown => !locked && subtree.start > 0,

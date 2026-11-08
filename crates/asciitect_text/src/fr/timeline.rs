@@ -127,6 +127,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::AnimationPreview => "Aperçu de l'animation".into(),
         T::GestureSelectFrames => "Sélectionner des images à la suite".into(),
         T::GestureSelectFramesHow => "Maj + clic sur un numéro d'image".into(),
+        T::GesturePickFrames => "Sélectionner des images éparses".into(),
+        T::GesturePickFramesHow => "Ctrl + clic sur des numéros d'images".into(),
         T::GestureRenameLayer => "Renommer un calque".into(),
         T::GestureRenameLayerHow => "Double-clic sur son nom".into(),
         T::GestureMove => "Déplacer une image ou un calque".into(),

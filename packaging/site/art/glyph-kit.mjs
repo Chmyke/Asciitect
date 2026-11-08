@@ -18,6 +18,22 @@ export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 /** The item of `list` at `t` in [0, 1]. */
 export const pick = (list, t) => list[clamp(Math.floor(t * list.length), 0, list.length - 1)];
 
+/**
+ * The `count` frames of a loop, from `frameAt(f)` ({ ms, cels }). The frame after the last is
+ * drawn too: it must be the first again, or the loop shows a seam each time it starts over, and
+ * this throws.
+ */
+export function loop(count, frameAt) {
+  const frames = Array.from({ length: count + 1 }, (_, f) => frameAt(f));
+  const seams = frames[0].cels.flatMap((cel, l) => {
+    const after = frames[count].cels[l].cells;
+    const n = cel.cells.filter((k, i) => JSON.stringify(k) !== JSON.stringify(after[i])).length;
+    return n ? [`layer ${l}: ${n} cells`] : [];
+  });
+  if (seams.length) throw new Error(`the frame after the last is not the first, the loop has a seam (${seams.join(', ')})`);
+  return frames.slice(0, count);
+}
+
 /** Linear blend of two `#rrggbb` colors. */
 export function mix(a, b, t) {
   const p = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));

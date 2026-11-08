@@ -401,8 +401,14 @@ impl FontPanel {
                 // Enter applies, unless a field takes it: the name of a font being typed.
                 let entered = ready && crate::widgets::enter_answers(ui);
                 if icons::button(ui, Icon::Apply, &apply, &tip, false, ready).clicked() || entered {
+                    let before = editor.session.drawing_font().clone();
                     match editor.session.finish_font_trial() {
-                        Ok(()) => applied = true,
+                        Ok(()) => {
+                            applied = true;
+                            if editor.session.doc().font != before {
+                                editor.font_applied();
+                            }
+                        }
                         Err(error) => {
                             // The drawing has its own font back: the trial starts again.
                             editor.session.begin_font_trial();

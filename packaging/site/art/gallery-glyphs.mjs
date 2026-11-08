@@ -1,7 +1,7 @@
 // The gallery drawn with characters: each piece is 64 x 36 cells of the built-in font on one
 // plain background (BG). Only the glyphs and their colors make the picture, and only they move.
 import { Canvas } from './project-text.mjs';
-import { BG, TAU, art, clamp, edge, mirror, mix, pick, rng, rule, stamp, trace } from './glyph-kit.mjs';
+import { BG, TAU, art, clamp, edge, loop, mirror, mix, pick, rng, rule, stamp, trace } from './glyph-kit.mjs';
 
 const W = 64;
 const H = 36;
@@ -51,17 +51,18 @@ export function aquarium(font) {
   stamp(decor, 41, 27, CHEST, (ch) => ('[o]'.includes(ch) ? '#e3b341' : '#bb8009'));
   // The light from above: faint slanted rays that come and go.
   const rays = [6, 18, 33, 47];
-  const frames = [];
   const school = [0, 4, 8].map((dx, i) => ({ dx, dy: [0, -2, 1][i] }));
-  for (let f = 0; f < F; f++) {
+  const frames = loop(F, (f) => {
     const water = new Canvas(W, H, BG);
+    // Each phase is taken modulo its own period, so that rounding cannot tell a frame from the
+    // same frame one loop later.
     for (let x = 0; x < W; x++) {
-      const top = edge(2.2 + 0.85 * Math.sin(TAU * (x / 16 - f / 16)) + 0.3 * Math.sin(TAU * (x / 7 + f / 12)));
+      const top = edge(2.2 + 0.85 * Math.sin(TAU * (x / 16 - (f % 16) / 16)) + 0.3 * Math.sin(TAU * (x / 7 + (f % 12) / 12)));
       water.set(x, top.row, top.ch, '#58a6ff');
-      if (Math.sin(TAU * (x / 11 + f / 24)) > 0.85) water.set(x, 3, '.', '#1f6feb');
+      if (Math.sin(TAU * (x / 11 + (f % 24) / 24)) > 0.85) water.set(x, 3, '.', '#1f6feb');
     }
     rays.forEach((x0, i) => {
-      const glow = 0.5 + 0.5 * Math.sin(TAU * (f / F + i / rays.length));
+      const glow = 0.5 + 0.5 * Math.sin(TAU * ((f % F) / F + i / rays.length));
       for (let y = 4; y < 26; y++) {
         if ((y + i) % 3 === 0) continue;
         water.set(x0 + Math.floor((y - 4) / 2), y, '\\', mix(BG, '#1f3d63', glow * (1 - (y - 4) / 26)));
@@ -77,7 +78,7 @@ export function aquarium(font) {
     }
     const fish = new Canvas(W, H);
     // The big one patrols at a steady pace and turns at each end.
-    const t = f / F;
+    const t = (f % F) / F;
     const going = t < 0.5;
     const bx = 14 + Math.round(30 * (going ? t * 2 : 2 - t * 2));
     stamp(fish, bx, 16, going ? mirror(FISH_BIG) : FISH_BIG, (ch) => (ch === 'o' ? '#ffffff' : ch === ')' || ch === '(' ? '#ffa657' : '#f0883e'));
@@ -106,8 +107,8 @@ export function aquarium(font) {
       const p = ((f / F + i / 3 + 0.15) % 1);
       bubbles.set(bx < 30 ? 9 : 9, 26 - Math.round(p * 22), p < 0.5 ? '.' : 'o', '#79c0ff');
     }
-    frames.push({ ms: 90, cels: [water, plants, fish, bubbles] });
-  }
+    return { ms: 90, cels: [water, plants, fish, bubbles] };
+  });
   return { cols: W, rows: H, font, layers: [{ name: 'Water' }, { name: 'Decor' }, { name: 'Fish' }, { name: 'Bubbles' }], frames };
 }
 
@@ -166,8 +167,7 @@ export function lighthouse(font) {
   const SEA = 22;
   const lamp = [12, 5];
   const stars = Array.from({ length: 70 }, () => ({ x: Math.floor(r() * W), y: Math.floor(r() * (SEA - 1)), p: Math.floor(r() * F), big: r() < 0.2 }));
-  const frames = [];
-  for (let f = 0; f < F; f++) {
+  const frames = loop(F, (f) => {
     // The sky: stars that glint each at its own time, and the moon.
     const sky = new Canvas(W, H, BG);
     for (const s of stars) {
@@ -224,8 +224,8 @@ export function lighthouse(font) {
     if (Math.abs(Math.cos(a)) < 0.35 && toward > 0) {
       stamp(beam, lamp[0] - 2, lamp[1] - 2, FLASH, '#fff2b2');
     }
-    frames.push({ ms: 100, cels: [sky, sea, light, beam] });
-  }
+    return { ms: 100, cels: [sky, sea, light, beam] };
+  });
   return { cols: W, rows: H, font, layers: [{ name: 'Sky' }, { name: 'Sea' }, { name: 'Lighthouse' }, { name: 'Beam' }], frames };
 }
 
@@ -296,8 +296,7 @@ export function planet(font) {
     const v = (dx * s + dy * c) / ring.flat;
     return { rho: Math.hypot(u, v), front: v > 0, theta: Math.atan2(v, u) };
   };
-  const frames = [];
-  for (let f = 0; f < F; f++) {
+  const frames = loop(F, (f) => {
     const spin = (TAU * f) / F;
     const space = new Canvas(W, H, BG);
     for (const s of stars) space.set(s.x, s.y, s.big ? '+' : '.', s.big ? '#8b949e' : '#484f58');
@@ -329,7 +328,7 @@ export function planet(font) {
         // The ring's dust, between its edges and around its gap, drifting with the turn.
         const g = toRing(dx, dy);
         const inBand = (g.rho > ring.inner + 0.5 && g.rho < ring.gap[0] - 0.4) || (g.rho > ring.gap[1] + 0.4 && g.rho < ring.outer - 0.5);
-        if (inBand && (g.front || !onDisk) && (Math.floor(g.theta * 14 - spin * 3) + Math.floor(g.rho * 2)) % 3 === 0) {
+        if (inBand && (g.front || !onDisk) && (Math.floor(g.theta * 14 - (18 * f) / F) + Math.floor(g.rho * 2)) % 3 === 0) {
           (g.front ? front : back).set(x, y, g.rho < ring.gap[0] ? ':' : '.', g.front ? '#a8865a' : '#6b5a3e');
         }
         if (!onDisk) continue;
@@ -387,7 +386,7 @@ export function planet(font) {
       if (behind && ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= (R + 1) ** 2 || front.get(x, y)?.g)) return null;
       return col + row < 2 ? '#e6edf3' : '#8b949e';
     });
-    frames.push({ ms: 90, cels: [space, back, body, front, moon] });
-  }
+    return { ms: 90, cels: [space, back, body, front, moon] };
+  });
   return { cols: W, rows: H, font, layers: [{ name: 'Space' }, { name: 'Ring behind' }, { name: 'Planet' }, { name: 'Ring in front' }, { name: 'Moon' }], frames };
 }

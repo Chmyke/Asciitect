@@ -479,7 +479,8 @@ fn zooming_in_from_a_quarter_climbs_through_a_half_to_one() {
     assert_eq!(window.state().editor.view.zoom, 0.5);
     press(&mut window, "Zoom in");
     assert_eq!(window.state().editor.view.zoom, 1.0);
-    window.get_by_label("1×");
+    // The zoom of the top bar, and that of the glyph sheet, zoomed out to its 8-pixel glyphs.
+    assert_eq!(window.query_all_by_label("1×").count(), 2);
     key(&mut window, Key::Minus);
     assert_eq!(window.state().editor.view.zoom, 0.5);
 }
