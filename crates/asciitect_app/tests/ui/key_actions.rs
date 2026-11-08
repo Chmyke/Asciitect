@@ -320,3 +320,16 @@ fn t_cycles_text_big_letters_big_pixels() {
     key(&mut window, Key::T);
     assert_eq!(shape(&window), TextShape::Cells);
 }
+
+#[test]
+fn no_background_is_a_setting_that_leaves_the_playback_running() {
+    let mut window = drawing(3, 1, 4);
+    let playing = |window: &Window| window.state().panels.animation.playback.is_playing();
+    shifted(&mut window, Key::Space);
+    assert!(playing(&window));
+    window
+        .state_mut()
+        .perform(asciitect_app::shortcuts::Action::NoBackground);
+    window.run();
+    assert!(playing(&window), "like Shift+1 to 9, it does not stop it");
+}

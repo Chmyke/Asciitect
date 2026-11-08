@@ -395,6 +395,11 @@ impl App {
                 .set_brush_color(well, ColorId(number - 1));
             return;
         }
+        if action == Action::NoBackground {
+            // The same kind of setting as the colours of the digit keys.
+            self.editor.session.clear_background();
+            return;
+        }
         // The timeline's own actions do what its buttons do, playing or not.
         let animation = &mut self.panels.animation;
         let now = animation.now;
@@ -489,8 +494,8 @@ impl App {
     }
 
     /// The action to run for a press of `action`, a tool: pressing the key of Select, Rectangle
-    /// (then Ellipse, then Box) or Text while that tool is in use chooses its next variant, in a loop. The other actions
-    /// (Lasso, Wand, Box, Big letters, Big pixels) always choose their own.
+    /// (then Ellipse, then Box) or Text while that tool is in use chooses its next variant, in a
+    /// loop. The other actions (Lasso, Wand, Box, Big letters, Big pixels) always choose their own.
     fn next_variant(&self, action: Action) -> Action {
         use asciitect_core::{RectShape, SelectShape, TextShape, Tool};
         let session = &self.editor.session;
@@ -543,7 +548,6 @@ impl App {
             Action::SwapColors => session.swap_brush_colors(),
             Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
-            Action::NoBackground => session.clear_background(),
             Action::PreviousColor | Action::NextColor => {
                 let id = session.brush_entry(Well::Glyph).unwrap_or(session.brush.fg);
                 let next = if action == Action::NextColor {
@@ -638,7 +642,7 @@ impl App {
             | Action::DeleteLayer
             | Action::MoveLayerUp
             | Action::MoveLayerDown => {}
-            // The colours of the digit keys are settings, done by `perform`.
+            // The colours of the digit keys and no background are settings, done by `perform`.
             Action::GlyphColor1
             | Action::GlyphColor2
             | Action::GlyphColor3
@@ -657,7 +661,9 @@ impl App {
             | Action::BackgroundColor7
             | Action::BackgroundColor8
             | Action::BackgroundColor9
-            // Wired by the keyboard lot: the keys exist in the table, the actions come next.
+            | Action::NoBackground
+            // The cursor keys and the press key are handled in `keyboard.rs` (`run_hit`), where
+            // the selection, the text caret and the cell cursor are known.
             | Action::CursorLeft
             | Action::CursorRight
             | Action::CursorUp
