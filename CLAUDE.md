@@ -184,8 +184,15 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
       par défaut (proposé par moi, non questionné, à confirmer au cadrage).
    c. **Disposition fixe** : pas de réagencement des panneaux. ASCII-36 introuvable (ni dépôt ni
       `recall`).
-   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme. À cadrer
-   puis livrer en un lot.
+   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme.
+   **Fait le 2026-11-08** (version 0.1.19, fusionné dans `main`, `verify.ps1` PASS) : spec
+   `docs/superpowers/specs/2026-11-08-mode-dessin-design.md`. Bouton « Animate » au bout du coin
+   des calques, touche A ; hauteurs des deux états retenues (`layers-height`). Décisions prises
+   seul, à revoir si besoin : section Calque/Effets au pied de la colonne de droite (fermée par
+   défaut) ; bouton des filtres au bout de l'en-tête de cette section (l'en-tête de la planche
+   était plein) ; libellé français « Modifier la pastille » (l'ancien débordait). Reste à voir à
+   l'œil : la bande repliée et ouverte, la section ouverte à la plus petite fenêtre (la retouche
+   de glyphe y défile).
 
 14. À faire, 2026-11-08, décisions de Mickaël (questions à choix, A1) : **bouton d'aide**, pour
    engager la communauté et aider à maîtriser le logiciel (inspiré du menu « Help »
