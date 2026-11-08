@@ -211,6 +211,8 @@ const NO_KEY: &[(&str, &str, &str)] = &[
     ("export", "TXT", "a choice of the export"),
     ("settings", "English", "a choice of the settings"),
     ("settings", "Français", "a choice of the settings"),
+    ("settings", "Milliseconds", "a choice of the settings"),
+    ("settings", "Frames per second", "a choice of the settings"),
 ];
 
 /// Widgets that take a click but are parts of a sheet, a grid or a list rather than buttons:
