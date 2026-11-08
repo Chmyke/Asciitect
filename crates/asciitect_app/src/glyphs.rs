@@ -38,8 +38,12 @@ const ZOOM_BUTTON: f32 = 22.0;
 /// Space between two glyph buttons, in points.
 const GAP: f32 = 2.0;
 
-/// Height of a tab, in points.
-const TAB_HEIGHT: f32 = 18.0;
+/// Height of a tab, in points: room for a glyph of the font.
+const TAB_HEIGHT: f32 = 22.0;
+
+/// The widest a tab gets; narrower when the font offers more tabs than the row holds at this
+/// width, so that the tabs always take one row.
+const TAB_WIDTH: f32 = 22.0;
 
 /// The name of a glyph button: its character when it has one, else its id.
 pub fn glyph_name(glyph: &Glyph) -> String {
@@ -151,7 +155,6 @@ pub struct GlyphSheet {
     layout: Option<AtlasLayout>,
     pages: BTreeMap<usize, AtlasPage>,
     frame: u64,
-    heading: String,
 }
 
 impl GlyphSheet {
@@ -179,19 +182,6 @@ impl GlyphSheet {
                 .retain(|&index, page| page.refresh(cached, font, layout, index));
         }
         if changed {
-            if resized
-                || self
-                    .font
-                    .as_ref()
-                    .is_none_or(|cached| cached.glyphs().len() != font.glyphs().len())
-            {
-                self.heading = FontsText::GlyphsHeading {
-                    count: font.glyphs().len(),
-                    width: font.cell_w(),
-                    height: font.cell_h(),
-                }
-                .to_string();
-            }
             self.font = Some(font.clone());
         }
     }
@@ -444,6 +434,151 @@ impl GlyphTabs {
         self.selected = Some(tab);
         tab
     }
+
+    /// The glyphs of a category, in the order the sheet shows them.
+    fn group(&self, kind: GlyphCategory) -> &[GlyphId] {
+        self.groups()
+            .iter()
+            .find(|(known, _)| *known == kind)
+            .map_or(&[][..], |(_, ids)| ids)
+    }
+
+    /// How many glyphs `tab` holds, `recent` being how many were used lately.
+    fn count(&self, tab: Tab, font: &Font, recent: usize) -> usize {
+        match tab {
+            Tab::Recent => recent,
+            Tab::Category(kind) => self.group(kind).len(),
+            Tab::All => font.glyphs().len(),
+        }
+    }
+}
+
+/// The glyph a category's tab shows, as its position in the font: the character that tells the
+/// category best when the font has it there, else its first glyph with ink, else its first.
+fn sample(kind: GlyphCategory, ids: &[GlyphId], font: &Font) -> Option<usize> {
+    let telling = match kind {
+        GlyphCategory::Letters => Some('A'),
+        GlyphCategory::Digits => Some('1'),
+        GlyphCategory::Punctuation => Some('?'),
+        GlyphCategory::Math => Some('+'),
+        GlyphCategory::Arrows => Some('→'),
+        GlyphCategory::Lines => Some('┼'),
+        GlyphCategory::Blocks => Some('█'),
+        GlyphCategory::Geometric => Some('●'),
+        GlyphCategory::Braille => Some('⠿'),
+        GlyphCategory::Other | GlyphCategory::Mine => None,
+    };
+    let glyphs = || ids.iter().filter_map(|&id| font.get(id));
+    let chosen = telling
+        .and_then(|ch| glyphs().find(|glyph| glyph.ch() == Some(ch)))
+        .or_else(|| glyphs().find(|glyph| glyph.bits().contains(&true)))
+        .or_else(|| glyphs().next())?;
+    font.glyph_index(chosen.id())
+}
+
+/// The row of tabs, always one row: each tab a glyph of its category drawn in the document's
+/// font (a clock for Recent, a grid for All), named by its tooltip and to assistive technology.
+/// Returns the tab shown, `tab` unless another was clicked.
+fn tab_row(
+    ui: &mut Ui,
+    sheet: &mut GlyphSheet,
+    font: &Font,
+    tabs: &mut GlyphTabs,
+    available: &[Tab],
+    tab: Tab,
+    recent: usize,
+) -> Tab {
+    let mut shown = tab;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let count = available.len() as f32;
+        let room = (ui.available_width() - GAP * (count - 1.0)) / count;
+        let size = vec2(room.min(TAB_WIDTH).floor(), TAB_HEIGHT);
+        for &candidate in available {
+            let enabled = candidate != Tab::Recent || recent > 0;
+            let response = tab_button(
+                ui,
+                sheet,
+                font,
+                tabs,
+                candidate,
+                candidate == tab,
+                enabled,
+                size,
+            );
+            let response = if enabled {
+                let name = candidate.name();
+                let count = tabs.count(candidate, font, recent);
+                response.on_hover_text(FontsText::TabTip { name, count }.to_string())
+            } else {
+                response.on_hover_text(FontsText::TabRecentNone.to_string())
+            };
+            if response.clicked() {
+                shown = candidate;
+                tabs.selected = Some(candidate);
+            }
+        }
+    });
+    shown
+}
+
+/// One tab of `size`, framed like a glyph of the sheet: lit when shown, its glyph or icon inside.
+#[allow(clippy::too_many_arguments)]
+fn tab_button(
+    ui: &mut Ui,
+    sheet: &mut GlyphSheet,
+    font: &Font,
+    tabs: &GlyphTabs,
+    tab: Tab,
+    selected: bool,
+    enabled: bool,
+    size: Vec2,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let name = tab.name();
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, enabled, selected, &name));
+    // A tab to assistive technology, so that a tab and a button of the same name (Blocks) are
+    // told apart.
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_role(egui::accesskit::Role::Tab);
+    });
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let lit = selected || response.hovered() || response.has_focus();
+        painter.rect_filled(rect, 3.0, if lit { theme::CARD2 } else { theme::CARD });
+        if selected {
+            painter.rect_stroke(rect, 3.0, (1.5, theme::BLUE), StrokeKind::Inside);
+        }
+        let ink = if !enabled {
+            theme::LINE
+        } else if selected {
+            theme::TEXT
+        } else {
+            theme::DIM
+        };
+        let inside = rect.shrink(3.0);
+        match tab {
+            Tab::Recent => icons::paint(painter, inside, icons::Icon::Clock, ink),
+            Tab::All => icons::paint(painter, inside, icons::Icon::Grid, ink),
+            Tab::Category(kind) => {
+                if let Some(index) = sample(kind, tabs.group(kind), font)
+                    && let Some((texture, uv)) = sheet.glyph_texture(ui.ctx(), font, index)
+                {
+                    paint_atlas_glyph(ui, texture, font, uv, inside, ink);
+                }
+            }
+        }
+    }
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// What a tab shows: every glyph of the font, or some of them by id.
@@ -485,8 +620,6 @@ pub fn show(
     let ppp = ui.ctx().pixels_per_point();
     let key = (editor.font_mark(), cell);
     let steps = zoom_steps(cell, ppp);
-    let zoom = zoom_row(ui, lead, &sheet.heading, tabs.zoom(key, &steps), &steps);
-    tabs.set_zoom(key, zoom);
     tabs.refresh(font);
     let recent = editor.session.recent_glyphs();
     let available = tabs.available();
@@ -497,41 +630,21 @@ pub fn show(
         .copied()
         .filter(|tab| *tab != Tab::Recent || !recent.is_empty())
         .collect();
-    let mut tab = tabs.resolve(&usable, font, current);
-    ui.horizontal_wrapped(|ui| {
-        // Tight tabs, so that the panel keeps room for its sheet and its editor.
-        let spacing = ui.spacing_mut();
-        spacing.item_spacing = vec2(GAP, GAP);
-        spacing.button_padding = vec2(4.0, 1.0);
-        spacing.interact_size.y = TAB_HEIGHT;
-        for &candidate in &available {
-            let none_yet = candidate == Tab::Recent && recent.is_empty();
-            let response = ui
-                .add_enabled(
-                    !none_yet,
-                    egui::Button::selectable(candidate == tab, candidate.name()),
-                )
-                .on_disabled_hover_text(FontsText::TabRecentNone.to_string());
-            // A tab to assistive technology, so that a tab and a button of the same name (Blocks)
-            // are told apart.
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                node.set_role(egui::accesskit::Role::Tab);
-            });
-            if response.clicked() {
-                tab = candidate;
-                tabs.selected = Some(tab);
-            }
-        }
-    });
+    let tab = tabs.resolve(&usable, font, current);
+    let heading = FontsText::GlyphsHeading {
+        tab: tab.name(),
+        count: tabs.count(tab, font, recent.len()),
+        width: font.cell_w(),
+        height: font.cell_h(),
+    }
+    .to_string();
+    let zoom = zoom_row(ui, lead, &heading, tabs.zoom(key, &steps), &steps);
+    tabs.set_zoom(key, zoom);
+    let tab = tab_row(ui, sheet, font, tabs, &available, tab, recent.len());
     let listing = match tab {
         Tab::All => Listing::All,
         Tab::Recent => Listing::Ids(Cow::Owned(recent)),
-        Tab::Category(kind) => Listing::Ids(Cow::Borrowed(
-            tabs.groups()
-                .iter()
-                .find(|(known, _)| *known == kind)
-                .map_or(&[][..], |(_, ids)| ids),
-        )),
+        Tab::Category(kind) => Listing::Ids(Cow::Borrowed(tabs.group(kind))),
     };
     let size = tile_side(cell, zoom, ppp);
     // `Some(None)` is a click on "No glyph".

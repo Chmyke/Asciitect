@@ -23,6 +23,7 @@ impl App {
             after: prefs.onion_after,
         };
         self.panels.animation.looping = prefs.looping;
+        self.panels.animation.duration_unit = prefs.duration_unit;
         self.panels.animation.active_tab = prefs.animation_tab;
         self.panels.timeline_height = TimelineHeight(prefs.timeline_height);
         self.export_settings = ExportSettings {
@@ -128,6 +129,7 @@ impl App {
             export_format: self.export_settings.format,
             export_scale: self.export_settings.scale,
             export_loop: self.export_settings.looping,
+            duration_unit: self.panels.animation.duration_unit,
             convert: self
                 .panels
                 .workshop

@@ -13,29 +13,84 @@ use crate::shortcuts::{self, Action, Keyboard};
 use crate::{theme, widgets};
 use asciitect_text::{DialogText, Phrase, TimelineText};
 
-/// The widest frame rates shown beside the duration.
-fn widest_fps() -> [String; 3] {
+/// The one unit the timeline shows and takes the duration of a frame in. The document keeps
+/// milliseconds whatever the unit: frames per second are only how they are shown and typed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DurationUnit {
+    #[default]
+    Milliseconds,
+    FramesPerSecond,
+}
+
+/// The widest durations the field shows, in either unit: the field keeps one width, so that
+/// changing the unit moves nothing after it.
+fn widest_durations() -> [String; 4] {
     [
-        fps_label(1000.0, 0),
-        fps_label(0.0123, 4),
+        TimelineText::LongestDuration.to_string(),
+        TimelineText::Fps {
+            value: 1000.0,
+            decimals: 0,
+        }
+        .to_string(),
+        TimelineText::Fps {
+            value: 0.0123,
+            decimals: 4,
+        }
+        .to_string(),
         TimelineText::FpsBelowHundredth.to_string(),
     ]
 }
 
-/// A frame rate of `value` frames per second, shown with `decimals` digits after the point.
-fn fps_label(value: f64, decimals: usize) -> String {
-    TimelineText::Fps { value, decimals }.to_string()
+/// How many digits after the point show `fps` with three significant digits at most.
+fn rate_decimals(fps: f64) -> usize {
+    (2 - fps.log10().floor() as i32).max(0) as usize
+}
+
+/// The frame rate of a frame of `ms` milliseconds.
+fn rate_of(ms: u32) -> f64 {
+    1000.0 / f64::from(ms.max(1))
+}
+
+/// The milliseconds a frame lasts at `fps` frames per second, one at least.
+fn ms_of(fps: f64) -> u32 {
+    (1000.0 / fps).round().clamp(1.0, f64::from(u32::MAX)) as u32
 }
 
 /// A frame of `ms` milliseconds as frames per second, with three significant digits at most
 /// and no useless zero: 100 ms is "10 fps", 80 ms "12.5 fps".
 pub fn fps_text(ms: u32) -> String {
-    let fps = 1000.0 / f64::from(ms.max(1));
+    let fps = rate_of(ms);
     if fps < 0.01 {
         return TimelineText::FpsBelowHundredth.to_string();
     }
-    let decimals = (2 - fps.log10().floor() as i32).max(0) as usize;
-    fps_label(fps, decimals)
+    TimelineText::Fps {
+        value: fps,
+        decimals: rate_decimals(fps),
+    }
+    .to_string()
+}
+
+/// A duration of `ms` milliseconds in `unit`, with the unit: a tooltip of a frame.
+pub fn duration_text(ms: u32, unit: DurationUnit) -> String {
+    match unit {
+        DurationUnit::Milliseconds => TimelineText::Milliseconds { ms }.to_string(),
+        DurationUnit::FramesPerSecond => fps_text(ms),
+    }
+}
+
+/// A duration of `ms` milliseconds in `unit`, the number alone: under a frame number.
+pub fn duration_number(ms: u32, unit: DurationUnit) -> String {
+    match unit {
+        DurationUnit::Milliseconds => ms.to_string(),
+        DurationUnit::FramesPerSecond => {
+            let value = rate_of(ms);
+            TimelineText::Rate {
+                value,
+                decimals: rate_decimals(value),
+            }
+            .to_string()
+        }
+    }
 }
 
 /// Shows the bar on one row, which never wraps: playback, display, duration, frames.
@@ -190,8 +245,8 @@ fn onion_settings(ui: &mut Ui, span: &mut OnionSpan) {
     });
 }
 
-/// The duration of the current frame, and the same as frames per second; a new one goes to
-/// every frame the timeline acts on, in one undo step.
+/// The duration of the current frame, in the unit of the settings; a new one goes to every
+/// frame the timeline acts on, in one undo step.
 fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let (clock, _) = ui.allocate_exact_size(vec2(22.0, 32.0), Sense::hover());
     icons::paint(ui.painter(), clock, Icon::Clock, theme::DIM);
@@ -200,18 +255,40 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     // As wide as the longest duration the timeline holds, shown or typed in: a longer one is
     // cut by the edges of its place rather than widening the field.
     let (place, _) = ui.allocate_exact_size(
-        widgets::button_size(ui, &[TimelineText::LongestDuration.show()]),
+        widgets::button_size(ui, &widest_durations()),
         Sense::hover(),
     );
     let mut field = ui.new_child(UiBuilder::new().max_rect(place).layout(
         egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
     ));
     field.set_clip_rect(place.intersect(ui.clip_rect()));
-    let response = field.add(
-        egui::DragValue::new(&mut ms)
-            .range(1..=u32::MAX)
-            .suffix(TimelineText::DurationSuffix.show()),
-    );
+    let response = match panel.duration_unit {
+        DurationUnit::Milliseconds => field.add(
+            egui::DragValue::new(&mut ms)
+                .range(1..=u32::MAX)
+                .suffix(TimelineText::DurationSuffix.show()),
+        ),
+        DurationUnit::FramesPerSecond => {
+            let mut fps = rate_of(ms);
+            let response = field.add(
+                egui::DragValue::new(&mut fps)
+                    .range(0.001..=1000.0)
+                    .speed(0.05)
+                    .suffix(TimelineText::FpsSuffix.show())
+                    .custom_formatter(|value, _| {
+                        TimelineText::Rate {
+                            value,
+                            decimals: rate_decimals(value),
+                        }
+                        .to_string()
+                    }),
+            );
+            if response.changed() {
+                ms = ms_of(fps);
+            }
+            response
+        }
+    };
     let count = picked.len();
     let response = if count > 1 {
         response.on_hover_text(TimelineText::DurationOfPicked { count }.show())
@@ -232,7 +309,6 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     if response.drag_stopped() || response.lost_focus() {
         editor.session.finish_duration_edit();
     }
-    widgets::steady_label(ui, &fps_text(ms), &widest_fps());
 }
 
 /// The actions on the frames the timeline acts on.
@@ -365,6 +441,25 @@ mod tests {
         // 0 1 2 3 4 5 becomes 0 1 1' 2 3 4 3' 4' 5.
         assert_eq!(copies(&[1, 3, 4]), [2, 6, 7]);
         assert_eq!(copies(&[0, 5]), [1, 7]);
+    }
+
+    #[test]
+    fn a_rate_typed_comes_back_as_the_same_rate() {
+        for fps in [12.0, 8.33, 10.0, 25.0, 0.5] {
+            let ms = ms_of(fps);
+            assert_eq!(
+                duration_number(ms, DurationUnit::FramesPerSecond),
+                format!("{fps}"),
+                "{fps} fps is {ms} ms"
+            );
+        }
+        assert_eq!(ms_of(5000.0), 1, "never shorter than a millisecond");
+        assert_eq!(duration_number(120, DurationUnit::Milliseconds), "120");
+        assert_eq!(duration_text(120, DurationUnit::Milliseconds), "120 ms");
+        assert_eq!(
+            duration_text(120, DurationUnit::FramesPerSecond),
+            "8.33 fps"
+        );
     }
 
     #[test]

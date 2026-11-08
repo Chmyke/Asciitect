@@ -12,6 +12,7 @@ use eframe::egui::{self, Ui};
 pub use onion::{OnionSpan, onion_image, onion_region};
 pub use playback::Playback;
 pub use selection::FrameSelection;
+pub use transport::DurationUnit;
 
 /// What the help window tells of the timeline: the gestures no icon shows, then how. Keep it
 /// in step with `grid`.
@@ -40,6 +41,8 @@ pub struct AnimationPanel {
     pub onion: bool,
     pub onion_span: OnionSpan,
     pub looping: bool,
+    /// The one unit the timeline shows and takes durations in, as the settings choose.
+    pub duration_unit: DurationUnit,
     pub playback: Playback,
     preview: preview::Preview,
     revision: u64,
@@ -56,6 +59,7 @@ impl Default for AnimationPanel {
             onion: false,
             onion_span: OnionSpan::default(),
             looping: true,
+            duration_unit: DurationUnit::default(),
             playback: Playback::default(),
             preview: preview::Preview::default(),
             revision: 0,
@@ -67,13 +71,14 @@ impl Default for AnimationPanel {
 }
 impl AnimationPanel {
     /// A fresh panel for another document that keeps the person's own choices: the tab,
-    /// onion skin, its span and looping.
+    /// onion skin, its span, looping and the unit of durations.
     pub fn for_new_document(&self) -> Self {
         Self {
             active_tab: self.active_tab,
             onion: self.onion,
             onion_span: self.onion_span,
             looping: self.looping,
+            duration_unit: self.duration_unit,
             ..Self::default()
         }
     }

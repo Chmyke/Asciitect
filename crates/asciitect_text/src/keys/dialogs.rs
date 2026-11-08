@@ -104,6 +104,11 @@ pub enum DialogText {
     FileAlreadyExists,
     // Settings: the row of the language.
     Language,
+    // Settings: the unit the timeline shows and takes the duration of a frame in.
+    FrameDuration,
+    UnitMilliseconds,
+    UnitFps,
+    WhatDurationUnit,
     // Help.
     Shortcuts,
     SearchShortcuts,

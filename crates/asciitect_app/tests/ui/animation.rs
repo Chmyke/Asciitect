@@ -1,7 +1,9 @@
 use crate::common::*;
+use asciitect_app::animation::DurationUnit;
+use asciitect_app::shortcuts::Action;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
-use asciitect_text::{Phrase, ToolText};
+use asciitect_text::{DialogText, Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
@@ -440,7 +442,6 @@ fn the_bar_of_the_timeline_stands_on_one_center_line() {
         (Role::Button, "Next frame"),
         (Role::Button, "Onion skin"),
         (Role::SpinButton, "100 ms"),
-        (Role::Label, "10 fps"),
         (Role::Button, "Move frame right"),
     ] {
         let y = middle(role, text);
@@ -516,7 +517,11 @@ fn a_new_duration_applies_to_every_selected_frame() {
         doc.frames().iter().map(|f| f.duration_ms).collect()
     };
     assert_eq!(durations(&w), [100, 250, 250, 100]);
-    assert!(w.query_by_label("4 fps").is_some());
+    assert!(w.query_by_value("250 ms").is_some());
+    assert!(
+        w.query_by_label("4 fps").is_none(),
+        "one unit: no rate beside the milliseconds"
+    );
     w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     w.run();
     assert_eq!(durations(&w), [100; 4], "one undo for the group");
@@ -2070,4 +2075,34 @@ fn dragging_frames_apart_brings_them_side_by_side() {
         [100, 200, 300, 400, 500, 600],
         "one undo step"
     );
+}
+
+#[test]
+fn the_settings_choose_the_unit_durations_are_shown_and_typed_in() {
+    let mut w = window();
+    w.state_mut().perform(Action::Settings);
+    w.run();
+    w.get_by_label(&DialogText::UnitFps.show()).click();
+    w.run();
+    assert_eq!(
+        w.state().panels.animation.duration_unit,
+        DurationUnit::FramesPerSecond
+    );
+    assert!(
+        w.query_by_label(&DialogText::UnitMilliseconds.show())
+            .is_some(),
+        "the Settings panel stays open"
+    );
+    w.key_press(Key::Escape);
+    w.run();
+    assert!(w.query_by_value("100 ms").is_none());
+    w.get_by_value("10 fps").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("12".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    let frames = w.state().editor.session.doc().frames().to_vec();
+    assert_eq!(frames[0].duration_ms, 83, "12 frames a second");
+    assert!(w.query_by_value("12 fps").is_some());
 }

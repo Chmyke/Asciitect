@@ -9,6 +9,7 @@ use asciitect_render::MAX_SCALE;
 use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
+use crate::animation::DurationUnit;
 use crate::editor::NEW_SIZE;
 use crate::exchange::{FILE_NAME_PROBLEMS, file_name_problem, project_stem};
 use crate::shortcuts::Keyboard;
@@ -102,8 +103,11 @@ impl Default for ExportSettings {
 }
 
 pub enum Dialog {
-    /// The person's settings: the language of the interface.
-    Settings,
+    /// The person's settings: the language of the interface and the unit of durations, as
+    /// they are now.
+    Settings {
+        unit: DurationUnit,
+    },
     NewDocument {
         cols: u32,
         rows: u32,
@@ -300,6 +304,8 @@ pub enum Answer {
     Language(asciitect_text::Lang),
     /// Opens the list of shortcuts and the credits, from the Settings panel.
     ShowHelp,
+    /// Shows and takes durations in this unit from now on; the Settings panel stays open.
+    DurationUnit(DurationUnit),
     Create {
         cols: u32,
         rows: u32,
@@ -438,7 +444,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
                 confirm::replace_existing(ui, path, purpose)
             }
             Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
-            Dialog::Settings => settings(ui),
+            Dialog::Settings { unit } => settings(ui, *unit),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -851,7 +857,7 @@ pub fn shortcut_matches(query: &str, name: &str, keys: &str) -> bool {
 
 /// The Settings panel: the language, each named in itself (a click speaks it at once), and the
 /// way to the shortcuts and credits, whose button the gear took the place of in the top bar.
-fn settings(ui: &mut Ui) -> Option<Answer> {
+fn settings(ui: &mut Ui, unit: DurationUnit) -> Option<Answer> {
     let mut answer = None;
     ui.heading(crate::shortcuts::Action::Settings.label());
     ui.add_space(4.0);
@@ -868,6 +874,24 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
                 && lang != current
             {
                 answer = Some(Answer::Language(lang));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(DialogText::FrameDuration.show());
+        for (choice, name) in [
+            (DurationUnit::Milliseconds, DialogText::UnitMilliseconds),
+            (DurationUnit::FramesPerSecond, DialogText::UnitFps),
+        ] {
+            let name = name.show();
+            let tip = crate::shortcuts::tip(&name, &DialogText::WhatDurationUnit.show(), None);
+            if ui
+                .selectable_label(choice == unit, name)
+                .on_hover_text(tip)
+                .clicked()
+                && choice != unit
+            {
+                answer = Some(Answer::DurationUnit(choice));
             }
         }
     });

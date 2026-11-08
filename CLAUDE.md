@@ -230,9 +230,14 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    window » retiré (touche F gardée). Doublons retirés : taille en barre d'état, nom du document
    (il est dans le titre), titre « Colors », phrase de couleur ; « Fonts… » sur la ligne du compte
    des glyphes ; éditeur de glyphe sans titre, glyphe à gauche et boutons à sa droite. Reste
-   proposé, non fait : la ligne d'onglets (part avec le chantier 12b), les catégories de glyphes
-   sur une ligne (il faudrait une liste qui s'ouvre, donc la règle des menus), la durée affichée
-   trois fois dans la timeline (à voir avec le chantier 12).
+   proposé, non fait : la ligne d'onglets (part avec le chantier 12b).
+   **Suite faite le 2026-11-08 (version 0.1.17)**, décisions de Mickaël (planche
+   `docs/maquettes/une-ligne/planche.png`, A1 et B1) : les catégories de glyphes tiennent sur une
+   ligne, chaque onglet montrant un glyphe de sa catégorie dans la police du document (horloge
+   pour Recent, grille pour All), son nom en info-bulle et en tête de planche ; pas de menu. La
+   durée d'une image s'affiche dans une seule unité, millisecondes ou images par seconde, choisie
+   dans Settings (préférence `duration-unit`) ; sous les numéros, seulement à l'image 1 et là où
+   elle change.
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à

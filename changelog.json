@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.17",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.",
+        "fr": "Les catégories de glyphes tiennent sur une seule ligne : chaque onglet montre un glyphe de sa famille dans votre propre police, et son nom s'affiche au survol."
+      },
+      {
+        "tag": "new",
+        "en": "The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.",
+        "fr": "La timeline arrête de tout dire trois fois : choisissez millisecondes ou images par seconde dans les réglages, et une image n'affiche sa durée que là où elle change."
+      }
+    ]
+  },
+  {
     "version": "0.1.16",
     "date": "2026-11-08",
     "items": [

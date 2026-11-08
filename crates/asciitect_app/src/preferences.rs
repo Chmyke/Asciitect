@@ -13,7 +13,7 @@ use asciitect_core::{
     TipShape, Tool,
 };
 
-use crate::animation::OnionSpan;
+use crate::animation::{DurationUnit, OnionSpan};
 use crate::dialogs::{ExportFormat, ExportSettings};
 pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
 use crate::workshop::{Remembered, chars_of, code_points};
@@ -76,6 +76,8 @@ pub struct Preferences {
     pub export_format: ExportFormat,
     pub export_scale: u32,
     pub export_loop: bool,
+    /// The unit the timeline shows and takes durations in.
+    pub duration_unit: DurationUnit,
     /// Where the conversion workshop opens: its last settings, locks, seed and glyph choices.
     pub convert: Remembered,
     /// The settings each filter was last left with (`filter-*`).
@@ -112,6 +114,7 @@ impl Default for Preferences {
             export_format: export.format,
             export_scale: export.scale,
             export_loop: export.looping,
+            duration_unit: DurationUnit::default(),
             convert: Remembered::default(),
             filters: crate::filters::Kept::default(),
             language: None,
@@ -169,6 +172,8 @@ impl Preferences {
         ));
         out.push_str(&format!("export-scale {}\n", self.export_scale)); // text-ok
         out.push_str(&format!("export-loop {}\n", flag(self.export_loop))); // text-ok
+        let unit = unit_name(self.duration_unit);
+        out.push_str(&format!("duration-unit {unit}\n")); // text-ok
         self.convert.write(&mut out);
         self.filters.write(&mut out);
         if let Some(code) = &self.language {
@@ -219,6 +224,7 @@ impl Preferences {
                 "export-format" => keep(&mut prefs.export_format, format_of(value)), // text-ok
                 "export-scale" => keep(&mut prefs.export_scale, scale_of(value)),    // text-ok
                 "export-loop" => keep(&mut prefs.export_loop, flag_of(value)),       // text-ok
+                "duration-unit" => keep(&mut prefs.duration_unit, unit_of(value)),   // text-ok
                 key if key.starts_with("convert-") => prefs.convert.read(key, value), // text-ok
                 key if key.starts_with("filter-") => prefs.filters.read(key, value), // text-ok
                 // text-ok: a key of the file
@@ -297,6 +303,21 @@ fn flag(on: bool) -> &'static str {
 /// A count of onion skin frames, within what the timeline offers.
 fn onion_count(value: &str) -> Option<u8> {
     value.parse().ok().filter(|count| *count <= OnionSpan::MAX)
+}
+
+fn unit_name(unit: DurationUnit) -> &'static str {
+    match unit {
+        DurationUnit::Milliseconds => "ms", // text-ok: a value of the file
+        DurationUnit::FramesPerSecond => "fps", // text-ok: a value of the file
+    }
+}
+
+fn unit_of(value: &str) -> Option<DurationUnit> {
+    match value {
+        "ms" => Some(DurationUnit::Milliseconds), // text-ok: a value of the file
+        "fps" => Some(DurationUnit::FramesPerSecond), // text-ok: a value of the file
+        _ => None,
+    }
 }
 
 fn flag_of(value: &str) -> Option<bool> {
@@ -679,6 +700,7 @@ mod tests {
             export_format: ExportFormat::Gif,
             export_scale: 2,
             export_loop: false,
+            duration_unit: DurationUnit::FramesPerSecond,
             convert: Remembered {
                 settings: Settings {
                     method: Method::Density,
@@ -741,6 +763,7 @@ mod tests {
         export-format gif\n\
         export-scale 2\n\
         export-loop 0\n\
+        duration-unit fps\n\
         convert-method density\n\
         convert-edge-threshold 25\n\
         convert-brightness -20\n\
@@ -1283,6 +1306,7 @@ mod tests {
              export-format png\n\
              export-scale 4\n\
              export-loop 1\n\
+             duration-unit ms\n\
              convert-method shape\n\
              convert-edge-threshold 30\n\
              convert-brightness 0\n\

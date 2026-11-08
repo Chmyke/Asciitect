@@ -58,6 +58,8 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("shortcuts.rs", "S::KeyUp"),
     ("shortcuts.rs", "S::KeyDown"),
     ("timeline.rs", "T::DurationSuffix"),
+    ("timeline.rs", "T::Milliseconds"), // a number and its unit
+    ("timeline.rs", "T::Rate"),         // a number alone
     ("timeline.rs", "T::LongestDuration"),
     ("timeline.rs", "T::SoloMark"),
     ("tools.rs", "T::BoxAscii"),

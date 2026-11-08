@@ -1909,7 +1909,7 @@ fn hovering_and_dragging_a_block_moves_nothing() {
 }
 
 #[test]
-fn a_huge_duration_moves_nothing() {
+fn a_huge_duration_or_another_unit_moves_nothing() {
     for size in both_sizes() {
         let mut window = two_frames(size);
         let found = change_moves(&mut window, |window| {
@@ -1921,7 +1921,13 @@ fn a_huge_duration_moves_nothing() {
             window.run();
         });
         assert_still(&found);
-        assert!(window.query_by_label("< 0.01 fps").is_some());
+        assert!(window.query_by_value("4000000000 ms").is_some());
+        let found = change_moves(&mut window, |window| {
+            window.state_mut().panels.animation.duration_unit =
+                asciitect_app::animation::DurationUnit::FramesPerSecond;
+            window.run();
+        });
+        assert_still(&found);
     }
 }
 

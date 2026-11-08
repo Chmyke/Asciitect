@@ -41,8 +41,20 @@ fn the_accessible_names_of_the_grid_carry_their_numbers() {
     );
     assert_eq!(TimelineText::Frame { number: 4 }.to_string(), "Frame 4");
     assert_eq!(
-        TimelineText::FrameTip { number: 4, ms: 80 }.to_string(),
+        TimelineText::FrameTip {
+            number: 4,
+            duration: TimelineText::Milliseconds { ms: 80 }.to_string()
+        }
+        .to_string(),
         "Frame 4 \u{b7} 80 ms"
+    );
+    assert_eq!(
+        TimelineText::Rate {
+            value: 8.333,
+            decimals: 2
+        }
+        .to_string(),
+        "8.33"
     );
 }
 

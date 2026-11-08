@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17 · 2026-11-08
+
+- **New** · The glyph categories now fit on a single row: each tab shows a glyph of its family in your own font, and its name pops up when you hover it.
+- **New** · The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.
+
 ## 0.1.16 · 2026-11-08
 
 - **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.

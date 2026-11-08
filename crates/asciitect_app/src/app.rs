@@ -432,7 +432,7 @@ impl App {
                 ));
             }
             Action::Help => self.dialog = Some(Dialog::help()),
-            Action::Settings => self.dialog = Some(Dialog::Settings),
+            Action::Settings => self.dialog = Some(self.settings_dialog()),
             Action::Fonts => {
                 self.editor.session.finish_glyph_stroke();
                 self.panels.fonts.open(&mut self.editor);
@@ -574,6 +574,13 @@ impl App {
         }
     }
 
+    /// The Settings panel, showing the choices as they are now.
+    fn settings_dialog(&self) -> Dialog {
+        Dialog::Settings {
+            unit: self.panels.animation.duration_unit,
+        }
+    }
+
     /// Acts on what was chosen in a dialog.
     fn answer(&mut self, answer: Answer) {
         match answer {
@@ -585,7 +592,11 @@ impl App {
                 if let Some(browser) = &self.browser {
                     browser.speak(lang.code());
                 }
-                self.dialog = Some(Dialog::Settings);
+                self.dialog = Some(self.settings_dialog());
+            }
+            Answer::DurationUnit(unit) => {
+                self.panels.animation.duration_unit = unit;
+                self.dialog = Some(self.settings_dialog());
             }
             Answer::Create { cols, rows } => match Editor::blank(cols, rows) {
                 Ok(editor) => self.replace_editor(editor),
