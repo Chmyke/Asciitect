@@ -34,7 +34,8 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
     assert!(tools[0].right() <= swatch.left());
     assert!(swatch.right() <= canvas.left());
     assert!(canvas.right() <= glyph.left());
-    assert!(glyph.width() >= 24.0 && glyph.height() >= 24.0);
+    // Zoomed out by default, a glyph button is still the 8-pixel glyph and its room.
+    assert!(glyph.width() >= 12.0 && glyph.height() >= 12.0);
 }
 
 /// Above the canvas: the bar, then the line of the tool options, and no line of help; in the

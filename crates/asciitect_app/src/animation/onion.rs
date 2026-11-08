@@ -25,8 +25,10 @@ impl Default for OnionSpan {
     }
 }
 
-/// The opacity of the tint of a frame `distance` frames away, from 1 to `OnionSpan::MAX`.
-const ALPHAS: [u8; OnionSpan::MAX as usize] = [88, 72, 56, 40, 24];
+/// The opacity of the tint of a frame `distance` frames away, from 1 to `OnionSpan::MAX`:
+/// about 50, 35, 22, 12 and 6 %, each step clearly paler than the one before, so that the
+/// distance reads at a glance while the color tells before from after.
+const ALPHAS: [u8; OnionSpan::MAX as usize] = [128, 90, 56, 31, 15];
 
 /// The tint of the frames before the current one.
 const BEFORE: [u8; 3] = [88, 166, 255];
@@ -129,6 +131,16 @@ mod tests {
         };
         doc.cel_mut(0, 0).unwrap().set(1, 1, cell);
         doc
+    }
+
+    #[test]
+    fn each_farther_frame_is_clearly_paler() {
+        for pair in ALPHAS.windows(2) {
+            assert!(
+                f32::from(pair[0]) >= 1.4 * f32::from(pair[1]),
+                "{pair:?}: too close to tell apart"
+            );
+        }
     }
 
     #[test]

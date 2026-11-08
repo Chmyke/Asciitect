@@ -27,6 +27,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::DurationOfPicked { count } => {
             format!("Duration of each of the {count} picked frames").into()
         }
+        T::MovingFrames { count: 1 } => "Moving 1 frame".into(),
+        T::MovingFrames { count } => format!("Moving {count} frames").into(),
         T::DurationOfFrame => "Duration of the frame".into(),
         T::Fps { value, decimals } => format!("{} fps", rate(*value, *decimals)).into(),
         T::FpsBelowHundredth => "< 0.01 fps".into(),
@@ -131,6 +133,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::AnimationPreview => "Animation preview".into(),
         T::GestureSelectFrames => "Select frames in a row".into(),
         T::GestureSelectFramesHow => "Shift + click a frame number".into(),
+        T::GesturePickFrames => "Select frames apart".into(),
+        T::GesturePickFramesHow => "Ctrl + click frame numbers".into(),
         T::GestureRenameLayer => "Rename a layer".into(),
         T::GestureRenameLayerHow => "Double-click its name".into(),
         T::GestureMove => "Move a frame or a layer".into(),

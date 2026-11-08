@@ -1,6 +1,7 @@
 //! The open document, and what the window knows about it besides the drawing.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use asciitect_core::{Anchor, CellShape, DocError, Document, Session, StateId};
 use asciitect_io::default_font;
@@ -45,6 +46,19 @@ pub struct HandleDrag {
     pub cancelled: bool,
 }
 
+/// Which font a document has, as far as the window is concerned: a fresh mark for each document
+/// and for each font applied to it, so that what the window keeps for a font (the zoom of the
+/// glyph sheet) starts afresh with another one. Editing a glyph keeps the mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FontMark(u64);
+
+impl FontMark {
+    fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 pub struct Editor {
     pub session: Session,
     pub view: View,
@@ -79,6 +93,7 @@ pub struct Editor {
     pub axis_drag: Option<AxisDrag>,
     /// `session.revision()` right after a resize that cut content off.
     cropped_at: Option<u64>,
+    font_mark: FontMark,
 }
 
 impl Editor {
@@ -103,7 +118,18 @@ impl Editor {
             handle_drag: None,
             axis_drag: None,
             cropped_at: None,
+            font_mark: FontMark::fresh(),
         }
+    }
+
+    /// The mark of the document's font; see `FontMark`.
+    pub fn font_mark(&self) -> FontMark {
+        self.font_mark
+    }
+
+    /// Says that another font was applied to the document.
+    pub fn font_applied(&mut self) {
+        self.font_mark = FontMark::fresh();
     }
 
     /// An empty document with the built-in font.
@@ -233,6 +259,15 @@ impl Default for Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_document_and_each_applied_font_gets_its_own_font_mark() {
+        let mut editor = Editor::blank(2, 2).unwrap();
+        let first = editor.font_mark();
+        assert_ne!(Editor::blank(2, 2).unwrap().font_mark(), first);
+        editor.font_applied();
+        assert_ne!(editor.font_mark(), first);
+    }
     use asciitect_core::Anchor;
 
     #[test]

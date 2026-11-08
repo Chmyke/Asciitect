@@ -151,6 +151,73 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    (lot 5), jamais d'un enregistrement à la main. À cadrer à part ; l'aide du logiciel y mène
    une fois la page en ligne, pas avant.
 
+13. À faire, 2026-11-08, décisions de Mickaël (questions à choix, sur planche) : **un jeu de
+   pinceau par bouton de souris**, comme Aseprite (deux couleurs, gauche et droite, X les
+   échange, réglage « Right-click » dans ses préférences). Chez nous un jeu complet : glyphe,
+   couleur du glyphe, fond, pour le clic gauche et pour le clic droit, en deux blocs côte à côte
+   avec ⇄ (X) qui échange les jeux ; jeu droit de départ : case vide, fond transparent.
+   a. **L'outil du clic droit (lot 7a) reste, mais vaut « même outil » par défaut** : le clic
+      droit dessine avec l'outil courant et le jeu droit ; un clic droit sur un bouton d'outil y
+      pose la pastille D (comme aujourd'hui), un second l'enlève et rend « même outil ». Un outil
+      choisi pour le clic droit peint avec le jeu droit. Écartés : retirer l'outil du clic droit,
+      garder la gomme par défaut.
+   b. **Clic droit sur la palette, la planche des glyphes ou à la pipette : remplit le jeu
+      droit** (dans le carré actif), au lieu de régler le fond comme aujourd'hui.
+   c. **Forme de chaque jeu : piste A1** (décision de Mickaël, 2026-11-08, sur planche
+      `docs/maquettes/bloc-pinceau/planche.png`) : deux carrés superposés, le carré avant est
+      l'aperçu (vrai glyphe, vraie couleur, vrai fond, proportions réelles de la case) ; détail
+      dans la section 3.3 de `docs/superpowers/specs/2026-11-08-deux-jeux-de-pinceau-design.md`.
+   À cadrer à part (sort des préférences enregistrées en « gomme », format, tests). L'aperçu aux
+   vraies proportions est déjà dans `main` (`432d5fd`, `colors::brush_cell`).
+
+12. Décidé le 2026-11-08,
+   décisions de Mickaël (questions à choix, A1 partout) après l'audit de la timeline et de
+   l'aperçu. Constat : les calques vivent dans la colonne de gauche de la grille de la timeline ;
+   l'onglet Animation remplace le Typographe ; l'aperçu n'est pas animé (image courante au pixel
+   près). Aseprite, de mémoire : timeline visible par défaut, masquée par Tab, aperçu flottant.
+   a. **Mode dessin par défaut** : la timeline se réduit à une bande de calques compacte (même
+      grille, sans transport, en-tête ni colonnes d'images) avec un bouton « Animate ». Le
+      bouton, un raccourci ou l'ajout d'une image ouvrent la timeline complète ; un fichier à
+      plusieurs images s'ouvre en mode animation ; revenir à une image ne referme rien.
+   b. **Aperçu supprimé**, onglet Animation supprimé : le Typographe reste toujours visible. La
+      section Calque/Effets devient une section repliable au pied de la colonne de droite, fermée
+      par défaut (proposé par moi, non questionné, à confirmer au cadrage).
+   c. **Disposition fixe** : pas de réagencement des panneaux. ASCII-36 introuvable (ni dépôt ni
+      `recall`).
+   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme. À cadrer
+   puis livrer en un lot.
+
+14. À faire, 2026-11-08, décisions de Mickaël (questions à choix, A1) : **bouton d'aide**, pour
+   engager la communauté et aider à maîtriser le logiciel (inspiré du menu « Help »
+   d'Aseprite, en plus court). Un bouton « ? » tout à droite de la barre du haut, après la roue
+   dentée, qui ouvre une petite liste ; c'est un menu, donc il suit la règle des menus ci-dessous
+   (F1, qui ouvre aujourd'hui la fenêtre des raccourcis, ouvre désormais cette liste). Entrées :
+   - socle, dès le lot : Raccourcis clavier (la fenêtre actuelle), Nouveautés (les notes de
+     version de `changelog.json`, lues dans le logiciel, en anglais et en français, sans
+     réseau), Site web (https://mickaelmancini.com/asciitect/), À propos (version, crédits) ;
+   - communauté : Reddit et « Signaler un bug », ajoutés seulement quand le Reddit existe et que
+     le dépôt `Chmyke/asciitect` (privé au 2026-11-08) ou une page de tickets est public ;
+   - Tutoriels (chantier 12), ajouté quand la page est en ligne.
+   Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
+   bouton à la plus petite fenêtre (règle « rien ne bouge »).
+
+15. À faire, 2026-11-08, demande de Mickaël : **tout faire au clavier** (lot 5d élargi). Audit :
+   43 actions, une touche chacune ; `shortcuts::rebind` refuse bien un conflit mais **aucun écran
+   n'y mène et rien n'est enregistré** dans les préférences ; pas de curseur de case, glyphe et
+   couleurs à la souris seulement. Planche : `docs/maquettes/raccourcis/` (`sheet.png` fenêtre à
+   la Piskel, quatre colonnes, icônes des outils ; `editor.png` éditeur ; `board.html` source).
+   Décisions de Mickaël (questions à choix, A1 partout) :
+   a. **glyphe au clavier : C, puis le caractère tapé** (bulle ; flèches et Entrée pour un glyphe
+      sans caractère) ; écartés : mode glyphe à bascule, Alt+caractère, raccourcis sous Alt ;
+   b. **deux touches par action** (colonnes « Key » et « Other key ») ;
+   c. **touche déjà prise : prévenir et proposer** (« G is used by Fill », la reprendre ou
+      annuler ; l'autre action reste sans touche, filtre « No key »).
+   Schéma proposé sur la planche (en ambre), **pas encore validé ligne à ligne** : curseur de
+   case aux flèches, Entrée appuie et relâche (Maj+Entrée : jeu droit), 1 à 9 et Maj+1 à 9 par
+   position de touche, `<` `>`, F2 F3 F4 masques, `,` `.` images, Maj+Espace lecture, N, Maj+N,
+   Maj+O, A, `#` grille, Ctrl+Maj+Z, Ctrl+, réglages, `?` raccourcis, lettre d'outil répétée =
+   variante suivante. À cadrer puis livrer avec l'éditeur et la fenêtre.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est

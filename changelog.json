@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.14",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.",
+        "fr": "La planche des glyphes s'ouvre dézoomée autant que votre police reste lisible, donc bien plus de glyphes d'un coup ; les nouveaux boutons de zoom gardent votre choix jusqu'au prochain changement de police."
+      }
+    ]
+  },
+  {
     "version": "0.1.13",
     "date": "2026-11-07",
     "items": [
