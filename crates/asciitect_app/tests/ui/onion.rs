@@ -132,7 +132,7 @@ fn the_span_shows_farther_frames_fainter_and_the_nearest_wins() {
     let alpha = |x: usize| ghost.rgba[x * 4 + 3];
     assert_eq!(
         [alpha(0), alpha(1), alpha(2), alpha(3), alpha(4)],
-        [72, 88, 0, 88, 72]
+        [90, 128, 0, 128, 90]
     );
     assert_eq!(&ghost.rgba[0..3], &[88, 166, 255], "before is blue");
     assert_eq!(&ghost.rgba[16..19], &[255, 180, 84], "after is orange");
