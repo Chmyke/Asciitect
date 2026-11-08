@@ -236,7 +236,7 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ShortToggleReference => "Afficher la référence",
         S::ShortShortcuts => "Cette fenêtre",
         S::ShortCustomizeShortcuts => "Changer les touches",
-        S::SeriesGlyphColors => "Glyphe 1 à 9",
+        S::SeriesGlyphColors => "Couleur 1 à 9",
         S::SeriesBackgrounds => "Fond 1 à 9",
         S::SeriesPrevNextColor => "Couleur préc., suiv.",
         S::SeriesWrites => "Ce que l'outil écrit",
