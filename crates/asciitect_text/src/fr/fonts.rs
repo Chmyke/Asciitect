@@ -106,7 +106,6 @@ pub(crate) fn fonts(t: &FontsText) -> Cow<'static, str> {
         F::TabOther => "Autres".into(),
         F::TabMine => "Les miens".into(),
         F::TabAll => "Tous".into(),
-        F::GlyphEditor => "Éditeur de glyphe".into(),
         F::NewGlyph => "Nouveau glyphe".into(),
         F::SelectGlyph => "Choisissez un glyphe pour modifier ses pixels.".into(),
         F::GlyphCode { ch } => format!("{ch} · U+{:04X}", *ch as u32).into(),

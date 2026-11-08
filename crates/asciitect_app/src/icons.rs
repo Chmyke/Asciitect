@@ -17,7 +17,10 @@ pub enum Icon {
     Redo,
     ZoomIn,
     ZoomOut,
-    Fit,
+    /// The lines between the cells, shown or hidden.
+    Grid,
+    /// The checkerboard under the transparent cells, shown or hidden.
+    Checker,
     Pencil,
     Eraser,
     Line,
@@ -78,8 +81,6 @@ pub enum Icon {
     GradientRadial,
     /// Three dots: the button of a menu of more actions.
     More,
-    Grid,
-    Transparency,
     Apply,
     Cancel,
     Import,
@@ -94,7 +95,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 81] = [
+    pub const ALL: [Icon; 80] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -103,7 +104,8 @@ impl Icon {
         Self::Redo,
         Self::ZoomIn,
         Self::ZoomOut,
-        Self::Fit,
+        Self::Grid,
+        Self::Checker,
         Self::Pencil,
         Self::Eraser,
         Self::Line,
@@ -163,8 +165,6 @@ impl Icon {
         Self::GradientLinear,
         Self::GradientRadial,
         Self::More,
-        Self::Grid,
-        Self::Transparency,
         Self::Apply,
         Self::Cancel,
         Self::Import,
@@ -243,6 +243,13 @@ pub fn labeled(ui: &mut Ui, icon: Icon, text: &str, tip: &str, enabled: bool) ->
 }
 
 /// `labeled` `height` points high, in a row of smaller buttons; the icon is no taller.
+/// How much wider a `labeled` button is than a button of the same words alone, in points.
+pub fn labeled_extra(ui: &Ui) -> f32 {
+    let padding = ui.spacing().button_padding.x;
+    padding.min(LABELED_LEFT) + LABELED_ICON + LABELED_GAP + padding.min(LABELED_RIGHT)
+        - 2.0 * padding
+}
+
 pub fn labeled_sized(
     ui: &mut Ui,
     icon: Icon,
@@ -314,6 +321,13 @@ const LABELED_ICON: f32 = 22.0;
 const LABELED_LEFT: f32 = 6.0;
 const LABELED_GAP: f32 = 3.0;
 const LABELED_RIGHT: f32 = 12.0;
+/// `button_sized` for a setting that is on or off: lit while on, and named as pressed or not to
+/// assistive technologies. Returns whether it was clicked.
+pub fn toggle_sized(ui: &mut Ui, icon: Icon, size: f32, name: &str, tip: &str, on: bool) -> bool {
+    let response = button_sized(ui, icon, size, name, tip, on, true);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, name));
+    response.clicked()
+}
 
 /// The color of the icon of a button: the accent when it is lit (hovered or selected), dim when
 /// it is greyed. A mark drawn on the button beside its icon takes the same color.
@@ -468,11 +482,22 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(-2.0, -5.0), (-2.0, 1.0)]);
             }
         }
-        Icon::Fit => {
-            line(&[(-8.0, -4.0), (-8.0, -8.0), (-4.0, -8.0)]);
-            line(&[(4.0, -8.0), (8.0, -8.0), (8.0, -4.0)]);
-            line(&[(8.0, 4.0), (8.0, 8.0), (4.0, 8.0)]);
-            line(&[(-4.0, 8.0), (-8.0, 8.0), (-8.0, 4.0)]);
+        Icon::Grid => {
+            for at in [-8.0, -2.7, 2.7, 8.0] {
+                line(&[(at, -8.0), (at, 8.0)]);
+                line(&[(-8.0, at), (8.0, at)]);
+            }
+        }
+        Icon::Checker => {
+            line(&[
+                (-8.0, -8.0),
+                (8.0, -8.0),
+                (8.0, 8.0),
+                (-8.0, 8.0),
+                (-8.0, -8.0),
+            ]);
+            fill(&[(-8.0, -8.0), (0.0, -8.0), (0.0, 0.0), (-8.0, 0.0)]);
+            fill(&[(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0)]);
         }
         Icon::Pencil => {
             line(&[
@@ -560,28 +585,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 vec2(1.8, 2.4),
                 color,
             ));
-        }
-        Icon::Grid => {
-            // A square cut in three by three: the grid over the cells.
-            let square = Rect::from_center_size(center, vec2(16.0, 16.0));
-            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
-            for at_ in [-8.0 / 3.0, 8.0 / 3.0] {
-                line(&[(at_, -8.0), (at_, 8.0)]);
-                line(&[(-8.0, at_), (8.0, at_)]);
-            }
-        }
-        Icon::Transparency => {
-            // A checkerboard: the pattern every editor shows behind what is see-through.
-            let square = Rect::from_center_size(center, vec2(16.0, 16.0));
-            for row in 0..4 {
-                for col in 0..4 {
-                    if (row + col) % 2 == 0 {
-                        let min = at(-8.0 + 4.0 * col as f32, -8.0 + 4.0 * row as f32);
-                        painter.rect_filled(Rect::from_min_size(min, vec2(4.0, 4.0)), 0.0, color);
-                    }
-                }
-            }
-            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
         }
         Icon::Apply => line(&[(-7.0, 0.0), (-2.5, 5.5), (7.5, -6.0)]),
         Icon::Cancel => {

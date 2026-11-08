@@ -29,16 +29,13 @@ pub enum BarText {
     CutTo {
         size: u32,
     },
-    // Status bar: the canvas.
-    CanvasCells {
-        cols: u32,
-        rows: u32,
-    },
     /// A resize that cut content off, and the key that restores it.
     CroppedUndoRestores {
         undo: String,
     },
-    // The strip over the canvas.
+    // The view of the drawing, at the right end of the status bar.
+    Grid,
+    Transparency,
     // The right panel.
     Typographer,
     Animation,

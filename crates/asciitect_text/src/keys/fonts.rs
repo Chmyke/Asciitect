@@ -130,7 +130,6 @@ pub enum FontsText {
     TabMine,
     TabAll,
     // Glyph editor.
-    GlyphEditor,
     NewGlyph,
     SelectGlyph,
     /// A glyph's character and its code point.

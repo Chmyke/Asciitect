@@ -4,7 +4,6 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
-use asciitect_app::shortcuts::Action;
 use asciitect_core::{CellShape, Document, Tool};
 use asciitect_text::{CommonText, Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
@@ -396,7 +395,7 @@ fn applying_a_new_shape_fits_the_view_but_undo_does_not() {
     let fitted = zoom(&window);
     assert_ne!(fitted, 8.0, "the view was fitted again");
     assert!(fitted < 5.0, "the zoom that fits is small: {fitted}");
-    press(&mut window, &Action::ZoomFit.label());
+    fit_to_window(&mut window);
     assert_eq!(zoom(&window), fitted, "the fit of Fit to window");
 
     // Larger than the zoom that fits either shape, so that a fit would show.

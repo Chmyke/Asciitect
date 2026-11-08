@@ -1,7 +1,7 @@
 //! Where the panels go around the canvas. What the top bar and the tools ask for goes back to
 //! `app` as an `Action`; the other panels act on the session themselves.
 
-use asciitect_text::{BarText, CommonText, Phrase};
+use asciitect_text::{BarText, Phrase};
 use eframe::egui::{self, Ui};
 
 use crate::canvas::{self, Surface};
@@ -9,7 +9,7 @@ use crate::colors::{self, ColorPanel};
 use crate::editor::Editor;
 use crate::glyph_window::GlyphWindow;
 use crate::glyphs::{self, GlyphSheet};
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::resize::ResizePanel;
 use crate::shortcuts::{self, Action};
 use crate::{bars, tools};
@@ -58,14 +58,6 @@ impl Default for TimelineHeight {
     }
 }
 
-/// The buttons that flip and turn the selection, in the order of the strip over the canvas.
-const TURNS: [(Icon, Action); 4] = [
-    (Icon::FlipHorizontal, Action::FlipHorizontal),
-    (Icon::FlipVertical, Action::FlipVertical),
-    (Icon::RotateRight, Action::RotateRight),
-    (Icon::RotateLeft, Action::RotateLeft),
-];
-
 /// What the panels keep from one frame to the next.
 #[derive(Default)]
 pub struct Panels {
@@ -88,24 +80,8 @@ pub struct Panels {
     pub timeline_height: TimelineHeight,
 }
 
-/// The width of the vertical line between two groups of the strip, in points.
+/// The width of the vertical line between two groups of a bar of options, in points.
 const SEPARATOR_WIDTH: f32 = 6.0;
-
-/// The buttons that lay and drop a floating paste: icon, name, what it does and its key.
-const PLACING: [(Icon, CommonText, BarText, egui::Key); 2] = [
-    (
-        Icon::Apply,
-        CommonText::Apply,
-        BarText::WhatApplyPaste,
-        egui::Key::Enter,
-    ),
-    (
-        Icon::Cancel,
-        CommonText::Cancel,
-        BarText::WhatCancelPaste,
-        egui::Key::Escape,
-    ),
-];
 
 /// Whether each group of `widths` starts a new line, on lines `row` wide where `first` points of
 /// the first line are taken; a group is preceded by a separator, except at the start of a line.
@@ -138,56 +114,6 @@ pub(crate) fn begin_group(ui: &mut Ui, new_line: bool) {
     }
 }
 
-/// The strip over the canvas: the grid, the transparency, the four turns and Apply and Cancel,
-/// always all there and greyed when they cannot act; returns the turn that was asked for.
-fn strip(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, playing: bool) -> Option<Action> {
-    let mut asked = None;
-    ui.horizontal_wrapped(|ui| {
-        // The lines break on the width of the strip and on widths worked out here, the toggles
-        // framed: where a widget ended up, framed or not, never moves a group to another line.
-        let gap = ui.spacing().item_spacing.x;
-        let turns = TURNS.len() as f32 * icons::BUTTON + (TURNS.len() - 1) as f32 * gap;
-        let pair = 2.0 * icons::BUTTON + gap;
-        let [turns_new_line, placing_new_line] =
-            group_breaks(ui.available_width(), gap, pair, [turns, pair]);
-        if bars::action_button(ui, Icon::Grid, Action::Grid, surface.grid, true) {
-            surface.grid = !surface.grid;
-        }
-        let transparency = surface.transparency;
-        if bars::action_button(
-            ui,
-            Icon::Transparency,
-            Action::Transparency,
-            transparency,
-            true,
-        ) {
-            surface.transparency = !surface.transparency;
-        }
-        begin_group(ui, turns_new_line);
-        let turnable = editor.session.can_turn_selection() && !playing;
-        for (icon, action) in TURNS {
-            if bars::action_button(ui, icon, action, false, turnable) {
-                asked = Some(action);
-            }
-        }
-        begin_group(ui, placing_new_line);
-        let floating = editor.session.has_floating_selection();
-        for (icon, name, what, key) in PLACING {
-            let name = name.show();
-            let key = shortcuts::key_name(key);
-            let tip = shortcuts::tip(&name, &what.show(), Some(&key));
-            if icons::button(ui, icon, &name, &tip, false, floating).clicked() {
-                if icon == Icon::Apply {
-                    editor.session.commit_floating();
-                } else {
-                    editor.session.cancel_selection_gesture();
-                }
-            }
-        }
-    });
-    asked
-}
-
 /// Top bar, status bar, tools, timeline, then colors, canvas and glyphs from left to right. Returns
 /// what the person asked for in the panels during this frame.
 pub fn show(
@@ -216,7 +142,13 @@ pub fn show(
     // text-ok: the id of a panel
     let status_bar = egui::Panel::bottom("status_bar").show(ui, |ui| {
         let editing = colors::edit_status(&mut panels.colors, &editor.session);
-        bars::status(ui, editor, editing.as_deref(), notice);
+        asked = asked.or(bars::status(
+            ui,
+            editor,
+            &mut panels.surface,
+            editing.as_deref(),
+            notice,
+        ));
     });
     // The tools go in before the timeline, so their column runs down to the status bar and the
     // timeline starts at its right.
@@ -301,18 +233,23 @@ pub fn show(
                 panels.animation.show_preview(ui, editor);
                 return;
             }
-            ui.horizontal(|ui| {
-                if bars::action_button(ui, Icon::Fonts, Action::Fonts, false, true) {
-                    editor.session.finish_glyph_stroke();
-                    open_fonts = true;
-                }
-            });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), sheet_height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    glyphs::show(ui, editor, &mut panels.glyph_sheet, &mut panels.glyph_tabs);
+                    // The Fonts button heads the sheet, on the line of the glyph count.
+                    let fonts = |ui: &mut Ui| {
+                        open_fonts =
+                            bars::action_button(ui, Icon::Fonts, Action::Fonts, false, true)
+                    };
+                    glyphs::show(
+                        ui,
+                        editor,
+                        &mut panels.glyph_sheet,
+                        &mut panels.glyph_tabs,
+                        fonts,
+                    );
                 },
             );
             ui.separator();
@@ -333,6 +270,7 @@ pub fn show(
     panels.big_text.set_place(right_column);
     panels.filters.set_place(right_column);
     if open_fonts {
+        editor.session.finish_glyph_stroke();
         panels.fonts.open(editor);
     }
     egui::CentralPanel::no_frame().show(ui, |ui| {
@@ -341,18 +279,16 @@ pub fn show(
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                let playing = panels.animation.playback.is_playing();
-                asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
                 crate::tool_options::show(ui, &mut editor.session, &mut panels.brush);
             });
         panels.surface.onion = (panels.animation.onion && !panels.animation.playback.is_playing())
             .then_some(panels.animation.onion_span);
-        canvas::show(
-            ui,
-            editor,
-            &mut panels.surface,
-            canvas_editable && !panels.animation.playback.is_playing(),
-        );
+        let editable = canvas_editable && !panels.animation.playback.is_playing();
+        if let Some((area, image)) = canvas::show(ui, editor, &mut panels.surface, editable) {
+            asked = asked.or(crate::selection_bar::show(
+                ui, editor, area, image, editable,
+            ));
+        }
     });
     // A double-click on a glyph of the window opens it in the glyph editor, on its tab.
     if panels.glyph_window.show(

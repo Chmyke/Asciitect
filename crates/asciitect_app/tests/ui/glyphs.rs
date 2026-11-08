@@ -21,7 +21,7 @@ fn sheet(count: u32, size: Vec2) -> Sheet {
         .with_max_steps(100)
         .build_ui_state(
             |ui, (editor, sheet, tabs): &mut (Editor, GlyphSheet, GlyphTabs)| {
-                glyphs::show(ui, editor, sheet, tabs);
+                glyphs::show(ui, editor, sheet, tabs, |_| {});
             },
             (editor, GlyphSheet::default(), GlyphTabs::default()),
         );

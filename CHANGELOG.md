@@ -1,9 +1,14 @@
 # Changelog
 
-## 0.1.15 · 2026-11-08
+## 0.1.16 · 2026-11-08
 
 - **New** · Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.
 - **New** · Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.
+
+## 0.1.15 · 2026-11-08
+
+- **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
+- **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
 
 ## 0.1.14 · 2026-11-08
 

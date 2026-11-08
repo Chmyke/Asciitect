@@ -29,7 +29,6 @@ pub enum ToolText {
     GestureStopTyping,
     GestureStopTypingHow,
     // The color column.
-    Colors,
     Glyph,
     WellGlyph,
     WellBackground,
@@ -39,10 +38,6 @@ pub enum ToolText {
     NoBackground,
     BrushGlyph,
     ResetColors,
-    ColorsReadout {
-        glyph: String,
-        background: Option<String>,
-    },
     HexField,
     AddColor,
     EditSwatch,
@@ -158,6 +153,8 @@ pub enum ToolText {
         others: Vec<String>,
     },
     RightBadgeLetter,
+    /// The accessible name of the bar that floats by the selection.
+    SelectionBar,
     // The panel of big letters and big pixels, variants of the Text button.
     BigTextField,
     BigTextHint,

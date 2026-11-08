@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.1.15",
+    "version": "0.1.16",
     "date": "2026-11-08",
     "items": [
       {
@@ -12,6 +12,22 @@
         "tag": "new",
         "en": "Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.",
         "fr": "Enregistrer ressemble enfin à une disquette plutôt qu'à un import, et la gomme comme le seau de peinture ont fait peau neuve, reconnaissables d'un coup d'œil."
+      }
+    ]
+  },
+  {
+    "version": "0.1.15",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.",
+        "fr": "Plus de place pour dessiner : la grille, le damier et le zoom passent en bas à droite comme dans les grands éditeurs d'images, et retourner, pivoter, Appliquer et Annuler flottent près de votre sélection, seulement quand il y en a une."
+      },
+      {
+        "tag": "new",
+        "en": "The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.",
+        "fr": "L'éditeur de glyphe se range à côté de son glyphe, et la planche des glyphes au-dessus gagne des rangées."
       }
     ]
   },
