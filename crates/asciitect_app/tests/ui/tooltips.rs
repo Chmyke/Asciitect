@@ -83,6 +83,11 @@ const NO_KEY: &[(&str, &str, &str)] = &[
     ),
     (
         "shortcuts",
+        "Mouse",
+        "a page of the window; no key of its own",
+    ),
+    (
+        "shortcuts",
         "Credits",
         "a page of the window; no key of its own",
     ),

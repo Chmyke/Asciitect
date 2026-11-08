@@ -570,10 +570,8 @@ fn the_help_tells_the_shift_and_alt_gestures_of_the_selection() {
         let mut window = window();
         window.state_mut().perform(Action::Help);
         window.run();
-        // The gestures are on the page behind the Credits button.
-        window
-            .get_by_role_and_label(Role::Button, "Credits")
-            .click();
+        // The gestures are on the page behind the Mouse button.
+        window.get_by_role_and_label(Role::Button, "Mouse").click();
         window.run();
         window.get_by_role_and_label(Role::Label, found);
         window.get_by_role_and_label(Role::Label, how);

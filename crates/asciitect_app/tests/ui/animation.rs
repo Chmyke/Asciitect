@@ -1081,8 +1081,8 @@ fn the_help_lists_the_timeline_gestures() {
     w.state_mut()
         .perform(asciitect_app::shortcuts::Action::Help);
     w.run();
-    // The gestures are on the page behind the Credits button.
-    w.get_by_role_and_label(Role::Button, "Credits").click();
+    // The gestures are on the page behind the Mouse button.
+    w.get_by_role_and_label(Role::Button, "Mouse").click();
     w.run();
     for (what, how) in asciitect_app::animation::GESTURES {
         let (what, how) = (what.to_string(), how.to_string());

@@ -44,6 +44,7 @@ const CAP_BORDER: f32 = 1.0;
 pub enum Request {
     Customize,
     Credits,
+    Mouse,
     Close,
 }
 
@@ -152,16 +153,50 @@ impl Row {
     }
 }
 
-/// How the keys of a series are written on its cap: "1…9", "Shift+1…9".
-fn collapsed(keys: Keyboard, members: &[Action]) -> Option<String> {
-    let first = keys.first_key(*members.first()?)?;
-    let last = keys.first_key(*members.last()?)?;
-    Some(match (first, last) {
-        (Binding::Digit { shift: a, .. }, Binding::Digit { digit, shift: b }) if a == b => {
-            format!("{}…{digit}", keys.describe(first))
+/// How the keys of a series of digits are written: one cap "1…9" or "Shift+1…9" while they are
+/// the digits in a row with the same Shift, else a cap for each key that stands alone and one
+/// "4…9" for each run of three or more, so that a rebound member shows its real key and the row
+/// stays short. An unbound member is a dash.
+fn digit_caps(keys: Keyboard, members: &[Action]) -> Vec<String> {
+    let mut caps = Vec::new();
+    let mut run: Vec<Binding> = Vec::new();
+    let flush = |run: &mut Vec<Binding>, caps: &mut Vec<String>| {
+        match (run.first().copied(), run.last().copied()) {
+            (Some(first), Some(Binding::Digit { digit: last, .. })) if run.len() >= 3 => {
+                caps.push(format!("{}…{last}", keys.describe(first)));
+            }
+            _ => caps.extend(run.iter().map(|binding| keys.describe(*binding))),
         }
-        _ => format!("{}…{}", keys.describe(first), keys.describe(last)),
-    })
+        run.clear();
+    };
+    for action in members {
+        match keys.first_key(*action) {
+            Some(binding @ Binding::Digit { digit, shift }) => {
+                let continues = matches!(
+                    run.last(),
+                    Some(Binding::Digit { digit: before, shift: same })
+                        if *same == shift && *before + 1 == digit
+                );
+                if !continues {
+                    flush(&mut run, &mut caps);
+                }
+                run.push(binding);
+            }
+            Some(binding) => {
+                flush(&mut run, &mut caps);
+                caps.push(cap_text(keys, binding));
+            }
+            None => {
+                flush(&mut run, &mut caps);
+                caps.push("-".to_owned());
+            }
+        }
+    }
+    flush(&mut run, &mut caps);
+    if caps.iter().all(|cap| cap == "-") {
+        caps.clear();
+    }
+    caps
 }
 
 /// The longest key the names of a column are lined up behind: Shift and a named key. A line with
@@ -209,10 +244,18 @@ fn short(action: Action) -> Option<ShortcutText> {
 /// The key caps of the actions of a series: the keys that share their modifiers say them once,
 /// "Ctrl+Shift+←/→".
 fn series_caps(keys: Keyboard, actions: &[Action]) -> Vec<String> {
+    if actions
+        .iter()
+        .all(|action| keys.first_key(*action).is_none())
+    {
+        return Vec::new();
+    }
     let caps: Vec<String> = actions
         .iter()
-        .filter_map(|action| keys.first_key(*action))
-        .map(|binding| cap_text(keys, binding))
+        .map(|action| {
+            keys.first_key(*action)
+                .map_or_else(|| "-".to_owned(), |binding| cap_text(keys, binding))
+        })
         .collect();
     let prefix_of = |cap: &str| {
         cap.rfind('+')
@@ -243,7 +286,7 @@ fn row_of(keys: Keyboard, actions: Vec<Action>, series: Option<Series>) -> Row {
             .collect()
     };
     let caps = match series {
-        Some(series) if series.collapses() => collapsed(keys, &actions).into_iter().collect(),
+        Some(series) if series.collapses() => digit_caps(keys, &actions),
         Some(_) => series_caps(keys, &actions),
         None => keys
             .keys(actions[0])
@@ -565,6 +608,17 @@ fn title(ui: &mut Ui, query: &mut String, fresh: &mut bool) -> Option<Request> {
         );
         if close.clicked() {
             request = Some(Request::Close);
+        }
+        // Lit when the search answers a gesture, which the Mouse page holds.
+        let mouse = ShortcutText::SheetMouse.show();
+        let tip = crate::shortcuts::tip(&mouse, &ShortcutText::SheetWhatMouse.show(), None);
+        let lit = crate::dialogs::gesture_matches(query);
+        if ui
+            .add(egui::Button::new(mouse.as_ref()).selected(lit))
+            .on_hover_text(tip)
+            .clicked()
+        {
+            request = Some(Request::Mouse);
         }
         let credits = DialogText::Credits.show();
         let tip = crate::shortcuts::tip(&credits, &ShortcutText::SheetWhatCredits.show(), None);

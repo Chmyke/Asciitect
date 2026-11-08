@@ -160,11 +160,11 @@ pub enum Dialog {
     },
     /// Every shortcut, and where the built-in font comes from. `query` is what the person
     /// searches for; `fresh` is true until the first frame gives the field the focus;
-    /// `credits` is the page behind the Credits button.
+    /// `page` is the one that shows.
     Help {
         query: String,
         fresh: bool,
-        credits: bool,
+        page: HelpPage,
     },
     /// The editor of the shortcuts: change, clear or reset the keys of every action.
     Shortcuts(ShortcutEditor),
@@ -230,7 +230,7 @@ impl Dialog {
         Self::Help {
             query: String::new(),
             fresh: true,
-            credits: false,
+            page: HelpPage::Sheet,
         }
     }
 
@@ -450,11 +450,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::ReplaceExisting { path, purpose } => {
                 confirm::replace_existing(ui, path, purpose)
             }
-            Dialog::Help {
-                query,
-                fresh,
-                credits,
-            } => help(ui, Keyboard::of(ctx), query, fresh, credits),
+            Dialog::Help { query, fresh, page } => help(ui, Keyboard::of(ctx), query, fresh, page),
             Dialog::Settings => settings(ui),
             Dialog::Shortcuts(editor) => editor.show(ui, Keyboard::of(ctx)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -920,35 +916,24 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
     answer
 }
 
-/// The shortcuts window: the sheet of every key, or, behind its Credits button, the credits,
-/// the version and the gestures of the mouse.
-fn help(
-    ui: &mut Ui,
-    keys: Keyboard,
-    query: &mut String,
-    fresh: &mut bool,
-    credits: &mut bool,
-) -> Option<Answer> {
-    if *credits {
-        return credits_page(ui, credits);
-    }
-    match crate::shortcut_sheet::show(ui, keys, query, fresh)? {
-        crate::shortcut_sheet::Request::Customize => Some(Answer::CustomizeShortcuts),
-        crate::shortcut_sheet::Request::Credits => {
-            *credits = true;
-            None
-        }
-        crate::shortcut_sheet::Request::Close => Some(Answer::Cancel),
-    }
+/// The page of the shortcuts window that shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HelpPage {
+    /// The sheet of every key.
+    Sheet,
+    /// The credits and the version.
+    Credits,
+    /// The gestures of the mouse, the layers and the timeline.
+    Mouse,
 }
 
-/// The credits and the version, with the gestures of the mouse and the timeline that the sheet
-/// has no room for.
-fn credits_page(ui: &mut Ui, credits: &mut bool) -> Option<Answer> {
-    // Its own width, wide enough for the longest credit: the window never changes it.
-    ui.set_width(HELP_WIDTH);
-    ui.heading(DialogText::Credits.show());
-    let mouse: Vec<(String, String)> = MOUSE_HELP
+/// Gestures as (what is done, how).
+pub type Gestures = Vec<(String, String)>;
+
+/// The gestures the sheet has no room for: (what is done, how), the mouse and the canvas first,
+/// then the timeline.
+pub fn gestures() -> (Gestures, Gestures) {
+    let mouse = MOUSE_HELP
         .iter()
         .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
         .chain(
@@ -962,25 +947,94 @@ fn credits_page(ui: &mut Ui, credits: &mut bool) -> Option<Answer> {
                 .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
         )
         .collect();
-    let timeline: Vec<(String, String)> = crate::animation::GESTURES
+    let timeline = crate::animation::GESTURES
         .iter()
         .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
         .collect();
+    (mouse, timeline)
+}
+
+/// Whether a gesture answers `query` (so that the Mouse button of the sheet says so).
+pub fn gesture_matches(query: &str) -> bool {
+    let (mouse, timeline) = gestures();
+    !query.is_empty()
+        && mouse
+            .iter()
+            .chain(&timeline)
+            .any(|(what, how)| shortcut_matches(query, what, how))
+}
+
+/// The shortcuts window: the sheet of every key, or one of the pages behind its buttons.
+fn help(
+    ui: &mut Ui,
+    keys: Keyboard,
+    query: &mut String,
+    fresh: &mut bool,
+    page: &mut HelpPage,
+) -> Option<Answer> {
+    match *page {
+        HelpPage::Credits => return credits_page(ui, page),
+        HelpPage::Mouse => return mouse_page(ui, query, page),
+        HelpPage::Sheet => {}
+    }
+    match crate::shortcut_sheet::show(ui, keys, query, fresh)? {
+        crate::shortcut_sheet::Request::Customize => Some(Answer::CustomizeShortcuts),
+        crate::shortcut_sheet::Request::Credits => {
+            *page = HelpPage::Credits;
+            None
+        }
+        crate::shortcut_sheet::Request::Mouse => {
+            *page = HelpPage::Mouse;
+            None
+        }
+        crate::shortcut_sheet::Request::Close => Some(Answer::Cancel),
+    }
+}
+
+/// The Back and Close buttons of a page.
+fn back_and_close(ui: &mut Ui, page: &mut HelpPage) -> Option<Answer> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        if ui.button(ShortcutText::SheetBack.show()).clicked() {
+            *page = HelpPage::Sheet;
+        }
+        if answer_button(
+            ui,
+            &Choice::Close.label(),
+            Choice::Close.what(),
+            Choice::Close.key(),
+            true,
+        ) {
+            answer = Some(Answer::Cancel);
+        }
+    });
+    answer
+}
+
+/// The gestures of the mouse and the timeline. What the search of the sheet does not answer is
+/// dim, as on the sheet.
+fn mouse_page(ui: &mut Ui, query: &str, page: &mut HelpPage) -> Option<Answer> {
+    ui.set_width(HELP_WIDTH);
+    ui.heading(ShortcutText::SheetMouse.show());
+    let (mouse, timeline) = gestures();
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .auto_shrink(false)
         .show(ui, |ui| {
-            for credit in font_credits() {
-                ui.label(credit);
-            }
-            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
-            ui.separator();
             // text-ok: the id of the grid
             egui::Grid::new("gestures").striped(true).show(ui, |ui| {
                 let rows = |ui: &mut Ui, rows: &[(String, String)]| {
                     for (name, how) in rows {
-                        ui.label(name);
-                        ui.weak(how);
+                        let lit = shortcut_matches(query, name, how);
+                        let fade = |color: egui::Color32| {
+                            if lit {
+                                color
+                            } else {
+                                color.gamma_multiply(0.35)
+                            }
+                        };
+                        ui.label(egui::RichText::new(name).color(fade(crate::theme::TEXT)));
+                        ui.label(egui::RichText::new(how).color(fade(crate::theme::DIM)));
                         ui.end_row();
                     }
                 };
@@ -994,6 +1048,24 @@ fn credits_page(ui: &mut Ui, credits: &mut bool) -> Option<Answer> {
             });
         });
     ui.separator();
+    back_and_close(ui, page)
+}
+
+/// The credits and the version.
+fn credits_page(ui: &mut Ui, page: &mut HelpPage) -> Option<Answer> {
+    // Its own width, wide enough for the longest credit: the window never changes it.
+    ui.set_width(HELP_WIDTH);
+    ui.heading(DialogText::Credits.show());
+    egui::ScrollArea::vertical()
+        .max_height(HELP_LIST_HEIGHT)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for credit in font_credits() {
+                ui.label(credit);
+            }
+            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
+        });
+    ui.separator();
     // Outside the list, so the version, which a bug report needs, never waits for a scroll.
     ui.weak(
         DialogText::AppVersion {
@@ -1001,22 +1073,7 @@ fn credits_page(ui: &mut Ui, credits: &mut bool) -> Option<Answer> {
         }
         .show(),
     );
-    let mut answer = None;
-    ui.horizontal(|ui| {
-        if ui.button(ShortcutText::SheetBack.show()).clicked() {
-            *credits = false;
-        }
-        if answer_button(
-            ui,
-            &Choice::Close.label(),
-            Choice::Close.what(),
-            Choice::Close.key(),
-            true,
-        ) {
-            answer = Some(Answer::Cancel);
-        }
-    });
-    answer
+    back_and_close(ui, page)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1159,7 +1216,7 @@ mod tests {
                 Dialog::Help {
                     query: String::new(),
                     fresh: false,
-                    credits: true,
+                    page: HelpPage::Credits,
                 },
             );
         let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
