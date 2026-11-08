@@ -151,6 +151,22 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    (lot 5), jamais d'un enregistrement à la main. À cadrer à part ; l'aide du logiciel y mène
    une fois la page en ligne, pas avant.
 
+13. À faire, 2026-11-08, décisions de Mickaël (questions à choix, sur planche) : **un jeu de
+   pinceau par bouton de souris**, comme Aseprite (deux couleurs, gauche et droite, X les
+   échange, réglage « Right-click » dans ses préférences). Chez nous un jeu complet : glyphe,
+   couleur du glyphe, fond, pour le clic gauche et pour le clic droit, en deux blocs côte à côte
+   avec ⇄ (X) qui échange les jeux ; jeu droit de départ : case vide, fond transparent.
+   a. **L'outil du clic droit (lot 7a) reste, mais vaut « même outil » par défaut** : le clic
+      droit dessine avec l'outil courant et le jeu droit ; un clic droit sur un bouton d'outil y
+      pose la pastille D (comme aujourd'hui), un second l'enlève et rend « même outil ». Un outil
+      choisi pour le clic droit peint avec le jeu droit. Écartés : retirer l'outil du clic droit,
+      garder la gomme par défaut.
+   b. **Clic droit sur la palette, la planche des glyphes ou à la pipette : remplit le jeu
+      droit** (dans le carré actif), au lieu de régler le fond comme aujourd'hui.
+   À cadrer à part (sort des préférences enregistrées en « gomme », format, tests). Toucher au
+   bloc du pinceau (`colors.rs`, `glyphs.rs`) seulement quand les changements en cours d'une
+   autre session y sont commités.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
