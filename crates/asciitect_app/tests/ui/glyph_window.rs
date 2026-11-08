@@ -208,7 +208,7 @@ fn escape_a_press_outside_and_the_close_button_each_close_the_window() {
     assert!(!is_open(&window), "Escape");
 
     open(&mut window);
-    let outside = window.get_by_label("Glyph editor").rect().center();
+    let outside = window.get_by_label_contains(" uses").rect().center();
     click_at(&mut window, outside);
     window.run();
     assert!(!is_open(&window), "a press outside");

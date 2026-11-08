@@ -1255,7 +1255,7 @@ fn the_popup_moves_nothing_when_a_reference_arrives() {
             Action::Export,
             Action::Undo,
             Action::Redo,
-            Action::ZoomFit,
+            Action::ZoomIn,
         ]
         .iter()
         .map(|action| {

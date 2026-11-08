@@ -176,11 +176,12 @@ fn pasting_with_the_pointer_in_the_margin_pastes_inside_the_image() {
         let doc = window.state().editor.session.doc();
         (doc.cols() as i32, doc.rows() as i32)
     };
-    // Above and left of the image, then below and right of it.
+    // Above and left of the image, then right of its last cell (the bar of the selection lies
+    // in the margin under the image).
     let corners = [
         (cell_rect(&window, 0, 0).min - vec2(20.0, 20.0), (0, 0)),
         (
-            cell_rect(&window, cols - 1, rows - 1).max + vec2(20.0, 20.0),
+            cell_rect(&window, cols - 1, rows - 1).right_center() + vec2(20.0, 0.0),
             (cols - 1, rows - 1),
         ),
     ];

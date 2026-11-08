@@ -216,7 +216,23 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    case aux flèches, Entrée appuie et relâche (Maj+Entrée : jeu droit), 1 à 9 et Maj+1 à 9 par
    position de touche, `<` `>`, F2 F3 F4 masques, `,` `.` images, Maj+Espace lecture, N, Maj+N,
    Maj+O, A, `#` grille, Ctrl+Maj+Z, Ctrl+, réglages, `?` raccourcis, lettre d'outil répétée =
-   variante suivante. À cadrer puis livrer avec l'éditeur et la fenêtre.
+   variante suivante. **Schéma validé et lot cadré le 2026-11-08** : un seul lot (A2, contre ma
+   reco de trois morceaux) ; spec `docs/superpowers/specs/2026-11-08-tout-au-clavier-design.md`
+   (relue par un constructeur ; grille passée de `#` à Ctrl+G, choix listés en section 12), en
+   attente de sa validation avant le plan.
+
+16. Fait le 2026-11-08 (version 0.1.15, branche `gagner-place`), décisions de Mickaël (planches,
+   A1 partout) pour **gagner de la place** : plus de bande au-dessus du dessin. Grille, damier
+   et zoom en icônes à droite de la barre d'état (comme Photoshop et Aseprite) ; pivoter,
+   retourner, Appliquer et Annuler dans une barre qui flotte près de la sélection, seulement
+   quand il y en a une (`selection_bar.rs` : sous le dessin, sinon au-dessus, sinon au bord du
+   canevas opposé à la sélection ; aucun geste du canevas ne commence sous elle). Bouton « Fit to
+   window » retiré (touche F gardée). Doublons retirés : taille en barre d'état, nom du document
+   (il est dans le titre), titre « Colors », phrase de couleur ; « Fonts… » sur la ligne du compte
+   des glyphes ; éditeur de glyphe sans titre, glyphe à gauche et boutons à sa droite. Reste
+   proposé, non fait : la ligne d'onglets (part avec le chantier 12b), les catégories de glyphes
+   sur une ligne (il faudrait une liste qui s'ouvre, donc la règle des menus), la durée affichée
+   trois fois dans la timeline (à voir avec le chantier 12).
 
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à

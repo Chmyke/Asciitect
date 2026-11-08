@@ -34,9 +34,13 @@ const POINTED: [Role; 8] = [
 /// Where every widget of the window sits, with a name to tell which one moved: its role,
 /// then its label or value, `""` when it has neither.
 fn places(window: &Window) -> BTreeMap<NodeId, (String, Rect)> {
+    // The bar by the selection follows the selection, as it is meant to: it lies over the
+    // canvas and moves nothing else.
+    let bar = window.state().editor.selection_bar;
     window
         .query_all(By::new())
         .filter(|node| node.accesskit_node().bounding_box().is_some())
+        .filter(|node| !bar.is_some_and(|bar| bar.expand(1.0).contains_rect(node.rect())))
         .map(|node| {
             let ak = node.accesskit_node();
             let name = ak.label().or_else(|| ak.value()).unwrap_or_default();
@@ -1589,16 +1593,15 @@ fn a_bigger_canvas_moves_nothing_in_the_status_bar() {
             .unwrap();
         window.run();
     });
-    window.get_by_label("1024 × 1024 cells");
+    assert_eq!(window.state().editor.session.doc().cols(), 1024);
     assert_still(&found);
 }
 
 #[test]
-fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
+fn the_coordinates_start_at_the_left_of_their_place() {
     let mut window = window();
     // A place is as wide as the widest text it can hold, which fills it: a text that starts where
     // that one starts is at the left of its place, whatever its length.
-    let count = text_of(&window, "16 × 8 cells").left();
     let mut cells = Vec::new();
     for (x, y) in [(5, 5), (12, 5)] {
         let at = cell_center(&window, x, y);
@@ -1606,35 +1609,29 @@ fn the_cell_count_and_the_coordinates_start_at_the_left_of_their_places() {
         cells.push(text_of(&window, &format!("{x}, {y}")).left());
     }
     assert!(cells.iter().all(|left| *left == cells[0]), "{cells:?}");
-    window
-        .state_mut()
-        .editor
-        .resize(1024, 1024, Anchor::CENTER)
-        .unwrap();
-    window.run();
-    assert_eq!(text_of(&window, "1024 × 1024 cells").left(), count);
 }
 
-/// How many vertical lines the last frame drew level with the text of `label`, to its right: the
-/// separators of its bar.
-fn separators_after(window: &Window, label: &str) -> usize {
-    let row = text_of(window, label);
+/// How many vertical lines the last frame drew between the messages of the status bar: left of
+/// its view group, level with it.
+fn message_separators(window: &Window) -> usize {
+    let view = window.get_by_label("Grid").rect();
     vertical_lines(window)
         .into_iter()
-        .filter(|&(x, top, bottom)| x > row.right() && row.y_range().contains((top + bottom) / 2.0))
+        .filter(|&(x, top, bottom)| {
+            x < view.left() - 4.0 && view.y_range().contains((top + bottom) / 2.0)
+        })
         .count()
 }
 
 #[test]
-fn the_separator_before_the_coordinates_shows_only_with_them() {
+fn the_coordinates_come_first_with_no_separator() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    assert_eq!(message_separators(&window), 0);
     let at = cell_center(&window, 5, 5);
     send(&mut window, [Event::PointerMoved(at)]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 1);
-    send(&mut window, [Event::PointerGone]);
-    assert_eq!(separators_after(&window, "16 × 8 cells"), 0);
+    window.get_by_label("5, 5");
+    assert_eq!(message_separators(&window), 0);
 }
 
 /// The cell under the pointer is shown while both its numbers fit the place the status bar keeps
@@ -1658,7 +1655,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         .get_by_label(&BarText::WritesGlyphOnly.to_string())
         .rect();
     // The reminder has a separator of its own.
-    let alone = separators_after(&window, "16 × 8 cells");
+    let alone = message_separators(&window);
     let center = window.get_by_label("Canvas").rect().center();
 
     send(
@@ -1678,11 +1675,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_none(),
         "no coordinates"
     );
-    assert_eq!(
-        separators_after(&window, "16 × 8 cells"),
-        alone,
-        "no cell to show"
-    );
+    assert_eq!(message_separators(&window), alone, "no cell to show");
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1698,7 +1691,7 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
         window.query_by_label(&format!("{x}, {y}")).is_some(),
         "coordinates"
     );
-    assert_eq!(separators_after(&window, "16 × 8 cells"), alone + 1);
+    assert_eq!(message_separators(&window), alone);
     assert_eq!(
         window
             .get_by_label(&BarText::WritesGlyphOnly.to_string())
@@ -1712,10 +1705,10 @@ fn a_pointer_far_in_the_margin_shows_no_coordinates_and_moves_nothing() {
 fn a_clean_paste_adds_no_separator_to_the_status_bar() {
     let mut window = window();
     send(&mut window, [Event::PointerGone]);
-    let before = separators_after(&window, "16 × 8 cells");
+    let before = message_separators(&window);
     send(&mut window, [Event::Paste("/".to_owned())]);
     assert!(window.state().editor.session.has_floating_selection());
-    assert_eq!(separators_after(&window, "16 × 8 cells"), before);
+    assert_eq!(message_separators(&window), before);
 }
 
 /// Two quick clicks on the swatch called `label`.

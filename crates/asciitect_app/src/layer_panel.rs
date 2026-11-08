@@ -80,9 +80,9 @@ impl LayerPanel {
     }
 
     /// The section, at the foot of the column: the open tab first, then the header that holds
-    /// the tabs. The header is last, so that it keeps its place and the tabs open upward; both
+    /// the tabs, the name of the layer and `trailing` at its end. The header is last, so that it keeps its place and the tabs open upward; both
     /// tabs are as tall as the five rows of Layer, so switching moves nothing.
-    pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
+    pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor, trailing: impl FnOnce(&mut Ui)) {
         // WHY: compact rows, so that the five of them and the header fit in the column of the
         // smallest window, under the preview.
         ui.spacing_mut().interact_size.y = DIAMOND + 1.0;
@@ -142,14 +142,25 @@ impl LayerPanel {
                 // The rows come or go with the next frame.
                 ui.ctx().request_repaint();
             }
-            if let Some(layer) = session.doc().layers().get(session.layer()) {
-                let name = layer.name.clone();
-                let spoken = LayerText::CurrentNamed { name: name.clone() }.show();
-                ui.add(
-                    Label::new(RichText::new(LayerText::Current { name }.show()).weak()).truncate(),
-                )
-                .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &spoken));
-            }
+            // `trailing` at the end of the header, the name of the layer in what is left.
+            let name = session
+                .doc()
+                .layers()
+                .get(session.layer())
+                .map(|layer| layer.name.clone());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                trailing(ui);
+                if let Some(name) = name {
+                    let spoken = LayerText::CurrentNamed { name: name.clone() }.show();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(LayerText::Current { name }.show()).weak())
+                                .truncate(),
+                        )
+                        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &spoken));
+                    });
+                }
+            });
         });
     }
 }

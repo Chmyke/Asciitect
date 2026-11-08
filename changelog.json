@@ -1,6 +1,6 @@
 [
   {
-    "version": "0.1.14",
+    "version": "0.1.16",
     "date": "2026-11-08",
     "items": [
       {
@@ -10,8 +10,35 @@
       },
       {
         "tag": "new",
-        "en": "The Typographer stays put on the right, animating or not, with the layer settings and effects tucked in a section at its foot.",
-        "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages et effets du calque rangés dans une section à son pied."
+        "en": "The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.",
+        "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages du calque, les effets et les filtres rangés dans une section à son pied."
+      }
+    ]
+  },
+  {
+    "version": "0.1.15",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.",
+        "fr": "Plus de place pour dessiner : la grille, le damier et le zoom passent en bas à droite comme dans les grands éditeurs d'images, et retourner, pivoter, Appliquer et Annuler flottent près de votre sélection, seulement quand il y en a une."
+      },
+      {
+        "tag": "new",
+        "en": "The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.",
+        "fr": "L'éditeur de glyphe se range à côté de son glyphe, et la planche des glyphes au-dessus gagne des rangées."
+      }
+    ]
+  },
+  {
+    "version": "0.1.14",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.",
+        "fr": "La planche des glyphes s'ouvre dézoomée autant que votre police reste lisible, donc bien plus de glyphes d'un coup ; les nouveaux boutons de zoom gardent votre choix jusqu'au prochain changement de police."
       }
     ]
   },
