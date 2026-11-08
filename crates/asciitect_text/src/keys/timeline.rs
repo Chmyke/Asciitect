@@ -65,6 +65,10 @@ pub enum TimelineText {
     DeletePickedFramesTip,
     DeleteFrameTip,
     MoveFrameLeft,
+    // The label that follows the pointer while frames are dragged by their numbers.
+    MovingFrames {
+        count: usize,
+    },
     MoveLeft,
     MoveFrameRight,
     MoveRight,

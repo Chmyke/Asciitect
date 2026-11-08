@@ -966,6 +966,21 @@ fn hold_and_move(w: &mut Window, pressed: PointerButton, from: Pos2, to: Pos2) {
 }
 
 #[test]
+fn a_drag_of_frames_says_how_many_move_until_released() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    pick(&mut w, 2, 3);
+    let from = w.get_by_label("Frame 2").rect().center();
+    let to = right_half(&w, "Frame 5");
+    hold_and_move(&mut w, PointerButton::Primary, from, to);
+    w.run();
+    assert!(w.query_by_label("Moving 2 frames").is_some());
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    w.run();
+    assert!(w.query_by_label("Moving 2 frames").is_none());
+    assert_eq!(durations(&w), [100, 400, 500, 200, 300, 600]);
+}
+
+#[test]
 fn only_the_left_button_drags_a_frame_or_a_layer() {
     for (from, to) in [("Frame 1", "Frame 3"), ("Layer 2", "Layer 1")] {
         for pressed in [PointerButton::Secondary, PointerButton::Middle] {
