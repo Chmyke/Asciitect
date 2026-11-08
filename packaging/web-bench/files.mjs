@@ -176,34 +176,34 @@ const CLICKS = {
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 889, y: 89 },
-  [SLASH_GLYPH]: { x: 1216, y: 220 },
+  [SLASH_GLYPH]: { x: 1209, y: 168 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 326, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
   [CONTRAST]: { x: 360, y: 505 },
   [APPLY]: { x: 919, y: 774 },
-  [FILTERS_BUTTON]: { x: 1255, y: 85 },
-  [REPLACE_GLYPH]: { x: 1205, y: 254 },
+  [FILTERS_BUTTON]: { x: 1254, y: 649 },
+  [REPLACE_GLYPH]: { x: 1188, y: 615 },
   [FILTER_FROM]: { x: 1030, y: 149 },
   [FROM_HASH]: { x: 1105, y: 181 },
   [FILTER_TO]: { x: 1030, y: 216 },
   [TO_AT]: { x: 1027, y: 351 },
   [FILTER_APPLY]: { x: 1162, y: 741 },
   [COLOR_12]: { x: 145, y: 118 },
-  [ANIMATE_BUTTON]: { x: 282, y: 688 },
-  [DUPLICATE_FRAME]: { x: 643, y: 585 },
-  [FIRST_FRAME]: { x: 70, y: 585 },
-  [LAST_FRAME]: { x: 225, y: 585 },
-  [EFFECTS_TAB]: { x: 1124, y: 553 },
-  [ADD_EFFECT]: { x: 1050, y: 453 },
-  [HUE_ENTRY]: { x: 1084, y: 486 },
-  [HUE_SETTINGS]: { x: 1052, y: 473 },
-  [HUE_MENU]: { x: 1253, y: 473 },
-  [HUE_MENU_APPLY]: { x: 1220, y: 583 },
-  [HUE_DIAMOND]: { x: 1104, y: 493 },
+  [ANIMATE_BUTTON]: { x: 282, y: 686 },
+  [DUPLICATE_FRAME]: { x: 643, y: 584 },
+  [FIRST_FRAME]: { x: 70, y: 584 },
+  [LAST_FRAME]: { x: 225, y: 584 },
+  [EFFECTS_TAB]: { x: 1124, y: 551 },
+  [ADD_EFFECT]: { x: 1050, y: 451 },
+  [HUE_ENTRY]: { x: 1084, y: 484 },
+  [HUE_SETTINGS]: { x: 1052, y: 471 },
+  [HUE_MENU]: { x: 1246, y: 471 },
+  [HUE_MENU_APPLY]: { x: 1213, y: 581 },
+  [HUE_DIAMOND]: { x: 1104, y: 491 },
   // The slider ran from 1125 to 1176 when measured: its middle stays inside it through a change of
   // some twenty points of its width.
-  [HUE_SLIDER]: { x: 1150, y: 493 },
+  [HUE_SLIDER]: { x: 1150, y: 491 },
 };
 
 /**
@@ -1090,20 +1090,20 @@ export async function fileScenarios(kit) {
     const mouse = (type, x, y, buttons) => b.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
     // A rectangle on cells nothing was drawn on, then a press inside it that moves: the selection is
     // lifted and floats above the drawing for as long as the button is down.
-    await mouse('mouseMoved', 600, 358, 0);
-    await mouse('mousePressed', 600, 358, 1);
-    for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 358 + i * 12, 1);
-    await mouse('mouseReleased', 680, 438, 0);
+    await mouse('mouseMoved', 600, 336, 0);
+    await mouse('mousePressed', 600, 336, 1);
+    for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 336 + i * 12, 1);
+    await mouse('mouseReleased', 680, 416, 0);
     await sleep(400);
     check('selecting changed nothing in the drawing (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
-    await mouse('mousePressed', 640, 398, 1);
-    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 398 - i * 6, 1);
+    await mouse('mousePressed', 640, 376, 1);
+    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 376 - i * 6, 1);
     await sleep(500);
     check('lifting the selection changed nothing in the drawing yet (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const lifted = await page.leave(false);
     check('with the selection floating, leaving shows the confirmation of the browser', lifted.asked[0] === 'beforeunload' && !lifted.left, JSON.stringify(lifted));
     check('answering "stay" keeps the page', (await b.eval('location.href')).startsWith(main.url), await b.eval('location.href'));
-    await mouse('mouseReleased', 672, 374, 0);
+    await mouse('mouseReleased', 672, 352, 0);
     await sleep(500);
     check('putting the selection down on empty cells left the drawing as saved (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const down = await page.leave();
@@ -1295,7 +1295,7 @@ export async function fileScenarios(kit) {
     const off = toggle((await still(b))[0]);
     await at(CLICKS[MIRROR_TOGGLE].x, CLICKS[MIRROR_TOGGLE].y);
     await at(CLICKS[SLASH_GLYPH].x, CLICKS[SLASH_GLYPH].y);
-    await at(373, 287); // column 10, row 5 of the canvas (its top-left corner is at 289, 244)
+    await at(373, 336); // column 10, row 5 of the canvas (its top-left corner is at 289, 293)
     await park(b);
     const lit = toggle((await still(b))[0]);
     check('the Mirror left-right toggle lights up (its picture changes)', !off.equals(lit));
@@ -1359,15 +1359,15 @@ export async function fileScenarios(kit) {
       await park(b);
     };
     await park(b);
-    const blank1 = await strip(328), blank3 = await strip(418);
-    await line(358);
-    const rows1 = band(blank1, await strip(328));
+    const blank1 = await strip(306), blank3 = await strip(396);
+    await line(336);
+    const rows1 = band(blank1, await strip(306));
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
-    await line(458);
-    const rows3 = band(blank3, await strip(418));
+    await line(436);
+    const rows3 = band(blank3, await strip(396));
     // The default font is 8 x 8 and the canvas is shown at 1x, so a cell is 8 pixel rows and the glyph of
     // the pencil inks 7 of them: a band of n cell rows is 8 * (n - 1) + 7 pixel rows high.
     const cellRows = (rows) => (rows + 1) / 8;
@@ -1396,8 +1396,8 @@ export async function fileScenarios(kit) {
     // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: these boxes are a few cells apart
     // everywhere. The right edge of the first crosses the top of the second, and the left edge of the
     // second crosses the bottom of the first: two crosses, and each box keeps its four corners.
-    await drag(340, 261, 440, 341);
-    await drag(390, 296, 490, 376);
+    await drag(340, 312, 440, 392);
+    await drag(390, 347, 490, 427);
     check('the two boxes put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     await ctrl(b, 's');
     await typeText(b, 'boxes');

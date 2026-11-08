@@ -265,8 +265,8 @@ fn the_measure_sees_the_texts_of_the_start_screen() {
         painted_texts(&clipped.shape, clipped.clip_rect, &mut painted);
     }
     assert!(
-        painted.iter().any(|p| p.text == "Typographer"),
-        "the tab Typographer is painted"
+        painted.iter().any(|p| p.text == "Fonts…"),
+        "the Fonts button is painted"
     );
     let cut = cut_texts(&window);
     assert!(cut.is_empty(), "{cut:#?}");

@@ -691,12 +691,12 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
     await sleep(300);
   };
   // The box that holds the right part of the first loop, which the second loop will bite into.
-  const bite = { x: 450, y: 299, width: 90, height: 100 };
+  const bite = { x: 450, y: 278, width: 90, height: 100 };
   await letter(b, 'q');
   await sleep(300);
   await settled(b);
   const none = await bluePixels(b, bite);
-  await loop(420, 349, 80, 0);
+  await loop(420, 328, 80, 0);
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
   const first = await settled(b);
   const outlined = await bluePixels(b, bite);
@@ -705,14 +705,14 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
   // 350 there) keeps its blue unless the second loop replaces the selection. The part of the second
   // loop outside the first (its right edge is near x 537 to 545 there) gets an outline if the loop
   // adds or replaces, none if it takes a part off.
-  const leftArc = { x: 325, y: 309, width: 55, height: 80 };
-  const outside = { x: 505, y: 324, width: 50, height: 50 };
+  const leftArc = { x: 325, y: 288, width: 55, height: 80 };
+  const outside = { x: 505, y: 303, width: 50, height: 50 };
   const arcBefore = await bluePixels(b, leftArc);
   const outsideBefore = await bluePixels(b, outside);
   // Alt goes down as a real key, then the mouse carries it, then it goes up.
   const alt = { key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, nativeVirtualKeyCode: 18 };
   await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...alt, modifiers: ALT });
-  await loop(500, 349, 45, ALT);
+  await loop(500, 328, 45, ALT);
   await b.send('Input.dispatchKeyEvent', { type: 'keyUp', ...alt, modifiers: 0 });
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
   const second = await settled(b);
