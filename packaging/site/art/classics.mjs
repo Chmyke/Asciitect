@@ -5,26 +5,29 @@
 // Minecraft by Kristoffer Zetterstrand, redrawn here as a tribute: its shapes are read pixel by
 // pixel from a copy of the painting, its glyphs are drawn the same way as the others.
 import {
-  TAU, bounds, fbm, fract, glyphs, inside, lines, memo, mix, nearest, noise, paint, ramp, rgb, rng, smooth, spline,
+  TAU, bounds, fbm, fract, glyphs, inside, lines, looped, memo, mix, nearest, noise, paint, ramp, rgb, rng, smooth, spline,
 } from './glyph-paint.mjs';
+import { loop } from './glyph-kit.mjs';
 
 const W = 512;
 const H = 288;
 const COLS = 64;
 const ROWS = 36;
 
-/** Turns a piece into a project: one layer, one cel per frame. */
-export function build(piece, font) {
+/** Frame `f` of a piece: its one cel, painted at t = f / frames (t = 1 is the loop come round). */
+export function frameOf(piece, font, f) {
   const sets = Object.fromEntries(Object.entries(piece.sets).map(([k, chars]) => [k, glyphs(font, chars)]));
-  const frames = [];
-  for (let f = 0; f < piece.frames; f++) {
-    const t = f / piece.frames;
-    const cel = paint({
-      cols: COLS, rows: ROWS, font, picture: piece.picture(t), ground: piece.ground(t), palette: piece.palette, sets, set: piece.set, cover: piece.cover,
-    });
-    if (piece.after) piece.after(cel, t);
-    frames.push({ ms: typeof piece.ms === 'function' ? piece.ms(f) : piece.ms, cels: [cel] });
-  }
+  const t = f / piece.frames;
+  const cel = paint({
+    cols: COLS, rows: ROWS, font, picture: piece.picture(t), ground: piece.ground(t), palette: piece.palette, sets, set: piece.set, cover: piece.cover,
+  });
+  if (piece.after) piece.after(cel, t);
+  return { ms: typeof piece.ms === 'function' ? piece.ms(f % piece.frames) : piece.ms, cels: [cel] };
+}
+
+/** Turns a piece into a project: one layer, one cel per frame, a loop without a seam. */
+export function build(piece, font) {
+  const frames = loop(piece.frames, (f) => frameOf(piece, font, f));
   return { cols: COLS, rows: ROWS, font, palette: piece.palette, layers: [{ name: piece.layer }], frames };
 }
 
@@ -65,8 +68,10 @@ function greatWave() {
     return { s: r(), off: 4 + r() * 30, speed: 0.5 + r() * 0.8, phase: r() };
   });
 
+  // Everything that drifts with time does it through `looped` or a whole turn of a sine, so that
+  // the last frame leads into the first.
   /** Foam: speckles in the water, drifting with the wave. */
-  const foam = (x, y, t) => noise(x / 5 + t * 2, y / 4, 20) * smooth(0.3, 0.7, noise(x / 30, y / 30, 19));
+  const foam = (x, y, t) => looped(t, (u) => noise(x / 5 + u * 2, y / 4, 20)) * smooth(0.3, 0.7, noise(x / 30, y / 30, 19));
   const fujiTop = (x) => 172 + Math.abs(x - 346) * 0.82 - (x - 346) ** 2 * 0.0006;
   const seaTop = (x, t) => 238 + 4 * Math.sin(x / 13 + t * TAU) + 2 * Math.sin(x / 5.3);
   const frontTop = (x, t) => 206 + ((x - 205) / 52) ** 2 * 46 + 2 * Math.sin(t * TAU);
@@ -83,9 +88,10 @@ function greatWave() {
 
   const picture = (t) => {
     const drops = spray.map((d) => {
-      const s = fract(d.s + t * d.speed * 0.25);
-      const at = lip[Math.min(lip.length - 1, Math.floor(s * lip.length))];
+      // A drop slides along the lip as it falls, and starts again from its place when it lands.
       const fall = fract(d.phase + t);
+      const s = fract(d.s + fall * d.speed * 0.25);
+      const at = lip[Math.min(lip.length - 1, Math.floor(s * lip.length))];
       return [at[0] + 6 + d.off * 0.9 + fall * 20, at[1] - d.off * 0.6 + fall * fall * 34];
     });
     return (x, y) => {
@@ -102,11 +108,11 @@ function greatWave() {
       const sea = seaTop(x, t);
       if (y > sea) c = over(C.blue, C.light, lines(y - sea + 3 * Math.sin(x / 6 + t * TAU), 8, 1.5));
       // Flecks of foam riding the little crests.
-      if (y > sea && noise(x / 9 - t * 3, (y - sea) / 8, 21) > 0.68 && lines(y - sea + 3 * Math.sin(x / 6 + t * TAU), 8, 1.5) > 0.5) c = C.white;
+      if (y > sea && looped(t, (u) => noise(x / 9 - u * 3, (y - sea) / 8, 21)) > 0.68 && lines(y - sea + 3 * Math.sin(x / 6 + t * TAU), 8, 1.5) > 0.5) c = C.white;
       // The wave on the right: lines along its back, foam at the crest.
       if (inRight(x, y)) {
         const d = dRight(x, y);
-        c = d < 6 + 4 * noise(x / 7 - t * 2, 0, 22) ? C.white : over(C.deep, d < 16 ? C.pale : C.mid, lines(d, 8, 1.8));
+        c = d < 6 + 4 * looped(t, (u) => noise(x / 7 - u * 2, 0, 22)) ? C.white : over(C.deep, d < 16 ? C.pale : C.mid, lines(d, 8, 1.8));
         if (d < 12 && d > 4 && foam(x, y, t) > 0.6) c = C.white;
       }
       // The big wave: streaks running along its back, a white net at the crest, a pale inner face.
@@ -117,7 +123,7 @@ function greatWave() {
         c = over(C.deep, ramp([C.white, C.pale, C.light, C.mid, C.blue], d / 80), lines(d + wobble, 8, 1.8));
         if (h < 14) c = over(c, C.pale, lines(h, 7, 1.5));
         // White caps breaking along the back, flecks scattered in the water.
-        if (d < 9 && y < 220 && noise(d / 4 + t * 2, (x + y) / 14, 23) > 0.45) c = C.white;
+        if (d < 9 && y < 220 && looped(t, (u) => noise(d / 4 + u * 2, (x + y) / 14, 23)) > 0.45) c = C.white;
         if (d > 9 && foam(x, y, t) > 0.72) c = C.pale;
         if (d < 1.6) c = C.ink;
         // The crest: white foam full of bubbles of every size.
@@ -127,13 +133,13 @@ function greatWave() {
           const r0 = 1.2 + 2.2 * noise(kx * 1.7, ky * 1.3, 24);
           const ox = 2 * (noise(kx, ky, 25) - 0.5);
           const ring = Math.abs(Math.hypot(fract(x / 8) * 8 - 4 - ox, fract(y / 8) * 8 - 4) - r0);
-          c = ring < 0.8 && noise(kx * 0.9, ky * 1.1 + t * 2, 26) > 0.25 ? C.mid : C.white;
+          c = ring < 0.8 && looped(t, (u) => noise(kx * 0.9, ky * 1.1 + u * 2, 26)) > 0.25 ? C.mid : C.white;
         }
       }
       // The small wave in front, shaped like the mountain, foam on its peak.
       const ft = frontTop(x, t);
       if (y > ft) {
-        const cap = 5 + 5 * noise(x / 6, t * 3, 27);
+        const cap = 5 + 5 * looped(t, (u) => noise(x / 6, u * 3, 27));
         c = y - ft < cap ? C.white : over(C.blue, C.pale, lines(y - ft + 2, 8));
         if (y - ft > cap && y - ft < cap + 8 && foam(x, y, t) > 0.55) c = C.white;
       }
@@ -249,7 +255,7 @@ function starryNight() {
     // The cypress in front: a dark flame climbing out of the frame.
     const u = cypress(x, y);
     if (Math.abs(u) < 1) {
-      const lick = lines(u * 16 + y / 12 - t * 4, 8, 1.8);
+      const lick = lines(u * 16 + y / 12 - t * 8, 8, 1.8);
       c = over(C.cypress, noise(u * 3, y / 30, 9) > 0.5 ? C.cypress3 : C.cypress2, lick);
     }
     return c;
@@ -265,7 +271,7 @@ function starryNight() {
     cover: 0.5,
     sets: { main: " .,:;'`~-_|/\\()<>^°·╱╲─│╭╮╯╰" },
     after: (cel, t) => {
-      for (const [i, [sx, sy]] of stars.entries()) cel.set(Math.floor(sx / 8), Math.floor(sy / 8), (i + Math.floor(t * 8)) % 3 ? '*' : '+', P.white, P.gold);
+      for (const [i, [sx, sy]] of stars.entries()) cel.set(Math.floor(sx / 8), Math.floor(sy / 8), (i + Math.round(t * 8)) % 4 ? '*' : '+', P.white, P.gold);
     },
   };
 }
@@ -279,6 +285,9 @@ function wanderer() {
     coat: '#1b261f', coat2: '#4a5d50', hair: '#8e5f3c', hair2: '#c99258', cane: '#2b1f15',
   };
   const C = colors(P);
+  // The fog drifts one cell (8 px) per frame and comes back to its start after FOG px: as wide
+  // as the picture, so that no bank is seen twice at once.
+  const FOG = W;
   const horizon = (x) => 122 + 6 * Math.sin(x / 50);
   const ridge = (x) => (x < 230 ? 108 + 12 * noise(x / 22, 0, 2) + (230 - x) * 0.04 : x > 410 && x < 452 ? 96 + Math.abs(x - 431) * 0.1 : 116 + 8 * noise(x / 18, 1, 2));
   // Crags breaking through the fog, jagged, with firs on their crests.
@@ -289,12 +298,20 @@ function wanderer() {
     return y0 + 40 * u * u + 16 * teeth + 6 * noise(x / 5, x0, 4);
   };
   const crag = (x) => Math.min(peak(x, 84, 84, 150), peak(x, 150, 40, 176), peak(x, 424, 66, 168), peak(x, 488, 40, 186));
-  const rockTop = (x) => 226 + 14 * noise(x / 12, 4, 3) + ((x - 256) / 130) ** 2 * 50;
+  // The raised foot stands on a ledge of the rock: flat at its sole (on a cell edge, so that no
+  // row of fog slips between them), blending into the rough rock on either side.
+  const SOLE = 224;
+  const ledge = (x) => smooth(254, 262, x) * smooth(294, 286, x);
+  const rockTop = (x) => {
+    const rough = 226 + 14 * noise(x / 12, 4, 3) + ((x - 256) / 130) ** 2 * 50;
+    return rough + (SOLE - rough) * ledge(x);
+  };
   const isHair = (x, y) => ((x - 256) / 11) ** 2 + ((y - 70) / 12) ** 2 < 1 + 0.35 * noise(x / 3, y / 3, 6);
   const isCoat = (x, y) => (y > 84 && y < 180 && Math.abs(x - 256) < Math.min(9 + (y - 82) * 1.2, 21 + (y - 90) * 0.06)) || (y > 96 && y < 150 && Math.abs(x - 279 - (y - 96) * 0.1) < 4);
-  const isLeg = (x, y) => (y >= 178 && y < 232 && Math.abs(x - 247 + (y - 178) * 0.05) < 5) || (y >= 178 && y < 206 && Math.abs(x - 264 - (y - 178) * 0.42) < 5) || (y >= 204 && y < 224 && Math.abs(x - 276 + (y - 204) * 0.2) < 5)
-    || ((x - 241) / 7) ** 2 + ((y - 231) / 3.5) ** 2 < 1 || ((x - 270) / 7) ** 2 + ((y - 223) / 3.5) ** 2 < 1;
-  const isCane = (x, y) => y > 146 && y < 232 && Math.abs(x - (284 + (y - 146) * 0.24)) < 1.1;
+  const isLeg = (x, y) => (y >= 178 && y < 232 && Math.abs(x - 247 + (y - 178) * 0.05) < 5) || (y >= 178 && y < 206 && Math.abs(x - 264 - (y - 178) * 0.42) < 5) || (y >= 204 && y < SOLE && Math.abs(x - 276 + (y - 204) * 0.2) < 5)
+    || ((x - 241) / 7) ** 2 + ((y - 231) / 3.5) ** 2 < 1 || ((x - 271) / 8) ** 2 + ((y - SOLE + 3) / 3.5) ** 2 < 1;
+  // The cane goes down to the rock.
+  const isCane = (x, y) => y > 146 && y < rockTop(x) + 2 && Math.abs(x - (284 + (y - 146) * 0.24)) < 1.1;
   const isFigure = (x, y) => isHair(x, y) || isCoat(x, y) || isLeg(x, y);
 
   const ground = () => (x, y) => {
@@ -309,11 +326,13 @@ function wanderer() {
     // Sky: soft streaks of cloud.
     let c = over(C.sky, C.sky2, lines(y + 3 * Math.sin(x / 50), 8, 1.4) * smooth(0.5, 0.62, noise(x / 40, y / 8, 1)));
     if (y > ridge(x)) c = over(C.mount, C.mount2, lines(x * 0.5 + y, 8, 1.4));
-    // The sea of fog: rolling lines drifting across, darker in the hollows between banks.
+    // The sea of fog: rolling lines drifting across, darker in the hollows between banks. Over
+    // the loop the fog travels one full period (FOG px, a whole number of cells per frame) and
+    // every term of it repeats over that period, so the last frame leads into the first.
     if (y > horizon(x)) {
-      const drift = x - t * 64;
-      const bank = fbm(drift / 64, y / 20, 5, 3, 8);
-      const wave = y + 4 * Math.sin(drift / 24) + 3 * Math.sin(drift / 9 + y / 7);
+      const drift = x - t * FOG;
+      const bank = fbm(drift / 64, y / 20, 5, 3, FOG / 64);
+      const wave = y + 4 * Math.sin((TAU * 3 * drift) / FOG) + 3 * Math.sin((TAU * 9 * drift) / FOG + y / 7);
       c = over(C.fog, bank > 0.5 ? C.fog2 : C.fog3, lines(wave, 8, 1.6));
     }
     const k = crag(x);
@@ -335,7 +354,7 @@ function wanderer() {
 
   return {
     layer: 'Wanderer',
-    frames: 8,
+    frames: FOG / 8,
     ms: 160,
     palette: Object.values(P),
     picture,

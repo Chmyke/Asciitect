@@ -62,6 +62,17 @@ export function fbm(x, y, seed = 0, octaves = 4, px = 0, py = 0) {
   return sum / total;
 }
 
+/**
+ * A value that moves with time and loops: `f(u)` is any field of a time `u` that never repeats
+ * (noise drifting with `u`, say), and the result at `t` in [0, 1] blends `f(t)` into `f(t - 1)`
+ * so that it is the same at t = 1 as at t = 0. For a field in [0, 1) of mean 0.5, the blend is
+ * spread back to the contrast of a single field, so that thresholds keep cutting as much.
+ */
+export function looped(t, f) {
+  const blend = (1 - t) * f(t) + t * f(t - 1);
+  return 0.5 + (blend - 0.5) / Math.hypot(1 - t, t);
+}
+
 /** Deterministic pseudo-random numbers in [0, 1). */
 export function rng(seed) {
   let s = seed >>> 0;

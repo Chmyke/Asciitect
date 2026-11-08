@@ -201,7 +201,27 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
    bouton à la plus petite fenêtre (règle « rien ne bouge »).
 
-15. Fait le 2026-11-08 (version 0.1.14, branche `gagner-place`), décisions de Mickaël (planches,
+15. À faire, 2026-11-08, demande de Mickaël : **tout faire au clavier** (lot 5d élargi). Audit :
+   43 actions, une touche chacune ; `shortcuts::rebind` refuse bien un conflit mais **aucun écran
+   n'y mène et rien n'est enregistré** dans les préférences ; pas de curseur de case, glyphe et
+   couleurs à la souris seulement. Planche : `docs/maquettes/raccourcis/` (`sheet.png` fenêtre à
+   la Piskel, quatre colonnes, icônes des outils ; `editor.png` éditeur ; `board.html` source).
+   Décisions de Mickaël (questions à choix, A1 partout) :
+   a. **glyphe au clavier : C, puis le caractère tapé** (bulle ; flèches et Entrée pour un glyphe
+      sans caractère) ; écartés : mode glyphe à bascule, Alt+caractère, raccourcis sous Alt ;
+   b. **deux touches par action** (colonnes « Key » et « Other key ») ;
+   c. **touche déjà prise : prévenir et proposer** (« G is used by Fill », la reprendre ou
+      annuler ; l'autre action reste sans touche, filtre « No key »).
+   Schéma proposé sur la planche (en ambre), **pas encore validé ligne à ligne** : curseur de
+   case aux flèches, Entrée appuie et relâche (Maj+Entrée : jeu droit), 1 à 9 et Maj+1 à 9 par
+   position de touche, `<` `>`, F2 F3 F4 masques, `,` `.` images, Maj+Espace lecture, N, Maj+N,
+   Maj+O, A, `#` grille, Ctrl+Maj+Z, Ctrl+, réglages, `?` raccourcis, lettre d'outil répétée =
+   variante suivante. **Schéma validé et lot cadré le 2026-11-08** : un seul lot (A2, contre ma
+   reco de trois morceaux) ; spec `docs/superpowers/specs/2026-11-08-tout-au-clavier-design.md`
+   (relue par un constructeur ; grille passée de `#` à Ctrl+G, choix listés en section 12), en
+   attente de sa validation avant le plan.
+
+16. Fait le 2026-11-08 (version 0.1.15, branche `gagner-place`), décisions de Mickaël (planches,
    A1 partout) pour **gagner de la place** : plus de bande au-dessus du dessin. Grille, damier
    et zoom en icônes à droite de la barre d'état (comme Photoshop et Aseprite) ; pivoter,
    retourner, Appliquer et Annuler dans une barre qui flotte près de la sélection, seulement

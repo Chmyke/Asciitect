@@ -638,3 +638,93 @@ fn shifted_motions_carry_a_stack_without_pose_keys() {
     assert!(track.keys.is_empty());
     assert_eq!(track.value, asciitect_core::effects::ParamValue::Number(40));
 }
+
+#[test]
+fn frames_apart_are_copied_each_after_its_run() {
+    let mut s = marked(6);
+    let before = s.doc().clone();
+    s.duplicate_frames([1, 2, 4]).unwrap();
+    assert_eq!(order(&s), [0, 1, 2, 1, 2, 3, 4, 4, 5]);
+    assert_eq!(s.frame(), 3, "the first copy");
+    s.undo();
+    assert_eq!(s.doc(), &before, "one undo step");
+}
+
+#[test]
+fn frames_apart_are_deleted_and_their_durations_set_together() {
+    let mut s = marked(6);
+    let before = s.doc().clone();
+    s.set_frames_duration([1, 4], 250);
+    let ms: Vec<u32> = s.doc().frames().iter().map(|f| f.duration_ms).collect();
+    assert_eq!(ms, [100, 250, 100, 100, 250, 100]);
+    s.undo();
+    assert_eq!(s.doc(), &before);
+    s.delete_frames([1, 3, 5]);
+    assert_eq!(order(&s), [0, 2, 4]);
+    assert_eq!(s.frame(), 1, "the frame that followed the first deleted");
+    s.undo();
+    assert_eq!(s.doc(), &before, "one undo step");
+}
+
+#[test]
+fn moving_frames_apart_brings_them_side_by_side_where_they_land() {
+    let mut s = marked(6);
+    let before = s.doc().clone();
+    s.set_frame(4);
+    s.move_frames([1, 4, 5], 2);
+    assert_eq!(order(&s), [0, 2, 1, 4, 5, 3]);
+    assert_eq!(s.frame(), 3, "the current frame went with them");
+    s.undo();
+    assert_eq!(s.doc(), &before, "one undo step");
+    s.move_frames([0, 5], 0);
+    assert_eq!(order(&s), [0, 5, 1, 2, 3, 4]);
+    s.undo();
+    s.move_frames([2, 5], 4);
+    assert_eq!(order(&s), [0, 1, 3, 4, 2, 5]);
+    s.undo();
+    s.move_frames([1, 2], 1);
+    assert_eq!(s.doc(), &before, "already in place: nothing");
+    s.move_frames([1, 4], 5);
+    assert_eq!(s.doc(), &before, "would not fit: nothing");
+}
+
+#[test]
+fn shifting_frames_apart_keeps_the_gaps_between_them() {
+    let mut s = marked(6);
+    let before = s.doc().clone();
+    s.set_frame(1);
+    s.shift_frames([1, 2, 4], true);
+    assert_eq!(order(&s), [0, 3, 1, 2, 5, 4]);
+    assert_eq!(s.frame(), 2);
+    s.undo();
+    assert_eq!(s.doc(), &before, "one undo step");
+    s.shift_frames([1, 2, 4], false);
+    assert_eq!(order(&s), [1, 2, 0, 4, 3, 5]);
+    s.undo();
+    s.shift_frames([0, 3], false);
+    assert_eq!(s.doc(), &before, "the first frame has nowhere to go");
+    s.shift_frames([3, 5], true);
+    assert_eq!(s.doc(), &before, "the last frame has nowhere to go");
+}
+
+#[test]
+fn edits_of_frames_apart_keep_tags_valid() {
+    for edit in 0..4 {
+        let mut s = tagged(1, 2);
+        let before = s.doc().clone();
+        match edit {
+            0 => s.duplicate_frames([0, 2]).unwrap(),
+            1 => s.delete_frames([0, 2]),
+            2 => s.move_frames([0, 2], 1),
+            _ => s.shift_frames([0, 2], false),
+        }
+        if edit == 3 {
+            assert_eq!(s.doc(), &before, "frame 0 cannot go left");
+            continue;
+        }
+        assert_ne!(s.doc(), &before, "edit {edit} changed the drawing");
+        assert!(s.doc().validate().is_ok(), "edit {edit}");
+        s.undo();
+        assert_eq!(s.doc(), &before, "edit {edit}");
+    }
+}
