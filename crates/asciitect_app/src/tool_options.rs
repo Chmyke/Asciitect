@@ -1,5 +1,5 @@
 //! The options of the painting tools, on a line of their own above the canvas: the brush of the
-//! pencil and the eraser, the thickness of Line, Rectangle and Ellipse or the shape, dither and
+//! pencil and the eraser, the thickness of Rectangle and Ellipse or the shape, dither and
 //! ramp of the gradient, what the tools write, how far Fill reaches, whether Rectangle and
 //! Ellipse fill their inside, and the mirror axes of the drawing. All are always there: Fill and
 //! Filled greyed while their tools are on neither mouse button (the Magic wand and the gradient,
@@ -46,7 +46,7 @@ enum Face {
 pub enum BrushSubject {
     /// The tip of the pencil or of the eraser.
     Tip(Tool),
-    /// The thickness of Line, Rectangle and Ellipse.
+    /// The thickness of Rectangle and Ellipse.
     Thickness,
     /// The box, whose lines are one cell thick: the group is greyed.
     Box,
@@ -57,7 +57,7 @@ pub enum BrushSubject {
 }
 
 /// What the Brush group is about, and so what the size keys and the wheel over it change: the
-/// left tool when it is the pencil, the eraser, Line, Rectangle, Ellipse or Gradient, else the
+/// left tool when it is the pencil, the eraser, Rectangle, Ellipse or Gradient, else the
 /// right tool when it is one of them.
 ///
 /// WHY: one place for the three, not a group for the gradient: the line has no room for
@@ -273,7 +273,7 @@ fn brush_menu_drawn(menu: &mut BrushMenu, open: bool) {
     }
 }
 
-/// The Brush button for Line, Rectangle and Ellipse: an icon of thickness and the thickness,
+/// The Brush button for Rectangle and Ellipse: an icon of thickness and the thickness,
 /// and the menu it opens, with the stepper alone (a thickness has no shape). The box draws one
 /// cell thick: the group, greyed then, says 1. The wheel over the closed button changes it.
 fn thickness_block(ui: &mut Ui, session: &mut Session, menu: &mut BrushMenu) {

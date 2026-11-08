@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn every_painting_tool_resolves_a_free_color_and_the_eraser_does_not() {
-        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill] {
+        for tool in [Tool::Pencil, Tool::Rect, Tool::Fill] {
             let mut s = session();
             let before = colors(&s);
             s.tool = tool;
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_stroke_that_misses_the_canvas_takes_no_free_color_into_the_palette() {
-        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill] {
+        for tool in [Tool::Pencil, Tool::Rect, Tool::Fill] {
             let mut s = session();
             let before = colors(&s);
             let (revision, state) = (s.revision(), s.state_id());
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn a_locked_layer_takes_no_free_color_into_the_palette() {
-        for tool in [Tool::Pencil, Tool::Line, Tool::Rect, Tool::Fill, Tool::Text] {
+        for tool in [Tool::Pencil, Tool::Rect, Tool::Fill, Tool::Text] {
             let mut s = session();
             s.doc.layer_mut(0).unwrap().locked = true;
             let before = colors(&s);

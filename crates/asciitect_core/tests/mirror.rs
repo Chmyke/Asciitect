@@ -414,16 +414,17 @@ fn a_mirror_off_writes_one_copy() {
 #[test]
 fn mirrored_shapes_write_turned_glyphs_and_preview_them() {
     let mut s = drawing(10, 3, vertical(10));
-    s.set_tool(Tool::Line);
+    s.set_tool(Tool::Rect);
     s.pointer_down(1, 0);
     s.pointer_drag(3, 2);
     let preview: BTreeMap<_, _> = s.preview().into_iter().collect();
     assert_eq!(preview[&(1, 0)], Reflection::Itself);
     assert_eq!(preview[&(8, 0)], Reflection::LeftRight);
-    assert_eq!(preview.len(), 6);
+    assert_eq!(preview.len(), 16);
     s.pointer_up(3, 2);
-    assert_eq!(row(&s, 0), r"./......\.");
-    assert_eq!(row(&s, 2), r".../..\...");
+    assert_eq!(row(&s, 0), r".///..\\\.");
+    assert_eq!(row(&s, 1), r"././..\.\.");
+    assert_eq!(row(&s, 2), r".///..\\\.");
 }
 
 #[test]
@@ -523,7 +524,6 @@ fn nothing_on_a_locked_layer() {
     for tool in [
         Tool::Pencil,
         Tool::Eraser,
-        Tool::Line,
         Tool::Rect,
         Tool::Ellipse,
         Tool::Fill,

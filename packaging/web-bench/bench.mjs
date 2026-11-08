@@ -422,8 +422,9 @@ const MENU_RECORDER = `(() => {
 await scenario('a right click erases and opens no menu', { inject: [MENU_RECORDER] }, async (b) => {
   await waitState(b, 'running');
   await sleep(500);
-  // The Line tool shows no preview under the pointer: the capture of the cell is the drawing alone.
-  await letter(b, 'l');
+  // The Rectangle tool shows no preview under the pointer: the capture of the cell is the drawing
+  // alone, and a click draws the one cell.
+  await letter(b, 'u');
   const at = { x: 330, y: 250 };
   const cell = async () => createHash('sha1').update(await b.screenshot(null, { clip: { x: 318, y: 238, width: 24, height: 24, scale: 1 } })).digest('hex');
   const click = async (button, buttons) => {
@@ -646,7 +647,7 @@ await scenario('the shortcuts stay in the page', { inject: [KEY_RECORDER] }, asy
   check('Ctrl+Y redoes it (star)', redone === 'Untitled * - Asciitect', redone);
   // Plain letters still choose a tool: each of the eight gives its own picture.
   const seen = new Set();
-  for (const ch of ['b', 'e', 'l', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
+  for (const ch of ['b', 'e', 'o', 'u', 'g', 'i', 'm', 't']) { await letter(b, ch); await sleep(300); seen.add(await settled(b)); }
   check('the eight tool letters give eight pictures', seen.size === 8, String(seen.size));
   check('the console is silent', noisy(b).length === 0, JSON.stringify(noisy(b)));
 });

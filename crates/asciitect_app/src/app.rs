@@ -495,7 +495,6 @@ impl App {
             | Action::ColorToBackground
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse

@@ -28,7 +28,6 @@ pub enum Action {
     ZoomFit,
     Pencil,
     Eraser,
-    Line,
     Rect,
     BoxTool,
     Ellipse,
@@ -121,7 +120,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 68] = [
+    pub const ALL: [Action; 67] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -140,7 +139,6 @@ impl Action {
         Self::ZoomFit,
         Self::Pencil,
         Self::Eraser,
-        Self::Line,
         Self::Rect,
         Self::BoxTool,
         Self::Ellipse,
@@ -213,7 +211,6 @@ impl Action {
             Self::ZoomFit => ShortcutText::ActionZoomFit,
             Self::Pencil => ShortcutText::ActionPencil,
             Self::Eraser => ShortcutText::ActionEraser,
-            Self::Line => ShortcutText::ActionLine,
             Self::Rect => ShortcutText::ActionRect,
             Self::BoxTool => ShortcutText::ActionBox,
             Self::Ellipse => ShortcutText::ActionEllipse,
@@ -289,7 +286,6 @@ impl Action {
             Self::ZoomFit => ShortcutText::WhatZoomFit,
             Self::Pencil => ShortcutText::WhatPencil,
             Self::Eraser => ShortcutText::WhatEraser,
-            Self::Line => ShortcutText::WhatLine,
             Self::Rect => ShortcutText::WhatRect,
             Self::BoxTool => ShortcutText::WhatBoxTool,
             Self::Ellipse => ShortcutText::WhatEllipse,
@@ -373,7 +369,6 @@ impl Action {
             Self::ZoomFit => plain(Key::F),
             Self::Pencil => plain(Key::B),
             Self::Eraser => plain(Key::E),
-            Self::Line => plain(Key::L),
             Self::Rect => plain(Key::U),
             Self::BoxTool => plain(Key::K),
             Self::Ellipse => plain(Key::O),
@@ -435,7 +430,6 @@ impl Action {
         match self {
             Self::Pencil => Some(Tool::Pencil),
             Self::Eraser => Some(Tool::Eraser),
-            Self::Line => Some(Tool::Line),
             Self::Rect | Self::BoxTool => Some(Tool::Rect),
             Self::Ellipse => Some(Tool::Ellipse),
             Self::Fill => Some(Tool::Fill),
@@ -829,7 +823,6 @@ mod tests {
         for tool in [
             Tool::Pencil,
             Tool::Eraser,
-            Tool::Line,
             Tool::Rect,
             Tool::Ellipse,
             Tool::Fill,
@@ -1057,8 +1050,8 @@ mod tests {
             assert_eq!(resolve(key, Modifiers::SHIFT), Some(action), "{key:?}");
             assert_eq!(action.turn(), Some(turn), "{action:?}");
         }
-        // Shift+L turns, L alone is the Line tool, and R alone is nothing.
-        assert_eq!(resolve(Key::L, Modifiers::NONE), Some(Action::Line));
+        // Shift+L turns; L and R alone are nothing.
+        assert_eq!(resolve(Key::L, Modifiers::NONE), None);
         assert_eq!(resolve(Key::R, Modifiers::NONE), None);
         // H alone shows or hides the reference.
         assert_eq!(
@@ -1083,7 +1076,6 @@ mod tests {
             "Rotate left: turns the selection a quarter counterclockwise (Shift+L)"
         );
         assert_eq!(Action::Copy.turn(), None);
-        assert_eq!(Action::Line.turn(), None);
         // A page leaves a Shift+letter to the browser, like every plain character.
         assert!(!belongs_to_page(Key::H, Modifiers::SHIFT, true));
     }
