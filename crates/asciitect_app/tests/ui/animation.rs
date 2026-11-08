@@ -1,5 +1,5 @@
 use crate::common::*;
-use asciitect_app::{App, layout::MIN_WINDOW};
+use asciitect_app::{App, layout::MIN_WINDOW, shortcuts::Action};
 use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
 use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
@@ -678,17 +678,20 @@ fn without_loop_playback_stops_on_the_last_frame() {
 }
 
 #[test]
-fn previous_and_next_frame_go_round_the_animation() {
+fn previous_and_next_frame_stop_at_the_ends_of_the_animation() {
     let mut w = window();
     press(&mut w, "Add frame");
     press(&mut w, "Add frame");
     assert_eq!(frame(&w), 2);
-    press(&mut w, "Next frame");
-    assert_eq!(frame(&w), 0, "after the last comes the first");
+    w.state_mut().perform(Action::NextFrame);
+    w.run();
+    assert_eq!(frame(&w), 2, "after the last comes nothing");
     press(&mut w, "Previous frame");
-    assert_eq!(frame(&w), 2, "before the first comes the last");
     press(&mut w, "Previous frame");
-    assert_eq!(frame(&w), 1);
+    assert_eq!(frame(&w), 0);
+    w.state_mut().perform(Action::PreviousFrame);
+    w.run();
+    assert_eq!(frame(&w), 0, "before the first comes nothing");
 }
 
 #[test]

@@ -26,6 +26,7 @@ use crate::recovery::Autosave;
 use crate::reference_panel::{ImportPictureJob, ReferenceRequest};
 use crate::shortcuts::{Action, Keyboard};
 use crate::workshop::WorkshopSource;
+use asciitect_core::{Channel, ColorId, Well};
 
 /// An export the export dialog asked for.
 enum Output {
@@ -378,6 +379,13 @@ impl App {
             self.step_brush(step);
             return;
         }
+        if let Some((well, number)) = color_choice(action) {
+            // A setting too: the colours of the digit keys, never past the palette.
+            self.editor
+                .session
+                .set_brush_color(well, ColorId(number - 1));
+            return;
+        }
         // The timeline's own actions do what its buttons do, playing or not.
         let animation = &mut self.panels.animation;
         let now = animation.now;
@@ -400,6 +408,7 @@ impl App {
     fn change(&mut self, action: Action) {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
+            let action = self.next_variant(action);
             if let Some(shape) = action.select_shape() {
                 self.editor.session.set_select_shape(shape);
             }
@@ -441,6 +450,33 @@ impl App {
         }
     }
 
+    /// The action to run for a press of `action`, a tool: pressing the key of Select, Rectangle
+    /// or Text while that tool is in use chooses its next variant, in a loop. The other actions
+    /// (Lasso, Wand, Box, Big letters, Big pixels) always choose their own.
+    fn next_variant(&self, action: Action) -> Action {
+        use asciitect_core::{RectShape, SelectShape, TextShape, Tool};
+        let session = &self.editor.session;
+        let after = |all: &[Action], now: Action| {
+            let at = all.iter().position(|a| *a == now).unwrap_or(0);
+            all[(at + 1) % all.len()]
+        };
+        match action {
+            Action::Select if session.tool == Tool::Select => {
+                let all = SelectShape::ALL.map(Action::of_select_shape);
+                after(&all, Action::of_select_shape(session.select_shape()))
+            }
+            Action::Rect if session.tool == Tool::Rect => match session.rect_shape() {
+                RectShape::Plain => Action::BoxTool,
+                RectShape::Box => Action::Rect,
+            },
+            Action::Text if session.tool == Tool::Text => {
+                let all = TextShape::ALL.map(Action::of_text_shape);
+                after(&all, Action::of_text_shape(session.text_shape()))
+            }
+            _ => action,
+        }
+    }
+
     /// The actions that change the drawing, the selection or the view.
     fn edit(&mut self, action: Action) {
         let editor = &mut self.editor;
@@ -467,6 +503,37 @@ impl App {
             Action::SwapColors => session.swap_brush_colors(),
             Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
+            Action::NoBackground => session.clear_background(),
+            Action::PreviousColor | Action::NextColor => {
+                let id = session.brush_entry(Well::Glyph).unwrap_or(session.brush.fg);
+                let next = if action == Action::NextColor {
+                    id.0.checked_add(1)
+                } else {
+                    id.0.checked_sub(1)
+                };
+                // The ends of the palette stop the step: no wrapping.
+                if let Some(next) = next {
+                    session.set_brush_color(Well::Glyph, ColorId(next));
+                }
+            }
+            Action::WriteGlyph => {
+                session.toggle_channel(Channel::Glyph);
+            }
+            Action::WriteColor => {
+                session.toggle_channel(Channel::Color);
+            }
+            Action::WriteBackground => {
+                session.toggle_channel(Channel::Background);
+            }
+            Action::LayerAbove => {
+                session.set_layer(session.layer() + 1);
+            }
+            Action::LayerBelow => {
+                if let Some(layer) = session.layer().checked_sub(1) {
+                    session.set_layer(layer);
+                }
+            }
+            Action::GlyphWindow => self.panels.colors.open_glyph_window(),
             // Files, help, tools and turns are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
@@ -519,10 +586,8 @@ impl App {
             | Action::DeleteLayer
             | Action::MoveLayerUp
             | Action::MoveLayerDown => {}
-            // Wired by the keyboard lot: the keys exist in the table, the actions come next.
-            Action::PickGlyph
-            | Action::GlyphWindow
-            | Action::GlyphColor1
+            // The colours of the digit keys are settings, done by `perform`.
+            Action::GlyphColor1
             | Action::GlyphColor2
             | Action::GlyphColor3
             | Action::GlyphColor4
@@ -540,19 +605,13 @@ impl App {
             | Action::BackgroundColor7
             | Action::BackgroundColor8
             | Action::BackgroundColor9
-            | Action::NoBackground
-            | Action::PreviousColor
-            | Action::NextColor
-            | Action::WriteGlyph
-            | Action::WriteColor
-            | Action::WriteBackground
+            // Wired by the keyboard lot: the keys exist in the table, the actions come next.
+            | Action::PickGlyph
             | Action::CursorLeft
             | Action::CursorRight
             | Action::CursorUp
             | Action::CursorDown
             | Action::PressRelease
-            | Action::LayerAbove
-            | Action::LayerBelow
             | Action::CustomizeShortcuts => {}
         }
     }
@@ -956,4 +1015,31 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+}
+
+/// The well and the number (one to nine) that a colour action of the digit keys chooses.
+fn color_choice(action: Action) -> Option<(Well, u32)> {
+    use Action::*;
+    let choice = match action {
+        GlyphColor1 => (Well::Glyph, 1),
+        GlyphColor2 => (Well::Glyph, 2),
+        GlyphColor3 => (Well::Glyph, 3),
+        GlyphColor4 => (Well::Glyph, 4),
+        GlyphColor5 => (Well::Glyph, 5),
+        GlyphColor6 => (Well::Glyph, 6),
+        GlyphColor7 => (Well::Glyph, 7),
+        GlyphColor8 => (Well::Glyph, 8),
+        GlyphColor9 => (Well::Glyph, 9),
+        BackgroundColor1 => (Well::Background, 1),
+        BackgroundColor2 => (Well::Background, 2),
+        BackgroundColor3 => (Well::Background, 3),
+        BackgroundColor4 => (Well::Background, 4),
+        BackgroundColor5 => (Well::Background, 5),
+        BackgroundColor6 => (Well::Background, 6),
+        BackgroundColor7 => (Well::Background, 7),
+        BackgroundColor8 => (Well::Background, 8),
+        BackgroundColor9 => (Well::Background, 9),
+        _ => return None,
+    };
+    Some(choice)
 }

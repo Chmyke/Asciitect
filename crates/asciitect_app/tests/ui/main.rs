@@ -27,6 +27,7 @@ mod glyph_window;
 mod glyphs;
 mod gradient;
 mod help_search;
+mod key_actions;
 mod layer_panel;
 mod layout;
 mod layouts;

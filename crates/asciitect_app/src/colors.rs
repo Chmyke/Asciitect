@@ -75,6 +75,16 @@ pub struct ColorPanel {
     edit_seen: Option<ColorId>,
 }
 
+impl ColorPanel {
+    /// Asks for the glyph window to be open: a window already open stays open, where a click on
+    /// the brush glyph button closes it.
+    pub fn open_glyph_window(&mut self) {
+        if !self.glyph_window_open {
+            self.open_glyph_window = true;
+        }
+    }
+}
+
 /// The name of a palette swatch; tests find swatches by it.
 pub fn swatch_name(id: ColorId) -> String {
     ToolText::SwatchName { id: id.0 }.to_string()
