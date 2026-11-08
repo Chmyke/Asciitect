@@ -56,7 +56,12 @@ impl App {
             self.bubble_keys(ctx, &events);
             return;
         }
-        let taken = self.glyph_window_keys(&events);
+        // A focused widget keeps the arrows and Enter: the window's sheet must not act too.
+        let taken = if widget_has_focus {
+            Vec::new()
+        } else {
+            self.glyph_window_keys(&events)
+        };
         let hits = Keyboard::of(ctx).hits(&events);
         let any_text = events.iter().any(|event| matches!(event, Event::Text(_)));
         for (at, event) in events.into_iter().enumerate() {

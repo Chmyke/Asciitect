@@ -141,3 +141,21 @@ fn the_glyph_window_works_by_keyboard_only() {
     key(&mut window, Key::Escape);
     assert!(!window.state().panels.glyph_window.is_open());
 }
+
+#[test]
+fn enter_on_the_focused_close_button_only_closes_the_window() {
+    use asciitect_text::CommonText;
+    let mut window = window();
+    let before = window.state().editor.session.brush.glyph;
+    window.key_press_modifiers(Modifiers::SHIFT, Key::K);
+    window.run();
+    assert!(window.state().panels.glyph_window.is_open());
+    let name = CommonText::Close.show();
+    let mut closes: Vec<_> = window.query_all_by_label(&name).collect();
+    closes.sort_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    closes.first().expect("the close button").focus();
+    window.run();
+    key(&mut window, Key::Enter);
+    assert!(!window.state().panels.glyph_window.is_open());
+    assert_eq!(window.state().editor.session.brush.glyph, before);
+}
