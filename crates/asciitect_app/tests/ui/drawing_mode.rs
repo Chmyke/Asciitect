@@ -165,25 +165,3 @@ fn folding_the_timeline_stops_the_playback_and_hides_the_onion_skin() {
     assert!(!window.state().panels.animation.playback.is_playing());
     assert!(window.state().panels.surface.onion.is_none());
 }
-
-#[test]
-#[ignore = "probe"]
-fn zz_measure() {
-    use eframe::egui::vec2;
-    for size in [vec2(1280.0, 770.0), vec2(1280.0 / 1.5, 770.0 / 1.5)] {
-        for open in [false, true] {
-            let mut w = window_sized(App::new(), size);
-            w.state_mut().panels.animation.set_timeline_open(open);
-            for _ in 0..5 { w.run(); }
-            let e = &w.state().editor;
-            let area = e.canvas_area.unwrap();
-            let doc = e.session.doc();
-            let px = vec2((doc.cols() * doc.font.cell_w()) as f32, (doc.rows() * doc.font.cell_h()) as f32);
-            let img = e.view.image_rect(area, px, 1.0);
-            println!("M {size:?} open={open} doc {}x{} area {area:?} image {img:?}", doc.cols(), doc.rows());
-            for label in ["Fonts…", "Animate", "Layer", "Effects", "Duplicate frame", "First frame", "Last frame", "Frame 1"] {
-                if let Some(n) = w.query_by_label(label) { println!("M   {label}: {:?}", n.rect().center()); }
-            }
-        }
-    }
-}
