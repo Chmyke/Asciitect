@@ -184,6 +184,20 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme. À cadrer
    puis livrer en un lot.
 
+14. À faire, 2026-11-08, décisions de Mickaël (questions à choix, A1) : **bouton d'aide**, pour
+   engager la communauté et aider à maîtriser le logiciel (inspiré du menu « Help »
+   d'Aseprite, en plus court). Un bouton « ? » tout à droite de la barre du haut, après la roue
+   dentée, qui ouvre une petite liste ; c'est un menu, donc il suit la règle des menus ci-dessous
+   (F1, qui ouvre aujourd'hui la fenêtre des raccourcis, ouvre désormais cette liste). Entrées :
+   - socle, dès le lot : Raccourcis clavier (la fenêtre actuelle), Nouveautés (les notes de
+     version de `changelog.json`, lues dans le logiciel, en anglais et en français, sans
+     réseau), Site web (https://mickaelmancini.com/asciitect/), À propos (version, crédits) ;
+   - communauté : Reddit et « Signaler un bug », ajoutés seulement quand le Reddit existe et que
+     le dépôt `Chmyke/asciitect` (privé au 2026-11-08) ou une page de tickets est public ;
+   - Tutoriels (chantier 12), ajouté quand la page est en ligne.
+   Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
+   bouton à la plus petite fenêtre (règle « rien ne bouge »).
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
