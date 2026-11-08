@@ -49,9 +49,6 @@ const BLOCK_GAP: f32 = 4.0;
 /// Side of the screen eyedropper button beside the hex field, in points.
 const EYEDROPPER_BUTTON: f32 = 22.0;
 
-/// Lines the color reading keeps, so a longer or shorter text never moves what lies below.
-const READING_LINES: f32 = 2.0;
-
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
 pub struct ColorPanel {
@@ -147,7 +144,6 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         let reveal = editing_now.is_some() && editing_now != panel.edit_seen;
         panel.edit_seen = editing_now;
         panel.hovered = None;
-        ui.weak(ToolText::Colors.show());
         palette(ui, &mut editor.session, panel);
         brush_block(ui, editor, panel, sheet);
         let edit_top = ui.cursor().min;
@@ -475,7 +471,6 @@ fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: 
                 }
             });
         });
-        reading(ui, &editor.session);
     });
 }
 
@@ -616,29 +611,6 @@ fn square_response(ui: &mut Ui, rect: Rect, well: Well) -> Response {
     let name = well_name(well);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &name));
     response
-}
-
-/// "Glyph #FFD166 · Background #7A1F2B" (or "transparent"), in a box of a fixed height.
-fn reading(ui: &mut Ui, session: &Session) {
-    let hex = |well| {
-        session
-            .brush_rgb(well)
-            .map(|rgb| rgb.to_hex().to_uppercase())
-    };
-    let text = ToolText::ColorsReadout {
-        glyph: hex(Well::Glyph).unwrap_or_default(),
-        background: hex(Well::Background),
-    }
-    .to_string();
-    let font = TextStyle::Small.resolve(ui.style());
-    let wrap = ui.available_width();
-    let galley = ui.painter().layout(text.clone(), font, theme::DIM, wrap);
-    let line = galley.rows.first().map_or(12.0, |row| row.height());
-    let (rect, response) = ui.allocate_exact_size(vec2(wrap, line * READING_LINES), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
-    if ui.is_rect_visible(rect) {
-        ui.painter().galley(rect.min, galley, theme::DIM);
-    }
 }
 
 /// The block that makes the brush background transparent.

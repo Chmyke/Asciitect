@@ -17,7 +17,10 @@ pub enum Icon {
     Redo,
     ZoomIn,
     ZoomOut,
-    Fit,
+    /// The lines between the cells, shown or hidden.
+    Grid,
+    /// The checkerboard under the transparent cells, shown or hidden.
+    Checker,
     Pencil,
     Eraser,
     Line,
@@ -81,7 +84,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 69] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -90,7 +93,8 @@ impl Icon {
         Self::Redo,
         Self::ZoomIn,
         Self::ZoomOut,
-        Self::Fit,
+        Self::Grid,
+        Self::Checker,
         Self::Pencil,
         Self::Eraser,
         Self::Line,
@@ -204,6 +208,14 @@ pub fn button_sized(
         response
     };
     response.on_hover_text(tip)
+}
+
+/// `button_sized` for a setting that is on or off: lit while on, and named as pressed or not to
+/// assistive technologies. Returns whether it was clicked.
+pub fn toggle_sized(ui: &mut Ui, icon: Icon, size: f32, name: &str, tip: &str, on: bool) -> bool {
+    let response = button_sized(ui, icon, size, name, tip, on, true);
+    response.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, on, name));
+    response.clicked()
 }
 
 /// The color of the icon of a button: the accent when it is lit (hovered or selected), dim when
@@ -350,11 +362,22 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 line(&[(-2.0, -5.0), (-2.0, 1.0)]);
             }
         }
-        Icon::Fit => {
-            line(&[(-8.0, -4.0), (-8.0, -8.0), (-4.0, -8.0)]);
-            line(&[(4.0, -8.0), (8.0, -8.0), (8.0, -4.0)]);
-            line(&[(8.0, 4.0), (8.0, 8.0), (4.0, 8.0)]);
-            line(&[(-4.0, 8.0), (-8.0, 8.0), (-8.0, 4.0)]);
+        Icon::Grid => {
+            for at in [-8.0, -2.7, 2.7, 8.0] {
+                line(&[(at, -8.0), (at, 8.0)]);
+                line(&[(-8.0, at), (8.0, at)]);
+            }
+        }
+        Icon::Checker => {
+            line(&[
+                (-8.0, -8.0),
+                (8.0, -8.0),
+                (8.0, 8.0),
+                (-8.0, 8.0),
+                (-8.0, -8.0),
+            ]);
+            fill(&[(-8.0, -8.0), (0.0, -8.0), (0.0, 0.0), (-8.0, 0.0)]);
+            fill(&[(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0)]);
         }
         Icon::Pencil => {
             line(&[

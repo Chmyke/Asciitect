@@ -104,7 +104,7 @@ impl GlyphWindow {
                     });
                     ui.allocate_ui(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT), |ui| {
                         ui.set_min_size(Vec2::new(SHEET_WIDTH, SHEET_HEIGHT));
-                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs);
+                        edit = glyphs::show(ui, editor, sheet, &mut self.tabs, |_| {});
                     });
                 });
             });

@@ -477,6 +477,7 @@ pub fn show(
     editor: &mut Editor,
     sheet: &mut GlyphSheet,
     tabs: &mut GlyphTabs,
+    lead: impl FnOnce(&mut Ui),
 ) -> bool {
     let font = &editor.session.doc().font;
     sheet.sync(ui.ctx(), font);
@@ -484,7 +485,7 @@ pub fn show(
     let ppp = ui.ctx().pixels_per_point();
     let key = (editor.font_mark(), cell);
     let steps = zoom_steps(cell, ppp);
-    let zoom = zoom_row(ui, &sheet.heading, tabs.zoom(key, &steps), &steps);
+    let zoom = zoom_row(ui, lead, &sheet.heading, tabs.zoom(key, &steps), &steps);
     tabs.set_zoom(key, zoom);
     tabs.refresh(font);
     let recent = editor.session.recent_glyphs();
@@ -627,9 +628,17 @@ pub fn show(
 
 /// The heading of the sheet, with the zoom at the end of its row: smaller, the zoom, bigger.
 /// Returns the zoom, changed by a click.
-fn zoom_row(ui: &mut Ui, heading: &str, zoom: u32, steps: &RangeInclusive<u32>) -> u32 {
+fn zoom_row(
+    ui: &mut Ui,
+    lead: impl FnOnce(&mut Ui),
+    heading: &str,
+    zoom: u32,
+    steps: &RangeInclusive<u32>,
+) -> u32 {
     let mut zoom = zoom;
     ui.horizontal(|ui| {
+        // `lead` goes first on the line, like the Fonts button of the right column.
+        lead(ui);
         ui.weak(heading);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = GAP;

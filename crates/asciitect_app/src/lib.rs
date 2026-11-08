@@ -41,6 +41,7 @@ pub mod reference_panel;
 mod refusals;
 pub mod resize;
 pub mod screen_pick;
+pub mod selection_bar;
 pub mod shortcuts;
 pub mod size_bar;
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,4 +62,3 @@ pub mod work;
 pub mod workshop;
 
 pub use app::App;
-pub use bars::NAME_WIDTH;

@@ -22,7 +22,6 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
             count => format!("{count} caractères absents de la police : laissés vides").into(),
         },
         B::CutTo { size } => format!("Rogné à {size} × {size}").into(),
-        B::CanvasCells { cols, rows } => format!("{cols} × {rows} cases").into(),
         B::CroppedUndoRestores { undo } => format!("Rogné · {undo} pour revenir").into(),
         B::Grid => "Grille".into(),
         B::Transparency => "Transparence".into(),

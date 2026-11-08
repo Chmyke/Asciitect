@@ -13,10 +13,6 @@ fn characters_missing_from_the_font_are_singular_for_one_and_plural_otherwise() 
 #[test]
 fn sizes_read_with_the_multiplication_sign() {
     assert_eq!(
-        BarText::CanvasCells { cols: 80, rows: 25 }.to_string(),
-        "80 × 25 cells"
-    );
-    assert_eq!(
         BarText::CutTo { size: 1024 }.to_string(),
         "Cut to 1024 × 1024"
     );
