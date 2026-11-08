@@ -1136,7 +1136,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 71);
+        assert_eq!(Action::ALL.len(), 72);
     }
 
     #[test]
