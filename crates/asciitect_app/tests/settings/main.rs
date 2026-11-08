@@ -65,7 +65,7 @@ fn the_settings_switch_the_language_at_once_and_remember_it() {
         .click();
     window.run();
     window
-        .get_by_role_and_label(Role::Button, &Action::Help.label())
+        .get_by_role_and_label(Role::Button, &Action::Shortcuts.label())
         .click();
     window.run();
     window.get_by_label("Search shortcuts");

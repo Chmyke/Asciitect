@@ -26,6 +26,7 @@ mod gif_export;
 mod glyph_window;
 mod glyphs;
 mod gradient;
+mod help_menu;
 mod help_search;
 mod layer_panel;
 mod layout;

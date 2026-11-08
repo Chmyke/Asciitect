@@ -83,6 +83,8 @@ pub struct App {
     pub pilot: crate::work::Pilot,
     /// The rules of the browser's backup copy of the drawing; idle without a browser.
     online_backup: crate::browser::backup::OnlineBackup,
+    /// The program's page was asked for: the end of the frame opens it.
+    opening_website: bool,
 }
 
 // Derivable only in the browser build, where the desktop-only fields are absent.
@@ -112,6 +114,7 @@ impl Default for App {
             converting: false,
             pilot: crate::work::Pilot::default(),
             online_backup: Default::default(),
+            opening_website: false,
         }
     }
 }
@@ -277,6 +280,9 @@ impl App {
                 }
             }
         }
+        if std::mem::take(&mut self.opening_website) {
+            crate::help_menu::open_website(ui.ctx());
+        }
         self.remember(ui.ctx());
         self.watch_leaving();
     }
@@ -410,8 +416,21 @@ impl App {
                     self.can_save_files(),
                 ));
             }
-            Action::Help => self.dialog = Some(Dialog::help()),
+            // The "?" button or its key toggles the menu.
+            Action::Help => {
+                self.dialog = match self.dialog {
+                    Some(Dialog::HelpMenu { .. }) => None,
+                    _ => Some(Dialog::HelpMenu {
+                        selected: 0,
+                        fresh: true,
+                    }),
+                }
+            }
             Action::Settings => self.dialog = Some(Dialog::Settings),
+            Action::Shortcuts => self.dialog = Some(Dialog::help()),
+            Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
+            Action::About => self.dialog = Some(Dialog::About),
+            Action::Website => self.opening_website = true,
             _ => self.edit(action),
         }
     }
@@ -453,6 +472,10 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::Shortcuts
+            | Action::WhatsNew
+            | Action::Website
+            | Action::About
             | Action::Pencil
             | Action::Eraser
             | Action::Line
@@ -532,6 +555,7 @@ impl App {
         match answer {
             Answer::Cancel => {}
             Answer::ShowHelp => self.dialog = Some(Dialog::help()),
+            Answer::Perform(action) => self.perform(action),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());
@@ -873,5 +897,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
+        // A page opens addresses itself; the desktop hands them to the system.
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::help_menu::follow(ui.ctx());
     }
 }

@@ -41,24 +41,29 @@ fn moved(selected: usize, down: bool) -> usize {
 }
 
 /// Shows the menu with the row `selected` highlighted; returns the answer once an entry is
-/// chosen or the menu is dismissed (Escape, the Help shortcut again, a click outside).
-pub fn show(ctx: &Context, selected: &mut usize) -> Option<Answer> {
+/// chosen or the menu is dismissed (Escape, the Help shortcut again, a click outside). `fresh`
+/// says the menu opens in this frame: the key press that opened it is not read again.
+pub fn show(ctx: &Context, selected: &mut usize, fresh: bool) -> Option<Answer> {
     let keys = Keyboard::of(ctx);
     let mut answer = None;
-    let (down, up, choose, again) = ctx.input_mut(|input| {
-        // The key that opened the menu closes it, whatever it was changed to.
-        let again = input.events.iter().any(|event| {
-            matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
+    let (down, up, choose, again) = if fresh {
+        (false, false, false, false)
+    } else {
+        ctx.input_mut(|input| {
+            // The key that opened the menu closes it, whatever it was changed to.
+            let again = input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key { key, pressed: true, modifiers, .. }
                 if keys.resolve(*key, *modifiers) == Some(Action::Help))
-        });
-        (
-            input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
-            input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
-            input.consume_key(egui::Modifiers::NONE, Key::Enter)
-                || input.consume_key(egui::Modifiers::NONE, Key::Space),
-            again,
-        )
-    });
+            });
+            (
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+                input.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, Key::Enter)
+                    || input.consume_key(egui::Modifiers::NONE, Key::Space),
+                again,
+            )
+        })
+    };
     if down {
         *selected = moved(*selected, true);
     }
@@ -76,7 +81,10 @@ pub fn show(ctx: &Context, selected: &mut usize) -> Option<Answer> {
         .data(|data| data.get_temp::<Rect>(anchor_id()))
         .unwrap_or(Rect::from_min_size(screen.right_top(), egui::Vec2::ZERO));
     // Under the button, its right edge on the button's: the menu never spills out of the window.
-    let offset = vec2(button.right() - screen.right(), button.bottom() + 4.0 - screen.top());
+    let offset = vec2(
+        button.right() - screen.right(),
+        button.bottom() + 4.0 - screen.top(),
+    );
     let area = egui::Modal::default_area(Id::new("help_menu")) // text-ok: an id
         .anchor(Align2::RIGHT_TOP, offset);
     let response = egui::Modal::new(Id::new("help_menu")) // text-ok: an id
@@ -118,11 +126,13 @@ fn rows(ui: &mut Ui, keys: Keyboard, selected: &mut usize) -> Option<Action> {
         .zip(labels.iter().zip(&shortcuts))
         .enumerate()
     {
-        let row = ui.add(
-            Button::selectable(index == *selected, label.as_str())
-                .shortcut_text(shortcut.as_str())
-                .min_size(vec2(width, 0.0)),
-        );
+        let mut button =
+            Button::selectable(index == *selected, label.as_str()).min_size(vec2(width, 0.0));
+        // No empty key text: it would end the row's accessible name with a space.
+        if !shortcut.is_empty() {
+            button = button.shortcut_text(shortcut.as_str());
+        }
+        let row = ui.add(button);
         if row.hovered() {
             *selected = index;
         }

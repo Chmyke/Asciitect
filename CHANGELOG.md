@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 · 2026-11-08
+
+- **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
+
 ## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.

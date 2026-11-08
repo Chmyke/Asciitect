@@ -119,11 +119,22 @@ fn draw_save_reopen_and_export() {
     assert!(project.exists());
 }
 
+/// F1 opens the help menu, whose first entry, chosen with Enter, is the list of shortcuts.
+fn open_shortcuts(window: &mut Window) {
+    key(window, Modifiers::NONE, Key::F1);
+    key(window, Modifiers::NONE, Key::Enter);
+}
+
 #[test]
-fn help_lists_the_shortcuts_and_credits_the_font() {
+fn help_lists_the_shortcuts_and_about_credits_the_font() {
     let mut window = window();
-    key(&mut window, Modifiers::NONE, Key::F1);
+    open_shortcuts(&mut window);
     window.get_by_label("Ctrl+Shift+S");
+    press(&mut window, "Close");
+    // About is the last entry: up from the first goes round to it.
+    key(&mut window, Modifiers::NONE, Key::F1);
+    key(&mut window, Modifiers::NONE, Key::ArrowUp);
+    key(&mut window, Modifiers::NONE, Key::Enter);
     for credit in font_credits() {
         window.get_by_label(credit);
     }
@@ -146,7 +157,7 @@ fn help_lists_the_shortcuts_and_credits_the_font() {
 #[test]
 fn the_mouse_and_the_gestures_share_one_section_of_the_help() {
     let mut window = window();
-    key(&mut window, Modifiers::NONE, Key::F1);
+    open_shortcuts(&mut window);
     let titles: Vec<_> = window.query_all_by_label("Mouse and canvas").collect();
     assert_eq!(titles.len(), 1, "one Mouse and canvas title");
     let title = titles[0].rect().top();
@@ -165,7 +176,7 @@ fn the_mouse_and_the_gestures_share_one_section_of_the_help() {
 #[test]
 fn help_explains_the_right_click() {
     let mut window = window();
-    key(&mut window, Modifiers::NONE, Key::F1);
+    open_shortcuts(&mut window);
     for (what, does) in MOUSE_HELP {
         window.get_by_label(&what.to_string());
         window.get_by_label(&does.to_string());
@@ -191,7 +202,7 @@ fn the_help_closes_inside_the_smallest_window() {
     let mut window = window();
     window.set_size(size);
     window.run();
-    key(&mut window, Modifiers::NONE, Key::F1);
+    open_shortcuts(&mut window);
     let screen = Rect::from_min_size(Pos2::ZERO, size);
     let close = window.get_by_role_and_label(Role::Button, "Close").rect();
     assert!(

@@ -482,7 +482,7 @@ fn hovering_a_button_of_a_dialog_moves_nothing() {
         window.run();
         hover_moves_except(&mut window, &behind)
     }
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         let found = sweep(|window| window.state_mut().perform(action));
         assert!(
             found.is_empty(),
@@ -1239,7 +1239,7 @@ fn a_dialog_holds_still_from_the_first_frame_it_shows() {
         found
     }
     let mut found = Vec::new();
-    for action in [Action::New, Action::Export, Action::Help] {
+    for action in [Action::New, Action::Export, Action::Shortcuts] {
         found.extend(
             still(window(), |window| window.state_mut().perform(action))
                 .into_iter()

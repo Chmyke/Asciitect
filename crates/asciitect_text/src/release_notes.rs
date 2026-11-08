@@ -6,15 +6,22 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 /// Every release, newest first.
 pub(crate) const RELEASES: &[Release] = &[
     Release {
+        version: "0.1.14",
+        date: "2026-11-08",
+        items: &[ReleaseItem {
+            tag: Some(ReleaseTag::New),
+            en: "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
+            fr: "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes.",
+        }],
+    },
+    Release {
         version: "0.1.13",
         date: "2026-11-07",
-        items: &[
-            ReleaseItem {
-                tag: Some(ReleaseTag::New),
-                en: "Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.",
-                fr: "Asciitect parle maintenant français : il prend tout seul la langue de votre système, et la nouvelle roue des réglages vous laisse en changer quand vous voulez, sans redémarrer.",
-            },
-        ],
+        items: &[ReleaseItem {
+            tag: Some(ReleaseTag::New),
+            en: "Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.",
+            fr: "Asciitect parle maintenant français : il prend tout seul la langue de votre système, et la nouvelle roue des réglages vous laisse en changer quand vous voulez, sans redémarrer.",
+        }],
     },
     Release {
         version: "0.1.12",
@@ -67,13 +74,11 @@ pub(crate) const RELEASES: &[Release] = &[
     Release {
         version: "0.1.9",
         date: "2026-10-30",
-        items: &[
-            ReleaseItem {
-                tag: Some(ReleaseTag::New),
-                en: "A new Gradient tool (D) lines up characters by how dark they really look in your own font, then dithers them so the shading glides instead of falling down a staircase.",
-                fr: "Un nouvel outil Gradient (D) range les caractères selon leur vraie noirceur dans votre propre police, puis les trame pour que le dégradé glisse au lieu de descendre un escalier.",
-            },
-        ],
+        items: &[ReleaseItem {
+            tag: Some(ReleaseTag::New),
+            en: "A new Gradient tool (D) lines up characters by how dark they really look in your own font, then dithers them so the shading glides instead of falling down a staircase.",
+            fr: "Un nouvel outil Gradient (D) range les caractères selon leur vraie noirceur dans votre propre police, puis les trame pour que le dégradé glisse au lieu de descendre un escalier.",
+        }],
     },
     Release {
         version: "0.1.8",

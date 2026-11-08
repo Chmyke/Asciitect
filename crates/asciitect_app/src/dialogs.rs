@@ -157,8 +157,18 @@ pub enum Dialog {
         path: PathBuf,
         purpose: Purpose,
     },
-    /// Every shortcut, and where the built-in font comes from. `query` is what the person
-    /// searches for; `fresh` is true until the first frame gives the field the focus.
+    /// The help menu under the "?" button, with the row the keyboard highlights. `fresh` is true
+    /// in the frame that opens it, whose key press opened it and must not close it.
+    HelpMenu {
+        selected: usize,
+        fresh: bool,
+    },
+    /// The release notes, newest first.
+    WhatsNew,
+    /// The version, the page of the program and where its fonts and palette come from.
+    About,
+    /// Every shortcut. `query` is what the person searches for; `fresh` is true until the first
+    /// frame gives the field the focus.
     Help {
         query: String,
         fresh: bool,
@@ -298,8 +308,10 @@ pub enum Answer {
     Cancel,
     /// Speaks this language from now on; the Settings panel stays open.
     Language(asciitect_text::Lang),
-    /// Opens the list of shortcuts and the credits, from the Settings panel.
+    /// Opens the list of shortcuts, from the Settings panel.
     ShowHelp,
+    /// Does what a button or a shortcut would: an entry of the help menu.
+    Perform(crate::shortcuts::Action),
     Create {
         cols: u32,
         rows: u32,
@@ -383,6 +395,10 @@ pub enum Answer {
 
 /// Shows the dialog; returns the answer once a button is pressed or the dialog is dismissed.
 pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
+    // A menu, not a question: it opens under its button and dims nothing.
+    if let Dialog::HelpMenu { selected, fresh } = dialog {
+        return crate::help_menu::show(ctx, selected, std::mem::take(fresh));
+    }
     let mut answer = None;
     // The dialogs whose content changes while they are open keep their width, and so does the
     // one with a sentence long enough to make egui hesitate between two widths.
@@ -439,6 +455,10 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             }
             Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
             Dialog::Settings => settings(ui),
+            Dialog::WhatsNew => whats_new(ui),
+            Dialog::About => about(ui),
+            // Shown above, outside the modal of the dialogs.
+            Dialog::HelpMenu { .. } => None,
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -794,7 +814,7 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
         }
     });
     ui.add_space(4.0);
-    let help = crate::shortcuts::Action::Help;
+    let help = crate::shortcuts::Action::Shortcuts;
     if ui
         .button(help.label())
         .on_hover_text(Keyboard::of(ui.ctx()).tip(help))
@@ -903,21 +923,58 @@ fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Op
                     rows(ui, &timeline);
                 }
             });
-            ui.separator();
-            ui.heading(DialogText::Credits.show());
-            for credit in font_credits() {
-                ui.label(credit);
-            }
-            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
-    ui.separator();
-    // Outside the list, so the version, which a bug report needs, never waits for a scroll.
-    ui.weak(
+    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
+}
+
+/// The release notes, newest first, in a list that keeps its height.
+fn whats_new(ui: &mut Ui) -> Option<Answer> {
+    ui.set_width(HELP_WIDTH);
+    ui.heading(crate::shortcuts::Action::WhatsNew.label());
+    egui::ScrollArea::vertical()
+        .max_height(HELP_LIST_HEIGHT)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            for release in asciitect_text::releases() {
+                ui.strong(release.title().show());
+                if release.items.is_empty() {
+                    ui.weak(DialogText::ReleaseQuiet.show());
+                }
+                for item in release.items {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(tag) = item.tag {
+                            ui.strong(tag.text().show());
+                        }
+                        ui.label(item.text());
+                    });
+                }
+                ui.add_space(8.0);
+            }
+        });
+    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
+}
+
+/// The version, which a bug report needs, the page of the program and the credits.
+fn about(ui: &mut Ui) -> Option<Answer> {
+    // Its own width, wide enough for the longest credit: the window never changes it.
+    ui.set_width(HELP_WIDTH);
+    ui.heading(
         DialogText::AppVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
         }
         .show(),
     );
+    ui.hyperlink(crate::help_menu::WEBSITE);
+    ui.separator();
+    ui.strong(DialogText::Credits.show());
+    egui::ScrollArea::vertical()
+        .max_height(HELP_LIST_HEIGHT)
+        .show(ui, |ui| {
+            for credit in font_credits() {
+                ui.label(credit);
+            }
+            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
+        });
     buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
 }
 

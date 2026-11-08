@@ -146,11 +146,18 @@ pub fn top(
         // Right to left: the first button added is the rightmost.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (icon, action) in [
+                (Icon::Help, Action::Help),
                 (Icon::Settings, Action::Settings),
                 (Icon::Fit, Action::ZoomFit),
                 (Icon::ZoomIn, Action::ZoomIn),
             ] {
-                if action_button(ui, icon, action, false, true) {
+                let tip = Keyboard::of(ui.ctx()).tip(action);
+                let response =
+                    icons::button_sized(ui, icon, BUTTON_SIDE, &action.label(), &tip, false, true);
+                if action == Action::Help {
+                    crate::help_menu::remember_anchor(ui.ctx(), response.rect);
+                }
+                if response.clicked() {
                     clicked = Some(action);
                 }
             }
@@ -165,12 +172,12 @@ pub fn top(
     clicked
 }
 
-/// The width of the zoom group at the right end of the top bar, spacings included: the settings
-/// (which also lead to the shortcuts), fit and zoom in buttons, the zoom, and the zoom out button.
+/// The width of the zoom group at the right end of the top bar, spacings included: the help and
+/// settings buttons, fit and zoom in buttons, the zoom, and the zoom out button.
 fn zoom_group_width(ui: &Ui) -> f32 {
     let zooms: Vec<String> = view::zoom_steps().map(view::zoom_label).collect();
     let label = widgets::widest(ui, &zooms, TextStyle::Body).x;
-    4.0 * BUTTON_SIDE + label + 4.0 * ui.spacing().item_spacing.x
+    5.0 * BUTTON_SIDE + label + 5.0 * ui.spacing().item_spacing.x
 }
 
 /// The document name and, right after it, the mark of unsaved changes, in a place of `width`

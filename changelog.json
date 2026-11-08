@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.1.14",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
+        "fr": "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes."
+      }
+    ]
+  },
+  {
     "version": "0.1.13",
     "date": "2026-11-07",
     "items": [
