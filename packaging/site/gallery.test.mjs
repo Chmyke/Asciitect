@@ -2,7 +2,7 @@
 // `node --test packaging/site/*.test.mjs`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planet } from './art/gallery-glyphs.mjs';
+import { aquarium, lighthouse, planet } from './art/gallery-glyphs.mjs';
 
 test('one star alone twinkles in the sky of the planet', () => {
   const { cols, frames } = planet(null);
@@ -19,4 +19,9 @@ test('one star alone twinkles in the sky of the planet', () => {
   const span = (v) => Math.max(...v) - Math.min(...v);
   const where = moving.map((i) => `${i % cols},${Math.floor(i / cols)}`).join(' ');
   assert.ok(span(xs) <= 2 && span(ys) <= 2, `the cells that change are more than one star with its rays: ${where}`);
+});
+
+test('the drawings of the gallery loop without a seam', () => {
+  // Each one draws the frame after its last and throws unless it is the first again.
+  for (const draw of [aquarium, lighthouse, planet]) assert.ok(draw(null).frames.length > 1, draw.name);
 });
