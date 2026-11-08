@@ -450,6 +450,10 @@ impl App {
                 }
             }
             Action::Settings => self.dialog = Some(self.settings_dialog()),
+            Action::ToggleTimeline => {
+                let open = self.panels.animation.timeline_open();
+                self.panels.animation.set_timeline_open(!open);
+            }
             Action::Shortcuts => self.dialog = Some(Dialog::help()),
             Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
             Action::About => self.dialog = Some(Dialog::About),
@@ -509,6 +513,7 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::ToggleTimeline
             | Action::Shortcuts
             | Action::WhatsNew
             | Action::Website

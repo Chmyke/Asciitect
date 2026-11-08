@@ -51,6 +51,7 @@ pub enum ShortcutText {
     ActionRotateLeft,
     ActionHelp,
     ActionSettings,
+    ActionToggleTimeline,
     // The entries of the help menu.
     ActionShortcuts,
     ActionWhatsNew,
@@ -146,6 +147,7 @@ pub enum ShortcutText {
     WhatReferencePanel,
     WhatFilters,
     WhatResetColors,
+    WhatToggleTimeline,
     WhatShortcuts,
     WhatWhatsNew,
     WhatWebsite,

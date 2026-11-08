@@ -184,8 +184,15 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
       par défaut (proposé par moi, non questionné, à confirmer au cadrage).
    c. **Disposition fixe** : pas de réagencement des panneaux. ASCII-36 introuvable (ni dépôt ni
       `recall`).
-   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme. À cadrer
-   puis livrer en un lot.
+   Règle « rien ne bouge » : le dessin garde sa place quand la bande s'ouvre ou se ferme.
+   **Fait le 2026-11-08** (version 0.1.19, fusionné dans `main`, `verify.ps1` PASS) : spec
+   `docs/superpowers/specs/2026-11-08-mode-dessin-design.md`. Bouton « Animate » au bout du coin
+   des calques, touche A ; hauteurs des deux états retenues (`layers-height`). Décisions prises
+   seul, à revoir si besoin : section Calque/Effets au pied de la colonne de droite (fermée par
+   défaut) ; bouton des filtres au bout de l'en-tête de cette section (l'en-tête de la planche
+   était plein) ; libellé français « Modifier la pastille » (l'ancien débordait). Reste à voir à
+   l'œil : la bande repliée et ouverte, la section ouverte à la plus petite fenêtre (la retouche
+   de glyphe y défile).
 
 14. À faire, 2026-11-08, décisions de Mickaël (questions à choix, A1) : **bouton d'aide**, pour
    engager la communauté et aider à maîtriser le logiciel (inspiré du menu « Help »
@@ -200,6 +207,16 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    - Tutoriels (chantier 12), ajouté quand la page est en ligne.
    Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
    bouton à la plus petite fenêtre (règle « rien ne bouge »).
+   **Fait le 2026-11-08** (version 0.1.18, `fc7a262`, `verify.ps1` PASS sur `main`) : bouton « ? »
+   à droite de la roue dentée, menu `help_menu.rs` (F1, flèches, Entrée, Échap ; chaque entrée est
+   une action de la table, sans touche par défaut) ; Nouveautés lues depuis `release_notes.rs`,
+   que `scripts/changelog.mjs write` génère et que son `check` contrôle ; crédits et version
+   passés de la fenêtre des raccourcis à « À propos ». Sur le bureau, le lien s'ouvre par la
+   commande du système (pas de dépendance `webbrowser`). La fenêtre minimale reste à 880 :
+   le passage à 920 décidé en cours de lot est devenu inutile quand le nom et le zoom ont quitté
+   la barre du haut. **Reste, hors de ce lot** : trois petits menus existants ne suivent pas
+   encore la règle des menus (liste d'effets `effects_panel.rs`, réglages de lecture
+   `animation/transport.rs`, liste des filtres `filters.rs`).
 
 15. À faire, 2026-11-08, demande de Mickaël : **tout faire au clavier** (lot 5d élargi). Audit :
    43 actions, une touche chacune ; `shortcuts::rebind` refuse bien un conflit mais **aucun écran
@@ -231,7 +248,7 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    (il est dans le titre), titre « Colors », phrase de couleur ; « Fonts… » sur la ligne du compte
    des glyphes ; éditeur de glyphe sans titre, glyphe à gauche et boutons à sa droite. Reste
    proposé, non fait : la ligne d'onglets (part avec le chantier 12b).
-   **Suite faite le 2026-11-08 (version 0.1.19)**, décisions de Mickaël (planche
+   **Suite faite le 2026-11-08 (version 0.1.20)**, décisions de Mickaël (planche
    `docs/maquettes/une-ligne/planche.png`, A1 et B1) : les catégories de glyphes tiennent sur une
    ligne, chaque onglet montrant un glyphe de sa catégorie dans la police du document (horloge
    pour Recent, grille pour All), son nom en info-bulle et en tête de planche ; pas de menu. La

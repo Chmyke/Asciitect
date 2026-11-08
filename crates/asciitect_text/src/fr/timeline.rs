@@ -122,12 +122,7 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::DeleteKey => "Supprimer la clé".into(),
         T::CopyKey => "Copier la clé".into(),
         T::PasteKey => "Coller la clé".into(),
-        T::Preview => "Aperçu".into(),
-        T::PixelsOneToOne => "Pixels 1:1 · faites défiler pour examiner".into(),
-        T::PixelsReduced { step } => {
-            format!("Pixels 1:{step} · faites défiler pour examiner").into()
-        }
-        T::AnimationPreview => "Aperçu de l'animation".into(),
+        T::Animate => "Animer".into(),
         T::GestureSelectFrames => "Sélectionner des images à la suite".into(),
         T::GestureSelectFramesHow => "Maj + clic sur un numéro d'image".into(),
         T::GesturePickFrames => "Sélectionner des images éparses".into(),

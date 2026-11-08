@@ -142,13 +142,17 @@ export async function press(b, key, code, vk, modifiers = 0, text) {
 /** A letter key; with a modifier it carries no text, as on a real keyboard. */
 export const letter = (b, ch, modifiers = 0) => press(b, ch, 'Key' + ch.toUpperCase(), ch.toUpperCase().charCodeAt(0), modifiers, modifiers ? undefined : ch);
 
-/** A pencil stroke across the canvas. */
+/**
+ * A pencil stroke across the canvas, inside the default drawing whatever the window: from the bench's own
+ * window to 1280 x 800 and at 150 % (the drawing then spans x 383 to 810, y 301 to 436). It stays left of
+ * x 600, where a scenario selects empty cells.
+ */
 export async function stroke(b) {
-  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 330, y: 250, button: 'none' });
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400, y: 330, button: 'none' });
   await sleep(300);
-  await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 330, y: 250, button: 'left', buttons: 1, clickCount: 1 });
-  for (let i = 1; i <= 12; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 330 + i * 15, y: 250 + i * 4, button: 'left', buttons: 1 });
-  await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 510, y: 298, button: 'left', clickCount: 1 });
+  await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 400, y: 330, button: 'left', buttons: 1, clickCount: 1 });
+  for (let i = 1; i <= 12; i++) await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400 + i * 15, y: 330 + i * 4, button: 'left', buttons: 1 });
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 580, y: 378, button: 'left', clickCount: 1 });
   await sleep(500);
 }
 
@@ -425,8 +429,8 @@ await scenario('a right click erases and opens no menu', { inject: [MENU_RECORDE
   // The Rectangle tool shows no preview under the pointer: the capture of the cell is the drawing
   // alone, and a click draws the one cell.
   await letter(b, 'u');
-  const at = { x: 330, y: 250 };
-  const cell = async () => createHash('sha1').update(await b.screenshot(null, { clip: { x: 318, y: 238, width: 24, height: 24, scale: 1 } })).digest('hex');
+  const at = { x: 330, y: 299 };
+  const cell = async () => createHash('sha1').update(await b.screenshot(null, { clip: { x: 318, y: 287, width: 24, height: 24, scale: 1 } })).digest('hex');
   const click = async (button, buttons) => {
     await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons, clickCount: 1 });
     await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, buttons: 0, clickCount: 1 });
@@ -566,8 +570,8 @@ await scenario('the page speaks the language stored in the settings, and follows
 });
 
 /**
- * Where the timeline is in the 1280 x 800 window of the bench, read on a capture of it: the number of
- * frame 1, and the entry "Duplicate frame" of the menu a right click on it opens.
+ * Where the timeline is in the window of the bench once it is open (A), read on a capture of it: the
+ * number of frame 1, and the entry "Duplicate frame" of the menu a right click on it opens.
  */
 const TIMELINE = { frame: { x: 342, y: 532 }, duplicate: { x: 399, y: 575 } };
 
@@ -575,6 +579,9 @@ await scenario("a right click on the timeline opens its menu, not the browser's"
   await waitState(b, 'running');
   await sleep(500);
   const where = `at ${JSON.stringify(TIMELINE)}: has the layout moved? read TIMELINE again`;
+  // A drawing of one frame shows the band folded to its layers: A opens the timeline.
+  await letter(b, 'a');
+  await sleep(300);
   const mouse = (type, at, button, buttons) => b.send('Input.dispatchMouseEvent', { type, ...at, button, ...(buttons === undefined ? {} : { buttons }), clickCount: type === 'mouseMoved' ? 0 : 1 });
   await mouse('mouseMoved', TIMELINE.frame, 'none');
   const hovered = await settled(b);
@@ -688,12 +695,12 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
     await sleep(300);
   };
   // The box that holds the right part of the first loop, which the second loop will bite into.
-  const bite = { x: 450, y: 250, width: 90, height: 100 };
+  const bite = { x: 450, y: 278, width: 90, height: 100 };
   await letter(b, 'q');
   await sleep(300);
   await settled(b);
   const none = await bluePixels(b, bite);
-  await loop(420, 300, 80, 0);
+  await loop(420, 328, 80, 0);
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
   const first = await settled(b);
   const outlined = await bluePixels(b, bite);
@@ -702,14 +709,14 @@ await scenario('a lasso with Alt removes a part, and the keys still reach the pa
   // 350 there) keeps its blue unless the second loop replaces the selection. The part of the second
   // loop outside the first (its right edge is near x 537 to 545 there) gets an outline if the loop
   // adds or replaces, none if it takes a part off.
-  const leftArc = { x: 325, y: 260, width: 55, height: 80 };
-  const outside = { x: 505, y: 275, width: 50, height: 50 };
+  const leftArc = { x: 325, y: 288, width: 55, height: 80 };
+  const outside = { x: 505, y: 303, width: 50, height: 50 };
   const arcBefore = await bluePixels(b, leftArc);
   const outsideBefore = await bluePixels(b, outside);
   // Alt goes down as a real key, then the mouse carries it, then it goes up.
   const alt = { key: 'Alt', code: 'AltLeft', windowsVirtualKeyCode: 18, nativeVirtualKeyCode: 18 };
   await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...alt, modifiers: ALT });
-  await loop(500, 300, 45, ALT);
+  await loop(500, 328, 45, ALT);
   await b.send('Input.dispatchKeyEvent', { type: 'keyUp', ...alt, modifiers: 0 });
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 900, y: 700, button: 'none' });
   const second = await settled(b);

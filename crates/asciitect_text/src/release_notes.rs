@@ -8,7 +8,7 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.19",
+        version: "0.1.20",
         date: "2026-11-08",
         items: &[
             ReleaseItem {
@@ -20,6 +20,22 @@ pub(crate) const RELEASES: &[Release] = &[
                 tag: Some(ReleaseTag::New),
                 en: "The timeline stops saying everything three times: pick milliseconds or frames per second in the settings, and a frame shows its duration only where it changes.",
                 fr: "La timeline arrête de tout dire trois fois : choisissez millisecondes ou images par seconde dans les réglages, et une image n'affiche sa durée que là où elle change.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.19",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.",
+                fr: "Quand vous n'animez pas, la timeline se replie sur vos calques et le dessin récupère la place ; Animer (ou A) la rouvre, et une deuxième image suffit aussi.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The Typographer stays put on the right, animating or not, with the layer settings, effects and filters tucked in a section at its foot.",
+                fr: "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages du calque, les effets et les filtres rangés dans une section à son pied.",
             },
         ],
     },

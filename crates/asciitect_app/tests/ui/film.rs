@@ -247,9 +247,8 @@ fn editor_clip(reel_limit: usize) -> Reel {
 
 /// The second clip: walk the timeline, show the onion skin, play the animation twice.
 fn frames_clip(reel_limit: usize) -> Reel {
+    // An animation: the timeline opens with it.
     let mut window = film_window(ANIMATION);
-    window.get_by_label("Animation").click();
-    window.run();
     // Twice the zoom that fitting leaves, so that the characters read: the drawing then just
     // fills the canvas.
     window.state_mut().editor.view.zoom_centered(2.0);

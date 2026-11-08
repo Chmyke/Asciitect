@@ -15,7 +15,7 @@ use asciitect_core::{
 
 use crate::animation::{DurationUnit, OnionSpan};
 use crate::dialogs::{ExportFormat, ExportSettings};
-pub use crate::layout::DEFAULT_TIMELINE_HEIGHT;
+pub use crate::layout::{DEFAULT_LAYERS_HEIGHT, DEFAULT_TIMELINE_HEIGHT};
 use crate::workshop::{Remembered, chars_of, code_points};
 
 /// Seconds without a change before the settings are stored: a window being dragged is not
@@ -51,9 +51,9 @@ pub struct Preferences {
     pub onion_before: u8,
     pub onion_after: u8,
     pub looping: bool,
-    /// The right panel shows Animation rather than Typographer.
-    pub animation_tab: bool,
+    /// The height of the bottom band with the timeline open, and with it folded to the layers.
     pub timeline_height: f32,
+    pub layers_height: f32,
     /// The tool of the right mouse button: never Select, Text, Reference or Move layer.
     pub right_tool: Tool,
     /// The tips of the pencil and of the eraser: an outline and a size.
@@ -98,8 +98,8 @@ impl Default for Preferences {
             onion_before: OnionSpan::default().before,
             onion_after: OnionSpan::default().after,
             looping: true,
-            animation_tab: false,
             timeline_height: DEFAULT_TIMELINE_HEIGHT,
+            layers_height: DEFAULT_LAYERS_HEIGHT,
             right_tool: Tool::Eraser,
             pencil_tip: BrushTip::default(),
             eraser_tip: BrushTip::default(),
@@ -142,8 +142,8 @@ impl Preferences {
         out.push_str(&format!("onion-before {}\n", self.onion_before)); // text-ok
         out.push_str(&format!("onion-after {}\n", self.onion_after)); // text-ok
         out.push_str(&format!("looping {}\n", flag(self.looping))); // text-ok
-        out.push_str(&format!("animation-tab {}\n", flag(self.animation_tab))); // text-ok
         out.push_str(&format!("timeline-height {}\n", self.timeline_height)); // text-ok
+        out.push_str(&format!("layers-height {}\n", self.layers_height)); // text-ok
         out.push_str(&format!("right-tool {}\n", tool_name(self.right_tool))); // text-ok
         out.push_str(&format!("pencil-brush {}\n", tip_text(self.pencil_tip))); // text-ok
         out.push_str(&format!("eraser-brush {}\n", tip_text(self.eraser_tip))); // text-ok
@@ -206,8 +206,8 @@ impl Preferences {
                 "onion-before" => keep(&mut prefs.onion_before, onion_count(value)), // text-ok
                 "onion-after" => keep(&mut prefs.onion_after, onion_count(value)), // text-ok
                 "looping" => keep(&mut prefs.looping, flag_of(value)), // text-ok
-                "animation-tab" => keep(&mut prefs.animation_tab, flag_of(value)), // text-ok
                 "timeline-height" => keep(&mut prefs.timeline_height, height_of(value)), // text-ok
+                "layers-height" => keep(&mut prefs.layers_height, height_of(value)), // text-ok
                 "right-tool" => keep(&mut prefs.right_tool, tool_of(value)), // text-ok
                 "pencil-brush" => keep(&mut prefs.pencil_tip, tip_of(value)), // text-ok
                 "eraser-brush" => keep(&mut prefs.eraser_tip, tip_of(value)), // text-ok
@@ -678,8 +678,8 @@ mod tests {
             onion_before: 2,
             onion_after: 3,
             looping: false,
-            animation_tab: true,
             timeline_height: 260.5,
+            layers_height: 95.5,
             right_tool: Tool::Fill,
             pencil_tip: BrushTip::new(TipShape::Vertical, 7),
             eraser_tip: BrushTip::new(TipShape::Square, 20),
@@ -743,8 +743,8 @@ mod tests {
         onion-before 2\n\
         onion-after 3\n\
         looping 0\n\
-        animation-tab 1\n\
         timeline-height 260.5\n\
+        layers-height 95.5\n\
         right-tool fill\n\
         pencil-brush vertical 7\n\
         eraser-brush square 20\n\
@@ -1288,8 +1288,8 @@ mod tests {
              onion-before 1\n\
              onion-after 1\n\
              looping 1\n\
-             animation-tab 0\n\
              timeline-height 210\n\
+             layers-height 112\n\
              right-tool eraser\n\
              pencil-brush round 1\n\
              eraser-brush round 1\n\
@@ -1337,5 +1337,16 @@ mod tests {
         let under_a_file = FileStore::new(path.join("nothing.txt"));
         assert!(!under_a_file.write("text\n"));
         assert_eq!(under_a_file.read(), None);
+    }
+
+    #[test]
+    fn the_animation_tab_of_an_older_file_is_read_as_nothing() {
+        // The right column has no tab since 0.1.14: the line of an older file changes nothing.
+        let text = "asciitect-preferences 1\nanimation-tab 1\ngrid 1\n"; // text-ok
+        let expected = Preferences {
+            grid: true,
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_text(text), expected);
     }
 }

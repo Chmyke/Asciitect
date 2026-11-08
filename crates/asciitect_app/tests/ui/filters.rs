@@ -208,7 +208,7 @@ fn the_filters_button_lists_the_four_filters_and_one_opens_its_panel() {
 /// In the smallest window as in the usual one, the button ends the row of the tabs of the right
 /// column, as tall as they are: the row keeps its height, so nothing under it moves.
 #[test]
-fn the_filters_button_ends_the_row_of_the_tabs_of_the_right_column() {
+fn the_filters_button_ends_the_header_of_the_layer_section() {
     for size in [
         USUAL_SIZE,
         vec2(
@@ -220,16 +220,19 @@ fn the_filters_button_ends_the_row_of_the_tabs_of_the_right_column() {
         let button = window
             .get_by_role_and_label(Role::Button, &EffectText::Filters.show())
             .rect();
-        let tab = window.get_by_label("Animation").rect();
-        assert!(button.left() > tab.right(), "{size:?}: {button:?} {tab:?}");
-        assert_eq!(
-            (button.top(), button.bottom()),
-            (tab.top(), tab.bottom()),
-            "{size:?}"
+        // After the tabs Layer and Effects, on their line.
+        let effects = window
+            .get_by_label(&EffectText::EffectsTab { count: 0 }.show())
+            .rect();
+        assert!(
+            button.left() > effects.right(),
+            "{size:?}: {button:?} {effects:?}"
+        );
+        assert!(
+            (button.center().y - effects.center().y).abs() <= 1.0,
+            "{size:?}: {button:?} {effects:?}"
         );
         assert!(button.right() <= size.x, "{size:?}");
-        let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
-        assert!(fonts.top() >= button.bottom(), "{size:?}");
     }
 }
 

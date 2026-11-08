@@ -148,7 +148,7 @@ const FROM_HASH = 'the # among the glyphs under From';
 const FILTER_TO = 'To button of the panel of Replace glyph';
 const TO_AT = 'the @ among the glyphs under To';
 const FILTER_APPLY = 'Apply button of the panel of a filter';
-// The Animation tab of the right column; in the transport of the timeline, Duplicate frame, First
+// The Animate button of the folded band, which opens the timeline; in its transport, Duplicate frame, First
 // frame and Last frame; at the foot of the column, the Effects tab of the section, its Add effect
 // button and the entry Hue / Saturation of the list it opens; on the row of that effect, the triangle
 // that shows or hides its settings and its menu, with the entry Apply of that menu; and, settings
@@ -157,7 +157,7 @@ const FILTER_APPLY = 'Apply button of the panel of a filter';
 // an end misses it at the first change. The slider is pressed in its middle and dragged far past an
 // end instead, which gives that end's value however wide the slider is.
 const COLOR_12 = 'swatch Color 12 of the palette of a new drawing (ea4f36, a red the hue turns)';
-const ANIMATION_TAB = 'Animation tab of the right column';
+const ANIMATE_BUTTON = 'Animate button at the end of the corner of the folded band of the layers';
 const DUPLICATE_FRAME = 'Duplicate frame button of the timeline';
 const FIRST_FRAME = 'First frame button of the timeline';
 const LAST_FRAME = 'Last frame button of the timeline';
@@ -170,42 +170,42 @@ const HUE_MENU_APPLY = 'Apply entry of the menu of the row of Hue / Saturation';
 const HUE_DIAMOND = 'diamond of the setting Hue';
 const HUE_SLIDER = 'middle of the slider of Hue (dragged past an end for -180 or 180)';
 const CLICKS = {
-  [FONTS_BUTTON]: { x: 1045, y: 129 },
+  [FONTS_BUTTON]: { x: 1045, y: 85 },
   [FONT_ROW]: { x: 1100, y: 136 },
   [FONT_EXPORT]: { x: 1150, y: 153 },
   [YOURS_ROW]: { x: 1100, y: 524 },
   [YOURS_EXPORT]: { x: 1150, y: 541 },
   [MIRROR_TOGGLE]: { x: 889, y: 89 },
-  // The tabs of the glyph sheet take one row since 0.1.19: the sheet starts 16 points higher.
-  [SLASH_GLYPH]: { x: 1216, y: 204 },
+  // The tabs of the glyph sheet take one row since 0.1.20: the sheet starts 16 points higher.
+  [SLASH_GLYPH]: { x: 1209, y: 152 },
   [REFERENCE_BUTTON]: { x: 276, y: 47 },
   [IMPORT_IMAGE]: { x: 291, y: 87 },
   [CONVERT_REFERENCE]: { x: 340, y: 301 },
   [CONTRAST]: { x: 360, y: 505 },
   [APPLY]: { x: 871, y: 774 },
-  [FILTERS_BUTTON]: { x: 1255, y: 85 },
-  [REPLACE_GLYPH]: { x: 1205, y: 254 },
+  [FILTERS_BUTTON]: { x: 1254, y: 649 },
+  [REPLACE_GLYPH]: { x: 1188, y: 615 },
   [FILTER_FROM]: { x: 1030, y: 149 },
   [FROM_HASH]: { x: 1105, y: 181 },
   [FILTER_TO]: { x: 1030, y: 216 },
   [TO_AT]: { x: 1027, y: 351 },
   [FILTER_APPLY]: { x: 1211, y: 729 },
   [COLOR_12]: { x: 145, y: 118 },
-  [ANIMATION_TAB]: { x: 1166, y: 85 },
-  // One unit of duration since 0.1.19: no frame rate beside the field, the frame buttons 62 points left.
-  [DUPLICATE_FRAME]: { x: 581, y: 585 },
-  [FIRST_FRAME]: { x: 70, y: 585 },
-  [LAST_FRAME]: { x: 225, y: 585 },
-  [EFFECTS_TAB]: { x: 1124, y: 553 },
-  [ADD_EFFECT]: { x: 1050, y: 453 },
-  [HUE_ENTRY]: { x: 1084, y: 486 },
-  [HUE_SETTINGS]: { x: 1052, y: 473 },
-  [HUE_MENU]: { x: 1253, y: 473 },
-  [HUE_MENU_APPLY]: { x: 1220, y: 583 },
-  [HUE_DIAMOND]: { x: 1104, y: 493 },
+  [ANIMATE_BUTTON]: { x: 282, y: 686 },
+  // One unit of duration since 0.1.20: no frame rate beside the field, the frame buttons 62 points left.
+  [DUPLICATE_FRAME]: { x: 581, y: 584 },
+  [FIRST_FRAME]: { x: 70, y: 584 },
+  [LAST_FRAME]: { x: 225, y: 584 },
+  [EFFECTS_TAB]: { x: 1124, y: 551 },
+  [ADD_EFFECT]: { x: 1050, y: 451 },
+  [HUE_ENTRY]: { x: 1084, y: 484 },
+  [HUE_SETTINGS]: { x: 1052, y: 471 },
+  [HUE_MENU]: { x: 1246, y: 471 },
+  [HUE_MENU_APPLY]: { x: 1213, y: 581 },
+  [HUE_DIAMOND]: { x: 1104, y: 491 },
   // The slider ran from 1125 to 1176 when measured: its middle stays inside it through a change of
   // some twenty points of its width.
-  [HUE_SLIDER]: { x: 1150, y: 493 },
+  [HUE_SLIDER]: { x: 1150, y: 491 },
 };
 
 /**
@@ -556,9 +556,12 @@ export async function fileScenarios(kit) {
     check(`${what}: the Fonts button of the side panel opens the font window (the picture changes)`, apart(panel, before) && apart(panel, hovered), where);
     return { panel, hovered };
   }
-  /** The pointer rests on an empty spot: no hovered cell in the status line, before or after a window. */
+  /**
+   * The pointer rests on an empty spot of the top bar, away from the canvas whatever the band below it
+   * shows: no hovered cell in the status line, before or after a window.
+   */
   const park = async (b) => {
-    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 640, y: 650, button: 'none' });
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 850, y: 48, button: 'none' });
     await sleep(400);
   };
   const fixedWindow = async (b) => {
@@ -1089,20 +1092,20 @@ export async function fileScenarios(kit) {
     const mouse = (type, x, y, buttons) => b.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
     // A rectangle on cells nothing was drawn on, then a press inside it that moves: the selection is
     // lifted and floats above the drawing for as long as the button is down.
-    await mouse('mouseMoved', 600, 310, 0);
-    await mouse('mousePressed', 600, 310, 1);
-    for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 310 + i * 12, 1);
-    await mouse('mouseReleased', 680, 390, 0);
+    await mouse('mouseMoved', 600, 336, 0);
+    await mouse('mousePressed', 600, 336, 1);
+    for (let i = 1; i <= 6; i++) await mouse('mouseMoved', 600 + i * 12, 336 + i * 12, 1);
+    await mouse('mouseReleased', 680, 416, 0);
     await sleep(400);
     check('selecting changed nothing in the drawing (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
-    await mouse('mousePressed', 640, 350, 1);
-    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 350 - i * 6, 1);
+    await mouse('mousePressed', 640, 376, 1);
+    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 640 + i * 8, 376 - i * 6, 1);
     await sleep(500);
     check('lifting the selection changed nothing in the drawing yet (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const lifted = await page.leave(false);
     check('with the selection floating, leaving shows the confirmation of the browser', lifted.asked[0] === 'beforeunload' && !lifted.left, JSON.stringify(lifted));
     check('answering "stay" keeps the page', (await b.eval('location.href')).startsWith(main.url), await b.eval('location.href'));
-    await mouse('mouseReleased', 672, 326, 0);
+    await mouse('mouseReleased', 672, 352, 0);
     await sleep(500);
     check('putting the selection down on empty cells left the drawing as saved (the title has no star)', (await b.eval('document.title')) === 'saved - Asciitect', await b.eval('document.title'));
     const down = await page.leave();
@@ -1294,7 +1297,7 @@ export async function fileScenarios(kit) {
     const off = toggle((await still(b))[0]);
     await at(CLICKS[MIRROR_TOGGLE].x, CLICKS[MIRROR_TOGGLE].y);
     await at(CLICKS[SLASH_GLYPH].x, CLICKS[SLASH_GLYPH].y);
-    await at(373, 287); // column 10, row 5 of the canvas (its top-left corner is at 289, 244)
+    await at(373, 336); // column 10, row 5 of the canvas (its top-left corner is at 289, 293)
     await park(b);
     const lit = toggle((await still(b))[0]);
     check('the Mirror left-right toggle lights up (its picture changes)', !off.equals(lit));
@@ -1358,15 +1361,15 @@ export async function fileScenarios(kit) {
       await park(b);
     };
     await park(b);
-    const blank1 = await strip(280), blank3 = await strip(370);
-    await line(310);
-    const rows1 = band(blank1, await strip(280));
+    const blank1 = await strip(306), blank3 = await strip(396);
+    await line(336);
+    const rows1 = band(blank1, await strip(306));
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
     await press(b, ']', 'BracketRight', 221, 0, ']');
     await sleep(200);
-    await line(410);
-    const rows3 = band(blank3, await strip(370));
+    await line(436);
+    const rows3 = band(blank3, await strip(396));
     // The default font is 8 x 8 and the canvas is shown at 1x, so a cell is 8 pixel rows and the glyph of
     // the pencil inks 7 of them: a band of n cell rows is 8 * (n - 1) + 7 pixel rows high.
     const cellRows = (rows) => (rows + 1) / 8;
@@ -1395,8 +1398,8 @@ export async function fileScenarios(kit) {
     // The default drawing is 80 x 25 cells of 8 x 8 pixels at 1x: these boxes are a few cells apart
     // everywhere. The right edge of the first crosses the top of the second, and the left edge of the
     // second crosses the bottom of the first: two crosses, and each box keeps its four corners.
-    await drag(340, 261, 440, 341);
-    await drag(390, 296, 490, 376);
+    await drag(340, 312, 440, 392);
+    await drag(390, 347, 490, 427);
     check('the two boxes put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
     await ctrl(b, 's');
     await typeText(b, 'boxes');
@@ -1562,8 +1565,8 @@ export async function fileScenarios(kit) {
     silent(b);
   });
 
-  // A live effect laid and animated by hand: four red `#` pasted, the frame duplicated twice, then on
-  // the Animation tab, Effects, Add effect, Hue / Saturation, its settings shown, Hue animated and set
+  // A live effect laid and animated by hand: four red `#` pasted, the timeline opened, the frame
+  // duplicated twice, then Effects, Add effect, Hue / Saturation, its settings shown, Hue animated and set
   // to 180 on the last frame and to -180 on the first. All reached by position (see CLICKS) in the
   // window of VIEWPORT. The saved file keeps the effect and its two keys; asciitect-cli renders the
   // first two frames apart (the middle frame is half a turn from the ends), and the GIF of the page is
@@ -1604,7 +1607,7 @@ export async function fileScenarios(kit) {
     await sleep(500);
     await enter(b); // lays the paste
     check('the four # laid put the star in the tab title', (await titleBecomes(b, 'Untitled * - Asciitect')) === 'Untitled * - Asciitect', await b.eval('document.title'));
-    await at(CLICKS[ANIMATION_TAB]);
+    await at(CLICKS[ANIMATE_BUTTON]); // the timeline opens: the layout is then the one of an animation
     await at(CLICKS[DUPLICATE_FRAME]);
     await at(CLICKS[DUPLICATE_FRAME]);
     await park(b);

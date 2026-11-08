@@ -4,7 +4,7 @@
 use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_core::{Document, Reference};
-use asciitect_text::{BarText, EffectText, LayerText, Phrase, ToolText};
+use asciitect_text::{EffectText, LayerText, Phrase, ToolText};
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
@@ -21,10 +21,6 @@ fn press_label(window: &mut Window, label: &str) {
 fn press_button(window: &mut Window, label: &str) {
     window.get_by_role_and_label(Role::Button, label).click();
     window.run();
-}
-
-pub fn animation_tab(window: &mut Window) {
-    press_label(window, &BarText::Animation.show());
 }
 
 /// A drawing with a reference picture, as the workshop converts it.
@@ -64,18 +60,17 @@ pub fn screens() -> Vec<Screen> {
         ("big pixels", tool(Action::BigPixels)),
         ("reference", tool(Action::ReferenceTool)),
         ("move layer", tool(Action::MoveLayerTool)),
-        ("animation", Box::new(animation_tab)),
+        // The timeline open, as its Animate button or its key opens it.
+        ("timeline", tool(Action::ToggleTimeline)),
         (
             "layer",
             Box::new(|window: &mut Window| {
-                animation_tab(window);
                 press_label(window, &LayerText::Section.show());
             }),
         ),
         (
             "effects",
             Box::new(|window: &mut Window| {
-                animation_tab(window);
                 press_label(window, &EffectText::EffectsTab { count: 0 }.show());
             }),
         ),

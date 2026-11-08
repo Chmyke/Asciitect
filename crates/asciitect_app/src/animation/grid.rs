@@ -303,7 +303,12 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
         panel.grid.unfold(layer);
     }
     let session = &editor.session;
-    let frames = session.doc().frames().len();
+    // Folded, the grid is its column of layers: no frame has a column.
+    let frames = if panel.timeline_open() {
+        session.doc().frames().len()
+    } else {
+        0
+    };
     let layers = session.doc().layers().len();
     panel.grid.unfolded.retain(|&layer| layer < layers);
     let lines = lines(session.doc(), &panel.grid.unfolded);
@@ -1148,6 +1153,18 @@ fn corner(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &
                     commands::act(editor, panel, action, ui.input(|i| i.time));
                 }
             }
+            // At the end of the corner, in the same place whether the timeline is open or not.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = panel.timeline_open();
+                let action = Action::ToggleTimeline;
+                let tip = keyboard.tip_as(action, &action.label(), &action.what());
+                let animate = ui
+                    .add(egui::Button::selectable(open, TimelineText::Animate.show()))
+                    .on_hover_text(tip);
+                if animate.clicked() {
+                    panel.set_timeline_open(!open);
+                }
+            });
         },
     );
 }

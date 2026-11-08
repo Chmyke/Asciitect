@@ -13,6 +13,7 @@ mod brush_tip;
 mod canvas;
 mod colors;
 mod commands;
+mod drawing_mode;
 mod effects_panel;
 mod failure;
 mod files;

@@ -83,6 +83,8 @@ pub enum Action {
     ReferencePanel,
     Filters,
     ResetColors,
+    /// Opens the timeline, or folds it to the layers.
+    ToggleTimeline,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -126,7 +128,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 71] = [
+    pub const ALL: [Action; 72] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -198,6 +200,7 @@ impl Action {
         Self::ReferencePanel,
         Self::Filters,
         Self::ResetColors,
+        Self::ToggleTimeline,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -275,6 +278,7 @@ impl Action {
             Self::ReferencePanel => ShortcutText::ActionReferencePanel,
             Self::Filters => ShortcutText::ActionFilters,
             Self::ResetColors => ShortcutText::ActionResetColors,
+            Self::ToggleTimeline => ShortcutText::ActionToggleTimeline,
         };
         name.to_string()
     }
@@ -353,6 +357,7 @@ impl Action {
             Self::ReferencePanel => ShortcutText::WhatReferencePanel,
             Self::Filters => ShortcutText::WhatFilters,
             Self::ResetColors => ShortcutText::WhatResetColors,
+            Self::ToggleTimeline => ShortcutText::WhatToggleTimeline,
         }
         .to_string()
     }
@@ -439,6 +444,7 @@ impl Action {
             Self::ReferencePanel => shift(Key::I),
             Self::Filters => shift(Key::F),
             Self::ResetColors => shift(Key::X),
+            Self::ToggleTimeline => plain(Key::A),
         }
     }
 
@@ -1130,7 +1136,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 71);
+        assert_eq!(Action::ALL.len(), 72);
     }
 
     #[test]

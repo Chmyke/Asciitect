@@ -91,15 +91,3 @@ fn the_group_entries_read_as_the_menu_shows_them() {
         "Layer 3 content"
     );
 }
-
-#[test]
-fn the_preview_names_the_reduction_of_the_pixels() {
-    assert_eq!(
-        TimelineText::PixelsOneToOne.to_string(),
-        "1:1 pixels \u{b7} scroll to inspect"
-    );
-    assert_eq!(
-        TimelineText::PixelsReduced { step: 4 }.to_string(),
-        "1:4 pixels \u{b7} scroll to inspect"
-    );
-}
