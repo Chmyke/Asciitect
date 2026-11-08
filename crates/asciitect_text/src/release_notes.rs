@@ -8,13 +8,55 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.16",
+        version: "0.1.18",
         date: "2026-11-08",
         items: &[
             ReleaseItem {
                 tag: Some(ReleaseTag::New),
                 en: "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
                 fr: "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.17",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.",
+                fr: "Gardez Maj enfoncée avec le crayon ou la gomme : un clic trace un trait droit depuis votre dernier point, et un glisser reste bien à l'horizontale ou à la verticale, comme dans votre logiciel de dessin préféré.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.",
+                fr: "Une barre d'outils plus légère : rectangle, ellipse et cadres partagent maintenant un seul bouton (recliquez pour choisir), et l'outil Ligne prend sa retraite, Maj fait son travail.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.",
+                fr: "La nouvelle pipette à côté du champ hexa (Ctrl+I) attrape n'importe quelle couleur de l'écran, même dans une autre fenêtre, avec une loupe pour viser le pixel exact ; son code file aussi dans le presse-papiers.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.",
+                fr: "Maj+C envoie une couleur sur le glyphe et Maj+B sur le fond : la case sous la souris, celle que vous venez de cliquer, ou le pixel de la loupe.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.16",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Buttons went on a word diet: most are clean icons now, and hovering any button tells you what it does and its shortcut, with new keys for the timeline, the layers, the grid and more.",
+                fr: "Les boutons ont fait régime : la plupart sont de simples icônes, et le survol de n'importe quel bouton dit ce qu'il fait et son raccourci, avec de nouvelles touches pour la timeline, les calques, la grille et plus encore.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "Save finally looks like a floppy disk instead of an import, and the eraser and the paint bucket got a makeover you will spot at a glance.",
+                fr: "Enregistrer ressemble enfin à une disquette plutôt qu'à un import, et la gomme comme le seau de peinture ont fait peau neuve, reconnaissables d'un coup d'œil.",
             },
         ],
     },

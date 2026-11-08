@@ -496,6 +496,39 @@ enum Choice {
 }
 
 impl Choice {
+    /// What the answer does, as its tooltip says it.
+    fn what(self) -> DialogText {
+        match self {
+            Self::Create => DialogText::WhatCreate,
+            Self::Cancel => DialogText::WhatCancel,
+            Self::SaveChanges => DialogText::WhatSaveChanges,
+            Self::DiscardChanges => DialogText::WhatDiscardChanges,
+            Self::Ok => DialogText::WhatOk,
+            Self::Recover => DialogText::WhatRecover,
+            Self::DiscardBackups => DialogText::WhatDiscardBackups,
+            Self::Later => DialogText::WhatLater,
+            Self::Back => DialogText::WhatBack,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Replace => DialogText::WhatReplace,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::SaveAs => DialogText::WhatSaveAs,
+            Self::Close => DialogText::WhatClose,
+        }
+    }
+
+    /// The key that gives the answer: Enter for the one that goes on and keeps everything,
+    /// Escape for the ones that close the dialog as it is. An answer that loses or writes over
+    /// something has none, so that no key gives it by reflex.
+    fn key(self) -> Option<egui::Key> {
+        match self {
+            Self::Create | Self::SaveChanges | Self::Ok | Self::Recover => Some(egui::Key::Enter),
+            Self::Cancel | Self::Later | Self::Back | Self::Close => Some(egui::Key::Escape),
+            Self::DiscardChanges | Self::DiscardBackups => None,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Replace | Self::SaveAs => None,
+        }
+    }
+
     fn label(self) -> Cow<'static, str> {
         match self {
             Self::Create => DialogText::Create.show(),
@@ -516,17 +549,57 @@ impl Choice {
     }
 }
 
-/// A row of buttons; returns the one pressed.
+/// A row of buttons; returns the one pressed, or the one whose key is Enter when Enter is
+/// pressed out of a field. Escape is the dialog's own: it closes it as it is.
 fn buttons(ui: &mut Ui, choices: &[Choice]) -> Option<Choice> {
     let mut pressed = None;
     ui.horizontal(|ui| {
         for &choice in choices {
-            if ui.button(choice.label()).clicked() {
+            if answer_button(ui, &choice.label(), choice.what(), choice.key(), true) {
                 pressed = Some(choice);
             }
         }
     });
-    pressed
+    let entered = crate::widgets::enter_answers(ui);
+    pressed.or_else(|| {
+        entered
+            .then(|| {
+                choices
+                    .iter()
+                    .copied()
+                    .find(|c| c.key() == Some(egui::Key::Enter))
+            })
+            .flatten()
+    })
+}
+
+/// The Cancel of a dialog, which Escape gives too.
+pub(crate) fn cancel_button(ui: &mut Ui) -> bool {
+    let cancel = CommonText::Cancel.show();
+    answer_button(
+        ui,
+        &cancel,
+        DialogText::WhatCancel,
+        Some(egui::Key::Escape),
+        true,
+    )
+}
+
+/// A worded button of a dialog: its tooltip says what it does, and its key when it has one.
+/// Returns whether it was clicked.
+fn answer_button(
+    ui: &mut Ui,
+    name: &str,
+    what: DialogText,
+    key: Option<egui::Key>,
+    enabled: bool,
+) -> bool {
+    let key = key.map(crate::shortcuts::key_name);
+    let tip = crate::shortcuts::tip(name, &what.show(), key.as_deref());
+    ui.add_enabled(enabled, egui::Button::new(name))
+        .on_hover_text(&tip)
+        .on_disabled_hover_text(&tip)
+        .clicked()
 }
 
 /// A whole number from 1 to `max`, with its label as accessible name.
@@ -592,8 +665,15 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
             (ExportFormat::Gif, DialogText::FormatGif),
             (ExportFormat::Text, DialogText::FormatTxt),
         ] {
+            let what = match choice {
+                ExportFormat::Png => DialogText::WhatFormatPng,
+                ExportFormat::Gif => DialogText::WhatFormatGif,
+                ExportFormat::Text => DialogText::WhatFormatTxt,
+            };
+            let tip = crate::shortcuts::tip(&label.show(), &what.show(), None);
             if ui
                 .selectable_label(*format == choice, label.show())
+                .on_hover_text(tip)
                 .clicked()
                 && *format != choice
             {
@@ -633,20 +713,18 @@ fn export(ui: &mut Ui, view: ExportView) -> Option<Answer> {
     if !saves_files {
         ui.label(DialogText::FileExportDesktopOnly.show());
     }
+    let ready = can_export && saves_files;
+    let entered = ready && crate::widgets::enter_answers(ui);
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                can_export && saves_files,
-                egui::Button::new(DialogText::Export.show()),
-            )
-            .clicked()
-        {
+        let export = DialogText::Export.show();
+        let enter = Some(egui::Key::Enter);
+        if answer_button(ui, &export, DialogText::WhatExport, enter, ready) || entered {
             match *format {
                 ExportFormat::Png => Some(Answer::Export { scale: *scale }),
                 ExportFormat::Gif => gif.bytes().map(|bytes| Answer::ExportGif { bytes }),
                 ExportFormat::Text => text.text().map(|text| Answer::ExportText { text }),
             }
-        } else if ui.button(CommonText::Cancel.show()).clicked() {
+        } else if cancel_button(ui) {
             Some(Answer::Cancel)
         } else {
             None
@@ -717,15 +795,12 @@ fn save_drawing(
         then,
     };
     ui.horizontal(|ui| {
-        if ui
-            .add_enabled(
-                problem.is_none(),
-                egui::Button::new(DialogText::Download.show()),
-            )
-            .clicked()
-        {
+        let name_ok = problem.is_none();
+        let enter = Some(egui::Key::Enter);
+        let label = DialogText::Download.show();
+        if answer_button(ui, &label, DialogText::WhatDownload, enter, name_ok) {
             Some(download(name))
-        } else if ui.button(CommonText::Cancel.show()).clicked() {
+        } else if cancel_button(ui) {
             Some(Answer::Cancel)
         } else if entered && problem.is_none() {
             Some(download(name))
@@ -804,8 +879,11 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
         ui.label(DialogText::Language.show());
         let current = asciitect_text::lang();
         for lang in asciitect_text::Lang::ALL {
+            let tip =
+                crate::shortcuts::tip(lang.native_name(), &DialogText::WhatLanguage.show(), None);
             if ui
                 .selectable_label(lang == current, lang.native_name())
+                .on_hover_text(tip)
                 .clicked()
                 && lang != current
             {
@@ -824,7 +902,9 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
     }
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
-        if ui.button(CommonText::Close.show()).clicked() {
+        let close = CommonText::Close.show();
+        let esc = Some(egui::Key::Escape);
+        if answer_button(ui, &close, DialogText::WhatClose, esc, true) {
             answer = Some(Answer::Cancel);
         }
     });

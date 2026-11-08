@@ -27,7 +27,10 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
         B::Transparency => "Transparency".into(),
         B::Typographer => "Typographer".into(),
         B::Animation => "Animation".into(),
-        B::Fonts => "Fonts…".into(),
+        B::WhatTypographer => "glyphs, colors and fonts".into(),
+        B::WhatAnimation => "the timeline, its layers and their effects".into(),
+        B::WhatApplyPaste => "sets the floating paste down".into(),
+        B::WhatCancelPaste => "drops the floating paste".into(),
         B::Untitled => "Untitled".into(),
     }
 }

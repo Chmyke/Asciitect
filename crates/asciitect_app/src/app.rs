@@ -9,6 +9,7 @@ mod settings;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use asciitect_core::Well;
 use asciitect_text::FileText;
 use eframe::egui::{self, Ui, ViewportCommand};
 
@@ -208,6 +209,7 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        crate::widgets::note_typing(ui.ctx());
         if self.modal_open() {
             self.panels.animation.playback.stop();
         }
@@ -225,6 +227,7 @@ impl App {
         if let Some(action) = layout::show(ui, &mut self.editor, &mut self.panels, notice) {
             self.perform(action);
         }
+        crate::colors::screen_pick(ui.ctx(), &mut self.editor.session, &mut self.panels.colors);
         // A dialog takes the place of the reference panel, which ends its drag, if any.
         if self.dialog.is_some() {
             self.panels.reference.open = false;
@@ -383,6 +386,26 @@ impl App {
             self.step_brush(step);
             return;
         }
+        // The timeline's own actions do what its buttons do, playing or not.
+        let animation = &mut self.panels.animation;
+        let now = animation.now;
+        if crate::animation::commands::act(&mut self.editor, animation, action, now) {
+            return;
+        }
+        // What the canvas shows and the panels that open: settings, not edits, which leave a
+        // playback running.
+        let surface = &mut self.panels.surface;
+        match action {
+            Action::Grid => surface.grid = !surface.grid,
+            Action::Transparency => surface.transparency = !surface.transparency,
+            Action::ReferencePanel => self.panels.reference.toggle(),
+            Action::Filters => self.panels.filters.toggle_list(),
+            _ => self.change(action),
+        }
+    }
+
+    /// The actions that stop a playback: the edits, the tools and the windows.
+    fn change(&mut self, action: Action) {
         self.panels.animation.playback.stop();
         if let Some(tool) = action.tool() {
             if let Some(shape) = action.select_shape() {
@@ -431,6 +454,19 @@ impl App {
             Action::WhatsNew => self.dialog = Some(Dialog::WhatsNew),
             Action::About => self.dialog = Some(Dialog::About),
             Action::Website => self.opening_website = true,
+            Action::ScreenPicker => self.panels.colors.screen.request(),
+            Action::ColorToGlyph => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Glyph),
+            Action::ColorToBackground => self
+                .panels
+                .colors
+                .send_to(&mut self.editor.session, Well::Background),
+            Action::Fonts => {
+                self.editor.session.finish_glyph_stroke();
+                self.panels.fonts.open(&mut self.editor);
+            }
             _ => self.edit(action),
         }
     }
@@ -459,8 +495,9 @@ impl App {
                 .zoom_centered(crate::view::zoom_out(editor.view.zoom)),
             Action::ZoomFit => editor.fit_pending = true,
             Action::SwapColors => session.swap_brush_colors(),
+            Action::ResetColors => session.reset_brush_colors(),
             Action::ToggleReference => session.toggle_reference(),
-            // Files, help, tools and turns are handled by `perform`.
+            // Files, help, tools, turns and the colors sent to a well are handled by `perform`.
             Action::FlipHorizontal
             | Action::FlipVertical
             | Action::RotateRight
@@ -476,9 +513,11 @@ impl App {
             | Action::WhatsNew
             | Action::Website
             | Action::About
+            | Action::ScreenPicker
+            | Action::ColorToGlyph
+            | Action::ColorToBackground
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse
@@ -494,7 +533,28 @@ impl App {
             | Action::ReferenceTool
             | Action::MoveLayerTool
             | Action::SmallerBrush
-            | Action::LargerBrush => {}
+            | Action::LargerBrush
+            | Action::Fonts
+            | Action::Grid
+            | Action::Transparency
+            | Action::ReferencePanel
+            | Action::Filters
+            | Action::PlayPause
+            | Action::PreviousFrame
+            | Action::NextFrame
+            | Action::FirstFrame
+            | Action::LastFrame
+            | Action::LoopPlayback
+            | Action::OnionSkin
+            | Action::AddFrame
+            | Action::DuplicateFrame
+            | Action::DeleteFrame
+            | Action::MoveFrameLeft
+            | Action::MoveFrameRight
+            | Action::AddLayer
+            | Action::DeleteLayer
+            | Action::MoveLayerUp
+            | Action::MoveLayerDown => {}
         }
     }
 

@@ -198,7 +198,6 @@ fn act(rng: &mut Rng, s: &mut Session) -> &'static str {
             s.set_tool(rng.pick(&[
                 Tool::Pencil,
                 Tool::Eraser,
-                Tool::Line,
                 Tool::Rect,
                 Tool::Ellipse,
                 Tool::Fill,
@@ -721,15 +720,17 @@ fn mirrored_run(seed: u64, gestures: usize) -> Result<(), String> {
     }
     let mut done = Vec::new();
     for _ in 0..gestures {
-        let tool = rng.pick(&[
-            Tool::Pencil,
-            Tool::Eraser,
-            Tool::Line,
-            Tool::Rect,
-            Tool::Ellipse,
-            Tool::Fill,
+        // A straight pencil stroke goes on from the end of the last stroke, mirrored as well.
+        let (tool, straight) = rng.pick(&[
+            (Tool::Pencil, false),
+            (Tool::Eraser, false),
+            (Tool::Pencil, true),
+            (Tool::Rect, false),
+            (Tool::Ellipse, false),
+            (Tool::Fill, false),
         ]);
         s.set_tool(tool);
+        s.set_straight_strokes(straight);
         s.brush.glyph = Some(GlyphId(rng.pick(&TURNING) as u32));
         s.filled = rng.chance(50);
         s.set_square_shapes(rng.chance(30));
@@ -785,7 +786,7 @@ fn mirrored_run(seed: u64, gestures: usize) -> Result<(), String> {
         }
         let end = drags[2];
         s.pointer_up(end.0, end.1);
-        done.push((tool, press, drags));
+        done.push((tool, straight, press, drags));
         let grid = s.doc().cel(0, 0).unwrap();
         let ch = |x: i32, y: i32| {
             grid.get(x, y)

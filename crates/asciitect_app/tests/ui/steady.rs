@@ -332,6 +332,10 @@ fn hovering_and_dragging_an_axis_handle_moves_nothing_else() {
     use asciitect_app::mirror_axis::Axis;
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program does, or the handles lie off the canvas.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         for name in ["Mirror left-right", "Mirror top-bottom"] {
             window.get_by_label(name).click();
             window.run();
@@ -903,6 +907,10 @@ fn converting_abel(budget: u64) -> (Window, tempfile::TempDir) {
 fn opening_the_font_panel_moves_neither_the_tools_nor_the_colors_nor_the_canvas() {
     for size in both_sizes() {
         let mut window = window_at(size);
+        // The harness fitted the drawing in its first frame, under egui's look: fit it again
+        // under the program's, as the program, which has its look from the start, does.
+        window.state_mut().editor.fit_pending = true;
+        window.run();
         send(&mut window, [Event::PointerGone]);
         let before = places(&window);
         let fonts = window.get_by_role_and_label(Role::Button, "Fonts…").rect();
@@ -2063,16 +2071,16 @@ fn three_sizes() -> [eframe::egui::Vec2; 3] {
 fn choosing_the_tool_the_brush_group_follows_moves_nothing() {
     for size in three_sizes() {
         let mut window = window_at(size);
-        // Pencil, Line (greyed group), Eraser, Picker (greyed), Pencil again, and the right
-        // button taking the eraser while the left is a Line.
-        for tool in [Action::Line, Action::Eraser, Action::Picker, Action::Pencil] {
+        // Pencil, Rectangle (greyed group), Eraser, Picker (greyed), Pencil again, and the right
+        // button taking the eraser while the left is a Rectangle.
+        for tool in [Action::Rect, Action::Eraser, Action::Picker, Action::Pencil] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(tool);
                 window.run();
             });
             assert_still(&found);
         }
-        window.state_mut().perform(Action::Line);
+        window.state_mut().perform(Action::Rect);
         window.run();
         for right in [Tool::Picker, Tool::Eraser] {
             let found = change_moves(&mut window, |window| {
@@ -2457,7 +2465,9 @@ fn the_layer_section_reads_at_the_smallest_window() {
 const PREVIEW_FLOOR: f32 = 48.0;
 
 /// What the preview paints, as it shows on screen: the union of its shapes, each cut by its clip.
-fn preview_painted(window: &Window) -> Rect {
+/// What the preview paints, leaving out what lies in `beside`: the small strokes of a button whose
+/// icon falls inside the preview's place are that button's, not the preview's.
+fn preview_painted_beside(window: &Window, beside: Rect) -> Rect {
     let preview = window.get_by_label("Animation preview").rect();
     window
         .output()
@@ -2465,8 +2475,10 @@ fn preview_painted(window: &Window) -> Rect {
         .iter()
         .filter_map(|clipped| {
             let bounds = clipped.shape.visual_bounding_rect();
-            (bounds.is_positive() && preview.expand(0.5).contains_rect(bounds))
-                .then(|| bounds.intersect(clipped.clip_rect))
+            (bounds.is_positive()
+                && preview.expand(0.5).contains_rect(bounds)
+                && !beside.expand(0.5).contains_rect(bounds))
+            .then(|| bounds.intersect(clipped.clip_rect))
         })
         .filter(|shown| shown.is_positive())
         .reduce(|a, b| a.union(b))
@@ -2497,7 +2509,7 @@ fn the_preview_stays_over_the_first_row_of_either_tab_at_the_smallest_window() {
         window.get_by_label(&tab).click();
         window.run();
         let first_row = window.get_by_role_and_label(first.0, &first.1).rect();
-        let painted = preview_painted(&window);
+        let painted = preview_painted_beside(&window, first_row);
         assert!(
             painted.bottom() <= first_row.top() + 0.5,
             "{tab}: the preview paints down to {}, over {} at {}",
@@ -2619,7 +2631,7 @@ fn switching_plain_and_box_and_tip_and_thickness_moves_nothing() {
         let brush = brush_button(&window).rect();
         let column = tool_button(&window, Action::Rect).rect();
         for action in [
-            Action::Line,
+            Action::Ellipse,
             Action::BoxTool,
             Action::Rect,
             Action::Pencil,
@@ -2652,7 +2664,7 @@ fn turning_the_brush_group_to_the_gradient_and_back_moves_nothing() {
             Action::Gradient,
             Action::Pencil,
             Action::Gradient,
-            Action::Line,
+            Action::Rect,
         ] {
             let found = change_moves(&mut window, |window| {
                 window.state_mut().perform(action);

@@ -19,7 +19,7 @@ fn sample() -> Document {
     doc.add_layer("Text");
     let mut session = Session::new(doc);
 
-    session.tool = Tool::Line;
+    session.tool = Tool::Rect;
     session.brush.glyph = None;
     session.brush.bg = Some(ColorId(1));
     session.pointer_down(0, 1);

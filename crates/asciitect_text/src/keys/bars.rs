@@ -39,7 +39,10 @@ pub enum BarText {
     // The right panel.
     Typographer,
     Animation,
-    Fonts,
+    WhatTypographer,
+    WhatAnimation,
+    WhatApplyPaste,
+    WhatCancelPaste,
     // The drawing.
     /// The name of a drawing that has no file yet.
     Untitled,

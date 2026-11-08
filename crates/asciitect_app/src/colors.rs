@@ -12,8 +12,10 @@ use crate::editor::Editor;
 use crate::glyphs::{self, GlyphSheet};
 use crate::icons::{self, Icon};
 use crate::picker::{self, Hsv};
-use crate::shortcuts::Action;
+use crate::screen_pick::{Outcome, ScreenPick, color_code};
+use crate::shortcuts::{self, Action};
 use crate::theme;
+use crate::widgets;
 use asciitect_text::{CommonText, Phrase, ToolText};
 
 /// Side of a palette block, in points.
@@ -45,6 +47,9 @@ const SMALL_BUTTON: f32 = 26.0;
 /// Gap between the parts of the brush block, in points.
 const BLOCK_GAP: f32 = 4.0;
 
+/// Side of the screen eyedropper button beside the hex field, in points.
+const EYEDROPPER_BUTTON: f32 = 22.0;
+
 /// What the color column keeps from one frame to the next.
 #[derive(Default)]
 pub struct ColorPanel {
@@ -72,6 +77,45 @@ pub struct ColorPanel {
     /// The swatch being edited when the column was last drawn; a change to a swatch scrolls the
     /// edit area into view.
     edit_seen: Option<ColorId>,
+    /// The palette swatch under the pointer when the column was last drawn.
+    hovered: Option<ColorId>,
+    /// The color last chosen: a swatch clicked, a color of the picker or of the hex field, or a
+    /// color picked on the screen. The keys that send a color to a well send this one when no
+    /// swatch is under the pointer.
+    last: Option<Chosen>,
+    /// The screen eyedropper, started by the button beside the hex field or by its key.
+    pub screen: ScreenPick,
+}
+
+/// A color chosen in the column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chosen {
+    Swatch(ColorId),
+    Free(Rgb),
+}
+
+impl ColorPanel {
+    /// Paints `well` with the swatch under the pointer, else with the color last chosen, else
+    /// with the color of the active well.
+    pub fn send_to(&mut self, session: &mut Session, well: Well) {
+        let chosen = self.hovered.map(Chosen::Swatch).or(self.last).or_else(|| {
+            match session.brush_entry(self.active) {
+                Some(id) => Some(Chosen::Swatch(id)),
+                None => session.brush_rgb(self.active).map(Chosen::Free),
+            }
+        });
+        let Some(chosen) = chosen else {
+            return;
+        };
+        session.finish_palette_edit();
+        match chosen {
+            Chosen::Swatch(id) => {
+                session.set_brush_color(well, id);
+            }
+            Chosen::Free(rgb) => session.set_free_color(well, rgb),
+        }
+        self.last = Some(chosen);
+    }
 }
 
 /// The name of a palette swatch; tests find swatches by it.
@@ -100,6 +144,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
         let editing_now = editor.session.palette_edit();
         let reveal = editing_now.is_some() && editing_now != panel.edit_seen;
         panel.edit_seen = editing_now;
+        panel.hovered = None;
         palette(ui, &mut editor.session, panel);
         brush_block(ui, editor, panel, sheet);
         let edit_top = ui.cursor().min;
@@ -119,7 +164,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: &mu
 
 /// The palette as a table of touching blocks: click paints the active well, right-click the
 /// background, double-click edits the swatch. The "+" block, last, adds the picker's color.
-fn palette(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
+fn palette(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
     let active = panel.active;
     let colors = session.doc().palette.colors().to_vec();
     let glyph_entry = session.brush_entry(Well::Glyph);
@@ -141,20 +186,26 @@ fn palette(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
                             session.finish_palette_edit();
                             let id = session.add_color(panel.hsv.to_rgb());
                             session.set_brush_color(active, id);
+                            panel.last = Some(Chosen::Swatch(id));
                         }
                         continue;
                     };
                     let id = ColorId(index as u32);
                     let response = swatch(ui, rgb, id, glyph_entry, background_entry);
+                    if response.hovered() {
+                        panel.hovered = Some(id);
+                    }
                     // Two quick clicks soon after another one count as three for egui.
                     if response.double_clicked() || response.triple_clicked() {
                         session.begin_palette_edit(id);
                     } else if response.clicked() {
                         session.finish_palette_edit();
                         session.set_brush_color(active, id);
+                        panel.last = Some(Chosen::Swatch(id));
                     } else if response.secondary_clicked() {
                         session.finish_palette_edit();
                         session.set_brush_color(Well::Background, id);
+                        panel.last = Some(Chosen::Swatch(id));
                     }
                 }
             });
@@ -221,36 +272,52 @@ fn add_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::AddColor.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::AddColor.show(),
+            &ToolText::WhatAddColor.show(),
+            None,
+        ))
 }
 
 /// The button that starts editing the swatch of the active well. While a swatch is edited, the
 /// buttons that end it take its row, so the picker below stays where it is; the status bar
 /// tells what the edit does (`edit_status`). Escape cancels it.
 fn edit_row(ui: &mut Ui, session: &mut Session, panel: &ColorPanel) {
-    ui.horizontal(|ui| {
+    // One height for the button that starts the edit and for the icons that end it: the picker
+    // under them stays where it is.
+    let height = (ui.text_style_height(&egui::TextStyle::Button)
+        + 2.0 * ui.spacing().button_padding.y)
+        .ceil()
+        .max(icons::BUTTON);
+    widgets::fixed_row(ui, vec2(ui.available_width(), height), |ui| {
         if session.palette_edit().is_some() {
-            if ui.button(ToolText::EditDone.show()).clicked() {
+            let enter = Some(shortcuts::key_name(Key::Enter));
+            let esc = Some(shortcuts::key_name(Key::Escape));
+            let done = ToolText::EditDone.show();
+            let tip = shortcuts::tip(&done, &ToolText::WhatEditDone.show(), enter.as_deref());
+            if icons::button(ui, Icon::Apply, &done, &tip, false, true).clicked() {
                 session.finish_palette_edit();
             }
-            if ui.button(CommonText::Cancel.show()).clicked() {
+            let cancel = CommonText::Cancel.show();
+            let tip = shortcuts::tip(&cancel, &ToolText::WhatEditCancel.show(), esc.as_deref());
+            if icons::button(ui, Icon::Cancel, &cancel, &tip, false, true).clicked() {
                 session.cancel_palette_edit();
             }
             return;
         }
         let entry = session.brush_entry(panel.active);
-        if ui
-            .add_enabled(
-                entry.is_some(),
-                egui::Button::new(ToolText::EditSwatch.show()),
-            )
-            .on_hover_text(ToolText::EditSwatchTip.show())
-            .clicked()
+        let name = ToolText::EditSwatch.show();
+        let tip = shortcuts::tip(&name, &ToolText::WhatEditSwatch.show(), None);
+        if icons::labeled(ui, Icon::Pencil, &name, &tip, entry.is_some()).clicked()
             && let Some(id) = entry
         {
             session.begin_palette_edit(id);
         }
     });
+    // Enter in the hex field of the picker is the field's.
+    if session.palette_edit().is_some() && crate::widgets::enter_answers(ui) {
+        session.finish_palette_edit();
+    }
     if session.palette_edit().is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
         session.cancel_palette_edit();
     }
@@ -303,8 +370,14 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
     }
     ui.horizontal(|ui| {
         let label = ui.label(ToolText::HexField.show());
+        let eyedropper = (panel.screen.available)();
+        let room = if eyedropper {
+            EYEDROPPER_BUTTON + ui.spacing().item_spacing.x
+        } else {
+            0.0
+        };
         let field = TextEdit::singleline(&mut panel.hex)
-            .desired_width(ui.available_width())
+            .desired_width(ui.available_width() - room)
             .text_color_opt(panel.hex_error.then_some(theme::RED));
         if ui.add(field).labelled_by(label.id).changed() {
             match parse_hex(&panel.hex) {
@@ -316,7 +389,46 @@ fn picker(ui: &mut Ui, session: &mut Session, panel: &mut ColorPanel) {
                 None => panel.hex_error = true,
             }
         }
+        if eyedropper {
+            let open = panel.screen.is_open();
+            if action_button_sized(
+                ui,
+                Icon::Picker,
+                EYEDROPPER_BUTTON,
+                Action::ScreenPicker,
+                open,
+                !open,
+            ) {
+                panel.screen.request();
+            }
+        }
     });
+}
+
+/// Starts the screen eyedropper asked for, and takes its color once picked: into the well its
+/// key named, else where a color of the picker goes (the active well, or the swatch being
+/// edited). The code of the color goes to the clipboard, as Shotoshot does.
+pub fn screen_pick(ctx: &egui::Context, session: &mut Session, panel: &mut ColorPanel) {
+    let Some(Outcome::Picked { rgb, well }) = panel.screen.poll(ctx) else {
+        if panel.screen.is_open() {
+            // The eyedropper asks for a frame when it ends; this is a fallback, should that
+            // request come while no frame can follow it.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        return;
+    };
+    match well {
+        Some(well) => {
+            session.finish_palette_edit();
+            session.set_free_color(well, rgb);
+        }
+        None => {
+            show_in_picker(panel, rgb);
+            choose(session, panel, rgb);
+        }
+    }
+    panel.last = Some(Chosen::Free(rgb));
+    ctx.copy_text(color_code(rgb));
 }
 
 /// Makes the picker and the hex field show `rgb`; a grey keeps the hue the picker had.
@@ -330,6 +442,7 @@ fn show_in_picker(panel: &mut ColorPanel, rgb: Rgb) {
 /// Applies a color chosen in the picker.
 fn choose(session: &mut Session, panel: &mut ColorPanel, rgb: Rgb) {
     panel.synced = Some(rgb);
+    panel.last = Some(Chosen::Free(rgb));
     if session.palette_edit().is_some() {
         session.preview_palette_edit(rgb);
     } else {
@@ -361,16 +474,14 @@ fn brush_block(ui: &mut Ui, editor: &mut Editor, panel: &mut ColorPanel, sheet: 
                 ) {
                     editor.session.swap_brush_colors();
                 }
-                let reset = icons::button_sized(
+                if action_button_sized(
                     ui,
                     Icon::Reset,
                     SMALL_BUTTON,
-                    &ToolText::ResetColors.show(),
-                    &ToolText::ResetColorsTip.show(),
+                    Action::ResetColors,
                     false,
                     true,
-                );
-                if reset.clicked() {
+                ) {
                     editor.session.reset_brush_colors();
                 }
             });
@@ -412,7 +523,11 @@ fn glyph_button(ui: &mut Ui, editor: &Editor, panel: &mut ColorPanel, sheet: &mu
     }
     if response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::BrushGlyphTip.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::BrushGlyph.show(),
+            &ToolText::WhatBrushGlyph.show(),
+            None,
+        ))
         .clicked()
     {
         panel.open_glyph_window = true;
@@ -534,7 +649,11 @@ fn no_background_block(ui: &mut Ui) -> Response {
     }
     response
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(ToolText::TransparentBackground.show())
+        .on_hover_text(shortcuts::tip(
+            &ToolText::NoBackground.show(),
+            &ToolText::WhatNoBackground.show(),
+            None,
+        ))
 }
 
 /// A crossed square: no color.

@@ -65,8 +65,9 @@ fn window_with(doc: Document) -> Window {
 }
 
 /// The button called `label`. The strip over the canvas has an Apply and a Cancel of its own:
-/// while the workshop is open, a name that two buttons have is the one in its two columns, and
-/// in its right column when the strip's lies under the left one.
+/// while the workshop is open, a name that two buttons have is the one in its two columns. At
+/// the smallest window the strip's icons lie whole under the left column: the workshop's own
+/// stand lower, at the foot of its right column, under the strip.
 fn workshop_button<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node<'a> {
     let editor = &window.state().editor;
     let (Some(left), Some(right)) = (editor.overlay_right, editor.overlay_left) else {
@@ -78,10 +79,12 @@ fn workshop_button<'a>(window: &'a Window, label: &'a str) -> egui_kittest::Node
     if found.len() > 1 {
         found.retain(|node| node.rect().right() <= left || node.rect().left() >= right);
     }
-    // The strip's own Cancel and Apply can lie under the left column of a narrow window; the
-    // workshop's are in the right one.
     if found.len() > 1 {
-        found.retain(|node| node.rect().left() >= right);
+        let lowest = found
+            .iter()
+            .map(|node| node.rect().top())
+            .fold(f32::MIN, f32::max);
+        found.retain(|node| node.rect().top() == lowest);
     }
     assert_eq!(found.len(), 1, "one button called {label} in the columns");
     found.remove(0)
@@ -627,7 +630,7 @@ fn shuffle_draws_the_unlocked_sections_and_the_seed_brings_a_draw_back() {
     window.run();
     window.get_by_label("Lock IMAGE").hover();
     window.run_steps(60);
-    window.get_by_label("Lock this section against Shuffle");
+    window.get_by_label("Lock IMAGE: keeps this section as it is when shuffling");
     press(&mut window, "Lock IMAGE");
     let locks = tuning(&window).locks;
     assert_eq!(
@@ -687,7 +690,8 @@ fn blocks_is_greyed_without_block_glyphs() {
     let mut window = window_with(drawing_of(16, 8, font_without_blocks()));
     open_workshop(&mut window);
     assert!(is_disabled(&window, Role::Button, "Blocks"));
-    let tip = "This font has no block glyphs.";
+    let tip = "Blocks: block glyphs, like pixels
+This font has no block glyphs.";
     assert!(window.query_by_label(tip).is_none());
     window.get_by_role_and_label(Role::Button, "Blocks").hover();
     window.run_steps(60);
@@ -1499,16 +1503,26 @@ fn no_label_of_the_shade_column_is_cut() {
             .expect("the right column");
         assert_buttons_whole(
             &window,
-            &[
-                "Ban glyph",
-                "Favourite glyph",
-                "Hold to compare with the image",
-                "Cancel",
-                "Apply",
-            ],
+            &["Hold to compare with the image"],
             |rect| rect.left() >= right,
             size,
         );
+        // The others are icons: whole squares inside the column.
+        for name in ["Ban glyph", "Favourite glyph", "Cancel", "Apply"] {
+            let rect = window
+                .query_all_by_role(Role::Button)
+                .find(|node| {
+                    node.accesskit_node().label().as_deref() == Some(name)
+                        && node.rect().left() >= right
+                })
+                .unwrap_or_else(|| panic!("a button {name:?} in the column ({size:?})"))
+                .rect();
+            assert_eq!(
+                rect.size(),
+                egui::Vec2::splat(asciitect_app::icons::BUTTON),
+                "{name:?} whole ({size:?})"
+            );
+        }
         let labels: Vec<(String, Rect)> = added_labels(&window, &before)
             .into_iter()
             .filter(|(_, rect)| rect.left() >= right)

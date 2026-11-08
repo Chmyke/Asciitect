@@ -1,4 +1,5 @@
 //! Timeline controls and transient playback state. Document mutations stay in Session.
+pub mod commands;
 mod grid;
 mod onion;
 mod playback;
@@ -42,6 +43,8 @@ pub struct AnimationPanel {
     pub playback: Playback,
     preview: preview::Preview,
     revision: u64,
+    /// The time of the last frame, where a playback asked for by a key starts.
+    pub now: f64,
     /// The frames the timeline acts on: the current one, or those picked with Shift or Ctrl.
     pub selection: FrameSelection,
     grid: grid::GridState,
@@ -56,6 +59,7 @@ impl Default for AnimationPanel {
             playback: Playback::default(),
             preview: preview::Preview::default(),
             revision: 0,
+            now: 0.0,
             selection: FrameSelection::single(),
             grid: grid::GridState::default(),
         }
@@ -80,6 +84,7 @@ impl AnimationPanel {
         }
         self.revision = editor.session.revision();
         let now = ctx.input(|i| i.time);
+        self.now = now;
         if let Some((frame, wait)) =
             self.playback
                 .advance(now, editor.session.doc().frames(), self.looping)

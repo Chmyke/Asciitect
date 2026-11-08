@@ -10,6 +10,7 @@ use asciitect_app::dialogs::{Dialog, ExportFormat};
 use asciitect_app::editor::Editor;
 use asciitect_app::files::Picker;
 use asciitect_app::preferences::{self, Preferences, WindowPlacement};
+use asciitect_app::shortcuts::Action;
 use asciitect_core::{BoxStyle, BrushTip, Channel, RectShape, TextShape, TipShape, Tool};
 use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Rect, ViewportEvent, ViewportId, pos2, vec2};
@@ -451,17 +452,17 @@ fn the_right_click_tool_is_remembered_from_one_launch_to_the_next() {
     let app = app.with_preferences(Preferences::default(), Some(file.clone()));
     let mut window = window_of(app);
     window
-        .get_by_role_and_label(Role::Button, "Line")
+        .get_by_role_and_label(Role::Button, "Fill")
         .click_secondary();
     window.run();
-    assert_eq!(window.state().editor.session.right_tool(), Tool::Line);
+    assert_eq!(window.state().editor.session.right_tool(), Tool::Fill);
     wait_for_the_write(&mut window);
-    assert_eq!(preferences::load(&file).right_tool, Tool::Line);
+    assert_eq!(preferences::load(&file).right_tool, Tool::Fill);
     let mut app = App::new();
     app.editor = Editor::blank(16, 8).unwrap();
     let app = app.with_preferences(preferences::load(&file), Some(file));
     let window = window_of(app);
-    assert_eq!(window.state().editor.session.right_tool(), Tool::Line);
+    assert_eq!(window.state().editor.session.right_tool(), Tool::Fill);
 }
 
 #[test]
@@ -472,6 +473,9 @@ fn the_ellipse_as_right_click_tool_survives_a_relaunch() {
     app.editor = Editor::blank(16, 8).unwrap();
     let app = app.with_preferences(Preferences::default(), Some(file.clone()));
     let mut window = window_of(app);
+    // The Shapes button reads Ellipse once the ellipse is chosen.
+    window.state_mut().perform(Action::Ellipse);
+    window.run();
     window
         .get_by_role_and_label(Role::Button, "Ellipse")
         .click_secondary();

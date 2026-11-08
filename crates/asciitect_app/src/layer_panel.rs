@@ -20,7 +20,7 @@ use eframe::egui::{
 
 use crate::editor::Editor;
 use crate::effects_panel::EffectsPanel;
-use crate::{theme, widgets};
+use crate::{shortcuts, theme, widgets};
 use asciitect_text::{EffectText, LayerProperty, LayerText, Phrase};
 
 /// How wide the name of a row is, in points.
@@ -92,10 +92,16 @@ impl LayerPanel {
         ui.horizontal(|ui| {
             let (chevron, chevron_response) =
                 ui.allocate_exact_size(vec2(DIAMOND * 0.6, DIAMOND), Sense::click());
-            let layer = ui.selectable_label(
-                self.open && self.tab == SectionTab::Layer,
-                LayerText::Section.show(),
-            );
+            let layer = ui
+                .selectable_label(
+                    self.open && self.tab == SectionTab::Layer,
+                    LayerText::Section.show(),
+                )
+                .on_hover_text(shortcuts::tip(
+                    &LayerText::Section.show(),
+                    &LayerText::WhatSection.show(),
+                    None,
+                ));
             let session = &editor.session;
             let count = session
                 .doc()
@@ -106,13 +112,19 @@ impl LayerPanel {
             let counts: Vec<String> = (0..=MAX_EFFECTS)
                 .map(|count| EffectText::EffectsTab { count }.show().to_string())
                 .collect();
-            let effects = ui.add_sized(
-                widgets::button_size(ui, &counts),
-                egui::Button::selectable(
-                    self.open && self.tab == SectionTab::Effects,
-                    EffectText::EffectsTab { count }.show(),
-                ),
-            );
+            let effects = ui
+                .add_sized(
+                    widgets::button_size(ui, &counts),
+                    egui::Button::selectable(
+                        self.open && self.tab == SectionTab::Effects,
+                        EffectText::EffectsTab { count }.show(),
+                    ),
+                )
+                .on_hover_text(shortcuts::tip(
+                    &EffectText::EffectsTab { count }.show(),
+                    &EffectText::WhatEffectsTab.show(),
+                    None,
+                ));
             paint_chevron(
                 ui,
                 chevron,
@@ -222,7 +234,12 @@ fn diamond(
     }
     .show()
     .to_string();
-    if diamond_button(ui, animated, keyed, &text).clicked() {
+    let what = if animated {
+        LayerText::WhatFreeze
+    } else {
+        LayerText::WhatAnimate
+    };
+    if diamond_button(ui, animated, keyed, &text, &what.show()).clicked() {
         // A locked layer is greyed, so this is not reached; the session refuses it anyway.
         let _ = session.set_animated(property, !animated);
     }
@@ -231,11 +248,17 @@ fn diamond(
 /// The diamond button of a row, called `text`: hollow when its value is a constant, lit when it
 /// is animated, filled when it has a key at this frame. The Effects tab draws those of the
 /// settings with it.
-pub(crate) fn diamond_button(ui: &mut Ui, animated: bool, keyed: bool, text: &str) -> Response {
+pub(crate) fn diamond_button(
+    ui: &mut Ui,
+    animated: bool,
+    keyed: bool,
+    text: &str,
+    what: &str,
+) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(DIAMOND, DIAMOND), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, text));
-    let response = response.on_hover_text(text);
+    let response = response.on_hover_text(shortcuts::tip(text, what, None));
     let color = if !enabled {
         theme::LINE
     } else if animated || response.hovered() {

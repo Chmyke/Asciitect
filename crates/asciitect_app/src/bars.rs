@@ -197,16 +197,19 @@ fn view_group(ui: &mut Ui, editor: &Editor, surface: &mut Surface) -> Option<Act
             clicked = Some(Action::ZoomOut);
         }
         ui.add(egui::Separator::default().spacing(SEPARATOR_ROOM));
-        for (icon, name, on) in [
+        let keyboard = Keyboard::of(ui.ctx());
+        for (icon, name, action, on) in [
             (
                 Icon::Checker,
                 BarText::Transparency,
+                Action::Transparency,
                 &mut surface.transparency,
             ),
-            (Icon::Grid, BarText::Grid, &mut surface.grid),
+            (Icon::Grid, BarText::Grid, Action::Grid, &mut surface.grid),
         ] {
             let name = name.show();
-            if icons::toggle_sized(ui, icon, STATUS_BUTTON, &name, &name, *on) {
+            let tip = keyboard.tip_as(action, &name, &action.what());
+            if icons::toggle_sized(ui, icon, STATUS_BUTTON, &name, &tip, *on) {
                 *on = !*on;
             }
         }

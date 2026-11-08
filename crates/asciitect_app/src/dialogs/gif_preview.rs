@@ -2,6 +2,8 @@
 
 use asciitect_io::GifPlayback;
 use asciitect_text::{DialogText, Phrase};
+
+use crate::icons::{self, Icon};
 use eframe::egui::{self, Color32, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 
 pub(super) struct GifPreview {
@@ -59,19 +61,14 @@ impl GifPreview {
         let mut changed = self.advance_at(now)? || self.texture.is_none();
         let mut restart = false;
         ui.horizontal(|ui| {
-            let label = if self.paused || self.ended {
-                DialogText::Play
+            let (icon, name, what) = if self.paused || self.ended {
+                (Icon::Play, DialogText::Play, DialogText::WhatPlayPreview)
             } else {
-                DialogText::Pause
-            }
-            .show();
-            if crate::widgets::steady_button(
-                ui,
-                &label,
-                &[DialogText::Play.show(), DialogText::Pause.show()],
-            )
-            .clicked()
-            {
+                (Icon::Pause, DialogText::Pause, DialogText::WhatPausePreview)
+            };
+            let name = name.show();
+            let tip = crate::shortcuts::tip(&name, &what.show(), None);
+            if icons::button(ui, icon, &name, &tip, false, true).clicked() {
                 if self.ended {
                     restart = true;
                 } else if self.paused {
@@ -84,7 +81,9 @@ impl GifPreview {
                     self.pause_started = now;
                 }
             }
-            if ui.button(DialogText::Restart.show()).clicked() {
+            let name = DialogText::Restart.show();
+            let tip = crate::shortcuts::tip(&name, &DialogText::WhatRestart.show(), None);
+            if icons::button(ui, Icon::FirstFrame, &name, &tip, false, true).clicked() {
                 self.ended = false;
                 self.paused = false;
                 self.deadline = None;

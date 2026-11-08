@@ -43,6 +43,9 @@ fn app_with(cells: &[(i32, i32, char)]) -> App {
 fn themed(app: App, size: [f32; 2]) -> Window {
     let mut window = window_sized(app, vec2(size[0], size[1]));
     asciitect_app::theme::apply(&window.ctx);
+    // The harness fitted the drawing in its first frame, under egui's look: fit it again under
+    // the program's, as the program, which has its look from the start, does.
+    window.state_mut().editor.fit_pending = true;
     window.run();
     window
 }
@@ -119,10 +122,22 @@ fn each_button_says_its_key() {
     let mut window = window_of(app_with(&[(0, 0, '/'), (1, 0, 'A')]));
     drag(&mut window, &[(0, 0), (1, 0)]);
     for (label, tip) in [
-        ("Flip horizontally", "Flip horizontally · Shift+H"),
-        ("Flip vertically", "Flip vertically · Shift+V"),
-        ("Rotate right", "Rotate right · Shift+R"),
-        ("Rotate left", "Rotate left · Shift+L"),
+        (
+            "Flip horizontally",
+            "Flip horizontally: mirrors the selection left to right (Shift+H)",
+        ),
+        (
+            "Flip vertically",
+            "Flip vertically: mirrors the selection top to bottom (Shift+V)",
+        ),
+        (
+            "Rotate right",
+            "Rotate right: turns the selection a quarter clockwise (Shift+R)",
+        ),
+        (
+            "Rotate left",
+            "Rotate left: turns the selection a quarter counterclockwise (Shift+L)",
+        ),
     ] {
         assert_eq!(tooltip_of(&mut window, label), tip);
     }
@@ -142,7 +157,10 @@ fn apply_and_cancel_show_only_while_a_paste_floats_and_say_their_key() {
     assert!(shown(&window, "Flip horizontally"));
     assert!(!shown(&window, "Apply") && !shown(&window, "Cancel"));
     float_a_paste(&mut window);
-    for (button, tip) in [("Apply", "Enter"), ("Cancel", "Esc")] {
+    for (button, tip) in [
+        ("Apply", "Apply: sets the floating paste down (Enter)"),
+        ("Cancel", "Cancel: drops the floating paste (Esc)"),
+    ] {
         assert!(!shows_tip(&mut window, "Grid", tip), "no {tip} tip yet");
         assert!(!disabled(&window, button));
         assert!(shows_tip(&mut window, button, tip), "{button} says {tip}");

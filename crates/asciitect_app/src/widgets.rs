@@ -5,12 +5,6 @@ use eframe::egui::{
     TextWrapMode, Ui, Vec2, WidgetText, vec2,
 };
 
-/// A button whose label follows a state, like Play and Pause: always as wide as the widest
-/// of `labels`, so switching from one to another never moves the widgets after it.
-pub fn steady_button(ui: &mut Ui, label: &str, labels: &[impl AsRef<str>]) -> Response {
-    ui.add_sized(button_size(ui, labels), egui::Button::new(label))
-}
-
 /// A label whose text follows a state, like the zoom: always as wide as the widest of
 /// `texts`, so a change never moves the widgets beside it.
 pub fn steady_label(ui: &mut Ui, text: &str, texts: &[impl AsRef<str>]) -> Response {
@@ -64,6 +58,30 @@ pub fn widest(ui: &Ui, texts: &[impl AsRef<str>], style: TextStyle) -> Vec2 {
 
 /// The width of every dialog whose content changes while it is open.
 const DIALOG_WIDTH: f32 = 460.0;
+
+/// Where the frame keeps whether a text field had the keyboard when it began.
+fn typing_id() -> Id {
+    Id::new("typing_as_the_frame_began") // text-ok
+}
+
+/// Notes, before anything of the frame is drawn, whether a text field has the keyboard. A
+/// field confirmed by Enter gives the focus up during the frame, so a button drawn after it
+/// could no longer tell that the Enter was the field's (`enter_answers`).
+pub fn note_typing(ctx: &Context) {
+    let typing = ctx.text_edit_focused();
+    ctx.data_mut(|data| data.insert_temp(typing_id(), typing));
+}
+
+/// Enter was pressed this frame and is free for the primary answer of a panel or a dialog: no
+/// text field had the keyboard, neither as the frame began nor now. Enter in a field only
+/// confirms the field.
+pub fn enter_answers(ui: &Ui) -> bool {
+    let ctx = ui.ctx();
+    let began_typing = ctx
+        .data(|data| data.get_temp::<bool>(typing_id()))
+        .unwrap_or(false);
+    !began_typing && !ctx.text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
 
 /// A dialog whose content changes while it is open, shown as `egui::Modal` shows one. egui
 /// centres a dialog on its own size, so a dialog that grew or shrank with what it shows would

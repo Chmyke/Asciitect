@@ -20,10 +20,6 @@ pub(crate) fn effects(t: &EffectText) -> Cow<'static, str> {
         E::Background => "Fond".into(),
         E::Both => "Les deux".into(),
         E::Filters => "Filtres".into(),
-        E::FiltersTip => {
-            "Filtres : modifient les couleurs ou les glyphes du dessin, visibles dessus avant « Appliquer »"
-                .into()
-        }
         E::OnSelection => "Sur la sélection".into(),
         E::OnFrame => "Sur cette image".into(),
         E::OnSelectionEveryFrame => "Sur la sélection, dans toutes les images".into(),
@@ -34,10 +30,10 @@ pub(crate) fn effects(t: &EffectText) -> Cow<'static, str> {
         E::EffectsTab { count: 0 } => "Effets".into(),
         E::EffectsTab { count } => format!("Effets ({count})").into(),
         E::AddEffect => "Ajouter un effet".into(),
-        E::AddEffectTip => {
-            "Poser un effet sur le calque : ses cases restent telles quelles, l'effet s'affiche par-dessus"
-                .into()
-        }
+        E::WhatApplyFilter => "écrit le filtre dans le dessin".into(),
+        E::WhatCancelFilter => "rend le dessin tel qu'il était".into(),
+        E::WhatEffectsTab => "les effets posés sur le calque".into(),
+        E::WhatAddEffect => "pose un effet sur le calque ; ses cases restent telles quelles".into(),
         E::NoEffects => "Aucun effet sur ce calque".into(),
         E::ShowEffect { name } => format!("Afficher {name}").into(),
         E::HideEffect { name } => format!("Masquer {name}").into(),

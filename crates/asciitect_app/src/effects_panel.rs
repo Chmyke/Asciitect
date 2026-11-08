@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use asciitect_core::effects::{Effect, ParamValue, registry};
 use asciitect_core::{LiveEffect, Session};
-use asciitect_text::{CommonText, EffectText, Phrase};
+use asciitect_text::{CommonText, EffectText, LayerText, Phrase};
 use eframe::egui::{
     self, Align, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Sense, Ui, Vec2,
     WidgetInfo, WidgetType, vec2,
@@ -21,6 +21,7 @@ use eframe::egui::{
 use crate::effect_fields::Fields;
 use crate::icons::{self, Icon};
 use crate::layer_panel::{DIAMOND, NAME_WIDTH, diamond_button, paint_fold};
+use crate::shortcuts;
 use crate::{theme, widgets};
 
 /// The side of the buttons of a row, in points: the height of a row of the Layer tab.
@@ -97,18 +98,22 @@ impl EffectsPanel {
     fn add_button(&mut self, ui: &mut Ui, session: &Session, asked: &mut Vec<Asked>) {
         let text = EffectText::AddEffect.show().to_string();
         let refusal = session.add_effect_refusal();
-        let size = widgets::button_size(ui, &[&text]);
+        let what = match refusal {
+            Some(refusal) => refusal.to_string(),
+            None => EffectText::WhatAddEffect.to_string(),
+        };
+        let tip = shortcuts::tip(&text, &what, None);
+        // As high as a button of words: the section keeps the height the preview counts on.
+        let height = widgets::button_size(ui, &[&text])
+            .y
+            .max(ui.spacing().interact_size.y);
         let button = ui
             .allocate_ui_with_layout(
                 vec2(ui.available_width(), ROW),
                 Layout::left_to_right(Align::Center),
-                |ui| ui.add_enabled(refusal.is_none(), egui::Button::new(text).min_size(size)),
+                |ui| icons::labeled_sized(ui, Icon::Plus, &text, &tip, refusal.is_none(), height),
             )
             .inner;
-        let button = match refusal {
-            Some(refusal) => button.on_disabled_hover_text(refusal.to_string()),
-            None => button.on_hover_text(EffectText::AddEffectTip.show()),
-        };
         if button.clicked() {
             self.adding = !self.adding;
         }
@@ -239,8 +244,16 @@ impl EffectsPanel {
                 }
                 .show()
                 .to_string();
+                let what = if animated {
+                    LayerText::WhatFreeze
+                } else {
+                    LayerText::WhatAnimate
+                }
+                .show();
                 let diamond = ui
-                    .add_enabled_ui(enabled, |ui| diamond_button(ui, animated, keyed, &text))
+                    .add_enabled_ui(enabled, |ui| {
+                        diamond_button(ui, animated, keyed, &text, &what)
+                    })
                     .inner;
                 let diamond = match reason {
                     Some(reason) => diamond.on_disabled_hover_text(reason),
