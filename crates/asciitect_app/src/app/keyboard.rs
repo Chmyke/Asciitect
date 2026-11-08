@@ -3,7 +3,7 @@
 use eframe::egui::{self, Event, Key};
 
 use super::App;
-use crate::shortcuts::{Action, Binding, Keyboard};
+use crate::shortcuts::{Action, Hit, Keyboard};
 
 /// The keys a focused widget that is not a text field takes for itself: egui presses the button
 /// on Enter and Space, and moves the focus on an arrow.
@@ -12,42 +12,6 @@ fn focused_widget_owns(key: Key) -> bool {
         key,
         Key::Enter | Key::Space | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
     )
-}
-
-/// The action a typed character stands for: the one that holds that sign in the table. A sign
-/// is read by the character typed, whatever keys produced it (AltGr layouts, such as AZERTY,
-/// write `[` and `]` with a modifier egui may not map to the bracket keys).
-fn typed_action(ctx: &egui::Context, text: &str) -> Option<Action> {
-    Keyboard::of(ctx).typed(text)
-}
-
-/// How many key presses of each action that a sign stands for (by `Action as usize`) the batch
-/// holds. The typed character of a press comes before or after the press, so the two are
-/// matched by count and not by order: a press and its character make one step.
-fn typed_key_presses(
-    ctx: &egui::Context,
-    events: &[Event],
-) -> std::collections::HashMap<usize, usize> {
-    let keyboard = Keyboard::of(ctx);
-    let mut presses = std::collections::HashMap::new();
-    for event in events {
-        if let Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            ..
-        } = event
-            && let Some(action) = keyboard.resolve(*key, *modifiers)
-            && keyboard
-                .keys(action)
-                .iter()
-                .flatten()
-                .any(|binding| matches!(binding, Binding::Char(_)))
-        {
-            *presses.entry(action as usize).or_default() += 1;
-        }
-    }
-    presses
 }
 
 impl App {
@@ -76,19 +40,22 @@ impl App {
             || self.editor.axis_drag.is_some()
     }
 
-    /// Typed text goes to the canvas while the text tool has a cursor; other keys are shortcuts.
-    /// A text field takes every key. A button reached by Tab keeps the keys egui gives it (Enter
-    /// and Space press it, the arrows move the focus); every other key still runs its shortcut.
+    /// What the keys do. Every press runs one action of the table (`Keyboard::hits`): by its key,
+    /// else by the position of its digit, else by the character it typed. Typed text goes to the
+    /// canvas while the text tool has a cursor, where the table keeps only the actions with Ctrl
+    /// and the four cursor keys. A text field takes every key. A button reached by Tab keeps the
+    /// keys egui gives it (Enter and Space press it, the arrows move the focus).
     pub(super) fn keyboard(&mut self, ctx: &egui::Context) {
         if self.modal_open() || ctx.text_edit_focused() {
             return;
         }
         let widget_has_focus = ctx.memory(|memory| memory.focused()).is_some();
         let events = ctx.input(|i| i.events.clone());
-        let keyed = typed_key_presses(ctx, &events);
-        let mut texts_seen: std::collections::HashMap<usize, usize> = Default::default();
-        for event in events {
+        let hits = Keyboard::of(ctx).hits(&events);
+        let any_text = events.iter().any(|event| matches!(event, Event::Text(_)));
+        for (at, event) in events.into_iter().enumerate() {
             let typing = self.editor.session.accepts_text();
+            let hit = hits.iter().find(|hit| hit.event == at).copied();
             match event {
                 Event::Copy => self.copy_out(ctx, Action::Copy),
                 Event::Cut => self.copy_out(ctx, Action::Cut),
@@ -107,18 +74,10 @@ impl App {
                         self.editor.session.type_char(ch);
                     }
                 }
-                Event::Text(text) => {
-                    // A typed `[`, `]` or `+` stands in for a key egui may not map (see
-                    // `typed_action`).
-                    if let Some(action) = typed_action(ctx, &text) {
-                        let seen = texts_seen.entry(action as usize).or_default();
-                        *seen += 1;
-                        // A key press of the same batch has run (or will run) one step per
-                        // press; the typed characters beyond those presses are the ones that
-                        // act, whichever of the two the platform sends first.
-                        if *seen > keyed.get(&(action as usize)).copied().unwrap_or(0) {
-                            self.perform(action);
-                        }
+                // A sign typed with no key of its own (AltGr on AZERTY) runs its action.
+                Event::Text(_) => {
+                    if let Some(hit) = hit {
+                        self.run_hit(hit);
                     }
                 }
                 Event::Key {
@@ -136,51 +95,87 @@ impl App {
                     if key == Key::Escape && self.editor.session.cancel_pointer_gesture() {
                         continue;
                     }
-                    if !modifiers.command
-                        && self.editor.session.has_floating_selection()
-                        && key == Key::Enter
-                    {
-                        self.editor.session.commit_floating();
-                    } else if typing && !modifiers.command {
+                    let commits = hit.is_some_and(|hit| hit.action == Action::PressRelease)
+                        && self.editor.session.has_floating_selection();
+                    if typing && !modifiers.command && !commits {
                         let session = &mut self.editor.session;
                         match key {
                             Key::Enter => session.text_newline(),
                             Key::Backspace => session.text_backspace(),
                             Key::Escape => session.end_text(),
-                            Key::ArrowLeft => session.move_text_cursor(-1, 0),
-                            Key::ArrowRight => session.move_text_cursor(1, 0),
-                            Key::ArrowUp => session.move_text_cursor(0, -1),
-                            Key::ArrowDown => session.move_text_cursor(0, 1),
                             Key::Home => session.text_home(),
                             Key::End => session.text_end(),
-                            _ => {}
+                            // A key that types its own character writes it: the caret moves
+                            // only by a press with no text, such as an arrow.
+                            _ => {
+                                if let Some(hit) = hit
+                                    && !any_text
+                                    && let Some((dx, dy)) = cursor_step(hit.action)
+                                {
+                                    session.move_text_cursor(dx, dy);
+                                }
+                            }
                         }
-                    } else if !modifiers.command
-                        && self.editor.session.tool == asciitect_core::Tool::Select
-                        && matches!(
-                            key,
-                            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
-                        )
-                    {
-                        let (dx, dy) = match key {
-                            Key::ArrowLeft => (-1, 0),
-                            Key::ArrowRight => (1, 0),
-                            Key::ArrowUp => (0, -1),
-                            Key::ArrowDown => (0, 1),
-                            _ => (0, 0),
-                        };
-                        self.editor.session.move_selection(dx, dy);
-                    } else if let Some(action) = Keyboard::of(ctx).resolve(key, modifiers)
-                        // A page sends the key and then the event for a cut, a copy or a paste:
-                        // the event alone acts, so that it acts once.
-                        && !matches!(action, Action::Cut | Action::Copy | Action::Paste)
-                        && !(action == Action::Deselect && self.escape_is_taken())
-                    {
-                        self.perform(action);
+                    } else if let Some(hit) = hit {
+                        self.run_hit(hit);
                     }
                 }
                 _ => {}
             }
         }
+    }
+
+    /// Does what an action asked by the keyboard asks, where the table does more than `perform`:
+    /// the cursor keys nudge a selection or move the key cursor, the press key places a floating
+    /// selection or presses the cursor's cell.
+    fn run_hit(&mut self, hit: Hit) {
+        let Hit {
+            action, shifted, ..
+        } = hit;
+        if let Some((dx, dy)) = cursor_step(action) {
+            let session = &self.editor.session;
+            if session.tool == asciitect_core::Tool::Select
+                && (session.selection().is_some() || session.has_floating_selection())
+            {
+                let by = if shifted { NUDGE_BY_EIGHT } else { 1 };
+                self.editor.session.move_selection(dx * by, dy * by);
+            } else {
+                self.key_cursor_step(dx, dy, shifted);
+            }
+        } else if action == Action::PressRelease {
+            if self.editor.session.has_floating_selection() {
+                self.editor.session.commit_floating();
+            } else {
+                self.key_press(shifted);
+            }
+        } else if !matches!(action, Action::Cut | Action::Copy | Action::Paste)
+            && !(action == Action::Deselect && self.escape_is_taken())
+        {
+            // A page sends the key and then the event for a cut, a copy or a paste: the event
+            // alone acts (above), so that it acts once.
+            self.perform(action);
+        }
+    }
+
+    /// Moves the cell cursor by `dx`, `dy` cells, eight times that when `shifted`. The cursor
+    /// itself arrives with the drawing by keys.
+    fn key_cursor_step(&mut self, _dx: i32, _dy: i32, _shifted: bool) {}
+
+    /// Presses (or, the second time, releases) the cell under the cell cursor with the left
+    /// button, or the right one when `shifted`. It arrives with the drawing by keys.
+    fn key_press(&mut self, _shifted: bool) {}
+}
+
+/// How many cells the cursor keys move a selection with Shift held.
+const NUDGE_BY_EIGHT: i32 = 8;
+
+/// The step of a cursor action, one cell: left, right, up or down.
+fn cursor_step(action: Action) -> Option<(i32, i32)> {
+    match action {
+        Action::CursorLeft => Some((-1, 0)),
+        Action::CursorRight => Some((1, 0)),
+        Action::CursorUp => Some((0, -1)),
+        Action::CursorDown => Some((0, 1)),
+        _ => None,
     }
 }

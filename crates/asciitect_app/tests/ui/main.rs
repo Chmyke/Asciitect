@@ -29,6 +29,7 @@ mod gradient;
 mod help_search;
 mod layer_panel;
 mod layout;
+mod layouts;
 mod masks;
 mod mirror;
 mod move_layer;

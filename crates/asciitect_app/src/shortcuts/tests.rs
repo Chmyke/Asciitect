@@ -1,5 +1,5 @@
 use asciitect_core::{RectShape, SelectShape, TextShape, Tool, Turn};
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers};
 
 use super::binding::{character, ctrl, ctrl_shift, digit, plain, shift};
 use super::*;
@@ -641,23 +641,9 @@ fn the_brackets_shrink_and_grow_the_brush_by_their_character() {
     assert_eq!(Keyboard::DESKTOP.typed("b"), None);
     assert_eq!(Keyboard::DESKTOP.typed("[]"), None);
     assert_eq!(Keyboard::DESKTOP.typed(""), None);
-    // The key that types the sign acts as the sign; a layout without that key types it.
-    assert_eq!(
-        resolve(Key::OpenBracket, Modifiers::NONE),
-        Some(Action::SmallerBrush)
-    );
-    assert_eq!(
-        resolve(Key::CloseBracket, Modifiers::NONE),
-        Some(Action::LargerBrush)
-    );
-    assert_eq!(
-        resolve(Key::Comma, Modifiers::NONE),
-        Some(Action::PreviousFrame)
-    );
-    assert_eq!(
-        resolve(Key::Period, Modifiers::NONE),
-        Some(Action::NextFrame)
-    );
+    // The key alone is no sign: the sign is read from the text it types (see `hits`).
+    assert_eq!(resolve(Key::OpenBracket, Modifiers::NONE), None);
+    assert_eq!(resolve(Key::Comma, Modifiers::NONE), None);
     assert_eq!(resolve(Key::OpenBracket, Modifiers::ALT), None);
     // With Ctrl, the brackets move the layer: never the brush.
     assert_eq!(
@@ -948,4 +934,157 @@ fn apply_lets_two_actions_swap_their_keys() {
     assert_eq!(Action::Pencil.keys()[0], Some(g));
     assert_eq!(Action::Fill.keys()[0], Some(b));
     reset_bindings();
+}
+
+fn press(key: Key, physical: Option<Key>, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: physical,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn text(text: &str) -> Event {
+    Event::Text(text.to_owned())
+}
+
+fn actions(events: &[Event]) -> Vec<Action> {
+    Keyboard::DESKTOP
+        .hits(events)
+        .into_iter()
+        .map(|hit| hit.action)
+        .collect()
+}
+
+#[test]
+fn shift_3_is_background_3_not_grid() {
+    let events = [
+        press(Key::Num3, Some(Key::Num3), Modifiers::SHIFT),
+        text("#"),
+    ];
+    let hits = Keyboard::DESKTOP.hits(&events);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].action, Action::BackgroundColor3);
+    assert!(!hits[0].shifted);
+}
+
+#[test]
+fn azerty_ampersand_is_glyph_color_1() {
+    // The key types `&`, which egui does not name: it gives the key of that position.
+    let events = [
+        press(Key::Num1, Some(Key::Num1), Modifiers::NONE),
+        text("&"),
+    ];
+    assert_eq!(actions(&events), [Action::GlyphColor1]);
+    // Shift on that key types `1`: the background.
+    let events = [
+        press(Key::Num1, Some(Key::Num1), Modifiers::SHIFT),
+        text("1"),
+    ];
+    assert_eq!(actions(&events), [Action::BackgroundColor1]);
+}
+
+#[test]
+fn azerty_six_is_color_6_not_zoom_out() {
+    let events = [
+        press(Key::Minus, Some(Key::Num6), Modifiers::NONE),
+        text("-"),
+    ];
+    assert_eq!(actions(&events), [Action::GlyphColor6]);
+    // The minus of the keypad has no top-row position: the zoom.
+    let events = [press(Key::Minus, None, Modifiers::NONE), text("-")];
+    assert_eq!(actions(&events), [Action::ZoomOut]);
+}
+
+#[test]
+fn a_bound_sign_alone_resolves_by_its_character() {
+    let events = [
+        press(Key::Comma, Some(Key::Comma), Modifiers::SHIFT),
+        text("<"),
+    ];
+    assert_eq!(actions(&events), [Action::PreviousColor]);
+    let events = [
+        press(Key::Comma, Some(Key::Comma), Modifiers::NONE),
+        text(","),
+    ];
+    assert_eq!(actions(&events), [Action::PreviousFrame]);
+    // A press with no text after it (a page) acts as the sign on its key, once.
+    let events = [press(Key::Comma, Some(Key::Comma), Modifiers::NONE)];
+    assert_eq!(actions(&events), [Action::PreviousFrame]);
+}
+
+#[test]
+fn shift_and_period_choose_a_color_not_a_frame() {
+    let events = [
+        press(Key::Period, Some(Key::Period), Modifiers::SHIFT),
+        text(">"),
+    ];
+    assert_eq!(actions(&events), [Action::NextColor]);
+    // Without its text, a Shift press says nothing: the key is not the sign.
+    let events = [press(Key::Period, Some(Key::Period), Modifiers::SHIFT)];
+    assert_eq!(actions(&events), []);
+}
+
+#[test]
+fn ctrl_comma_press_is_settings() {
+    let events = [press(Key::Comma, Some(Key::Comma), Modifiers::COMMAND)];
+    assert_eq!(actions(&events), [Action::Settings]);
+}
+
+#[test]
+fn the_cursor_keys_with_shift_are_the_by_eight_variant() {
+    let hits = Keyboard::DESKTOP.hits(&[press(Key::ArrowLeft, None, Modifiers::SHIFT)]);
+    assert_eq!(
+        hits,
+        [Hit {
+            action: Action::CursorLeft,
+            shifted: true,
+            event: 0
+        }]
+    );
+    let hits = Keyboard::DESKTOP.hits(&[press(Key::ArrowLeft, None, Modifiers::NONE)]);
+    assert!(!hits[0].shifted);
+    let hits = Keyboard::DESKTOP.hits(&[press(Key::Enter, None, Modifiers::SHIFT)]);
+    assert_eq!(
+        (hits[0].action, hits[0].shifted),
+        (Action::PressRelease, true)
+    );
+    // A key that derives nothing is not run by an added Shift.
+    assert_eq!(actions(&[press(Key::F2, None, Modifiers::SHIFT)]), []);
+}
+
+#[test]
+fn text_with_no_press_and_two_presses_with_two_texts() {
+    assert_eq!(actions(&[text("]")]), [Action::LargerBrush]);
+    let events = [
+        press(Key::CloseBracket, Some(Key::CloseBracket), Modifiers::NONE),
+        text("]"),
+        press(Key::CloseBracket, Some(Key::CloseBracket), Modifiers::NONE),
+        text("]"),
+    ];
+    assert_eq!(actions(&events), [Action::LargerBrush, Action::LargerBrush]);
+    // AltGr (Ctrl and Alt) writes `[` once; its digit position does not run a colour.
+    let altgr = Modifiers::CTRL | Modifiers::ALT;
+    let events = [press(Key::Num5, Some(Key::Num5), altgr), text("[")];
+    assert_eq!(actions(&events), [Action::SmallerBrush]);
+}
+
+#[test]
+fn a_press_that_resolved_swallows_one_text_of_the_frame() {
+    // The letter C picks a glyph and its `c` is not read again as a sign or anything else.
+    let events = [
+        press(Key::C, Some(Key::C), Modifiers::NONE),
+        text("c"),
+        text(","),
+    ];
+    assert_eq!(actions(&events), [Action::PickGlyph, Action::PreviousFrame]);
+}
+
+#[test]
+fn a_character_binding_never_takes_a_key_from_the_page() {
+    assert!(!belongs_to_page(Key::Comma, Modifiers::NONE, true));
+    assert!(!belongs_to_page(Key::Period, Modifiers::SHIFT, true));
+    assert!(!belongs_to_page(Key::Num3, Modifiers::SHIFT, true));
 }

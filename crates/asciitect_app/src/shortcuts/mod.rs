@@ -18,7 +18,33 @@ pub use table::{
 };
 
 use asciitect_text::ShortcutText;
-use eframe::egui::{Context, Id, Key, Modifiers};
+use eframe::egui::{Context, Event, Id, Key, Modifiers};
+
+/// An action a frame's events ran: `shifted` when Shift made it the "by eight" variant, `event`
+/// the index of the event (the press, or the text) that ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub action: Action,
+    pub shifted: bool,
+    pub event: usize,
+}
+
+/// The digit a key of the top row (or the keypad) stands for.
+fn digit_of(key: Key) -> Option<u8> {
+    Some(match key {
+        Key::Num0 => 0,
+        Key::Num1 => 1,
+        Key::Num2 => 2,
+        Key::Num3 => 3,
+        Key::Num4 => 4,
+        Key::Num5 => 5,
+        Key::Num6 => 6,
+        Key::Num7 => 7,
+        Key::Num8 => 8,
+        Key::Num9 => 9,
+        _ => return None,
+    })
+}
 
 /// How the one table of shortcuts reads where it is used. A page cannot take Ctrl+N and
 /// Ctrl+Shift+S from the browser, so it offers neither: New has no key there, and Save as does
@@ -143,9 +169,12 @@ impl Keyboard {
         tip(name, what, key.as_deref())
     }
 
-    /// The action bound to a key press here, by the key. Ctrl and Shift must match exactly; Alt
-    /// never matches. A bare Backspace that has no action of its own does what the Delete key
+    /// The action bound to a key press here, by the key alone. Ctrl and Shift must match exactly;
+    /// Alt never matches. A bare Backspace that has no action of its own does what the Delete key
     /// does: the key a Mac calls "delete" sends Backspace, and a Mac has no other Delete.
+    ///
+    /// A sign (`[`, `,`) or a digit is not found here: it is read by the character typed or by
+    /// the position of its key (see `hits`).
     pub fn resolve(self, key: Key, modifiers: Modifiers) -> Option<Action> {
         if modifiers.alt {
             return None;
@@ -160,25 +189,129 @@ impl Keyboard {
                 .into_iter()
                 .find(|action| self.keys(*action).contains(&pressed))
         };
-        action_of(key)
-            .or_else(|| {
-                if key == Key::Backspace && !modifiers.any() {
-                    action_of(Key::Delete)
-                } else {
-                    None
-                }
-            })
-            .or_else(|| self.typed_by_key(key, modifiers))
+        action_of(key).or_else(|| {
+            if key == Key::Backspace && !modifiers.any() {
+                action_of(Key::Delete)
+            } else {
+                None
+            }
+        })
     }
 
-    /// The action holding the sign a bare key types (`[` on its key, `,`, `.`). A stopgap until
-    /// the dispatch reads the typed character and the key position apart: it keeps a press
-    /// alone, with no text event after it (a page), acting like the sign.
-    fn typed_by_key(self, key: Key, modifiers: Modifiers) -> Option<Action> {
-        if modifiers.command || modifiers.ctrl || modifiers.alt {
+    /// What one key press runs, by the rule of the spec (section 4.1): a key of the top row (or
+    /// the keypad) while Ctrl is up is a digit by its position and nothing else; any other key is
+    /// a key; Alt never. A Shift that the key does not hold is the "by eight" variant of an
+    /// action that derives one (the cursor keys, Enter).
+    fn press(
+        self,
+        key: Key,
+        physical: Option<Key>,
+        modifiers: Modifiers,
+    ) -> Option<(Action, bool)> {
+        if modifiers.alt {
             return None;
         }
-        self.typed(key.symbol_or_name())
+        if !(modifiers.command || modifiers.ctrl)
+            && let Some(digit) = digit_of(physical.unwrap_or(key))
+        {
+            let pressed = Some(Binding::Digit {
+                digit,
+                shift: modifiers.shift,
+            });
+            return Action::ALL
+                .into_iter()
+                .find(|action| self.keys(*action).contains(&pressed))
+                .map(|action| (action, false));
+        }
+        if let Some(action) = self.resolve(key, modifiers) {
+            return Some((action, false));
+        }
+        if modifiers.shift {
+            let plain = Modifiers {
+                shift: false,
+                ..modifiers
+            };
+            return self
+                .resolve(key, plain)
+                .filter(|action| action.derives_shift())
+                .map(|action| (action, true));
+        }
+        None
+    }
+
+    /// One frame's events, the actions they run, in the order of the events. One press runs one
+    /// action: by its key, else (top row, Ctrl up) by the position of its key as a digit, else
+    /// by the character it typed. What a rule took does not pass to the next: a press that
+    /// resolved without Ctrl swallows one text event of the frame, the character it typed. The
+    /// text left resolves as signs. A press of a plain key that the frame gives no text for (a
+    /// page does not always) acts as the sign on its key.
+    pub fn hits(self, events: &[Event]) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        let mut swallow = 0;
+        let mut unresolved = Vec::new();
+        for (at, event) in events.iter().enumerate() {
+            let Event::Key {
+                key,
+                physical_key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            match self.press(*key, *physical_key, *modifiers) {
+                Some((action, shifted)) => {
+                    hits.push(Hit {
+                        action,
+                        shifted,
+                        event: at,
+                    });
+                    if !(modifiers.command || modifiers.ctrl) {
+                        swallow += 1;
+                    }
+                }
+                None if !modifiers.any() => unresolved.push((at, *key)),
+                None => {}
+            }
+        }
+        let mut left: Vec<(usize, &str)> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(at, event)| match event {
+                Event::Text(text) => Some((at, text.as_str())),
+                _ => None,
+            })
+            .skip(swallow)
+            .collect();
+        for (at, text) in &left {
+            if let Some(action) = self.typed(text) {
+                hits.push(Hit {
+                    action,
+                    shifted: false,
+                    event: *at,
+                });
+            }
+        }
+        for (at, key) in unresolved {
+            let symbol = key.symbol_or_name();
+            match left.iter().position(|(_, text)| *text == symbol) {
+                Some(found) => {
+                    left.remove(found);
+                }
+                None => {
+                    if let Some(action) = self.typed(symbol) {
+                        hits.push(Hit {
+                            action,
+                            shifted: false,
+                            event: at,
+                        });
+                    }
+                }
+            }
+        }
+        hits.sort_by_key(|hit| hit.event);
+        hits
     }
 
     /// The action a typed text stands for here: a single character that a sign binding holds.
