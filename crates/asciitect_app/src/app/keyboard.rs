@@ -248,7 +248,7 @@ impl App {
     /// button, or the right one when `shifted`. With no cursor yet, it is put where a first
     /// step would put it.
     fn key_press(&mut self, shifted: bool) {
-        if self.editor.key_cursor.at.is_none() && true {
+        if self.editor.key_cursor.at.is_none() {
             self.key_cursor_step(0, 0, false);
         }
         let button = if shifted {
