@@ -7,7 +7,6 @@
 //! the cels scroll under them.
 use eframe::egui::text::TextWrapping;
 use std::collections::BTreeSet;
-use std::ops::RangeInclusive;
 
 use eframe::egui::{
     self, Align, Align2, Color32, DragAndDrop, Id, Key, LayerId, Layout, Order, PointerButton,
@@ -69,17 +68,23 @@ const CURRENT_HEADER: Color32 = Color32::from_rgba_premultiplied(14, 27, 41, 41)
 /// The current cel: where the current frame's column and the current layer's row cross.
 const CURRENT_BOTH: Color32 = Color32::from_rgb(36, 46, 60);
 
+/// The veil over the columns of frames being dragged: lifted from where they are.
+const LIFTED: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 110);
+
+/// How far the label of a drag of frames sits from the pointer, in points.
+const DRAG_LABEL_OFFSET: Vec2 = vec2(14.0, 18.0);
+
 /// How near an edge of the view a drag makes the grid scroll, in points.
 const EDGE: f32 = 24.0;
 
 /// How far the grid scrolls at each frame of the screen while a drag is at its edge.
 const EDGE_STEP: f32 = 8.0;
 
-/// Frames being dragged by their numbers: one, or the run they belong to, and the drawing's
-/// revision when the drag started: a drag outlived by a change to the drawing (an undo) lands
-/// nowhere.
+/// Frames being dragged by their numbers: one, or the frames picked it belongs to (sorted), and
+/// the drawing's revision when the drag started: a drag outlived by a change to the drawing (an
+/// undo) lands nowhere.
 struct FrameDrag {
-    frames: RangeInclusive<usize>,
+    frames: Vec<usize>,
     revision: u64,
 }
 
@@ -401,8 +406,8 @@ fn column_width(ui: &Ui) -> f32 {
         .ceil()
 }
 
-/// The frames the timeline acts on now.
-fn picked(editor: &Editor, selection: &FrameSelection) -> std::ops::RangeInclusive<usize> {
+/// The frames the timeline acts on now, sorted.
+fn picked(editor: &Editor, selection: &FrameSelection) -> Vec<usize> {
     let session = &editor.session;
     selection.frames(
         session.frame(),
@@ -454,14 +459,7 @@ fn cels(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &Pl
 
 /// The ground of the cel of `layer` and `frame`: the tint of the current and picked ones, the
 /// lines between the cels.
-fn cel_ground(
-    ui: &Ui,
-    editor: &Editor,
-    picked: &RangeInclusive<usize>,
-    rect: Rect,
-    layer: usize,
-    frame: usize,
-) {
+fn cel_ground(ui: &Ui, editor: &Editor, picked: &[usize], rect: Rect, layer: usize, frame: usize) {
     let session = &editor.session;
     let current_layer = session.layer() == layer;
     let current_frame = session.frame() == frame;
@@ -1040,14 +1038,21 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             panel.playback.stop();
             commit_rename(editor, panel);
             let session = &mut editor.session;
-            if ui.input(|i| i.modifiers.shift) {
+            let modifiers = ui.input(|i| i.modifiers);
+            let to = if modifiers.shift {
                 panel
                     .selection
                     .extend(session.frame(), f, session.frames_revision());
+                f
+            } else if modifiers.command {
+                panel
+                    .selection
+                    .toggle(session.frame(), f, session.frames_revision())
             } else {
                 panel.selection = FrameSelection::single();
-            }
-            session.set_frame(f);
+                f
+            };
+            session.set_frame(to);
         }
         let dragged = response.drag_started_by(PointerButton::Primary);
         if (dragged || response.secondary_clicked()) && !picked.contains(&f) {
@@ -1060,7 +1065,7 @@ fn headers(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: 
             let frames = if picked.contains(&f) {
                 picked.clone()
             } else {
-                f..=f
+                vec![f]
             };
             let revision = editor.session.revision();
             DragAndDrop::set_payload(ui.ctx(), FrameDrag { frames, revision });
@@ -1249,7 +1254,7 @@ fn layer_action(editor: &mut Editor, panel: &mut AnimationPanel, action: LayerAc
 fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = transport::picked(editor, panel);
     let count = editor.session.doc().frames().len();
-    let all = picked.end() - picked.start() + 1 == count;
+    let all = picked.len() == count;
     if ui.button(TimelineText::AddFrame.show()).clicked() {
         transport::add_frame(editor, panel);
         ui.close();
@@ -1267,7 +1272,7 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     }
     if ui
         .add_enabled(
-            *picked.start() > 0,
+            picked[0] > 0,
             egui::Button::new(TimelineText::MoveFrameLeft.show()),
         )
         .clicked()
@@ -1277,7 +1282,7 @@ fn frame_menu(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     }
     if ui
         .add_enabled(
-            picked.end() + 1 < count,
+            picked[picked.len() - 1] + 1 < count,
             egui::Button::new(TimelineText::MoveFrameRight.show()),
         )
         .clicked()
@@ -1363,17 +1368,36 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
             return;
         }
         let cels = Rect::from_x_y_ranges(view.left() + NAMES_WIDTH..=view.right(), view.y_range());
+        lifted(
+            &ctx,
+            &painter.with_clip_rect(cels),
+            place,
+            &drag.frames,
+            pointer,
+        );
         if !cels.contains(pointer) {
             return;
         }
         scroll_at_edge(ui, pointer.x, cels.x_range(), vec2(1.0, 0.0));
         let gap = ((pointer.x - place.origin.x - NAMES_WIDTH) / place.column)
             .round()
-            .clamp(0.0, place.frames as f32);
-        let x = place.origin.x + NAMES_WIDTH + gap * place.column;
-        painter.vline(x, view.y_range(), line);
+            .clamp(0.0, place.frames as f32) as usize;
+        // Only a gap where the frames would move gets the line: elsewhere, nothing would change.
+        if frame_landing(&drag.frames, gap).is_some() {
+            let x = place.origin.x + NAMES_WIDTH + gap as f32 * place.column;
+            painter.vline(x, view.y_range(), line);
+            for (y, dir) in [(view.top(), 1.0), (view.bottom(), -1.0)] {
+                let tip = egui::pos2(x, y + dir * 6.0);
+                let base = [egui::pos2(x - 5.0, y), egui::pos2(x + 5.0, y)];
+                painter.add(egui::Shape::convex_polygon(
+                    vec![base[0], base[1], tip],
+                    theme::BLUE,
+                    Stroke::NONE,
+                ));
+            }
+        }
         if released {
-            drop_frames(editor, panel, drag.frames.clone(), gap as usize);
+            drop_frames(editor, panel, drag.frames.clone(), gap);
         }
     } else if let Some(drag) = DragAndDrop::payload::<LayerDrag>(&ctx) {
         if drag.revision != revision {
@@ -1404,6 +1428,42 @@ fn drops(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel, place: &P
     }
 }
 
+/// What shows that `frames` are being dragged: their columns veiled and outlined where they
+/// still are, each run in a row as one, a grabbing hand, and a label by the pointer telling how
+/// many move.
+fn lifted(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    place: &Placement,
+    frames: &[usize],
+    pointer: egui::Pos2,
+) {
+    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+    let view = place.view();
+    for run in frames.chunk_by(|a, b| a + 1 == *b) {
+        let left = place.header(run[0]).left();
+        let right = place.header(run[run.len() - 1]).right();
+        let columns = Rect::from_x_y_ranges(left..=right, view.y_range());
+        painter.rect_filled(columns, 0.0, LIFTED);
+        painter.rect_stroke(
+            columns.shrink(1.0),
+            0.0,
+            Stroke::new(1.0, theme::BLUE),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let count = frames.len();
+    egui::Area::new(Id::new("timeline-frame-drag"))
+        .order(Order::Tooltip)
+        .fixed_pos(pointer + DRAG_LABEL_OFFSET)
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(TimelineText::MovingFrames { count }.show());
+            });
+        });
+}
+
 /// Scrolls the grid along `axis` while the pointer at `at` is near an end of `span`.
 fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
     let step = if at < span.min + EDGE {
@@ -1417,29 +1477,29 @@ fn scroll_at_edge(ui: &Ui, at: f32, span: egui::Rangef, axis: Vec2) {
     ui.ctx().request_repaint();
 }
 
-/// Moves `frames` to the gap before frame `gap`; a gap inside them or at their ends changes
-/// nothing. The frames stay picked and the current one stays current.
-fn drop_frames(
-    editor: &mut Editor,
-    panel: &mut AnimationPanel,
-    frames: RangeInclusive<usize>,
-    gap: usize,
-) {
-    let (start, end) = (*frames.start(), *frames.end());
-    let length = end - start + 1;
-    let to = if gap <= start {
-        gap
-    } else if gap > end + 1 {
-        gap - length
-    } else {
+/// Where the first of `frames` (sorted, each once) lands when they are dropped in the gap
+/// before frame `gap`, the others following it; none where nothing would move: a gap inside or
+/// at the ends of frames in a row. Frames apart always move, brought side by side.
+fn frame_landing(frames: &[usize], gap: usize) -> Option<usize> {
+    let to = gap - frames.partition_point(|&frame| frame < gap);
+    let (first, last) = (frames[0], frames[frames.len() - 1]);
+    let in_a_row = last - first + 1 == frames.len();
+    (!(in_a_row && to == first)).then_some(to)
+}
+
+/// Moves `frames` to the gap before frame `gap`, side by side; a gap where nothing would move
+/// changes nothing. The frames stay picked and the current one stays current.
+fn drop_frames(editor: &mut Editor, panel: &mut AnimationPanel, frames: Vec<usize>, gap: usize) {
+    let Some(to) = frame_landing(&frames, gap) else {
         return;
     };
+    let length = frames.len();
     panel.playback.stop();
     editor.session.move_frames(frames, to);
     let session = &editor.session;
     if length > 1 {
         panel.selection.set(
-            to..=to + length - 1,
+            (to..to + length).collect(),
             session.frame(),
             session.frames_revision(),
         );
@@ -1482,7 +1542,7 @@ fn drop_layer(editor: &mut Editor, panel: &mut AnimationPanel, layer: usize, to:
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, dimmed, lines};
+    use super::{Line, dimmed, frame_landing, lines};
     use asciitect_core::{Document, Font, Group, Property, TrackId};
     use std::collections::BTreeSet;
 
@@ -1490,6 +1550,30 @@ mod tests {
         let mut doc = Document::new(2, 2, Font::new(1, 1).unwrap()).unwrap();
         doc.add_layer("top");
         doc
+    }
+
+    #[test]
+    fn frames_land_only_where_they_would_move() {
+        // Frames 3 to 5 (indices 2..=4) of a drawing.
+        let frames = [2, 3, 4];
+        assert_eq!(frame_landing(&frames, 0), Some(0));
+        assert_eq!(frame_landing(&frames, 1), Some(1));
+        for gap in 2..=5 {
+            assert_eq!(frame_landing(&frames, gap), None, "gap {gap}");
+        }
+        assert_eq!(frame_landing(&frames, 6), Some(3));
+        assert_eq!(frame_landing(&frames, 8), Some(5));
+    }
+
+    #[test]
+    fn frames_apart_land_side_by_side_at_any_gap() {
+        // Frames 2 and 5 (indices 1 and 4) of a drawing of 6.
+        let frames = [1, 4];
+        assert_eq!(frame_landing(&frames, 0), Some(0));
+        assert_eq!(frame_landing(&frames, 1), Some(1), "just before the first");
+        assert_eq!(frame_landing(&frames, 3), Some(2));
+        assert_eq!(frame_landing(&frames, 5), Some(3), "just after the last");
+        assert_eq!(frame_landing(&frames, 6), Some(4));
     }
 
     #[test]

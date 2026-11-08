@@ -27,6 +27,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::DurationOfPicked { count } => {
             format!("Durée de chacune des {count} images sélectionnées").into()
         }
+        T::MovingFrames { count: 1 } => "Déplacement d'une image".into(),
+        T::MovingFrames { count } => format!("Déplacement de {count} images").into(),
         T::DurationOfFrame => "Durée de l'image".into(),
         T::Fps { value, decimals } => format!("{} i/s", rate(*value, *decimals)).into(),
         T::FpsBelowHundredth => "< 0.01 i/s".into(),
@@ -133,6 +135,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::AnimationPreview => "Aperçu de l'animation".into(),
         T::GestureSelectFrames => "Sélectionner des images à la suite".into(),
         T::GestureSelectFramesHow => "Maj + clic sur un numéro d'image".into(),
+        T::GesturePickFrames => "Sélectionner des images éparses".into(),
+        T::GesturePickFramesHow => "Ctrl + clic sur des numéros d'images".into(),
         T::GestureRenameLayer => "Renommer un calque".into(),
         T::GestureRenameLayerHow => "Double-clic sur son nom".into(),
         T::GestureMove => "Déplacer une image ou un calque".into(),

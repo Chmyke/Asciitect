@@ -1,0 +1,128 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c232c;--line:#283039;--text:#e6edf3;--dim:#8b98a5;--blue:#58a6ff;--red:#f85149;--amber:#d29922}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#05070a;font:12px "Segoe UI",system-ui,sans-serif;color:var(--text)}
+.win{width:880px;height:560px;position:relative;background:var(--bg);overflow:hidden}
+.app{position:absolute;inset:0;opacity:.35}
+.app .top{height:34px;background:var(--card);border-bottom:1px solid var(--line)}
+.app .tools{position:absolute;left:0;top:34px;bottom:0;width:38px;background:var(--card)}
+.app .col{position:absolute;right:0;top:34px;bottom:0;width:169px;background:var(--card)}
+.app .canvas{position:absolute;left:120px;top:90px;width:520px;height:300px;background:#222;border:1px solid var(--line)}
+.modal{position:absolute;inset:10px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 14px;display:flex;flex-direction:column}
+.head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.head h1{font-size:14px;font-weight:600}
+.head .hint{color:var(--dim)}
+.head .sp{flex:1}
+.btn{border:1px solid var(--line);background:var(--card2);border-radius:4px;padding:3px 9px;color:var(--text);white-space:nowrap}
+.btn.blue{border-color:var(--blue);color:var(--blue)}
+.btn.dis{color:#4a5560}
+.x{width:22px;height:22px;display:flex;align-items:center;justify-content:center;color:var(--dim)}
+.cols{flex:1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 18px}
+.cols>div{min-width:0}
+.sec{margin-bottom:7px}
+.sec h2{font-size:11px;font-weight:600;color:var(--blue);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line);padding-bottom:2px;margin-bottom:3px}
+.r{display:flex;align-items:center;height:18px;gap:6px;white-space:nowrap}
+.ic{display:block;width:16px;height:16px;flex:none;background-image:url(icons.png);background-size:160px auto;opacity:.95}
+.ic.none{background:none}
+.k{flex:none;min-width:22px;display:flex;gap:2px}
+.kc{display:inline-block;min-width:17px;padding:0 4px;height:15px;line-height:14px;text-align:center;border:1px solid #3a4553;border-bottom-width:2px;border-radius:3px;background:var(--card2);font:600 10px "Cascadia Mono",Consolas,monospace;color:var(--text)}
+.kw{width:88px;flex:none;display:flex;gap:2px}
+.t{border-collapse:collapse;width:100%}
+.t td{height:20px;padding:0 6px 0 0;white-space:nowrap;vertical-align:middle}
+.t td:first-child{width:16px}
+.t td.kk{width:1%}
+.t .kc{margin-right:2px}
+.t td.note{padding-left:22px;color:var(--dim);font-size:11px}
+.lb{overflow:hidden;text-overflow:clip}
+.new{color:var(--amber)}
+.note{color:var(--dim);font-size:11px;padding-left:22px;height:16px}
+.foot{display:flex;align-items:center;gap:8px;margin-top:4px;border-top:1px solid var(--line);padding-top:7px}
+.foot .dim{color:var(--dim)}
+/* editor */
+.tbar{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.search{width:230px;height:24px;border:1px solid var(--blue);border-radius:4px;background:var(--bg);padding:3px 8px;color:var(--dim)}
+.chip{border:1px solid var(--line);border-radius:11px;padding:2px 9px;color:var(--dim)}
+.chip.on{background:var(--card2);color:var(--text);border-color:#3a4553}
+.chip .n{display:inline-block;min-width:14px;margin-left:4px;padding:0 4px;border-radius:7px;background:var(--amber);color:#111;font-weight:600;font-size:10px;text-align:center}
+.list{flex:1;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--bg);position:relative}
+.th{display:grid;grid-template-columns:24px 1fr 150px 150px 28px;align-items:center;height:22px;padding:0 6px;background:var(--card2);color:var(--dim);font-size:11px;border-bottom:1px solid var(--line)}
+.grp{height:20px;padding:3px 8px;color:var(--blue);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;background:#11161d}
+.row{display:grid;grid-template-columns:24px 1fr 150px 150px 28px;align-items:center;height:22px;padding:0 6px;border-bottom:1px solid #161c23}
+.row:nth-child(even){background:#10151b}
+.cell{height:18px;margin-right:8px;border:1px solid transparent;border-radius:3px;display:flex;align-items:center;padding:0 5px;gap:3px}
+.cell.empty{color:#4a5560}
+.cell.cap{border-color:var(--blue);background:#0f2236;color:var(--blue)}
+.cell.bad{border-color:var(--red);background:#2a1214}
+.row.sel{background:#14273b !important}
+.row.changed .lb::after{content:" \2022";color:var(--amber)}
+.rst{color:#4a5560;text-align:center;font-size:14px}
+.rst.on{color:var(--text)}
+.warn{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 30px;background:#2a1214;border-bottom:1px solid var(--red);color:#ffb3ad}
+.warn b{color:var(--text)}
+.warn .sp{flex:1}
+.amber{color:var(--amber)}
+.label{position:absolute;font:600 11px "Segoe UI";color:#111;background:#ffd866;border-radius:9px;padding:1px 7px}
+</style></head>
+<body>
+<div id="out"></div>
+<script>
+// Icon order = Icon::ALL in icons.rs
+const I=["New","Open","Save","Export","Undo","Redo","ZoomIn","ZoomOut","Fit","Pencil","Eraser","Line","Rect","Box","Ellipse","Fill","Gradient","Picker","Select","Lasso","Wand","Text","BigLetters","BigPixels","Reference","Filters","MoveTool","Settings","Swap","Reset","FlipH","FlipV","RotR","RotL","MirrorLR","MirrorTB","Filled","FirstFrame","PrevFrame","Play","Pause","NextFrame","LastFrame","Loop","Onion","Chevron","Clock","AddFrame","DuplicateFrame","Trash","MoveFrameLeft","MoveFrameRight","AddLayer","MoveLayerUp","MoveLayerDown","Eye","EyeClosed","Lock","Unlock","CellShape","BrushRound","BrushSquare","BrushH","BrushV","Thickness","GradLinear","GradRadial"];
+function ic(n){const i=I.indexOf(n);if(i<0)return '<span class="ic none"></span>';return `<span class="ic" style="background-position:-${(i%10)*16}px -${Math.floor(i/10)*16}px"></span>`}
+function caps(k){return k.split(' ').map(p=>`<span class="kc">${p}</span>`).join('')}
+// [icon, keys (space = separate caps), label, isNew]
+const SHEET=[
+ [["Tools",[
+  ["Pencil","B","Pencil"],["Eraser","E","Eraser"],["Line","L","Line"],["Rect","U","Rectangle"],["Box","K","Box"],["Ellipse","O","Ellipse"],["Fill","G","Fill"],["Gradient","D","Gradient"],["Picker","I","Color picker"],["Select","M","Rectangle selection"],["Lasso","Q","Lasso"],["Wand","W","Magic wand"],["Text","T","Text"],["BigLetters","J","Big letters"],["Reference","P","Reference tool"],["MoveTool","V","Move layer"]]],
+  ["",[["","","Same key again: next variant",1,"note"]]]],
+ [["Glyph and color",[
+  ["Text","C","Type to pick a glyph",1],["BigPixels","Shift+C","Glyph window",1],["","1…9","Glyph color 1 to 9",1],["","Shift+1…9","Background 1 to 9",1],["","Shift+0","No background",1],["","&lt; &gt;","Previous, next color",1],["Swap","X","Swap left and right"],["","F2 F3 F4","What tools write",1],["BrushRound","[ ]","Brush size"]]],
+  ["Draw with keys",[
+  ["","←↑↓→","Move the cursor",1],["","Shift+←","8 cells at a time",1],["","Enter","Press, release",1],["","Shift+Enter","Same, right set",1],["","Esc","Cancel the stroke",1]]]],
+ [["Selection",[
+  ["Select","Ctrl+A","Select all"],["","Esc","Deselect"],["Trash","Del","Delete selection"],["","Ctrl+X","Cut"],["","Ctrl+C","Copy"],["","Ctrl+V","Paste"],["FlipH","Shift+H","Flip horizontally"],["FlipV","Shift+V","Flip vertically"],["RotR","Shift+R","Rotate right"],["RotL","Shift+L","Rotate left"]]],
+  ["Animation",[
+  ["Clock","A","Animate, draw",1],["PrevFrame",", .","Prev., next frame",1],["FirstFrame","Home End","First, last frame",1],["Play","Shift+Space","Play, pause",1],["AddFrame","N","New frame",1],["AddLayer","Shift+N","New layer",1],["Onion","Shift+O","Onion skin",1],["MoveLayerUp","PgUp PgDn","Layer above, below",1]]]],
+ [["File and edit",[
+  ["New","Ctrl+N","New"],["Open","Ctrl+O","Open"],["Save","Ctrl+S","Save"],["Save","Ctrl+Shift+S","Save as"],["Export","Ctrl+E","Export…"],["Undo","Ctrl+Z","Undo"],["Redo","Ctrl+Y","Redo"],["Redo","Ctrl+Shift+Z","Redo",1]]],
+  ["View",[
+  ["ZoomIn","=","Zoom in"],["ZoomOut","-","Zoom out"],["Fit","F","Fit to window"],["CellShape","#","Grid",1],["Eye","H","Show the reference"],["","F1","Help menu",1],["","?","Shortcuts",1],["Settings","Ctrl+,","Settings",1]]],
+  ["Mouse",[
+  ["","Space+drag","Pan"],["","Wheel","Zoom"]]]]
+];
+function sheet(){
+ let h=`<div class="win"><div class="app"><div class="top"></div><div class="tools"></div><div class="col"></div><div class="canvas"></div></div><div class="modal">
+ <div class="head"><h1>Shortcuts</h1><span class="hint">Every key can be changed.</span><span class="sp"></span><span class="btn blue">Customize…</span><span class="btn">Credits</span><span class="x">✕</span></div><div class="cols">`;
+ for(const col of SHEET){h+='<div>';for(const [t,rows] of col){h+=`<div class="sec">${t?`<h2>${t}</h2>`:''}`;h+='<table class="t">';for(const r of rows){if(r[4]==='note'){h+=`<tr><td colspan="3" class="note">${r[2]}</td></tr>`;continue}h+=`<tr><td>${ic(r[0])}</td><td class="kk">${caps(r[1])}</td><td class="lb ${r[3]?'new':''}">${r[2]}</td></tr>`}h+='</table></div>'}h+='</div>'}
+ h+=`</div></div></div>`;return h}
+function editor(){
+ const row=(icn,lab,k1,k2,o={})=>`<div class="row ${o.cls||''}"><span>${ic(icn)}</span><span class="lb">${lab}</span><span class="cell ${o.c1||''} ${k1?'':'empty'}">${k1?caps(k1):(o.t1||'Add key')}</span><span class="cell ${o.c2||''} ${k2?'':'empty'}">${k2?caps(k2):(o.t2||'Add key')}</span><span class="rst ${o.r?'on':''}">↺</span></div>`;
+ let h=`<div class="win"><div class="app"><div class="top"></div><div class="tools"></div><div class="col"></div><div class="canvas"></div></div><div class="modal">
+ <div class="head"><h1>Customize shortcuts</h1><span class="sp"></span><span class="x">✕</span></div>
+ <div class="tbar"><span class="search">Search an action or a key</span><span class="chip on">All</span><span class="chip">Changed <span class="n">1</span></span><span class="chip">No key <span class="n">1</span></span></div>
+ <div class="list"><div class="th"><span></span><span>Action</span><span>Key</span><span>Other key</span><span></span></div>
+ <div class="grp">Tools</div>`+
+ row("Pencil","Pencil","B","")+row("Eraser","Eraser","E","")+row("Line","Line","L","")+
+ row("Fill","Fill","G","")+
+ row("BigPixels","Big pixels","","",{t1:'<span class="amber">No key</span>'})+
+ `<div class="grp">Glyph and color</div>`+
+ row("Text","Type to pick a glyph","C","")+
+ row("Swap","Swap left and right","X","")+
+ row("BrushRound","Smaller brush","[","")+
+ `<div class="grp">View</div>`+
+ row("CellShape","Grid","G","",{cls:"changed sel",c1:"bad",r:1})+
+ `<div class="warn"><span>⚠</span><span><b>G</b> is used by <b>Fill</b>.</span><span class="sp"></span><span class="btn">Use it here</span><span class="btn">Cancel</span></div>`+
+ row("ZoomIn","Zoom in","=","")+
+ row("Fit","Fit to window","F","")+
+ `<div class="grp">File and edit</div>`+
+ row("Undo","Undo","Ctrl+Z","")+
+ row("Redo","Redo","Ctrl+Y","",{cls:"sel",c2:"cap",t2:"Press a key…"})+
+ row("Save","Save","Ctrl+S","")+
+ `</div>
+ <div class="foot"><span class="dim">Click a key to change it. Esc cancels, Backspace removes it.</span><span class="sp" style="flex:1"></span><span class="btn">Reset all</span><span class="btn blue">Done</span></div>
+ </div></div>`;return h}
+document.getElementById('out').innerHTML=location.hash==='#editor'?editor():sheet();
+</script>
+</body></html>
