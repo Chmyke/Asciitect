@@ -144,6 +144,13 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    du GIF ». Ordre des lots R0 à R11 et leur état :
    `docs/superpowers/plans/2026-10-22-feuille-de-route-reprises.md`.
 
+12. À faire, 2026-11-08, demande de Mickaël : **page de tutoriels** (site et aide du
+   logiciel), avec des explications visuelles : un GIF par fonction, qui la montre et affiche
+   ses raccourcis. Comme tout raccourci se modifie, la page dit le raccourci par défaut et
+   rappelle qu'il se change dans les réglages. Les GIF sortent du tournage rejoué par commande
+   (lot 5), jamais d'un enregistrement à la main. À cadrer à part ; l'aide du logiciel y mène
+   une fois la page en ligne, pas avant.
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est
@@ -170,6 +177,20 @@ espaces) dans un texte visible par l'utilisateur, application, version web, site
 une virgule, deux-points, des parenthèses, ou reformuler. Titre de fenêtre : « nom - Asciitect ».
 Un tiret seul qui tient lieu de valeur vide reste permis. Contrôle : `scripts/check-dashes.ps1`,
 lancé par `verify.ps1` ; une donnée voulue (entrée d'un analyseur) porte `dash-ok` en commentaire.
+
+## Règle permanente : les menus (2026-11-08)
+
+À garder quand les sections ci-dessus partent. Asciitect n'a pas de barre de menus déroulants
+et Mickaël y tient : on reste aux boutons tant qu'ils suffisent. Claude **signale de lui-même**
+le moment où la barre du haut ou un panneau dépasse ce que des boutons peuvent porter
+clairement (place à la plus petite fenêtre, boutons qu'on ne reconnaît plus). Le jour où un
+menu existe (barre, menu d'un bouton, liste qui s'ouvre) :
+- il est **entièrement navigable au clavier** : un raccourci l'ouvre, les flèches s'y
+  déplacent, Entrée choisit, Échap ferme et rend la main là où elle était ;
+- ses raccourcis, celui qui l'ouvre comme ceux de ses entrées, sont des actions de la table
+  des raccourcis, **modifiables comme les autres** ;
+- un test pilote le menu au seul clavier (ouvrir, parcourir, choisir, fermer), rattaché à
+  `verify.ps1`.
 
 ## Règle permanente : tout texte visible passe par une clé (2026-10-22)
 
