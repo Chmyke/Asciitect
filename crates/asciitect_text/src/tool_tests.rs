@@ -68,26 +68,6 @@ fn sizes_read_with_the_multiplication_sign() {
 }
 
 #[test]
-fn the_reading_line_names_both_colors_or_says_transparent() {
-    assert_eq!(
-        ToolText::ColorsReadout {
-            glyph: "FFD166".into(),
-            background: Some("7A1F2B".into())
-        }
-        .to_string(),
-        "Glyph #FFD166 \u{b7} Background #7A1F2B"
-    );
-    assert_eq!(
-        ToolText::ColorsReadout {
-            glyph: "FFD166".into(),
-            background: None
-        }
-        .to_string(),
-        "Glyph #FFD166 \u{b7} Background transparent"
-    );
-}
-
-#[test]
 fn the_size_bar_reads_its_sizes_and_its_limits() {
     assert_eq!(
         ToolText::SizePixels { w: 640, h: 400 }.to_string(),

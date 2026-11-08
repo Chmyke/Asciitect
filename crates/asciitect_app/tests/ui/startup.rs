@@ -234,7 +234,7 @@ fn the_window_eframe_runs_draws_the_editor() {
         );
     window.run();
     window.get_by_label("Canvas");
-    window.get_by_label("16 × 8 cells");
+    window.get_by_label("Grid");
 }
 
 /// Real time the program may take to answer a question that needs no window. A program that

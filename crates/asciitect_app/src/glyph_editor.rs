@@ -2,7 +2,7 @@
 
 use asciitect_core::{GlyphId, Grid, Session};
 use eframe::egui::{
-    self, PointerButton, Rect, Sense, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    self, PointerButton, Rect, Sense, StrokeKind, TextStyle, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use asciitect_text::{CommonText, FontsText};
@@ -101,49 +101,76 @@ impl UsageCache {
 }
 
 impl GlyphEditor {
+    /// The glyph of the brush, its pixels on the left at the height the column leaves them, and
+    /// beside them what remains: New glyph and Duplicate glyph, its code and its uses. How to draw
+    /// and what an edit reaches are told by the tooltip of the pixels.
     pub fn show(&mut self, ui: &mut Ui, editor: &mut Editor) {
-        ui.horizontal(|ui| {
-            ui.strong(FontsText::GlyphEditor.to_string());
-            if ui.small_button(FontsText::NewGlyph.to_string()).clicked() {
-                editor.session.finish_glyph_stroke();
-                self.character.clear();
-                self.error = None;
-                self.new_open = true;
-            }
-        });
         let Some(id) = editor
             .session
             .brush
             .glyph
             .filter(|id| editor.session.doc().font.contains(*id))
         else {
+            if self.new_glyph_button(ui) {
+                editor.session.finish_glyph_stroke();
+            }
             ui.weak(FontsText::SelectGlyph.to_string());
             return;
         };
         let font = editor.session.doc().font.clone();
         let glyph = font.get(id).unwrap();
         let count = self.usage.count(&editor.session, id, self.stroke.is_some());
-        ui.horizontal(|ui| {
-            let name = glyph.ch().map_or_else(
-                || format!("#{}", id.0),
-                |ch| FontsText::GlyphCode { ch }.to_string(),
-            );
-            ui.label(name);
-            ui.weak(FontsText::GlyphUses { count }.to_string());
-        });
-        ui.weak(FontsText::EditsUpdate.to_string());
+        let name = glyph.ch().map_or_else(
+            || format!("#{}", id.0),
+            |ch| FontsText::GlyphCode { ch }.to_string(),
+        );
+        let uses = FontsText::GlyphUses { count }.to_string();
+        let (new, duplicate) = (
+            FontsText::NewGlyph.to_string(),
+            FontsText::DuplicateGlyph.to_string(),
+        );
+        // The side is as wide as its widest text, so that no language cuts a word.
+        let side = widgets::widest(ui, &[&name, &uses, &new, &duplicate], TextStyle::Body).x
+            + 2.0 * ui.spacing().button_padding.x;
+        let gap = ui.spacing().item_spacing.x;
         let (w, h) = (font.cell_w(), font.cell_h());
-        let height = (ui.available_height() - 88.0).clamp(64.0, 240.0);
-        let step = (ui.available_width() / w as f32)
+        let height = (ui.available_height() - 8.0).clamp(64.0, 240.0);
+        let step = ((ui.available_width() - side - gap) / w as f32)
             .min(height / h as f32)
             .floor()
             .max(1.0);
         let size = vec2(step * w as f32, step * h as f32);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let mut duplicated = false;
+        let (rect, response) = ui
+            .horizontal_top(|ui| {
+                let grid = ui.allocate_exact_size(size, Sense::click_and_drag());
+                // The buttons first: a short window keeps them in sight, and the code below.
+                ui.vertical(|ui| {
+                    if self.new_glyph_button(ui) {
+                        editor.session.finish_glyph_stroke();
+                    }
+                    duplicated = ui
+                        .button(&duplicate)
+                        .on_hover_text(FontsText::DuplicateGlyphHint.to_string())
+                        .clicked();
+                    ui.label(&name);
+                    ui.weak(&uses);
+                });
+                grid
+            })
+            .inner;
         response.widget_info(|| {
             WidgetInfo::labeled(WidgetType::Other, true, FontsText::GlyphPixels.to_string())
         });
-        let response = response.on_hover_cursor(egui::CursorIcon::Crosshair);
+        let tip = format!(
+            "{}
+{}",
+            FontsText::DrawErase,
+            FontsText::EditsUpdate
+        );
+        let response = response
+            .on_hover_cursor(egui::CursorIcon::Crosshair)
+            .on_hover_text(tip);
         let pointer = ui.input(|i| i.pointer.clone());
         if self.stroke.is_some_and(|(active, _)| active != id) {
             editor.session.finish_glyph_stroke();
@@ -201,12 +228,7 @@ impl GlyphEditor {
             ui.painter()
                 .rect_stroke(cell, 0.0, (1.5, theme::BLUE), StrokeKind::Inside);
         }
-        ui.weak(FontsText::DrawErase.to_string());
-        if ui
-            .button(FontsText::DuplicateGlyph.to_string())
-            .on_hover_text(FontsText::DuplicateGlyphHint.to_string())
-            .clicked()
-        {
+        if duplicated {
             match editor.session.duplicate_glyph(id) {
                 Ok(id) => editor.session.use_glyph(Some(id)),
                 Err(error) => self.error = Some(error.to_string()),
@@ -215,6 +237,17 @@ impl GlyphEditor {
         if let Some(error) = &self.error {
             ui.colored_label(theme::TEXT, error);
         }
+    }
+
+    /// The button that opens the dialog of a new glyph. Returns whether it was clicked.
+    fn new_glyph_button(&mut self, ui: &mut Ui) -> bool {
+        let clicked = ui.button(FontsText::NewGlyph.to_string()).clicked();
+        if clicked {
+            self.character.clear();
+            self.error = None;
+            self.new_open = true;
+        }
+        clicked
     }
 
     pub fn modal(&mut self, ctx: &egui::Context, editor: &mut Editor) {

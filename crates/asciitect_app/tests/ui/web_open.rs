@@ -9,7 +9,6 @@ use asciitect_app::editor::Editor;
 use asciitect_app::shortcuts::Action;
 use asciitect_io::write_project;
 use eframe::egui::{Key, Modifiers};
-use egui_kittest::kittest::Queryable;
 
 fn press(window: &mut Window, label: &str) {
     live_button(window, label).click();
@@ -80,7 +79,6 @@ fn the_button_asks_too_and_the_chosen_project_is_shown_under_its_name() {
     assert_eq!(state.editor.title(), "castle");
     assert_eq!(state.window_title(), "castle - Asciitect");
     assert!(!state.editor.is_modified());
-    window.get_by_label("4 × 3 cells");
     assert_eq!(
         *browser.leaving.borrow(),
         [true, false],

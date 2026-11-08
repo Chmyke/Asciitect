@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15 · 2026-11-08
+
+- **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
+- **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
+
 ## 0.1.14 · 2026-11-08
 
 - **New** · The glyph sheet now opens zoomed out as far as your font stays readable, so far more glyphs fit at once; the new zoom buttons remember your pick until you change fonts.
