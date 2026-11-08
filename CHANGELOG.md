@@ -1,8 +1,13 @@
 # Changelog
 
-## 0.1.15 · 2026-11-08
+## 0.1.16 · 2026-11-08
 
 - **New** · A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.
+
+## 0.1.15 · 2026-11-08
+
+- **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
+- **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
 
 ## 0.1.14 · 2026-11-08
 

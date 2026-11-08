@@ -4,6 +4,7 @@
 use crate::common::*;
 use asciitect_app::App;
 use asciitect_app::editor::Editor;
+use asciitect_app::shortcuts::Action;
 use asciitect_app::size_bar::{Axis, Step, steps_after};
 use asciitect_core::{CellShape, Document, MAX_CANVAS};
 use asciitect_text::{Phrase, ToolText};
@@ -376,7 +377,7 @@ fn drawing(cols: u32, rows: u32, side: u32) -> App {
 }
 
 #[test]
-fn the_bar_and_the_name_fit_beside_the_zoom_at_both_window_sizes() {
+fn the_bar_fits_before_the_settings_at_both_window_sizes() {
     use asciitect_app::layout::MIN_WINDOW;
     for size in [USUAL_SIZE, eframe::egui::vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         // The usual drawing, and the widest readout there is: 1024 cells of 64 pixels.
@@ -385,40 +386,21 @@ fn the_bar_and_the_name_fit_beside_the_zoom_at_both_window_sizes() {
             window_sized(drawing(MAX_CANVAS, 1, 64), size),
             window_sized(drawing(MAX_CANVAS, MAX_CANVAS, 64), size),
         ];
-        for mut window in drawings {
-            // A change shows the unsaved mark after the name.
-            window
-                .state_mut()
-                .editor
-                .mark_saved("castle_of_the_kings.asciitect".into());
-            click(&mut window, 1, 1);
-            let zoom_out = window
-                .get_by_role_and_label(Role::Button, "Zoom out")
+        for window in drawings {
+            let settings = window
+                .get_by_role_and_label(Role::Button, &Action::Settings.label())
                 .rect();
             let shape = window
                 .get_by_role_and_label(Role::Button, &ToolText::CellShape.show())
                 .rect();
-            let name = window.get_by_label("castle_of_the_kings").rect();
-            let mark = window.get_by_label("*").rect();
             assert!(
-                shape.right() <= name.left(),
-                "{size:?}: the shape button ends at {}, the name starts at {}",
+                shape.right() <= settings.left(),
+                "{size:?}: the shape button ends at {}, the settings start at {}",
                 shape.right(),
-                name.left()
-            );
-            assert!(
-                name.width() >= 50.0,
-                "{size:?}: the name shows only {} points",
-                name.width()
-            );
-            assert!(
-                mark.right() <= zoom_out.left() + 0.5,
-                "{size:?}: the mark ends at {}, the zoom starts at {}",
-                mark.right(),
-                zoom_out.left()
+                settings.left()
             );
             let screen = eframe::egui::Rect::from_min_size(Default::default(), size);
-            assert!(screen.contains_rect(zoom_out), "{size:?}: {zoom_out:?}");
+            assert!(screen.contains_rect(settings), "{size:?}: {settings:?}");
         }
     }
 }

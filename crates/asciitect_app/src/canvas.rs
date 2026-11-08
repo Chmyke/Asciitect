@@ -192,14 +192,20 @@ impl Surface {
 
 /// Shows the canvas in the rest of `ui` and forwards gestures to the session, unless
 /// `editable` is false: a click that dismisses a panel must not also draw.
-pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: bool) {
+/// Returns the canvas area and the rectangle the drawing takes in it, once it could be drawn.
+pub fn show(
+    ui: &mut Ui,
+    editor: &mut Editor,
+    surface: &mut Surface,
+    editable: bool,
+) -> Option<(Rect, Rect)> {
     let Some((width, height)) = surface.sync(ui.ctx(), editor) else {
         editor.hover = None;
         crate::reference::let_go(ui, editor);
         // `ToolText::CannotDisplay`: one of its cels does not match the canvas, which no file read
         // gives (a canvas too large for one texture is shown reduced).
         ui.centered_and_justified(|ui| ui.label(ToolText::CannotDisplay.show()));
-        return;
+        return None;
     };
     // Not focusable (`Sense::drag()` would be): a canvas that Tab stopped on would hold the
     // focus, and with it Enter and the arrows, until something else took it.
@@ -232,7 +238,17 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         .map(|pos| view::cell_at(image, cols, rows, pos));
     let mut hovered_handle = None;
     let mut hovered_axis = None;
-    if editable && !panning {
+    // A press on the bar by the selection is the bar's: no gesture starts under it, and one
+    // already going on goes on.
+    let under_bar = editor.session.gesture_button().is_none()
+        && editor.selection_bar.is_some_and(|bar| {
+            ui.input(|i| i.pointer.latest_pos())
+                .is_some_and(|pos| bar.contains(pos))
+        });
+    if under_bar {
+        editor.hover = None;
+    }
+    if editable && !panning && !under_bar {
         // The Reference tool takes the left button over the reference; the cells get the rest.
         if !crate::reference::gestures(ui, &response, editor, image) {
             gestures(ui, &response, editor, image);
@@ -271,6 +287,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
         resize::paint_handles(&painter, editor, area, image, hovered_handle);
         mirror_axis::paint(&painter, editor, area, image, hovered_axis);
     }
+    Some((area, image))
 }
 
 /// Wheel travel, in points, that makes one zoom step on smooth wheels and trackpads.
@@ -959,7 +976,9 @@ mod tests {
             ..egui::RawInput::default()
         };
         let frame = |editor: &mut Editor, surface: &mut Surface| {
-            let output = ctx.run_ui(input(), |ui| show(ui, editor, surface, true));
+            let output = ctx.run_ui(input(), |ui| {
+                show(ui, editor, surface, true);
+            });
             let wait = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             output.drop_without_applying_deltas();
             wait
@@ -1080,7 +1099,9 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
             ..egui::RawInput::default()
         };
-        let mut output = ctx.run_ui(input, |ui| show(ui, &mut editor, &mut surface, true));
+        let mut output = ctx.run_ui(input, |ui| {
+            show(ui, &mut editor, &mut surface, true);
+        });
         let meshes: Vec<_> = output
             .shapes
             .iter()

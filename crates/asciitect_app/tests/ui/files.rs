@@ -115,7 +115,6 @@ fn open_replaces_the_document() {
     let editor = &window.state().editor;
     assert_eq!(editor.session.doc(), other.session.doc());
     assert_eq!(editor.path.as_deref(), Some(path.as_path()));
-    window.get_by_label("4 × 3 cells");
 }
 
 #[test]

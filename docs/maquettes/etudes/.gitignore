@@ -1,0 +1,6 @@
+# Outputs of packaging/site/art/etudes/make-etudes.mjs, rebuilt by it on demand.
+*.asciitect
+*.gif
+*.png
+index.html
+planche.html

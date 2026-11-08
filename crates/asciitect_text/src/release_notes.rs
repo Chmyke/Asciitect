@@ -8,13 +8,29 @@ use crate::release::{Release, ReleaseItem, ReleaseTag};
 #[rustfmt::skip]
 pub(crate) const RELEASES: &[Release] = &[
     Release {
-        version: "0.1.15",
+        version: "0.1.16",
         date: "2026-11-08",
         items: &[
             ReleaseItem {
                 tag: Some(ReleaseTag::New),
                 en: "A new ? button in the corner (or F1) opens a little help menu: shortcuts, what's new, the website and the credits, all reachable with the arrow keys for keyboard fans.",
                 fr: "Un nouveau bouton ? dans le coin (ou F1) ouvre un petit menu d'aide : raccourcis, nouveautés, site web et crédits, le tout aux flèches du clavier pour les puristes.",
+            },
+        ],
+    },
+    Release {
+        version: "0.1.15",
+        date: "2026-11-08",
+        items: &[
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.",
+                fr: "Plus de place pour dessiner : la grille, le damier et le zoom passent en bas à droite comme dans les grands éditeurs d'images, et retourner, pivoter, Appliquer et Annuler flottent près de votre sélection, seulement quand il y en a une.",
+            },
+            ReleaseItem {
+                tag: Some(ReleaseTag::New),
+                en: "The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.",
+                fr: "L'éditeur de glyphe se range à côté de son glyphe, et la planche des glyphes au-dessus gagne des rangées.",
             },
         ],
     },

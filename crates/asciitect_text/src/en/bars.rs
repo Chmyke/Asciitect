@@ -22,7 +22,6 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
             count => format!("{count} characters not in the font: left empty").into(),
         },
         B::CutTo { size } => format!("Cut to {size} × {size}").into(),
-        B::CanvasCells { cols, rows } => format!("{cols} × {rows} cells").into(),
         B::CroppedUndoRestores { undo } => format!("Cropped · {undo} restores").into(),
         B::Grid => "Grid".into(),
         B::Transparency => "Transparency".into(),
