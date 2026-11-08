@@ -28,8 +28,9 @@ pub const GLYPHS_WIDTH: f32 = 280.0;
 /// The canvas never gets narrower than this, in points.
 pub const MIN_CANVAS_WIDTH: f32 = 320.0;
 
-/// The smallest window: the side panels and a usable canvas.
-pub const MIN_WINDOW: [f32; 2] = [880.0, 560.0];
+/// The smallest window: the side panels, a usable canvas, and a top bar whose document name
+/// keeps room beside the zoom group and the help button (920 since the help menu, 2026-11-08).
+pub const MIN_WINDOW: [f32; 2] = [920.0, 560.0];
 
 /// The inner size that brings a window larger than its screen back within it, or `None` when
 /// it fits. `frame` is what the system adds around the inner size (the title bar). A dialog is
