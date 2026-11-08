@@ -23,6 +23,7 @@ mod gif_preview;
 mod recover_online;
 mod text_export;
 mod working;
+pub use crate::shortcut_editor::ShortcutEditor;
 #[cfg(not(target_arch = "wasm32"))]
 pub use choosing::Choosing;
 use export_preview::ExportPreview;
@@ -163,6 +164,8 @@ pub enum Dialog {
         query: String,
         fresh: bool,
     },
+    /// The editor of the shortcuts: change, clear or reset the keys of every action.
+    Shortcuts(ShortcutEditor),
     /// The system's file dialog is open beside the window; this one waits for its answer.
     #[cfg(not(target_arch = "wasm32"))]
     Choosing(Box<Choosing>),
@@ -226,6 +229,11 @@ impl Dialog {
             query: String::new(),
             fresh: true,
         }
+    }
+
+    /// The shortcut editor, with an empty search field that takes the focus.
+    pub fn shortcuts() -> Self {
+        Self::Shortcuts(ShortcutEditor::new())
     }
 
     /// The window that asks for the name of the downloaded drawing, with `name` selected.
@@ -300,6 +308,8 @@ pub enum Answer {
     Language(asciitect_text::Lang),
     /// Opens the list of shortcuts and the credits, from the Settings panel.
     ShowHelp,
+    /// Opens the shortcut editor.
+    CustomizeShortcuts,
     Create {
         cols: u32,
         rows: u32,
@@ -439,6 +449,7 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             }
             Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
             Dialog::Settings => settings(ui),
+            Dialog::Shortcuts(editor) => editor.show(ui, Keyboard::of(ctx)),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Choosing(choosing) => choosing::show(ui, choosing),
             Dialog::Working(work) => working::show(ui, work),
@@ -872,14 +883,25 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
         }
     });
     ui.add_space(4.0);
-    let help = crate::shortcuts::Action::Help;
-    if ui
-        .button(help.label())
-        .on_hover_text(Keyboard::of(ui.ctx()).tip(help))
-        .clicked()
-    {
-        answer = Some(Answer::ShowHelp);
-    }
+    ui.horizontal(|ui| {
+        let keys = Keyboard::of(ui.ctx());
+        let help = crate::shortcuts::Action::Help;
+        if ui
+            .button(help.label())
+            .on_hover_text(keys.tip(help))
+            .clicked()
+        {
+            answer = Some(Answer::ShowHelp);
+        }
+        let customize = crate::shortcuts::Action::CustomizeShortcuts;
+        if ui
+            .button(customize.label())
+            .on_hover_text(keys.tip(customize))
+            .clicked()
+        {
+            answer = Some(Answer::CustomizeShortcuts);
+        }
+    });
     ui.add_space(8.0);
     ui.vertical_centered(|ui| {
         let close = CommonText::Close.show();

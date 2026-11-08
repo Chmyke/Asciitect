@@ -48,6 +48,7 @@ mod savepoints;
 mod screen_pick;
 mod selection;
 mod shapes;
+mod shortcut_editor;
 mod size_bar;
 mod solo;
 mod square_cells;

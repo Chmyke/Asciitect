@@ -3102,3 +3102,120 @@ fn the_bubble_moves_nothing() {
         assert_still(&found);
     }
 }
+
+/// The shortcut editor, opened on a window at `size`, its places and what lies behind it.
+fn shortcut_editor(size: eframe::egui::Vec2) -> (Window, BTreeMap<NodeId, (String, Rect)>) {
+    let mut window = window_at(size);
+    let behind = places(&window);
+    window.state_mut().perform(Action::CustomizeShortcuts);
+    window.run();
+    (window, behind)
+}
+
+#[test]
+fn hovering_a_button_of_the_shortcut_editor_moves_nothing() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, behind) = shortcut_editor(size);
+        // A few rows are enough (the search keeps the sweep short): the field, the chips and
+        // the footer are all in reach.
+        window.event(Event::Text("undo".into()));
+        window.run();
+        assert_still(&hover_moves_except(&mut window, &behind));
+    }
+}
+
+#[test]
+fn capturing_a_key_moves_nothing_in_the_shortcut_editor() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, _) = shortcut_editor(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            // A refused key says why in the place kept for it, then a key is given.
+            window.key_press(Key::Tab);
+            window.run();
+            window.key_press(Key::F9);
+            window.run();
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            window.key_press(Key::Escape);
+            window.run();
+            window
+                .get_by_role_and_label(Role::Button, "Pencil: Other key")
+                .click();
+            window.run();
+            window.key_press(Key::Backspace);
+            window.run();
+        });
+        // The reset button of the row was greyed, then not: its name stays, its place too.
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn the_question_of_reset_all_moves_nothing() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, _) = shortcut_editor(size);
+        let found = change_moves(&mut window, |window| {
+            window
+                .get_by_role_and_label(Role::Button, "Reset all")
+                .click();
+            window.run();
+            window.key_press(Key::Escape);
+            window.run();
+        });
+        assert_still(&found);
+    }
+}
+
+#[test]
+fn the_offer_of_a_taken_key_moves_nothing_above_it_nor_outside_the_list() {
+    for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
+        let (mut window, _) = shortcut_editor(size);
+        send(&mut window, [Event::PointerGone]);
+        let before = places(&window);
+        let row = window
+            .get_by_role_and_label(Role::Button, "Pencil: Other key")
+            .rect();
+        let footer = ["Reset all", "Done"].map(|name| {
+            window
+                .get_by_role_and_label(Role::Button, name)
+                .accesskit_node()
+                .locate()
+                .0
+        });
+        window
+            .get_by_role_and_label(Role::Button, "Pencil: Other key")
+            .click();
+        window.run();
+        // G is the key of Fill.
+        window.key_press(Key::G);
+        window.run();
+        window.get_by_role_and_label(Role::Button, "Use it here");
+        send(&mut window, [Event::PointerGone]);
+        let after = places(&window);
+        // The rows under the line go down by its height (the list scrolls to hold them); the
+        // search, the chips, the titles, the rows above and the footer stay where they were.
+        let found = moves_by(&before, &after, |name, was, now| {
+            let below = was.min.y >= row.max.y;
+            apart(was, now) && !below && !name.starts_with("ScrollBar")
+        });
+        assert_still(&found);
+        for id in footer {
+            assert!(
+                !apart(before[&id].1, after[&id].1),
+                "{} moved",
+                before[&id].0
+            );
+        }
+        // And the line goes away as it came.
+        window.get_by_role_and_label(Role::Button, "Cancel").click();
+        window.run();
+        send(&mut window, [Event::PointerGone]);
+        assert_still(&moves(&before, &places(&window)));
+    }
+}

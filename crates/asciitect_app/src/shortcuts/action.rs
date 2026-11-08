@@ -31,6 +31,20 @@ impl Group {
         Self::FileEdit,
         Self::View,
     ];
+
+    /// The title of the section, in the current language.
+    pub fn label(self) -> String {
+        match self {
+            Self::Tools => ShortcutText::GroupTools,
+            Self::GlyphColor => ShortcutText::GroupGlyphColor,
+            Self::DrawWithKeys => ShortcutText::GroupDrawWithKeys,
+            Self::Selection => ShortcutText::GroupSelection,
+            Self::Animation => ShortcutText::GroupAnimation,
+            Self::FileEdit => ShortcutText::GroupFileEdit,
+            Self::View => ShortcutText::GroupView,
+        }
+        .to_string()
+    }
 }
 
 /// Everything a button or a key can ask the window to do. The order of the variants is the

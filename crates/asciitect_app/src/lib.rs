@@ -44,6 +44,7 @@ mod refusals;
 pub mod resize;
 pub mod screen_pick;
 pub mod selection_bar;
+pub mod shortcut_editor;
 pub mod shortcuts;
 pub mod size_bar;
 #[cfg(not(target_arch = "wasm32"))]

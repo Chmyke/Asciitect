@@ -182,6 +182,37 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::WhatLayerAbove => "choisit le calque au-dessus de celui-ci",
         S::WhatLayerBelow => "choisit le calque en dessous de celui-ci",
         S::WhatCustomizeShortcuts => "change la touche de n'importe quelle action",
+        S::EditorTitle => "Personnaliser les raccourcis",
+        S::EditorSearch => "Chercher une action ou une touche",
+        S::FilterAll => "Toutes",
+        S::FilterChanged => "Modifiées",
+        S::NoKey => "Sans touche",
+        S::ColAction => "Action",
+        S::ColKey => "Touche",
+        S::ColOtherKey => "Autre touche",
+        S::AddKey => "Ajouter",
+        S::PressAKey => "Appuyez sur une touche…",
+        S::GroupTools => "Outils",
+        S::GroupGlyphColor => "Glyphe et couleur",
+        S::GroupDrawWithKeys => "Dessiner au clavier",
+        S::GroupSelection => "Sélection",
+        S::GroupAnimation => "Animation",
+        S::GroupFileEdit => "Fichier et édition",
+        S::GroupView => "Affichage",
+        S::UseItHere => "La prendre ici",
+        S::RefusedAlt => "Alt ne peut pas servir de raccourci.",
+        S::RefusedTab => "Tab ne peut pas être un raccourci.",
+        S::RefusedBrowser => "Le navigateur garde cette touche.",
+        S::EditorHint => {
+            "Cliquez une touche pour la changer. Échap annule, Retour arrière la retire."
+        }
+        S::ResetAll => "Tout rétablir",
+        S::ConfirmResetAll => "Rétablir tous les raccourcis ?",
+        S::Reset => "Rétablir",
+        S::EditorDone => "Terminé",
+        S::NoActionMatches => "Aucune action ne correspond.",
+        S::WhatResetOne => "rend à cette action ses touches d'origine",
+        S::WhatResetAll => "rend à chaque action ses touches d'origine",
         S::ModCmd => "Cmd+",
         S::ModCtrl => "Ctrl+",
         S::ModShift => "Maj+",
@@ -197,6 +228,10 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::KeyDown => "↓",
         S::KeyPageUp => "Page préc.",
         S::KeyPageDown => "Page suiv.",
+        S::UsedBy { key, action } => return format!("{key} est déjà prise par {action}.").into(),
+        S::ShiftVariantOf { key, action } => {
+            return format!("{key} est la variante Maj de {action}.").into();
+        }
         S::Tip { name, what, key } => {
             return format!("{name} : {what} ({key})").into();
         }

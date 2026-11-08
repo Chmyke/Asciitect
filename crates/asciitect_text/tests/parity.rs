@@ -24,6 +24,8 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("file.rs", "F::FilterImages"),
     ("layer.rs", "LayerProperty::Position"),
     ("layer.rs", "LayerProperty::Rotation"),
+    ("shortcuts.rs", "S::ColAction"),
+    ("shortcuts.rs", "S::GroupAnimation"),
     ("shortcuts.rs", "S::ActionEllipse"),
     ("shortcuts.rs", "S::ActionLasso"),
     ("shortcuts.rs", "S::ActionRect"),

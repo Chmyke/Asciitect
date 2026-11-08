@@ -30,7 +30,7 @@ pub struct Hit {
 }
 
 /// The digit a key of the top row (or the keypad) stands for.
-fn digit_of(key: Key) -> Option<u8> {
+pub(crate) fn digit_of(key: Key) -> Option<u8> {
     Some(match key {
         Key::Num0 => 0,
         Key::Num1 => 1,
@@ -128,9 +128,13 @@ impl Keyboard {
         if !self.offers(action) {
             return [None, None];
         }
-        action
-            .keys()
-            .map(|key| key.filter(|key| !(self.browser && browser_keeps(*key))))
+        action.keys().map(|key| key.filter(|key| !self.keeps(*key)))
+    }
+
+    /// Whether the browser keeps `binding` for itself here: a page cannot act on it, so none
+    /// shows it and none can be given it.
+    pub fn keeps(self, binding: Binding) -> bool {
+        self.browser && browser_keeps(binding)
     }
 
     /// The first key of `action` here, the one a tooltip tells; `None` when it has none.

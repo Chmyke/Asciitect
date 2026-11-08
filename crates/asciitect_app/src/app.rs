@@ -447,6 +447,7 @@ impl App {
             }
             Action::Help => self.dialog = Some(Dialog::help()),
             Action::Settings => self.dialog = Some(Dialog::Settings),
+            Action::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
             Action::ScreenPicker => self.panels.colors.screen.request(),
             Action::ColorToGlyph => self
                 .panels
@@ -588,6 +589,7 @@ impl App {
             | Action::SmallerBrush
             | Action::LargerBrush
             | Action::Fonts
+            | Action::CustomizeShortcuts
             | Action::ToggleGrid
             | Action::Transparency
             | Action::ReferencePanel
@@ -632,8 +634,7 @@ impl App {
             | Action::CursorRight
             | Action::CursorUp
             | Action::CursorDown
-            | Action::PressRelease
-            | Action::CustomizeShortcuts => {}
+            | Action::PressRelease => {}
         }
     }
 
@@ -694,6 +695,7 @@ impl App {
         match answer {
             Answer::Cancel => {}
             Answer::ShowHelp => self.dialog = Some(Dialog::help()),
+            Answer::CustomizeShortcuts => self.dialog = Some(Dialog::shortcuts()),
             Answer::Language(lang) => {
                 asciitect_text::set_lang(lang);
                 self.language = Some(lang.code().to_owned());
