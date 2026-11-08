@@ -69,6 +69,9 @@ pub struct Editor {
     /// Where the canvas lay in the last frame, in points: what a window over it shows the
     /// drawing in.
     pub canvas_area: Option<Rect>,
+    /// Where the bar by the selection lay in the last frame, when it showed: no gesture of the
+    /// canvas starts under it.
+    pub selection_bar: Option<Rect>,
     /// Smooth wheel travel, in points, not yet worth a zoom step.
     pub wheel: f32,
     /// The size the open size panel would give the canvas.
@@ -98,6 +101,7 @@ impl Editor {
             overlay_right: None,
             overlay_left: None,
             canvas_area: None,
+            selection_bar: None,
             wheel: 0.0,
             resize_preview: None,
             handle_drag: None,

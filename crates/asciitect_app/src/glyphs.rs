@@ -429,10 +429,15 @@ pub fn show(
     editor: &mut Editor,
     sheet: &mut GlyphSheet,
     tabs: &mut GlyphTabs,
+    lead: impl FnOnce(&mut Ui),
 ) -> bool {
     let font = &editor.session.doc().font;
     sheet.sync(ui.ctx(), font);
-    ui.weak(&sheet.heading);
+    // `lead` goes first on the line of the count, like the Fonts button of the right column.
+    ui.horizontal(|ui| {
+        lead(ui);
+        ui.weak(&sheet.heading);
+    });
     tabs.refresh(font);
     let recent = editor.session.recent_glyphs();
     let available = tabs.available();

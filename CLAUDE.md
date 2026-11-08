@@ -201,6 +201,19 @@ dans la feuille de route (`docs/superpowers/plans/2026-10-22-feuille-de-route-re
    Jamais de lien vers une cible absente. À cadrer puis livrer en un lot ; vérifier la place du
    bouton à la plus petite fenêtre (règle « rien ne bouge »).
 
+15. Fait le 2026-11-08 (version 0.1.14, branche `gagner-place`), décisions de Mickaël (planches,
+   A1 partout) pour **gagner de la place** : plus de bande au-dessus du dessin. Grille, damier
+   et zoom en icônes à droite de la barre d'état (comme Photoshop et Aseprite) ; pivoter,
+   retourner, Appliquer et Annuler dans une barre qui flotte près de la sélection, seulement
+   quand il y en a une (`selection_bar.rs` : sous le dessin, sinon au-dessus, sinon au bord du
+   canevas opposé à la sélection ; aucun geste du canevas ne commence sous elle). Bouton « Fit to
+   window » retiré (touche F gardée). Doublons retirés : taille en barre d'état, nom du document
+   (il est dans le titre), titre « Colors », phrase de couleur ; « Fonts… » sur la ligne du compte
+   des glyphes ; éditeur de glyphe sans titre, glyphe à gauche et boutons à sa droite. Reste
+   proposé, non fait : la ligne d'onglets (part avec le chantier 12b), les catégories de glyphes
+   sur une ligne (il faudrait une liste qui s'ouvre, donc la règle des menus), la durée affichée
+   trois fois dans la timeline (à voir avec le chantier 12).
+
 **P11**, les GIF de 10 ms : fait le 2026-10-17. La veille du même jour a établi, d'après le code
 des navigateurs, que Chromium, Edge, Firefox et Safari jouent tout délai de 10 ms ou moins à
 100 ms. Décision de Mickaël appliquée : aucun délai encodé sous 20 ms, et l'écart d'arrondi est

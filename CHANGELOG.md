@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14 · 2026-11-08
+
+- **New** · More room to draw: the grid, the checkerboard and the zoom move to the bottom right like in the big image editors, and flip, turn, Apply and Cancel now float by your selection, only when there is one.
+- **New** · The glyph editor tucks in beside its glyph, so the glyph sheet above gets more rows.
+
 ## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.

@@ -497,9 +497,8 @@ fn zooming_in_from_a_quarter_climbs_through_a_half_to_one() {
 }
 
 #[test]
-fn the_status_bar_shows_the_size_and_the_cell_under_the_pointer() {
+fn the_status_bar_shows_the_cell_under_the_pointer() {
     let mut window = window();
-    window.get_by_label("16 × 8 cells");
     let pos = cell_center(&window, 3, 2);
     send(&mut window, [Event::PointerMoved(pos)]);
     window.get_by_label("3, 2");

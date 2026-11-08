@@ -91,7 +91,10 @@ fn cut_texts(window: &Window) -> BTreeMap<Place, String> {
             let past = drawn.rect.min.x < rect.min.x - 1.0
                 || drawn.rect.max.x > rect.max.x + 1.0
                 || drawn.rect.max.y > rect.max.y + 1.0;
-            let hidden = !drawn.clip.expand(1.0).contains_rect(drawn.rect);
+            // Cut across, by the side of its panel: a row of a scrolling column that the bottom
+            // edge cuts is no text too long, the column scrolls to it.
+            let hidden = drawn.rect.min.x < drawn.clip.min.x - 1.0
+                || drawn.rect.max.x > drawn.clip.max.x + 1.0;
             let wrapped = drawn.rows > label.lines().count().max(1);
             (drawn.elided || past || hidden || wrapped).then(|| {
                 let at = (
@@ -267,8 +270,8 @@ fn the_measure_sees_the_texts_of_the_start_screen() {
         painted_texts(&clipped.shape, clipped.clip_rect, &mut painted);
     }
     assert!(
-        painted.iter().any(|p| p.text == "Grid"),
-        "the bar's Grid is painted"
+        painted.iter().any(|p| p.text == "Typographer"),
+        "the tab Typographer is painted"
     );
     let cut = cut_texts(&window);
     assert!(cut.is_empty(), "{cut:#?}");
