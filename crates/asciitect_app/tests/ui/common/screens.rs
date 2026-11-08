@@ -106,7 +106,10 @@ pub fn screens() -> Vec<Screen> {
                 );
             }),
         ),
-        ("shortcuts", tool(Action::Help)),
+        ("help menu", tool(Action::Help)),
+        ("shortcuts", tool(Action::Shortcuts)),
+        ("whats new", tool(Action::WhatsNew)),
+        ("about", tool(Action::About)),
         ("settings", tool(Action::Settings)),
         ("new document", tool(Action::New)),
         ("export", tool(Action::Export)),

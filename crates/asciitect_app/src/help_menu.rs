@@ -132,7 +132,8 @@ fn rows(ui: &mut Ui, keys: Keyboard, selected: &mut usize) -> Option<Action> {
         if !shortcut.is_empty() {
             button = button.shortcut_text(shortcut.as_str());
         }
-        let row = ui.add(button);
+        // Like every button: what the entry does, and its key.
+        let row = ui.add(button).on_hover_text(keys.tip(action));
         if row.hovered() {
             *selected = index;
         }
