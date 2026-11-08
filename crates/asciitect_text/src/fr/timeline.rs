@@ -27,6 +27,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::DurationOfPicked { count } => {
             format!("Durée de chacune des {count} images sélectionnées").into()
         }
+        T::MovingFrames { count: 1 } => "Déplacement d'une image".into(),
+        T::MovingFrames { count } => format!("Déplacement de {count} images").into(),
         T::DurationOfFrame => "Durée de l'image".into(),
         T::Fps { value, decimals } => format!("{} i/s", rate(*value, *decimals)).into(),
         T::FpsBelowHundredth => "< 0.01 i/s".into(),
