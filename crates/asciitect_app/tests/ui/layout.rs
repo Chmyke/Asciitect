@@ -239,6 +239,11 @@ fn the_version_shows_in_the_help_without_scrolling() {
         let mut window = window_at(size);
         window.key_press(Key::F1);
         window.run();
+        // The version is on the page behind the Credits button.
+        window
+            .get_by_role_and_label(Role::Button, "Credits")
+            .click();
+        window.run();
         assert_eq!(
             window.query_all_by_label(VERSION_LINE).count(),
             1,

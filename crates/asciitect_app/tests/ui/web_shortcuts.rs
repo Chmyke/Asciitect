@@ -68,6 +68,10 @@ fn the_help_tells_the_gestures_of_the_canvas_on_the_desktop_and_in_a_page() {
     let page = window_in_browser(&browser);
     for mut window in [page, window()] {
         open_help(&mut window);
+        window
+            .get_by_role_and_label(Role::Button, "Credits")
+            .click();
+        window.run();
         for (what, how) in [
             ("Zoom", "Wheel"),
             ("Pan", "Space + drag · Middle drag"),

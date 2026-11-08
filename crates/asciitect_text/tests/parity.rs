@@ -53,7 +53,9 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("layer.rs", "L::AxisY"),
     ("shortcuts.rs", "S::ModCmd"),
     ("shortcuts.rs", "S::ModCtrl"),
-    ("shortcuts.rs", "S::KeyPair"), // two keys and a slash
+    ("shortcuts.rs", "S::KeyPair"),     // two keys and a slash
+    ("shortcuts.rs", "S::SheetPageUp"), // the key as printed on a keyboard
+    ("shortcuts.rs", "S::SheetPageDown"),
     ("shortcuts.rs", "S::NameKey"), // a name and its key
     ("shortcuts.rs", "S::KeyLeft"),
     ("shortcuts.rs", "S::KeyRight"),

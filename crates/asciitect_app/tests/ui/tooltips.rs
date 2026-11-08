@@ -76,6 +76,16 @@ const NO_KEY: &[(&str, &str, &str)] = &[
         "Customize shortcuts…",
         "the editor opens from here, from the shortcuts window and by name; no key of its own",
     ),
+    (
+        "shortcuts",
+        "Customize…",
+        "the editor opens from here; no key of its own",
+    ),
+    (
+        "shortcuts",
+        "Credits",
+        "a page of the window; no key of its own",
+    ),
     (ANY, "Typographer", "a tab"),
     (ANY, "Animation", "a tab"),
     (ANY, "Layer", "a tab"),

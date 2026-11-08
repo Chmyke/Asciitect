@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use asciitect_core::{Document, MAX_CANVAS};
 use asciitect_io::{GifOptions, font_credits};
 use asciitect_render::MAX_SCALE;
-use asciitect_text::{CommonText, DialogText, Phrase, ToolText};
+use asciitect_text::{CommonText, DialogText, Phrase, ShortcutText, ToolText};
 use eframe::egui::{self, DragValue, Id, Ui, vec2};
 
 use crate::editor::NEW_SIZE;
@@ -159,10 +159,12 @@ pub enum Dialog {
         purpose: Purpose,
     },
     /// Every shortcut, and where the built-in font comes from. `query` is what the person
-    /// searches for; `fresh` is true until the first frame gives the field the focus.
+    /// searches for; `fresh` is true until the first frame gives the field the focus;
+    /// `credits` is the page behind the Credits button.
     Help {
         query: String,
         fresh: bool,
+        credits: bool,
     },
     /// The editor of the shortcuts: change, clear or reset the keys of every action.
     Shortcuts(ShortcutEditor),
@@ -228,6 +230,7 @@ impl Dialog {
         Self::Help {
             query: String::new(),
             fresh: true,
+            credits: false,
         }
     }
 
@@ -447,7 +450,11 @@ pub fn show(ctx: &egui::Context, dialog: &mut Dialog) -> Option<Answer> {
             Dialog::ReplaceExisting { path, purpose } => {
                 confirm::replace_existing(ui, path, purpose)
             }
-            Dialog::Help { query, fresh } => help(ui, Keyboard::of(ctx), query, fresh),
+            Dialog::Help {
+                query,
+                fresh,
+                credits,
+            } => help(ui, Keyboard::of(ctx), query, fresh, credits),
             Dialog::Settings => settings(ui),
             Dialog::Shortcuts(editor) => editor.show(ui, Keyboard::of(ctx)),
             #[cfg(not(target_arch = "wasm32"))]
@@ -913,71 +920,63 @@ fn settings(ui: &mut Ui) -> Option<Answer> {
     answer
 }
 
-fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Option<Answer> {
+/// The shortcuts window: the sheet of every key, or, behind its Credits button, the credits,
+/// the version and the gestures of the mouse.
+fn help(
+    ui: &mut Ui,
+    keys: Keyboard,
+    query: &mut String,
+    fresh: &mut bool,
+    credits: &mut bool,
+) -> Option<Answer> {
+    if *credits {
+        return credits_page(ui, credits);
+    }
+    match crate::shortcut_sheet::show(ui, keys, query, fresh)? {
+        crate::shortcut_sheet::Request::Customize => Some(Answer::CustomizeShortcuts),
+        crate::shortcut_sheet::Request::Credits => {
+            *credits = true;
+            None
+        }
+        crate::shortcut_sheet::Request::Close => Some(Answer::Cancel),
+    }
+}
+
+/// The credits and the version, with the gestures of the mouse and the timeline that the sheet
+/// has no room for.
+fn credits_page(ui: &mut Ui, credits: &mut bool) -> Option<Answer> {
     // Its own width, wide enough for the longest credit: the window never changes it.
     ui.set_width(HELP_WIDTH);
-    ui.heading(DialogText::Shortcuts.show());
-    let search = ui
-        .horizontal(|ui| {
-            let label = ui.label(DialogText::SearchShortcuts.show());
-            egui::TextEdit::singleline(query)
-                .desired_width(200.0)
-                .show(ui)
-                .response
-                .response
-                .labelled_by(label.id)
-        })
-        .inner;
-    if std::mem::take(fresh) {
-        search.request_focus();
-    }
-    let query = query.as_str();
-    let found = |rows: Vec<(String, String)>| -> Vec<(String, String)> {
-        rows.into_iter()
-            .filter(|(name, how)| shortcut_matches(query, name, how))
-            .collect()
-    };
-    let shortcuts = found(
-        keys.actions()
-            .map(|action| {
-                let how = keys.first_key(action).map(|binding| keys.describe(binding));
-                (action.label(), how.unwrap_or_default())
-            })
-            .collect(),
-    );
-    let mouse = found(
-        MOUSE_HELP
-            .iter()
-            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
-            .chain(
-                crate::canvas::GESTURES
-                    .iter()
-                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
-            )
-            .chain(
-                crate::canvas::LAYER_GESTURES
-                    .iter()
-                    .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
-            )
-            .collect(),
-    );
-    let timeline = found(
-        crate::animation::GESTURES
-            .iter()
-            .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
-            .collect(),
-    );
-    // The list keeps its height and the window its width whatever the query leaves: the field
-    // above and the buttons below never move.
+    ui.heading(DialogText::Credits.show());
+    let mouse: Vec<(String, String)> = MOUSE_HELP
+        .iter()
+        .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+        .chain(
+            crate::canvas::GESTURES
+                .iter()
+                .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+        )
+        .chain(
+            crate::canvas::LAYER_GESTURES
+                .iter()
+                .map(|(what, how)| (what.show().into_owned(), how.show().into_owned())),
+        )
+        .collect();
+    let timeline: Vec<(String, String)> = crate::animation::GESTURES
+        .iter()
+        .map(|(what, how)| (what.show().into_owned(), how.show().into_owned()))
+        .collect();
     egui::ScrollArea::vertical()
         .max_height(HELP_LIST_HEIGHT)
         .auto_shrink(false)
         .show(ui, |ui| {
-            if shortcuts.is_empty() && mouse.is_empty() && timeline.is_empty() {
-                ui.label(DialogText::NoShortcutMatches.show());
+            for credit in font_credits() {
+                ui.label(credit);
             }
+            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
+            ui.separator();
             // text-ok: the id of the grid
-            egui::Grid::new("shortcuts").striped(true).show(ui, |ui| {
+            egui::Grid::new("gestures").striped(true).show(ui, |ui| {
                 let rows = |ui: &mut Ui, rows: &[(String, String)]| {
                     for (name, how) in rows {
                         ui.label(name);
@@ -985,32 +984,14 @@ fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Op
                         ui.end_row();
                     }
                 };
-                rows(ui, &shortcuts);
-                // The mouse and the gestures share the columns of the keys, after a gap and a
-                // title.
-                if !mouse.is_empty() {
-                    if !shortcuts.is_empty() {
-                        ui.end_row();
-                    }
-                    ui.strong(DialogText::MouseAndCanvas.show());
-                    ui.end_row();
-                    rows(ui, &mouse);
-                }
-                if !timeline.is_empty() {
-                    if !shortcuts.is_empty() || !mouse.is_empty() {
-                        ui.end_row();
-                    }
-                    ui.strong(DialogText::Timeline.show());
-                    ui.end_row();
-                    rows(ui, &timeline);
-                }
+                ui.strong(DialogText::MouseAndCanvas.show());
+                ui.end_row();
+                rows(ui, &mouse);
+                ui.end_row();
+                ui.strong(DialogText::Timeline.show());
+                ui.end_row();
+                rows(ui, &timeline);
             });
-            ui.separator();
-            ui.heading(DialogText::Credits.show());
-            for credit in font_credits() {
-                ui.label(credit);
-            }
-            ui.label(asciitect_core::DEFAULT_PALETTE_CREDIT);
         });
     ui.separator();
     // Outside the list, so the version, which a bug report needs, never waits for a scroll.
@@ -1020,7 +1001,22 @@ fn help(ui: &mut Ui, keys: Keyboard, query: &mut String, fresh: &mut bool) -> Op
         }
         .show(),
     );
-    buttons(ui, &[Choice::Close]).map(|_| Answer::Cancel)
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        if ui.button(ShortcutText::SheetBack.show()).clicked() {
+            *credits = false;
+        }
+        if answer_button(
+            ui,
+            &Choice::Close.label(),
+            Choice::Close.what(),
+            Choice::Close.key(),
+            true,
+        ) {
+            answer = Some(Answer::Cancel);
+        }
+    });
+    answer
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1159,7 +1155,12 @@ mod tests {
                 |ui, dialog: &mut Dialog| {
                     show(ui.ctx(), dialog);
                 },
-                Dialog::help(),
+                // The version is on the page behind the Credits button.
+                Dialog::Help {
+                    query: String::new(),
+                    fresh: false,
+                    credits: true,
+                },
             );
         let version = concat!("Asciitect ", env!("CARGO_PKG_VERSION"));
         assert_eq!(page.query_all_by_label(version).count(), 1);
