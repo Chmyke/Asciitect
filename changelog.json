@@ -28,6 +28,16 @@
         "tag": "new",
         "en": "A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.",
         "fr": "Une barre d'outils plus légère : rectangle, ellipse et cadres partagent maintenant un seul bouton (recliquez pour choisir), et l'outil Ligne prend sa retraite, Maj fait son travail."
+      },
+      {
+        "tag": "new",
+        "en": "The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.",
+        "fr": "La nouvelle pipette à côté du champ hexa (Ctrl+I) attrape n'importe quelle couleur de l'écran, même dans une autre fenêtre, avec une loupe pour viser le pixel exact ; son code file aussi dans le presse-papiers."
+      },
+      {
+        "tag": "new",
+        "en": "Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.",
+        "fr": "Maj+C envoie une couleur sur le glyphe et Maj+B sur le fond : la case sous la souris, celle que vous venez de cliquer, ou le pixel de la loupe."
       }
     ]
   },

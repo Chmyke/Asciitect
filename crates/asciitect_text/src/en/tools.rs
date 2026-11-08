@@ -53,6 +53,8 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         }
         T::SwatchName { id } => format!("Color {id}").into(),
         T::SwatchTip { hex } => format!("#{hex} · click: paint the active color · right-click: background · double-click: edit").into(),
+        T::ScreenPickHint { esc } => format!("Click to pick \u{b7} {esc} to cancel").into(),
+        T::ScreenPickToWell { key, well } => format!("{key}: {well}").into(),
         T::SaturationAndValue => "Saturation and value".into(),
         T::Hue => "Hue".into(),
         T::BrushShape { name, size } => format!("Brush: {name}, size {size}").into(),

@@ -9,6 +9,8 @@
 
 - **New** · Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.
 - **New** · A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.
+- **New** · The new eyedropper beside the hex field (Ctrl+I) grabs any color on your screen, even from another window, with a loupe to aim at the exact pixel; its code lands in your clipboard too.
+- **New** · Shift+C sends a color to the glyph and Shift+B to the background: the swatch under your mouse, the one you just clicked, or the pixel in the loupe.
 
 ## 0.1.16 · 2026-11-08
 

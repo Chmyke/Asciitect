@@ -42,6 +42,7 @@ mod reference;
 mod resize;
 mod right_click;
 mod savepoints;
+mod screen_pick;
 mod selection;
 mod shapes;
 mod size_bar;

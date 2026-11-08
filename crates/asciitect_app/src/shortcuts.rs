@@ -43,6 +43,9 @@ pub enum Action {
     ReferenceTool,
     MoveLayerTool,
     SwapColors,
+    ScreenPicker,
+    ColorToGlyph,
+    ColorToBackground,
     ToggleReference,
     SmallerBrush,
     LargerBrush,
@@ -119,7 +122,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 65] = [
+    pub const ALL: [Action; 68] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -153,6 +156,9 @@ impl Action {
         Self::ReferenceTool,
         Self::MoveLayerTool,
         Self::SwapColors,
+        Self::ScreenPicker,
+        Self::ColorToGlyph,
+        Self::ColorToBackground,
         Self::ToggleReference,
         Self::SmallerBrush,
         Self::LargerBrush,
@@ -223,6 +229,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::ActionReferenceTool,
             Self::MoveLayerTool => return LayerText::ToolMoveLayer.to_string(),
             Self::SwapColors => ShortcutText::ActionSwapColors,
+            Self::ScreenPicker => ShortcutText::ActionScreenPicker,
+            Self::ColorToGlyph => ShortcutText::ActionColorToGlyph,
+            Self::ColorToBackground => ShortcutText::ActionColorToBackground,
             Self::ToggleReference => ShortcutText::ActionToggleReference,
             // The brush stepper of the tool options says the same words.
             Self::SmallerBrush => return ToolText::BrushSmaller.to_string(),
@@ -296,6 +305,9 @@ impl Action {
             Self::ReferenceTool => ShortcutText::WhatReferenceTool,
             Self::MoveLayerTool => ShortcutText::WhatMoveLayerTool,
             Self::SwapColors => ShortcutText::WhatSwapColors,
+            Self::ScreenPicker => ShortcutText::WhatScreenPicker,
+            Self::ColorToGlyph => ShortcutText::WhatColorToGlyph,
+            Self::ColorToBackground => ShortcutText::WhatColorToBackground,
             Self::ToggleReference => ShortcutText::WhatToggleReference,
             Self::SmallerBrush => ShortcutText::WhatSmallerBrush,
             Self::LargerBrush => ShortcutText::WhatLargerBrush,
@@ -377,6 +389,11 @@ impl Action {
             Self::ReferenceTool => plain(Key::P),
             Self::MoveLayerTool => plain(Key::V),
             Self::SwapColors => plain(Key::X),
+            // I picks in the drawing; with Ctrl, anywhere on the screen.
+            Self::ScreenPicker => ctrl(Key::I),
+            // C for the color of the glyph, B for the background.
+            Self::ColorToGlyph => shift(Key::C),
+            Self::ColorToBackground => shift(Key::B),
             Self::ToggleReference => plain(Key::H),
             Self::SmallerBrush => plain(Key::OpenBracket),
             Self::LargerBrush => plain(Key::CloseBracket),
@@ -832,7 +849,10 @@ mod tests {
         assert_eq!(resolve(Key::Z, Modifiers::NONE), None);
         assert_eq!(resolve(Key::B, Modifiers::NONE), Some(Action::Pencil));
         assert_eq!(resolve(Key::B, Modifiers::COMMAND), None);
-        assert_eq!(resolve(Key::B, Modifiers::SHIFT), None);
+        assert_eq!(
+            resolve(Key::B, Modifiers::SHIFT),
+            Some(Action::ColorToBackground)
+        );
         assert_eq!(resolve(Key::B, Modifiers::ALT), None);
         assert_eq!(resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;

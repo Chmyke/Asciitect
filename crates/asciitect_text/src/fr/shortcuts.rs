@@ -39,6 +39,9 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::ActionBigPixels => "Gros pixels",
         S::ActionReferenceTool => "Outil de référence",
         S::ActionSwapColors => "Échanger les couleurs",
+        S::ActionScreenPicker => "Prélever une couleur à l'écran",
+        S::ActionColorToGlyph => "Envoyer la couleur sur le glyphe",
+        S::ActionColorToBackground => "Envoyer la couleur sur le fond",
         S::ActionToggleReference => "Afficher ou masquer la référence",
         S::ActionFlipHorizontal => "Retourner horizontalement",
         S::ActionFlipVertical => "Retourner verticalement",
@@ -102,6 +105,13 @@ pub(crate) fn shortcuts(t: &ShortcutText) -> Cow<'static, str> {
         S::WhatReferenceTool => "déplace et redimensionne l'image de référence",
         S::WhatMoveLayerTool => "déplace tout le calque",
         S::WhatSwapColors => "échange la couleur du glyphe et le fond",
+        S::WhatScreenPicker => "prend une couleur n'importe où sur l'écran, avec une loupe",
+        S::WhatColorToGlyph => {
+            "la case sous la souris, ou la dernière couleur choisie, colore le glyphe"
+        }
+        S::WhatColorToBackground => {
+            "la case sous la souris, ou la dernière couleur choisie, remplit le fond"
+        }
         S::WhatToggleReference => "l'image qu'on décalque",
         S::WhatSmallerBrush => "réduit le pinceau ou le trait d'un cran",
         S::WhatLargerBrush => "grossit le pinceau ou le trait d'un cran",
