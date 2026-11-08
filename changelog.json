@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.14",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.",
+        "fr": "Gardez Maj enfoncée avec le crayon ou la gomme : un clic trace un trait droit depuis votre dernier point, et un glisser reste bien à l'horizontale ou à la verticale, comme dans votre logiciel de dessin préféré."
+      },
+      {
+        "tag": "new",
+        "en": "A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.",
+        "fr": "Une barre d'outils plus légère : rectangle, ellipse et cadres partagent maintenant un seul bouton (recliquez pour choisir), et l'outil Ligne prend sa retraite, Maj fait son travail."
+      }
+    ]
+  },
+  {
     "version": "0.1.13",
     "date": "2026-11-07",
     "items": [

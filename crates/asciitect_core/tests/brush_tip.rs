@@ -194,7 +194,7 @@ fn the_right_button_uses_the_tip_of_its_tool() {
     let mut s = drawing(40, 20);
     assert!(s.set_tip(Tool::Pencil, round(7)));
     assert!(s.set_right_tool(Tool::Pencil));
-    s.set_tool(Tool::Line);
+    s.set_tool(Tool::Rect);
     s.pointer_down_by(Button::Right, 10, 5);
     s.pointer_up_by(Button::Right, 10, 5);
     assert_eq!(painted(&s), footprint_at(&s, round(7), 10, 5));
@@ -383,13 +383,13 @@ fn tip_tool_follows_left_then_right() {
     assert_eq!(s.tip_tool(), Some(Tool::Pencil));
     s.set_tool(Tool::Eraser);
     assert_eq!(s.tip_tool(), Some(Tool::Eraser));
-    s.set_tool(Tool::Line);
+    s.set_tool(Tool::Rect);
     assert!(s.set_right_tool(Tool::Eraser));
     assert_eq!(s.tip_tool(), Some(Tool::Eraser));
     assert!(s.set_right_tool(Tool::Picker));
     assert_eq!(s.tip_tool(), None);
-    assert!(!s.set_tip(Tool::Line, round(5)));
-    assert_eq!(s.tip(Tool::Line), None);
+    assert!(!s.set_tip(Tool::Rect, round(5)));
+    assert_eq!(s.tip(Tool::Rect), None);
     assert_eq!(s.tip(Tool::Pencil), Some(BrushTip::default()));
 }
 
@@ -399,7 +399,7 @@ fn hover_shows_the_footprint_of_the_tip_tool() {
     assert!(s.set_tip(Tool::Pencil, round(7)));
     let cells: BTreeSet<(i32, i32)> = s.hover_copies((10, 5)).iter().map(|&(c, _)| c).collect();
     assert_eq!(cells, footprint_at(&s, round(7), 10, 5));
-    s.set_tool(Tool::Line);
+    s.set_tool(Tool::Rect);
     s.set_right_tool(Tool::Picker);
     assert_eq!(s.hover_copies((10, 5)).len(), 1);
 }

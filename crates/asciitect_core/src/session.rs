@@ -35,7 +35,7 @@ use crate::shape::{Within, filled_ellipse_within, filled_rect_within};
 use crate::{
     BoxStyle, BrushTip, Cell, CellChange, CellRect, Channel, ColorId, Dirty, DocError, Document,
     GlyphId, History, Ink, Look, MAX_CELLS, MAX_SIZE, MIN_SIZE, Mask, Op, Reflection, Region, Rgb,
-    TipShape, check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
+    check_cells, flood_cells, footprint, line_cells, matching_cells, mirrored_writes,
     square_corner, thick_ellipse_cells, thick_rect_cells,
 };
 
@@ -49,8 +49,6 @@ pub enum Tool {
     Pencil,
     /// Empties the cells along the drag.
     Eraser,
-    /// Paints a straight line from press to release.
-    Line,
     /// Paints the outline of a rectangle from press to release.
     Rect,
     /// Paints the outline of an ellipse inscribed in the box from press to release.
@@ -180,7 +178,7 @@ pub struct ToolSettings {
     pub pencil_tip: BrushTip,
     /// The tip of the eraser.
     pub eraser_tip: BrushTip,
-    /// How thick Line, Rectangle and Ellipse draw.
+    /// How thick Rectangle and Ellipse draw.
     pub thickness: u8,
     /// What the Rectangle tool draws, and the style of its boxes.
     pub rect_shape: RectShape,
@@ -262,6 +260,11 @@ struct Drag {
     selection_before: Option<Region>,
     /// The variant of a Select gesture, read at the press.
     select_shape: SelectShape,
+    /// The press of a straight pencil or eraser stroke (Shift held at the press), which its drag
+    /// keeps to the row or the column of; `None` for any other gesture.
+    anchor: Option<(i32, i32)>,
+    /// The row or column a straight stroke keeps to, once the drag has leant to one.
+    axis: Option<Axis>,
     /// The style of a Rectangle gesture that draws a box, read at the press; `None` for any
     /// other gesture.
     box_style: Option<BoxStyle>,
@@ -280,6 +283,33 @@ struct Drag {
     /// The cells a Gradient gesture paints, fixed at the press; `None` for any other gesture,
     /// and for a gradient that paints nothing. Boxed: the other gestures do without it.
     zone: Option<Box<gradient::Zone>>,
+}
+
+/// The direction a straight pencil or eraser stroke keeps to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Axis {
+    /// Along the row of the press.
+    Row,
+    /// Along the column of the press.
+    Column,
+}
+
+/// Where a straight stroke pressed at `anchor` goes when the pointer is at `point`: kept to the
+/// row or the column of the press, chosen by the first move away from it (a tie keeps the row).
+fn straight_point(anchor: (i32, i32), axis: &mut Option<Axis>, point: (i32, i32)) -> (i32, i32) {
+    let (dx, dy) = (point.0 - anchor.0, point.1 - anchor.1);
+    if axis.is_none() && (dx, dy) != (0, 0) {
+        *axis = Some(if dx.abs() >= dy.abs() {
+            Axis::Row
+        } else {
+            Axis::Column
+        });
+    }
+    match axis {
+        Some(Axis::Row) => (point.0, anchor.1),
+        Some(Axis::Column) => (anchor.0, point.1),
+        None => point,
+    }
 }
 
 /// Cells lifted or copied: the `w` by `h` box of a selection, row by row, and its shape.
@@ -433,6 +463,11 @@ pub struct Session {
     pub filled: bool,
     /// Whether Rectangle and Ellipse make a square or a circle on screen (Shift held).
     square_shapes: bool,
+    /// Whether the pencil and the eraser draw straight (Shift held): a press draws a line from
+    /// the end of the last stroke, a drag keeps to the row or the column it first leans to.
+    straight_strokes: bool,
+    /// Where the last pencil or eraser stroke ended, for a straight line from it.
+    stroke_end: Option<(i32, i32)>,
     /// The variant of the Select tool. Not part of the document, not saved.
     select_shape: SelectShape,
     /// The variant of the Rectangle tool. Not part of the document.
@@ -457,7 +492,7 @@ pub struct Session {
     pencil_tip: BrushTip,
     /// The tip of the eraser. Not part of the document.
     eraser_tip: BrushTip,
-    /// How thick Line, Rectangle and Ellipse draw, from `MIN_SIZE` to `MAX_SIZE`. Not part of
+    /// How thick Rectangle and Ellipse draw, from `MIN_SIZE` to `MAX_SIZE`. Not part of
     /// the document.
     thickness: u8,
     /// The shape, dither and characters of the gradient. Not part of the document.
@@ -568,6 +603,8 @@ impl Session {
             fill: FillMode::default(),
             filled: false,
             square_shapes: false,
+            straight_strokes: false,
+            stroke_end: None,
             select_shape: SelectShape::default(),
             rect_shape: RectShape::default(),
             text_shape: TextShape::default(),
@@ -787,11 +824,20 @@ impl Session {
             self.commit_floating();
         }
         let lasso = tool == Tool::Select && !moving && self.select_shape == SelectShape::Lasso;
+        let straight = matches!(tool, Tool::Pencil | Tool::Eraser) && self.straight_strokes;
+        // Shift + click goes on from the end of the last stroke in a straight line.
+        let from = self.stroke_end.filter(|_| straight);
+        let first = match from {
+            Some(end) => line_cells(end, point),
+            None => vec![point],
+        };
         self.begin_gesture(Gesture::Pointer(Drag {
             button,
             tool,
-            start: point,
+            start: from.unwrap_or(point),
             last: point,
+            anchor: straight.then_some(point),
+            axis: None,
             moving,
             selection_before: self.selection.clone(),
             select_shape: self.select_shape,
@@ -808,10 +854,10 @@ impl Session {
             },
         }));
         match tool {
-            Tool::Pencil => self.stroke_brush(&[point]),
+            Tool::Pencil => self.stroke_brush(&first),
             Tool::Eraser => {
                 self.note_erase_refusal();
-                self.stroke_erase(&[point]);
+                self.stroke_erase(&first);
             }
             Tool::Fill => self.fill(point),
             Tool::Picker => self.pick(point),
@@ -837,12 +883,7 @@ impl Session {
                     home_x: point.0,
                 });
             }
-            Tool::Line
-            | Tool::Rect
-            | Tool::Ellipse
-            | Tool::Gradient
-            | Tool::Reference
-            | Tool::MoveLayer => {}
+            Tool::Rect | Tool::Ellipse | Tool::Gradient | Tool::Reference | Tool::MoveLayer => {}
         }
     }
 
@@ -856,10 +897,13 @@ impl Session {
         let Some((x, y)) = self.tool_cell(tool, x, y) else {
             return;
         };
-        let point = clamp(x, y);
+        let mut point = clamp(x, y);
         let Some(Gesture::Pointer(drag)) = &mut self.gesture else {
             return;
         };
+        if let Some(anchor) = drag.anchor {
+            point = straight_point(anchor, &mut drag.axis, point);
+        }
         let previous = std::mem::replace(&mut drag.last, point);
         match drag.tool {
             Tool::Pencil => self.stroke_brush(&line_cells(previous, point)),
@@ -928,7 +972,9 @@ impl Session {
         // Released where the screen shows nothing of the drawing: where the drag last was.
         let point = source.map_or(drag.last, |(x, y)| clamp(x, y));
         match drag.tool {
-            Tool::Line | Tool::Rect | Tool::Ellipse => match drag.box_style {
+            // The release adds nothing to a stroke: it ends where its drag last was.
+            Tool::Pencil | Tool::Eraser => self.stroke_end = Some(drag.last),
+            Tool::Rect | Tool::Ellipse => match drag.box_style {
                 Some(style) => {
                     let writes = self.box_writes(&drag, point, style);
                     self.paint_box_writes(&writes);
@@ -994,6 +1040,11 @@ impl Session {
             Some(drag) => Some(drag.tool),
             None => self.tip_tool(),
         };
+        // With Shift held, the straight line a click would draw shows before the click.
+        if let Some(end) = self.straight_line_start() {
+            let copies = mirror.copies(&self.tip_cells(Some(self.tool), &line_cells(end, at)));
+            return mirrored_writes(mirror, end, &copies, &mut BTreeSet::new());
+        }
         let copies = mirror.copies(&self.tip_cells(tool, &[at]));
         match self.drag() {
             Some(drag) if matches!(drag.tool, Tool::Pencil | Tool::Eraser) => {
@@ -1003,11 +1054,19 @@ impl Session {
         }
     }
 
-    /// The cells a Line, Rectangle or Ellipse gesture writes once it reaches `end`, with the copy
+    /// Where a left click would start a straight line from, with no gesture in progress: the end
+    /// of the last stroke, while Shift is held over the pencil or the eraser.
+    fn straight_line_start(&self) -> Option<(i32, i32)> {
+        let ready = self.straight_strokes
+            && self.drag().is_none()
+            && matches!(self.tool, Tool::Pencil | Tool::Eraser);
+        self.stroke_end.filter(|_| ready)
+    }
+
+    /// The cells a Rectangle or Ellipse gesture writes once it reaches `end`, with the copy
     /// that writes each: what the preview shows and the release writes. Nothing for other tools.
     fn shape_writes(&self, drag: &Drag, end: (i32, i32)) -> Vec<((i32, i32), Reflection)> {
         let cells = match drag.tool {
-            Tool::Line => self.thick_line(line_cells(drag.start, end)),
             Tool::Rect | Tool::Ellipse => self.shape_cells(drag, end),
             _ => return Vec::new(),
         };
@@ -1099,6 +1158,19 @@ impl Session {
         self.square_shapes = on;
     }
 
+    /// Whether the pencil and the eraser draw straight (Shift held), read at the press: a press
+    /// draws a straight line from the end of the last stroke, and a drag keeps to the row or
+    /// the column it first leans to.
+    pub fn set_straight_strokes(&mut self, on: bool) {
+        self.straight_strokes = on;
+    }
+
+    /// Where the last pencil or eraser stroke ended: the start of a straight line drawn with
+    /// Shift + click. `None` before the first stroke of the session.
+    pub fn stroke_end(&self) -> Option<(i32, i32)> {
+        self.stroke_end
+    }
+
     /// The corner opposite the press a Rectangle or Ellipse gesture reaches at `end`: squared on
     /// screen when Shift is held.
     fn shape_end(&self, drag: &Drag, end: (i32, i32)) -> (i32, i32) {
@@ -1131,22 +1203,12 @@ impl Session {
         corrected_extent(u32::from(self.thickness), self.doc.geometry())
     }
 
-    /// The cells of a line, each widened to a round tip of the thickness; a thickness of one
-    /// leaves them as they are.
-    fn thick_line(&self, cells: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
-        if self.thickness <= MIN_SIZE {
-            return cells;
-        }
-        let tip = BrushTip::new(TipShape::Round, self.thickness);
-        widened(&cells, &footprint(tip, self.doc.geometry()))
-    }
-
-    /// How thick Line, Rectangle and Ellipse draw, in cells.
+    /// How thick Rectangle and Ellipse draw, in cells.
     pub fn thickness(&self) -> u8 {
         self.thickness
     }
 
-    /// Makes Line, Rectangle and Ellipse draw `thickness` cells thick, brought back into
+    /// Makes Rectangle and Ellipse draw `thickness` cells thick, brought back into
     /// `MIN_SIZE..=MAX_SIZE`. A setting: it joins no undo step, and a shape in progress takes
     /// it, as its preview shows.
     pub fn set_thickness(&mut self, thickness: u8) {
@@ -1402,11 +1464,11 @@ impl Session {
     }
 
     /// The shape tool whose thickness the brush group of the tool options shows: the left tool
-    /// when it is Line, Rectangle or Ellipse; none when it is the pencil or the eraser, which
+    /// when it is Rectangle or Ellipse; none when it is the pencil or the eraser, which
     /// lead with their tip; else the right tool when it is a shape tool. A box counts as
     /// Rectangle here.
     pub fn shape_tool(&self) -> Option<Tool> {
-        let shape = |tool: Tool| matches!(tool, Tool::Line | Tool::Rect | Tool::Ellipse);
+        let shape = |tool: Tool| matches!(tool, Tool::Rect | Tool::Ellipse);
         if shape(self.tool) {
             return Some(self.tool);
         }
@@ -1459,12 +1521,7 @@ impl Session {
         };
         match tool {
             Tool::Eraser => Some(self.mask.erase(shown)),
-            Tool::Pencil
-            | Tool::Line
-            | Tool::Rect
-            | Tool::Ellipse
-            | Tool::Fill
-            | Tool::Gradient => {
+            Tool::Pencil | Tool::Rect | Tool::Ellipse | Tool::Fill | Tool::Gradient => {
                 let brush = Brush {
                     glyph: glyph.or_else(|| self.reflected_glyph(self.brush.glyph, reflection)),
                     fg: self.brush_rgb(Well::Glyph)?,
@@ -2233,18 +2290,81 @@ mod tests {
     }
 
     #[test]
-    fn line_previews_while_dragging_and_commits_on_release() {
+    fn shift_click_draws_a_straight_line_from_the_end_of_the_last_stroke() {
         let mut s = session();
-        s.tool = Tool::Line;
+        assert_eq!(s.stroke_end(), None);
+        click(&mut s, 0, 0);
+        assert_eq!(s.stroke_end(), Some((0, 0)));
+        s.set_straight_strokes(true);
+        click(&mut s, 3, 3);
+        assert_eq!(painted(&s), 4, "(0,0) to (3,3) on the diagonal");
+        for i in 0..4 {
+            assert!(!at(&s, i, i).is_empty());
+        }
+        assert_eq!(
+            s.stroke_end(),
+            Some((3, 3)),
+            "the next line goes on from there"
+        );
+        s.undo();
+        assert_eq!(painted(&s), 1, "the line is one step of its own");
+    }
+
+    #[test]
+    fn shift_click_before_any_stroke_paints_the_pressed_cell() {
+        let mut s = session();
+        s.set_straight_strokes(true);
+        click(&mut s, 2, 1);
+        assert_eq!(painted(&s), 1);
+    }
+
+    #[test]
+    fn the_eraser_draws_straight_too() {
+        let mut s = session();
+        drag(&mut s, (0, 0), (5, 0));
+        s.tool = Tool::Eraser;
+        click(&mut s, 1, 0);
+        s.set_straight_strokes(true);
+        click(&mut s, 4, 0);
+        assert_eq!(
+            painted(&s),
+            2,
+            "(1,0) to (4,0) erased, (0,0) and (5,0) left"
+        );
+    }
+
+    #[test]
+    fn a_shift_drag_keeps_to_the_row_it_first_leans_to() {
+        let mut s = session();
+        s.set_straight_strokes(true);
+        s.pointer_down(0, 1);
+        s.pointer_drag(2, 2);
+        s.pointer_drag(5, 3);
+        s.pointer_up(5, 3);
+        assert_eq!(painted(&s), 6, "row 1, from column 0 to 5");
+        assert!((0..6).all(|x| !at(&s, x, 1).is_empty()));
+        assert_eq!(s.stroke_end(), Some((5, 1)), "the stroke ends on its row");
+    }
+
+    #[test]
+    fn a_shift_drag_keeps_to_the_column_it_first_leans_to() {
+        let mut s = session();
+        s.set_straight_strokes(true);
+        s.pointer_down(2, 0);
+        s.pointer_drag(3, 2);
+        s.pointer_drag(0, 3);
+        s.pointer_up(0, 3);
+        assert_eq!(painted(&s), 4, "column 2, from row 0 to 3");
+        assert!((0..4).all(|y| !at(&s, 2, y).is_empty()));
+    }
+
+    #[test]
+    fn without_shift_a_drag_goes_where_the_pointer_goes() {
+        let mut s = session();
         s.pointer_down(0, 0);
         s.pointer_drag(3, 3);
-        assert_eq!(s.preview(), itself(vec![(0, 0), (1, 1), (2, 2), (3, 3)]));
-        assert_eq!(painted(&s), 0, "nothing is written before release");
         s.pointer_up(3, 3);
-        assert_eq!(painted(&s), 4);
-        assert!(s.preview().is_empty());
-        s.undo();
-        assert_eq!(painted(&s), 0);
+        assert!(!at(&s, 3, 3).is_empty());
     }
 
     #[test]
@@ -2487,17 +2607,7 @@ mod tests {
         let mut s = session();
         drag(&mut s, (-3, 1), (9, 1));
         assert_eq!(painted(&s), 6);
-        let revision = s.revision();
-        s.tool = Tool::Line;
-        // The clamped diagonal crosses the canvas on y = x: (0,0) to (3,3),
-        // of which (1,1) was already painted by the first stroke.
-        drag(&mut s, (i32::MIN, i32::MIN), (i32::MAX, i32::MAX));
         let after_line = painted(&s);
-        assert_eq!(after_line, 9);
-        assert!(
-            s.revision() > revision,
-            "the line painted inside the canvas"
-        );
         let revision = s.revision();
         s.tool = Tool::Rect;
         drag(&mut s, (-100, -100), (100, 100));
@@ -2898,7 +3008,7 @@ mod tests {
         let mut s = session();
         s.pointer_down(0, 0);
         s.pointer_drag(3, 0);
-        s.tool = Tool::Line;
+        s.tool = Tool::Rect;
         s.pointer_up(5, 3);
         assert_eq!(painted(&s), 4, "the release paints nothing extra");
         s.undo();

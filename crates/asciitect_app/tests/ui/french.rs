@@ -168,8 +168,8 @@ fn animation_tab(window: &mut Window) {
 fn no_french_text_is_cut_where_english_is_not() {
     let tool = |action: Action| move |window: &mut Window| window.state_mut().perform(action);
     let pencil = tool(Action::Pencil);
-    let line = tool(Action::Line);
     let rect = tool(Action::Rect);
+    let ellipse = tool(Action::Ellipse);
     let boxes = tool(Action::BoxTool);
     let fill = tool(Action::Fill);
     let gradient = tool(Action::Gradient);
@@ -226,8 +226,8 @@ fn no_french_text_is_cut_where_english_is_not() {
     let screens: Vec<Screen> = vec![
         ("start", &|_: &mut Window| {}),
         ("pencil", &pencil),
-        ("line", &line),
         ("rectangle", &rect),
+        ("ellipse", &ellipse),
         ("box", &boxes),
         ("fill", &fill),
         ("gradient", &gradient),

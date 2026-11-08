@@ -455,7 +455,6 @@ impl App {
             | Action::Settings
             | Action::Pencil
             | Action::Eraser
-            | Action::Line
             | Action::Rect
             | Action::BoxTool
             | Action::Ellipse

@@ -56,7 +56,6 @@ fn the_right_tool_is_the_eraser_at_first_and_never_select_or_text() {
     assert_eq!(session.right_tool(), Tool::Eraser);
     for tool in [
         Tool::Pencil,
-        Tool::Line,
         Tool::Rect,
         Tool::Ellipse,
         Tool::Fill,
@@ -138,9 +137,9 @@ fn a_right_gesture_uses_the_right_tool_with_the_same_brush_and_mask() {
 
 #[test]
 fn the_first_button_leads() {
-    // The left button leads a line; the right button's press and release are ignored.
+    // The left button leads a rectangle; the right button's press and release are ignored.
     let mut session = session();
-    session.tool = Tool::Line;
+    session.tool = Tool::Rect;
     session.pointer_down(1, 1);
     session.pointer_drag(3, 1);
     session.pointer_down_by(Button::Right, 3, 1);
@@ -157,9 +156,9 @@ fn the_first_button_leads() {
         "one undo removes the five cells"
     );
 
-    // The right button leads a line; the left button's press and release are ignored.
+    // The right button leads a rectangle; the left button's press and release are ignored.
     let mut session = self::session();
-    assert!(session.set_right_tool(Tool::Line));
+    assert!(session.set_right_tool(Tool::Rect));
     session.pointer_down_by(Button::Right, 1, 1);
     session.pointer_drag(3, 1);
     session.pointer_down(3, 1);
@@ -286,14 +285,14 @@ fn tool_settings_carry_over_and_stay_valid() {
     assert!(to.filled);
 
     let mut kept = session();
-    assert!(kept.set_right_tool(Tool::Line));
+    assert!(kept.set_right_tool(Tool::Rect));
     kept.adopt_tool_settings(ToolSettings {
         right_tool: Tool::Text,
         ..settings
     });
     assert_eq!(
         kept.right_tool(),
-        Tool::Line,
+        Tool::Rect,
         "Text is refused, the target's tool stays"
     );
     assert_eq!(kept.mask(), settings.mask);

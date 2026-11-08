@@ -27,7 +27,6 @@ pub enum ShortcutText {
     ActionZoomFit,
     ActionPencil,
     ActionEraser,
-    ActionLine,
     ActionRect,
     ActionBox,
     ActionEllipse,

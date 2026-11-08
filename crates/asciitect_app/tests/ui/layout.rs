@@ -43,7 +43,8 @@ fn the_panels_run_tools_colors_canvas_glyphs_from_left_to_right() {
 fn no_line_of_help_sits_between_the_tool_bar_and_the_canvas() {
     for size in [USUAL_SIZE, vec2(MIN_WINDOW[0], MIN_WINDOW[1])] {
         let mut window = window_at(size);
-        for tool in TOOLS {
+        // The ellipse shares the Shapes button with the rectangle: it has no button of its own.
+        for tool in TOOLS.into_iter().chain([Action::Ellipse]) {
             window.state_mut().perform(tool);
             window.run();
             // The tallest buttons of the strip are the four turns, 32 points high: they end its
@@ -166,7 +167,7 @@ fn the_gradient_menu_opens_whole_inside_the_smallest_window() {
 
 /// The tool column runs down to the status bar: at every size each tool is whole in the window,
 /// above the status bar and left of the timeline, and the smallest window has the room of the
-/// 12 tools (12 buttons of 32 points, 6 apart).
+/// 10 tools (10 buttons of 32 points, 6 apart).
 #[test]
 fn every_tool_button_is_whole_beside_the_timeline() {
     for size in [
@@ -207,7 +208,7 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         .rect();
     let room = panel_rect(&window, "status_bar").top() - first.top();
     assert!(
-        room >= 12.0 * 32.0 + 11.0 * 6.0,
+        room >= 10.0 * 32.0 + 9.0 * 6.0,
         "{room} points for the tool column"
     );
 }

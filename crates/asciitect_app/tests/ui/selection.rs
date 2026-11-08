@@ -41,8 +41,8 @@ fn arrows_position_the_paste_enter_confirms_and_escape_cancels() {
 }
 
 #[test]
-fn escape_cancels_line_and_rectangle_before_pointer_release() {
-    for action in [Action::Line, Action::Rect] {
+fn escape_cancels_rectangle_and_ellipse_before_pointer_release() {
+    for action in [Action::Rect, Action::Ellipse] {
         let mut window = window();
         window.state_mut().perform(action);
         let before = window.state().editor.session.doc().clone();

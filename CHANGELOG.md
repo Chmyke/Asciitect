@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14 · 2026-11-08
+
+- **New** · Hold Shift with the pencil or the eraser: a click draws a straight line from your last point, and a drag stays perfectly level or upright, just like in your favorite paint program.
+- **New** · A tidier toolbar: rectangle, ellipse and boxes now share one button (click it again to pick), and the Line tool has retired, Shift does its job.
+
 ## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.

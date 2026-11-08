@@ -20,7 +20,6 @@ pub enum Icon {
     Fit,
     Pencil,
     Eraser,
-    Line,
     Rect,
     Box,
     Ellipse,
@@ -81,7 +80,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 67] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -93,7 +92,6 @@ impl Icon {
         Self::Fit,
         Self::Pencil,
         Self::Eraser,
-        Self::Line,
         Self::Rect,
         Self::Box,
         Self::Ellipse,
@@ -377,11 +375,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ]);
             line(&[(-4.0, -1.0), (1.0, 4.0)]);
             line(&[(-3.0, 8.0), (8.0, 8.0)]);
-        }
-        Icon::Line => {
-            line(&[(-7.0, 7.0), (7.0, -7.0)]);
-            painter.circle_filled(at(-7.0, 7.0), 2.0, color);
-            painter.circle_filled(at(7.0, -7.0), 2.0, color);
         }
         Icon::Rect => {
             let square = Rect::from_center_size(center, vec2(16.0, 12.0));
