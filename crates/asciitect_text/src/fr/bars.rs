@@ -26,8 +26,6 @@ pub(crate) fn bars(t: &BarText) -> Cow<'static, str> {
         B::CroppedUndoRestores { undo } => format!("Rogné · {undo} pour revenir").into(),
         B::Grid => "Grille".into(),
         B::Transparency => "Transparence".into(),
-        B::Typographer => "Typographe".into(),
-        B::Animation => "Animation".into(),
         B::Fonts => "Polices…".into(),
         B::Untitled => "Sans titre".into(),
     }

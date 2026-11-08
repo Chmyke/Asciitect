@@ -42,8 +42,6 @@ pub enum BarText {
     Grid,
     Transparency,
     // The right panel.
-    Typographer,
-    Animation,
     Fonts,
     // The drawing.
     /// The name of a drawing that has no file yet.

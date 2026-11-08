@@ -53,6 +53,8 @@ pub enum Action {
     RotateLeft,
     Help,
     Settings,
+    /// Opens the timeline, or folds it to the layers.
+    ToggleTimeline,
 }
 
 /// A key, with or without Ctrl (Cmd on a Mac) and Shift.
@@ -88,7 +90,7 @@ const fn shift(key: Key) -> Option<Binding> {
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -132,6 +134,7 @@ impl Action {
         Self::RotateLeft,
         Self::Help,
         Self::Settings,
+        Self::ToggleTimeline,
     ];
 
     /// The name shown in tooltips; buttons are found by it in tests.
@@ -181,6 +184,7 @@ impl Action {
             Self::RotateLeft => ShortcutText::ActionRotateLeft,
             Self::Help => ShortcutText::ActionHelp,
             Self::Settings => ShortcutText::ActionSettings,
+            Self::ToggleTimeline => ShortcutText::ActionToggleTimeline,
         };
         name.to_string()
     }
@@ -240,6 +244,7 @@ impl Action {
             Self::RotateLeft => shift(Key::L),
             Self::Help => plain(Key::F1),
             Self::Settings => None,
+            Self::ToggleTimeline => plain(Key::A),
         }
     }
 

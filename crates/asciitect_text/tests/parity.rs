@@ -15,7 +15,6 @@ const SAME_IN_BOTH: &[(&str, &str)] = &[
     ("common.rs", "CommonText::CloseMark"), // the × of a close button
     ("common.rs", "CommonText::Ok"),        // « OK » is French too
     // Words spelled the same in French.
-    ("bars.rs", "B::Animation"),
     ("dialogs.rs", "D::Pause"),
     ("dialogs.rs", "D::Timeline"),
     ("effects.rs", "E::Saturation"),

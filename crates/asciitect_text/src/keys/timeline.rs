@@ -178,13 +178,8 @@ pub enum TimelineText {
     DeleteKey,
     CopyKey,
     PasteKey,
-    // The preview.
-    Preview,
-    PixelsOneToOne,
-    PixelsReduced {
-        step: u32,
-    },
-    AnimationPreview,
+    // The button at the end of the corner that opens the timeline or folds it to the layers.
+    Animate,
     // The help: the gestures of the timeline, what happens then how.
     GestureSelectFrames,
     GestureSelectFramesHow,

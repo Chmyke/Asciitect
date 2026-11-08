@@ -74,9 +74,48 @@ pub struct Surface {
     outline: crate::canvas_overlay::SelectionOutline,
     /// The picture laid under the cells.
     reference: crate::reference::ReferenceTexture,
+    /// Where the drawing stays while the canvas area takes another height.
+    anchor: Option<Anchor>,
 }
 
+/// The drawing held in place on screen: the centre of the canvas area and the pan when it was
+/// asked, and how many more frames it holds.
+#[derive(Clone, Copy)]
+struct Anchor {
+    center: egui::Pos2,
+    pan: Vec2,
+    frames: u8,
+}
+
+/// How many frames an anchor holds: the band takes its new height in the next frame, and egui
+/// may settle it over one more.
+const ANCHOR_FRAMES: u8 = 3;
+
 impl Surface {
+    /// Keeps the drawing where it is on screen while the canvas area takes another height, as
+    /// when the bottom band opens or folds: the canvas only grows or shrinks around it.
+    pub fn keep_drawing_in_place(&mut self, editor: &Editor) {
+        if let Some(area) = editor.canvas_area {
+            self.anchor = Some(Anchor {
+                center: area.center(),
+                pan: editor.view.pan,
+                frames: ANCHOR_FRAMES,
+            });
+        }
+    }
+
+    /// Moves the pan so that the drawing keeps the place the anchor holds in `area`.
+    fn hold_anchor(&mut self, editor: &mut Editor, area: egui::Rect) {
+        let Some(anchor) = &mut self.anchor else {
+            return;
+        };
+        editor.view.pan = anchor.pan - (area.center() - anchor.center);
+        anchor.frames -= 1;
+        if anchor.frames == 0 {
+            self.anchor = None;
+        }
+    }
+
     /// Brings the onion texture of `frame` in step with the document, filled and spanned as
     /// `onion` says: all of it after a change of either, else only the cells that changed.
     fn sync_onion(
@@ -206,6 +245,7 @@ pub fn show(ui: &mut Ui, editor: &mut Editor, surface: &mut Surface, editable: b
     let (area, response) = ui.allocate_exact_size(ui.available_size(), Sense::DRAG);
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, ToolText::Canvas.show()));
     editor.canvas_area = Some(area);
+    surface.hold_anchor(editor, area);
     let ppp = ui.ctx().pixels_per_point();
     let image_px = Vec2::new(width as f32, height as f32);
     // Panels settle their sizes during the first pass: fit once the canvas area is final.

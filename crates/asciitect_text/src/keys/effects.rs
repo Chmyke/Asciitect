@@ -1,5 +1,5 @@
 //! Texts of the effects: the name of each filter and of its settings, and the Effects section of
-//! the Animation tab.
+//! the section of the current layer, at the foot of the right column.
 
 use std::borrow::Cow;
 

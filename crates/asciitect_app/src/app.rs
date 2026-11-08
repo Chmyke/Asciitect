@@ -412,6 +412,10 @@ impl App {
             }
             Action::Help => self.dialog = Some(Dialog::help()),
             Action::Settings => self.dialog = Some(Dialog::Settings),
+            Action::ToggleTimeline => {
+                let open = self.panels.animation.timeline_open();
+                self.panels.animation.set_timeline_open(!open);
+            }
             _ => self.edit(action),
         }
     }
@@ -453,6 +457,7 @@ impl App {
             | Action::Export
             | Action::Help
             | Action::Settings
+            | Action::ToggleTimeline
             | Action::Pencil
             | Action::Eraser
             | Action::Line

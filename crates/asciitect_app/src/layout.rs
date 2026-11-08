@@ -58,6 +58,23 @@ impl Default for TimelineHeight {
     }
 }
 
+/// Height the band folded to the layers starts with, in points: the row of the corner and two
+/// layers, with the margins of the panel.
+pub const DEFAULT_LAYERS_HEIGHT: f32 = 112.0;
+
+/// The folded band never gets lower than this, in points: the corner and one layer.
+const MIN_LAYERS_HEIGHT: f32 = 82.0;
+
+/// The height of the band folded to the layers, in points, as the person last left it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayersHeight(pub f32);
+
+impl Default for LayersHeight {
+    fn default() -> Self {
+        Self(DEFAULT_LAYERS_HEIGHT)
+    }
+}
+
 /// The buttons that flip and turn the selection, in the order of the strip over the canvas.
 const TURNS: [(Icon, Action); 4] = [
     (Icon::FlipHorizontal, Action::FlipHorizontal),
@@ -86,6 +103,7 @@ pub struct Panels {
     pub filters: crate::filters::FilterPanel,
     pub workshop: crate::workshop::Workshop,
     pub timeline_height: TimelineHeight,
+    pub layers_height: LayersHeight,
 }
 
 /// The width of the vertical line between two groups of the strip, in points.
@@ -226,16 +244,34 @@ pub fn show(
         .show(ui, |ui| {
             asked = asked.or(tools::show(ui, editor, &mut panels.variant_menu));
         });
-    // text-ok: the id of a panel
-    let timeline = egui::Panel::bottom("timeline")
-        .default_size(panels.timeline_height.0)
-        .min_size(150.0)
-        .max_size((ui.available_height() * 0.45).max(150.0))
+    // The band of the timeline, or of the layers alone when it is folded: each keeps its own
+    // height, so the panels have their own ids.
+    let open = panels.animation.timeline_open();
+    let (id, height, min) = if open {
+        // text-ok: the id of a panel
+        ("timeline", panels.timeline_height.0, 150.0)
+    } else {
+        // text-ok: the id of a panel
+        ("layers", panels.layers_height.0, MIN_LAYERS_HEIGHT)
+    };
+    let band = egui::Panel::bottom(id)
+        .default_size(height)
+        .min_size(min)
+        .max_size((ui.available_height() * 0.45).max(min))
         .resizable(true)
         .show(ui, |ui| {
             panels.animation.show_timeline(ui, editor);
         });
-    panels.timeline_height = TimelineHeight(timeline.response.rect.height());
+    let height = band.response.rect.height();
+    if open {
+        panels.timeline_height = TimelineHeight(height);
+    } else {
+        panels.layers_height = LayersHeight(height);
+    }
+    // The band asked in it, or by a key, takes its other height from the next frame on.
+    if panels.animation.take_band_moved() {
+        panels.surface.keep_drawing_in_place(editor);
+    }
     // The column's scroll bar takes the place of the right margin, beside the blocks.
     let mut colors_frame = egui::Frame::side_top_panel(ui.style());
     colors_frame.inner_margin.right = 0;
@@ -263,42 +299,23 @@ pub fn show(
             {
                 return;
             }
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(!panels.animation.active_tab, BarText::Typographer.show())
-                    .clicked()
-                {
-                    panels.animation.active_tab = false;
-                }
-                if ui
-                    .selectable_label(panels.animation.active_tab, BarText::Animation.show())
-                    .clicked()
-                {
-                    editor.session.finish_glyph_stroke();
-                    panels.animation.active_tab = true;
-                }
-                // At the end of the row of the tabs, over the column its panels lie on: there is no
-                // room left in the top bar of the smallest window, nor in the strip over the canvas.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    panels.filters.button(ui);
-                });
-            });
-            if panels.animation.active_tab {
-                // The section goes in first, at the foot of the column, so that the preview
-                // takes what it leaves and keeps its place when the section opens.
-                // text-ok: the id of a panel
-                egui::Panel::bottom("layer_panel")
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .show(ui, |ui| panels.layer.show(ui, editor));
-                panels.animation.show_preview(ui, editor);
-                return;
-            }
+            // The section of the current layer goes in first, at the foot of the column, so
+            // that the glyphs take what it leaves and it keeps its place when it opens.
+            // text-ok: the id of a panel
+            egui::Panel::bottom("layer_panel")
+                .resizable(false)
+                .show_separator_line(false)
+                .show(ui, |ui| panels.layer.show(ui, editor));
             ui.horizontal(|ui| {
                 if ui.button(BarText::Fonts.show()).clicked() {
                     editor.session.finish_glyph_stroke();
                     open_fonts = true;
                 }
+                // At the end of the row, over the column its panels lie on: there is no room
+                // left in the top bar of the smallest window, nor in the strip over the canvas.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    panels.filters.button(ui);
+                });
             });
             let sheet_height = (ui.available_height() * 0.46).max(120.0);
             ui.allocate_ui_with_layout(
@@ -338,8 +355,11 @@ pub fn show(
                 asked = asked.or(strip(ui, editor, &mut panels.surface, playing));
                 crate::tool_options::show(ui, &mut editor.session, &mut panels.brush);
             });
-        panels.surface.onion = (panels.animation.onion && !panels.animation.playback.is_playing())
-            .then_some(panels.animation.onion_span);
+        // The onion skin is a setting of the timeline: folded, its button is out of sight.
+        let animation = &panels.animation;
+        panels.surface.onion =
+            (animation.onion && animation.timeline_open() && !animation.playback.is_playing())
+                .then_some(animation.onion_span);
         canvas::show(
             ui,
             editor,
@@ -347,15 +367,13 @@ pub fn show(
             canvas_editable && !panels.animation.playback.is_playing(),
         );
     });
-    // A double-click on a glyph of the window opens it in the glyph editor, on its tab.
-    if panels.glyph_window.show(
+    // A double-click on a glyph of the window opens it in the glyph editor, always in view.
+    panels.glyph_window.show(
         ui.ctx(),
         editor,
         &mut panels.glyph_sheet,
         &mut panels.colors,
-    ) {
-        panels.animation.active_tab = false;
-    }
+    );
     asked
 }
 
