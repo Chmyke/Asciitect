@@ -20,6 +20,9 @@ use eframe::egui::{Event, PointerButton, Pos2, vec2};
 use egui_kittest::kittest::Queryable;
 
 mod glyph;
+mod koi;
+mod layers;
+mod replace;
 mod timelapse;
 
 /// The document shown in both clips of the editor, and the animation of the second clip.
@@ -335,6 +338,9 @@ fn film_is_deterministic() {
         frames_clip,
         timelapse::timelapse_clip,
         glyph::glyph_clip,
+        koi::koi_clip,
+        replace::replace_clip,
+        |limit| layers::layers_clip(&layers::KOI, limit),
     ] {
         let (first, second) = (clip(5), clip(5));
         assert_eq!(first.images.len(), 5);

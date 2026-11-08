@@ -1949,3 +1949,36 @@ fn undo_unfolds_the_effect_track() {
         "the track the undo went back to is unfolded"
     );
 }
+
+#[test]
+fn hiding_locking_or_soloing_a_layer_lets_the_animation_play_on() {
+    let mut w = window();
+    press(&mut w, "Add layer");
+    for _ in 1..4 {
+        w.state_mut().editor.session.insert_frame(false).unwrap();
+    }
+    w.run();
+    w.get_by_label("Play").click();
+    w.run_steps(3);
+    for label in [
+        "Layer 2 visible",
+        "Layer 2 visible",
+        "Layer 1 locked",
+        "Layer 1 locked",
+        "Layer 2 solo",
+        "Layer 2 solo",
+    ] {
+        w.get_by_label(label).click();
+        let before = frame(&w);
+        w.run_steps(12);
+        assert!(
+            w.state().panels.animation.playback.is_playing(),
+            "{label}: the playback goes on"
+        );
+        assert_ne!(frame(&w), before, "{label}: the frames move on");
+    }
+    assert!(w.state().editor.session.doc().layers()[1].visible);
+    // A real edit still stops it: what plays must be what is drawn.
+    press(&mut w, "Add layer");
+    assert!(!w.state().panels.animation.playback.is_playing());
+}

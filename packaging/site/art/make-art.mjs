@@ -24,6 +24,8 @@ import { campfire } from './campfire.mjs';
 import { PIECES as CLASSICS, build } from './classics.mjs';
 import { aquarium, lighthouse, planet } from './gallery-glyphs.mjs';
 import { clamp } from './glyph-kit.mjs';
+import { koiPond } from './koi-pond.mjs';
+import { rainyCabin } from './rain.mjs';
 import { koiTimelapse } from './koi.mjs';
 import { Canvas, glyphBits, readFontFile, withGlyph, writeProject } from './project-text.mjs';
 
@@ -170,6 +172,8 @@ const PROJECTS = {
   planet: () => planet(FONT),
   layers: () => slime(FONT),
   'koi-timelapse': () => koiTimelapse(FONT),
+  'koi-pond': () => koiPond(FONT),
+  rain: () => rainyCabin(FONT),
   ...Object.fromEntries(Object.entries(CLASSICS).map(([name, piece]) => [name, () => build(piece(), FONT)])),
 };
 
