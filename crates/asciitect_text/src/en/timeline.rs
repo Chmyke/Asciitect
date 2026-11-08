@@ -130,6 +130,8 @@ pub(crate) fn timeline(t: &TimelineText) -> Cow<'static, str> {
         T::Animate => "Animate".into(),
         T::GestureSelectFrames => "Select frames in a row".into(),
         T::GestureSelectFramesHow => "Shift + click a frame number".into(),
+        T::GesturePickFrames => "Select frames apart".into(),
+        T::GesturePickFramesHow => "Ctrl + click frame numbers".into(),
         T::GestureRenameLayer => "Rename a layer".into(),
         T::GestureRenameLayerHow => "Double-click its name".into(),
         T::GestureMove => "Move a frame or a layer".into(),

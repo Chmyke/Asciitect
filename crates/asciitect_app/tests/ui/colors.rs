@@ -706,6 +706,14 @@ fn painted_rects(window: &Window) -> Vec<(Rect, Color32)> {
 
 /// The fills drawn within the brush glyph button, the biggest rectangle first.
 fn glyph_button_fills(window: &Window) -> Vec<Color32> {
+    glyph_button_rects(window)
+        .into_iter()
+        .map(|(_, fill)| fill)
+        .collect()
+}
+
+/// The filled rectangles drawn inside the glyph button, largest first.
+fn glyph_button_rects(window: &Window) -> Vec<(Rect, Color32)> {
     let button = window
         .get_by_label(&ToolText::BrushGlyph.show())
         .rect()
@@ -715,7 +723,7 @@ fn glyph_button_fills(window: &Window) -> Vec<Color32> {
         .filter(|(rect, _)| button.contains_rect(*rect))
         .collect();
     inside.sort_by(|a, b| b.0.area().total_cmp(&a.0.area()));
-    inside.into_iter().map(|(_, fill)| fill).collect()
+    inside
 }
 
 fn rgb_color(rgb: Rgb) -> Color32 {
@@ -823,18 +831,43 @@ fn the_reading_line_names_both_colors() {
 #[test]
 fn the_glyph_button_draws_the_glyph_in_its_color_on_the_background() {
     let mut window = window();
-    window.state_mut().editor.session.use_glyph(Some(a_glyph()));
+    // A font of 12 x 24 glyphs, as tall again as wide.
+    let mut font = asciitect_core::Font::new(12, 24).unwrap();
+    let glyph_id = GlyphId(35);
+    let mut pixels = vec![false; 12 * 24];
+    pixels[12 * 12 + 6] = true;
+    font.insert(glyph_id, Some('#'), pixels).unwrap();
+    let doc = asciitect_core::Document::new(8, 4, font).unwrap();
+    window.state_mut().editor = Editor::new(doc);
+    window.run();
+    window.state_mut().editor.session.use_glyph(Some(glyph_id));
     press(&mut window, &swatch_name(ColorId(4)));
     right_click(&mut window, &swatch_name(ColorId(12)));
-    let fills = glyph_button_fills(&window);
+    let rects = glyph_button_rects(&window);
+    let fills: Vec<_> = rects.iter().map(|(_, fill)| *fill).collect();
     let glyph = rgb_color(color(&window, 4));
     let background = rgb_color(color(&window, 12));
-    assert_eq!(
-        fills.first(),
-        Some(&background),
-        "the background is under it all: {fills:?}"
-    );
+    let cell = rects
+        .iter()
+        .find(|(_, fill)| *fill == background)
+        .map(|(rect, _)| *rect);
+    assert!(cell.is_some(), "the background is painted: {fills:?}");
     assert!(fills.contains(&glyph), "the glyph is tinted: {fills:?}");
+    // The background covers one cell as the image holds it, never a square padded around it.
+    let font = &window.state().editor.session.doc().font;
+    let cell = cell.unwrap();
+    let ratio = font.cell_h() as f32 / font.cell_w() as f32;
+    assert_ne!(
+        font.cell_w(),
+        font.cell_h(),
+        "a font whose cells are not square"
+    );
+    assert!(
+        (cell.height() / cell.width() - ratio).abs() < 1e-3,
+        "the cell keeps the proportions of a {}x{} glyph: {cell:?}",
+        font.cell_w(),
+        font.cell_h()
+    );
     let button = window.get_by_label(&ToolText::BrushGlyph.show()).rect();
     assert!(
         button.width() >= 56.0 && button.height() >= 56.0,

@@ -98,13 +98,13 @@ fn picked_frames_hold_through_other_edits() {
     w.run();
     pick(&mut w, 2, 5);
     press(&mut w, "Layer 1 visible");
-    assert_eq!(picked(&w), 1..=4, "hiding a layer");
+    assert_eq!(picked(&w), [1, 2, 3, 4], "hiding a layer");
     press(&mut w, "Layer 1 visible");
     click(&mut w, 2, 2);
-    assert_eq!(picked(&w), 1..=4, "drawing on the canvas");
+    assert_eq!(picked(&w), [1, 2, 3, 4], "drawing on the canvas");
     w.state_mut().editor.session.undo();
     w.run();
-    assert_eq!(picked(&w), frame(&w)..=frame(&w), "an undo");
+    assert_eq!(picked(&w), [frame(&w)], "an undo");
 }
 
 #[test]
@@ -276,12 +276,12 @@ fn shift_click_selects_frames_in_a_row() {
             session.doc().frames().len(),
         )
     };
-    assert_eq!(selected(&w), 2..=7);
+    assert_eq!(selected(&w), [2, 3, 4, 5, 6, 7]);
     assert_eq!(frame(&w), 7);
     shift_click(&mut w, "Frame 6");
-    assert_eq!(selected(&w), 2..=5, "the start stays where it was");
+    assert_eq!(selected(&w), [2, 3, 4, 5], "the start stays where it was");
     press(&mut w, "Frame 9");
-    assert_eq!(selected(&w), 8..=8);
+    assert_eq!(selected(&w), [8]);
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn undo_after_a_group_action_leaves_a_single_valid_frame() {
             session.frames_revision(),
             session.doc().frames().len()
         ),
-        current..=current
+        [current]
     );
 }
 
@@ -490,7 +490,15 @@ fn pick(w: &mut Window, from: usize, to: usize) {
     w.run();
 }
 
-fn picked(w: &Window) -> std::ops::RangeInclusive<usize> {
+/// Adds frame `number`, numbered from 1, to the frames picked, or takes it out, as Ctrl + click
+/// does.
+fn ctrl_pick(w: &mut Window, number: usize) {
+    w.get_by_label(&format!("Frame {number}"))
+        .click_modifiers(Modifiers::COMMAND);
+    w.run();
+}
+
+fn picked(w: &Window) -> Vec<usize> {
     let session = &w.state().editor.session;
     w.state().panels.animation.selection.frames(
         session.frame(),
@@ -535,17 +543,17 @@ fn group_actions_follow_the_selection() {
     pick(&mut w, 2, 3);
     press(&mut w, "Duplicate frame");
     assert_eq!(count(&w), 8);
-    assert_eq!(picked(&w), 3..=4);
+    assert_eq!(picked(&w), [3, 4]);
     assert_eq!(frame(&w), 3);
     press(&mut w, "Move frame left");
     assert_eq!(
         picked(&w),
-        2..=3,
+        [2, 3],
         "the group moved together and stays picked"
     );
     press(&mut w, "Delete frame");
     assert_eq!(count(&w), 6);
-    assert_eq!(picked(&w), frame(&w)..=frame(&w));
+    assert_eq!(picked(&w), [frame(&w)]);
 }
 
 #[test]
@@ -1956,5 +1964,104 @@ fn undo_unfolds_the_effect_track() {
     assert!(
         w.query_by_label(&key).is_some(),
         "the track the undo went back to is unfolded"
+    );
+}
+
+#[test]
+fn ctrl_click_picks_frames_apart_and_takes_them_out() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 4);
+    ctrl_pick(&mut w, 6);
+    assert_eq!(picked(&w), [1, 3, 5]);
+    assert_eq!(frame(&w), 5, "the frame added last is current");
+    ctrl_pick(&mut w, 4);
+    assert_eq!(picked(&w), [1, 5], "a second Ctrl + click takes it out");
+    ctrl_pick(&mut w, 6);
+    assert_eq!(
+        picked(&w),
+        [1],
+        "the current frame out: the nearest left takes its place"
+    );
+    assert_eq!(frame(&w), 1);
+    ctrl_pick(&mut w, 2);
+    assert_eq!(picked(&w), [1], "the last frame stays picked");
+    ctrl_pick(&mut w, 5);
+    w.get_by_label("Frame 6").click_modifiers(Modifiers::SHIFT);
+    w.run();
+    assert_eq!(
+        picked(&w),
+        [4, 5],
+        "Shift extends from the frame added last"
+    );
+    press(&mut w, "Frame 1");
+    assert_eq!(picked(&w), [0], "a plain click picks one frame again");
+}
+
+#[test]
+fn actions_on_frames_apart_act_on_each_of_them() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 5);
+    press(&mut w, "Move frame right");
+    assert_eq!(
+        durations(&w),
+        [100, 300, 200, 400, 600, 500],
+        "the gap stays"
+    );
+    assert_eq!(picked(&w), [2, 5]);
+    press(&mut w, "Duplicate frame");
+    assert_eq!(
+        durations(&w),
+        [100, 300, 200, 200, 400, 600, 500, 500],
+        "each copy right after its frame"
+    );
+    assert_eq!(picked(&w), [3, 7], "the copies are picked");
+    press(&mut w, "Delete frame");
+    assert_eq!(durations(&w), [100, 300, 200, 400, 600, 500]);
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        durations(&w).len(),
+        8,
+        "one undo gives back every frame deleted"
+    );
+}
+
+#[test]
+fn a_new_duration_applies_to_frames_apart() {
+    let mut w = frames_lasting(&[100, 100, 100, 100]);
+    press(&mut w, "Frame 1");
+    ctrl_pick(&mut w, 3);
+    w.get_by_value("100 ms").click();
+    w.run();
+    w.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    send(&mut w, [Event::Text("250".into())]);
+    w.key_press(Key::Enter);
+    w.run();
+    assert_eq!(durations(&w), [250, 100, 250, 100]);
+}
+
+#[test]
+fn dragging_frames_apart_brings_them_side_by_side() {
+    let mut w = frames_lasting(&[100, 200, 300, 400, 500, 600]);
+    press(&mut w, "Frame 2");
+    ctrl_pick(&mut w, 5);
+    let from = w.get_by_label("Frame 5").rect().center();
+    let to = right_half(&w, "Frame 6");
+    hold_and_move(&mut w, PointerButton::Primary, from, to);
+    w.run();
+    assert!(w.query_by_label("Moving 2 frames").is_some());
+    send(&mut w, [button(to, PointerButton::Primary, false)]);
+    w.run();
+    assert_eq!(durations(&w), [100, 300, 400, 600, 200, 500]);
+    assert_eq!(picked(&w), [4, 5], "they stay picked, side by side");
+    assert_eq!(frame(&w), 5, "the frame dragged stays current");
+    w.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    w.run();
+    assert_eq!(
+        durations(&w),
+        [100, 200, 300, 400, 500, 600],
+        "one undo step"
     );
 }

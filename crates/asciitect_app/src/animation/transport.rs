@@ -1,6 +1,5 @@
 //! The bar of the timeline: playback, what the canvas shows, the duration of the frames and
 //! the actions on them, each an icon of a fixed size.
-use std::ops::RangeInclusive;
 
 use eframe::egui::{
     self, Popup, PopupCloseBehavior, RectAlign, RichText, Sense, Ui, UiBuilder, WidgetInfo, vec2,
@@ -51,8 +50,9 @@ pub(super) fn show(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel)
     });
 }
 
-/// The frames the timeline acts on now: the current one, or the run picked with Shift.
-pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> RangeInclusive<usize> {
+/// The frames the timeline acts on now, sorted: the current one, or those picked with Shift or
+/// Ctrl.
+pub(super) fn picked(editor: &Editor, panel: &AnimationPanel) -> Vec<usize> {
     let session = &editor.session;
     panel.selection.frames(
         session.frame(),
@@ -197,7 +197,7 @@ fn duration(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
             .range(1..=u32::MAX)
             .suffix(TimelineText::DurationSuffix.show()),
     );
-    let count = picked.end() - picked.start() + 1;
+    let count = picked.len();
     let response = if count > 1 {
         response.on_hover_text(TimelineText::DurationOfPicked { count }.show())
     } else {
@@ -225,7 +225,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     ui.label(RichText::new(TimelineText::Frames.show()).small().weak());
     let picked = picked(editor, panel);
     let count = editor.session.doc().frames().len();
-    let many = picked.end() > picked.start();
+    let many = picked.len() > 1;
     if icons::button(
         ui,
         Icon::AddFrame,
@@ -255,7 +255,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
     {
         duplicate_frames(editor, panel);
     }
-    let all = picked.end() - picked.start() + 1 == count;
+    let all = picked.len() == count;
     let delete_tip = if all {
         TimelineText::KeepsOneFrame
     } else if many {
@@ -273,7 +273,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
         &TimelineText::MoveFrameLeft.show(),
         &TimelineText::MoveLeft.show(),
         false,
-        *picked.start() > 0,
+        picked[0] > 0,
     )
     .clicked()
     {
@@ -285,7 +285,7 @@ fn frames(ui: &mut Ui, editor: &mut Editor, panel: &mut AnimationPanel) {
         &TimelineText::MoveFrameRight.show(),
         &TimelineText::MoveRight.show(),
         false,
-        picked.end() + 1 < count,
+        picked[picked.len() - 1] + 1 < count,
     )
     .clicked()
     {
@@ -301,21 +301,43 @@ pub(super) fn add_frame(editor: &mut Editor, panel: &mut AnimationPanel) {
     editor.session.insert_frame(false).ok();
 }
 
-/// Copies the frames the timeline acts on right after them; the copies are picked next.
+/// Copies the frames the timeline acts on, each run in a row right after itself; the copies
+/// are picked next.
 pub(super) fn duplicate_frames(editor: &mut Editor, panel: &mut AnimationPanel) {
     let picked = picked(editor, panel);
-    let (start, end) = (*picked.start(), *picked.end());
     panel.playback.stop();
-    if editor.session.duplicate_frames(picked).is_err() {
+    if editor
+        .session
+        .duplicate_frames(picked.iter().copied())
+        .is_err()
+    {
         // Refused past the cell budget: the notice says so, and the same frames stay picked.
         return;
     }
-    let first = end + 1;
-    panel.selection.set(
-        first..=first + (end - start),
-        first,
-        editor.session.frames_revision(),
-    );
+    let session = &editor.session;
+    panel
+        .selection
+        .set(copies(&picked), session.frame(), session.frames_revision());
+}
+
+/// Where the copies of `frames` (sorted, each once) are once each run in a row is copied right
+/// after itself, as `Session::duplicate_frames` does.
+fn copies(frames: &[usize]) -> Vec<usize> {
+    let mut copies = Vec::with_capacity(frames.len());
+    // How many frames the copies before have pushed right, and where the run in hand starts.
+    let mut pushed = 0;
+    let mut run = 0;
+    for (i, &frame) in frames.iter().enumerate() {
+        let last = frames.get(i + 1) != Some(&(frame + 1));
+        if last {
+            let length = i + 1 - run;
+            let end = frame + pushed;
+            copies.extend(end + 1..=end + length);
+            pushed += length;
+            run = i + 1;
+        }
+    }
+    copies
 }
 
 /// Deletes the frames the timeline acts on, unless they are all of them.
@@ -326,32 +348,42 @@ pub(super) fn delete_frames(editor: &mut Editor, panel: &mut AnimationPanel) {
     editor.session.delete_frames(picked);
 }
 
-/// Moves the frames the timeline acts on one place to the right, or to the left; they stay
-/// picked.
+/// Moves each frame the timeline acts on one place to the right, or to the left, the gaps
+/// between them kept; they stay picked.
 pub(super) fn move_frames(editor: &mut Editor, panel: &mut AnimationPanel, right: bool) {
     let picked = picked(editor, panel);
-    let (start, end) = (*picked.start(), *picked.end());
-    let to = if right {
-        start + 1
+    let count = editor.session.doc().frames().len();
+    let room = if right {
+        picked[picked.len() - 1] + 1 < count
     } else {
-        match start.checked_sub(1) {
-            Some(to) => to,
-            None => return,
-        }
+        picked[0] > 0
     };
+    if !room {
+        return;
+    }
     panel.playback.stop();
-    editor.session.move_frames(picked, to);
+    editor.session.shift_frames(picked.iter().copied(), right);
+    let moved = picked
+        .iter()
+        .map(|&frame| if right { frame + 1 } else { frame - 1 })
+        .collect();
     let session = &editor.session;
-    panel.selection.set(
-        to..=to + (end - start),
-        session.frame(),
-        session.frames_revision(),
-    );
+    panel
+        .selection
+        .set(moved, session.frame(), session.frames_revision());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_run_is_copied_right_after_itself() {
+        assert_eq!(copies(&[2, 3, 4]), [5, 6, 7]);
+        // 0 1 2 3 4 5 becomes 0 1 1' 2 3 4 3' 4' 5.
+        assert_eq!(copies(&[1, 3, 4]), [2, 6, 7]);
+        assert_eq!(copies(&[0, 5]), [1, 7]);
+    }
 
     #[test]
     fn fps_has_three_significant_digits_at_most() {

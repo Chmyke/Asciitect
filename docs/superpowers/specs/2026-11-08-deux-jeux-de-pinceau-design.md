@@ -79,6 +79,15 @@ habitué perde son « clic droit = gomme » sans équivalent.
   La colonne fait 144 points (8 × 18) : les deux blocs et ⇄ doivent y tenir sans élargir la
   colonne. Les boutons « pas de fond » et « reset » restent présents pour chaque jeu ; leur place
   exacte est laissée au constructeur, dans la colonne, sans rien couper.
+- **Forme de chaque jeu, piste A1 (décision de Mickaël, 2026-11-08, sur planche)** : la case de
+  glyphe et le carré avant ne font plus qu'un. Chaque jeu est une icône à deux carrés superposés
+  à la Photoshop : le carré avant montre le glyphe dans sa couleur sur son fond, aux proportions
+  réelles de la case (12 × 24 reste 12 × 24, carrée seulement en « Square cells », comme
+  `colors::brush_cell` depuis `432d5fd`), et règle la couleur du glyphe ; le carré arrière règle
+  le fond. Clic sur un carré : il devient actif. Clic sur le carré avant déjà actif, ou
+  double-clic : fenêtre des glyphes. Échange et remise à zéro aux coins de l'icône. Écartés : case
+  et pastilles nommées (A2), une ligne à deux puits (A3), badges sur la case (A4), case coupée en
+  deux zones (A5). Planche : `docs/maquettes/bloc-pinceau/planche.png`.
 - **Carré actif** : un seul à la fois parmi les quatre (jeu × glyphe/fond), cerclé comme
   aujourd'hui (bleu pour le jeu gauche, ambre pour le jeu droit). Cliquer un carré le rend actif.
   Le sélecteur de couleur (roue, hex) et la lecture des couleurs sous le bloc suivent le jeu du
