@@ -605,7 +605,10 @@ mod tests {
         assert_eq!(resolve(Key::Z, Modifiers::NONE), None);
         assert_eq!(resolve(Key::B, Modifiers::NONE), Some(Action::Pencil));
         assert_eq!(resolve(Key::B, Modifiers::COMMAND), None);
-        assert_eq!(resolve(Key::B, Modifiers::SHIFT), None);
+        assert_eq!(
+            resolve(Key::B, Modifiers::SHIFT),
+            Some(Action::ColorToBackground)
+        );
         assert_eq!(resolve(Key::B, Modifiers::ALT), None);
         assert_eq!(resolve(Key::S, Modifiers::COMMAND), Some(Action::Save));
         let shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -824,7 +827,7 @@ mod tests {
             position(Action::Help),
             "the four turns stand right before Help"
         );
-        assert_eq!(Action::ALL.len(), 43);
+        assert_eq!(Action::ALL.len(), 46);
     }
 
     #[test]

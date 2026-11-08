@@ -813,9 +813,10 @@ mod tests {
                     (61 << 16) | (50 << 8) | 0x40
                 );
                 // The code is written in the loupe: some of its pixels are light.
-                let code_row = layout.code.1 + 4;
-                let light = (layout.code.0..b.x + b.w)
-                    .filter(|x| at(*x, code_row) & 0xFF > 0x80)
+                let code_height = state.fonts.as_ref().unwrap().texts.code.1;
+                let light = (layout.code.1..layout.code.1 + code_height)
+                    .flat_map(|y| (layout.code.0..b.x + b.w).map(move |x| (x, y)))
+                    .filter(|(x, y)| at(*x, *y) & 0xFF > 0x80)
                     .count();
                 assert!(light > 0, "no code written");
             });
