@@ -78,10 +78,23 @@ pub enum Icon {
     GradientRadial,
     /// Three dots: the button of a menu of more actions.
     More,
+    Grid,
+    Transparency,
+    Apply,
+    Cancel,
+    Import,
+    Paste,
+    Fonts,
+    Plus,
+    Ban,
+    Favourite,
+    Shuffle,
+    Compare,
+    Convert,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 68] = [
+    pub const ALL: [Icon; 81] = [
         Self::New,
         Self::Open,
         Self::Save,
@@ -150,6 +163,19 @@ impl Icon {
         Self::GradientLinear,
         Self::GradientRadial,
         Self::More,
+        Self::Grid,
+        Self::Transparency,
+        Self::Apply,
+        Self::Cancel,
+        Self::Import,
+        Self::Paste,
+        Self::Fonts,
+        Self::Plus,
+        Self::Ban,
+        Self::Favourite,
+        Self::Shuffle,
+        Self::Compare,
+        Self::Convert,
     ];
 }
 
@@ -305,9 +331,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-9.0, -1.0), (9.0, -1.0)]);
         }
         Icon::Save => {
-            line(&[(0.0, -9.0), (0.0, 4.0)]);
-            line(&[(-4.0, 0.0), (0.0, 4.0), (4.0, 0.0)]);
-            line(&[(-8.0, 2.0), (-8.0, 8.0), (8.0, 8.0), (8.0, 2.0)]);
+            // A floppy disk: a body with a cut corner, its shutter at the top and its label
+            // at the bottom, the save sign every program shares.
+            line(&[
+                (-8.0, -8.0),
+                (5.0, -8.0),
+                (8.0, -5.0),
+                (8.0, 8.0),
+                (-8.0, 8.0),
+                (-8.0, -8.0),
+            ]);
+            line(&[(-4.5, -8.0), (-4.5, -3.5), (3.5, -3.5), (3.5, -8.0)]);
+            line(&[(-5.0, 8.0), (-5.0, 2.0), (5.0, 2.0), (5.0, 8.0)]);
         }
         Icon::Export => {
             line(&[
@@ -368,15 +403,34 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(1.0, -5.0), (5.0, -1.0)]);
         }
         Icon::Eraser => {
-            line(&[
-                (-3.0, 8.0),
-                (-8.0, 3.0),
-                (2.0, -7.0),
-                (7.0, -2.0),
-                (-3.0, 8.0),
-            ]);
-            line(&[(-4.0, -1.0), (1.0, 4.0)]);
-            line(&[(-3.0, 8.0), (8.0, 8.0)]);
+            // A tilted block, sleeve filled and rubber hollow, rubbing out a line: crumbs
+            // behind it, the line still whole ahead.
+            let (l, t, r, b) = (-4.0, -5.0, 9.0, 2.0);
+            let sleeve = l + (r - l) * 0.45;
+            let turn = |points: Vec<(f32, f32)>| -> Vec<Pos2> {
+                let (sin, cos) = (-45.0_f32).to_radians().sin_cos();
+                let pivot = (2.5, -1.5);
+                points
+                    .into_iter()
+                    .map(|(x, y)| {
+                        let (dx, dy) = (x - pivot.0, y - pivot.1);
+                        at(pivot.0 + dx * cos - dy * sin, pivot.1 + dx * sin + dy * cos)
+                    })
+                    .collect()
+            };
+            painter.add(egui::Shape::convex_polygon(
+                turn(rounded(sleeve, t, r, b, 1.8, false)),
+                color,
+                Stroke::NONE,
+            ));
+            painter.add(egui::Shape::closed_line(
+                turn(rounded(l, t, r, b, 1.8, true)),
+                stroke,
+            ));
+            let crumbs = Stroke::new(1.5, color.gamma_multiply(0.35));
+            painter.line_segment([at(-9.0, 8.5), at(-7.0, 8.5)], crumbs);
+            painter.line_segment([at(-5.0, 8.5), at(-3.0, 8.5)], crumbs);
+            line(&[(2.0, 8.5), (9.0, 8.5)]);
         }
         Icon::Line => {
             line(&[(-7.0, 7.0), (7.0, -7.0)]);
@@ -408,15 +462,123 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             ));
         }
         Icon::Fill => {
+            // A tilted bucket, half full, with its handle and the drop it pours.
+            fill(&[(-8.0, 1.0), (6.0, 1.0), (-1.0, 8.0)]);
             line(&[
-                (-8.0, 0.0),
-                (-1.0, -7.0),
-                (6.0, 0.0),
-                (-1.0, 7.0),
-                (-8.0, 0.0),
+                (-8.0, 1.0),
+                (-1.0, -6.0),
+                (6.0, 1.0),
+                (-1.0, 8.0),
+                (-8.0, 1.0),
             ]);
-            line(&[(-4.0, -4.0), (-7.0, -7.0)]);
-            painter.circle_filled(at(8.0, 6.0), 1.8, color);
+            line(&[(-1.0, -6.0), (-4.0, -9.0)]);
+            painter.add(egui::epaint::EllipseShape::filled(
+                at(7.5, 6.5),
+                vec2(1.8, 2.4),
+                color,
+            ));
+        }
+        Icon::Grid => {
+            // A square cut in three by three: the grid over the cells.
+            let square = Rect::from_center_size(center, vec2(16.0, 16.0));
+            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
+            for at_ in [-8.0 / 3.0, 8.0 / 3.0] {
+                line(&[(at_, -8.0), (at_, 8.0)]);
+                line(&[(-8.0, at_), (8.0, at_)]);
+            }
+        }
+        Icon::Transparency => {
+            // A checkerboard: the pattern every editor shows behind what is see-through.
+            let square = Rect::from_center_size(center, vec2(16.0, 16.0));
+            for row in 0..4 {
+                for col in 0..4 {
+                    if (row + col) % 2 == 0 {
+                        let min = at(-8.0 + 4.0 * col as f32, -8.0 + 4.0 * row as f32);
+                        painter.rect_filled(Rect::from_min_size(min, vec2(4.0, 4.0)), 0.0, color);
+                    }
+                }
+            }
+            painter.rect_stroke(square, 1.0, stroke, StrokeKind::Middle);
+        }
+        Icon::Apply => line(&[(-7.0, 0.0), (-2.5, 5.5), (7.5, -6.0)]),
+        Icon::Cancel => {
+            line(&[(-6.0, -6.0), (6.0, 6.0)]);
+            line(&[(6.0, -6.0), (-6.0, 6.0)]);
+        }
+        Icon::Import => {
+            // An arrow coming down into a tray.
+            line(&[(0.0, -9.0), (0.0, 4.0)]);
+            line(&[(-4.0, 0.0), (0.0, 4.0), (4.0, 0.0)]);
+            line(&[(-8.0, 2.0), (-8.0, 8.0), (8.0, 8.0), (8.0, 2.0)]);
+        }
+        Icon::Paste => {
+            // A clipboard: a board with its clip and two lines of what it holds.
+            line(&[
+                (-3.5, -6.5),
+                (-7.0, -6.5),
+                (-7.0, 9.0),
+                (7.0, 9.0),
+                (7.0, -6.5),
+                (3.5, -6.5),
+            ]);
+            let clip = Rect::from_min_max(at(-3.5, -9.0), at(3.5, -4.5));
+            painter.rect_stroke(clip, 1.0, stroke, StrokeKind::Middle);
+            line(&[(-3.5, 0.0), (3.5, 0.0)]);
+            line(&[(-3.5, 4.0), (3.5, 4.0)]);
+        }
+        Icon::Fonts => {
+            // "Aa": a capital and a small letter, the sign of the fonts.
+            line(&[(-9.0, 8.0), (-4.0, -8.0), (1.0, 8.0)]);
+            line(&[(-7.2, 2.5), (-0.8, 2.5)]);
+            painter.circle_stroke(at(5.0, 4.5), 3.2, stroke);
+            line(&[(8.2, 0.5), (8.2, 8.0)]);
+        }
+        Icon::Plus => {
+            line(&[(-7.0, 0.0), (7.0, 0.0)]);
+            line(&[(0.0, -7.0), (0.0, 7.0)]);
+        }
+        Icon::Ban => {
+            painter.circle_stroke(center, 8.0, stroke);
+            line(&[(-5.7, -5.7), (5.7, 5.7)]);
+        }
+        Icon::Favourite => {
+            // A five-pointed star.
+            let star: Vec<Pos2> = (0..10)
+                .map(|step| {
+                    let radius = if step % 2 == 0 { 9.0 } else { 3.8 };
+                    let (sin, cos) = (-90.0 + 36.0 * step as f32).to_radians().sin_cos();
+                    at(radius * cos, radius * sin + 0.8)
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(star, stroke));
+        }
+        Icon::Shuffle => {
+            // Two crossing arrows.
+            line(&[(-8.0, -5.0), (-4.0, -5.0), (3.0, 5.0), (8.0, 5.0)]);
+            line(&[(-8.0, 5.0), (-4.0, 5.0), (3.0, -5.0), (8.0, -5.0)]);
+            line(&[(5.0, -8.0), (8.0, -5.0), (5.0, -2.0)]);
+            line(&[(5.0, 2.0), (8.0, 5.0), (5.0, 8.0)]);
+        }
+        Icon::Compare => {
+            // A frame split down the middle, one half solid: before and after.
+            let frame = Rect::from_center_size(center, vec2(16.0, 14.0));
+            painter.rect_filled(
+                Rect::from_min_max(frame.min, egui::pos2(center.x, frame.max.y)),
+                1.0,
+                color,
+            );
+            painter.rect_stroke(frame, 1.0, stroke, StrokeKind::Middle);
+            line(&[(0.0, -9.0), (0.0, 9.0)]);
+        }
+        Icon::Convert => {
+            // A picture turning into a letter.
+            let frame = Rect::from_min_max(at(-9.0, -5.0), at(-1.5, 5.0));
+            painter.rect_stroke(frame, 1.0, stroke, StrokeKind::Middle);
+            line(&[(-9.0, 3.0), (-6.0, -1.0), (-3.5, 1.5)]);
+            line(&[(0.0, 0.0), (3.0, 0.0)]);
+            line(&[(1.8, -1.6), (3.4, 0.0), (1.8, 1.6)]);
+            line(&[(4.0, 5.0), (6.5, -5.0), (9.0, 5.0)]);
+            line(&[(4.8, 2.0), (8.2, 2.0)]);
         }
         Icon::Gradient => {
             // A frame that darkens from left to right: a few dots, a hatch, then solid.
@@ -490,14 +652,24 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(3.3, -4.3), (6.7, -7.7)]);
         }
         Icon::Settings => {
-            // A gear: a ring with eight teeth around a hole.
-            painter.circle_stroke(center, 4.5, stroke);
-            painter.circle_stroke(center, 1.8, stroke);
-            for step in 0..8 {
-                let angle = (step as f32 * 45.0_f32).to_radians();
-                let (sin, cos) = angle.sin_cos();
-                line(&[(5.0 * cos, 5.0 * sin), (8.0 * cos, 8.0 * sin)]);
-            }
+            // A cog: one outline of eight square teeth around a hole.
+            let polar = |radius: f32, degrees: f32| {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                at(radius * cos, radius * sin)
+            };
+            let teeth: Vec<Pos2> = (0..8)
+                .flat_map(|step| {
+                    let a = step as f32 * 45.0;
+                    [
+                        polar(6.0, a - 15.0),
+                        polar(8.5, a - 9.0),
+                        polar(8.5, a + 9.0),
+                        polar(6.0, a + 15.0),
+                    ]
+                })
+                .collect();
+            painter.add(egui::Shape::closed_line(teeth, stroke));
+            painter.circle_stroke(center, 2.5, stroke);
         }
         Icon::Swap => {
             line(&[(-8.0, -3.0), (8.0, -3.0)]);
@@ -602,17 +774,8 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             );
         }
         Icon::Filled => {
-            // A filled rectangle with a filled ellipse overlapping its corner.
-            painter.rect_filled(
-                Rect::from_center_size(at(-3.0, 2.0), vec2(12.0, 9.0)),
-                1.0,
-                color,
-            );
-            painter.add(egui::epaint::EllipseShape::filled(
-                at(4.0, -2.0),
-                vec2(6.0, 5.0),
-                color,
-            ));
+            // The shape of the Rect tool, filled: shapes drawn solid.
+            painter.rect_filled(Rect::from_center_size(center, vec2(16.0, 12.0)), 1.0, color);
         }
         Icon::MirrorLeftRight | Icon::MirrorTopBottom => {
             // A dashed axis with an arc on each side of it, one the mirror image of the other.
@@ -854,6 +1017,33 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(-3.0, 7.0), (0.0, 10.0), (3.0, 7.0)]);
         }
     }
+}
+
+/// The outline of the rectangle from (`l`, `t`) to (`r`, `b`) with its right corners rounded
+/// by `radius`, and its left ones too when `round_left`, clockwise from the top left.
+fn rounded(l: f32, t: f32, r: f32, b: f32, radius: f32, round_left: bool) -> Vec<(f32, f32)> {
+    let corner = |cx: f32, cy: f32, from: f32| -> Vec<(f32, f32)> {
+        (0..=3)
+            .map(|i| {
+                let (sin, cos) = (from + 30.0 * i as f32).to_radians().sin_cos();
+                (cx + radius * cos, cy + radius * sin)
+            })
+            .collect()
+    };
+    let mut points = vec![];
+    if round_left {
+        points.extend(corner(l + radius, t + radius, 180.0));
+    } else {
+        points.push((l, t));
+    }
+    points.extend(corner(r - radius, t + radius, 270.0));
+    points.extend(corner(r - radius, b - radius, 0.0));
+    if round_left {
+        points.extend(corner(l + radius, b - radius, 90.0));
+    } else {
+        points.push((l, b));
+    }
+    points
 }
 
 /// Points along the quadratic curve from `a` to `b` pulled toward `control`, both ends
