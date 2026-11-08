@@ -1,4 +1,4 @@
-//! The Effects section of the Animation tab, beside the Layer one: the stack of live effects of
+//! The Effects section at the foot of the right column, beside the Layer one: the stack of live effects of
 //! the current layer, a row per effect with its eye, its settings and its menu, and Add effect.
 
 use crate::common::*;
@@ -16,21 +16,17 @@ pub fn tab(count: usize) -> String {
     EffectText::EffectsTab { count }.show().to_string()
 }
 
-/// The window at `size` on the Animation tab, its section open on the Effects tab.
+/// The window at `size`, its section open on the Effects tab.
 pub fn effects_tab_at(size: eframe::egui::Vec2) -> Window {
     let mut window = window_at(size);
-    window.get_by_label("Animation").click();
-    window.run();
     window.get_by_label(&tab(0)).click();
     window.run();
     window
 }
 
-/// The window on the Animation tab, its section open on the Effects tab.
+/// The window, its section open on the Effects tab.
 pub fn effects_tab() -> Window {
     let mut window = window();
-    window.get_by_label("Animation").click();
-    window.run();
     window.get_by_label(&tab(0)).click();
     window.run();
     window
@@ -601,15 +597,20 @@ fn the_glyph_button_opens_the_filters_glyph_sheet() {
     lay(&mut window, &[Effect::ReplaceGlyph]);
     unfold(&mut window, Effect::ReplaceGlyph);
     let font = window.state().editor.session.doc().font.clone();
-    let at = control(&window, "To").rect();
+    let wanted = asciitect_app::glyphs::glyph_name(font.get(font.by_char('@').unwrap()).unwrap());
+    // The Typographer's sheet may show @ too: the tile of the picker is the one that comes.
+    let before: Vec<_> = window
+        .query_all_by_label(&wanted)
+        .map(|node| node.rect())
+        .collect();
     control(&window, "To").click();
     window.run();
-    let wanted = asciitect_app::glyphs::glyph_name(font.get(font.by_char('@').unwrap()).unwrap());
+    // Under the button, or over it when the window leaves no room below (egui's choice).
     let tile: Vec<_> = window
         .query_all_by_label(&wanted)
-        .filter(|node| node.rect().top() >= at.bottom() - 0.5)
+        .filter(|node| !before.contains(&node.rect()))
         .collect();
-    assert_eq!(tile.len(), 1, "the tile of @ under the button");
+    assert_eq!(tile.len(), 1, "the tile of @ in the picker");
     tile[0].click();
     window.run();
     assert_eq!(

@@ -174,30 +174,35 @@ fn every_tool_button_is_whole_beside_the_timeline() {
         vec2(1024.0, 700.0),
         vec2(1280.0, 800.0),
     ] {
-        let mut window = window_at(size);
-        let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
-        let (status, timeline) = (
-            panel_rect(&window, "status_bar"),
-            panel_rect(&window, "timeline"),
-        );
-        // The Select button is named after its variant: it is found whichever that is.
-        for shape in SelectShape::ALL {
-            window.state_mut().editor.session.set_select_shape(shape);
+        // The band folded to the layers, then the timeline open.
+        for (open, band) in [(false, "layers"), (true, "timeline")] {
+            let mut window = window_at(size);
+            window.state_mut().panels.animation.set_timeline_open(open);
             window.run();
-            for tool in TOOLS {
-                let rect = tool_button(&window, tool).rect();
-                assert!(
-                    screen.contains_rect(rect),
-                    "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
-                );
-                assert!(
-                    rect.bottom() <= status.top(),
-                    "{tool:?} at {size:?} reaches the status bar: {rect:?}"
-                );
-                assert!(
-                    !rect.intersects(timeline),
-                    "{tool:?} at {size:?} touches the timeline: {rect:?}"
-                );
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+            let (status, timeline) = (
+                panel_rect(&window, "status_bar"),
+                panel_rect(&window, band),
+            );
+            // The Select button is named after its variant: it is found whichever that is.
+            for shape in SelectShape::ALL {
+                window.state_mut().editor.session.set_select_shape(shape);
+                window.run();
+                for tool in TOOLS {
+                    let rect = tool_button(&window, tool).rect();
+                    assert!(
+                        screen.contains_rect(rect),
+                        "{tool:?} ({shape:?}) at {size:?}: {rect:?}"
+                    );
+                    assert!(
+                        rect.bottom() <= status.top(),
+                        "{tool:?} at {size:?} reaches the status bar: {rect:?}"
+                    );
+                    assert!(
+                        !rect.intersects(timeline),
+                        "{tool:?} at {size:?} touches the {band}: {rect:?}"
+                    );
+                }
             }
         }
     }

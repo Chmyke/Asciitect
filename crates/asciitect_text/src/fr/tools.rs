@@ -43,7 +43,7 @@ pub(crate) fn tools(t: &ToolText) -> Cow<'static, str> {
         },
         T::HexField => "Hex".into(),
         T::AddColor => "Ajouter la couleur".into(),
-        T::EditSwatch => "Modifier la pastille partagée".into(),
+        T::EditSwatch => "Modifier la pastille".into(),
         T::EditSwatchTip => "Change cette couleur de la palette partout où elle sert".into(),
         T::EditDone => "Terminé".into(),
         T::EditBanner => "Modification de la pastille : chaque case qui l'utilise change".into(),

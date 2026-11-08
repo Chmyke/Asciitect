@@ -1,13 +1,36 @@
 use crate::common::*;
 use asciitect_app::{App, layout::MIN_WINDOW};
 use asciitect_core::{Ease, Key as MotionKey, Property, Span, Value};
-use asciitect_text::{Phrase, ToolText};
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{
     CursorIcon, DragAndDrop, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2,
     TouchDeviceId, TouchId, TouchPhase, pos2, vec2,
 };
 use egui_kittest::kittest::{By, NodeT, Queryable};
+
+// The tests of this file work the timeline: their windows open it, as the Animate button does.
+// A drawing of one frame shows it folded to the layers (`drawing_mode`).
+
+/// The window at its usual size on a blank 16 x 8 document, its timeline open.
+fn window() -> Window {
+    opened(crate::common::window())
+}
+
+/// The window showing `app`, its timeline open.
+fn window_of(app: App) -> Window {
+    opened(crate::common::window_of(app))
+}
+
+/// The window at `size` showing `app`, its timeline open.
+fn window_sized(app: App, size: eframe::egui::Vec2) -> Window {
+    opened(crate::common::window_sized(app, size))
+}
+
+fn opened(mut w: Window) -> Window {
+    w.state_mut().panels.animation.set_timeline_open(true);
+    w.run();
+    w
+}
 
 #[test]
 fn timeline_builds_independent_poses_and_layers_with_undo() {
@@ -31,18 +54,6 @@ fn timeline_builds_independent_poses_and_layers_with_undo() {
     assert_eq!(w.state().editor.session.doc().layers().len(), 2);
 }
 
-#[test]
-fn animation_and_typographer_share_the_right_panel() {
-    let mut w = window();
-    assert!(w.query_by_label("Glyph pixels").is_some());
-    w.get_by_label("Animation").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_none());
-    assert!(w.query_by_label("Animation preview").is_some());
-    w.get_by_label("Typographer").click();
-    w.run();
-    assert!(w.query_by_label("Glyph pixels").is_some());
-}
 
 #[test]
 fn the_name_field_never_renames_another_layer() {
@@ -760,21 +771,6 @@ fn a_typed_duration_applies_to_the_frame_and_one_undo_takes_it_back() {
     assert_eq!(w.state().editor.session.doc().frames()[0].duration_ms, 100);
 }
 
-#[test]
-fn a_frame_wider_than_the_largest_texture_is_previewed_reduced_and_says_so() {
-    // 600 cells of 8 pixels: 4800 pixels wide, more than this screen's textures hold.
-    let mut app = App::new();
-    app.editor = asciitect_app::editor::Editor::blank(600, 10).unwrap();
-    let mut w = window_of(app);
-    w.input_mut().max_texture_side = Some(4096);
-    press(&mut w, "Animation");
-    assert!(w.query_by_label("Animation preview").is_some());
-    assert!(w.query_by_label("1:2 pixels · scroll to inspect").is_some());
-    let notes = w
-        .query_all_by_label(&ToolText::CannotDisplay.show())
-        .count();
-    assert_eq!(notes, 0);
-}
 
 #[test]
 fn adding_a_frame_past_the_budget_says_so_in_the_status_bar() {

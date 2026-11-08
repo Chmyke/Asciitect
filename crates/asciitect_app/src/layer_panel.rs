@@ -58,9 +58,17 @@ pub struct LayerPanel {
     pub open: bool,
     pub tab: SectionTab,
     pub effects: EffectsPanel,
+    /// How tall the open tab was when last shown, in points: nothing while the section is closed.
+    open_height: f32,
 }
 
 impl LayerPanel {
+    /// How tall the open tab was when last shown, above the header: the column lets what is
+    /// over the section keep its size as if the section were closed.
+    pub fn open_height(&self) -> f32 {
+        self.open_height
+    }
+
     /// Shows `tab`, opening the section; the tab already shown closes it.
     fn choose(&mut self, tab: SectionTab) {
         if self.open && self.tab == tab {
@@ -80,8 +88,10 @@ impl LayerPanel {
         ui.spacing_mut().interact_size.y = DIAMOND + 1.0;
         ui.spacing_mut().item_spacing.y = 1.0;
         ui.spacing_mut().button_padding = vec2(4.0, 2.0);
+        self.open_height = 0.0;
         if self.open {
             let size = vec2(ui.available_width(), section_height(ui));
+            self.open_height = size.y + ui.spacing().item_spacing.y;
             match self.tab {
                 SectionTab::Layer => {
                     widgets::fixed_region(ui, size, |ui| rows(ui, &mut editor.session));
@@ -134,9 +144,11 @@ impl LayerPanel {
             }
             if let Some(layer) = session.doc().layers().get(session.layer()) {
                 let name = layer.name.clone();
+                let spoken = LayerText::CurrentNamed { name: name.clone() }.show();
                 ui.add(
                     Label::new(RichText::new(LayerText::Current { name }.show()).weak()).truncate(),
-                );
+                )
+                .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &spoken));
             }
         });
     }

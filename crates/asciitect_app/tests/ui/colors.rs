@@ -673,8 +673,8 @@ fn the_status_bar_tells_a_shared_swatch_edit_and_the_cells_it_changes() {
     let text = ak.label().or_else(|| ak.value()).unwrap_or_default();
     assert!(text.contains("1 cell uses this swatch"), "{text}");
     assert!(
-        told.rect().top() > window.get_by_label("Add frame").rect().bottom(),
-        "in the status bar, under the timeline: {:?}",
+        told.rect().top() > window.get_by_label("Add layer").rect().bottom(),
+        "in the status bar, under the band of the layers: {:?}",
         told.rect()
     );
     press(&mut window, &ToolText::EditDone.show());

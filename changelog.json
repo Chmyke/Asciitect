@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.1.14",
+    "date": "2026-11-08",
+    "items": [
+      {
+        "tag": "new",
+        "en": "When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.",
+        "fr": "Quand vous n'animez pas, la timeline se replie sur vos calques et le dessin récupère la place ; Animer (ou A) la rouvre, et une deuxième image suffit aussi."
+      },
+      {
+        "tag": "new",
+        "en": "The Typographer stays put on the right, animating or not, with the layer settings and effects tucked in a section at its foot.",
+        "fr": "Le Typographe reste à sa place à droite, que vous animiez ou non, avec les réglages et effets du calque rangés dans une section à son pied."
+      }
+    ]
+  },
+  {
     "version": "0.1.13",
     "date": "2026-11-07",
     "items": [

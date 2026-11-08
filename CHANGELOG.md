@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14 · 2026-11-08
+
+- **New** · When you are not animating, the timeline folds down to your layers and the canvas gets the room back; press Animate (or A) and it all comes back, or just add a second frame.
+- **New** · The Typographer stays put on the right, animating or not, with the layer settings and effects tucked in a section at its foot.
+
 ## 0.1.13 · 2026-11-07
 
 - **New** · Asciitect now speaks French too: it picks your system's language on its own, and the new Settings gear lets you switch whenever you like, no restart needed.

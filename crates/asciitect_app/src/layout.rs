@@ -302,7 +302,7 @@ pub fn show(
             // The section of the current layer goes in first, at the foot of the column, so
             // that the glyphs take what it leaves and it keeps its place when it opens.
             // text-ok: the id of a panel
-            egui::Panel::bottom("layer_panel")
+            let section = egui::Panel::bottom("layer_panel")
                 .resizable(false)
                 .show_separator_line(false)
                 .show(ui, |ui| panels.layer.show(ui, editor));
@@ -317,7 +317,11 @@ pub fn show(
                     panels.filters.button(ui);
                 });
             });
-            let sheet_height = (ui.available_height() * 0.46).max(120.0);
+            // The sheet takes a share of the column as if the section were not there: opening
+            // the section shortens the glyph editor under it, and the sheet stays as it is.
+            let opened = panels.layer.open_height();
+            let below = ui.available_height() + section.response.rect.height();
+            let sheet_height = (below * 0.46).max(120.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), sheet_height),
                 egui::Layout::top_down(egui::Align::Min),
@@ -326,7 +330,19 @@ pub fn show(
                 },
             );
             ui.separator();
-            panels.glyph_editor.show(ui, editor);
+            // The editor sizes itself on the room the closed section leaves, so that opening the
+            // section changes nothing of it: what the open section covers scrolls into view.
+            let room = ui.available_height();
+            egui::ScrollArea::vertical()
+                .id_salt("glyph-editor") // text-ok: the id of a scroll area
+                .auto_shrink([false, false])
+                // WHY: egui keeps 64 points by default, more than the room a small window leaves.
+                .min_scrolled_height(0.0)
+                .max_height(room)
+                .show(ui, |ui| {
+                    ui.set_max_height(room + opened);
+                    panels.glyph_editor.show(ui, editor);
+                });
         });
     // The right column, from under the top bar to over the status bar.
     let right_column = egui::Rect::from_min_max(

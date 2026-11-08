@@ -1316,4 +1316,15 @@ mod tests {
         assert!(!under_a_file.write("text\n"));
         assert_eq!(under_a_file.read(), None);
     }
+
+    #[test]
+    fn the_animation_tab_of_an_older_file_is_read_as_nothing() {
+        // The right column has no tab since 0.1.14: the line of an older file changes nothing.
+        let text = "asciitect-preferences 1\nanimation-tab 1\ngrid 1\n"; // text-ok
+        let expected = Preferences {
+            grid: true,
+            ..Preferences::default()
+        };
+        assert_eq!(Preferences::from_text(text), expected);
+    }
 }

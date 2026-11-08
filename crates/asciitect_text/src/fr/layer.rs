@@ -22,6 +22,7 @@ pub(crate) fn layer(t: &LayerText) -> Cow<'static, str> {
         L::DefaultLayer { n } => return Cow::Owned(format!("Calque {n}")),
         L::DefaultGroup { n } => return Cow::Owned(format!("Groupe {n}")),
         L::Current { name } => return Cow::Owned(name.clone()),
+        L::CurrentNamed { name } => return Cow::Owned(format!("Réglages de {name}")),
         L::Animate(p) => return Cow::Owned(format!("Animer : {}", property(*p))),
         L::Freeze(p) => {
             return Cow::Owned(format!("Ne plus animer : {} (animé)", property(*p)));

@@ -187,9 +187,6 @@ fn the_window_and_the_panel_each_remember_their_own_tab() {
 #[test]
 fn a_double_click_opens_the_glyph_in_the_editor_and_closes_the_window() {
     let mut window = window();
-    window.state_mut().panels.animation.active_tab = true;
-    window.run();
-    // The Animation tab hides the Typographer panel: the window is by the button all the same.
     open(&mut window);
     in_window(&window, "Letters").click();
     window.run();
@@ -199,7 +196,6 @@ fn a_double_click_opens_the_glyph_in_the_editor_and_closes_the_window() {
         window.state().editor.session.brush.glyph,
         Some(GlyphId('B' as u32))
     );
-    assert!(!window.state().panels.animation.active_tab, "Typographer");
     assert!(!is_open(&window));
 }
 

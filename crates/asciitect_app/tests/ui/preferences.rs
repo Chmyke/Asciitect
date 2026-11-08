@@ -64,8 +64,8 @@ fn remembered() -> Preferences {
         transparency: true,
         onion: true,
         looping: false,
-        animation_tab: true,
         timeline_height: 300.0,
+        layers_height: 90.0,
         export_format: ExportFormat::Gif,
         export_scale: 2,
         export_loop: false,
@@ -138,12 +138,15 @@ fn the_window_starts_with_the_remembered_settings() {
     assert!(panels.surface.transparency);
     assert!(panels.animation.onion);
     assert!(!panels.animation.looping);
-    assert!(panels.animation.active_tab);
+    // A drawing of one frame shows the band folded to its layers, at its own height; the
+    // height of the open timeline waits for it.
+    assert!(!panels.animation.timeline_open());
     assert!(
-        (panels.timeline_height.0 - 300.0).abs() <= 1.0,
-        "timeline height {}",
-        panels.timeline_height.0
+        (panels.layers_height.0 - 90.0).abs() <= 1.0,
+        "layers height {}",
+        panels.layers_height.0
     );
+    assert_eq!(panels.timeline_height.0, 300.0);
     press(&mut window, "Export…");
     match &window.state().dialog {
         Some(Dialog::Export {
@@ -173,10 +176,8 @@ fn a_changed_setting_is_written_once_it_settles() {
         "{}",
         std::fs::read_to_string(&file).unwrap_or_default()
     );
-    assert_eq!(
-        stored.timeline_height,
-        window.state().panels.timeline_height.0
-    );
+    assert_eq!(stored.layers_height, window.state().panels.layers_height.0);
+    assert_eq!(stored.timeline_height, window.state().panels.timeline_height.0);
 }
 
 #[test]
@@ -296,6 +297,9 @@ fn a_minimized_window_keeps_the_remembered_timeline_height() {
     let mut app = App::new().with_preferences(prefs, Some(file.clone()));
     app.editor = Editor::blank(16, 8).unwrap();
     let mut window = window_of(app);
+    // The timeline open, as the height kept is its own.
+    window.state_mut().panels.animation.set_timeline_open(true);
+    window.run();
     window.get_by_label("Grid").click();
     window.run();
     wait_for_the_write(&mut window);
@@ -329,11 +333,11 @@ fn a_new_document_keeps_the_remembered_animation_settings() {
     let animation = &window.state().panels.animation;
     assert!(animation.onion, "onion skin stays on");
     assert!(!animation.looping, "looping stays off");
-    assert!(animation.active_tab, "the animation tab stays in front");
+    assert!(!animation.timeline_open(), "a drawing of one frame opens folded");
     wait_for_the_write(&mut window);
     let stored = preferences::load(&file);
     assert!(
-        stored.onion && !stored.looping && stored.animation_tab,
+        stored.onion && !stored.looping && stored.timeline_height == 300.0,
         "{stored:?}"
     );
 }

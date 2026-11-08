@@ -214,6 +214,8 @@ fn char_in_frame(window: &Window, frame: usize, x: i32, y: i32) -> Option<char> 
 #[test]
 fn during_playback_the_buttons_are_greyed_and_a_turn_neither_acts_nor_stops_it() {
     let mut window = window_of(app_with(&[(0, 0, '/')]));
+    window.state_mut().perform(Action::ToggleTimeline);
+    window.run();
     // Two frames with the same drawing, so that a turn would show whichever one plays.
     window.get_by_label("Duplicate frame").click();
     window.run();

@@ -160,10 +160,6 @@ fn press_label(window: &mut Window, label: &str) {
     window.run();
 }
 
-fn animation_tab(window: &mut Window) {
-    press_label(window, &BarText::Animation.show());
-}
-
 #[test]
 fn no_french_text_is_cut_where_english_is_not() {
     let tool = |action: Action| move |window: &mut Window| window.state_mut().perform(action);
@@ -182,10 +178,10 @@ fn no_french_text_is_cut_where_english_is_not() {
     let move_layer = tool(Action::MoveLayerTool);
     let help = tool(Action::Help);
     let settings = tool(Action::Settings);
+    let timeline = tool(Action::ToggleTimeline);
     let new = tool(Action::New);
     let export = tool(Action::Export);
     let effects = |window: &mut Window| {
-        animation_tab(window);
         press_label(window, &EffectText::EffectsTab { count: 0 }.show());
     };
     let filters = |window: &mut Window| {
@@ -196,7 +192,6 @@ fn no_french_text_is_cut_where_english_is_not() {
     };
     let fonts = |window: &mut Window| press_label(window, &BarText::Fonts.show());
     let layer = |window: &mut Window| {
-        animation_tab(window);
         press_label(window, &LayerText::Section.show());
     };
     let workshop = |window: &mut Window| {
@@ -238,7 +233,7 @@ fn no_french_text_is_cut_where_english_is_not() {
         ("big pixels", &big_pixels),
         ("reference", &reference),
         ("move layer", &move_layer),
-        ("animation", &animation_tab),
+        ("timeline", &timeline),
         ("layer", &layer),
         ("effects", &effects),
         ("filters", &filters),
